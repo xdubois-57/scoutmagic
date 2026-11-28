@@ -150,22 +150,36 @@ class ReceiptMatchProposalRepository
     }
 
     /**
-     * Every live proposal, oldest first.
+     * The live proposals a session may answer, oldest first: the movement on
+     * an account it sees, the receipt either filed (on that same account, by
+     * the definition of live) or still in the pile when it may sort the pile.
      *
+     * The scoping is in the query, ahead of the limit: filtered afterwards,
+     * fifty older proposals on other accounts would hide every one of its own.
+     *
+     * @param int[] $visibleAccountIds
      * @return list<array{id: int, attachment_id: int, transaction_id: int, method: string, proposed_at: string}>
      */
-    public function findLivePending(int $limit = 50): array
+    public function findLivePending(array $visibleAccountIds, bool $maySortThePile, int $limit = 50): array
     {
+        $accountIds = array_values(array_unique(array_map('intval', $visibleAccountIds)));
+        if ($accountIds === []) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($accountIds), '?'));
+
         $stmt = $this->pdo->prepare(
             'SELECT p.id, p.attachment_id, p.transaction_id, p.method, p.proposed_at
                FROM finance_receipt_match_proposals p
                JOIN finance_attachments a ON a.id = p.attachment_id
                JOIN finance_transactions t ON t.id = p.transaction_id
               WHERE ' . self::LIVE . '
+                AND t.account_id IN (' . $placeholders . ')'
+                . ($maySortThePile ? '' : ' AND a.account_id IS NOT NULL') . '
            ORDER BY p.proposed_at ASC, p.id ASC
               LIMIT ' . max(1, $limit)
         );
-        $stmt->execute();
+        $stmt->execute($accountIds);
 
         return array_map(self::hydrate(...), $stmt->fetchAll(\PDO::FETCH_ASSOC));
     }

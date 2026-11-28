@@ -59,16 +59,25 @@ final class ReceiptMatchProposalRepositoryOnMysqlTest extends TestCase
         $this->repository->propose($receipt, $movement, 'ai');
 
         $this->assertSame([$receipt => true], $this->repository->livePendingAmong([$receipt]));
-        $this->assertCount(1, $this->repository->findLivePending());
+        $this->assertCount(1, $this->repository->findLivePending($this->accountIdOf($movement), true));
 
         $this->pdo->prepare('INSERT INTO finance_transaction_attachments (transaction_id, attachment_id) VALUES (?, ?)')
             ->execute([$movement, $receipt]);
-        $this->assertSame([], $this->repository->findLivePending(), 'associated since: no longer a question');
+        $this->assertSame([], $this->repository->findLivePending($this->accountIdOf($movement), true), 'associated since: no longer a question');
 
         // A movement purged with its fiscal year takes its proposals along.
         $this->pdo->prepare('DELETE FROM finance_transaction_attachments WHERE attachment_id = ?')->execute([$receipt]);
         $this->pdo->prepare('DELETE FROM finance_transactions WHERE id = ?')->execute([$movement]);
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_receipt_match_proposals')->fetchColumn());
+    }
+
+    /** @return list<int> */
+    private function accountIdOf(int $movement): array
+    {
+        $stmt = $this->pdo->prepare('SELECT account_id FROM finance_transactions WHERE id = ?');
+        $stmt->execute([$movement]);
+
+        return [(int) $stmt->fetchColumn()];
     }
 
     /** @return array{0: int, 1: int} */

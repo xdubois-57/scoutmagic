@@ -79,7 +79,7 @@ final class ReceiptMatchProposalRepositoryTest extends TestCase
 
         $this->assertSame(
             [$live, $onItsAccount],
-            array_column($this->repository->findLivePending(), 'attachment_id')
+            array_column($this->repository->findLivePending([$this->accountId], true), 'attachment_id')
         );
         $this->assertSame(
             [$live => true, $onItsAccount => true],
@@ -89,6 +89,32 @@ final class ReceiptMatchProposalRepositoryTest extends TestCase
         $this->assertFalse($this->repository->hasLivePending($movedElsewhere));
         $this->assertNull($this->repository->findLive($this->idOf($archived)));
         $this->assertSame([], $this->repository->livePendingAmong([]));
+    }
+
+    /** Scoped in the query, before the limit: older proposals elsewhere hide nothing (#1526). */
+    public function testOtherAccountsProposalsDoNotCrowdOutTheSessionsOwn(): void
+    {
+        $elsewhere = $this->movement($this->otherAccountId);
+        for ($i = 0; $i < 3; $i++) {
+            $this->repository->propose($this->receipt(null), $elsewhere, 'rules');
+        }
+        $inThePile = $this->receipt(null);
+        $filed = $this->receipt($this->accountId);
+        $mine = $this->movement($this->accountId);
+        $this->repository->propose($inThePile, $mine, 'rules');
+        $this->repository->propose($filed, $mine, 'rules');
+
+        $this->assertSame(
+            [$inThePile, $filed],
+            array_column($this->repository->findLivePending([$this->accountId], true, 2), 'attachment_id'),
+            'the limit applies to what the session may see'
+        );
+        $this->assertSame(
+            [$filed],
+            array_column($this->repository->findLivePending([$this->accountId], false), 'attachment_id'),
+            'the pile stays out of reach of who may not sort it'
+        );
+        $this->assertSame([], $this->repository->findLivePending([], true));
     }
 
     private function receipt(?int $accountId, string $status = 'active'): int

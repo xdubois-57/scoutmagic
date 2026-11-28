@@ -55,7 +55,7 @@ class ReceiptMatchProposalService
      */
     public function pendingFor(array $visibleAccountIds, bool $maySortThePile): array
     {
-        $rows = $this->proposals->findLivePending();
+        $rows = $this->proposals->findLivePending($visibleAccountIds, $maySortThePile);
         if ($rows === []) {
             return [];
         }
