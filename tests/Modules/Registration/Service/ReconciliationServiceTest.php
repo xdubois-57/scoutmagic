@@ -79,6 +79,10 @@ class ReconciliationServiceTest extends TestCase
         string $birthDate,
         ?\DateTimeImmutable $createdAt = null
     ): int {
+        // By default the record is created by an import that follows the
+        // request, as in production — a minute later, never in the second
+        // the request was filed, which counts as « existed before » (#1575).
+        $createdAt ??= new \DateTimeImmutable('+1 minute');
         $memberId = RegistrationTestHelper::insertMember($this->pdo, $deskId, $createdAt);
         $stmt = $this->pdo->prepare(
             'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, birth_date_encrypted, is_active)

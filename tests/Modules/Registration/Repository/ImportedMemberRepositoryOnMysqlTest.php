@@ -44,6 +44,7 @@ class ImportedMemberRepositoryOnMysqlTest extends TestCase
         $filedAt = new \DateTimeImmutable('2026-03-15 10:00:00');
         $before = RegistrationTestHelper::insertMember($this->pdo, 'B', new \DateTimeImmutable('2026-03-15 09:59:59'));
         $same = RegistrationTestHelper::insertMember($this->pdo, 'S', new \DateTimeImmutable('2026-03-15 10:00:00'));
+        $after = RegistrationTestHelper::insertMember($this->pdo, 'A', new \DateTimeImmutable('2026-03-15 10:00:01'));
 
         // The premise: the column holds the instant written, not a default.
         $stmt = $this->pdo->prepare('SELECT created_at FROM members WHERE id = ?');
@@ -51,7 +52,10 @@ class ImportedMemberRepositoryOnMysqlTest extends TestCase
         $this->assertSame('2026-03-15 10:00:00', (string) $stmt->fetchColumn());
 
         $this->assertTrue($this->repository->existedBefore($before, $yearId, $filedAt));
-        $this->assertFalse($this->repository->existedBefore($same, $yearId, $filedAt));
+        // A member created in the filing second itself counts as before
+        // (#1575 review): the link it would open is the one #1518 closes.
+        $this->assertTrue($this->repository->existedBefore($same, $yearId, $filedAt));
+        $this->assertFalse($this->repository->existedBefore($after, $yearId, $filedAt));
     }
 
     public function testARowOfAnEarlierYearCountsAndOneOfTheSameOrALaterYearDoesNot(): void

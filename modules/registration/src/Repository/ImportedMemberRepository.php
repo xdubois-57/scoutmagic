@@ -113,7 +113,9 @@ class ImportedMemberRepository
     /**
      * Whether $memberId already existed before a request of $scoutYearId
      * filed at $receivedAt (issue #1518): its record was created before
-     * that instant, or it holds a member_years row — active or not — in a
+     * that instant or within the same second — both columns hold whole
+     * seconds, and a tie is counted as before, so that the boundary never
+     * opens the link #1518 closes (#1575 review) — or it holds a member_years row — active or not — in a
      * scout year that starts before the request's own.
      *
      * Both clocks are the application's: `members.created_at` is written
@@ -127,7 +129,7 @@ class ImportedMemberRepository
         $stmt = $this->pdo->prepare(
             'SELECT 1 FROM members m
              WHERE m.id = ?
-               AND (m.created_at < ?
+               AND (m.created_at <= ?
                     OR EXISTS (
                         SELECT 1 FROM member_years my
                         JOIN scout_years sy ON sy.id = my.scout_year_id

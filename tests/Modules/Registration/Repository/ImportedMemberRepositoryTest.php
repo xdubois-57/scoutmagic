@@ -136,7 +136,8 @@ class ImportedMemberRepositoryTest extends TestCase
         $laterYearId = RegistrationTestHelper::insertScoutYear($this->pdo, '2027-2028', '2027-09-01', '2028-08-31');
 
         $old = RegistrationTestHelper::insertMember($this->pdo, 'OLD', new \DateTimeImmutable('2026-03-15 09:59:59'));
-        $new = RegistrationTestHelper::insertMember($this->pdo, 'NEW', new \DateTimeImmutable('2026-03-15 10:00:00'));
+        $new = RegistrationTestHelper::insertMember($this->pdo, 'NEW', new \DateTimeImmutable('2026-03-15 10:00:01'));
+        $tie = RegistrationTestHelper::insertMember($this->pdo, 'TIE', new \DateTimeImmutable('2026-03-15 10:00:00'));
         RegistrationTestHelper::insertMemberYearRow($this->pdo, $this->encryption, $new, $this->yearId, 'N', 'N', null);
         RegistrationTestHelper::insertMemberYearRow($this->pdo, $this->encryption, $new, $laterYearId, 'N', 'N', null);
         $returning = RegistrationTestHelper::insertMember($this->pdo, 'RET', new \DateTimeImmutable('2026-06-01'));
@@ -146,6 +147,7 @@ class ImportedMemberRepositoryTest extends TestCase
 
         $this->assertTrue($this->repository->existedBefore($old, $this->yearId, $filedAt));
         $this->assertFalse($this->repository->existedBefore($new, $this->yearId, $filedAt));
+        $this->assertTrue($this->repository->existedBefore($tie, $this->yearId, $filedAt), 'A tie counts as before.');
         $this->assertTrue($this->repository->existedBefore($returning, $this->yearId, $filedAt));
         $this->assertFalse($this->repository->existedBefore($returning, $this->otherYearId, $filedAt));
         $this->assertFalse($this->repository->existedBefore(999999, $this->yearId, $filedAt));
