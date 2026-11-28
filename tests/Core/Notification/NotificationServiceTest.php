@@ -603,12 +603,12 @@ class NotificationServiceTest extends TestCase
         $id2 = $this->notificationRepository->create($userId, null, 'core.system', 'C', 'D', null);
 
         $calls = 0;
-        $attempted = $this->service->sendPushForNotifications([$id1, $id2], function () use (&$calls) {
+        $progress = $this->service->sendPushForNotifications([$id1, $id2], function () use (&$calls) {
             $calls++;
             return $calls <= 1;
         });
 
-        $this->assertSame([$id1], $attempted);
+        $this->assertSame([$id1], $progress->attempted);
     }
 
     public function testFlushMarksAnExpiredSubscriptionDeleted(): void
@@ -735,6 +735,130 @@ class NotificationServiceTest extends TestCase
         $secondRows = $this->subscriptionRepository->findByUserAccountId($second);
         $this->assertCount(1, $secondRows);
         $this->assertSame('auth-3', $secondRows[0]->authKey);
+    }
+
+    /**
+     * At most MAX_DEVICES_PER_ACCOUNT devices per account (issue #1529).
+     * The eleventh registration is accepted — a new phone always works —
+     * and the OLDEST registration is the one that goes.
+     */
+    public function testTheRegistrationPastTheCapRemovesTheOldestDevice(): void
+    {
+        $userId = $this->createUserAccount();
+        for ($i = 0; $i <= NotificationService::MAX_DEVICES_PER_ACCOUNT; $i++) {
+            $this->service->subscribe($userId, 'https://93.184.216.34/device-' . $i, 'auth' . $i, 'p256dh' . $i);
+        }
+
+        $endpoints = $this->endpointsOf($userId);
+        $this->assertCount(NotificationService::MAX_DEVICES_PER_ACCOUNT, $endpoints);
+        $this->assertNotContains('https://93.184.216.34/device-0', $endpoints, 'The oldest registration goes.');
+        $this->assertContains(
+            'https://93.184.216.34/device-' . NotificationService::MAX_DEVICES_PER_ACCOUNT,
+            $endpoints,
+            'The new device is never the one refused.'
+        );
+        $this->assertContains('https://93.184.216.34/device-1', $endpoints);
+    }
+
+    /**
+     * « Oldest » is the oldest registration: a device that registered
+     * again (its browser rotated its keys) is new again, and the next
+     * device evicts the one after it.
+     */
+    public function testADeviceThatRegisteredAgainIsNoLongerTheOldest(): void
+    {
+        $userId = $this->createUserAccount();
+        for ($i = 0; $i < NotificationService::MAX_DEVICES_PER_ACCOUNT; $i++) {
+            $this->service->subscribe($userId, 'https://93.184.216.34/device-' . $i, 'auth' . $i, 'p256dh' . $i);
+        }
+        $this->service->subscribe($userId, 'https://93.184.216.34/device-0', 'auth-new', 'p256dh-new');
+
+        $this->service->subscribe($userId, 'https://93.184.216.34/new-phone', 'auth', 'p256dh');
+
+        $endpoints = $this->endpointsOf($userId);
+        $this->assertCount(NotificationService::MAX_DEVICES_PER_ACCOUNT, $endpoints);
+        $this->assertContains('https://93.184.216.34/device-0', $endpoints);
+        $this->assertNotContains('https://93.184.216.34/device-1', $endpoints);
+        $this->assertContains('https://93.184.216.34/new-phone', $endpoints);
+    }
+
+    public function testTheCapCountsOneAccountsDevicesOnly(): void
+    {
+        $first = $this->createUserAccount();
+        $second = $this->createUserAccount();
+        $this->service->subscribe($second, 'https://93.184.216.34/second-account', 'auth', 'p256dh');
+        for ($i = 0; $i <= NotificationService::MAX_DEVICES_PER_ACCOUNT; $i++) {
+            $this->service->subscribe($first, 'https://93.184.216.34/device-' . $i, 'auth' . $i, 'p256dh' . $i);
+        }
+
+        $this->assertSame(['https://93.184.216.34/second-account'], $this->endpointsOf($second));
+        $this->assertCount(NotificationService::MAX_DEVICES_PER_ACCOUNT, $this->endpointsOf($first));
+    }
+
+    /**
+     * The send budget also applies between two devices of one account
+     * (issue #1529): once it is spent, the devices not yet reached are
+     * handed back — not dropped — and the notification is not counted as
+     * attempted, since it is still owed to them.
+     */
+    public function testTheBudgetStopsBetweenTwoDevicesAndHandsTheRestBack(): void
+    {
+        $userId = $this->createUserAccount();
+        $ids = [];
+        for ($i = 0; $i < 3; $i++) {
+            $ids[] = $this->subscriptionRepository->create($userId, 'https://93.184.216.34/d' . $i, 'auth', 'p256dh');
+        }
+        $notificationId = $this->notificationRepository->create($userId, null, 'core.system', 'A', 'B', null);
+
+        $queued = [];
+        $this->webPush->method('queueNotification')
+            ->willReturnCallback(function ($subscription) use (&$queued): void {
+                $queued[] = $subscription->getEndpoint();
+            });
+        $sent = [];
+        $this->webPush->method('flush')->willReturnCallback(function () use (&$queued, &$sent): \Generator {
+            foreach ($queued as $endpoint) {
+                $sent[] = $endpoint;
+                $report = $this->createStub(MessageSentReport::class);
+                $report->method('getEndpoint')->willReturn($endpoint);
+                $report->method('isSuccess')->willReturn(true);
+                yield $report;
+            }
+        });
+
+        // Before the notification, then after the first device: spent.
+        $polls = 0;
+        $progress = $this->service->sendPushForNotifications([$notificationId], function () use (&$polls): bool {
+            return ++$polls <= 1;
+        });
+
+        $this->assertSame(['https://93.184.216.34/d0'], $sent, 'Nothing leaves once the budget is spent.');
+        $this->assertSame([], $progress->attempted);
+        $this->assertSame([$notificationId => [$ids[1], $ids[2]]], $progress->unsentDevices);
+
+        // The follow-up sends to the devices still owed, and to them only.
+        $queued = [];
+        $sent = [];
+        $progress = $this->service->sendPushForNotifications(
+            [$notificationId],
+            static fn (): bool => true,
+            $progress->unsentDevices
+        );
+
+        $this->assertSame(['https://93.184.216.34/d1', 'https://93.184.216.34/d2'], $sent);
+        $this->assertSame([$notificationId], $progress->attempted);
+        $this->assertSame([], $progress->unsentDevices);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function endpointsOf(int $userId): array
+    {
+        return array_values(array_map(
+            static fn ($subscription): string => $subscription->endpoint,
+            $this->subscriptionRepository->findByUserAccountId($userId)
+        ));
     }
 
     public function testForgetDeviceRemovesTheEndpointForEveryAccount(): void

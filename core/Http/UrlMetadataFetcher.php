@@ -43,6 +43,11 @@ use Core\Security\SsrfUrlValidator;
  */
 class UrlMetadataFetcher
 {
+    /**
+     * The budget of a page or an og:image, every hop and every byte of
+     * every answer included (issue #1529): the call returns within it,
+     * however slowly the far end sends.
+     */
     private const TIMEOUT_SECONDS = 8.0;
     private const MAX_BYTES = 2 * 1024 * 1024;
     private const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -53,9 +58,10 @@ class UrlMetadataFetcher
      */
     public const MAX_CALENDAR_BYTES = 5 * 1024 * 1024;
     /**
-     * The budget of a calendar download, every hop included. Longer than a
-     * page's: a few megabytes from a slow server, inside a request that
-     * still has to parse them in the 30 s the hosting gives it.
+     * The budget of a calendar download, every hop and every byte
+     * included. Longer than a page's: a few megabytes from a slow server,
+     * inside a request that still has to parse them in the 30 s the
+     * hosting gives it.
      */
     private const CALENDAR_TIMEOUT_SECONDS = 15.0;
     private const MAX_REDIRECTS = 5;
@@ -70,7 +76,7 @@ class UrlMetadataFetcher
      */
     public function fetch(string $url): ?UrlMetadata
     {
-        $result = $this->fetchChain($url, self::MAX_BYTES);
+        $result = $this->fetchChain($url, self::MAX_BYTES, $this->pageBudgetSeconds());
         if ($result === null || !$this->looksLikeHtml($result['contentType'])) {
             return null;
         }
@@ -86,7 +92,7 @@ class UrlMetadataFetcher
      */
     public function fetchImageBytes(string $url): ?string
     {
-        $result = $this->fetchChain($url, self::MAX_IMAGE_BYTES);
+        $result = $this->fetchChain($url, self::MAX_IMAGE_BYTES, $this->pageBudgetSeconds());
         if ($result === null || !$this->looksLikeImage($result['contentType'])) {
             return null;
         }
@@ -111,7 +117,7 @@ class UrlMetadataFetcher
      */
     public function fetchCalendar(string $url): ?string
     {
-        $result = $this->fetchChain($url, self::MAX_CALENDAR_BYTES + 1, self::CALENDAR_TIMEOUT_SECONDS);
+        $result = $this->fetchChain($url, self::MAX_CALENDAR_BYTES + 1, $this->calendarBudgetSeconds());
         if (
             $result === null
             || strlen($result['body']) > self::MAX_CALENDAR_BYTES
@@ -128,13 +134,15 @@ class UrlMetadataFetcher
      * straight through to wherever a 3xx points without this class ever
      * seeing — let alone re-validating — the new target) under a single
      * budget shared by every hop, so a chain of slow redirects cannot add
-     * up to an unbounded wait. Each iteration re-resolves and re-validates
+     * up to an unbounded wait — and each hop gets what is left of it as a
+     * deadline for its whole transfer, body included, never as a per-read
+     * timeout (performRawRequest(), issue #1529). Each iteration re-resolves and re-validates
      * the URL exactly like the first hop did — a same-host response is no
      * more trusted than any other.
      *
      * @return array{body: string, contentType: string}|null
      */
-    private function fetchChain(string $url, int $maxBytes, float $timeoutSeconds = self::TIMEOUT_SECONDS): ?array
+    private function fetchChain(string $url, int $maxBytes, float $timeoutSeconds): ?array
     {
         $deadline = microtime(true) + $timeoutSeconds;
 
@@ -198,12 +206,32 @@ class UrlMetadataFetcher
      * types, statuses) and exercise fetchChain()'s own validation and
      * hop-cap logic without a real network call. $ip is the
      * already-validated address to connect to; $host is the original,
-     * still-untouched hostname, sent as the Host header and, for https,
-     * as the TLS SNI/certificate name — connecting to the pinned IP while
-     * keeping $host only in these two places (never re-resolved by the
-     * stream wrapper itself) is what stops a second, attacker-controlled
-     * DNS answer from substituting a different address between the
-     * validation above and the actual connection (DNS rebinding).
+     * still-untouched hostname, which stays in the URL cURL is given and
+     * is therefore what goes out as the Host header, as the TLS SNI and as
+     * the name the certificate is verified against. CURLOPT_CONNECT_TO
+     * sends the connection itself to the pinned $ip: cURL never resolves
+     * $host on its own, so a second, attacker-controlled DNS answer cannot
+     * substitute a different address between the validation above and the
+     * actual connection (DNS rebinding).
+     *
+     * **$timeoutSeconds bounds the whole transfer** (issue #1529):
+     * connecting, the TLS handshake, the status line, every header and
+     * every byte of the body. PHP's stream wrapper, which this used
+     * before, applies its `timeout` to each read on the socket — a server
+     * sending one byte a second held the process for as long as it cared
+     * to, and since the wrapper reads the headers inside fopen(), no read
+     * loop around fread() could have bounded those. CURLOPT_TIMEOUT_MS is
+     * a deadline for the transfer as a whole; a transfer it cuts short is
+     * a failure, never a truncated success.
+     *
+     * The byte cap is the write callback's: once $maxBytes are held it
+     * stops the transfer, and what was read until then is the body — the
+     * same « first $maxBytes bytes » file_get_contents()'s length argument
+     * used to return. No proxy is ever used (an environment proxy would
+     * resolve the name itself and undo the pinning), no redirect is
+     * followed by cURL (fetchChain() follows them, re-validating each),
+     * and nothing asks for a compressed answer, so the cap counts the
+     * bytes of the body itself.
      *
      * @return array{status: ?int, headers: array<string, string>, body: ?string}
      */
@@ -215,50 +243,106 @@ class UrlMetadataFetcher
         int $maxBytes,
         float $timeoutSeconds
     ): array {
-        $connectHost = str_contains($ip, ':') ? "[{$ip}]" : $ip;
-        $connectUrl = $scheme . '://' . $connectHost . $pathAndQuery;
-
-        $httpOptions = [
-            'method' => 'GET',
-            'timeout' => $timeoutSeconds,
-            'follow_location' => 0,
-            'header' => "Host: {$host}\r\nUser-Agent: " . self::USER_AGENT . "\r\n",
-            'ignore_errors' => true,
-            'protocol_version' => 1.1,
-        ];
-        $sslOptions = [];
-        if ($scheme === 'https') {
-            // peer_name overrides both the SNI value and the name checked
-            // against the certificate, independently of $connectUrl's own
-            // (IP-literal) host — this is what lets the connection target
-            // the pinned IP while still validating the real site's
-            // certificate for $host, exactly as a normal browser
-            // connecting to $host would.
-            $sslOptions = [
-                'peer_name' => $host,
-                'verify_peer' => true,
-                'verify_peer_name' => true,
-                'SNI_enabled' => true,
-            ];
+        $failure = ['status' => null, 'headers' => [], 'body' => null];
+        $handle = curl_init();
+        if ($handle === false) {
+            return $failure;
         }
 
-        $context = stream_context_create(['http' => $httpOptions, 'ssl' => $sslOptions]);
-        // Cleared first: the header store is process-wide and sticky, so
-        // a connection that fails before any response (refused, reset, TLS
-        // handshake rejected) would otherwise report the headers of some
-        // earlier, unrelated fetch — and this service's whole job is to
-        // decide whether a remote URL answered.
-        StreamResponseHeaders::clear();
-        $body = @file_get_contents($connectUrl, false, $context, 0, $maxBytes);
-        $rawHeaders = StreamResponseHeaders::last();
+        $defaultPort = $scheme === 'https' ? 443 : 80;
+        $connectHost = str_contains($ip, ':') ? "[{$ip}]" : $ip;
+        $budgetMilliseconds = max(1, (int) ceil($timeoutSeconds * 1000));
+        $body = '';
+        $capped = false;
+        /** @var list<string> $rawHeaders */
+        $rawHeaders = [];
 
-        if ($body === false || $rawHeaders === []) {
-            return ['status' => null, 'headers' => [], 'body' => null];
+        curl_setopt_array($handle, [
+            CURLOPT_URL => $scheme . '://' . $host . $pathAndQuery,
+            CURLOPT_CONNECT_TO => [
+                $host . ':' . $defaultPort . ':' . $connectHost . ':' . $this->connectPort($defaultPort),
+            ],
+            CURLOPT_PROXY => '',
+            CURLOPT_HTTPGET => true,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
+            CURLOPT_USERAGENT => self::USER_AGENT,
+            CURLOPT_TIMEOUT_MS => $budgetMilliseconds,
+            CURLOPT_CONNECTTIMEOUT_MS => $budgetMilliseconds,
+            CURLOPT_NOSIGNAL => true,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_HEADERFUNCTION => static function ($curl, string $line) use (&$rawHeaders): int {
+                $trimmed = rtrim($line, "\r\n");
+                if (str_starts_with($trimmed, 'HTTP/')) {
+                    // A new status line starts a new header block (an
+                    // interim 1xx answer); only the last block describes
+                    // the response whose body follows.
+                    $rawHeaders = [];
+                }
+                if ($trimmed !== '') {
+                    $rawHeaders[] = $trimmed;
+                }
+
+                return strlen($line);
+            },
+            CURLOPT_WRITEFUNCTION => static function ($curl, string $chunk) use (&$body, &$capped, $maxBytes): int {
+                $room = $maxBytes - strlen($body);
+                if (strlen($chunk) < $room) {
+                    $body .= $chunk;
+
+                    return strlen($chunk);
+                }
+                // The cap is reached: keep what fits and stop the transfer
+                // — answering fewer bytes than offered is how a write
+                // callback tells cURL to abort.
+                $body .= substr($chunk, 0, $room);
+                $capped = true;
+
+                return 0;
+            },
+        ]);
+
+        $completed = curl_exec($handle) !== false;
+        $stoppedAtTheCap = $capped && curl_errno($handle) === CURLE_WRITE_ERROR;
+        unset($handle);
+
+        if ((!$completed && !$stoppedAtTheCap) || $rawHeaders === []) {
+            return $failure;
         }
 
         [$status, $headers] = $this->parseResponseHeaders($rawHeaders);
 
         return ['status' => $status, 'headers' => $headers, 'body' => $body];
+    }
+
+    /**
+     * The port the pinned address is connected on: always the scheme's
+     * default, the only one parseAndValidateUrl() lets through. A seam for
+     * the tests alone, which serve slow answers from an unprivileged
+     * local port (Tests\Core\Http\SlowHttpServer) — the URL, the Host
+     * header and every validation stay exactly those of the default port.
+     */
+    protected function connectPort(int $defaultPort): int
+    {
+        return $defaultPort;
+    }
+
+    /**
+     * The budget of a page or an image, every hop and every byte included.
+     * A method rather than the constant alone so a test can shorten it.
+     */
+    protected function pageBudgetSeconds(): float
+    {
+        return self::TIMEOUT_SECONDS;
+    }
+
+    /**
+     * The budget of a calendar copy, every hop and every byte included.
+     */
+    protected function calendarBudgetSeconds(): float
+    {
+        return self::CALENDAR_TIMEOUT_SECONDS;
     }
 
     /**

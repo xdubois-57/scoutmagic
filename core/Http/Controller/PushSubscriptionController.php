@@ -12,6 +12,7 @@ use Core\Http\Request;
 use Core\Http\Response;
 use Core\Journal\JournalService;
 use Core\Notification\NotificationService;
+use Core\Notification\PushSubscriptionThrottle;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Twig\Environment;
@@ -26,12 +27,17 @@ class PushSubscriptionController extends AbstractController
     public function __construct(
         protected Environment $twig,
         private NotificationService $notificationService,
-        private JournalService $journalService
+        private JournalService $journalService,
+        private PushSubscriptionThrottle $throttle
     ) {
     }
 
     /**
      * POST /api/push-subscription — registers this device.
+     *
+     * Throttled per account (PushSubscriptionThrottle, issue #1529) before
+     * the endpoint is resolved: the resolution is the first thing this
+     * route costs the server, at an address the member chose.
      *
      * @param array<string, string> $params
      */
@@ -50,17 +56,25 @@ class PushSubscriptionController extends AbstractController
             return $this->json(['success' => false, 'error' => 'Données de souscription incomplètes.'], 400);
         }
 
+        $userId = AuthSession::getUserAccountId();
+        if ($userId === null) {
+            return $this->json(['success' => false, 'error' => 'Non authentifié.'], 401);
+        }
+
+        if (!$this->throttle->allow($userId)) {
+            return $this->json([
+                'success' => false,
+                'error' => 'Trop de demandes d\'activation des notifications en peu de temps. '
+                    . 'Réessayez dans quelques minutes.',
+            ], 429);
+        }
+
         // The push endpoint is POSTed to server-side later (NotificationService::
-        // flushQueuedPush), so a member must not be able to store an internal
+        // pushToAccount), so a member must not be able to store an internal
         // URL and use the delete-on-404/410 behaviour as a port/path oracle
         // (audit M4). Only a genuine public https push endpoint is accepted.
         if (!\Core\Security\SsrfUrlValidator::isPublicHttpsUrl($endpoint)) {
             return $this->json(['success' => false, 'error' => 'Point de terminaison de notification invalide.'], 400);
-        }
-
-        $userId = AuthSession::getUserAccountId();
-        if ($userId === null) {
-            return $this->json(['success' => false, 'error' => 'Non authentifié.'], 401);
         }
 
         $this->notificationService->subscribe(

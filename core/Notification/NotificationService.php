@@ -23,6 +23,7 @@ use Core\Security\StoredTargetVerdict;
 use Core\Security\UserAccount;
 use Core\Security\UserAccountRepository;
 use Minishlink\WebPush\Encryption;
+use Minishlink\WebPush\MessageSentReport;
 use Minishlink\WebPush\Subscription;
 use Minishlink\WebPush\WebPush;
 
@@ -70,6 +71,15 @@ class NotificationService
     private const SYSTEM_TYPE_ID = 'core.system';
     private const DISCRETION_TITLE = 'Nouvelle notification';
     private const PUSH_BATCH_SIZE = 20;
+    /**
+     * Devices one account may have registered for push at once (issue
+     * #1529). A member has a few — a phone, a laptop, a tablet — and every
+     * notification is one HTTPS request per device, sent one after the
+     * other: without a ceiling, an account that registered hundreds of
+     * slow addresses made each of its notifications cost hundreds of push
+     * timeouts. Past it, subscribe() drops the oldest registration.
+     */
+    public const MAX_DEVICES_PER_ACCOUNT = 10;
     /**
      * Longest endpoint forgetDevice() takes. Real ones (FCM, Mozilla
      * autopush, Apple, WNS) stay well under 1 KiB.
@@ -343,7 +353,7 @@ class NotificationService
             // The null check is the push twin of {@see
             // immediateMailer()} returning null, and it has to be HERE
             // rather than deeper: `sendPushForNotifications()` counts
-            // every id as attempted before `queuePushForAccount()` finds
+            // every id as attempted before `pushToAccount()` finds
             // there is no WebPush to hand them to, so the batch would
             // come back "all attempted", nothing would be rescheduled,
             // and the alert's push would be gone with nothing said. A
@@ -356,7 +366,10 @@ class NotificationService
                     $typeId,
                     'send_notifications',
                     $bucket['ids'],
-                    fn (): array => $this->sendPushForNotifications($bucket['ids'], static fn (): bool => true)
+                    fn (): array => $this->sendPushForNotifications(
+                        $bucket['ids'],
+                        static fn (): bool => true
+                    )->attempted
                 );
                 continue;
             }
@@ -488,7 +501,7 @@ class NotificationService
      * already stamped, so a rescheduled batch resends nothing and the
      * recipients the failure never reached still get their message. For
      * push it means a device can receive the alert twice — if the throw
-     * came from the bookkeeping `flushQueuedPush()` does after the
+     * came from the bookkeeping `pushToAccount()` does after the
      * network round trip, the delivered ids go round again. That is the
      * trade this codebase already takes, and it takes it in this
      * direction: a duplicate push replaces its predecessor in the tray
@@ -551,51 +564,57 @@ class NotificationService
             createdAt: (new \DateTimeImmutable())->format('Y-m-d H:i:s')
         );
 
-        $endpointMap = [];
-        $this->queuePushForAccount($record, $endpointMap);
-        if ($endpointMap !== []) {
-            $this->flushQueuedPush($endpointMap);
-        }
+        $this->pushToAccount($record, static fn (): bool => true, null);
     }
 
     /**
      * Called by Core\Notification\Task\SendNotificationsHandler for a
      * batch of notification ids whose push channel was resolved eligible
      * at dispatch() time. $shouldContinue is the handler's time-budget
-     * check — queueing is cheap (no network), so it's polled once per
-     * notification id; the actual curl_multi network round trip happens
-     * once at the end, batched (Minishlink\WebPush\WebPush::flush(),
-     * batches of PUSH_BATCH_SIZE — this IS the "curl_multi in batches of
-     * ~20" the module spec asks for, via the already-approved library
-     * rather than hand-rolled).
+     * check, polled before each notification AND between two devices of
+     * the same account (issue #1529).
+     *
+     * Every device is its own HTTPS request: Minishlink\WebPush\WebPush::
+     * flush() sends them one after the other (only flushPooled() is
+     * concurrent, and it needs an async client this installation does not
+     * ship). A budget polled only between notifications therefore bounded
+     * nothing for an account with many slow devices — each one waits for
+     * the push client's own timeout. Polled between devices, a run
+     * overshoots its budget by at most one device's request.
+     *
+     * A notification the budget cut off between two of its devices is not
+     * in the result's $attempted; its $unsentDevices entry names the
+     * devices it still owes, and the handler reschedules it for exactly
+     * those. $onlyDevices is that list coming back: a notification listed
+     * in it is sent to those of its account's devices only.
      *
      * @param int[] $notificationIds
-     * @return int[] ids actually attempted, in order — the handler
-     *         reschedules array_diff($notificationIds, $attempted) for
-     *         its next run when $shouldContinue cut the batch short.
+     * @param array<int, int[]> $onlyDevices notification id => the
+     *        push_subscriptions ids it is still owed to
      */
-    public function sendPushForNotifications(array $notificationIds, \Closure $shouldContinue): array
-    {
+    public function sendPushForNotifications(
+        array $notificationIds,
+        \Closure $shouldContinue,
+        array $onlyDevices = []
+    ): PushSendProgress {
         $attempted = [];
-        $endpointMap = [];
 
         foreach ($notificationIds as $notificationId) {
             if (!$shouldContinue()) {
                 break;
             }
-            $attempted[] = $notificationId;
 
             $record = $this->notificationRepository->findById($notificationId);
             if ($record !== null) {
-                $this->queuePushForAccount($record, $endpointMap);
+                $unsent = $this->pushToAccount($record, $shouldContinue, $onlyDevices[$notificationId] ?? null);
+                if ($unsent !== []) {
+                    return new PushSendProgress($attempted, [$notificationId => $unsent]);
+                }
             }
+            $attempted[] = $notificationId;
         }
 
-        if ($endpointMap !== []) {
-            $this->flushQueuedPush($endpointMap);
-        }
-
-        return $attempted;
+        return new PushSendProgress($attempted);
     }
 
     /**
@@ -679,6 +698,13 @@ class NotificationService
      * endpoint is removed first, whichever account holds it. A device a
      * second person subscribes on stops receiving the first person's
      * notifications at that moment, rather than receiving both.
+     *
+     * At most MAX_DEVICES_PER_ACCOUNT devices per account (issue #1529):
+     * past it the OLDEST registrations are removed, never the new one, so
+     * a new phone always works. The trim runs after the insert and keeps
+     * the newest rows by id — see PushSubscriptionRepository::
+     * deleteAllButNewest() for why two concurrent subscriptions still end
+     * at the cap without a lock.
      */
     public function subscribe(
         int $userAccountId,
@@ -690,6 +716,7 @@ class NotificationService
     {
         $this->pushSubscriptionRepository->deleteAllByEndpoint($endpoint);
         $this->pushSubscriptionRepository->create($userAccountId, $endpoint, $authKey, $p256dhKey, $deviceLabel);
+        $this->pushSubscriptionRepository->deleteAllButNewest($userAccountId, self::MAX_DEVICES_PER_ACCOUNT);
     }
 
     public function unsubscribe(int $userAccountId, string $endpoint): void
@@ -1003,21 +1030,32 @@ class NotificationService
     }
 
     /**
-     * @param array<
-     *     string,
-     *     int
-     * > $endpointMap mutated: plaintext endpoint => push_subscriptions.id, for flushQueuedPush() to correlate reports
-     * back afterward
+     * Sends one notification to its account's devices, one request each,
+     * and records each answer. $shouldContinue is polled between two
+     * devices: the first one is always sent (the caller polled before the
+     * notification), so every run makes progress even when the budget is
+     * nearly spent.
+     *
+     * @param int[]|null $onlyDevices push_subscriptions ids this
+     *        notification is still owed to, or null for every device
+     * @return int[] the devices left unsent because the budget ran out —
+     *         empty when every device was taken on
      */
-    private function queuePushForAccount(NotificationRecord $record, array &$endpointMap): void
+    private function pushToAccount(NotificationRecord $record, \Closure $shouldContinue, ?array $onlyDevices): array
     {
         if ($this->webPush === null) {
-            return;
+            return [];
         }
 
         $subscriptions = $this->pushSubscriptionRepository->findByUserAccountId($record->userAccountId);
+        if ($onlyDevices !== null) {
+            $subscriptions = array_values(array_filter(
+                $subscriptions,
+                static fn (PushSubscription $subscription): bool => in_array($subscription->id, $onlyDevices, true)
+            ));
+        }
         if ($subscriptions === []) {
-            return;
+            return [];
         }
 
         $account = $this->findAccountSafely($record->userAccountId);
@@ -1025,9 +1063,11 @@ class NotificationService
 
         $payload = $this->pushPayload($record, $discretion);
         if ($payload === null) {
-            return;
+            return [];
         }
 
+        /** @var array<string, int> $queued plaintext endpoint => push_subscriptions.id, in queue order */
+        $queued = [];
         foreach ($subscriptions as $subscription) {
             // **Checked again at send time, not only when the device
             // subscribed** (#1269, SECURITY.md §17). Any signed-in member
@@ -1062,7 +1102,7 @@ class NotificationService
                     ]),
                     $payload
                 );
-                $endpointMap[$subscription->endpoint] = $subscription->id;
+                $queued[$subscription->endpoint] = $subscription->id;
             } catch (\Throwable) {
                 // @catch-unreachable queueNotification() throws only for a payload over
                 // Encryption::MAX_PAYLOAD_LENGTH, which pushPayload() has already cut to fit
@@ -1071,6 +1111,49 @@ class NotificationService
                 // not caught here: they fail at encryption, inside flush(). Kept so one device
                 // never blocks the rest of the batch should the library start refusing more.
             }
+        }
+
+        if ($queued === []) {
+            return [];
+        }
+
+        // flush() is a generator that sends one request per iteration, so
+        // leaving the loop is what stops the sending: the requests after
+        // the last report read never leave. The library has already
+        // emptied its own queue, which is why the devices not reported are
+        // handed back to the caller rather than left to it.
+        $reported = [];
+        foreach ($this->webPush->flush(self::PUSH_BATCH_SIZE) as $report) {
+            $endpoint = $report->getEndpoint();
+            $subscriptionId = $queued[$endpoint] ?? null;
+            if ($subscriptionId === null) {
+                continue;
+            }
+            $reported[$endpoint] = true;
+            $this->recordPushReport($report, $subscriptionId);
+
+            if (count($reported) < count($queued) && !$shouldContinue()) {
+                return array_values(array_diff_key($queued, $reported));
+            }
+        }
+
+        return [];
+    }
+
+    private function recordPushReport(MessageSentReport $report, int $subscriptionId): void
+    {
+        if ($report->isSubscriptionExpired()) {
+            $this->pushSubscriptionRepository->delete($subscriptionId);
+        } elseif ($report->isSuccess()) {
+            $this->pushSubscriptionRepository->recordSuccess($subscriptionId);
+        } else {
+            // Covers both a transient failure and a 429 — the module
+            // spec's "reschedule" for 429 is satisfied naturally here:
+            // the next dispatch to this account retries the same
+            // device, and repeated 429s eventually cross
+            // FAILURE_THRESHOLD like any other repeated failure,
+            // without needing a distinct requeue path.
+            $this->pushSubscriptionRepository->recordFailure($subscriptionId);
         }
     }
 
@@ -1167,37 +1250,6 @@ class NotificationService
             'Notification push non envoyée : sa charge utile ne peut pas partir',
             ['notification_id' => $record->id, 'reason' => $reason]
         );
-    }
-
-    /**
-     * @param array<string, int> $endpointMap plaintext endpoint => push_subscriptions.id
-     */
-    private function flushQueuedPush(array $endpointMap): void
-    {
-        if ($this->webPush === null) {
-            return;
-        }
-
-        foreach ($this->webPush->flush(self::PUSH_BATCH_SIZE) as $report) {
-            $subscriptionId = $endpointMap[$report->getEndpoint()] ?? null;
-            if ($subscriptionId === null) {
-                continue;
-            }
-
-            if ($report->isSubscriptionExpired()) {
-                $this->pushSubscriptionRepository->delete($subscriptionId);
-            } elseif ($report->isSuccess()) {
-                $this->pushSubscriptionRepository->recordSuccess($subscriptionId);
-            } else {
-                // Covers both a transient failure and a 429 — the module
-                // spec's "reschedule" for 429 is satisfied naturally here:
-                // the next dispatch to this account retries the same
-                // device, and repeated 429s eventually cross
-                // FAILURE_THRESHOLD like any other repeated failure,
-                // without needing a distinct requeue path.
-                $this->pushSubscriptionRepository->recordFailure($subscriptionId);
-            }
-        }
     }
 
     private function buildTypeCache(): void

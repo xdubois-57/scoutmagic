@@ -1238,7 +1238,9 @@ CREATE TABLE scheduled_actions (
 -- failure_count crosses its threshold on repeated other failures — a
 -- success anywhere resets it to 0). Tied to user_accounts, never to
 -- members — a push subscription belongs to a browser session, not a
--- scout profile.
+-- scout profile. At most Core\Notification\NotificationService::
+-- MAX_DEVICES_PER_ACCOUNT rows per account: a new registration past it
+-- removes the oldest (issue #1529).
 CREATE TABLE push_subscriptions (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     user_account_id INT UNSIGNED NOT NULL,
@@ -1253,6 +1255,21 @@ CREATE TABLE push_subscriptions (
     INDEX idx_ps_user (user_account_id),
     INDEX idx_ps_endpoint (endpoint_blind_index),
     CONSTRAINT fk_ps_user FOREIGN KEY (user_account_id) REFERENCES user_accounts(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- push_subscription_request_log: one row per request to register a device
+-- for push (POST /api/push-subscription), for Core\Notification\
+-- PushSubscriptionThrottle's per-account budget (issue #1529, SECURITY.md
+-- §17). Each request makes the server resolve an address the member chose
+-- and, if it is kept, POST to it on every notification. Same shape as
+-- link_label_fetch_log: an id and an instant, never the address, purged
+-- opportunistically on every request — a table read only within the hour
+-- needs no scheduled task to stay small.
+CREATE TABLE push_subscription_request_log (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_account_id INT UNSIGNED NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_push_subscription_request_log_lookup (user_account_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- History of notifications dispatched via Core\Notification\

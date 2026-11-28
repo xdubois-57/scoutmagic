@@ -19,15 +19,34 @@ use Core\Scheduler\TaskHandlerInterface;
  * notification (module spec: "200 members × 2 devices is 400 HTTPS
  * calls"). $payload['notification_ids'] is the batch dispatch() computed
  * for one (quiet-hours-adjusted) target time; a time budget bounds how
- * many get attempted this run — NotificationService::sendPushForNotifications()
- * itself batches the actual network round trip via Minishlink\WebPush's
- * flush(), the "curl_multi in batches of ~20" the module spec asks for.
- * Any ids left over when the budget runs out are rescheduled immediately
- * (delay 0) for the scheduler's next tick rather than lost.
+ * much of it this run sends. The push library sends one request per
+ * device, one after the other, so the budget is polled before each
+ * notification and between two devices of one account (issue #1529):
+ * a run overshoots it by at most one device's request, whatever the
+ * number of devices or how slowly they answer.
+ *
+ * What the budget did not reach is rescheduled immediately (delay 0) for
+ * the scheduler's next tick rather than lost: the notifications not
+ * started, and — under $payload['devices'] — the devices still owed by
+ * the one the budget cut off midway, so the follow-up sends to those
+ * alone instead of pushing a second time to the devices already reached.
  */
 class SendNotificationsHandler implements TaskHandlerInterface
 {
     private const TIME_BUDGET_SECONDS = 20;
+
+    /** @var \Closure(): float */
+    private \Closure $clock;
+
+    /**
+     * @param (\Closure(): float)|null $clock seconds, as microtime(true) —
+     *        replaced by the tests, which simulate slow devices without
+     *        waiting for them
+     */
+    public function __construct(?\Closure $clock = null)
+    {
+        $this->clock = $clock ?? static fn (): float => microtime(true);
+    }
 
     public function handle(array $payload, TaskContext $context): void
     {
@@ -43,19 +62,74 @@ class SendNotificationsHandler implements TaskHandlerInterface
         if ($notificationIds === []) {
             return;
         }
+        $onlyDevices = self::devicesFrom($payload['devices'] ?? null);
 
-        $deadline = microtime(true) + self::TIME_BUDGET_SECONDS;
-        $attempted = $context->notifications->sendPushForNotifications(
+        $clock = $this->clock;
+        $deadline = $clock() + self::TIME_BUDGET_SECONDS;
+        $progress = $context->notifications->sendPushForNotifications(
             $notificationIds,
-            static fn(): bool => microtime(true) < $deadline
+            static fn (): bool => $clock() < $deadline,
+            $onlyDevices
         );
 
-        $remaining = array_values(array_diff($notificationIds, $attempted));
+        $remaining = array_values(array_diff($notificationIds, $progress->attempted));
         if ($remaining === []) {
             return;
         }
 
+        // A restriction still applies to a notification not reached this
+        // time; the one cut off midway gets its new, shorter list.
+        $devices = array_replace(
+            array_intersect_key($onlyDevices, array_flip($remaining)),
+            $progress->unsentDevices
+        );
+        $followUp = ['notification_ids' => $remaining];
+        if ($devices !== []) {
+            $followUp['devices'] = self::devicesPayload($devices);
+        }
+
         $schedulerService = new SchedulerService(new SchedulerRepository($context->connection->getPdo()));
-        $schedulerService->scheduleAfter('core', 'send_notifications', 0, ['notification_ids' => $remaining]);
+        $schedulerService->scheduleAfter('core', 'send_notifications', 0, $followUp);
+    }
+
+    /**
+     * A list of pairs rather than an object keyed by notification id: a
+     * JSON object's keys come back as strings, and a list reads back the
+     * way it was written.
+     *
+     * @param array<int, int[]> $devices
+     * @return list<array{notification_id: int, subscription_ids: list<int>}>
+     */
+    private static function devicesPayload(array $devices): array
+    {
+        $pairs = [];
+        foreach ($devices as $notificationId => $subscriptionIds) {
+            $pairs[] = [
+                'notification_id' => $notificationId,
+                'subscription_ids' => array_values(array_map('intval', $subscriptionIds)),
+            ];
+        }
+
+        return $pairs;
+    }
+
+    /**
+     * @return array<int, int[]>
+     */
+    private static function devicesFrom(mixed $pairs): array
+    {
+        if (!is_array($pairs)) {
+            return [];
+        }
+
+        $devices = [];
+        foreach ($pairs as $pair) {
+            if (!is_array($pair) || !isset($pair['notification_id']) || !is_array($pair['subscription_ids'] ?? null)) {
+                continue;
+            }
+            $devices[(int) $pair['notification_id']] = array_values(array_map('intval', $pair['subscription_ids']));
+        }
+
+        return $devices;
     }
 }

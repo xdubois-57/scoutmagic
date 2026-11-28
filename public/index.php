@@ -7185,7 +7185,14 @@ $frontController->registerController(
 );
 $frontController->registerController(
     PushSubscriptionController::class,
-    new PushSubscriptionController($twig, $notificationService, $journalService)
+    new PushSubscriptionController(
+        $twig,
+        $notificationService,
+        $journalService,
+        new \Core\Notification\PushSubscriptionThrottle(
+            new \Core\Notification\PushSubscriptionRequestLogRepository($pdo)
+        )
+    )
 );
 $frontController->registerController(
     \Core\Http\Controller\SecureContextController::class,

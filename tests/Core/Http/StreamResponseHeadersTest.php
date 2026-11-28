@@ -31,8 +31,10 @@ final class StreamResponseHeadersTest extends TestCase
     /**
      * The failure this class exists to prevent: a fetch that never reaches
      * the network must report "no response", not the headers of whatever
-     * succeeded before it. Core\Http\UrlMetadataFetcher decides
-     * whether a remote URL answered on exactly this distinction.
+     * succeeded before it. Every call site below decides whether a
+     * remote URL answered on exactly this distinction
+     * (Core\Http\UrlMetadataFetcher did too until it moved to cURL,
+     * issue #1529).
      */
     public function testAFetchThatNeverReachedTheNetworkReportsNoResponse(): void
     {
@@ -77,7 +79,6 @@ final class StreamResponseHeadersTest extends TestCase
             'github release client' => ['core/Maintenance/GitHubReleaseClient.php'],
             'update downloader' => ['core/Maintenance/Task/InstallUpdateHandler.php'],
             'llm transport' => ['modules/llm_connector/src/Provider/HttpTransport.php'],
-            'url metadata fetcher' => ['core/Http/UrlMetadataFetcher.php'],
         ];
     }
 
