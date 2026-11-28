@@ -142,6 +142,10 @@ class ReceiptService
      * watched boxes, is one receipt — and off for a person's upload,
      * whose repeated gesture is theirs to explain.
      *
+     * `$matchRequiresConfirmation` marks a NEW receipt whose provenance
+     * nobody vouched for (#1526): its match to a movement is then only
+     * proposed. A receipt handed back by `$reuseIdentical` keeps its own.
+     *
      * @throws FinanceException on an unsupported MIME type or an unknown account
      */
     public function upload(
@@ -152,7 +156,8 @@ class ReceiptService
         ?float $suggestedAmount,
         ?string $suggestedDate,
         ?int $uploadedBy,
-        bool $reuseIdentical = false
+        bool $reuseIdentical = false,
+        bool $matchRequiresConfirmation = false
     ): Attachment {
         $account = $this->accountRepository->findById($accountId);
         if ($account === null) {
@@ -167,7 +172,8 @@ class ReceiptService
             $suggestedAmount,
             $suggestedDate,
             $uploadedBy,
-            $reuseIdentical
+            $reuseIdentical,
+            $matchRequiresConfirmation
         );
     }
 
@@ -202,7 +208,8 @@ class ReceiptService
         ?int $uploadedBy,
         bool $reuseIdentical = false,
         ?float $suggestedAmount = null,
-        ?string $suggestedDate = null
+        ?string $suggestedDate = null,
+        bool $matchRequiresConfirmation = false
     ): Attachment {
         return $this->store(
             null,
@@ -212,7 +219,8 @@ class ReceiptService
             $suggestedAmount,
             $suggestedDate,
             $uploadedBy,
-            $reuseIdentical
+            $reuseIdentical,
+            $matchRequiresConfirmation
         );
     }
 
@@ -229,7 +237,8 @@ class ReceiptService
         ?float $suggestedAmount,
         ?string $suggestedDate,
         ?int $uploadedBy,
-        bool $reuseIdentical
+        bool $reuseIdentical,
+        bool $matchRequiresConfirmation = false
     ): Attachment {
         $this->assertMimeTypeAllowed($mimeType);
 
@@ -287,7 +296,10 @@ class ReceiptService
                 null,
                 $uploadedBy,
                 $suggestedSource,
-                $contentHash
+                $contentHash,
+                // With the row, never after it: the extraction queued below
+                // matches the receipt, and must find it already marked.
+                $matchRequiresConfirmation
             );
         } catch (\Throwable $e) {
             $this->fileStorage->delete($fileId);

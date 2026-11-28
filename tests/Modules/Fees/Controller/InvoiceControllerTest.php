@@ -465,7 +465,8 @@ class InvoiceControllerTest extends TestCase
                 string $content,
                 string $mimeType,
                 string $originalFilename,
-                ?int $accountId
+                ?int $accountId,
+                bool $senderVouched = false
             ): int {
                 // The fees module never files without an actor — a
                 // federation invoice is always somebody's upload.

@@ -47,7 +47,9 @@ Un reçu « En attente » n'est encore relié à rien. Trois chemins :
 - après chaque import bancaire, les reçus en attente sont confrontés
   d'office aux nouveaux mouvements, ceux de « Compte inconnu » compris :
   un reçu arrivé avant son mouvement y est rangé sur le compte du
-  mouvement trouvé.
+  mouvement trouvé. Pour un reçu arrivé par e-mail d'un expéditeur que
+  le site ne peut garantir, ce rapprochement vous est seulement proposé,
+  dans « Courrier à trier » (voir l'aide sur les reçus reçus par e-mail).
 
 Un reçu peut couvrir plusieurs mouvements, et inversement.
 « Remplacer » change le fichier sans perdre l'association ;

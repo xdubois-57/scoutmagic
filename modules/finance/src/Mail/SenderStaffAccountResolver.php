@@ -35,13 +35,16 @@ use Modules\Finance\Repository\AccountRepository;
  * **The address is not authenticated**, and this class cannot make it so.
  * A `From:` header is forgeable and a forwarded body line more so. What
  * bounds it is that resolving buys the sender nothing but the filing of a
- * **document** — never an amount, never a movement — and that an invented
- * address resolves to no member at all.
+ * **document** — never an amount — and that an invented address resolves
+ * to no member at all. Whether the document may then be matched to a
+ * movement without a treasurer is not this class's question
+ * (`SenderTrust`, #1526).
  */
 class SenderStaffAccountResolver
 {
     /**
-     * **Staff, stewards included, and in the year of the mail** (#1342).
+     * **Staff, stewards included, and in the year the mail was received**
+     * (#1342, #1526).
      *
      * Staff here counts the chiefs AND the steward (`intendant`): the
      * steward is who most often buys for a section and sends the receipt.
@@ -49,11 +52,13 @@ class SenderStaffAccountResolver
      * — and never for what anybody may see
      * (`StaffedSectionRepository::staffedSectionIds()`).
      *
-     * And the year is the one the mail was sent in: a receipt read late —
-     * an old mail fetched again, a mailbox connected in October — belongs
-     * to the section its sender staffed THEN, not to the one they moved to
-     * since. A year the site has no record of resolves to nothing, and the
-     * receipt goes to the sorting pile rather than onto a guess.
+     * And the year is the one of the date the caller passes, which is the
+     * day the site received the mail — never its `Date:` header, which the
+     * sender writes: a message back-dated into a year when its address
+     * still animated a staff would otherwise be filed on that staff's
+     * account (#1526). A year the site has no record of resolves to
+     * nothing, and the receipt goes to the sorting pile rather than onto a
+     * guess.
      *
      * `ownStaffedSectionIds()` and not `getStaffedSections()`: the latter
      * answers « what may this person see », which is every section for a
@@ -73,19 +78,20 @@ class SenderStaffAccountResolver
     }
 
     /**
-     * The one account this address's staff owned on $sentAt, or null —
+     * The one account this address's staff owned on $on — the reception
+     * date — or null —
      * which covers "unknown address", "several staffs", "no usable account"
      * and "no record of that year" alike, because all mean the same thing
      * to the caller.
      */
-    public function resolve(string $email, ?\DateTimeImmutable $sentAt = null): ?Account
+    public function resolve(string $email, ?\DateTimeImmutable $on = null): ?Account
     {
         $email = strtolower(trim($email));
         if ($email === '' || !str_contains($email, '@')) {
             return null;
         }
 
-        $scoutYearId = $this->scoutYearOf($sentAt);
+        $scoutYearId = $this->scoutYearOf($on);
         if ($scoutYearId === null) {
             return null;
         }
@@ -102,13 +108,13 @@ class SenderStaffAccountResolver
         return $this->theOneActiveAccountOf($sectionIds[0]);
     }
 
-    private function scoutYearOf(?\DateTimeImmutable $sentAt): ?int
+    private function scoutYearOf(?\DateTimeImmutable $on): ?int
     {
-        if ($sentAt === null || $this->scoutYears === null) {
+        if ($on === null || $this->scoutYears === null) {
             return $this->scoutYearId;
         }
 
-        $year = $this->scoutYears->findByLabel(ScoutYearService::labelForDate($sentAt));
+        $year = $this->scoutYears->findByLabel(ScoutYearService::labelForDate($on));
 
         return $year === null ? null : (int) $year['id'];
     }

@@ -2,7 +2,7 @@
   "id": "finance",
   "name": "Finances",
   "description": "Comptes, mouvements et justificatifs.",
-  "version": "1.31.0",
+  "version": "1.32.0",
   "enabled_by_default": false,
   "routes": [
     {
@@ -514,6 +514,24 @@
       "method": "POST",
       "controller": "Modules\\Finance\\Controller\\ReceiptController",
       "action": "dismissMailProposition",
+      "menu": "espace_chefs",
+      "role_min": "intendant",
+      "label": ""
+    },
+    {
+      "path": "/finance/receipts/rapprochement/{id}/confirmation",
+      "method": "POST",
+      "controller": "Modules\\Finance\\Controller\\ReceiptController",
+      "action": "confirmMatchProposal",
+      "menu": "espace_chefs",
+      "role_min": "intendant",
+      "label": ""
+    },
+    {
+      "path": "/finance/receipts/rapprochement/{id}/rejet",
+      "method": "POST",
+      "controller": "Modules\\Finance\\Controller\\ReceiptController",
+      "action": "refuseMatchProposal",
       "menu": "espace_chefs",
       "role_min": "intendant",
       "label": ""

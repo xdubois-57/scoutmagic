@@ -292,6 +292,16 @@ CREATE TABLE IF NOT EXISTS finance_attachments (
     -- second time — a new Message-ID, a second watched box — is one
     -- receipt and not two. NULL on receipts stored before this existed.
     content_hash CHAR(64) NULL,
+    -- 1 when nobody vouched for where this receipt came from (#1526): a
+    -- document filed by the unattended door from mail whose sender was not
+    -- a verified address of this year's staff. Its match to a movement is
+    -- then only PROPOSED (finance_receipt_match_proposals), never applied,
+    -- and the receipt is never re-filed onto that movement's account until
+    -- a treasurer confirms. Written with the row, so a provenance that
+    -- fails to be recorded afterwards cannot open the automatic path.
+    -- 0 for everything a person uploaded, and for every receipt filed
+    -- before the rule existed.
+    match_requires_confirmation TINYINT(1) NOT NULL DEFAULT 0,
     INDEX idx_fatt_content_hash (content_hash),
     -- (account_id, status, uploaded_at): the receipts list and the
     -- dashboard's pending counts filter on account + status and order by
@@ -342,6 +352,32 @@ CREATE TABLE IF NOT EXISTS finance_transaction_attachments (
     PRIMARY KEY (transaction_id, attachment_id),
     CONSTRAINT fk_fta_transaction FOREIGN KEY (transaction_id) REFERENCES finance_transactions(id) ON DELETE CASCADE,
     CONSTRAINT fk_fta_attachment FOREIGN KEY (attachment_id) REFERENCES finance_attachments(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- finance_receipt_match_proposals: a match the matcher found for a receipt
+-- nobody vouched for (finance_attachments.match_requires_confirmation), and
+-- what a treasurer decided about it (#1526).
+--
+-- A proposal is NOT an association: until it is confirmed the receipt is
+-- linked to nothing, stays where it was filed, and nothing it says (its
+-- merchant, its description) is shown as the movement's. One row per
+-- (receipt, movement) pair, kept once decided: a refused pair is never
+-- proposed again, and a confirmed one says who confirmed it.
+CREATE TABLE IF NOT EXISTS finance_receipt_match_proposals (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    attachment_id INT UNSIGNED NOT NULL,
+    transaction_id INT UNSIGNED NOT NULL,
+    -- How the matcher found it: `rules` or `ai`.
+    method VARCHAR(10) NOT NULL,
+    -- `proposed`, then `confirmed` or `refused`.
+    status VARCHAR(10) NOT NULL DEFAULT 'proposed',
+    proposed_at DATETIME NOT NULL,
+    decided_at DATETIME NULL,
+    decided_by INT UNSIGNED NULL,
+    UNIQUE INDEX uq_frmp_pair (attachment_id, transaction_id),
+    INDEX idx_frmp_status (status),
+    CONSTRAINT fk_frmp_attachment FOREIGN KEY (attachment_id) REFERENCES finance_attachments(id) ON DELETE CASCADE,
+    CONSTRAINT fk_frmp_transaction FOREIGN KEY (transaction_id) REFERENCES finance_transactions(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- finance_ai_category_suggestions: a rolling log of "no existing category

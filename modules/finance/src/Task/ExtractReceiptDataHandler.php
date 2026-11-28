@@ -18,6 +18,7 @@ use Core\Scheduler\TaskHandlerInterface;
 use Modules\Finance\Repository\Attachment;
 use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\AttachmentRepository;
+use Modules\Finance\Repository\ReceiptMatchProposalRepository;
 use Modules\Finance\Repository\TransactionAttachmentRepository;
 use Modules\Finance\Repository\TransactionRepository;
 use Modules\Finance\Service\ReceiptDateNormalizer;
@@ -250,7 +251,10 @@ class ExtractReceiptDataHandler implements TaskHandlerInterface
                     // without its extraction is how receipts lost their
                     // reading once already.
                     new ReceiptExtractionService(SchedulerService::forPdo($pdo), $llmConnector)
-                )
+                ),
+                // A receipt from mail nobody vouched for gets a proposal
+                // here, never an association (#1526).
+                new ReceiptMatchProposalRepository($pdo)
             );
             $matchingService->matchReceipt($updatedAttachment);
         }
