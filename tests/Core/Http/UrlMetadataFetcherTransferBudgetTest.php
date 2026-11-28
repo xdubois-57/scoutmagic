@@ -119,6 +119,111 @@ class UrlMetadataFetcherTransferBudgetTest extends TestCase
         $this->assertSame('Grande page', $metadata->ogTitle);
     }
 
+    /**
+     * A name that takes longer to resolve than the whole budget, on the
+     * second hop of a chain: the time it took is spent, so the call gives
+     * up before connecting instead of granting the transfer what was left
+     * before the lookup (review of #1577).
+     */
+    public function testALookupLongerThanTheBudgetEndsTheCallBeforeConnecting(): void
+    {
+        $fetcher = $this->slowLookupFetcher(self::PAGE_BUDGET + 0.3);
+
+        $started = microtime(true);
+        $result = $fetcher->fetch('http://pages.example/redirect?to=http://slow-dns.example/drip-body');
+        $elapsed = microtime(true) - $started;
+
+        $this->assertNull($result);
+        $this->assertSame(
+            ['pages.example'],
+            $fetcher->connectedTo,
+            'Nothing is connected to once the budget is spent.'
+        );
+        $this->assertLessThan(self::PAGE_BUDGET + 1.0, $elapsed, 'The lookup must not add a whole transfer.');
+    }
+
+    /**
+     * A lookup that takes part of the budget leaves the transfer only the
+     * rest of it: the dripping body is cut at the call's deadline, not at
+     * the lookup's end plus what remained before it.
+     */
+    public function testASlowLookupIsCountedInTheTransferBudget(): void
+    {
+        $lookup = self::PAGE_BUDGET * 0.6;
+        $fetcher = $this->slowLookupFetcher($lookup);
+
+        $started = microtime(true);
+        $result = $fetcher->fetch('http://pages.example/redirect?to=http://slow-dns.example/drip-body');
+        $elapsed = microtime(true) - $started;
+
+        $this->assertNull($result);
+        $this->assertSame(['pages.example', 'slow-dns.example'], $fetcher->connectedTo);
+        $this->assertCount(2, $fetcher->budgets);
+        $this->assertLessThanOrEqual(
+            self::PAGE_BUDGET - $lookup,
+            $fetcher->budgets[1],
+            'The second transfer gets what is left after its lookup.'
+        );
+        $this->assertLessThan(self::PAGE_BUDGET + 1.0, $elapsed);
+    }
+
+    /**
+     * The usual fetcher, plus a second name, `slow-dns.example`, whose
+     * lookup sleeps $lookupSeconds before resolving to the same server;
+     * it records every host connected to and the budget each transfer got.
+     */
+    private function slowLookupFetcher(float $lookupSeconds): UrlMetadataFetcher
+    {
+        $server = self::$server;
+        $this->assertNotNull($server);
+
+        return new class ($server->port, self::PAGE_BUDGET, $lookupSeconds) extends UrlMetadataFetcher {
+            /** @var list<string> */
+            public array $connectedTo = [];
+            /** @var list<float> */
+            public array $budgets = [];
+
+            public function __construct(
+                private int $port,
+                private float $pageBudget,
+                private float $lookupSeconds
+            ) {
+            }
+
+            protected function resolveValidatedIp(string $host): ?string
+            {
+                if ($host === 'slow-dns.example') {
+                    usleep((int) ($this->lookupSeconds * 1_000_000));
+                    return '127.0.0.1';
+                }
+                return $host === 'pages.example' ? '127.0.0.1' : null;
+            }
+
+            protected function performRawRequest(
+                string $scheme,
+                string $host,
+                string $ip,
+                string $pathAndQuery,
+                int $maxBytes,
+                float $timeoutSeconds
+            ): array {
+                $this->connectedTo[] = $host;
+                $this->budgets[] = $timeoutSeconds;
+                return parent::performRawRequest($scheme, $host, $ip, $pathAndQuery, $maxBytes, $timeoutSeconds);
+            }
+
+            protected function connectPort(int $defaultPort): int
+            {
+                return $this->port;
+            }
+
+            protected function pageBudgetSeconds(): float
+            {
+                return $this->pageBudget;
+            }
+        };
+    }
+
     private function fetcher(): UrlMetadataFetcher
     {
         $server = self::$server;

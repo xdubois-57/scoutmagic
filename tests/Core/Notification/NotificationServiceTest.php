@@ -834,7 +834,15 @@ class NotificationServiceTest extends TestCase
 
         $this->assertSame(['https://93.184.216.34/d0'], $sent, 'Nothing leaves once the budget is spent.');
         $this->assertSame([], $progress->attempted);
-        $this->assertSame([$notificationId => [$ids[1], $ids[2]]], $progress->unsentDevices);
+        $this->assertSame([$notificationId], array_keys($progress->unsentDevices));
+        $this->assertSame(
+            [
+                $this->subscriptionRepository->findById($ids[1])?->endpointBlindIndex,
+                $this->subscriptionRepository->findById($ids[2])?->endpointBlindIndex,
+            ],
+            $progress->unsentDevices[$notificationId]->endpointBlindIndexes,
+            'The devices still owed are named by endpoint, never by row alone.'
+        );
 
         // The follow-up sends to the devices still owed, and to them only.
         $queued = [];

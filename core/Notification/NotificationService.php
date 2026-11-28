@@ -589,8 +589,8 @@ class NotificationService
      * in it is sent to those of its account's devices only.
      *
      * @param int[] $notificationIds
-     * @param array<int, int[]> $onlyDevices notification id => the
-     *        push_subscriptions ids it is still owed to
+     * @param array<int, OwedDevices> $onlyDevices notification id => the
+     *        devices it is still owed to
      */
     public function sendPushForNotifications(
         array $notificationIds,
@@ -607,7 +607,7 @@ class NotificationService
             $record = $this->notificationRepository->findById($notificationId);
             if ($record !== null) {
                 $unsent = $this->pushToAccount($record, $shouldContinue, $onlyDevices[$notificationId] ?? null);
-                if ($unsent !== []) {
+                if ($unsent !== null) {
                     return new PushSendProgress($attempted, [$notificationId => $unsent]);
                 }
             }
@@ -1036,26 +1036,34 @@ class NotificationService
      * notification), so every run makes progress even when the budget is
      * nearly spent.
      *
-     * @param int[]|null $onlyDevices push_subscriptions ids this
-     *        notification is still owed to, or null for every device
-     * @return int[] the devices left unsent because the budget ran out —
-     *         empty when every device was taken on
+     * Matched among the account's own devices only: an owed device is
+     * looked for nowhere else, and a name that matches none of them —
+     * the device unsubscribed, or its endpoint changed — is simply no
+     * longer owed anything (OwedDevices says why it is not resent).
+     *
+     * @param OwedDevices|null $onlyDevices the devices this notification is
+     *        still owed to, or null for every device
+     * @return OwedDevices|null the devices left unsent because the budget
+     *         ran out — null when every device was taken on
      */
-    private function pushToAccount(NotificationRecord $record, \Closure $shouldContinue, ?array $onlyDevices): array
-    {
+    private function pushToAccount(
+        NotificationRecord $record,
+        \Closure $shouldContinue,
+        ?OwedDevices $onlyDevices
+    ): ?OwedDevices {
         if ($this->webPush === null) {
-            return [];
+            return null;
         }
 
         $subscriptions = $this->pushSubscriptionRepository->findByUserAccountId($record->userAccountId);
         if ($onlyDevices !== null) {
             $subscriptions = array_values(array_filter(
                 $subscriptions,
-                static fn (PushSubscription $subscription): bool => in_array($subscription->id, $onlyDevices, true)
+                static fn (PushSubscription $subscription): bool => $onlyDevices->includes($subscription)
             ));
         }
         if ($subscriptions === []) {
-            return [];
+            return null;
         }
 
         $account = $this->findAccountSafely($record->userAccountId);
@@ -1063,10 +1071,10 @@ class NotificationService
 
         $payload = $this->pushPayload($record, $discretion);
         if ($payload === null) {
-            return [];
+            return null;
         }
 
-        /** @var array<string, int> $queued plaintext endpoint => push_subscriptions.id, in queue order */
+        /** @var array<string, PushSubscription> $queued plaintext endpoint => its device, in queue order */
         $queued = [];
         foreach ($subscriptions as $subscription) {
             // **Checked again at send time, not only when the device
@@ -1102,7 +1110,7 @@ class NotificationService
                     ]),
                     $payload
                 );
-                $queued[$subscription->endpoint] = $subscription->id;
+                $queued[$subscription->endpoint] = $subscription;
             } catch (\Throwable) {
                 // @catch-unreachable queueNotification() throws only for a payload over
                 // Encryption::MAX_PAYLOAD_LENGTH, which pushPayload() has already cut to fit
@@ -1114,7 +1122,7 @@ class NotificationService
         }
 
         if ($queued === []) {
-            return [];
+            return null;
         }
 
         // flush() is a generator that sends one request per iteration, so
@@ -1125,19 +1133,22 @@ class NotificationService
         $reported = [];
         foreach ($this->webPush->flush(self::PUSH_BATCH_SIZE) as $report) {
             $endpoint = $report->getEndpoint();
-            $subscriptionId = $queued[$endpoint] ?? null;
-            if ($subscriptionId === null) {
+            $subscription = $queued[$endpoint] ?? null;
+            if ($subscription === null) {
                 continue;
             }
             $reported[$endpoint] = true;
-            $this->recordPushReport($report, $subscriptionId);
+            $this->recordPushReport($report, $subscription->id);
 
             if (count($reported) < count($queued) && !$shouldContinue()) {
-                return array_values(array_diff_key($queued, $reported));
+                return new OwedDevices(array_values(array_map(
+                    static fn (PushSubscription $unsent): string => $unsent->endpointBlindIndex,
+                    array_diff_key($queued, $reported)
+                )));
             }
         }
 
-        return [];
+        return null;
     }
 
     private function recordPushReport(MessageSentReport $report, int $subscriptionId): void

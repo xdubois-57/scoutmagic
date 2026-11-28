@@ -162,6 +162,18 @@ class UrlMetadataFetcher
                 return null;
             }
 
+            // Measured again once the name is resolved: a slow lookup on a
+            // redirect hop is spent from the same budget, so the transfer
+            // only gets what is left after it, and none at all once the
+            // lookup alone outlasted it (review of #1577). The lookup
+            // itself cannot be cut short — getaddrinfo() takes no timeout
+            // — so a resolver slower than the whole budget still delays
+            // the null by its own duration; it no longer adds a transfer.
+            $remaining = $deadline - microtime(true);
+            if ($remaining <= 0) {
+                return null;
+            }
+
             $response = $this->performRawRequest(
                 $target['scheme'],
                 $target['host'],

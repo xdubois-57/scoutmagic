@@ -17,8 +17,8 @@ namespace Core\Notification;
  * stops between two devices of the same account, which leaves a third
  * state: a notification some of whose devices were sent to and the others
  * not yet. That notification is NOT in $attempted — it is still owed —
- * and $unsentDevices names the devices it is still owed to, so the
- * follow-up sends to those and only those. Resending it to every device
+ * and $unsentDevices names the devices it is still owed to, by endpoint
+ * (OwedDevices), so the follow-up sends to those and only those. Resending it to every device
  * would push twice to the ones already reached and, with a budget that
  * runs out at the same device every time, would never get past it.
  */
@@ -26,9 +26,9 @@ final readonly class PushSendProgress
 {
     /**
      * @param int[] $attempted notification ids fully taken on, in order
-     * @param array<int, int[]> $unsentDevices notification id => the
-     *        push_subscriptions ids it was not sent to because the budget
-     *        ran out — at most one entry, the notification being sent then
+     * @param array<int, OwedDevices> $unsentDevices notification id => the
+     *        devices it was not sent to because the budget ran out — at
+     *        most one entry, the notification being sent then
      */
     public function __construct(
         public array $attempted,

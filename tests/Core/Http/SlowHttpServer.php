@@ -17,7 +17,7 @@ namespace Tests\Core\Http;
  * - `/page`: a small HTML page whose og:title is the Host header received,
  *   so a test sees which name the client sent;
  * - `/large`: an HTML page of 3 MiB, og:title first, sent at full speed;
- * - `/redirect`: a 302 to `/page`;
+ * - `/redirect`: a 302 to `/page`, or to `?to=` when given;
  * - `/drip-body`: announces Content-Length 1000000, then one byte per tick;
  * - `/drip-headers`: the status line, then a header one byte per tick.
  *
@@ -165,7 +165,8 @@ final class SlowHttpServer
                 $send("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: " . strlen($body)
                     . "\r\nConnection: close\r\n\r\n" . $body);
             } elseif ($path === '/redirect') {
-                $send("HTTP/1.1 302 Found\r\nLocation: /page\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                $to = is_string($query['to'] ?? null) ? $query['to'] : '/page';
+                $send("HTTP/1.1 302 Found\r\nLocation: {$to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             } elseif ($path === '/drip-body') {
                 $type = is_string($query['type'] ?? null) ? $query['type'] : 'text/html';
                 if ($send("HTTP/1.1 200 OK\r\nContent-Type: {$type}\r\nContent-Length: 1000000\r\n\r\n")) {

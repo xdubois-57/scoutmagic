@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Notification\Task;
 
+use Core\Notification\OwedDevices;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -30,6 +31,10 @@ use Core\Scheduler\TaskHandlerInterface;
  * started, and — under $payload['devices'] — the devices still owed by
  * the one the budget cut off midway, so the follow-up sends to those
  * alone instead of pushing a second time to the devices already reached.
+ * Those devices are named by their endpoint's blind index, not by their
+ * row id: a device that registers again between two runs gets a new row,
+ * and is still the device owed the notification (Core\Notification\
+ * OwedDevices, review of #1577).
  */
 class SendNotificationsHandler implements TaskHandlerInterface
 {
@@ -95,26 +100,34 @@ class SendNotificationsHandler implements TaskHandlerInterface
     /**
      * A list of pairs rather than an object keyed by notification id: a
      * JSON object's keys come back as strings, and a list reads back the
-     * way it was written.
+     * way it was written. `endpoints` holds blind indexes, never an
+     * endpoint (OwedDevices); `subscription_ids` is only ever written back
+     * as it was read, for a payload of the previous version whose
+     * notification this run did not reach.
      *
-     * @param array<int, int[]> $devices
-     * @return list<array{notification_id: int, subscription_ids: list<int>}>
+     * @param array<int, OwedDevices> $devices
+     * @return list<array{notification_id: int, endpoints: list<string>, subscription_ids?: list<int>}>
      */
     private static function devicesPayload(array $devices): array
     {
         $pairs = [];
-        foreach ($devices as $notificationId => $subscriptionIds) {
-            $pairs[] = [
-                'notification_id' => $notificationId,
-                'subscription_ids' => array_values(array_map('intval', $subscriptionIds)),
-            ];
+        foreach ($devices as $notificationId => $owed) {
+            $pair = ['notification_id' => $notificationId, 'endpoints' => $owed->endpointBlindIndexes];
+            if ($owed->legacyIds !== []) {
+                $pair['subscription_ids'] = $owed->legacyIds;
+            }
+            $pairs[] = $pair;
         }
 
         return $pairs;
     }
 
     /**
-     * @return array<int, int[]>
+     * Reads both shapes: `endpoints` (this version) and `subscription_ids`
+     * (the previous one, which named devices by row id — a follow-up it
+     * queued may still be waiting when this version is deployed).
+     *
+     * @return array<int, OwedDevices>
      */
     private static function devicesFrom(mixed $pairs): array
     {
@@ -124,10 +137,18 @@ class SendNotificationsHandler implements TaskHandlerInterface
 
         $devices = [];
         foreach ($pairs as $pair) {
-            if (!is_array($pair) || !isset($pair['notification_id']) || !is_array($pair['subscription_ids'] ?? null)) {
+            if (!is_array($pair) || !isset($pair['notification_id'])) {
                 continue;
             }
-            $devices[(int) $pair['notification_id']] = array_values(array_map('intval', $pair['subscription_ids']));
+            $endpoints = is_array($pair['endpoints'] ?? null) ? $pair['endpoints'] : [];
+            $ids = is_array($pair['subscription_ids'] ?? null) ? $pair['subscription_ids'] : [];
+            // Kept even when it names no device: left out, the
+            // notification would go to every device, which is exactly the
+            // second push this list exists to prevent.
+            $devices[(int) $pair['notification_id']] = new OwedDevices(
+                array_values(array_map('strval', array_filter($endpoints, 'is_string'))),
+                array_values(array_map('intval', $ids))
+            );
         }
 
         return $devices;

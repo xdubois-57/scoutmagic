@@ -245,7 +245,8 @@ class PushSubscriptionRepository
             deviceLabel: $row['device_label'] !== null ? (string) $row['device_label'] : null,
             createdAt: (string) $row['created_at'],
             lastSuccessAt: $row['last_success_at'] !== null ? (string) $row['last_success_at'] : null,
-            failureCount: (int) $row['failure_count']
+            failureCount: (int) $row['failure_count'],
+            endpointBlindIndex: (string) $row['endpoint_blind_index']
         );
     }
 

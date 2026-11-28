@@ -83,20 +83,20 @@ class SendNotificationsHandlerTest extends TestCase
      */
     public function testTheDevicesNotReachedAreSentByTheFollowUpsAndNoDeviceTwice(): void
     {
-        [$notificationId, $deviceIds] = $this->accountWithSlowDevices(5);
+        [$notificationId] = $this->accountWithSlowDevices(5);
 
         $this->handler()->handle(['notification_ids' => [$notificationId]], $this->context());
         $followUp = $this->takeFollowUp();
         $this->assertSame([$notificationId], $followUp['notification_ids']);
         $this->assertSame(
-            [['notification_id' => $notificationId, 'subscription_ids' => array_slice($deviceIds, 2)]],
+            [['notification_id' => $notificationId, 'endpoints' => $this->blindIndexes(2, 3, 4)]],
             $followUp['devices']
         );
 
         $this->handler()->handle($followUp, $this->context());
         $followUp = $this->takeFollowUp();
         $this->assertSame(
-            [['notification_id' => $notificationId, 'subscription_ids' => array_slice($deviceIds, 4)]],
+            [['notification_id' => $notificationId, 'endpoints' => $this->blindIndexes(4)]],
             $followUp['devices']
         );
 
@@ -107,6 +107,107 @@ class SendNotificationsHandlerTest extends TestCase
         sort($sent);
         $expected = array_map(static fn (int $i): string => 'https://93.184.216.34/device-' . $i, range(0, 4));
         $this->assertSame($expected, $sent);
+    }
+
+    /**
+     * A device that registers again between two runs — its browser does
+     * on the next page load, or when it rotates its keys — gets a new row
+     * (subscribe() replaces it), and is still the device the follow-up
+     * owes the notification to: it receives it exactly once, and the
+     * devices already reached are not sent it again (review of #1577).
+     */
+    public function testADeviceThatRegistersAgainBetweenTwoRunsStillReceivesWhatItIsOwed(): void
+    {
+        [$notificationId, $deviceIds] = $this->accountWithSlowDevices(3);
+        $this->handler()->handle(['notification_ids' => [$notificationId]], $this->context());
+        $followUp = $this->takeFollowUp();
+        $this->assertNotNull($followUp);
+
+        $userId = $this->accountOf($deviceIds[0]);
+        $this->notificationService()->subscribe(
+            $userId,
+            'https://93.184.216.34/device-2',
+            rtrim(strtr(base64_encode(random_bytes(16)), '+/', '-_'), '='),
+            VapidKeyPairFactory::createValid()['publicKey']
+        );
+        $this->assertNull($this->subscriptions->findById($deviceIds[2]), 'The old row is gone: its id names nothing.');
+
+        $this->handler()->handle($followUp, $this->context());
+
+        $this->assertNull($this->takeFollowUp());
+        $this->assertSame(
+            ['https://93.184.216.34/device-0', 'https://93.184.216.34/device-1', 'https://93.184.216.34/device-2'],
+            $this->sentTo,
+            'Each device exactly once, the re-registered one included.'
+        );
+    }
+
+    /**
+     * A device whose endpoint changed is another device as far as the
+     * follow-up can tell: the notification owed to the old endpoint is not
+     * pushed to the new one, which could as well be a device already
+     * reached. It stays in the member's notification centre.
+     */
+    public function testADeviceWhoseEndpointChangedIsNotSentWhatTheOldOneWasOwed(): void
+    {
+        [$notificationId, $deviceIds] = $this->accountWithSlowDevices(3);
+        $this->handler()->handle(['notification_ids' => [$notificationId]], $this->context());
+        $followUp = $this->takeFollowUp();
+        $this->assertNotNull($followUp);
+
+        $this->subscriptions->delete($deviceIds[2]);
+        $this->subscriptions->create(
+            $this->accountOf($deviceIds[0]),
+            'https://93.184.216.34/device-2-rotated',
+            rtrim(strtr(base64_encode(random_bytes(16)), '+/', '-_'), '='),
+            VapidKeyPairFactory::createValid()['publicKey']
+        );
+
+        $this->handler()->handle($followUp, $this->context());
+
+        $this->assertNull($this->takeFollowUp());
+        $this->assertSame(['https://93.184.216.34/device-0', 'https://93.184.216.34/device-1'], $this->sentTo);
+    }
+
+    /**
+     * A follow-up queued by the previous version names its devices by row
+     * id only; one still waiting when this version is deployed is read as
+     * it was meant, and reaches those devices and no other.
+     */
+    public function testAFollowUpWrittenByThePreviousVersionStillReachesItsDevices(): void
+    {
+        [$notificationId, $deviceIds] = $this->accountWithSlowDevices(3);
+
+        $this->handler()->handle([
+            'notification_ids' => [$notificationId],
+            'devices' => [['notification_id' => $notificationId, 'subscription_ids' => [$deviceIds[2]]]],
+        ], $this->context());
+
+        $this->assertNull($this->takeFollowUp());
+        $this->assertSame(['https://93.184.216.34/device-2'], $this->sentTo);
+    }
+
+    /**
+     * The endpoints a follow-up names are looked for among the
+     * notification's own account's devices: naming another account's
+     * device sends nothing to it — and nothing to the owner's other
+     * devices, already reached.
+     */
+    public function testAnOwedDeviceIsLookedForInTheOwningAccountOnly(): void
+    {
+        [$notificationId] = $this->accountWithSlowDevices(2);
+        $this->accountWithSlowDevices(1, 'https://93.184.216.34/other-');
+
+        $this->handler()->handle([
+            'notification_ids' => [$notificationId],
+            'devices' => [[
+                'notification_id' => $notificationId,
+                'endpoints' => [$this->encryption->blindIndex('https://93.184.216.34/other-0', 'push_endpoint')],
+            ]],
+        ], $this->context());
+
+        $this->assertNull($this->takeFollowUp());
+        $this->assertSame([], $this->sentTo);
     }
 
     /**
@@ -131,10 +232,10 @@ class SendNotificationsHandlerTest extends TestCase
      * @return array{0: int, 1: list<int>} the notification id, and the
      *         device ids in the order they were registered
      */
-    private function accountWithSlowDevices(int $count): array
+    private function accountWithSlowDevices(int $count, string $endpointPrefix = 'https://93.184.216.34/device-'): array
     {
         $stmt = $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)');
-        $stmt->execute(['enc', 'idx']);
+        $stmt->execute(['enc', bin2hex(random_bytes(8))]);
         $userId = (int) $this->pdo->lastInsertId();
 
         // A real P-256 public key is what the encryption needs as p256dh;
@@ -144,13 +245,34 @@ class SendNotificationsHandlerTest extends TestCase
         for ($i = 0; $i < $count; $i++) {
             $deviceIds[] = $this->subscriptions->create(
                 $userId,
-                'https://93.184.216.34/device-' . $i,
+                $endpointPrefix . $i,
                 rtrim(strtr(base64_encode(random_bytes(16)), '+/', '-_'), '='),
                 $deviceKey
             );
         }
 
         return [$this->notifications->create($userId, null, 'core.system', 'Titre', 'Corps', null), $deviceIds];
+    }
+
+    /**
+     * The blind indexes of `device-N` endpoints, as a follow-up names them.
+     *
+     * @return list<string>
+     */
+    private function blindIndexes(int ...$devices): array
+    {
+        return array_map(
+            fn (int $i): string => $this->encryption->blindIndex('https://93.184.216.34/device-' . $i, 'push_endpoint'),
+            $devices
+        );
+    }
+
+    private function accountOf(int $subscriptionId): int
+    {
+        $subscription = $this->subscriptions->findById($subscriptionId);
+        $this->assertNotNull($subscription);
+
+        return $subscription->userAccountId;
     }
 
     private function handler(): SendNotificationsHandler
@@ -185,16 +307,7 @@ class SendNotificationsHandlerTest extends TestCase
         $settings = new SettingService(new SettingRepository($this->pdo));
         $journal = new JournalService(new JournalRepository($this->pdo));
         $accounts = new UserAccountRepository($this->pdo, $this->encryption);
-        $service = new NotificationService(
-            $this->notifications,
-            $this->subscriptions,
-            new NotificationPreferenceRepository($this->pdo),
-            $webPush,
-            $settings,
-            $journal,
-            new SchedulerService(new SchedulerRepository($this->pdo)),
-            $accounts
-        );
+        $service = $this->notificationService($webPush);
 
         return new TaskContext(
             Connection::withPdo($this->pdo),
@@ -205,6 +318,24 @@ class SendNotificationsHandlerTest extends TestCase
             $accounts,
             sys_get_temp_dir(),
             $service
+        );
+    }
+
+    private function notificationService(?WebPush $webPush = null): NotificationService
+    {
+        $settings = new SettingService(new SettingRepository($this->pdo));
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        $accounts = new UserAccountRepository($this->pdo, $this->encryption);
+
+        return new NotificationService(
+            $this->notifications,
+            $this->subscriptions,
+            new NotificationPreferenceRepository($this->pdo),
+            $webPush,
+            $settings,
+            $journal,
+            new SchedulerService(new SchedulerRepository($this->pdo)),
+            $accounts
         );
     }
 
