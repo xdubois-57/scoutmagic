@@ -374,6 +374,221 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
     }
 
     /**
+     * Review of #1592, on the production engine: 53 € arrived for 45 €
+     * due and 3 € went back, in a purged year — 50 € kept. Raised to 53 €
+     * the receivable still asks for 3 €, on the family block and in the
+     * attach search; raised to 50 € it is paid; lowered back to 45 € it
+     * reads as before the purge.
+     */
+    public function testARaisedAmountAfterThePurgeStillAsksForWhatTheFrozenRefundsGaveBack(): void
+    {
+        $oldYearId = $this->scoutYear('2014-2015', '2014-09-01', '2015-08-31');
+        $accountId = $this->account();
+        $receivableId = $this->receivable($accountId, $oldYearId, 'Lucie', 4500, 1);
+        $this->credit($accountId, $oldYearId, $receivableId, 53.0);
+        $this->credit($accountId, $oldYearId, $receivableId, -3.0);
+        $allocations = FinanceTestHelper::allocationService($this->pdo, $this->encryption);
+        $allocations->reconcileAccount($accountId);
+        $before = $this->picture($allocations->settlementFor($this->freshReceivable($receivableId)));
+        $this->assertSame(300, $before['refunded'], 'the premise: the debit was matched as a refund');
+        (new PurgeOldMovementsHandler())->handle([], $this->taskContext());
+        $receivables = FinanceTestHelper::receivableService($this->pdo, $this->encryption);
+
+        $receivables->updateReceivableAmount($receivableId, 5300);
+
+        $settlement = $allocations->settlementFor($this->freshReceivable($receivableId));
+        $this->assertSame(ReceivableSettlement::STATUS_PARTIAL, $settlement->status);
+        $this->assertSame(300, $settlement->amountRemainingCents());
+        $this->assertSame(ReceivableSettlement::REFUND_DONE, $settlement->refundState);
+        $open = $this->familyPayments()->getOpenPayments($this->memberIds['Lucie']);
+        $this->assertCount(1, $open, 'still « à payer »');
+        $this->assertSame(300, $open[0]->amountRemainingCents);
+        $found = $this->attachSearch()->search($accountId, \Core\Security\Role::ADMIN, '');
+        $this->assertSame([[$receivableId, 300]], array_map(
+            static fn(array $row): array => [$row['id'], $row['remaining_cents']],
+            $found
+        ));
+
+        $receivables->updateReceivableAmount($receivableId, 5000, true);
+        $this->assertSame(
+            ReceivableSettlement::STATUS_PAID,
+            $allocations->settlementFor($this->freshReceivable($receivableId))->status
+        );
+        $this->assertSame([], $this->familyPayments()->getOpenPayments($this->memberIds['Lucie']));
+
+        $receivables->updateReceivableAmount($receivableId, 4500, true);
+
+        $this->assertSame($before, $this->picture($allocations->settlementFor($this->freshReceivable($receivableId))));
+    }
+
+    /**
+     * Review of #1592: a receivable created on the account after the purge
+     * took its locks, and handed an old movement of the purged year. The
+     * purge holds the year's movements too, and every allocation gesture
+     * locks its movement before writing: the gesture waits for the purge
+     * to commit, finds the movement gone, and is refused with a sentence —
+     * no foreign key error, and no allocation lost unfrozen.
+     *
+     * Three processes: this one holds the link between the old credit and
+     * its receipt, so the purge — run for real in a second process —
+     * stops inside its locked phase after reading the shares and before
+     * deleting the movement; the third creates the receivable and
+     * allocates while the purge waits there. Without the movements' lock
+     * that allocation went straight through, and the delete then took it.
+     */
+    public function testAnAllocationOntoAMovementBeingPurgedWaitsThenIsRefusedCleanly(): void
+    {
+        // An old credit with a receipt: the purge deletes the receipt's
+        // link to it after reading the shares and before deleting the
+        // movement — the window this test needs the purge to stop in.
+        [$movementId] = $this->anOrphanedReceipt(45.0);
+        $accountId = (int) $this->pdo->query("SELECT account_id FROM finance_transactions WHERE id = {$movementId}")
+            ->fetchColumn();
+        $database = (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn();
+        $holder = self::productionEngineConnection($database)->getPdo();
+        $holder->beginTransaction();
+        $holder->prepare('SELECT * FROM finance_transaction_attachments WHERE transaction_id = ? FOR UPDATE')
+            ->execute([$movementId]);
+
+        $purge = $this->phpProcess(<<<'PHP'
+            [, $host, $port, $database, $user, $password, $storage] = $argv;
+            $connection = new Core\Database\Connection($host, (int) $port, $database, $user, $password);
+            $pdo = $connection->getPdo();
+            $pdo->exec('SET SESSION innodb_lock_wait_timeout = 30');
+            $none = static fn (string $class): object => (new ReflectionClass($class))->newInstanceWithoutConstructor();
+            $context = new Core\Scheduler\TaskContext(
+                $connection,
+                new Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)),
+                $none(Core\Mail\MailService::class),
+                new Core\Journal\JournalService(new Core\Journal\JournalRepository($pdo)),
+                new Core\Config\SettingService(new Core\Config\SettingRepository($pdo)),
+                $none(Core\Security\UserAccountRepository::class),
+                $storage
+            );
+            (new Modules\Finance\Task\PurgeOldMovementsHandler())->handle([], $context);
+            fwrite(STDOUT, "PURGED\n");
+            PHP, [$this->storagePath]);
+        $this->awaitStatement(
+            'DELETE FROM finance_transaction_attachments',
+            'the purge did not stop at the receipt, past the shares',
+            $purge
+        );
+
+        $allocation = $this->phpProcess(<<<'PHP'
+            [, $host, $port, $database, $user, $password, $account, $movement] = $argv;
+            $pdo = (new Core\Database\Connection($host, (int) $port, $database, $user, $password))->getPdo();
+            $pdo->exec('SET SESSION innodb_lock_wait_timeout = 30');
+            $encryption = new Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+            $receivables = new Modules\Finance\Repository\ExpectedReceivableRepository($pdo, $encryption);
+            $receivable = $receivables->create(
+                'finance', 99, (int) $account, 4500, Modules\Finance\Service\StructuredCommunicationService::format('2000000001'), null
+            );
+            try {
+                Tests\Modules\Finance\FinanceTestHelper::allocationService($pdo, $encryption, $receivables)
+                    ->allocate((int) $movement, $receivable, 4500, Core\Security\Role::INTENDANT, 9);
+                fwrite(STDOUT, "ALLOCATED\n");
+            } catch (Modules\Finance\Api\FinanceException $e) {
+                fwrite(STDOUT, 'REFUSED ' . $e->getMessage() . "\n");
+            } catch (Throwable $e) {
+                fwrite(STDOUT, 'ERROR ' . $e::class . ' ' . $e->getMessage() . "\n");
+            }
+            PHP, [(string) $accountId, (string) $movementId]);
+        $this->awaitStatement(
+            'SELECT id FROM finance_transactions WHERE id = ? FOR UPDATE',
+            'the allocation did not wait on the movement',
+            $allocation
+        );
+
+        $holder->rollBack();
+        $purged = stream_get_contents($purge['out']);
+        $refusal = stream_get_contents($allocation['out']);
+        $purgeErrors = stream_get_contents($purge['err']);
+        proc_close($purge['process']);
+        proc_close($allocation['process']);
+
+        $this->assertSame("PURGED\n", $purged, $purgeErrors);
+        $this->assertStringStartsWith("REFUSED Ce mouvement n'existe plus", $refusal);
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_transactions')->fetchColumn());
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_receivable_allocations')->fetchColumn());
+        $created = (int) $this->pdo->query("SELECT id FROM finance_expected_receivables WHERE source_reference_id = 99")
+            ->fetchColumn();
+        $this->assertGreaterThan(0, $created, 'the receivable itself was created');
+        $this->assertSame(
+            ReceivableSettlement::STATUS_UNPAID,
+            FinanceTestHelper::allocationService($this->pdo, $this->encryption)
+                ->settlementFor($this->freshReceivable($created))->status,
+            'never paid by a movement that is gone, so nothing was lost'
+        );
+    }
+
+    /**
+     * A PHP process running $code with the connection's credentials and
+     * $arguments after them, from the repository root.
+     *
+     * @param list<string> $arguments
+     * @return array{process: resource, out: resource, err: resource}
+     */
+    private function phpProcess(string $code, array $arguments): array
+    {
+        $credentials = self::productionEngineCredentials();
+        $process = proc_open(
+            [
+                PHP_BINARY, '-r', "require 'vendor/autoload.php';\n" . $code, '--',
+                $credentials['host'], (string) $credentials['port'],
+                (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn(),
+                $credentials['user'], $credentials['password'],
+                ...$arguments,
+            ],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            dirname(__DIR__, 4)
+        );
+        $this->assertIsResource($process);
+
+        return ['process' => $process, 'out' => $pipes[1], 'err' => $pipes[2]];
+    }
+
+    /**
+     * Waits (ten seconds at most) until a connection to this database is
+     * executing a statement starting with $statement — a process blocked
+     * on a lock sits there until the lock is released.
+     *
+     * @param array{process: resource, out: resource, err: resource} $process the one expected to be waiting
+     */
+    private function awaitStatement(string $statement, string $failure, array $process): void
+    {
+        $deadline = microtime(true) + 10;
+        $find = $this->pdo->prepare(
+            "SELECT COUNT(*) FROM information_schema.PROCESSLIST
+             WHERE DB = DATABASE() AND COMMAND = 'Execute' AND INFO LIKE ?"
+        );
+        while (microtime(true) < $deadline) {
+            $find->execute([$statement . '%']);
+            if ((int) $find->fetchColumn() > 0) {
+                usleep(200000); // settled in its wait rather than passing through
+
+                return;
+            }
+            if (!proc_get_status($process['process'])['running']) {
+                $this->fail($failure . ': ' . stream_get_contents($process['out']) . stream_get_contents($process['err']));
+            }
+            usleep(50000);
+        }
+        $this->fail($failure . ' within ten seconds');
+    }
+
+    private function attachSearch(): \Modules\Finance\Service\ReceivableSearchService
+    {
+        return new \Modules\Finance\Service\ReceivableSearchService(
+            $this->receivables(),
+            new \Modules\Finance\Repository\ReceivableAllocationRepository($this->pdo),
+            new AccountRepository($this->pdo, $this->encryption),
+            new \Modules\Finance\Service\AccountVisibility(\Modules\Finance\Service\TreasurerScope::systemCaller()),
+            static fn (array $memberIds): array => []
+        );
+    }
+
+    /**
      * Review of #1592: the purge holds every receivable of the account
      * before it reads what the movements paid. The premise, on the engine
      * that locks: while the purge's lock is held, a second connection can
@@ -655,7 +870,7 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
     /**
      * @return array{int, int, int, string} the movement, its receipt, the receipt's file and the blob's path
      */
-    private function anOrphanedReceipt(): array
+    private function anOrphanedReceipt(float $amount = -10.0): array
     {
         $this->pdo->exec(
             "INSERT INTO scout_years (label, start_date, end_date) VALUES ('2014-2015', '2014-09-01', '2015-08-31')"
@@ -664,7 +879,7 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
         $accountId = (new AccountRepository($this->pdo, $this->encryption))
             ->create('Compte', Account::TYPE_BANK, null, null, null, 'intendant');
         $transactionId = (new TransactionRepository($this->pdo, $this->encryption))->create(
-            $accountId, $fiscalYearId, 'ref-1', '2015-01-01', 'x', -10.0, null, null, Transaction::SOURCE_MANUAL, null
+            $accountId, $fiscalYearId, 'ref-1', '2015-01-01', 'x', $amount, null, null, Transaction::SOURCE_MANUAL, null
         );
         $files = new FileRepository($this->pdo);
         $fileId = (new EncryptedFileStorageService($files, $this->encryption, $this->storagePath))

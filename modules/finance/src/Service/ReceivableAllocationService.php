@@ -64,6 +64,13 @@ use Modules\Finance\Repository\TransactionRepository;
  */
 class ReceivableAllocationService
 {
+    /**
+     * A gesture whose movement disappeared while it waited on its lock —
+     * the monthly purge of a fiscal year out of retention (issue #1442).
+     */
+    private const MOVEMENT_GONE = "Ce mouvement n'existe plus : il a été supprimé entre-temps, par exemple par la "
+        . 'purge automatique des mouvements anciens. Rien n\'a été imputé.';
+
     public function __construct(
         private ExpectedReceivableRepository $receivableRepository,
         private ReceivableAllocationRepository $allocationRepository,
@@ -494,7 +501,9 @@ class ReceivableAllocationService
      */
     private function writeAutomaticRefund(int $receivableId, Transaction $debit, int $designatedCents): ?array
     {
-        $this->transactionRepository->lockForUpdate($debit->id);
+        if (!$this->transactionRepository->lockForUpdate($debit->id)) {
+            return null; // purged while this pass waited on it
+        }
 
         $receivable = $this->receivableRepository->findById($receivableId, $this->currentReads());
         if ($receivable === null) {
@@ -573,7 +582,9 @@ class ReceivableAllocationService
      */
     private function writeAutomaticPayment(int $receivableId, Transaction $credit): ?array
     {
-        $this->transactionRepository->lockForUpdate($credit->id);
+        if (!$this->transactionRepository->lockForUpdate($credit->id)) {
+            return null; // purged while this pass waited on it
+        }
 
         $receivable = $this->receivableRepository->findById($receivableId, $this->currentReads());
         if ($receivable === null) {
@@ -868,7 +879,9 @@ class ReceivableAllocationService
         int $amountCents,
         ?int $actorUserAccountId
     ): void {
-        $this->transactionRepository->lockForUpdate($transactionId);
+        if (!$this->transactionRepository->lockForUpdate($transactionId)) {
+            throw new FinanceException(self::MOVEMENT_GONE);
+        }
 
         $receivable = $this->receivableRepository->findById($receivableId, $this->currentReads());
         $transaction = $this->transactionRepository->findById($transactionId);
@@ -990,7 +1003,9 @@ class ReceivableAllocationService
         int $amountCents,
         ?int $actorUserAccountId
     ): void {
-        $this->transactionRepository->lockForUpdate($transactionId);
+        if (!$this->transactionRepository->lockForUpdate($transactionId)) {
+            throw new FinanceException(self::MOVEMENT_GONE);
+        }
         $current = $this->currentReads();
 
         $receivable = $this->receivableRepository->findById($receivableId, $current);
@@ -1114,7 +1129,9 @@ class ReceivableAllocationService
         return $this->receivableRepository->withReceivableLocked(
             $receivable->id,
             function () use ($receivable, $transactionId, $sinceDate, $actorUserAccountId): int {
-                $this->transactionRepository->lockForUpdate($transactionId);
+                if (!$this->transactionRepository->lockForUpdate($transactionId)) {
+                    throw new FinanceException(self::MOVEMENT_GONE);
+                }
 
                 $current = $this->receivableRepository->findById($receivable->id, $this->currentReads());
                 if ($current === null) {
@@ -1280,7 +1297,9 @@ class ReceivableAllocationService
         return $this->receivableRepository->withReceivableLocked(
             $receivable->id,
             function () use ($receivable, $transactionId, $amountCents, $sinceDate, $actorUserAccountId): int {
-                $this->transactionRepository->lockForUpdate($transactionId);
+                if (!$this->transactionRepository->lockForUpdate($transactionId)) {
+                    throw new FinanceException(self::MOVEMENT_GONE);
+                }
 
                 $current = $this->receivableRepository->findById($receivable->id, $this->currentReads());
                 if ($current === null) {
@@ -1341,7 +1360,9 @@ class ReceivableAllocationService
         return $this->receivableRepository->withReceivableLocked(
             $receivable->id,
             function () use ($receivable, $transactionId): int {
-                $this->transactionRepository->lockForUpdate($transactionId);
+                if (!$this->transactionRepository->lockForUpdate($transactionId)) {
+                    throw new FinanceException(self::MOVEMENT_GONE);
+                }
 
                 $current = $this->receivableRepository->findById($receivable->id, $this->currentReads());
                 if ($current === null) {
@@ -1537,7 +1558,9 @@ class ReceivableAllocationService
                 continue;
             }
 
-            $this->transactionRepository->lockForUpdate($transaction->id);
+            if (!$this->transactionRepository->lockForUpdate($transaction->id)) {
+                continue; // purged meanwhile: nothing left on it to draw
+            }
             $available = $this->unallocatedCentsOf($transaction, $this->currentReads());
             if ($available <= 0) {
                 continue;
@@ -1694,11 +1717,19 @@ class ReceivableAllocationService
         return $receivables;
     }
 
-    /** What of a receivable's frozen money it absorbs: all of it, up to what is due. */
+    /**
+     * What of a receivable's frozen money it absorbs: what it absorbed, plus
+     * the frozen surplus LESS the frozen refunds — money that went back to
+     * the payer pays nothing — up to what is due. Stable under its own
+     * rewrite: once absorbed, the surplus left equals the refunds, so a
+     * second pass computes the same split, and lowering the amount gives
+     * back exactly what raising it absorbed.
+     */
     private static function frozenSplit(ExpectedReceivable $receivable): int
     {
         return min(
-            $receivable->purgedAllocatedCents + $receivable->purgedSurplusCents,
+            $receivable->purgedAllocatedCents
+                + max(0, $receivable->purgedSurplusCents - $receivable->purgedRefundedCents),
             max(0, $receivable->amountDueCents)
         );
     }
@@ -1845,7 +1876,7 @@ class ReceivableAllocationService
             // naming it left unabsorbed — so the refunds frozen with it
             // are measured against the surplus they gave back.
             $designated = $allocated + $receivable->purgedSurplusCents;
-            $grossOverpaid = max(0, $designated - $receivable->amountDueCents);
+            $grossOverpaid = self::grossOverpaid($receivable, $designated);
 
             $settlements[$receivable->id] = new ReceivableSettlement(
                 receivableId: $receivable->id,
@@ -1997,8 +2028,8 @@ class ReceivableAllocationService
                 $designated += self::toCents($transaction->amount) - ($usedByTransaction[$transaction->id] ?? 0);
             }
 
-            $overpaid = max(0, $designated - $receivable->amountDueCents - $refunded);
-            $grossOverpaid = max(0, $designated - $receivable->amountDueCents);
+            $grossOverpaid = self::grossOverpaid($receivable, $designated);
+            $overpaid = max(0, $grossOverpaid - $refunded);
 
             $settlements[$receivable->id] = new ReceivableSettlement(
                 receivableId: $receivable->id,
@@ -2191,6 +2222,20 @@ class ReceivableAllocationService
         }
 
         return $total;
+    }
+
+    /**
+     * What arrived beyond what is due, before any refund. Never less than
+     * the surplus still frozen on the receivable (issue #1442): a raised
+     * amount absorbs the frozen surplus only up to the frozen refunds, so
+     * what is left of it is exactly what went back — the refunds stay
+     * refunded against it rather than against a surplus the raise made
+     * disappear. Without a purge, the frozen surplus is 0 and this is
+     * what arrived less what is due.
+     */
+    private static function grossOverpaid(ExpectedReceivable $receivable, int $designatedCents): int
+    {
+        return max(0, $designatedCents - $receivable->amountDueCents, $receivable->purgedSurplusCents);
     }
 
     /**

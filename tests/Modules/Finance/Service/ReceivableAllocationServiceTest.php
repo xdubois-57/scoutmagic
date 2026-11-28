@@ -670,6 +670,51 @@ class ReceivableAllocationServiceTest extends TestCase
     }
 
     /**
+     * Review of #1592: 45 € absorbed, 8 € of surplus, 3 € of it refunded —
+     * 50 € kept. Raised to 53 €, the frozen surplus is absorbed only up to
+     * what was kept: 3 € remain due, the 3 € refunded stay refunded
+     * against the 3 € of surplus left. Raised to 50 €, it is paid; lowered
+     * back, it reads as before.
+     */
+    public function testARaisedAmountNeverAbsorbsWhatTheFrozenRefundsGaveBack(): void
+    {
+        $id = $this->receivable(4500, '+++123/4567/89012+++');
+        $this->receivables->addPurgedAllocations($id, 4500, 800, 300);
+        $receivableService = FinanceTestHelper::receivableService($this->pdo, $this->encryption, $this->receivables);
+        $before = $this->settlement($id);
+
+        $receivableService->updateReceivableAmount($id, 5300);
+
+        $raised = $this->receivables->findById($id);
+        $this->assertNotNull($raised);
+        $this->assertSame([5000, 300, 300], [$raised->purgedAllocatedCents, $raised->purgedSurplusCents, $raised->purgedRefundedCents]);
+        $settlement = $this->settlement($id);
+        $this->assertSame(ReceivableSettlement::STATUS_PARTIAL, $settlement->status);
+        $this->assertSame(300, $settlement->amountRemainingCents(), 'the 3 € that went back are still due');
+        $this->assertSame(0, $settlement->amountOverpaidCents);
+        $this->assertSame(ReceivableSettlement::REFUND_DONE, $settlement->refundState, 'the refund stays a refund');
+        $stored = $this->service->storedSettlementsFor([$raised])[$id];
+        $this->assertSame(300, $stored->amountRemainingCents());
+        $this->assertSame(ReceivableSettlement::REFUND_DONE, $stored->refundState);
+        $this->service->reconcileAccount($this->accountId);
+        $again = $this->receivables->findById($id);
+        $this->assertNotNull($again);
+        $this->assertSame(5000, $again->purgedAllocatedCents, 'a second pass computes the same split');
+
+        $receivableService->updateReceivableAmount($id, 5000, true);
+        $this->assertSame(ReceivableSettlement::STATUS_PAID, $this->settlement($id)->status);
+
+        $receivableService->updateReceivableAmount($id, 4500, true);
+        $after = $this->settlement($id);
+        $this->assertSame(
+            [$before->amountAllocatedCents, $before->amountDesignatedCents, $before->amountRefundedCents,
+                $before->amountOverpaidCents, $before->status, $before->refundState],
+            [$after->amountAllocatedCents, $after->amountDesignatedCents, $after->amountRefundedCents,
+                $after->amountOverpaidCents, $after->status, $after->refundState]
+        );
+    }
+
+    /**
      * What the purge freezes (issue #1442) is what settlementsFor() reads
      * from those movements: the settled and refunded shares, and the
      * surplus left on a credit naming the receivable — but not the rest

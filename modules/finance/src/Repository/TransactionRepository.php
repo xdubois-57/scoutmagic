@@ -130,14 +130,41 @@ class TransactionRepository
      * ExpectedReceivableRepository::withReceivableLocked(). SQLite
      * serialises writers on its own and has no `FOR UPDATE`.
      */
-    public function lockForUpdate(int $id): void
+    public function lockForUpdate(int $id): bool
+    {
+        if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+            return true;
+        }
+
+        $lock = $this->pdo->prepare('SELECT id FROM finance_transactions WHERE id = ? FOR UPDATE');
+        $lock->execute([$id]);
+
+        // A locking read sees what is committed: false when the movement
+        // is gone — typically purged by Task\PurgeOldMovementsHandler while
+        // this gesture waited on its lock (issue #1442). The caller must
+        // then write nothing, or the allocation would name a movement
+        // that no longer exists.
+        return $lock->fetchAll() !== [];
+    }
+
+    /**
+     * Locks every movement of one account in one fiscal year, in ascending
+     * id order — what Task\PurgeOldMovementsHandler holds, after the
+     * account's receivables, before reading what those movements paid
+     * (issue #1442). Any allocation gesture locks its movement before
+     * writing (lockForUpdate()), so one aimed at a movement being purged
+     * waits for the purge to commit and then finds it gone.
+     */
+    public function lockAccountFiscalYear(int $accountId, int $fiscalYearId): void
     {
         if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite') {
             return;
         }
 
-        $lock = $this->pdo->prepare('SELECT id FROM finance_transactions WHERE id = ? FOR UPDATE');
-        $lock->execute([$id]);
+        $lock = $this->pdo->prepare(
+            'SELECT id FROM finance_transactions WHERE account_id = ? AND fiscal_year_id = ? ORDER BY id ASC FOR UPDATE'
+        );
+        $lock->execute([$accountId, $fiscalYearId]);
         $lock->fetchAll();
     }
 

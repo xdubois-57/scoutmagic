@@ -185,24 +185,27 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
             return;
         }
 
-        // Every receivable of the account, locked in ascending id order
-        // before anything is read (issue #1442, review of #1592): a
-        // person detaching a payment between the read of the shares and
-        // their freeze would otherwise see the payment frozen as settled,
-        // then its movement deleted, with nothing left to correct.
-        // Receivables first and movements after — the DELETE below takes
-        // the movements' rows last — is the order every allocation path
-        // takes (ARCHITECTURE.md §8.81), so the purge cannot wait on a
-        // gesture in a circle. The lock opens the transaction itself, at
-        // READ COMMITTED, so every read under it sees what the lock's
-        // previous holder committed.
+        // Every receivable of the account, then every movement of the
+        // purged year, each locked in ascending id order before anything
+        // is read (issue #1442, review of #1592). Without the receivables,
+        // a person detaching a payment between the read of the shares and
+        // their freeze would see it frozen as settled, then its movement
+        // deleted. Without the movements, a receivable created after the
+        // first lock could be handed an old movement of the year (every
+        // allocation gesture locks its movement before writing) and lose
+        // that allocation to the delete, unfrozen; with them, the gesture
+        // waits for the purge to commit, finds the movement gone and
+        // writes nothing. Receivables, then movements, is the order every
+        // allocation path takes (ARCHITECTURE.md §8.81), so the purge
+        // cannot wait on a gesture in a circle. The lock opens the
+        // transaction itself, at READ COMMITTED, so every read under it
+        // sees what the lock's previous holder committed.
         /** @var array{attachments: array<int, true>, transactions: int, receivables: int} $purged */
         $purged = $receivableRepository->withAccountReceivablesLocked(
             $account->id,
             function () use (
                 $account,
                 $fiscalYear,
-                $transactionIds,
                 $transactionRepository,
                 $transactionAttachmentRepository,
                 $checkpointRepository,
@@ -211,6 +214,10 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
                 $allocationRepository,
                 $allocationService
             ): array {
+                $transactionRepository->lockAccountFiscalYear($account->id, $fiscalYear->id);
+                // Read again under the locks: what is purged is what is held.
+                $transactionIds = $transactionRepository->findIdsByAccountAndFiscalYear($account->id, $fiscalYear->id);
+
                 // Computed before any deletion — the ledger's own opinion of
                 // the balance at the fiscal year's end, seeding continuity.
                 $consolidatedBalance = $balanceService->getBalanceAt(
