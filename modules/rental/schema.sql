@@ -254,7 +254,9 @@ CREATE TABLE IF NOT EXISTS rental_asset_managers (
     -- their tracking page. This NEVER means "publicly visible" — no
     -- manager's name, phone or email is ever shown to the public
     -- (roadmap §6.6). It only widens the audience from "internal" to
-    -- "internal + this booking's renter".
+    -- "internal + the renter of a CONFIRMED booking": anyone who fills in
+    -- the public form gets a tracking page, so a mere request shows none
+    -- (#1538, RentalBooking::showsRenterContacts()).
     is_renter_contact TINYINT(1) NOT NULL DEFAULT 0,
     -- Set to 0 by Service\RentalDeskImportListener when a Desk import no
     -- longer lists the member, and back to 1 if they reappear. Never

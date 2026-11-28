@@ -195,25 +195,45 @@ class AvailabilityCalculator
         \DateTimeImmutable $departure,
         BillingUnit $billingUnit
     ): array {
+        $bounds = $this->stayBounds($arrival, $departure, $billingUnit);
+        if ($bounds === null) {
+            return [];
+        }
+
+        $days = [];
+        for ($day = $bounds[0]; $day <= $bounds[1]; $day = $day->modify('+1 day')) {
+            $days[] = $day;
+        }
+
+        return $days;
+    }
+
+    /**
+     * The first and last day a stay holds, or null when it holds none —
+     * {@see daysCoveredByStay()} without walking the days in between, so a
+     * caller can clip a stay of any length to the window it shows (#1538).
+     *
+     * @return array{0: \DateTimeImmutable, 1: \DateTimeImmutable}|null
+     */
+    private function stayBounds(
+        \DateTimeImmutable $arrival,
+        \DateTimeImmutable $departure,
+        BillingUnit $billingUnit
+    ): ?array {
         $start = $arrival->setTime(0, 0);
         $end = $departure->setTime(0, 0);
 
         if ($end < $start) {
-            return [];
+            return null;
         }
 
         $last = $billingUnit->isNightBased() ? $end->modify('-1 day') : $end;
         if ($last < $start) {
             // Same-day, nights model: no night is taken, so nothing is held.
-            return $billingUnit->isNightBased() ? [] : [$start];
+            return $billingUnit->isNightBased() ? null : [$start, $start];
         }
 
-        $days = [];
-        for ($day = $start; $day <= $last; $day = $day->modify('+1 day')) {
-            $days[] = $day;
-        }
-
-        return $days;
+        return [$start, $last];
     }
 
     /**
@@ -282,11 +302,16 @@ class AvailabilityCalculator
             );
         }
 
-        if ($constraints->maxNights > 0 && $nights > $constraints->maxNights) {
+        // Never above BookingConstraints::MAX_STAY_NIGHTS, even for an asset
+        // with no maximum of its own (#1538), and a stay too long is not
+        // then walked day by day to say whether it is free as well.
+        $longest = $constraints->longestStay();
+        $tooLong = $nights > $longest;
+        if ($tooLong) {
             $errors[] = sprintf(
                 'La durée maximum est de %d nuit%s.',
-                $constraints->maxNights,
-                $constraints->maxNights > 1 ? 's' : ''
+                $longest,
+                $longest > 1 ? 's' : ''
             );
         }
 
@@ -334,7 +359,8 @@ class AvailabilityCalculator
                 $totalUnits > 1 ? 'nt' : ''
             );
         } elseif (
-            $this->daysCoveredByStay($start, $end, $billingUnit) !== []
+            !$tooLong
+            && $this->stayBounds($start, $end, $billingUnit) !== null
             && !$this->isRangeAvailable(
                 $start,
                 $end,
@@ -405,7 +431,7 @@ class AvailabilityCalculator
         $from = $first->modify('-7 days');
         $to = $first->modify('last day of this month')->modify('+7 days');
 
-        $selectedDays = $this->selectedDays($selection, $billingUnit);
+        $selectedDays = $this->selectedDays($selection, $billingUnit, $from, $to);
         $states = [];
 
         for ($day = $from; $day <= $to; $day = $day->modify('+1 day')) {
@@ -598,11 +624,19 @@ class AvailabilityCalculator
     }
 
     /**
+     * The selected days inside [$from, $to] — the window the grid shows,
+     * and only that: a selection of any length costs the days on screen,
+     * never the whole stay (#1538).
+     *
      * @param array{0: string, 1: string|null}|null $selection
      * @return array<string, true>
      */
-    private function selectedDays(?array $selection, BillingUnit $billingUnit): array
-    {
+    private function selectedDays(
+        ?array $selection,
+        BillingUnit $billingUnit,
+        \DateTimeImmutable $from,
+        \DateTimeImmutable $to
+    ): array {
         if ($selection === null || $selection[0] === '') {
             return [];
         }
@@ -624,8 +658,12 @@ class AvailabilityCalculator
         }
 
         $days = [];
-        foreach ($this->daysCoveredByStay($arrival, $departure, $billingUnit) as $day) {
-            $days[$day->format('Y-m-d')] = true;
+        $bounds = $this->stayBounds($arrival, $departure, $billingUnit);
+        if ($bounds !== null) {
+            $last = min($bounds[1], $to);
+            for ($day = max($bounds[0], $from); $day <= $last; $day = $day->modify('+1 day')) {
+                $days[$day->format('Y-m-d')] = true;
+            }
         }
 
         // The departure day is shown as part of the selection even in a

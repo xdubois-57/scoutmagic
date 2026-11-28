@@ -196,6 +196,17 @@ class RentalRetentionService
             $this->deleteStoredFile($fileId);
         }
 
+        // And whatever else is still filed under the booking: an upload
+        // stored, then refused before anything listed it — the copies a
+        // renter sent at the same instant as the one that was kept, before
+        // #1538 discarded them — is a signed contract nobody can see, and
+        // would otherwise outlive the booking it belonged to.
+        foreach (
+            $this->fileRepository?->findIdsByOwner(RentalDocumentService::OWNER_TYPE, $booking->id) ?? [] as $fileId
+        ) {
+            $this->deleteStoredFile($fileId);
+        }
+
         $this->reminderRepository->forgetSubject('booking', $booking->id);
 
         // Finance lives in its own tables, so nothing about this booking

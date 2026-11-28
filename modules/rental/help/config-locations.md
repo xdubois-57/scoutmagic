@@ -52,7 +52,8 @@ Cherchez un membre par nom ou totem : la liste montre nom, section et
 fonction — jamais d'adresse. Seuls les membres ayant l'âge minimum
 configuré sont proposés : un gestionnaire accède aux identités des
 locataires, à l'argent et aux contrats. L'interrupteur « Contact du
-locataire » décide qui apparaît sur la page de suivi du locataire.
+locataire » décide qui apparaît sur la page de suivi du locataire, une
+fois sa réservation confirmée — jamais sur une simple demande.
 
 Un gestionnaire absent du dernier import de la fédération est signalé
 « Désactivé » : son accès est coupé mais sa désignation conservée —

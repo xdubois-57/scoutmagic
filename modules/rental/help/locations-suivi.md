@@ -19,10 +19,14 @@ lien reçu par e-mail est votre accès. Conservez-le — c'est le seul.
 ## Ce que la page montre
 
 En haut, où en est votre demande et ce qui est attendu de vous. Puis
-votre contrat, votre paiement, vos dates, le prix ligne par ligne, et
-les personnes de l'unité à contacter, avec le numéro d'urgence pour la
-durée du séjour. Tant qu'aucun tarif n'est publié, la page écrit « Tarif
-sur demande ».
+votre contrat, votre paiement, vos dates et le prix ligne par ligne.
+Tant qu'aucun tarif n'est publié, la page écrit « Tarif sur demande ».
+
+Une fois votre réservation **confirmée**, la page montre aussi les
+personnes de l'unité à contacter, avec le numéro d'urgence pour la durée
+du séjour ; ils restent affichés trente jours après votre départ. Avant
+la confirmation, pour toute question, répondez simplement à l'un des
+e-mails reçus au sujet de votre demande.
 
 ## Votre contrat
 

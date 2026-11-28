@@ -21,6 +21,9 @@ use Modules\Rental\Pricing\PriceQuote;
  */
 final class RentalBooking
 {
+    /** How long a closed stay's renter still sees the contacts ({@see showsRenterContacts()}). */
+    public const CONTACTS_AFTER_DEPARTURE_DAYS = 30;
+
     public function __construct(
         public readonly int $id,
         public readonly int $assetId,
@@ -290,6 +293,32 @@ final class RentalBooking
             units: max(1, $this->units),
             reference: $this->reference
         );
+    }
+
+    /**
+     * Whether the renter may see the asset's renter contacts and emergency
+     * number — on their tracking page and in their feed (#1538).
+     *
+     * Only once the unit has committed: anyone who fills in the public form
+     * lands on a tracking page, so before confirmation these would be a
+     * manager's personal address and mobile handed to an unknown visitor.
+     * Until then the renter reaches the unit by replying to its e-mails.
+     * A closed stay keeps them for CONTACTS_AFTER_DEPARTURE_DAYS after the
+     * departure — the deposit and the balance are still being settled.
+     */
+    public function showsRenterContacts(\DateTimeImmutable $now): bool
+    {
+        if ($this->status === BookingStatus::CONFIRMED) {
+            return true;
+        }
+        if ($this->status !== BookingStatus::CLOSED) {
+            return false;
+        }
+
+        $until = (new \DateTimeImmutable($this->departureDate))
+            ->modify('+' . self::CONTACTS_AFTER_DEPARTURE_DAYS . ' days');
+
+        return $now->format('Y-m-d') <= $until->format('Y-m-d');
     }
 
     /**
