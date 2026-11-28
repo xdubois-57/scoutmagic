@@ -245,6 +245,24 @@ class ScoutYearRegistrationReviewServiceTest extends TestCase
         ]);
     }
 
+    /**
+     * Issue #1435: the switch still on for 2027-2028 when the public year
+     * becomes 2027-2028. The journey's « Départs » step must not read the
+     * new target year's campaign as open — nobody opened it.
+     */
+    public function testASwitchLeftOnAcrossTheYearChangeIsNotTheNewTargetYearsOpenCampaign(): void
+    {
+        $this->campaign->open();
+        $nextPublicYear = (new ScoutYearService($this->pdo))->ensureYear('2027-2028');
+        $this->settingService->setInternal(ScoutYearResolver::SETTING_PUBLIC_YEAR, (string) $nextPublicYear);
+        $newTargetId = (new ScoutYearService($this->pdo))->ensureYear('2028-2029');
+
+        $this->assertSame(ReenrollmentCampaignState::NOT_STARTED, $this->review->reenrollmentCampaign(
+            $newTargetId,
+            new \DateTimeImmutable('2027-09-15')
+        )?->state);
+    }
+
     public function testNoDatesAndNoSwitchIsNoCampaign(): void
     {
         $this->settingService->setInternal(ReenrollmentCampaignService::SETTING_OPEN_AT, '', 'registration');
