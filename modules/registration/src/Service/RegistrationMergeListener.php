@@ -80,7 +80,10 @@ final class RegistrationMergeListener implements MemberMergeListener
             'member_id',
             $duplicateMemberId
         );
-        $items['demande(s) d\'inscription'] = $this->rows->count(
+        // Moved only when the kept identity holds no request of its own
+        // (onMembersMerged()); the preview, given the absorbed id alone,
+        // says so rather than promising it.
+        $items['demande(s) d\'inscription, si la fiche conservée n\'en a pas déjà une'] = $this->rows->count(
             'registration_requests',
             'linked_member_id',
             $duplicateMemberId

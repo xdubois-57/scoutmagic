@@ -121,4 +121,17 @@ final class RegistrationMergeListenerTest extends TestCase
         $stmt->execute([$third]);
         $this->assertSame([$this->kept, 99], json_decode((string) $stmt->fetchColumn(), true));
     }
+
+    /**
+     * A request linked to the absorbed identity moves only when the kept
+     * one holds none: the merge screen says so, rather than promising a
+     * move that a collision would not make.
+     */
+    public function testThePreviewSaysWhenARequestWouldFollow(): void
+    {
+        $preview = $this->listener->mergePreview($this->duplicate);
+
+        $this->assertArrayHasKey('demande(s) d\'inscription, si la fiche conservée n\'en a pas déjà une', $preview);
+        $this->assertArrayNotHasKey('demande(s) d\'inscription', $preview);
+    }
 }
