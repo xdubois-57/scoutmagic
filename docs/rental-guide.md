@@ -296,7 +296,8 @@ de ce contrat et celle du fichier reçu du locataire. L'empreinte du PDF
 final est inscrite au journal de la signature.
 
 **Sans Ghostscript pour le PHP du site** (ligne « Ghostscript (PHP du
-site) » de Santé de l'hébergement), la copie s'ouvre sans ses annotations
+site) » de Santé de l'hébergement), ou quand il échoue sur ce fichier
+(l'échec est noté au journal), la copie s'ouvre sans ses annotations
 ni ses champs remplis, et c'est ainsi qu'elle est contresignée : il faut
 l'avoir ouverte, puis cocher dans la fenêtre de signature que vous la
 contresignez telle qu'elle s'affiche. Une signature manquante se voit

@@ -19,8 +19,10 @@
   « Ouvrir la copie reçue » opens the copy as it will be countersigned
   (#1532, RentalManagementController::signedCopyForReview()): the renter's
   pages with their annotations and filled fields drawn in. Without
-  Ghostscript they come without them, which the step says, and the dialog
-  asks the manager to confirm it (`needs_review_confirmation`).
+  Ghostscript, or when it failed on the file, they come without them,
+  which the step says, and the dialog asks the manager to confirm it
+  (`needs_review_confirmation`, read from the stored review copy once it
+  exists).
 
   Requires `contract_step`, `asset`, `booking` and `booking_url`.
 #}
@@ -35,8 +37,9 @@
             </p>
             {% if contract_step.needs_review_confirmation|default(false) %}
                 <p class="text-body-secondary mb-2" data-review-without-ghostscript>
-                    Sans Ghostscript sur l'hébergement, la copie s'ouvre sans ses annotations ni ses champs remplis :
-                    c'est ainsi qu'elle sera contresignée. Ouvrez-la avant de contresigner.
+                    Cette copie s'ouvre sans ses annotations ni ses champs remplis (Ghostscript absent de
+                    l'hébergement, ou en échec sur ce fichier) : c'est ainsi qu'elle sera contresignée.
+                    Ouvrez-la avant de contresigner.
                 </p>
             {% endif %}
             <div class="d-flex flex-wrap gap-2 align-items-start">
@@ -52,7 +55,7 @@
                 has_stored_signature: contract_step.has_signature,
                 manage_return: booking_url,
                 form_attributes: { 'data-async': 'off' },
-                confirmation: contract_step.needs_review_confirmation|default(false) ? "J'ai ouvert la copie reçue et je la contresigne telle qu'elle s'affiche : sans Ghostscript sur l'hébergement, ses annotations et ses champs remplis n'y figurent pas." : '',
+                confirmation: contract_step.needs_review_confirmation|default(false) ? "J'ai ouvert la copie reçue et je la contresigne telle qu'elle s'affiche : ses annotations et ses champs remplis n'ont pas pu y être dessinés et n'y figurent pas." : '',
                 confirmation_name: 'review_confirmed',
             } only %}
             <details class="mt-2">

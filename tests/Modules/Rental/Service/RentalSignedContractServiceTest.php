@@ -1411,6 +1411,102 @@ class RentalSignedContractServiceTest extends TestCase
         $this->assertNull($this->documentRepository->findById($copy->id)?->reviewFileId);
     }
 
+    /**
+     * Ghostscript on the host, failing on this file: a non-zero exit, its
+     * timeout, « no page processed » — `rewriteForImport()` answers null.
+     */
+    private function failingGhostscript(): RentalSignedContractService
+    {
+        $rewriter = new class ($this->storagePath . '/temp') extends PdfCompressor {
+            public function ghostscriptAvailable(): bool
+            {
+                return true;
+            }
+
+            public function rewriteForImport(string $content): ?string
+            {
+                return null;
+            }
+        };
+
+        return $this->buildService(null, null, $rewriter);
+    }
+
+    /**
+     * Installing Ghostscript never makes things worse: when it fails on a
+     * PDF FPDI reads, the copy takes the path of a host without it —
+     * opened unflattened, confirmed, then countersigned, the page saying
+     * so — never refused. The failure is journaled, ids only.
+     */
+    public function testWhenGhostscriptFailsOnAFileTheCopyIsConfirmedAsWithoutIt(): void
+    {
+        $service = $this->failingGhostscript();
+        $booking = $this->booking();
+        $copy = $service->receiveCopy(
+            $booking,
+            $this->asset(),
+            $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve, Jeanne Martin'))
+        );
+
+        // Not made by the countersignature: the manager opens it first.
+        try {
+            $this->countersignWithANewSignature($booking, $copy->id, $service, true);
+            $this->fail('a copy nobody opened was countersigned');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString("Ouvrez d'abord la copie reçue", $e->getMessage());
+        }
+        $this->assertNull($this->documentRepository->findById($copy->id)?->reviewFileId);
+
+        $opened = $service->reviewFileOf($booking, $copy->id);
+        $fresh = $this->documentRepository->findById($copy->id);
+        $this->assertNotNull($fresh);
+        $this->assertSame($opened, $fresh->reviewFileId);
+        $this->assertFalse($fresh->reviewFlattened);
+        $this->assertTrue($service->reviewNeedsConfirmation($fresh), 'the dialog asks, from the stored review copy');
+
+        try {
+            $this->countersignWithANewSignature($booking, $copy->id, $service);
+            $this->fail('an unconfirmed copy was countersigned');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('Confirmez avoir relu la copie', $e->getMessage());
+        }
+        $this->assertNull($service->finalContract($booking->id));
+
+        $final = $this->countersignWithANewSignature($booking, $copy->id, $service, true);
+
+        $text = self::textOf($this->pathOf($final));
+        $this->assertStringContainsString('Signature du locataire', $text);
+        $this->assertStringContainsString('sans ses annotations ni ses champs de formulaire', $text);
+        $lines = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'rental_signed_copy_not_flattened'"
+        )->fetchAll();
+        $this->assertNotEmpty($lines);
+        $this->assertSame('warning', $lines[0]['level']);
+        $this->assertSame(
+            ['booking_id' => $booking->id, 'document_id' => $copy->id],
+            json_decode((string) $lines[0]['context'], true)
+        );
+    }
+
+    /** Ghostscript failing AND FPDI unable to read the file: refused, nothing kept. */
+    public function testAFileNeitherGhostscriptNorFpdiCanReadIsRefused(): void
+    {
+        $service = $this->failingGhostscript();
+        $booking = $this->booking();
+        $copy = $service->receiveCopy($booking, $this->asset(), $this->storedPdf(self::pdfWithACrossReferenceStream()));
+        $files = $this->storedFileCount();
+
+        try {
+            $service->reviewFileOf($booking, $copy->id);
+            $this->fail('a copy nothing could read was opened');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString("n'a pas pu être repris", $e->getMessage());
+        }
+
+        $this->assertSame($files, $this->storedFileCount());
+        $this->assertNull($this->documentRepository->findById($copy->id)?->reviewFileId);
+    }
+
     /** A copy's review copy goes with it when the document is deleted. */
     public function testDeletingACopyDeletesItsReviewCopy(): void
     {

@@ -17,7 +17,8 @@ use Tests\TestTwig;
 /**
  * The dashboard's « Contrat contresigné » step (#1532), through the real
  * Twig environment: « Ouvrir la copie reçue » opens the copy as it will be
- * countersigned, and, on a host without Ghostscript, the step says the copy
+ * countersigned, and, when its review copy is unflattened (no Ghostscript,
+ * or Ghostscript failed on the file), the step says the copy
  * opens without its annotations and the signature dialog asks the manager
  * to confirm it — a required box the server checks again.
  */
@@ -73,7 +74,8 @@ final class CountersignStepTemplateTest extends TestCase
         $html = $this->render(true);
 
         $this->assertStringContainsString('data-review-without-ghostscript', $html);
-        $this->assertStringContainsString("la copie s'ouvre sans ses annotations ni ses champs remplis", $html);
+        $this->assertStringContainsString("Cette copie s'ouvre sans ses annotations ni ses champs remplis", $html);
+        $this->assertStringContainsString('en échec sur ce fichier', $html);
         $this->assertMatchesRegularExpression(
             '#<input class="form-check-input" type="checkbox" name="review_confirmed" value="1"'
                 . ' id="countersign-41-confirmation" required>#',

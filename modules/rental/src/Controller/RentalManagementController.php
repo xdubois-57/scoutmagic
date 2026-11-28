@@ -1819,8 +1819,9 @@ class RentalManagementController extends AbstractController
             // The countersignature (#708, IT-16): the copy waiting for an
             // answer, and whether THIS manager has a signature to sign with.
             'pending_copy' => $pendingCopy,
-            // Without Ghostscript, the copy is countersigned as its pages
-            // stand without their annotations, once confirmed (#1532).
+            // Unflattened (no Ghostscript, or it failed on the file), the
+            // copy is countersigned without its annotations, once confirmed
+            // (#1532) — read from the stored review copy once it exists.
             'needs_review_confirmation' => $pendingCopy !== null
                 && $this->signedContractService->reviewNeedsConfirmation($pendingCopy),
             'refused_copy' => $this->signedContractService?->lastRefusedCopy($booking->id),
@@ -1899,7 +1900,7 @@ class RentalManagementController extends AbstractController
                 $signature,
                 $this->actorMemberId(),
                 new \DateTimeImmutable(),
-                // The box the dialog shows when the host has no Ghostscript
+                // The box the dialog shows for an unflattened review copy
                 // (#1532): the copy as opened, annotations left out, confirmed.
                 (string) $request->getBody('review_confirmed', '') === '1'
             );
@@ -1930,7 +1931,8 @@ class RentalManagementController extends AbstractController
      * — « Ouvrir la copie reçue » (#1532): the copy waiting for an answer as
      * it will be countersigned, never the file as it came. Its review copy
      * is made on the first opening — the renter's pages with their
-     * annotations and filled fields drawn in, or, without Ghostscript, as
+     * annotations and filled fields drawn in, or, when Ghostscript is
+     * absent or fails on the file, as
      * they stand — and the answer is a redirect to it through
      * `/files/{id}`, where `FileAccessGuard` and the booking's ownership
      * checker decide as for every document of the booking. A photo or a
@@ -4687,8 +4689,9 @@ class RentalManagementController extends AbstractController
             'final_contract' => $this->signedContractService?->finalContract($booking->id),
             'progress' => $progress,
             'has_signature' => $account !== null && ($this->personalSignatures?->has($account) ?? false),
-            // Without Ghostscript, the copy is countersigned as its pages
-            // stand without their annotations, once confirmed (#1532).
+            // Unflattened (no Ghostscript, or it failed on the file), the
+            // copy is countersigned without its annotations, once confirmed
+            // (#1532) — read from the stored review copy once it exists.
             'needs_review_confirmation' => $progress?->pendingCopy !== null
                 && ($this->signedContractService?->reviewNeedsConfirmation($progress->pendingCopy) ?? false),
             'max_refusal_length' => \Modules\Rental\Service\RentalSignedContractService::MAX_REFUSAL_LENGTH,

@@ -50,7 +50,8 @@ use Modules\Rental\Support;
  * sign » tool vanished from the contract signed by both parties, and a box
  * covering « 50,00 EUR » with « 500,00 EUR » showed the manager one price
  * and countersigned the other. The file the renter sent stays on file as
- * it came. Without Ghostscript the review copy is the pages as FPDI
+ * it came. Without Ghostscript, or when it fails on the file, the review
+ * copy is the pages as FPDI
  * imports them, annotations left out: the manager must have opened it,
  * and confirms it in the signature dialog, before anything is filed.
  *
@@ -932,7 +933,10 @@ class RentalSignedContractService
     /**
      * Whether countersigning this copy asks the manager to confirm the
      * review copy they opened (#1532): a PDF whose review copy is, or will
-     * be, its pages without their annotations and fields — no Ghostscript.
+     * be, its pages without their annotations and fields: kept so
+     * (`review_flattened` false — Ghostscript absent or failed on this
+     * file), or, before any is made, no Ghostscript on this host. A copy
+     * whose Ghostscript run fails at its first opening asks it from then on.
      * For the signature dialog, which then shows the box to tick.
      */
     public function reviewNeedsConfirmation(RentalDocument $copy): bool
@@ -947,9 +951,10 @@ class RentalSignedContractService
 
     /**
      * A PDF copy's review copy, made and kept when it does not exist yet —
-     * with Ghostscript, or, when `$withoutGhostscript`, from its pages as
-     * they are. Null for a photo or a scan, and for a PDF with no review
-     * copy that this call may not make.
+     * drawn by Ghostscript, or, when it is absent or fails on the file and
+     * `$withoutGhostscript` allows it, from its pages as they are. Null for
+     * a photo or a scan, and for a PDF with no review copy that this call
+     * may not make (`makeReview()`).
      *
      * Made outside every lock, then kept under the booking's: two managers
      * opening the copy at once keep the first, and the second's file goes.
@@ -968,15 +973,12 @@ class RentalSignedContractService
             return $existing;
         }
 
-        $flattened = $this->pdfRewriter->ghostscriptAvailable();
-        if (!$flattened && !$withoutGhostscript) {
+        $made = $this->makeReview($copy, $path, $withoutGhostscript);
+        if ($made === null) {
             return null;
         }
-        $fileId = $this->documents->storeReviewCopy(
-            $this->makeReview($path, $flattened),
-            'copie-relue-' . $copy->id . '.pdf',
-            $copy->bookingId
-        );
+        [$pdf, $flattened] = $made;
+        $fileId = $this->documents->storeReviewCopy($pdf, 'copie-relue-' . $copy->id . '.pdf', $copy->bookingId);
 
         // Every file stored here ends up linked to its copy or removed: a
         // copy gone meanwhile, a write that fails, or a review copy another
@@ -1044,7 +1046,7 @@ class RentalSignedContractService
     /**
      * The review copy a countersignature assembles, under the locks: the one
      * kept — made by `prepareReview()` before them, or when the manager
-     * opened the copy. Without Ghostscript it is the pages without their
+     * opened the copy. Unflattened (no Ghostscript, or it failed), it is the pages without their
      * annotations, and it is countersigned only once the manager has opened
      * it and confirmed it. Null for a photo or a scan.
      *
@@ -1064,8 +1066,8 @@ class RentalSignedContractService
         }
         if (!$review['flattened'] && !$confirmed) {
             throw new RentalException(
-                "Confirmez avoir relu la copie telle qu'elle sera contresignée : sans Ghostscript sur "
-                    . "l'hébergement, ses annotations et ses champs remplis n'y figurent pas."
+                "Confirmez avoir relu la copie telle qu'elle sera contresignée : ses annotations et ses "
+                    . "champs remplis n'ont pas pu y être dessinés et n'y figurent pas."
             );
         }
 
@@ -1073,36 +1075,71 @@ class RentalSignedContractService
     }
 
     /**
-     * The renter's pages as they will be countersigned, as one PDF: drawn
-     * by Ghostscript with their annotations and fields when `$flattened`,
-     * else imported as they are. Read back by FPDI here, so a file it could
-     * not assemble is refused now rather than at the countersignature.
+     * The renter's pages as they will be countersigned, as one PDF, and
+     * whether Ghostscript drew their annotations and fields into them.
+     * Read back by FPDI here, so a file it could not assemble is refused
+     * now rather than at the countersignature.
+     *
+     * **Ghostscript never makes things worse than its absence.** When it
+     * is there but fails on this file — a non-zero exit, its timeout, « no
+     * page processed » — the pages are imported as they are, exactly as on
+     * a host without it: unflattened, so the manager confirms them. Only a
+     * file FPDI cannot read either is refused. Null when the pages would
+     * be unflattened and `$withoutGhostscript` does not allow it: the
+     * manager must open them first.
+     *
+     * @return array{0: string, 1: bool}|null
+     * @throws RentalException
+     */
+    private function makeReview(RentalDocument $copy, string $path, bool $withoutGhostscript): ?array
+    {
+        $ghostscript = $this->pdfRewriter->ghostscriptAvailable();
+        if ($ghostscript) {
+            $drawn = $this->pdfRewriter->rewriteForImport((string) file_get_contents($path));
+            if ($drawn !== null) {
+                return [$this->importedPages($drawn), true];
+            }
+            $this->noteNotFlattened($copy);
+        }
+        if ($withoutGhostscript) {
+            return [$this->importedPages(null, $path), false];
+        }
+        // Ghostscript failed: a file FPDI cannot read either is refused now,
+        // with its reason; one it reads waits for the manager to open it.
+        if ($ghostscript) {
+            $this->importedPages(null, $path);
+        }
+
+        return null;
+    }
+
+    /**
+     * Pages imported by FPDI, from bytes or from a file.
      *
      * @throws RentalException
      */
-    private function makeReview(string $path, bool $flattened): string
+    private function importedPages(?string $bytes, ?string $path = null): string
     {
-        $source = $path;
         $temporary = null;
-        if ($flattened) {
-            $drawn = $this->pdfRewriter->rewriteForImport((string) file_get_contents($path));
-            $temporary = $drawn !== null ? tempnam(sys_get_temp_dir(), 'rental-copy-') : false;
-            if ($drawn === null || $temporary === false || file_put_contents($temporary, $drawn) === false) {
+        if ($bytes !== null) {
+            $temporary = tempnam(sys_get_temp_dir(), 'rental-copy-');
+            if ($temporary === false || file_put_contents($temporary, $bytes) === false) {
                 if (is_string($temporary)) {
                     @unlink($temporary);
                 }
                 throw new RentalException(self::UNREADABLE_PDF);
             }
-            $source = $temporary;
+            $path = $temporary;
         }
 
         try {
             $pages = new CountersignedContract();
-            $pages->addPdfPages($source);
+            $pages->addPdfPages((string) $path);
             $pdf = $pages->render();
         } catch (\Throwable $e) {
-            // Without Ghostscript, any PDF FPDI's free parser refuses — the
-            // compressed cross-references of a phone's scanner.
+            // A PDF FPDI's free parser refuses — the compressed
+            // cross-references of a phone's scanner — that Ghostscript did
+            // not re-write.
             throw new RentalException(self::UNREADABLE_PDF, 0, $e);
         } finally {
             if (is_string($temporary)) {
@@ -1112,6 +1149,22 @@ class RentalSignedContractService
         self::assertSendable($pdf);
 
         return $pdf;
+    }
+
+    /**
+     * Ghostscript is there and failed on this copy: said in the journal,
+     * ids only, so a host where it always fails is noticed.
+     */
+    private function noteNotFlattened(RentalDocument $copy): void
+    {
+        $this->journal->log(
+            'rental',
+            'rental_signed_copy_not_flattened',
+            'warning',
+            "Ghostscript n'a pas pu dessiner les annotations d'une copie signée : elle est relue et "
+                . 'contresignée sans elles, après confirmation.',
+            ['booking_id' => $copy->bookingId, 'document_id' => $copy->id]
+        );
     }
 
     /**
