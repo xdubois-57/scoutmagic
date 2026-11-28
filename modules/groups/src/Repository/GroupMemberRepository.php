@@ -55,6 +55,38 @@ class GroupMemberRepository
     }
 
     /**
+     * The moderator grants a merge will drop (issue #1462): both identities
+     * moderate the group, each bound to a DIFFERENT account. A membership
+     * holds one binding, so the kept identity's stays and the other
+     * account stops moderating the group — said to the caller, which
+     * journals it so an admin can grant it again. Read FOR UPDATE, inside
+     * the merge's transaction, like carryModeratorBinding().
+     *
+     * @return list<array{group_id: int, account_id: int}>
+     */
+    public function moderatorBindingsDroppedByMerge(int $keptMemberId, int $duplicateMemberId): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT d.group_id, d.moderator_user_account_id AS account_id
+             FROM discussion_group_members d
+             JOIN discussion_group_members k ON k.group_id = d.group_id AND k.member_id = ?
+             WHERE d.member_id = ? AND d.is_moderator = 1 AND d.moderator_user_account_id IS NOT NULL
+               AND k.is_moderator = 1 AND k.moderator_user_account_id IS NOT NULL
+               AND k.moderator_user_account_id <> d.moderator_user_account_id
+             ORDER BY d.group_id' . $this->forUpdate()
+        );
+        $stmt->execute([$keptMemberId, $duplicateMemberId]);
+
+        return array_map(
+            static fn(array $row): array => [
+                'group_id' => (int) $row['group_id'],
+                'account_id' => (int) $row['account_id'],
+            ],
+            $stmt->fetchAll(\PDO::FETCH_ASSOC)
+        );
+    }
+
+    /**
      * Idempotent on (group, member): inviting someone already invited
      * leaves the existing row (and its moderator flag) untouched rather
      * than failing on the unique index.

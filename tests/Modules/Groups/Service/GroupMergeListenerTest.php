@@ -163,4 +163,33 @@ final class GroupMergeListenerTest extends TestCase
             )
         );
     }
+
+    /**
+     * Both identities moderate the group, bound to two different accounts:
+     * a membership holds one binding, so the kept one's stays — and the
+     * account that stops moderating is journalled at warning, with what an
+     * admin needs to grant it again, never silently dropped.
+     */
+    public function testAModeratorBindingThatCannotBeKeptIsJournalledAtWarning(): void
+    {
+        $this->pdo->exec(
+            'INSERT INTO discussion_group_members (group_id, member_id, is_moderator, moderator_user_account_id)
+             VALUES (1, 10, 1, 5), (1, 20, 1, 7)'
+        );
+
+        $this->listener->onMembersMerged(10, 20);
+
+        $this->assertSame(5, (int) $this->pdo->query(
+            'SELECT moderator_user_account_id FROM discussion_group_members WHERE group_id = 1 AND member_id = 10'
+        )->fetchColumn());
+        $row = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'groups_merge_moderator_dropped'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+        $this->assertSame('warning', $row['level']);
+        $this->assertSame(
+            [['group_id' => 1, 'account_id' => 7]],
+            json_decode((string) $row['context'], true)['dropped']
+        );
+    }
 }

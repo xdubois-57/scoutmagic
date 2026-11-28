@@ -21,17 +21,19 @@ use Modules\Groups\Repository\PollRepository;
  * wrote stays theirs.
  *
  * **Collision rules:** a membership held by both identities in one group is
- * one membership, and the moderator one stays (the kept identity's on a
- * tie, taking the other's account binding when only that one was bound —
- * an unbound grant moderates nothing); a reaction or a report on the same
- * message is one, the kept identity's stays; what was last read in a group
- * is the later of the two. Each collision is journalled
- * (`groups_merge_collisions`), ids and counts only.
- * A poll ballot is keyed by `m:<member id>`, so PollRepository::mergeVoter()
- * rewrites that key too; a poll both identities answered keeps the kept
- * identity's ballots. Authorship, the invitation's « invité par » and a
- * group's creator simply follow. Rate-limit counters and the link
- * preview log are short-lived and stay where they are.
+ * one membership, and the moderator one stays (the kept identity's on a tie,
+ * taking the other's account binding when only that one was bound — an
+ * unbound grant moderates nothing; when both are bound to different
+ * accounts, the kept one's stays and the other is journalled at warning,
+ * `groups_merge_moderator_dropped`, group and account ids only); a reaction
+ * or a report on the same message is one, the kept identity's stays; what
+ * was last read in a group is the later of the two. Each collision is
+ * journalled (`groups_merge_collisions`), ids and counts only. A poll ballot
+ * is keyed by `m:<member id>`, so PollRepository::mergeVoter() rewrites that
+ * key too; a poll both identities answered keeps the kept identity's
+ * ballots. Authorship, the invitation's « invité par » and a group's creator
+ * simply follow. Rate-limit counters and the link preview log are
+ * short-lived and stay where they are.
  */
 final class GroupMergeListener implements MemberMergeListener
 {
@@ -84,8 +86,25 @@ final class GroupMergeListener implements MemberMergeListener
 
     public function onMembersMerged(int $keptMemberId, int $duplicateMemberId): int
     {
-        // A moderator grant that works must survive the settling below.
+        // A moderator grant that works must survive the settling below; one
+        // that cannot (both bound, to different accounts) is said, at
+        // warning, with what an admin needs to grant it again.
         $this->members->carryModeratorBinding($keptMemberId, $duplicateMemberId);
+        $dropped = $this->members->moderatorBindingsDroppedByMerge($keptMemberId, $duplicateMemberId);
+        if ($dropped !== []) {
+            $this->journal->log(
+                'groups',
+                'groups_merge_moderator_dropped',
+                'warning',
+                'Fusion de fiches : les deux fiches modéraient le même groupe avec deux comptes différents ; '
+                    . 'seul le compte de la fiche conservée modère encore ce groupe',
+                [
+                    'kept_member_id' => $keptMemberId,
+                    'merged_member_id' => $duplicateMemberId,
+                    'dropped' => $dropped,
+                ]
+            );
+        }
 
         $handled = 0;
         $collisions = [];
