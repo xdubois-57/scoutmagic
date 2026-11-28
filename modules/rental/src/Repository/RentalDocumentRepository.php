@@ -444,14 +444,16 @@ class RentalDocumentRepository implements AttachedFileRepository
      */
     public function moveToBooking(int $id, int $bookingId): void
     {
-        $stmt = $this->pdo->prepare('UPDATE rental_documents SET booking_id = ? WHERE id = ?');
-        $stmt->execute([$bookingId, $id]);
+        $this->atomically(function () use ($id, $bookingId): void {
+            $stmt = $this->pdo->prepare('UPDATE rental_documents SET booking_id = ? WHERE id = ?');
+            $stmt->execute([$bookingId, $id]);
 
-        // A signed copy's review copy (#1532) is a file of this module,
-        // owned by the booking through its `files` row rather than through
-        // this one: it follows, or the managers of the booking it left
-        // would keep reading it.
-        $this->alignReviewOwner($id);
+            // A signed copy's review copy (#1532) is a file of this module,
+            // owned by the booking through its `files` row rather than
+            // through this one: it follows, or the managers of the booking
+            // it left would keep reading it.
+            $this->alignReviewOwner($id);
+        });
     }
 
     /**
@@ -460,11 +462,48 @@ class RentalDocumentRepository implements AttachedFileRepository
      */
     public function setReview(int $id, int $fileId, bool $flattened): void
     {
-        $this->pdo->prepare('UPDATE rental_documents SET review_file_id = ?, review_flattened = ? WHERE id = ?')
-            ->execute([$fileId, $flattened ? 1 : 0, $id]);
-        // Owned by the booking the copy belongs to NOW — not the one it had
-        // when the file was stored, should it have moved since.
-        $this->alignReviewOwner($id);
+        $this->atomically(function () use ($id, $fileId, $flattened): void {
+            $this->pdo->prepare('UPDATE rental_documents SET review_file_id = ?, review_flattened = ? WHERE id = ?')
+                ->execute([$fileId, $flattened ? 1 : 0, $id]);
+            // Owned by the booking the copy belongs to NOW — not the one it
+            // had when the file was stored, should it have moved since.
+            $this->alignReviewOwner($id);
+        });
+    }
+
+    /**
+     * A document's row and its review file's owner change together or not
+     * at all: in between, or after a refused second write, the managers of
+     * the booking the copy left could still read it. Inside the caller's
+     * transaction when there is one — a second `beginTransaction()` on the
+     * same connection throws.
+     *
+     * @param callable(): void $work
+     */
+    private function atomically(callable $work): void
+    {
+        $ownTransaction = !$this->pdo->inTransaction();
+        if ($ownTransaction) {
+            $this->pdo->beginTransaction();
+        }
+
+        try {
+            $work();
+            if ($ownTransaction) {
+                $this->pdo->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($ownTransaction) {
+                try {
+                    $this->pdo->rollBack();
+                } catch (\Throwable) {
+                    // The engine rolled it back itself: the refusal below is
+                    // what the caller needs, not « no active transaction ».
+                }
+            }
+
+            throw $e;
+        }
     }
 
     /**

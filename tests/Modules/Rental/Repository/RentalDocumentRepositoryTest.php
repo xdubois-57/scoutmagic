@@ -121,4 +121,66 @@ class RentalDocumentRepositoryTest extends TestCase
         $this->assertSame(2, $files->findById($review)?->ownerId);
         $this->assertNull($files->findById($copyFile)?->ownerId, 'the copy\'s own file is not this method\'s');
     }
+
+    /**
+     * A move whose second write is refused moves nothing: the copy stays on
+     * its booking with its review file, rather than leaving the file owned
+     * by the booking the copy left (#1532). Linking is held to the same rule.
+     */
+    public function testAMoveOrLinkWhoseReviewOwnerCannotFollowChangesNothing(): void
+    {
+        $files = new \Core\File\FileRepository($this->pdo);
+        $copyFile = $files->create('a.pdf', 'a.pdf', 'application/pdf', 8, 'identified', 'rental', null);
+        $review = $files->create(
+            'rental/documents/b.pdf',
+            'copie-relue.pdf',
+            'application/pdf',
+            8,
+            'identified',
+            'rental',
+            null,
+            false,
+            null,
+            'rental_document',
+            1
+        );
+        $id = $this->repository->create(1, $copyFile, DocumentType::SIGNED_COPY, 1, false, null, null);
+        $this->repository->setReview($id, $review, true);
+        $other = $files->create(
+            'rental/documents/c.pdf',
+            'autre.pdf',
+            'application/pdf',
+            8,
+            'identified',
+            'rental',
+            null,
+            false,
+            null,
+            'rental_document',
+            1
+        );
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_owner BEFORE UPDATE OF owner_id ON files
+             BEGIN SELECT RAISE(ABORT, 'propriétaire refusé'); END"
+        );
+
+        foreach ([
+            'move' => fn() => $this->repository->moveToBooking($id, 2),
+            'link' => fn() => $this->repository->setReview($id, $other, false),
+        ] as $what => $write) {
+            try {
+                $write();
+                $this->fail("the refused owner change was not reported ({$what})");
+            } catch (\PDOException $e) {
+                $this->assertStringContainsString('propriétaire refusé', $e->getMessage());
+            }
+            $this->assertFalse($this->pdo->inTransaction(), "{$what}: transaction left open");
+        }
+
+        $kept = $this->repository->findById($id);
+        $this->assertSame(1, $kept?->bookingId, 'the copy did not move without its review file');
+        $this->assertSame($review, $kept->reviewFileId, 'the refused link left the review copy as it was');
+        $this->assertTrue($kept->reviewFlattened);
+        $this->assertSame(1, $files->findById($review)?->ownerId);
+    }
 }
