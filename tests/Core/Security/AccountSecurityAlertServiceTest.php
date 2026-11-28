@@ -368,6 +368,12 @@ final class AccountSecurityAlertServiceTest extends TestCase
         $this->assertStringContainsString('https://unite.example/config/superadmins', $body);
         $this->assertStringContainsString('la page « Comptes superadmin »', $body);
         $this->assertStringContainsString('nouveau@example.com', $body);
+
+        // The plain-text twin, shipped as AltBody, names the same page as its link.
+        $text = $this->sent[0]['text'];
+        $this->assertStringContainsString('la page « Comptes superadmin »', $text);
+        $this->assertStringContainsString('https://unite.example/config/superadmins', $text);
+        $this->assertStringNotContainsString('« Mon compte »', $text);
         $this->assertSame([], $this->journalEntries(), 'SuperAdminService journals the change itself.');
     }
 
