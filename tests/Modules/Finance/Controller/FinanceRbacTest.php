@@ -316,7 +316,7 @@ class FinanceRbacTest extends TestCase
                 $this->twig, $this->attachmentRepository, $this->transactionAttachmentRepository, $this->transactionRepository, $this->financeService,
                 $this->receiptService, $this->movementDescriptions(), $this->journalService
             ),
-            'ConfigController' => new ConfigController($this->twig, $this->financeService, $this->schedulerService),
+            'ConfigController' => new ConfigController($this->twig, $this->financeService),
             'ConfigAccountController' => new ConfigAccountController(
                 $this->twig, $this->financeService, $this->sectionService, $this->attachmentRepository, $this->fileRepository, $this->journalService,
                 new \Modules\Finance\Repository\CampaignRepository($this->pdo)

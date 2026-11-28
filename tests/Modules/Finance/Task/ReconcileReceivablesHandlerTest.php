@@ -139,6 +139,91 @@ class ReconcileReceivablesHandlerTest extends TestCase
         $this->assertSame(1, $count);
     }
 
+    /**
+     * One account whose receivables cannot be read — here a label that no
+     * longer decrypts — used to throw out of the whole pass: every account
+     * after it went unreconciled, that night and every night after (issue
+     * #1445). It is said in the journal, by account, and the others are
+     * reconciled all the same.
+     */
+    public function testAnAccountThatFailsDoesNotStopTheOthers(): void
+    {
+        $accounts = new AccountRepository($this->pdo, $this->encryption);
+        // Named to sort first: findAllOrdered() goes by name, so the
+        // failing account is reached before the healthy one.
+        $brokenId = $accounts->create('A — compte illisible', Account::TYPE_BANK, null, null, null, 'intendant');
+        $receivables = new ExpectedReceivableRepository($this->pdo, $this->encryption);
+        $brokenReceivable = $receivables->create('finance', 1, $brokenId, 1000, '+++111/1111/11111+++', 'Cotisation');
+        $this->pdo->prepare('UPDATE finance_expected_receivables SET label_encrypted = ? WHERE id = ?')
+            ->execute(['not-a-ciphertext', $brokenReceivable]);
+
+        $healthyReceivable = $receivables->create('finance', 1, $this->accountId, 4500, '+++123/4567/89012+++', null);
+        (new TransactionRepository($this->pdo, $this->encryption))->create(
+            $this->accountId, $this->fiscalYearId, 'REF-1', '2026-02-18',
+            'Virement +++123/4567/89012+++', 45.00, null, null, Transaction::SOURCE_IMPORT, null
+        );
+
+        (new ReconcileReceivablesHandler())->handle([], $this->taskContext());
+
+        $this->assertCount(
+            1,
+            (new ReceivableAllocationRepository($this->pdo))->findByReceivableId($healthyReceivable),
+            'the account after the failing one is reconciled'
+        );
+
+        $failures = array_values(array_filter(
+            (new JournalRepository($this->pdo))->search(),
+            static fn(array $entry): bool => $entry['event_type'] === 'receivable_reconciliation_failed'
+        ));
+        $this->assertCount(1, $failures);
+        $this->assertSame('finance', $failures[0]['category']);
+        $this->assertSame('error', $failures[0]['level']);
+        $context = json_decode((string) $failures[0]['context'], true);
+        $this->assertSame($brokenId, $context['account_id']);
+        $this->assertIsString($context['error_class']);
+        $this->assertTrue(class_exists($context['error_class']), 'the class of the exception, nothing it says');
+
+        $this->assertSame(1, $this->pendingRuns(), 'and the next night is on the clock');
+    }
+
+    /**
+     * A run that throws before it reaches any account — the accounts
+     * themselves cannot be read — still arms the next night. Re-arming was
+     * the last statement of handle(), so one bad night ended the chain
+     * until somebody opened « Configuration > Finances » (issue #1445).
+     */
+    public function testARunThatThrowsStillArmsTheNextOne(): void
+    {
+        $this->pdo->exec('DROP TABLE finance_accounts');
+
+        try {
+            (new ReconcileReceivablesHandler())->handle([], $this->taskContext());
+            $this->fail('the failure is not swallowed: the runner records it');
+        } catch (\PDOException) {
+            // expected
+        }
+
+        $this->assertSame(1, $this->pendingRuns());
+    }
+
+    public function testBootstrapSeedsTheChainOnceUnderTheReferenceTheHandlerRearms(): void
+    {
+        $scheduler = new SchedulerService(new SchedulerRepository($this->pdo));
+        ReconcileReceivablesHandler::bootstrap($scheduler);
+        ReconcileReceivablesHandler::bootstrap($scheduler);
+        (new ReconcileReceivablesHandler())->handle([], $this->taskContext());
+
+        $this->assertSame(1, $this->pendingRuns());
+        $this->assertNotNull($scheduler->find('finance', ReconcileReceivablesHandler::TASK_KEY, 'nightly'));
+    }
+
+    private function pendingRuns(): int
+    {
+        return (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM scheduled_actions WHERE task_key = 'reconcile_receivables' AND status = 'pending'"
+        )->fetchColumn();
+    }
+
     private function taskContext(): TaskContext
     {
         return new TaskContext(

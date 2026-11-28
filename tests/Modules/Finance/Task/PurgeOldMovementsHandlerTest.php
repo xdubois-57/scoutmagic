@@ -330,6 +330,30 @@ class PurgeOldMovementsHandlerTest extends TestCase
     }
 
     /**
+     * A run that throws still arms next month's: re-arming was the last
+     * statement of handle(), so one failed run ended the retention until
+     * somebody opened « Configuration > Finances » (issue #1445).
+     */
+    public function testARunThatThrowsStillArmsTheNextOne(): void
+    {
+        // A fiscal year is a scout year: with no table to read them from,
+        // the run fails before it reaches any account.
+        $this->pdo->exec('DROP TABLE scout_years');
+
+        try {
+            (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+            $this->fail('the failure is not swallowed: the runner records it');
+        } catch (\PDOException) {
+            // expected
+        }
+
+        $scheduled = (new SchedulerService(new SchedulerRepository($this->pdo)))
+            ->find('finance', 'purge_old_movements', 'monthly');
+        $this->assertNotNull($scheduled);
+        $this->assertSame('pending', $scheduled['status']);
+    }
+
+    /**
      * End-to-end: several years of data older than the retention period,
      * across two accounts, purged in one run (module spec §4 test list).
      */

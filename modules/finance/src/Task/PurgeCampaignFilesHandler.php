@@ -53,6 +53,18 @@ class PurgeCampaignFilesHandler implements TaskHandlerInterface
     public const INTERVAL_SECONDS = 86400;
 
     /**
+     * Seed the chain — from the shared scheduler bootstrap, so on every
+     * request and every cron pass. An RGPD promise cannot hang off a
+     * superadmin opening « Configuration > Finances », which is where it
+     * used to be armed (issue #1445). seed() and not rearm(), see
+     * SchedulerService::seed().
+     */
+    public static function bootstrap(SchedulerService $scheduler): void
+    {
+        $scheduler->seedAfter('finance', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
+    }
+
+    /**
      * @param array<string, mixed> $payload
      */
     public function handle(array $payload, TaskContext $context): void

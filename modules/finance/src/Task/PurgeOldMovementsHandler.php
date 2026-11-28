@@ -57,6 +57,16 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
      */
     public function handle(array $payload, TaskContext $context): void
     {
+        try {
+            $this->purge($context);
+        } finally {
+            // A run that throws still puts the next one on the clock (#1445).
+            $this->scheduleNextRun($context);
+        }
+    }
+
+    private function purge(TaskContext $context): void
+    {
         $pdo = $context->connection->getPdo();
 
         $fiscalYearRepository = new FiscalYearRepository($pdo, new \Core\Config\ScoutYearService($pdo));
@@ -94,8 +104,6 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
                 );
             }
         }
-
-        $this->scheduleNextRun($context);
     }
 
     private function purgeAccountFiscalYear(
