@@ -265,6 +265,65 @@ class ReenrollmentCampaignHandlerTest extends TestCase
         $this->assertSame([], $this->handedOverTypes());
     }
 
+    // ── a switch left on across the year change (issue #1435) ─────────
+
+    /**
+     * Opened for 2027-2028 — reopened for a late family in June, say — and
+     * still on when the public year becomes 2027-2028. The next passes turn
+     * it off and journal it once, with no closing marker and no closing
+     * e-mail: that campaign ended the day the year changed.
+     */
+    public function testASupersededCampaignIsEndedOnceWithoutAClosingEmail(): void
+    {
+        $this->openCampaign();
+        $this->settingService->setInternal(
+            ReenrollmentCampaignService::SETTING_LAST_OPENED_YEAR,
+            '2027-2028',
+            'registration'
+        );
+        $newPublicYearId = (new ScoutYearService($this->pdo))->ensureYear('2027-2028');
+        $this->settingService->set(ScoutYearResolver::SETTING_PUBLIC_YEAR, (string) $newPublicYearId);
+        $newTargetId = (new ScoutYearService($this->pdo))->ensureYear('2028-2029');
+
+        for ($hour = 8; $hour < 11; $hour++) {
+            $this->poll('2027-09-15 ' . sprintf('%02d:30:00', $hour));
+        }
+
+        $lines = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'reenrollment_campaign_superseded'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $lines, 'written once, however often the pass runs');
+        $this->assertSame([
+            'warning',
+            ['opened_for_year_id' => $this->targetYearId(), 'target_year_id' => $newTargetId],
+            '0',
+            [],
+            false,
+        ], [
+            $lines[0]['level'],
+            json_decode((string) $lines[0]['context'], true),
+            (string) $this->settingService->get(ReenrollmentCampaignService::SETTING_OPEN, 'registration'),
+            $this->handedOverTypes(),
+            $this->campaignMarkerClosed(),
+        ]);
+    }
+
+    public function testACampaignOpenForItsOwnYearIsLeftAloneAndJournalsNothing(): void
+    {
+        $this->openCampaign();
+
+        $this->poll('2027-04-02');
+
+        $this->assertSame(['1', '2027-2028', 0], [
+            (string) $this->settingService->get(ReenrollmentCampaignService::SETTING_OPEN, 'registration'),
+            // A switch from before the year was recorded is given its year.
+            (string) $this->settingService->get(ReenrollmentCampaignService::SETTING_LAST_OPENED_YEAR, 'registration'),
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM event_log WHERE event_type = 'reenrollment_campaign_superseded'"
+            )->fetchColumn(),
+        ]);
+    }
+
     // ── the chain itself ──────────────────────────────────────────────
 
     public function testWithTheEmailsOffTheCampaignStillOpensAndClosesButWritesToNobody(): void
@@ -294,6 +353,16 @@ class ReenrollmentCampaignHandlerTest extends TestCase
     }
 
     // ── harness ───────────────────────────────────────────────────────
+
+    private function targetYearId(): int
+    {
+        return (int) ((new ScoutYearService($this->pdo))->findByLabel('2027-2028')['id'] ?? 0);
+    }
+
+    private function campaignMarkerClosed(): bool
+    {
+        return (string) $this->settingService->get(ReenrollmentCampaignService::MARKER_CLOSED, 'registration', '') !== '';
+    }
 
     private function poll(string $now): void
     {

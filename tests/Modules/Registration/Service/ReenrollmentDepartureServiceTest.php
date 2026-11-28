@@ -15,6 +15,7 @@ use Core\Member\MemberService;
 use Core\Security\EncryptionService;
 use Modules\Registration\Repository\ReenrollmentRepository;
 use Modules\Registration\Service\ReenrollmentDepartureService;
+use Modules\Registration\Service\ReenrollmentCampaignService;
 use Modules\Registration\Service\ReenrollmentService;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
@@ -42,6 +43,7 @@ class ReenrollmentDepartureServiceTest extends TestCase
     private DepartureService $departureService;
     private ReenrollmentDepartureService $link;
     private int $publicYearId;
+    private SettingService $settingService;
     private int $targetYearId;
     private int $memberId;
     private int $memberYearId;
@@ -72,6 +74,7 @@ class ReenrollmentDepartureServiceTest extends TestCase
             new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
         );
         $this->link = RegistrationTestHelper::departureLink($this->pdo, $this->encryption, $settingService);
+        $this->settingService = $settingService;
 
         $this->service = new ReenrollmentService(
             $this->repository,
@@ -299,6 +302,27 @@ class ReenrollmentDepartureServiceTest extends TestCase
         $this->assertFalse($result['visible']);
         $this->assertSame(0, $result['divergences']);
         $this->assertSame(1, $result['unanswered']);
+    }
+
+    /**
+     * Issue #1435: only the target year's campaign shows the column. A
+     * switch left on for the year before the public year moved is not one.
+     */
+    public function testASwitchOpenedForAnotherYearDoesNotShowTheColumn(): void
+    {
+        RegistrationTestHelper::registerManifestSettings($this->settingService);
+        $this->settingService->setInternal(ReenrollmentCampaignService::SETTING_OPEN, '1', 'registration');
+        $this->settingService->setInternal(
+            ReenrollmentCampaignService::SETTING_LAST_OPENED_YEAR,
+            '2026-2027',
+            'registration'
+        );
+        $rows = $this->rowsFor([$this->memberYearId => $this->memberId]);
+
+        $this->assertSame([false, true], [
+            $this->link->annotate($rows, '2026-2027')['visible'],
+            $this->link->annotate($rows, '2025-2026')['visible'],
+        ]);
     }
 
     // ── helpers ───────────────────────────────────────────────────────
