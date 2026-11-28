@@ -62,6 +62,7 @@ class RequestImportService implements RequestImportWriter
         private RegistrationSecondaryEmailRepository $secondaryEmails,
         private SettingService $settings,
         private JournalService $journal,
+        private ExistingMemberGuard $existingMemberGuard,
         private RegistrationRequestValidator $validator = new RegistrationRequestValidator()
     ) {
     }
@@ -102,11 +103,48 @@ class RequestImportService implements RequestImportWriter
                 $problems[] = 'Membre Desk déjà lié à une autre demande';
             }
         }
+        if ($problems === [] && $this->isLiveRequestOfAMember($request)) {
+            $problems[] = ExistingMemberGuard::IMPORT_REASON;
+        }
         if ($request->internalNotes !== null && mb_strlen($request->internalNotes) > self::MAX_NOTES_LENGTH) {
             $problems[] = 'Champ trop long : notes internes';
         }
 
         return $problems;
+    }
+
+    /**
+     * The public form's refusal (issue #1518), for the requests that can
+     * still be linked to a member: `pending` and `accepted`. A live request
+     * in the name of a child who is already a member is what the Desk
+     * reconciliation would link to that child, handing its confirmed
+     * secondary addresses a login on their record — so it is left out of
+     * the import with its reason, never filed.
+     *
+     * A request the old site CLOSED is kept, member or not: an `encoded`
+     * one is by construction the request of a child who became a member
+     * (refusing those would refuse the import's whole purpose), and a
+     * refused or withdrawn one is history no reconciliation reads — it
+     * would have to be reopened by a chief first, and even then
+     * ReconciliationService never links it to a member who existed before
+     * it was filed.
+     *
+     * Asked only of a request that passed every other rule: the fields it
+     * reads are then the validated ones.
+     */
+    private function isLiveRequestOfAMember(ImportedRequest $request): bool
+    {
+        if (!in_array($request->status, [ImportedRequest::STATUS_PENDING, ImportedRequest::STATUS_ACCEPTED], true)) {
+            return false;
+        }
+        $fields = self::fields($request);
+
+        return $this->existingMemberGuard->isAlreadyMember(
+            $request->scoutYearId,
+            (string) $fields['child_last_name'],
+            (string) $fields['child_first_name'],
+            (string) $fields['birth_date']
+        );
     }
 
     public function looksLikeExistingRequest(ImportedRequest $request): bool

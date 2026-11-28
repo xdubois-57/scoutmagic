@@ -380,10 +380,74 @@ class RegistrationTestHelper
         return (int) $pdo->lastInsertId();
     }
 
-    public static function insertMember(\PDO $pdo, string $deskId): int
+    /**
+     * `created_at` is written from PHP, as `Core\Import\MemberRepository::
+     * upsertByDeskId()` writes it, never left to the column default: on
+     * SQLite that default is UTC, an hour or two before the application's
+     * clock, and the reconciliation compares it with a request's
+     * `received_at` (issue #1518) — a member imported after a request
+     * would read as one that existed before it. $createdAt dates a member
+     * that really did.
+     */
+    public static function insertMember(\PDO $pdo, string $deskId, ?\DateTimeImmutable $createdAt = null): int
     {
-        $stmt = $pdo->prepare('INSERT INTO members (desk_id) VALUES (?)');
-        $stmt->execute([$deskId]);
+        $stmt = $pdo->prepare('INSERT INTO members (desk_id, created_at) VALUES (?, ?)');
+        $stmt->execute([$deskId, ($createdAt ?? new \DateTimeImmutable())->format('Y-m-d H:i:s')]);
+
+        return (int) $pdo->lastInsertId();
+    }
+
+    /**
+     * Service\ExistingMemberGuard over this database, with the public year
+     * read from its settings as the composition root reads it.
+     */
+    public static function existingMemberGuard(
+        \PDO $pdo,
+        \Core\Security\EncryptionService $encryption
+    ): \Modules\Registration\Service\ExistingMemberGuard {
+        return new \Modules\Registration\Service\ExistingMemberGuard(
+            new \Modules\Registration\Repository\ImportedMemberRepository($pdo, $encryption),
+            new \Core\ScoutYear\ScoutYearResolver(
+                new \Core\Config\ScoutYearService($pdo),
+                new \Core\Config\SettingService(new \Core\Config\SettingRepository($pdo)),
+                new \Core\Import\MemberYearRepository($pdo)
+            )
+        );
+    }
+
+    /**
+     * One member_years row of $memberId, encrypted as the Desk import
+     * writes it — what the reconciliation and Service\ExistingMemberGuard
+     * read a child's name and birth date from. With $email, that row's
+     * Desk address, blind-indexed as a login looks it up.
+     *
+     * @return int the member_years id
+     */
+    public static function insertMemberYearRow(
+        \PDO $pdo,
+        \Core\Security\EncryptionService $encryption,
+        int $memberId,
+        int $scoutYearId,
+        string $lastName,
+        string $firstName,
+        ?string $birthDate,
+        bool $active = true,
+        ?string $email = null
+    ): int {
+        $pdo->prepare(
+            'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted,
+                birth_date_encrypted, email_encrypted, email_blind_index, is_active)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        )->execute([
+            $memberId,
+            $scoutYearId,
+            $encryption->encrypt($firstName, 'member_years.first_name'),
+            $encryption->encrypt($lastName, 'member_years.last_name'),
+            $birthDate !== null ? $encryption->encrypt($birthDate, 'member_years.birth_date') : null,
+            $email !== null ? $encryption->encrypt($email, 'member_years.email') : null,
+            $email !== null ? $encryption->blindIndex($email, 'email') : null,
+            $active ? 1 : 0,
+        ]);
 
         return (int) $pdo->lastInsertId();
     }

@@ -13,8 +13,10 @@ use Core\Security\EncryptionService;
 /**
  * The members a Desk import produced for a scout year, as the registration
  * module links its requests to them: whom an accepted request is the same
- * child as (`Service\ReconciliationService`), and where an encoded one is
- * written to (`Service\ExternalMailingListService`).
+ * child as (`Service\ReconciliationService`), whether that member was there
+ * before the request (issue #1518), whether a new request names a child who
+ * is already a member (`Service\ExistingMemberGuard`), and where an encoded
+ * one is written to (`Service\ExternalMailingListService`).
  *
  * Every member of the year counts here — active rows only, any role — and
  * not just the animés `PassageRosterRepository` is about: a request is
@@ -71,6 +73,71 @@ class ImportedMemberRepository
         }
 
         return $indexes;
+    }
+
+    /**
+     * Whether the child these three values name is an ACTIVE member of any
+     * of $scoutYearIds — the same `registration_name_dob` index, built by
+     * the same normalisation, that the reconciliation links on (issue
+     * #1518): surname AND first name AND date of birth, never fewer.
+     *
+     * Read through findNameDobBlindIndexesForYear(), so the comparison is
+     * the one the reconciliation makes and nothing an engine decides. It
+     * decrypts the active rows of at most the years given — the public
+     * form passes two — and stops at the first year that holds the child.
+     *
+     * @param array<int, int> $scoutYearIds
+     */
+    public function hasActiveMemberNamed(
+        string $lastName,
+        string $firstName,
+        string $birthDate,
+        array $scoutYearIds
+    ): bool {
+        $wanted = $this->encryption->blindIndex(
+            RegistrationRequestRepository::normalizeForNameDobBlindIndex($lastName, $firstName, $birthDate),
+            'registration_name_dob'
+        );
+
+        foreach (array_unique($scoutYearIds) as $scoutYearId) {
+            foreach ($this->findNameDobBlindIndexesForYear($scoutYearId) as $member) {
+                if (hash_equals($member['name_dob_blind_index'], $wanted)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether $memberId already existed before a request of $scoutYearId
+     * filed at $receivedAt (issue #1518): its record was created before
+     * that instant, or it holds a member_years row — active or not — in a
+     * scout year that starts before the request's own.
+     *
+     * Both clocks are the application's: `members.created_at` is written
+     * by `Core\Import\MemberRepository::upsertByDeskId()` from PHP, as
+     * `received_at` is by `RegistrationRequestRepository::create()`, never
+     * from a column default. An unknown member answers false; the caller
+     * has nothing to link then anyway.
+     */
+    public function existedBefore(int $memberId, int $scoutYearId, \DateTimeImmutable $receivedAt): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT 1 FROM members m
+             WHERE m.id = ?
+               AND (m.created_at < ?
+                    OR EXISTS (
+                        SELECT 1 FROM member_years my
+                        JOIN scout_years sy ON sy.id = my.scout_year_id
+                        WHERE my.member_id = m.id
+                          AND sy.start_date < (SELECT start_date FROM scout_years WHERE id = ?)
+                    ))'
+        );
+        $stmt->execute([$memberId, $receivedAt->format('Y-m-d H:i:s'), $scoutYearId]);
+
+        return $stmt->fetchColumn() !== false;
     }
 
     /**

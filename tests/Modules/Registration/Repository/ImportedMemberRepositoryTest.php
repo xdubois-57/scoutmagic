@@ -102,6 +102,55 @@ class ImportedMemberRepositoryTest extends TestCase
         $this->assertSame([], $this->repository->findEmailsForYear([], $this->yearId));
     }
 
+    /**
+     * Issue #1518 — the public form's question: name AND birth date, an
+     * active row, one of the years asked about — normalised as the
+     * reconciliation normalises (case and spacing do not matter).
+     */
+    public function testHasActiveMemberNamedLooksAtActiveRowsOfTheYearsAskedOnly(): void
+    {
+        $this->insertMemberYear($this->otherYearId, 'Dupont', 'Léa', '2019-01-01');
+        $this->insertMemberYear($this->yearId, 'Parti', 'Inactif', '2018-01-01', active: false);
+
+        $other = [$this->otherYearId];
+        $this->assertTrue($this->repository->hasActiveMemberNamed(' DUPONT ', 'léa', '2019-01-01', $other));
+        $this->assertTrue(
+            $this->repository->hasActiveMemberNamed('Dupont', 'Léa', '2019-01-01', [$this->yearId, $this->otherYearId])
+        );
+        $this->assertFalse($this->repository->hasActiveMemberNamed('Dupont', 'Léa', '2019-01-01', [$this->yearId]));
+        $this->assertFalse($this->repository->hasActiveMemberNamed('Dupont', 'Léa', '2019-01-02', $other));
+        $this->assertFalse($this->repository->hasActiveMemberNamed('Dupont', 'Léo', '2019-01-01', $other));
+        $this->assertFalse($this->repository->hasActiveMemberNamed('Parti', 'Inactif', '2018-01-01', [$this->yearId]));
+        $this->assertFalse($this->repository->hasActiveMemberNamed('Dupont', 'Léa', '2019-01-01', []));
+    }
+
+    /**
+     * Issue #1518 — « existed before the request »: created before it was
+     * filed, or on the roster of a scout year that starts before the
+     * request's. A row of the request's own year or of a later one, or a
+     * record created after the filing, is a new member.
+     */
+    public function testExistedBeforeReadsTheCreationDateAndTheEarlierYears(): void
+    {
+        $filedAt = new \DateTimeImmutable('2026-03-15 10:00:00');
+        $laterYearId = RegistrationTestHelper::insertScoutYear($this->pdo, '2027-2028', '2027-09-01', '2028-08-31');
+
+        $old = RegistrationTestHelper::insertMember($this->pdo, 'OLD', new \DateTimeImmutable('2026-03-15 09:59:59'));
+        $new = RegistrationTestHelper::insertMember($this->pdo, 'NEW', new \DateTimeImmutable('2026-03-15 10:00:00'));
+        RegistrationTestHelper::insertMemberYearRow($this->pdo, $this->encryption, $new, $this->yearId, 'N', 'N', null);
+        RegistrationTestHelper::insertMemberYearRow($this->pdo, $this->encryption, $new, $laterYearId, 'N', 'N', null);
+        $returning = RegistrationTestHelper::insertMember($this->pdo, 'RET', new \DateTimeImmutable('2026-06-01'));
+        RegistrationTestHelper::insertMemberYearRow(
+            $this->pdo, $this->encryption, $returning, $this->otherYearId, 'R', 'R', null, active: false
+        );
+
+        $this->assertTrue($this->repository->existedBefore($old, $this->yearId, $filedAt));
+        $this->assertFalse($this->repository->existedBefore($new, $this->yearId, $filedAt));
+        $this->assertTrue($this->repository->existedBefore($returning, $this->yearId, $filedAt));
+        $this->assertFalse($this->repository->existedBefore($returning, $this->otherYearId, $filedAt));
+        $this->assertFalse($this->repository->existedBefore(999999, $this->yearId, $filedAt));
+    }
+
     private function createAcceptedRequest(string $lastName, string $firstName, string $birthDate): int
     {
         $created = $this->requestRepository->create($this->yearId, [

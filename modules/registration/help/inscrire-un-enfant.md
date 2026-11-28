@@ -42,6 +42,15 @@ Envoyer la demande **n'est pas encore une inscription** : la page de
 confirmation le rappelle, et l'unité examinera votre demande avant de
 revenir vers vous.
 
+## Si l'enfant est déjà membre de l'unité
+
+Un enfant déjà membre n'a pas besoin d'une nouvelle demande : le
+formulaire la refuse, sans rien enregistrer, quand le nom, le prénom et
+la date de naissance sont ceux d'un membre actif. Pour l'année
+prochaine, répondez à la réinscription depuis l'Espace membres, page
+« Réinscription ». Si vous pensez qu'il s'agit d'une erreur — un
+homonyme né le même jour, par exemple — contactez le Staff d'Unité.
+
 ## L'e-mail de confirmation
 
 Aussitôt la demande envoyée, vous recevez un e-mail avec un lien de

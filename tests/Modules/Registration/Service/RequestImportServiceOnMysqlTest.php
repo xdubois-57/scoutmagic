@@ -58,7 +58,8 @@ class RequestImportServiceOnMysqlTest extends TestCase
             $this->decisionEmails,
             $this->secondaryEmails,
             new SettingService(new SettingRepository($this->pdo)),
-            new JournalService(new JournalRepository($this->pdo))
+            new JournalService(new JournalRepository($this->pdo)),
+            RegistrationTestHelper::existingMemberGuard($this->pdo, $encryption)
         );
         $this->yearId = RegistrationTestHelper::insertScoutYear($this->pdo, '2027-2028', '2027-09-01', '2028-08-31');
     }

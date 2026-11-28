@@ -30,6 +30,8 @@ use Modules\Registration\Service\RegistrationSubmissionReceipt;
 use Modules\Registration\Repository\RegistrationSecondaryEmailRepository;
 use Modules\Registration\Repository\SlotCapacityRepository;
 use Modules\Registration\Service\ReenrollmentService;
+use Modules\Registration\Repository\ImportedMemberRepository;
+use Modules\Registration\Service\ExistingMemberGuard;
 use Modules\Registration\Service\RegistrationService;
 use Modules\Registration\Service\SlotService;
 use PHPUnit\Framework\TestCase;
@@ -61,6 +63,8 @@ class PublicRegistrationControllerTest extends TestCase
     private int $louveteauxSectionId;
     private int $publicYearId;
     private EncryptionService $encryption;
+    /** How many e-mails the submissions sent — none, after a refusal. */
+    private int $sentMails = 0;
 
     protected function setUp(): void
     {
@@ -128,10 +132,14 @@ class PublicRegistrationControllerTest extends TestCase
         $slotService = RegistrationTestHelper::slotService($this->pdo, $this->encryption, $this->settingService);
         $journalService = new JournalService(new JournalRepository($this->pdo));
         $mailService = $this->createStub(MailService::class);
-        $mailService->method('send');
+        $mailService->method('send')->willReturnCallback(function (): void {
+            $this->sentMails++;
+        });
 
         $registrationService = new RegistrationService(
-            $requestRepository, $yearCodeRepository, $scoutYearResolver, $scoutYearService, $this->settingService,
+            $requestRepository,
+            new ExistingMemberGuard(new ImportedMemberRepository($this->pdo, $this->encryption), $scoutYearResolver),
+            $yearCodeRepository, $scoutYearResolver, $scoutYearService, $this->settingService,
             $mailService, RegistrationTestHelper::emailRenderer($this->pdo, $journalService), $journalService,
             'https://example.com', 'Unité Test'
         );
@@ -349,6 +357,115 @@ class PublicRegistrationControllerTest extends TestCase
         $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM registration_requests')->fetchColumn());
         // Targets the CURRENT public year (in-year code), not next year.
         $this->assertSame($this->publicYearId, (int) $this->pdo->query('SELECT scout_year_id FROM registration_requests ORDER BY id DESC LIMIT 1')->fetchColumn());
+    }
+
+    /**
+     * Issue #1518 — the attacker of the issue: a signed-in parent files a
+     * request in the name and birth date of another family's child, who is
+     * an active member of the CURRENT public year while the form targets
+     * the next one. Refused, the family's input kept, and NOTHING written —
+     * the whole database compared, not a count of requests (issue #387):
+     * no request, no sibling or wish row, no journal line, no e-mail.
+     */
+    public function testAChildWhoIsAMemberOfTheCurrentYearIsRefusedAndNothingIsWritten(): void
+    {
+        $this->insertActiveMember($this->publicYearId, 'TARGET1', 'DUPONT', 'Léa', '2019-06-01');
+        AuthSession::login(1, 'attacker@example.com', 'identified');
+        // The page the attacker filled in: rendering it creates the year
+        // the form targets (RegistrationService::resolveTargetYear()), as it
+        // always has — before the submission, not because of it.
+        $this->controller->index(new Request('GET', '/inscriptions', [], [], [], []), []);
+        $before = DatabaseTestHelper::snapshot($this->pdo);
+
+        $response = $this->withFriendWishes->submit(new Request('POST', '/inscriptions', [], $this->baseFields([
+            'friend_names' => ['Zoé Martin'],
+        ]), [], []), []);
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString('déjà membre de l&#039;unité', $response->getBody());
+        $this->assertStringContainsString('Réinscription', $response->getBody());
+        // The family's input is kept, as for any other refusal of the form.
+        $this->assertStringContainsString('value="marie.dupont@example.com"', $response->getBody());
+        $this->assertSame($before, DatabaseTestHelper::snapshot($this->pdo));
+        $this->assertSame(0, $this->sentMails);
+        $this->assertNull(RegistrationSubmissionReceipt::read());
+    }
+
+    /**
+     * The request's own year counts as well (Desk may already hold next
+     * year's roster), and an anonymous visitor is refused the same way.
+     * The only row the refusal leaves is HumanCheck's per-IP counter —
+     * which is exactly what bounds how many names one source can try.
+     */
+    public function testAnAnonymousRequestForAMemberOfTheRequestsYearIsRefusedLeavingOnlyTheRateCounter(): void
+    {
+        $nextYearId = (new ScoutYearService($this->pdo))->ensureYear('2027-2028');
+        $this->insertActiveMember($nextYearId, 'TARGET2', 'Dupont', 'Léa', '2019-06-01');
+        $this->settingService->set('human_check_min_delay_seconds', '0');
+        $hcFields = $this->humanCheckFields();
+        $before = DatabaseTestHelper::snapshot($this->pdo);
+
+        $response = $this->controller->submit(
+            new Request(
+                'POST',
+                '/inscriptions',
+                [],
+                array_merge($this->baseFields(), $hcFields),
+                [],
+                ['REMOTE_ADDR' => '203.0.113.7']
+            ),
+            []
+        );
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString('déjà membre de l&#039;unité', $response->getBody());
+        $after = DatabaseTestHelper::snapshot($this->pdo);
+        $this->assertCount(count($before['human_check_rate_limits']) + 1, $after['human_check_rate_limits']);
+        unset($before['human_check_rate_limits'], $after['human_check_rate_limits']);
+        $withoutCounterSequence = static fn (array $rows): array => array_values(array_filter(
+            $rows,
+            static fn (string $row): bool => !str_contains($row, '"human_check_rate_limits"')
+        ));
+        $before['sqlite_sequence'] = $withoutCounterSequence($before['sqlite_sequence']);
+        $after['sqlite_sequence'] = $withoutCounterSequence($after['sqlite_sequence']);
+        $this->assertSame($before, $after);
+        $this->assertSame(0, $this->sentMails);
+    }
+
+    /** Name AND date of birth: a homonym born another day files their request. */
+    public function testAHomonymBornAnotherDayIsAccepted(): void
+    {
+        $this->insertActiveMember($this->publicYearId, 'TARGET3', 'Dupont', 'Léa', '2019-06-02');
+        AuthSession::login(1, 'parent@example.com', 'identified');
+
+        $response = $this->controller->submit(
+            new Request('POST', '/inscriptions', [], $this->baseFields(), [], []),
+            []
+        );
+
+        $this->assertSubmissionAccepted($response);
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM registration_requests')->fetchColumn());
+        $this->assertGreaterThan(0, $this->sentMails);
+    }
+
+    private function insertActiveMember(
+        int $scoutYearId,
+        string $deskId,
+        string $lastName,
+        string $firstName,
+        string $birthDate
+    ): void {
+        $memberId = RegistrationTestHelper::insertMember($this->pdo, $deskId);
+        RegistrationTestHelper::insertMemberYearRow(
+            $this->pdo,
+            $this->encryption,
+            $memberId,
+            $scoutYearId,
+            $lastName,
+            $firstName,
+            $birthDate,
+            email: 'target-family@example.com'
+        );
     }
 
     public function testInvalidCsrfTokenIsRejected(): void

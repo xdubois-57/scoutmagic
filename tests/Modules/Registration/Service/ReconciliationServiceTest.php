@@ -72,9 +72,14 @@ class ReconciliationServiceTest extends TestCase
         return $created['id'];
     }
 
-    private function insertImportedMember(string $deskId, string $lastName, string $firstName, string $birthDate): int
-    {
-        $memberId = RegistrationTestHelper::insertMember($this->pdo, $deskId);
+    private function insertImportedMember(
+        string $deskId,
+        string $lastName,
+        string $firstName,
+        string $birthDate,
+        ?\DateTimeImmutable $createdAt = null
+    ): int {
+        $memberId = RegistrationTestHelper::insertMember($this->pdo, $deskId, $createdAt);
         $stmt = $this->pdo->prepare(
             'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, birth_date_encrypted, is_active)
              VALUES (?, ?, ?, ?, ?, 1)'
@@ -357,6 +362,101 @@ class ReconciliationServiceTest extends TestCase
             $migration,
             $journalService
         );
+    }
+
+    /**
+     * Issue #1518 — a request accepted in the name of a child whose member
+     * record existed before the request was filed is never linked
+     * automatically: its confirmed secondary address would otherwise
+     * become a login identity on that child (member_emails). Journaled
+     * with ids only, left to a person, and the loop goes on.
+     */
+    public function testAMemberCreatedBeforeTheRequestIsNotLinkedAndGetsNoAddress(): void
+    {
+        $requestId = $this->createAcceptedRequest('Dupont', 'Léa', '2019-01-01');
+        $this->confirmSecondaryEmail($requestId, 'attacker+2@example.com');
+        $memberId = $this->insertImportedMember(
+            'D30', 'Dupont', 'Léa', '2019-01-01', new \DateTimeImmutable('-1 year')
+        );
+        $otherRequestId = $this->createAcceptedRequest('Martin', 'Tom', '2018-03-04');
+        $otherMemberId = $this->insertImportedMember('D31', 'Martin', 'Tom', '2018-03-04');
+
+        $this->service->reconcileForYear($this->scoutYearId);
+
+        $request = $this->requestRepository->findById($requestId);
+        $this->assertSame('accepted', $request?->status);
+        $this->assertNull($request?->linkedMemberId);
+        $this->assertSame(0, $this->memberEmailCount($memberId));
+        $this->assertSame($otherMemberId, $this->requestRepository->findById($otherRequestId)?->linkedMemberId);
+
+        $rows = $this->pdo->query(
+            'SELECT level, context FROM event_log'
+                . " WHERE event_type = 'registration_reconciliation_member_predates_request'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $rows);
+        $this->assertSame('warning', $rows[0]['level']);
+        $this->assertSame(
+            ['request_id' => $requestId, 'member_id' => $memberId],
+            json_decode((string) $rows[0]['context'], true)
+        );
+        $this->assertStringNotContainsString('Dupont', (string) $rows[0]['context']);
+        $this->assertStringNotContainsString('attacker', (string) $rows[0]['context']);
+    }
+
+    /**
+     * A member created after the request but already on an EARLIER scout
+     * year's roster existed before it too — a child who joined this year,
+     * after somebody filed next year's request in their name.
+     */
+    public function testAMemberOfAnEarlierYearIsNotLinked(): void
+    {
+        $earlierYearId = RegistrationTestHelper::insertScoutYear($this->pdo, '2025-2026', '2025-09-01', '2026-08-31');
+        $requestId = $this->createAcceptedRequest('Dupont', 'Léa', '2019-01-01');
+        $this->confirmSecondaryEmail($requestId, 'attacker+2@example.com');
+        $memberId = $this->insertImportedMember('D32', 'Dupont', 'Léa', '2019-01-01');
+        RegistrationTestHelper::insertMemberYearRow(
+            $this->pdo, $this->encryption, $memberId, $earlierYearId, 'Dupont', 'Léa', '2019-01-01', active: false
+        );
+
+        $this->service->reconcileForYear($this->scoutYearId);
+
+        $this->assertSame('accepted', $this->requestRepository->findById($requestId)?->status);
+        $this->assertSame(0, $this->memberEmailCount($memberId));
+    }
+
+    /**
+     * The normal path is untouched: a new child, imported after the
+     * request, is linked and the family's confirmed secondary address
+     * follows — the pending one does not.
+     */
+    public function testANewMemberIsLinkedAndTheConfirmedAddressFollows(): void
+    {
+        $requestId = $this->createAcceptedRequest('Dupont', 'Léa', '2019-01-01');
+        $this->confirmSecondaryEmail($requestId, 'grand-mere@example.com');
+        (new RegistrationSecondaryEmailRepository($this->pdo, $this->encryption))
+            ->createImported($requestId, 'pas-confirmee@example.com', 'pending');
+        $memberId = $this->insertImportedMember('D33', 'Dupont', 'Léa', '2019-01-01');
+
+        $this->service->reconcileForYear($this->scoutYearId);
+
+        $this->assertSame($memberId, $this->requestRepository->findById($requestId)?->linkedMemberId);
+        $this->assertSame(1, $this->memberEmailCount($memberId));
+        $memberEmails = new MemberEmailRepository($this->pdo, $this->encryption);
+        $this->assertNotNull($memberEmails->findByMemberAndEmail($memberId, 'grand-mere@example.com'));
+    }
+
+    private function confirmSecondaryEmail(int $requestId, string $email): void
+    {
+        (new RegistrationSecondaryEmailRepository($this->pdo, $this->encryption))
+            ->createImported($requestId, $email, 'valid');
+    }
+
+    private function memberEmailCount(int $memberId): int
+    {
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM member_emails WHERE member_id = ?');
+        $stmt->execute([$memberId]);
+
+        return (int) $stmt->fetchColumn();
     }
 
     public function testEmptyYearIsANoOp(): void

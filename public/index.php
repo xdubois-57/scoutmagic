@@ -12192,8 +12192,16 @@ if ($isEnabled('registration')) {
         $settingService,
         $journalService
     );
+    // Issue #1518: a child who is already a member re-enrols, and is never
+    // filed as a new request — on the public form and on the import of an
+    // old site's requests alike.
+    $registrationExistingMemberGuard = new \Modules\Registration\Service\ExistingMemberGuard(
+        $registrationImportedMemberRepo,
+        $scoutYearResolver
+    );
     $registrationService = new \Modules\Registration\Service\RegistrationService(
         $registrationRequestRepo,
+        $registrationExistingMemberGuard,
         $registrationYearCodeRepo,
         $scoutYearResolver,
         $scoutYearService,
@@ -12251,7 +12259,8 @@ if ($isEnabled('registration')) {
         $registrationDecisionEmailRepo,
         $registrationSecondaryEmailRepo,
         $settingService,
-        $journalService
+        $journalService,
+        $registrationExistingMemberGuard
     );
     $registrationDecisionEmailService = new \Modules\Registration\Service\DecisionEmailService(
         $registrationDecisionEmailRepo,

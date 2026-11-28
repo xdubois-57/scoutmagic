@@ -22,6 +22,7 @@ use Core\Security\CsrfGuard;
 use Core\Security\HumanCheck\HumanCheckService;
 use Modules\Registration\Repository\AgeBracketRepository;
 use Modules\Registration\Repository\RegistrationRequest;
+use Modules\Registration\Service\RegistrationException;
 use Modules\Registration\Service\RegistrationRequestValidator;
 use Modules\Registration\Service\RegistrationService;
 use Modules\Registration\Service\RegistrationSubmissionReceipt;
@@ -159,15 +160,27 @@ class PublicRegistrationController extends AbstractController
 
         $slotLabel = RecommendationService::requestSlotLabel($brackets, $slot);
 
-        $requestId = $this->registrationService->submit(
-            (int) $target['id'],
-            (string) $target['label'],
-            $fields,
-            $desiredSectionId,
-            $siblingMemberIds,
-            $slotLabel,
-            AuthSession::isAuthenticated()
-        );
+        try {
+            $requestId = $this->registrationService->submit(
+                (int) $target['id'],
+                (string) $target['label'],
+                $fields,
+                $desiredSectionId,
+                $siblingMemberIds,
+                $slotLabel,
+                AuthSession::isAuthenticated()
+            );
+        } catch (RegistrationException $e) {
+            // A refusal of the service's own — the child is already a
+            // member (issue #1518), or the guard behind validate() above.
+            // Thrown before anything was written or sent, so the family
+            // keeps what they typed and reads the sentence the service
+            // wrote (RegistrationException is user-facing).
+            return $this->render(
+                '@registration/public.html.twig',
+                $this->buildPageContext($e->getMessage(), $request->getBodyAll(), null)
+            )->setStatusCode(422);
+        }
 
         // POST-redirect-GET. Rendering the confirmation as this POST's own
         // response leaves the browser sitting on a POST: an F5, a

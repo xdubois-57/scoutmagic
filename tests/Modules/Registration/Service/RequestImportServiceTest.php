@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Registration\Service;
 
+use Core\Config\ScoutYearService;
 use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\Journal\JournalRepository;
@@ -50,12 +51,14 @@ class RequestImportServiceTest extends TestCase
     private int $feeCategoryId;
     private int $siblingId;
     private int $memberId;
+    private EncryptionService $encryption;
 
     protected function setUp(): void
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         RegistrationTestHelper::createTables($this->pdo);
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $this->encryption = $encryption;
         $this->decisionEmails = new DecisionEmailRepository($this->pdo);
         $this->requests = new RegistrationRequestRepository($this->pdo, $encryption, null, $this->decisionEmails);
         $this->secondaryEmails = new RegistrationSecondaryEmailRepository($this->pdo, $encryption);
@@ -64,7 +67,8 @@ class RequestImportServiceTest extends TestCase
             $this->decisionEmails,
             $this->secondaryEmails,
             new SettingService(new SettingRepository($this->pdo)),
-            new JournalService(new JournalRepository($this->pdo))
+            new JournalService(new JournalRepository($this->pdo)),
+            RegistrationTestHelper::existingMemberGuard($this->pdo, $encryption)
         );
 
         $this->yearId = RegistrationTestHelper::insertScoutYear($this->pdo, '2027-2028', '2027-09-01', '2028-08-31');
@@ -233,6 +237,68 @@ class RequestImportServiceTest extends TestCase
                 $this->request('encoded', ['child_first_name' => 'Autre'], ['linkedMemberId' => $this->memberId])
             )
         );
+    }
+
+    /**
+     * Issue #1518 — the public form's refusal, on the import: a live
+     * request (pending or accepted) in the name of a child who is an active
+     * member of the current public year or of the request's own year is
+     * left out with its reason and can never be written; the
+     * reconciliation would otherwise link it to that child.
+     */
+    public function testALiveRequestOfAChildWhoIsAlreadyAMemberIsLeftOut(): void
+    {
+        $currentYearId = (int) (new ScoutYearService($this->pdo))->getCurrentYear()['id'];
+        RegistrationTestHelper::insertMemberYearRow(
+            $this->pdo, $this->encryption, $this->memberId, $currentYearId, 'MARTIN', 'Emma', '2019-05-06'
+        );
+        $inRequestYear = RegistrationTestHelper::insertMember($this->pdo, '2001');
+        RegistrationTestHelper::insertMemberYearRow(
+            $this->pdo, $this->encryption, $inRequestYear, $this->yearId, 'Durand', 'Noé', '2018-02-03'
+        );
+
+        foreach (['pending', 'accepted'] as $status) {
+            $this->assertSame(
+                ['Enfant déjà membre de l\'unité'],
+                $this->service->problems($this->request($status)),
+                $status
+            );
+            $this->assertSame(['Enfant déjà membre de l\'unité'], $this->service->problems($this->request(
+                $status,
+                ['child_last_name' => 'Durand', 'child_first_name' => 'Noé', 'birth_date' => '2018-02-03']
+            )));
+        }
+        // A homonym born another day is imported.
+        $this->assertSame([], $this->service->problems($this->request('pending', ['birth_date' => '2019-05-07'])));
+
+        try {
+            $this->service->write($this->request('accepted'));
+            $this->fail('A live request for a member was imported.');
+        } catch (\InvalidArgumentException) {
+            $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM registration_requests')->fetchColumn());
+        }
+    }
+
+    /**
+     * What the old site closed is kept: an encoded request IS the request
+     * of a child who became a member, and a refused or withdrawn one is
+     * history no reconciliation reads.
+     */
+    public function testAClosedRequestOfAMemberIsStillImported(): void
+    {
+        $currentYearId = (int) (new ScoutYearService($this->pdo))->getCurrentYear()['id'];
+        RegistrationTestHelper::insertMemberYearRow(
+            $this->pdo, $this->encryption, $this->memberId, $currentYearId, 'Martin', 'Emma', '2019-05-06'
+        );
+
+        $this->assertSame([], $this->service->problems($this->request('refused')));
+        $this->assertSame([], $this->service->problems($this->request('withdrawn')));
+        $this->assertSame(
+            [],
+            $this->service->problems($this->request('encoded', [], ['linkedMemberId' => $this->memberId]))
+        );
+        $this->service->write($this->request('encoded', [], ['linkedMemberId' => $this->memberId]));
+        $this->assertSame($this->memberId, $this->requests->findByLinkedMemberId($this->memberId)?->linkedMemberId);
     }
 
     public function testAPossibleDuplicateIsAnnouncedNeverRefused(): void
