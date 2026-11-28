@@ -18,7 +18,11 @@ use Core\Notification\NotificationService;
  * Tells an account's holder that a way into their account was just added,
  * changed or removed (issue #1115, audit SEC-018) — a first password, a
  * new password, a passkey added or removed, a contact-synchronisation
- * device credential created.
+ * device credential created, a device registered for push notifications —
+ * and, since issue #1531, tells the people concerned when a secondary
+ * address is added to a member's record or confirmed there
+ * (reportToAddresses()) and every super admin when the super-admin right
+ * is granted or withdrawn.
  *
  * Each of those used to happen in silence, so an attacker holding a
  * stolen session could give themselves a password or a passkey of their
@@ -98,13 +102,74 @@ class AccountSecurityAlertService
             $this->journalFailure($userAccountId, $change, 'email');
         }
 
+        $this->notify($userAccountId, $change);
+    }
+
+    /**
+     * Report $change to a list of ADDRESSES rather than to one account
+     * (issue #1531): a secondary address added to a member's record, or
+     * confirmed there, concerns everybody who can sign in as that member
+     * — the member's current addresses, whether or not each has ever
+     * signed in and so has an account — and the account that acted, which
+     * is not one of them under a temporary member addition (SECURITY.md
+     * §32).
+     *
+     * Each address gets the e-mail once, whatever its case or how many
+     * times it is listed. The account that acted, when there is one, gets
+     * the e-mail at its own address and the in-app notification; nobody
+     * else gets a notification, since an address is not an account.
+     * $detail is shown in the e-mail (the new address, for instance) and
+     * nowhere else. No journal entry: the action journals itself (see
+     * AccountSecurityChange::journalEntry()).
+     *
+     * Never throws, whatever fails inside: see the class docblock.
+     *
+     * @param list<string> $addresses
+     */
+    public function reportToAddresses(
+        array $addresses,
+        ?int $actorAccountId,
+        AccountSecurityChange $change,
+        ?string $detail = null
+    ): void {
+        $actorEmail = null;
+        if ($actorAccountId !== null) {
+            try {
+                $actorEmail = $this->userAccounts->findById($actorAccountId)?->email;
+            } catch (\Throwable) {
+                $actorEmail = null;
+            }
+        }
+
+        $recipients = [];
+        foreach ([...$addresses, $actorEmail ?? ''] as $address) {
+            $normalized = strtolower(trim($address));
+            if ($normalized !== '' && !in_array($normalized, $recipients, true)) {
+                $recipients[] = $normalized;
+            }
+        }
+
+        foreach ($recipients as $recipient) {
+            try {
+                $this->sendEmailTo($recipient, $change, $detail);
+            } catch (\Throwable) {
+                $this->journalFailure($actorAccountId, $change, 'email');
+            }
+        }
+
+        if ($actorAccountId !== null) {
+            $this->notify($actorAccountId, $change);
+        }
+    }
+
+    private function notify(int $userAccountId, AccountSecurityChange $change): void
+    {
         try {
             $this->notifications?->notify(
                 $userAccountId,
                 'Alerte de sécurité',
-                $change->label() . '. Si ce n\'est pas vous, réinitialisez votre mot de passe et retirez ce que '
-                    . 'vous ne reconnaissez pas dans « Mon compte ».',
-                '/account'
+                $change->label() . '. ' . $change->advice(),
+                $change->reviewPath()
             );
         } catch (\Throwable) {
             $this->journalFailure($userAccountId, $change, 'notification');
@@ -118,6 +183,11 @@ class AccountSecurityAlertService
             return;
         }
 
+        $this->sendEmailTo($account->email, $change, $credentialLabel);
+    }
+
+    private function sendEmailTo(string $to, AccountSecurityChange $change, ?string $credentialLabel): void
+    {
         $baseUrl = rtrim($this->baseUrl, '/');
         $email = $this->renderer->render(self::TEMPLATE_ID, [
             'site_name' => $this->siteName,
@@ -127,11 +197,12 @@ class AccountSecurityAlertService
             'changed_at' => AppClock::now()->format('d/m/Y à H:i'),
             'credential_label' => trim((string) $credentialLabel),
             'login_url' => $baseUrl . '/login',
-            'account_url' => $baseUrl . '/account',
+            'account_url' => $baseUrl . $change->reviewPath(),
+            'review_page' => $change->concernsSuperAdmins() ? 'la page « Comptes superadmin »' : '« Mon compte »',
         ]);
 
         $this->mailService->send(
-            to: $account->email,
+            to: $to,
             subject: $email->subject,
             bodyHtml: $email->bodyHtml,
             bodyText: $email->bodyText
@@ -142,7 +213,7 @@ class AccountSecurityAlertService
      * Never more than which alert and which channel: the reason is
      * MailService's to journal (it does), and the address is personal.
      */
-    private function journalFailure(int $userAccountId, AccountSecurityChange $change, string $channel): void
+    private function journalFailure(?int $userAccountId, AccountSecurityChange $change, string $channel): void
     {
         try {
             $this->journal?->log(

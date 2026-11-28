@@ -277,6 +277,101 @@ final class AccountSecurityAlertServiceTest extends TestCase
     }
 
     /**
+     * A secondary address added to a member's record (issue #1531) is told
+     * to the member's current addresses — an address is not always an
+     * account — and to the account that acted, each once.
+     */
+    public function testAnAddressAlertReachesEveryAddressAndTheActorOnce(): void
+    {
+        $notifications = $this->createMock(NotificationService::class);
+        $notifications->expects($this->once())
+            ->method('notify')
+            ->with(
+                $this->identicalTo($this->accountId),
+                'Alerte de sécurité',
+                $this->logicalAnd(
+                    $this->stringContains(AccountSecurityChange::SecondaryEmailAdded->label()),
+                    $this->logicalNot($this->stringContains('nouvelle@example.com'))
+                ),
+                '/account'
+            );
+
+        $this->service(null, $notifications)->reportToAddresses(
+            ['Parent2@Example.com', 'parent2@example.com', self::ADDRESS],
+            $this->accountId,
+            AccountSecurityChange::SecondaryEmailAdded,
+            'nouvelle@example.com'
+        );
+
+        $this->assertSame(['parent2@example.com', self::ADDRESS], array_column($this->sent, 'to'));
+        $body = html_entity_decode($this->sent[0]['html'], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $this->assertStringContainsString(AccountSecurityChange::SecondaryEmailAdded->label(), $body);
+        $this->assertStringContainsString('nouvelle@example.com', $body, 'The reader must recognise the address.');
+        $this->assertSame([], $this->journalEntries(), 'MemberEmailService journals the change itself.');
+    }
+
+    /**
+     * Confirmed by a link, nobody signed in: the addresses are told, and
+     * nobody gets an in-app notification.
+     */
+    public function testAnAddressAlertWithoutAnActorOnlyEmails(): void
+    {
+        $notifications = $this->createMock(NotificationService::class);
+        $notifications->expects($this->never())->method('notify');
+
+        $this->service(null, $notifications)->reportToAddresses(
+            ['desk@example.com'],
+            null,
+            AccountSecurityChange::SecondaryEmailConfirmed,
+            'nouvelle@example.com'
+        );
+
+        $this->assertSame(['desk@example.com'], array_column($this->sent, 'to'));
+    }
+
+    public function testAFailedAddressAlertIsJournaledAndTheOthersStillLeave(): void
+    {
+        $sent = [];
+        $mailService = $this->createStub(MailService::class);
+        $mailService->method('send')->willReturnCallback(function (string $to) use (&$sent): void {
+            if ($to === 'broken@example.com') {
+                throw new MailException('refused');
+            }
+            $sent[] = $to;
+        });
+
+        $this->service($mailService)->reportToAddresses(
+            ['broken@example.com', 'ok@example.com'],
+            null,
+            AccountSecurityChange::SecondaryEmailAdded
+        );
+
+        $this->assertSame(['ok@example.com'], $sent);
+        $this->assertSame(['account_security_alert_failed'], array_column($this->journalEntries(), 'event_type'));
+    }
+
+    /**
+     * A super-admin alert sends its reader to the « Comptes superadmin »
+     * page, not to « Mon compte ».
+     */
+    public function testASuperAdminAlertPointsAtTheSuperAdminPage(): void
+    {
+        $notifications = $this->createMock(NotificationService::class);
+        $notifications->expects($this->once())
+            ->method('notify')
+            ->with($this->anything(), $this->anything(), $this->anything(), '/config/superadmins');
+
+        $this->service(null, $notifications)
+            ->report($this->accountId, AccountSecurityChange::SuperAdminGranted, 12, 'nouveau@example.com');
+
+        $body = html_entity_decode($this->sent[0]['html'], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $this->assertStringContainsString('https://unite.example/config/superadmins', $body);
+        $this->assertStringContainsString('la page « Comptes superadmin »', $body);
+        $this->assertStringContainsString('nouveau@example.com', $body);
+        $this->assertSame([], $this->journalEntries(), 'SuperAdminService journals the change itself.');
+    }
+
+    /**
      * Declared in the register, and locked: an alarm a unit could reword
      * into silence would be no alarm.
      */

@@ -152,6 +152,72 @@ class MemberService
         return $this->isValidSecondaryEmailOf($memberId, $blindIndex);
     }
 
+    /**
+     * Member $memberId's addresses NOW, in plain text — the same two
+     * sources isCurrentAddressOf() reads: the Desk address on the
+     * member's latest record, then every secondary address still `valid`.
+     * Lower-cased and without duplicates. Never a temporary member
+     * addition: an override is a session's, not an address.
+     *
+     * Who is told when a secondary address is added to the member's record
+     * or confirmed there (issue #1531): everybody who can already sign in
+     * as the member, and nobody else.
+     *
+     * @return list<string>
+     */
+    public function currentAddressesOf(int $memberId): array
+    {
+        $addresses = [];
+        $latest = $this->memberYearRepo->findMostRecentForMember($memberId);
+        if ($latest !== null) {
+            $addresses = array_values($this->profiles->emailsFrom([$latest]));
+        }
+        foreach ($this->memberEmailRepo?->findValidByMember($memberId) ?? [] as $secondary) {
+            $addresses[] = $secondary->email;
+        }
+
+        $normalized = [];
+        foreach ($addresses as $address) {
+            $address = strtolower(trim($address));
+            if ($address !== '' && !in_array($address, $normalized, true)) {
+                $normalized[] = $address;
+            }
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * The persistent ids of the members $email is a current address of
+     * (isCurrentAddressOf()), found through the records of $scoutYearIds
+     * and through confirmed secondary addresses. Never a temporary member
+     * addition: this is what the ADDRESS reaches, whoever is signed in
+     * with it (issue #1531 — « Déconnecter partout » and the password
+     * reset list the secondary addresses of these members).
+     *
+     * @param list<int> $scoutYearIds
+     * @return list<int>
+     */
+    public function memberIdsReachedBy(string $email, array $scoutYearIds): array
+    {
+        $blindIndex = $this->profiles->emailBlindIndex($email);
+        $candidates = $this->memberEmailRepo?->findMemberIdsByValidBlindIndex($blindIndex) ?? [];
+        foreach ($scoutYearIds as $scoutYearId) {
+            foreach ($this->memberYearRepo->findAllByEmail($blindIndex, $scoutYearId) as $row) {
+                $candidates[] = (int) $row['member_id'];
+            }
+        }
+
+        $memberIds = [];
+        foreach (array_unique(array_map('intval', $candidates)) as $memberId) {
+            if ($this->isCurrentAddressOf($memberId, $blindIndex)) {
+                $memberIds[] = $memberId;
+            }
+        }
+
+        return $memberIds;
+    }
+
     private function isValidSecondaryEmailOf(int $memberId, string $blindIndex): bool
     {
         if ($this->memberEmailRepo === null) {

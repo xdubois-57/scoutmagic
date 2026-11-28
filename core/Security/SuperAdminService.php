@@ -50,6 +50,19 @@ class SuperAdminService
     }
 
     /**
+     * Who tells every other super admin that the right was granted or
+     * withdrawn (issue #1531). Set after construction because the
+     * composition root builds the alert service much later; null means the
+     * change is journaled and only the account concerned is e-mailed.
+     */
+    private ?AccountSecurityAlertService $securityAlerts = null;
+
+    public function setSecurityAlerts(AccountSecurityAlertService $securityAlerts): void
+    {
+        $this->securityAlerts = $securityAlerts;
+    }
+
+    /**
      * Give the super-admin right to an address.
      *
      * The account is created when it does not exist yet — an address is
@@ -99,6 +112,7 @@ class SuperAdminService
         );
 
         $this->mailer?->sendGranted($account->email, $this->labelFor($actorId));
+        $this->alertTheOthers($account, AccountSecurityChange::SuperAdminGranted);
 
         return ['account' => $account, 'created' => $created, 'already' => false];
     }
@@ -135,6 +149,7 @@ class SuperAdminService
 
         if ($target !== null) {
             $this->mailer?->sendRevoked($target->email);
+            $this->alertTheOthers($target, AccountSecurityChange::SuperAdminRevoked);
         }
     }
 
@@ -194,6 +209,38 @@ class SuperAdminService
             ['user_account_id' => $userAccountId],
             $actorId
         );
+    }
+
+    /**
+     * Every active super admin other than $target hears about $change
+     * (issue #1531) — the one who acted included, so a session acting
+     * without its holder is noticed by that holder too. $target is
+     * e-mailed by SuperAdminMailer; before this, nobody else ever heard
+     * that a second operator had appeared. The e-mail names the account
+     * concerned by its address: every reader administers the site and
+     * sees the same address on the « Comptes superadmin » page.
+     *
+     * A deactivated super admin is left out: they cannot act on it.
+     */
+    private function alertTheOthers(UserAccount $target, AccountSecurityChange $change): void
+    {
+        if ($this->securityAlerts === null) {
+            return;
+        }
+
+        try {
+            $others = $this->userAccountRepo->findSuperAdmins();
+        } catch (\Throwable) {
+            return;
+        }
+
+        foreach ($others as $row) {
+            $account = $row['account'];
+            if ($account->id === $target->id || !$account->isActive) {
+                continue;
+            }
+            $this->securityAlerts->report($account->id, $change, $target->id, $target->email);
+        }
     }
 
     /**

@@ -86,4 +86,25 @@ describe('push-notifications.js — aria-checked stays in sync on programmatic .
         expect(toggle.checked).toBe(false);
         expect(toggle.getAttribute('aria-checked')).toBe('false');
     });
+    // Issue #1531: a browser can still hold a subscription the server has
+    // dropped (« Déconnecter partout », a reset, « Retirer » in the list).
+    // With no device on record, the switch says off.
+    it('reads as off when the server holds no device for the account, whatever the browser holds', async () => {
+        getSubscription.mockResolvedValue({ endpoint: 'https://push.example/stale' });
+        document.body.insertAdjacentHTML('beforeend', '<h3 id="push-devices-title" data-push-device-count="0"></h3>');
+        await import('../../public/assets/js/push-notifications.js');
+        const toggle = document.getElementById('push-toggle');
+        await vi.waitFor(() => expect(getSubscription).toHaveBeenCalled());
+        await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
+        expect(toggle.checked).toBe(false);
+    });
+
+    it('reads as on when the browser is subscribed and the server holds a device', async () => {
+        getSubscription.mockResolvedValue({ endpoint: 'https://push.example/live' });
+        document.body.insertAdjacentHTML('beforeend', '<h3 id="push-devices-title" data-push-device-count="1"></h3>');
+        await import('../../public/assets/js/push-notifications.js');
+        const toggle = document.getElementById('push-toggle');
+        await vi.waitFor(() => expect(toggle.checked).toBe(true));
+        expect(toggle.getAttribute('aria-checked')).toBe('true');
+    });
 });

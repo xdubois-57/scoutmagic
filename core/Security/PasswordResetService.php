@@ -14,6 +14,7 @@ use Core\Http\AfterResponse;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
 use Core\Mail\Template\EmailTemplateRenderer;
+use Core\Member\AccountSecondaryEmailService;
 
 /**
  * "Mot de passe oublié" flow — same token generation/hashing convention as
@@ -23,6 +24,7 @@ use Core\Mail\Template\EmailTemplateRenderer;
  * user (find the email, think of a new password) than a login link.
  *
  * @phpstan-import-type LiveAccesses from AccountAccessRevoker
+ * @phpstan-import-type ListedAddress from AccountSecondaryEmailService
  */
 class PasswordResetService
 {
@@ -36,6 +38,7 @@ class PasswordResetService
     private PasswordResetRepository $resetRepo;
     private ?JournalService $journalService = null;
     private ?AccountAccessRevoker $accessRevoker = null;
+    private ?AccountSecondaryEmailService $secondaryEmails = null;
     private ?AfterResponse $afterResponse = null;
 
     public function __construct(
@@ -77,6 +80,16 @@ class PasswordResetService
     public function setAccessRevoker(AccountAccessRevoker $accessRevoker): void
     {
         $this->accessRevoker = $accessRevoker;
+    }
+
+    /**
+     * The secondary addresses on the account's member records, which the
+     * reset page lists, unticked, for the holder to remove what they do
+     * not recognise (issue #1531). Without it the page lists none.
+     */
+    public function setSecondaryEmails(AccountSecondaryEmailService $secondaryEmails): void
+    {
+        $this->secondaryEmails = $secondaryEmails;
     }
 
     /**
@@ -203,6 +216,28 @@ class PasswordResetService
     }
 
     /**
+     * The secondary addresses the reset page offers to remove (issue
+     * #1531), or null when the token is not usable — the answer
+     * liveAccessesForToken() gives. A confirmed secondary address signs in
+     * on its own account, which this reset does not touch, so it is listed
+     * here; never ticked, since it is very often the other parent's.
+     *
+     * The holder of a valid link is one of the member's current addresses
+     * — the people who see these addresses on the member's page already.
+     *
+     * @return list<ListedAddress>|null
+     */
+    public function secondaryEmailsForToken(int $id, string $rawToken): ?array
+    {
+        $user = $this->userForToken($id, $rawToken);
+        if ($user === null) {
+            return null;
+        }
+
+        return $this->secondaryEmails?->listForAccount($user->email) ?? [];
+    }
+
+    /**
      * Re-validates the token, then atomically consumes it and sets the new
      * password. Returns false (nothing changed) when the token is invalid/
      * expired/already used — including when a parallel request consumed it
@@ -216,15 +251,23 @@ class PasswordResetService
      * rather than the revoked ones). Sessions end regardless, through
      * updatePasswordHash().
      *
+     * It also removes every notification device (issue #1531, through the
+     * revoker), and the secondary addresses named in
+     * $removeSecondaryEmailIds — the ones the holder ticked, among those
+     * listed for the account: unlike a passkey, an address is removed only
+     * when named.
+     *
      * @param list<int> $keepPasskeyIds
      * @param list<int> $keepDeviceIds
+     * @param list<int> $removeSecondaryEmailIds
      */
     public function resetPassword(
         int $id,
         string $rawToken,
         string $newPassword,
         array $keepPasskeyIds = [],
-        array $keepDeviceIds = []
+        array $keepDeviceIds = [],
+        array $removeSecondaryEmailIds = []
     ): bool {
         $token = $this->loadValidToken($id, $rawToken);
         if ($token === null || !PasswordPolicy::isValid($newPassword)) {
@@ -270,6 +313,8 @@ class PasswordResetService
             AccountAccessRevoker::REASON_PASSWORD_RESET,
             $user->id
         );
+
+        $this->secondaryEmails?->removeForAccount($user->email, $removeSecondaryEmailIds, $user->id);
 
         return true;
     }

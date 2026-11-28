@@ -152,10 +152,15 @@ class PushSubscriptionRepository
         return $this->encryption->blindIndex($userAccountId . '|' . $stamp, self::RECIPIENT_TAG_PURPOSE);
     }
 
-    public function deleteAllForUser(int $userAccountId): void
+    /**
+     * @return int how many rows were removed
+     */
+    public function deleteAllForUser(int $userAccountId): int
     {
         $stmt = $this->pdo->prepare('DELETE FROM push_subscriptions WHERE user_account_id = ?');
         $stmt->execute([$userAccountId]);
+
+        return $stmt->rowCount();
     }
 
     /**

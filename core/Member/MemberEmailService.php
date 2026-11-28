@@ -16,6 +16,8 @@ use Core\Mail\MailException;
 use Core\Mail\MailService;
 use Core\Mail\Template\EmailTemplateRenderer;
 use Core\ScoutYear\ScoutYearResolver;
+use Core\Security\AccountSecurityAlertService;
+use Core\Security\AccountSecurityChange;
 use Core\Service\TextNormalizerService;
 
 /**
@@ -35,6 +37,14 @@ class MemberEmailService
     // and fires one confirmation email, so a loop over unique addresses is a
     // mail-bomb primitive (audit M15).
     private const MAX_MANUAL_EMAILS = 5;
+
+    /**
+     * Who hears about a secondary address added or confirmed (issue
+     * #1531). Set after construction because the composition root builds
+     * the alert service much later than this one; null — a test, a CLI
+     * path — means the change is journaled but nobody is e-mailed.
+     */
+    private ?AccountSecurityAlertService $securityAlerts = null;
 
     public function __construct(
         private MemberEmailRepository $repository,
@@ -62,6 +72,11 @@ class MemberEmailService
         private ?EmailAddressReactivationService $reactivation = null,
         private ?ScoutYearResolver $scoutYearResolver = null
     ) {
+    }
+
+    public function setSecurityAlerts(AccountSecurityAlertService $securityAlerts): void
+    {
+        $this->securityAlerts = $securityAlerts;
     }
 
     /**
@@ -238,14 +253,24 @@ class MemberEmailService
         // failed send is rethrown below and the row is kept, so an audit
         // filtering on member_email_added used to miss precisely the
         // addresses added the day the mail server was down (issue #587).
+        //
+        // Level `security` (issue #1531): once confirmed, the address is a
+        // login identity of its own carrying the member's role, so adding
+        // one is adding a way in — the class of change #1115 journals there.
         $this->journalService->log(
             'core',
             'member_email_added',
-            'info',
+            'security',
             'Adresse email secondaire ajoutée',
             ['member_id' => $memberId, 'member_email_id' => $created->id],
             $actorId
         );
+
+        // Told to the people who can already sign in as the member, and to
+        // whoever acted, BEFORE the confirmation goes out: the only mail an
+        // added address used to cause went to the new address itself, so a
+        // stolen session could add its own and nobody else ever heard of it.
+        $this->alertCurrentAddresses($memberId, $normalized, $actorId, AccountSecurityChange::SecondaryEmailAdded);
 
         $this->sendConfirmationEmail($created->id, $memberId, $normalized, $rawToken, $actorId);
 
@@ -376,16 +401,57 @@ class MemberEmailService
 
         $this->repository->markValid($emailId);
 
+        // `security`, and told again, for the reason addEmail() gives: from
+        // this moment the address signs in with the member's role.
         $this->journalService->log(
             'core',
             'member_email_confirmed',
-            'info',
+            'security',
             'Adresse email secondaire confirmée',
             ['member_id' => $row->memberId, 'member_email_id' => $emailId],
             null
         );
 
+        // Nobody is signed in on this page: the link is the proof. The
+        // account that added the address heard about it then.
+        $this->alertCurrentAddresses(
+            $row->memberId,
+            $row->email,
+            null,
+            AccountSecurityChange::SecondaryEmailConfirmed
+        );
+
         return true;
+    }
+
+    /**
+     * The member's current addresses (MemberService::currentAddressesOf())
+     * other than $newAddress, and the account that acted, are told that
+     * $newAddress was added or confirmed. Never fails the change it
+     * reports: AccountSecurityAlertService swallows its own failures, and
+     * a failure to read the addresses is swallowed here.
+     */
+    private function alertCurrentAddresses(
+        int $memberId,
+        string $newAddress,
+        ?int $actorId,
+        AccountSecurityChange $change
+    ): void {
+        if ($this->securityAlerts === null) {
+            return;
+        }
+
+        $newAddress = strtolower(trim($newAddress));
+        try {
+            $recipients = array_values(array_filter(
+                $this->memberService->currentAddressesOf($memberId),
+                static fn(string $address): bool => $address !== $newAddress
+            ));
+        } catch (\Throwable) {
+            $recipients = [];
+        }
+
+        $this->securityAlerts->reportToAddresses($recipients, $actorId, $change, $newAddress);
     }
 
     /**

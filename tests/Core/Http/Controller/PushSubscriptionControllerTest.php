@@ -186,6 +186,141 @@ class PushSubscriptionControllerTest extends TestCase
         $this->assertSame([], $this->subscriptionRepository->findByUserAccountId($this->userId));
     }
 
+    // ── Issue #1531: a new device is announced, a renewal is frictionless ──
+
+    /** @var list<string> */
+    private array $alertedAddresses = [];
+
+    /**
+     * A controller over a real account (the fixture's row has no readable
+     * address) whose alerts are recorded.
+     *
+     * @return array{PushSubscriptionController, int}
+     */
+    private function controllerWithAlerts(): array
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $users = new UserAccountRepository($this->pdo, $encryption);
+        $holder = $users->create('titulaire@example.com');
+        AuthSession::login($holder->id, $holder->email, 'identified');
+
+        $this->alertedAddresses = [];
+        $mailService = $this->createStub(\Core\Mail\MailService::class);
+        $mailService->method('send')->willReturnCallback(function (string $to): void {
+            $this->alertedAddresses[] = $to;
+        });
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        $controller = new PushSubscriptionController(
+            $this->twig,
+            \Tests\Core\Notification\NotificationServiceFactory::overTestDatabase($this->pdo, $encryption),
+            $journal,
+            new \Core\Security\AccountSecurityAlertService(
+                $users,
+                $mailService,
+                \Tests\Core\Mail\Template\EmailTemplateRendererFactory::overTestDatabase($this->pdo, $this->twig),
+                'Unité Test',
+                'https://unite.example',
+                $journal
+            )
+        );
+
+        return [$controller, $holder->id];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function subscription(string $endpoint): array
+    {
+        return [
+            'endpoint' => $endpoint,
+            'auth_key' => 'auth',
+            'p256dh_key' => 'p256dh',
+            '_csrf_token' => $this->csrfToken(),
+        ];
+    }
+
+    /** @return list<array{level: string, context: string}> */
+    private function subscriptionJournal(): array
+    {
+        return $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'push_subscription_created' ORDER BY id"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    public function testANewNotificationDeviceIsAnnouncedToItsHolder(): void
+    {
+        [$controller] = $this->controllerWithAlerts();
+
+        $response = $controller->subscribe(
+            $this->jsonRequest('POST', $this->subscription('https://93.184.216.34/a')),
+            []
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(['titulaire@example.com'], $this->alertedAddresses);
+        $journal = $this->subscriptionJournal();
+        $this->assertSame('security', $journal[0]['level']);
+        $this->assertSame(['new_device' => true], json_decode($journal[0]['context'], true));
+    }
+
+    /**
+     * The same browser registering its endpoint again — the switch turned
+     * back on, a page re-sending what it holds — is not a new device: it
+     * says nothing and keeps receiving.
+     */
+    public function testTheSameBrowserRegisteringAgainIsNotAnnounced(): void
+    {
+        [$controller, $holderId] = $this->controllerWithAlerts();
+        $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/a')), []);
+
+        $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/a')), []);
+
+        $this->assertSame(['titulaire@example.com'], $this->alertedAddresses, 'announced once, not twice');
+        $this->assertSame('info', $this->subscriptionJournal()[1]['level']);
+        $this->assertCount(1, $this->subscriptionRepository->findByUserAccountId($holderId));
+    }
+
+    /**
+     * No recent login is asked (issue #1531, left to the maintainer): a
+     * browser whose push service handed it a new endpoint registers it
+     * from a session signed in weeks ago, without anyone being asked to
+     * sign in again — and keeps receiving notifications.
+     */
+    public function testARenewalFromAnOldSessionIsAcceptedWithoutAskingToSignInAgain(): void
+    {
+        [$controller, $holderId] = $this->controllerWithAlerts();
+        $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/old')), []);
+        $_SESSION['_auth']['authenticated_at'] = time() - 30 * 86400;
+
+        $response = $controller->subscribe(
+            $this->jsonRequest('POST', $this->subscription('https://93.184.216.34/new')),
+            []
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertTrue(json_decode($response->getBody(), true)['success']);
+        $endpoints = array_map(
+            static fn($subscription): string => $subscription->endpoint,
+            $this->subscriptionRepository->findByUserAccountId($holderId)
+        );
+        $this->assertContains('https://93.184.216.34/new', $endpoints);
+    }
+
+    /**
+     * A device another account held on the same browser — a shared phone —
+     * is new for the account that registers it now.
+     */
+    public function testAnEndpointAnotherAccountHeldIsNewForThisOne(): void
+    {
+        $this->subscriptionRepository->create($this->userId, 'https://93.184.216.34/shared', 'a', 'p', null);
+        [$controller] = $this->controllerWithAlerts();
+
+        $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/shared')), []);
+
+        $this->assertSame(['titulaire@example.com'], $this->alertedAddresses);
+    }
+
     /**
      * RBAC boundary: role_min identified — public visitor denied, identified allowed.
      */

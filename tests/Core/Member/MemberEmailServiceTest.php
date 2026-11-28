@@ -1130,6 +1130,141 @@ class MemberEmailServiceTest extends TestCase
         $this->assertFalse($this->bounceStates->find('voisin@example.com')?->isBlocked());
     }
 
+    // --- issue #1531: the people who can already sign in are told ---
+
+    /** @var list<string> */
+    private array $alertRecipients = [];
+
+    /**
+     * Alerts go out through their own mail double, so a test can tell the
+     * confirmation (to the new address) from the alerts (to everyone else).
+     */
+    private function withSecurityAlerts(): \Core\Security\UserAccountRepository
+    {
+        $this->alertRecipients = [];
+        $alertMail = $this->createStub(MailService::class);
+        $alertMail->method('send')->willReturnCallback(function (string $to): void {
+            $this->alertRecipients[] = $to;
+        });
+        $users = new \Core\Security\UserAccountRepository($this->pdo, $this->encryption);
+        $this->service->setSecurityAlerts(new \Core\Security\AccountSecurityAlertService(
+            $users,
+            $alertMail,
+            EmailTemplateRendererFactory::overTestDatabase($this->pdo, \Tests\TestTwig::create()),
+            'Test Unité',
+            'https://example.test',
+            new JournalService(new JournalRepository($this->pdo))
+        ));
+
+        return $users;
+    }
+
+    private function withDeskAddressAndASecondParent(): void
+    {
+        $this->pdo->exec(
+            "INSERT INTO scout_years (label, start_date, end_date, is_current) "
+                . "VALUES ('2025-2026', '2025-09-01', '2026-08-31', 1)"
+        );
+        $this->insertNotificationProfile($this->memberId, (int) $this->pdo->lastInsertId(), 'Léa', 'Desk@Example.com');
+        $secondParent = $this->repository->create(
+            $this->memberId, 'parent2@example.com', MemberEmail::SOURCE_MANUAL, MemberEmail::STATUS_PENDING,
+            null, null
+        );
+        $this->repository->markValid($secondParent);
+    }
+
+    public function testAddingAnAddressTellsTheMembersCurrentAddressesAndTheActor(): void
+    {
+        $users = $this->withSecurityAlerts();
+        $this->withDeskAddressAndASecondParent();
+        $actor = $users->create('desk@example.com');
+        $confirmations = [];
+        $this->recordRecipients($this->once(), $confirmations);
+
+        $this->service->addEmail($this->memberId, 'Nouvelle@Example.com', $actor->id);
+
+        $this->assertSame(['nouvelle@example.com'], $confirmations, 'the confirmation goes to the new address only');
+        $this->assertSame(['desk@example.com', 'parent2@example.com'], $this->alertRecipients);
+        $this->assertNotContains('nouvelle@example.com', $this->alertRecipients);
+    }
+
+    /**
+     * Under a temporary member addition (SECURITY.md §32) the admin who
+     * acts is not one of the member's addresses: they are told too.
+     */
+    public function testAnActorWhoIsNotOneOfTheMembersAddressesIsToldToo(): void
+    {
+        $users = $this->withSecurityAlerts();
+        $this->withDeskAddressAndASecondParent();
+        $admin = $users->create('chef-unite@example.com');
+        $this->mailService->method('send');
+
+        $this->service->addEmail($this->memberId, 'nouvelle@example.com', $admin->id);
+
+        $this->assertSame(
+            ['desk@example.com', 'parent2@example.com', 'chef-unite@example.com'],
+            $this->alertRecipients
+        );
+    }
+
+    public function testAddingAnAddressIsJournaledAtSecurityLevel(): void
+    {
+        $this->mailService->method('send');
+
+        $this->service->addEmail($this->memberId, 'someone@example.com', 7);
+
+        $level = $this->pdo->query("SELECT level FROM event_log WHERE event_type = 'member_email_added'")
+            ->fetchColumn();
+        $this->assertSame('security', $level);
+    }
+
+    /**
+     * Confirmed from the link, nobody signed in: the member's addresses
+     * hear that the new one now signs in with the member's access — not
+     * the new address itself, which is the one being reported.
+     */
+    public function testConfirmingAnAddressTellsTheOtherCurrentAddressesAndIsJournaledAtSecurityLevel(): void
+    {
+        $this->withSecurityAlerts();
+        $this->withDeskAddressAndASecondParent();
+        $rawToken = $this->addPendingRowAndCaptureToken('nouvelle@example.com');
+
+        $this->assertTrue($this->service->confirmEmail($this->lastRowId, $rawToken));
+
+        $this->assertSame(['desk@example.com', 'parent2@example.com'], $this->alertRecipients);
+        $level = $this->pdo->query("SELECT level FROM event_log WHERE event_type = 'member_email_confirmed'")
+            ->fetchColumn();
+        $this->assertSame('security', $level);
+    }
+
+    public function testAFailedConfirmationTellsNobody(): void
+    {
+        $this->withSecurityAlerts();
+        $this->withDeskAddressAndASecondParent();
+        $this->addPendingRowAndCaptureToken('nouvelle@example.com');
+
+        $this->assertFalse($this->service->confirmEmail($this->lastRowId, 'wrong'));
+
+        $this->assertSame([], $this->alertRecipients);
+    }
+
+    /**
+     * Re-adding an address still pending resends its confirmation; it was
+     * announced when it was first added.
+     */
+    public function testReAddingAPendingAddressIsNotAnnouncedAgain(): void
+    {
+        $this->withSecurityAlerts();
+        $this->withDeskAddressAndASecondParent();
+        $this->mailService->method('send');
+        $this->service->addEmail($this->memberId, 'nouvelle@example.com', null);
+        $this->alertRecipients = [];
+
+        $this->service->addEmail($this->memberId, 'nouvelle@example.com', null);
+
+        $this->assertSame([], $this->alertRecipients);
+    }
+
     /**
      * Adds a pending row directly (bypassing addEmail()'s own MailService
      * call, since these tests only care about the token, not the send) and

@@ -53,10 +53,19 @@
         return;
     }
 
+    // How many devices the SERVER sends this account's notifications to
+    // (the list under the switch, issue #1531). A browser can still hold a
+    // subscription the server has dropped — « Déconnecter partout », a
+    // password reset, or « Retirer » in that list — and nothing reaches it
+    // any more. With no device at all on record, that subscription is
+    // stale, so the switch says off and turning it on registers it again.
+    var title = document.getElementById('push-devices-title');
+    var serverDeviceCount = title ? Number(title.dataset.pushDeviceCount || '0') : -1;
+
     // Reflect this device's real subscription state on load.
     push.currentSubscription()
         .then(function (subscription) {
-            toggle.checked = subscription !== null;
+            toggle.checked = subscription !== null && serverDeviceCount !== 0;
             syncAriaChecked();
         })
         .catch(function () {

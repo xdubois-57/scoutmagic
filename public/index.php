@@ -4539,6 +4539,16 @@ $router->addRoute(
     'signOutEverywhere',
     'identified'
 );
+// The notification devices and the secondary addresses « Mon compte »
+// lists beside « Déconnecter partout » (issue #1531), each removed on its own.
+$router->addRoute('POST', '/account/push-devices/delete', AccountController::class, 'removePushDevice', 'identified');
+$router->addRoute(
+    'POST',
+    '/account/secondary-emails/delete',
+    AccountController::class,
+    'removeSecondaryEmail',
+    'identified'
+);
 $router->addRoute('POST', '/account/photo/delete', AccountController::class, 'deletePhoto', 'identified');
 // « Synchroniser mes contacts » (Core\Contact\Device, ARCHITECTURE.md
 // §8.117). `role_min: admin` and not `identified` like the rest of Mon
@@ -7086,9 +7096,24 @@ $accountSecurityAlertService = new \Core\Security\AccountSecurityAlertService(
 $accountAccessRevoker = new \Core\Security\AccountAccessRevoker(
     $webAuthnCredentialRepo,
     new \Core\Contact\Device\DeviceCredentialRepository($pdo),
-    $journalService
+    $journalService,
+    // And every device registered for its push notifications (issue #1531).
+    $notificationService
 );
 $passwordResetService->setAccessRevoker($accountAccessRevoker);
+// The secondary addresses on the member records an account reaches, which
+// « Déconnecter partout » and the reset page list without removing them
+// (issue #1531); and who hears about one added or confirmed, and about the
+// super-admin right granted or withdrawn.
+$accountSecondaryEmailService = new \Core\Member\AccountSecondaryEmailService(
+    $memberService,
+    $memberEmailRepository,
+    $memberEmailService,
+    $scoutYearService
+);
+$passwordResetService->setSecondaryEmails($accountSecondaryEmailService);
+$memberEmailService->setSecurityAlerts($accountSecurityAlertService);
+$superAdminService->setSecurityAlerts($accountSecurityAlertService);
 $frontController->registerController(
     AccountController::class,
     new AccountController(
@@ -7100,7 +7125,9 @@ $frontController->registerController(
         $seenHelpTopicRepository,
         $personalSignatureService,
         $accountSecurityAlertService,
-        $accountAccessRevoker
+        $accountAccessRevoker,
+        $accountSecondaryEmailService,
+        $notificationService
     )
 );
 $frontController->registerController(
@@ -7185,7 +7212,9 @@ $frontController->registerController(
 );
 $frontController->registerController(
     PushSubscriptionController::class,
-    new PushSubscriptionController($twig, $notificationService, $journalService)
+    // The alert service tells the holder about a new notification device
+    // (issue #1531).
+    new PushSubscriptionController($twig, $notificationService, $journalService, $accountSecurityAlertService)
 );
 $frontController->registerController(
     \Core\Http\Controller\SecureContextController::class,

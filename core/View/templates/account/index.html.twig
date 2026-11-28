@@ -225,6 +225,50 @@
             <p class="text-danger small mb-0 mt-2 d-none" id="push-error-notice" role="alert">
                 Une erreur est survenue. Veuillez réessayer.
             </p>
+
+            {# Issue #1531: every device the server sends this account's
+               notifications to, not only this one. The switch above
+               describes THIS browser; this list is what the server holds,
+               and the only place a device the holder does not recognise can
+               be seen and removed. data-push-device-count lets
+               push-notifications.js tell a browser subscription the server
+               no longer holds (removed here, or by « Déconnecter partout »)
+               from a live one. #}
+            {% set devices = push_devices is defined ? push_devices : [] %}
+            <h3 class="h6 mt-3 mb-2" id="push-devices-title" data-push-device-count="{{ devices|length }}">
+                Appareils qui reçoivent vos notifications
+            </h3>
+            {% for device in devices %}
+                <div class="d-flex align-items-center justify-content-between border rounded p-2 mb-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <i class="bi bi-bell text-body-secondary" aria-hidden="true"></i>
+                        <div>
+                            <span class="small">{{ device.label ?: 'Appareil sans nom' }}</span>
+                            <span class="text-body-secondary d-block" style="font-size:0.75rem;">
+                                Enregistré le {{ device.created_at|date_fr }}
+                            </span>
+                        </div>
+                    </div>
+                    <form method="post" action="/account/push-devices/delete"
+                          data-confirm="Cet appareil ne recevra plus vos notifications. Vous pourrez les réactiver depuis cet appareil.">
+                        {{ csrf_field()|raw }}
+                        <input type="hidden" name="id" value="{{ device.id }}">
+                        <button type="submit" class="btn btn-sm btn-outline-danger"
+                                title="Retirer" aria-label="Retirer cet appareil">
+                            <i class="bi bi-trash" aria-hidden="true"></i>
+                        </button>
+                    </form>
+                </div>
+            {% else %}
+                {% include 'partials/empty_state.html.twig' with {
+                    message: 'Aucun appareil ne reçoit vos notifications.',
+                    compact: true,
+                } only %}
+            {% endfor %}
+            <p class="text-body-secondary small mb-0">
+                Vous recevez un e-mail chaque fois qu'un nouvel appareil est enregistré. Retirez celui que vous
+                ne reconnaissez pas.
+            </p>
         </div>
     </div>
 
@@ -283,12 +327,44 @@
             <h2 class="h5 mb-3">Déconnecter partout</h2>
             <p class="text-body-secondary small mb-3">
                 Ferme toutes vos sessions ouvertes, sur tous vos appareils, retire toutes vos clés
-                numériques{% if has_password %}, votre mot de passe{% endif %} et coupe la synchronisation
-                de vos contacts. À utiliser si vous avez reçu une alerte pour un ajout que vous n'avez
-                pas fait. Vous pourrez toujours vous reconnecter avec le lien envoyé par e-mail.
+                numériques{% if has_password %}, votre mot de passe{% endif %}, les appareils qui reçoivent
+                vos notifications et coupe la synchronisation de vos contacts. À utiliser si vous avez reçu
+                une alerte pour un ajout que vous n'avez pas fait. Vous pourrez toujours vous reconnecter
+                avec le lien envoyé par e-mail.
             </p>
+            {# Issue #1531: a confirmed secondary address signs in on its
+               own, with the member's role, so the gesture below leaves it
+               standing. Listed rather than removed: it is often the other
+               parent's. Each one is removed on its own, before signing out. #}
+            {% if secondary_emails is defined and secondary_emails %}
+                <h3 class="h6 mb-2">Adresses secondaires sur vos fiches</h3>
+                <p class="text-body-secondary small mb-2">
+                    « Déconnecter partout » ne les retire pas : chacune permet de se connecter avec les accès
+                    de la fiche. Une adresse secondaire est souvent celle de l'autre parent ; retirez seulement
+                    celles que vous ne reconnaissez pas.
+                </p>
+                {% for address in secondary_emails %}
+                    <div class="d-flex align-items-center justify-content-between border rounded p-2 mb-2">
+                        <div>
+                            <span class="small text-break">{{ address.email }}</span>
+                            <span class="text-body-secondary d-block" style="font-size:0.75rem;">
+                                Fiche de {{ address.member_name }}{% if address.status == 'pending' %} — en attente de confirmation{% elseif address.status == 'inactive' %} — inactive{% endif %}
+                            </span>
+                        </div>
+                        <form method="post" action="/account/secondary-emails/delete"
+                              data-confirm="Retirer {{ address.email }} de la fiche de {{ address.member_name }} ? Elle ne permettra plus de se connecter pour ce membre.">
+                            {{ csrf_field()|raw }}
+                            <input type="hidden" name="member_email_id" value="{{ address.id }}">
+                            <button type="submit" class="btn btn-sm btn-outline-danger"
+                                    title="Retirer" aria-label="Retirer cette adresse">
+                                <i class="bi bi-trash" aria-hidden="true"></i>
+                            </button>
+                        </form>
+                    </div>
+                {% endfor %}
+            {% endif %}
             <form method="post" action="/account/sign-out-everywhere"
-                  data-confirm="Déconnecter partout ? Toutes vos sessions seront fermées, y compris celle-ci, vos clés numériques retirées{% if has_password %}, votre mot de passe supprimé, sauf si vous avez coché « Conserver mon mot de passe »,{% endif %} et vos appareils synchronisés déconnectés. Vous vous reconnecterez avec le lien envoyé par e-mail.">
+                  data-confirm="Déconnecter partout ? Toutes vos sessions seront fermées, y compris celle-ci, vos clés numériques retirées{% if has_password %}, votre mot de passe supprimé, sauf si vous avez coché « Conserver mon mot de passe »,{% endif %} et vos appareils synchronisés et de notification déconnectés. Vous vous reconnecterez avec le lien envoyé par e-mail.">
                 {{ csrf_field()|raw }}
                 {% if has_password %}
                     <div class="form-check mb-3">
