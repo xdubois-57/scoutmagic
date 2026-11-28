@@ -97,4 +97,27 @@ final class ModeratorBindingMergeLockOnMysqlTest extends TestCase
             )->fetch(\PDO::FETCH_NUM)
         );
     }
+
+    /** The grant a merge cannot keep is found on this engine too, under the merge's lock. */
+    public function testTheGrantAMergeCannotKeepIsFoundUnderTheLock(): void
+    {
+        $pdo = $this->productionEngine();
+        $pdo->exec("INSERT INTO members (id, desk_id) VALUES (10, 'MD-KEPT'), (20, 'MD-MERGED')");
+        $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
+        $pdo->exec(
+            'INSERT INTO discussion_group_members (group_id, member_id, is_moderator, moderator_user_account_id)
+             VALUES (1, 10, 1, 5), (1, 20, 1, 7), (2, 10, 1, 5), (2, 20, 1, 5)'
+        );
+
+        $pdo->beginTransaction();
+        try {
+            $this->assertSame(
+                [['group_id' => 1, 'account_id' => 7]],
+                (new GroupMemberRepository($pdo))->moderatorBindingsDroppedByMerge(10, 20),
+                'group 2 has the same account on both rows: nothing is lost there'
+            );
+        } finally {
+            $pdo->rollBack();
+        }
+    }
 }
