@@ -378,6 +378,38 @@ final class AccountSecurityAlertServiceTest extends TestCase
     }
 
     /**
+     * Without a journal there is no counter: the alert is sent rather than
+     * silenced (issue #1531).
+     */
+    public function testANewPushDeviceIsAlwaysAnnouncedWhenNothingCounts(): void
+    {
+        $service = new AccountSecurityAlertService(
+            $this->userRepo,
+            $this->mailRecorder(),
+            EmailTemplateRendererFactory::overTestDatabase($this->pdo, TestTwig::create()),
+            'Unité Test',
+            'https://unite.example/'
+        );
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->assertTrue($service->reportNewPushDevice($this->accountId, 'Chrome sur Android'));
+        }
+        $this->assertCount(5, $this->sent);
+    }
+
+    private function mailRecorder(): MailService
+    {
+        $mailService = $this->createStub(MailService::class);
+        $mailService->method('send')->willReturnCallback(
+            function (string $to, string $subject, string $bodyHtml, string $bodyText): void {
+                $this->sent[] = ['to' => $to, 'subject' => $subject, 'html' => $bodyHtml, 'text' => $bodyText];
+            }
+        );
+
+        return $mailService;
+    }
+
+    /**
      * Declared in the register, and locked: an alarm a unit could reword
      * into silence would be no alarm.
      */

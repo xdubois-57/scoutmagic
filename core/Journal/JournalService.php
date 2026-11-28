@@ -126,6 +126,20 @@ class JournalService
     }
 
     /**
+     * How many $type entries were journaled for $userAccountId since
+     * $since ('Y-m-d H:i:s'), optionally at one $level.
+     */
+    public function countForAccountSince(
+        string $category,
+        string $type,
+        int $userAccountId,
+        string $since,
+        ?string $level = null
+    ): int {
+        return $this->repository->countAccountEventsSince($category, $type, $userAccountId, $since, $level);
+    }
+
+    /**
      * Best-effort client IP for the current request. Null on CLI / when unavailable.
      */
     private static function currentIp(): ?string

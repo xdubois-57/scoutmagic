@@ -16,7 +16,8 @@ related: mon-compte, se-connecter, appareils-synchronises
 Le site vous prévient par e-mail et par une notification chaque fois
 qu'un accès est ajouté ou retiré de votre compte : un mot de passe
 défini ou changé, une clé numérique ajoutée ou supprimée, un appareil
-synchronisé créé, un nouvel appareil qui reçoit vos notifications. Il
+synchronisé créé, un nouvel appareil qui reçoit vos notifications (trois
+alertes par jour au plus : au-delà, vérifiez la liste dans « Mon compte »). Il
 prévient aussi toutes les adresses d'un animé quand une adresse
 secondaire est ajoutée à sa fiche, puis confirmée, et chaque superadmin
 quand le droit superadmin est accordé ou retiré. Si c'est vous, il n'y a

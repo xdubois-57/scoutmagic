@@ -50,6 +50,19 @@ class AccountSecurityAlertService
 {
     public const TEMPLATE_ID = 'account_security_change';
 
+    /**
+     * At most this many « nouvel appareil de notification » alerts per
+     * account in any PUSH_DEVICE_WINDOW_HOURS (issue #1531). Any public
+     * HTTPS address is accepted as an endpoint, so a stolen session could
+     * register hundreds and bury the one alert that mattered under them —
+     * the mail-bomb MemberEmailService::MAX_MANUAL_EMAILS closes for
+     * secondary addresses (audit M15). The holder is always told at least
+     * once; past the budget the device is still registered, listed in
+     * « Mon compte » and journaled, and the withheld alert is journaled.
+     */
+    public const PUSH_DEVICE_ALERTS_PER_WINDOW = 3;
+    public const PUSH_DEVICE_WINDOW_HOURS = 24;
+
     public function __construct(
         private UserAccountRepository $userAccounts,
         private MailService $mailService,
@@ -103,6 +116,70 @@ class AccountSecurityAlertService
         }
 
         $this->notify($userAccountId, $change);
+    }
+
+    /**
+     * Report a notification device new to the account — within the
+     * budget above. Called AFTER the registration has been journaled
+     * (`push_subscription_created` at level `security`, which only a new
+     * device gets — Core\Http\Controller\PushSubscriptionController): the
+     * journal is the counter. Alerts sent in the window are the new
+     * devices journaled in it, this one excepted, minus those whose alert
+     * was withheld (`push_device_alert_suppressed`). Without a journal, or
+     * when it cannot be read, the alert is sent: a missing counter must
+     * never silence the first warning.
+     *
+     * @return bool whether the alert was sent
+     */
+    public function reportNewPushDevice(int $userAccountId, ?string $deviceLabel): bool
+    {
+        $alreadySent = 0;
+        $since = (new \DateTimeImmutable('-' . self::PUSH_DEVICE_WINDOW_HOURS . ' hours'))->format('Y-m-d H:i:s');
+        try {
+            if ($this->journal !== null) {
+                $newDevices = $this->journal->countForAccountSince(
+                    'core',
+                    'push_subscription_created',
+                    $userAccountId,
+                    $since,
+                    'security'
+                );
+                $suppressed = $this->journal->countForAccountSince(
+                    'core',
+                    'push_device_alert_suppressed',
+                    $userAccountId,
+                    $since
+                );
+                $alreadySent = max(0, $newDevices - 1 - $suppressed);
+            }
+        } catch (\Throwable) {
+            $alreadySent = 0;
+        }
+
+        if ($alreadySent >= self::PUSH_DEVICE_ALERTS_PER_WINDOW) {
+            try {
+                $this->journal?->log(
+                    'core',
+                    'push_device_alert_suppressed',
+                    'warning',
+                    'Alerte « nouvel appareil de notification » non envoyée : plafond atteint pour ce compte',
+                    [
+                        'alerts_sent' => $alreadySent,
+                        'limit' => self::PUSH_DEVICE_ALERTS_PER_WINDOW,
+                        'window_hours' => self::PUSH_DEVICE_WINDOW_HOURS,
+                    ],
+                    $userAccountId
+                );
+            } catch (\Throwable) {
+                // Nothing to report it to; the device stays registered.
+            }
+
+            return false;
+        }
+
+        $this->report($userAccountId, AccountSecurityChange::PushDeviceAdded, null, $deviceLabel);
+
+        return true;
     }
 
     /**

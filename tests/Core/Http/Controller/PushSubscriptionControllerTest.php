@@ -308,6 +308,89 @@ class PushSubscriptionControllerTest extends TestCase
     }
 
     /**
+     * Any public HTTPS address passes as an endpoint, so a stolen session
+     * could register hundreds and bury the real alert: the holder is told
+     * about the first PUSH_DEVICE_ALERTS_PER_WINDOW, the rest are still
+     * registered and journaled, and each withheld alert is journaled.
+     */
+    public function testNewDeviceAlertsAreBoundedPerAccountAndTheRestJournaled(): void
+    {
+        [$controller, $holderId] = $this->controllerWithAlerts();
+        $limit = \Core\Security\AccountSecurityAlertService::PUSH_DEVICE_ALERTS_PER_WINDOW;
+
+        for ($i = 0; $i <= $limit + 1; $i++) {
+            $response = $controller->subscribe(
+                $this->jsonRequest('POST', $this->subscription('https://93.184.216.34/flood-' . $i)),
+                []
+            );
+            $this->assertSame(200, $response->getStatusCode());
+        }
+
+        $this->assertCount($limit, $this->alertedAddresses, 'told, but not flooded');
+        $this->assertCount($limit + 2, $this->subscriptionRepository->findByUserAccountId($holderId));
+        $this->assertCount($limit + 2, array_filter(
+            $this->subscriptionJournal(),
+            static fn(array $row): bool => $row['level'] === 'security'
+        ));
+        $suppressed = $this->pdo->query(
+            "SELECT level, context, user_account_id FROM event_log WHERE event_type = 'push_device_alert_suppressed'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(2, $suppressed);
+        $this->assertSame('warning', $suppressed[0]['level']);
+        $this->assertSame($holderId, (int) $suppressed[0]['user_account_id']);
+        $this->assertSame(
+            ['alerts_sent' => $limit, 'limit' => $limit, 'window_hours' => 24],
+            json_decode((string) $suppressed[0]['context'], true)
+        );
+        $this->assertStringNotContainsString('93.184', (string) $suppressed[0]['context']);
+    }
+
+    public function testNewDeviceAlertsResumeOnceTheWindowHasPassed(): void
+    {
+        [$controller] = $this->controllerWithAlerts();
+        $limit = \Core\Security\AccountSecurityAlertService::PUSH_DEVICE_ALERTS_PER_WINDOW;
+        for ($i = 0; $i <= $limit; $i++) {
+            $controller->subscribe(
+                $this->jsonRequest('POST', $this->subscription('https://93.184.216.34/d-' . $i)),
+                []
+            );
+        }
+        $this->assertCount($limit, $this->alertedAddresses);
+
+        $old = (new \DateTimeImmutable('-25 hours'))->format('Y-m-d H:i:s');
+        $this->pdo->prepare('UPDATE event_log SET logged_at = ?')->execute([$old]);
+        $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/later')), []);
+
+        $this->assertCount($limit + 1, $this->alertedAddresses);
+    }
+
+    /**
+     * Another account's flood spends nothing of this one's budget, and a
+     * re-registration of a known endpoint spends nothing either.
+     */
+    public function testTheBudgetIsPerAccountAndReRegistrationsDoNotSpendIt(): void
+    {
+        [$controller] = $this->controllerWithAlerts();
+        $limit = \Core\Security\AccountSecurityAlertService::PUSH_DEVICE_ALERTS_PER_WINDOW;
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        for ($i = 0; $i < 10; $i++) {
+            $journal->log('core', 'push_subscription_created', 'security', 'x', [], $this->userId);
+        }
+        $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/same')), []);
+        for ($i = 0; $i < 5; $i++) {
+            $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/same')), []);
+        }
+        for ($i = 1; $i < $limit; $i++) {
+            $controller->subscribe(
+                $this->jsonRequest('POST', $this->subscription('https://93.184.216.34/n-' . $i)),
+                []
+            );
+        }
+
+        $this->assertCount($limit, $this->alertedAddresses);
+    }
+
+    /**
      * A device another account held on the same browser — a shared phone —
      * is new for the account that registers it now.
      */

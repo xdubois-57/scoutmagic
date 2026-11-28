@@ -13,7 +13,6 @@ use Core\Http\Response;
 use Core\Journal\JournalService;
 use Core\Notification\NotificationService;
 use Core\Security\AccountSecurityAlertService;
-use Core\Security\AccountSecurityChange;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Twig\Environment;
@@ -43,7 +42,10 @@ class PushSubscriptionController extends AbstractController
      * registered here, and an endpoint that is not a browser never runs
      * the service worker's recipient check (SECURITY.md §19). An endpoint
      * this account already holds — the same browser turning the switch
-     * on again — is not new, and says nothing.
+     * on again — is not new, and says nothing. At most
+     * AccountSecurityAlertService::PUSH_DEVICE_ALERTS_PER_WINDOW alerts
+     * per account a day: past that the device is still registered and
+     * journaled, and the withheld alert is journaled instead.
      *
      * **Deliberately NOT gated on a recent login** (issue #1531, decision
      * left to the maintainer): the server cannot tell a new device from a
@@ -107,7 +109,8 @@ class PushSubscriptionController extends AbstractController
         );
 
         if ($isNewDevice) {
-            $this->securityAlerts?->report($userId, AccountSecurityChange::PushDeviceAdded, null, $deviceLabel);
+            // Bounded per account (issue #1531): see reportNewPushDevice().
+            $this->securityAlerts?->reportNewPushDevice($userId, $deviceLabel);
         }
 
         return $this->json(['success' => true]);
