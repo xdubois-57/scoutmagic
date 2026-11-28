@@ -451,13 +451,7 @@ class RentalDocumentRepository implements AttachedFileRepository
         // owned by the booking through its `files` row rather than through
         // this one: it follows, or the managers of the booking it left
         // would keep reading it.
-        $review = $this->pdo->prepare('SELECT review_file_id FROM rental_documents WHERE id = ?');
-        $review->execute([$id]);
-        $reviewFileId = $review->fetchColumn();
-        if ($reviewFileId !== false && $reviewFileId !== null) {
-            $this->pdo->prepare('UPDATE files SET owner_id = ? WHERE id = ? AND owner_type = ?')
-                ->execute([$bookingId, (int) $reviewFileId, self::REVIEW_FILE_OWNER_TYPE]);
-        }
+        $this->alignReviewOwner($id);
     }
 
     /**
@@ -468,6 +462,24 @@ class RentalDocumentRepository implements AttachedFileRepository
     {
         $this->pdo->prepare('UPDATE rental_documents SET review_file_id = ?, review_flattened = ? WHERE id = ?')
             ->execute([$fileId, $flattened ? 1 : 0, $id]);
+        // Owned by the booking the copy belongs to NOW — not the one it had
+        // when the file was stored, should it have moved since.
+        $this->alignReviewOwner($id);
+    }
+
+    /**
+     * Gives a copy's review file to the copy's booking, read in the same
+     * statement: whichever of a move and a link runs last leaves the two
+     * agreeing.
+     */
+    private function alignReviewOwner(int $id): void
+    {
+        $this->pdo->prepare(
+            'UPDATE files
+                SET owner_id = (SELECT d.booking_id FROM rental_documents d WHERE d.id = ?)
+              WHERE owner_type = ?
+                AND id = (SELECT d2.review_file_id FROM rental_documents d2 WHERE d2.id = ?)'
+        )->execute([$id, self::REVIEW_FILE_OWNER_TYPE, $id]);
     }
 
     /**

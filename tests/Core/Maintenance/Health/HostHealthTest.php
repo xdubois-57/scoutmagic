@@ -162,7 +162,11 @@ final class HostHealthTest extends TestCase
         // neutral line, not « Dégradé » beside « Rien à demander ».
         $this->assertSame(HostCheck::STATE_OK, $web->state);
         $this->assertStringContainsString('aucune sortie, code 127', $web->status);
-        $this->assertStringContainsString('sans conséquence', $web->status);
+        $this->assertStringContainsString('le PHP du cron exécute les commandes', $web->status);
+        // Not « sans conséquence »: countersigning a rental contract runs
+        // here, and its own line says what it lacks (#1532).
+        $this->assertStringNotContainsString('sans conséquence', $web->status . $web->consequence);
+        $this->assertStringContainsString('Ghostscript (PHP du site)', $web->consequence);
         $this->assertSame('', $web->ask);
         $this->assertStringContainsString('compression des PDF', $web->consequence);
         $this->assertStringNotContainsString('Rien à demander', $web->consequence);

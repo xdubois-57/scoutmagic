@@ -884,7 +884,18 @@ class RentalSignedContractServiceTest extends TestCase
         $account = $this->account();
         $this->signatures->save($account, SignatureImage::fromBytes(self::signaturePng()), new \DateTimeImmutable());
 
-        $final = $this->service->countersign($booking, $this->asset(), $copy->id, $this->stored($account), null, new \DateTimeImmutable('2027-01-05 12:00:00'));
+        // Opened first, and confirmed: what a host without Ghostscript
+        // asks (#1532); with it, neither changes anything.
+        $this->service->reviewFileOf($booking, $copy->id);
+        $final = $this->service->countersign(
+            $booking,
+            $this->asset(),
+            $copy->id,
+            $this->stored($account),
+            null,
+            new \DateTimeImmutable('2027-01-05 12:00:00'),
+            true
+        );
 
         $this->assertSame(DocumentType::SIGNED_CONTRACT, $final->type);
         $path = $this->documents->absolutePath($final);
@@ -1299,6 +1310,105 @@ class RentalSignedContractServiceTest extends TestCase
             "telle qu'un écran l'affiche",
             self::textOf($this->pathOf($this->service->finalContract($booking->id) ?? $copy))
         );
+    }
+
+    /**
+     * A PdfCompressor that does something to the copy while the review copy
+     * is being made — between the read of the copy and its link (#1532).
+     */
+    private function rewriterThatMeanwhile(\Closure $meanwhile): PdfCompressor
+    {
+        return new class ($this->storagePath . '/temp', $meanwhile) extends PdfCompressor {
+            public function __construct(string $temp, private \Closure $meanwhile)
+            {
+                parent::__construct($temp);
+            }
+
+            public function ghostscriptAvailable(): bool
+            {
+                return true;
+            }
+
+            public function rewriteForImport(string $content): ?string
+            {
+                ($this->meanwhile)();
+
+                return $content;
+            }
+        };
+    }
+
+    /** The review files on disk and in `files`, beyond the copy's own. */
+    private function storedFileCount(): int
+    {
+        return (int) $this->pdo->query('SELECT COUNT(*) FROM files')->fetchColumn();
+    }
+
+    /**
+     * The copy moved to another booking while its review copy was made
+     * (an e-mail re-filed, RentalCommunicationService): the file, stored
+     * for the booking the copy had, is linked owned by the one it has now.
+     */
+    public function testAReviewCopyMadeWhileItsCopyMovedBelongsToTheCopysNewBooking(): void
+    {
+        $booking = $this->booking();
+        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPdf(self::twoPagePdf()));
+        $service = $this->buildService(null, null, $this->rewriterThatMeanwhile(
+            fn() => $this->documentRepository->moveToBooking($copy->id, 999)
+        ));
+
+        $review = $service->reviewFileOf($booking, $copy->id);
+
+        $this->assertSame($review, $this->documentRepository->findById($copy->id)?->reviewFileId);
+        $this->assertSame(999, $this->fileRepository->findById($review)?->ownerId);
+    }
+
+    /** A copy gone meanwhile is refused, and the file made for it removed. */
+    public function testAReviewCopyWhoseCopyIsGoneMeanwhileIsRefusedAndRemoved(): void
+    {
+        $booking = $this->booking();
+        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPdf(self::twoPagePdf()));
+        $files = $this->storedFileCount();
+        $onDisk = count(glob($this->storagePath . '/rental/documents/*') ?: []);
+        $service = $this->buildService(null, null, $this->rewriterThatMeanwhile(
+            fn() => $this->documentRepository->delete($copy->id)
+        ));
+
+        try {
+            $service->reviewFileOf($booking, $copy->id);
+            $this->fail('a review copy was linked to a copy that is gone');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString("Cette copie n'existe pas", $e->getMessage());
+        }
+
+        $this->assertSame($files, $this->storedFileCount());
+        $this->assertCount($onDisk, glob($this->storagePath . '/rental/documents/*') ?: []);
+    }
+
+    /** A link the database refuses removes the file made for it. */
+    public function testAReviewCopyWhoseLinkFailsIsRemoved(): void
+    {
+        $booking = $this->booking();
+        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPdf(self::twoPagePdf()));
+        $files = $this->storedFileCount();
+        $onDisk = count(glob($this->storagePath . '/rental/documents/*') ?: []);
+        $this->pdo->exec(
+            'CREATE TRIGGER refuse_review BEFORE UPDATE OF review_file_id ON rental_documents'
+                . " BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        );
+        $service = $this->buildService(null, null, $this->rewriterThatMeanwhile(static function (): void {
+        }));
+
+        try {
+            $service->reviewFileOf($booking, $copy->id);
+            $this->fail('the refused link was not reported');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('refused', $e->getMessage());
+        }
+
+        $this->assertSame($files, $this->storedFileCount());
+        $this->assertCount($onDisk, glob($this->storagePath . '/rental/documents/*') ?: []);
+        $this->assertNull($this->documentRepository->findById($copy->id)?->reviewFileId);
     }
 
     /** A copy's review copy goes with it when the document is deleted. */

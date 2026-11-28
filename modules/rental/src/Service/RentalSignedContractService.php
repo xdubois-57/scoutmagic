@@ -978,19 +978,35 @@ class RentalSignedContractService
             $copy->bookingId
         );
 
-        $kept = $this->documentRepository->withBookingLocked(
-            $copy->bookingId,
-            function () use ($copy, $fileId, $flattened): ?array {
-                $fresh = $this->documentRepository->findById($copy->id);
-                $theirs = $fresh !== null ? $this->existingReview($fresh) : null;
-                if ($theirs !== null) {
-                    return $theirs;
-                }
-                $this->documentRepository->setReview($copy->id, $fileId, $flattened);
+        // Every file stored here ends up linked to its copy or removed: a
+        // copy gone meanwhile, a write that fails, or a review copy another
+        // opening kept first leaves nothing behind.
+        try {
+            $kept = $this->documentRepository->withBookingLocked(
+                $copy->bookingId,
+                function () use ($copy, $fileId, $flattened): ?array {
+                    $fresh = $this->documentRepository->findById($copy->id);
+                    if ($fresh === null || $fresh->type !== DocumentType::SIGNED_COPY) {
+                        throw new RentalException("Cette copie n'existe pas.");
+                    }
+                    $theirs = $this->existingReview($fresh);
+                    if ($theirs !== null) {
+                        return $theirs;
+                    }
+                    // The file was stored for the booking the copy had when
+                    // it was read; setReview() hands it to the booking the
+                    // copy has now, in the same statement that links it —
+                    // a copy moved in between (RentalCommunicationService)
+                    // must not leave it readable by the booking it left.
+                    $this->documentRepository->setReview($copy->id, $fileId, $flattened);
 
-                return null;
-            }
-        );
+                    return null;
+                }
+            );
+        } catch (\Throwable $e) {
+            $this->documents->discardUnusedUpload($fileId);
+            throw $e;
+        }
         if ($kept !== null) {
             $this->documents->discardUnusedUpload($fileId);
 

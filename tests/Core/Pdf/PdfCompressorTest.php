@@ -230,11 +230,20 @@ class PdfCompressorTest extends TestCase
         @unlink($path);
     }
 
+    /**
+     * The same two preconditions the method checks: this PHP may start a
+     * process, and `gs -version` answers — never merely a `gs` on PATH.
+     */
     public function testGhostscriptAvailableSaysWhatThisMachineHas(): void
     {
-        exec('which gs 2>/dev/null', $out, $exit);
+        $compressor = new PdfCompressor($this->tempDirectory);
+        $answers = false;
+        if ($compressor->canUseProcOpen()) {
+            exec('gs -version 2>/dev/null', $out, $exit);
+            $answers = $exit === 0;
+        }
 
-        $this->assertSame($exit === 0, (new PdfCompressor($this->tempDirectory))->ghostscriptAvailable());
+        $this->assertSame($answers, $compressor->ghostscriptAvailable());
     }
 
     /**

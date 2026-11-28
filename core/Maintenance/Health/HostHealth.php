@@ -278,9 +278,10 @@ final class HostHealth
                 'shell_web',
                 $title,
                 HostCheck::STATE_OK,
-                $status . ' — sans conséquence : le PHP du cron exécute les commandes',
-                'Ce PHP répond aux visiteurs et ne lance pas de commandes, sans conséquence : la vidéo, la '
-                    . 'compression des PDF et les tâches de fond tournent dans le PHP du cron.',
+                $status . ' — le PHP du cron exécute les commandes',
+                'Ce PHP répond aux visiteurs et ne lance pas de commandes : la vidéo, la compression des PDF '
+                    . 'et les tâches de fond tournent dans le PHP du cron. La contresignature d\'un contrat de '
+                    . 'location, elle, tourne dans ce PHP : voyez la ligne « Ghostscript (PHP du site) ».',
                 ''
             );
         }
