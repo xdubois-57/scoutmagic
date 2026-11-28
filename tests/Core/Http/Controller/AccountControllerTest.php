@@ -1517,6 +1517,42 @@ class AccountControllerTest extends TestCase
         $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
     }
 
+    /** RBAC boundary (`role_min: identified`): a visitor with no session removes nothing. */
+    public function testRemovingANotificationDeviceSendsAVisitorWithNoSessionToTheLoginPage(): void
+    {
+        $mine = $this->pushSubscriptions()->create($this->userId, 'https://push.example/mine', 'k', 'p', null);
+        $contexts = [];
+        $controller = $this->controllerWithPush($contexts);
+        AuthSession::logout();
+
+        $response = $controller->removePushDevice(
+            $this->postRequest('/account/push-devices/delete', ['id' => (string) $mine]),
+            []
+        );
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('/login', $response->getHeaders()['Location'] ?? null);
+        $this->assertNotNull($this->pushSubscriptions()->findById($mine));
+    }
+
+    /** RBAC boundary (`role_min: identified`): a visitor with no session removes nothing. */
+    public function testRemovingASecondaryAddressSendsAVisitorWithNoSessionToTheLoginPage(): void
+    {
+        $secondary = $this->createMock(\Core\Member\AccountSecondaryEmailService::class);
+        $secondary->expects($this->never())->method('removeForAccount');
+        $contexts = [];
+        $controller = $this->controllerWithPush($contexts, $secondary);
+        AuthSession::logout();
+
+        $response = $controller->removeSecondaryEmail(
+            $this->postRequest('/account/secondary-emails/delete', ['member_email_id' => '5']),
+            []
+        );
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('/login', $response->getHeaders()['Location'] ?? null);
+    }
+
     /**
      * @param array<string, string> $body
      */
