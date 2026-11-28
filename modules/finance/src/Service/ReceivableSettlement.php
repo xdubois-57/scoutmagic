@@ -16,10 +16,11 @@ namespace Modules\Finance\Service;
  * the receivable's own abandon and refund-request marks, and from the
  * credits whose text spells out its communication. Nothing is stored,
  * which is what lets a correction take effect the moment it is made —
- * with one exception: what allocations had settled and refunded once
- * their movement was purged (`purged_allocated_cents`,
- * `purged_refunded_cents`, issue #1442), which no correction can reach
- * any more, since the movement they would correct is gone.
+ * with one exception: what movements since purged had contributed —
+ * settled, arrived without being absorbed, refunded
+ * (`purged_allocated_cents`, `purged_surplus_cents`,
+ * `purged_refunded_cents`, issue #1442) — which no correction can reach
+ * any more, since the movement it would correct is gone.
  */
 final class ReceivableSettlement
 {

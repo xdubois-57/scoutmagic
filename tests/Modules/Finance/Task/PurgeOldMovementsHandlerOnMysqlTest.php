@@ -270,6 +270,92 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
     }
 
     /**
+     * @return array<string, array{bool}>
+     */
+    public static function surpluses(): array
+    {
+        return ['a surplus refunded in the purged year' => [true], 'a surplus nobody decided about' => [false]];
+    }
+
+    /**
+     * The review of #1442's first fix: a surplus is not an allocation — it
+     * lives on the credit — so freezing the refunds without the surplus
+     * they gave back understated every later surplus by those refunds.
+     * Due 4500, a 5000 credit and (or not) a 500 refund in the purged year:
+     * what the receivable absorbed, what arrived for it, what went back,
+     * its surplus and its refund state read the same after the purge as
+     * before. Then a new 4500 credit naming it is 4500 of surplus, not
+     * 4000.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('surpluses')]
+    public function testASettlementReadsTheSameAfterThePurgeAsBeforeSurplusIncluded(bool $refunded): void
+    {
+        $oldYearId = $this->scoutYear('2014-2015', '2014-09-01', '2015-08-31');
+        $accountId = $this->account();
+        $receivableId = $this->receivable($accountId, $oldYearId, 'Lucie', 4500, 1);
+        $this->credit($accountId, $oldYearId, $receivableId, 50.0);
+        if ($refunded) {
+            $this->credit($accountId, $oldYearId, $receivableId, -5.0);
+        }
+        $allocations = FinanceTestHelper::allocationService($this->pdo, $this->encryption);
+        $allocations->reconcileAccount($accountId);
+        $before = $this->picture($allocations->settlementFor($this->freshReceivable($receivableId)));
+        $this->assertSame(
+            [
+                'allocated' => 4500,
+                'designated' => 5000,
+                'refunded' => $refunded ? 500 : 0,
+                'overpaid' => $refunded ? 0 : 500,
+                'status' => ReceivableSettlement::STATUS_PAID,
+                'refund_state' => $refunded ? ReceivableSettlement::REFUND_DONE : ReceivableSettlement::REFUND_OPEN,
+            ],
+            $before,
+            'the premise: the automatic pass allocated the payment and, when there is one, the refund'
+        );
+
+        (new PurgeOldMovementsHandler())->handle([], $this->taskContext());
+
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_transactions')->fetchColumn());
+        $receivable = $this->freshReceivable($receivableId);
+        $this->assertSame(500, $receivable->purgedSurplusCents, 'the surplus is frozen with the refund it gave back');
+        $this->assertSame($before, $this->picture($allocations->refreshAndSettle([$receivable])[$receivableId]));
+        $stored = $allocations->storedSettlementsFor([$receivable])[$receivableId];
+        $this->assertSame($before['overpaid'], $stored->amountOverpaidCents, 'the stored reading agrees');
+        $this->assertSame($before['refund_state'], $stored->refundState);
+
+        $recentYearId = (int) (new ScoutYearService($this->pdo))->getCurrentYear()['id'];
+        $this->credit($accountId, $recentYearId, $receivableId, 45.0);
+        $after = $allocations->refreshAndSettle([$this->freshReceivable($receivableId)])[$receivableId];
+
+        $this->assertSame(4500, $after->amountAllocatedCents, 'nothing more to absorb');
+        $this->assertSame($refunded ? 4500 : 5000, $after->amountOverpaidCents, 'the true surplus');
+        $this->assertSame(ReceivableSettlement::REFUND_OPEN, $after->refundState);
+    }
+
+    /**
+     * @return array{allocated: int, designated: int, refunded: int, overpaid: int, status: string, refund_state: string}
+     */
+    private function picture(ReceivableSettlement $settlement): array
+    {
+        return [
+            'allocated' => $settlement->amountAllocatedCents,
+            'designated' => $settlement->amountDesignatedCents,
+            'refunded' => $settlement->amountRefundedCents,
+            'overpaid' => $settlement->amountOverpaidCents,
+            'status' => $settlement->status,
+            'refund_state' => $settlement->refundState,
+        ];
+    }
+
+    private function freshReceivable(int $id): \Modules\Finance\Repository\ExpectedReceivable
+    {
+        $receivable = $this->receivables()->findById($id);
+        $this->assertNotNull($receivable);
+
+        return $receivable;
+    }
+
+    /**
      * Issue #1442: no scout year is ever deleted, so the oldest one out of
      * retention stayed the oldest one for ever, and the purge stood still
      * on it once it was empty — or from the start, when it never had a

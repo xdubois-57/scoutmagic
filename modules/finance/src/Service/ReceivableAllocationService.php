@@ -394,7 +394,8 @@ class ReceivableAllocationService
         }
         $designated = [];
         foreach ($receivablesById as $receivableId => $receivable) {
-            $designated[$receivableId] = $allocatedByReceivable[$receivableId] ?? 0;
+            $designated[$receivableId] = ($allocatedByReceivable[$receivableId] ?? 0)
+                + $receivable->purgedSurplusCents;
         }
         $refunded = array_map(
             static fn(ExpectedReceivable $receivable): int => $receivable->purgedRefundedCents,
@@ -1622,6 +1623,87 @@ class ReceivableAllocationService
         $this->receivableRepository->setRefundRequested($receivable->id, null, null);
     }
 
+    /**
+     * What one account's movements of one fiscal year contribute to each
+     * receivable, frozen by Task\PurgeOldMovementsHandler before it deletes
+     * them (issue #1442): the settling share of their allocations, what
+     * arrived on those credits naming the receivable that it did not
+     * absorb, and the refunded share — the three quantities a settlement
+     * is computed from. The surplus lives on the movement rather than in
+     * an allocation, so it is measured here exactly as settlementsFor()
+     * scans it: a credit naming several receivables of the account is
+     * nobody's surplus, and a person's « pays nothing here » rules the
+     * credit out for that receivable. Freezing the refunds without the
+     * surplus they gave back would understate every surplus read
+     * afterwards by exactly those refunds.
+     *
+     * Reads only; the caller writes, in the transaction that deletes.
+     *
+     * @return array<int, array{allocated: int, surplus: int, refunded: int}> receivable id => shares
+     */
+    public function sharesToFreeze(int $accountId, int $fiscalYearId): array
+    {
+        $shares = [];
+        foreach ($this->allocationRepository->sharesOnFiscalYear($accountId, $fiscalYearId) as $receivableId => $share) {
+            $shares[$receivableId] = [
+                'allocated' => $share['allocated'],
+                'surplus' => 0,
+                'refunded' => $share['refunded'],
+            ];
+        }
+
+        $credits = array_values(array_filter(
+            $this->transactionRepository->findByAccountId($accountId),
+            static fn(Transaction $transaction): bool
+                => $transaction->fiscalYearId === $fiscalYearId && $transaction->amount > 0
+        ));
+        if ($credits === []) {
+            return $shares;
+        }
+
+        /** @var array<string, list<int>> $receivablesByDigits */
+        $receivablesByDigits = [];
+        foreach ($this->receivableRepository->findByAccountId($accountId) as $receivable) {
+            $receivablesByDigits[self::digitsOnly($receivable->communication)][] = $receivable->id;
+        }
+        $accountCommunications = $this->receivableRepository->findCommunicationDigitsByAccountId($accountId);
+        $allocationsByTransaction = $this->allocationRepository->findByTransactionIds(
+            array_map(static fn(Transaction $transaction): int => $transaction->id, $credits)
+        );
+
+        foreach ($credits as $credit) {
+            $communications = $this->communicationsOf($credit);
+            if (self::countNamed($communications, $accountCommunications) > 1) {
+                continue;
+            }
+            $used = 0;
+            $pairs = [];
+            foreach ($allocationsByTransaction[$credit->id] ?? [] as $allocation) {
+                $pairs[$allocation->receivableId] = $allocation;
+                if ($allocation->amountCents > 0) {
+                    $used += $allocation->amountCents;
+                }
+            }
+            $left = self::toCents($credit->amount) - $used;
+            if ($left === 0) {
+                continue;
+            }
+            foreach (array_unique($communications) as $communication) {
+                foreach ($receivablesByDigits[$communication] ?? [] as $receivableId) {
+                    $pair = $pairs[$receivableId] ?? null;
+                    if ($pair !== null && $pair->isManual() && $pair->amountCents <= 0) {
+                        continue;
+                    }
+                    $shares[$receivableId] ??= ['allocated' => 0, 'surplus' => 0, 'refunded' => 0];
+                    $shares[$receivableId]['surplus'] += $left;
+                }
+            }
+        }
+        ksort($shares);
+
+        return $shares;
+    }
+
     // ── reading ─────────────────────────────────────────────────────────
 
     public function settlementFor(ExpectedReceivable $receivable): ReceivableSettlement
@@ -1679,13 +1761,17 @@ class ReceivableAllocationService
                 }
             }
 
-            $grossOverpaid = max(0, $allocated - $receivable->amountDueCents);
+            // The frozen surplus is exact, not a scan: what purged credits
+            // naming it left unabsorbed — so the refunds frozen with it
+            // are measured against the surplus they gave back.
+            $designated = $allocated + $receivable->purgedSurplusCents;
+            $grossOverpaid = max(0, $designated - $receivable->amountDueCents);
 
             $settlements[$receivable->id] = new ReceivableSettlement(
                 receivableId: $receivable->id,
                 amountDueCents: $receivable->amountDueCents,
                 amountAllocatedCents: $allocated,
-                amountDesignatedCents: $allocated,
+                amountDesignatedCents: $designated,
                 amountRefundedCents: $refunded,
                 amountOverpaidCents: max(0, $grossOverpaid - $refunded),
                 status: $this->statusFor($receivable, $allocated),
@@ -1795,7 +1881,10 @@ class ReceivableAllocationService
                 }
             }
 
-            $designated = $allocated;
+            // What purged credits naming it left unabsorbed (issue #1442):
+            // the scan below can no longer see them, and the refunds
+            // frozen with them were paid out of that surplus.
+            $designated = $allocated + $receivable->purgedSurplusCents;
             $digits = self::digitsOnly($receivable->communication);
             foreach ($transactionsByAccount[$receivable->accountId] ?? [] as $transaction) {
                 if ($transaction->amount <= 0) {

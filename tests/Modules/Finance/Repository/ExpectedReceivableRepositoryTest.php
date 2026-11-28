@@ -56,14 +56,16 @@ class ExpectedReceivableRepositoryTest extends TestCase
         $fresh = $this->repository->findById($this->receivableId);
         $this->assertNotNull($fresh);
         $this->assertSame(0, $fresh->purgedAllocatedCents);
+        $this->assertSame(0, $fresh->purgedSurplusCents);
         $this->assertSame(0, $fresh->purgedRefundedCents);
 
-        $this->repository->addPurgedAllocations($this->receivableId, 1000, 0);
-        $this->repository->addPurgedAllocations($this->receivableId, 1500, 300);
+        $this->repository->addPurgedAllocations($this->receivableId, 1000, 0, 0);
+        $this->repository->addPurgedAllocations($this->receivableId, 1500, 500, 300);
 
         $frozen = $this->repository->findById($this->receivableId);
         $this->assertNotNull($frozen);
         $this->assertSame(2500, $frozen->purgedAllocatedCents);
+        $this->assertSame(500, $frozen->purgedSurplusCents);
         $this->assertSame(300, $frozen->purgedRefundedCents);
     }
 

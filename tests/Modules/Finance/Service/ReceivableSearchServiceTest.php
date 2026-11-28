@@ -178,9 +178,9 @@ class ReceivableSearchServiceTest extends TestCase
     public function testWhatAPurgedMovementSettledStillCounts(): void
     {
         $paid = $this->receivable($this->accountId, 4500, '+++001/0001/00001+++', 'Location salle');
-        $this->receivables->addPurgedAllocations($paid, 4500, 0);
+        $this->receivables->addPurgedAllocations($paid, 4500, 0, 0);
         $partial = $this->receivable($this->accountId, 4500, '+++001/0001/00002+++', 'Location tentes');
-        $this->receivables->addPurgedAllocations($partial, 2000, 0);
+        $this->receivables->addPurgedAllocations($partial, 2000, 0, 0);
 
         $rows = $this->service()->search($this->accountId, Role::ADMIN, 'location');
 

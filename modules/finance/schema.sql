@@ -399,11 +399,15 @@ CREATE TABLE IF NOT EXISTS finance_ai_category_suggestions (
 -- with a negative amount), because the debit leaving the account is what
 -- makes a refund real, not a checkbox somebody ticked.
 --
--- purged_allocated_cents/purged_refunded_cents are the allocations whose
--- movement Task\PurgeOldMovementsHandler has since deleted (issue #1442):
--- the settling share (positive) and the refunded share (as a positive
--- number) they carried, added up at the moment of the purge, in the same
--- transaction. A purge deletes the movements of a fiscal year out of
+-- purged_allocated_cents/purged_surplus_cents/purged_refunded_cents are
+-- what movements Task\PurgeOldMovementsHandler has since deleted
+-- contributed to this receivable (issue #1442), added up at the moment of
+-- the purge, in the same transaction: the settling share of their
+-- allocations, what arrived on those credits naming it that it did not
+-- absorb (a surplus lives on the movement, not in an allocation), and the
+-- refunded share as a positive number. The three go together: a refund
+-- frozen without the surplus it gave back would understate every surplus
+-- read afterwards by exactly that refund. A purge deletes the movements of a fiscal year out of
 -- retention, and `fk_fra_transaction` cascades to their allocations — so
 -- without these two columns a receivable paid five years ago went back to
 -- « impayée » the night its payment was purged, while the receivable
@@ -429,6 +433,7 @@ CREATE TABLE IF NOT EXISTS finance_expected_receivables (
     refund_requested_at DATETIME NULL,
     refund_requested_by INT UNSIGNED NULL,
     purged_allocated_cents INT UNSIGNED NOT NULL DEFAULT 0,
+    purged_surplus_cents INT UNSIGNED NOT NULL DEFAULT 0,
     purged_refunded_cents INT UNSIGNED NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_fer_source (source_module, source_reference_id),

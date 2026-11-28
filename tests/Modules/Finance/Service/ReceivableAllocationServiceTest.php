@@ -583,6 +583,43 @@ class ReceivableAllocationServiceTest extends TestCase
 
     // ── helpers ─────────────────────────────────────────────────────────
 
+    /**
+     * What the purge freezes (issue #1442) is what settlementsFor() reads
+     * from those movements: the settled and refunded shares, and the
+     * surplus left on a credit naming the receivable — but not the rest
+     * of a credit naming two receivables, nobody's in particular, nor a
+     * credit a person ruled out for a receivable.
+     */
+    public function testSharesToFreezeMeasureTheSurplusTheWaySettlementsDo(): void
+    {
+        $a = \Modules\Finance\Service\StructuredCommunicationService::format('1000000001');
+        $b = \Modules\Finance\Service\StructuredCommunicationService::format('1000000002');
+        $c = \Modules\Finance\Service\StructuredCommunicationService::format('1000000003');
+        $first = $this->receivable(4500, $a);
+        $second = $this->receivable(1000, $b);
+        $third = $this->receivable(2000, $c);
+        $this->credit('Virement ' . $a, 50.00);
+        $this->credit('Virement ' . $a . ' et ' . $b, 30.00);
+        $ruledOut = $this->credit('Virement ' . $c, 25.00);
+        $this->allocations->create($ruledOut, $third, 0, ReceivableAllocation::SOURCE_MANUAL, 7);
+        $this->service->reconcileAccount($this->accountId);
+        $otherYear = FinanceTestHelper::createScoutYear($this->pdo, '2026-2027', '2026-09-01', '2027-08-31');
+        $this->transactions->create(
+            $this->accountId, $otherYear, null, '2026-10-01', 'Virement ' . $c, 20.00, null, null, 'import', null
+        );
+
+        $shares = $this->service->sharesToFreeze($this->accountId, $this->fiscalYearId);
+
+        $this->assertSame(
+            [
+                $first => ['allocated' => 4500, 'surplus' => 500, 'refunded' => 0],
+                $second => ['allocated' => 1000, 'surplus' => 0, 'refunded' => 0],
+            ],
+            $shares
+        );
+        $this->assertSame(5000, $this->settlement($first)->amountDesignatedCents, 'what the full read says too');
+    }
+
     private function receivable(int $amountCents, string $communication, ?int $accountId = null): int
     {
         return $this->receivables->create(

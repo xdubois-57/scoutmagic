@@ -459,20 +459,22 @@ class ExpectedReceivableRepository
     }
 
     /**
-     * Adds to a receivable what allocations about to be purged with their
-     * movement had settled and refunded (issue #1442) — called by
+     * Adds to a receivable what movements about to be purged contributed
+     * to it — settled, arrived without being absorbed, refunded (issue
+     * #1442, Service\ReceivableAllocationService::sharesToFreeze()) — called by
      * Task\PurgeOldMovementsHandler inside the transaction that deletes
      * the movements, before `fk_fra_transaction` cascades. An increment,
      * never an assignment: a receivable paid in two instalments across two
      * fiscal years is frozen twice, one year at a time.
      */
-    public function addPurgedAllocations(int $id, int $allocatedCents, int $refundedCents): void
+    public function addPurgedAllocations(int $id, int $allocatedCents, int $surplusCents, int $refundedCents): void
     {
         $stmt = $this->pdo->prepare(
             'UPDATE finance_expected_receivables SET purged_allocated_cents = purged_allocated_cents + ?, '
+            . 'purged_surplus_cents = purged_surplus_cents + ?, '
             . 'purged_refunded_cents = purged_refunded_cents + ? WHERE id = ?'
         );
-        $stmt->execute([$allocatedCents, $refundedCents, $id]);
+        $stmt->execute([$allocatedCents, $surplusCents, $refundedCents, $id]);
     }
 
     /**
@@ -498,7 +500,8 @@ class ExpectedReceivableRepository
             refundRequestedBy: isset($row['refund_requested_by']) ? (int) $row['refund_requested_by'] : null,
             categoryId: isset($row['category_id']) ? (int) $row['category_id'] : null,
             purgedAllocatedCents: (int) ($row['purged_allocated_cents'] ?? 0),
-            purgedRefundedCents: (int) ($row['purged_refunded_cents'] ?? 0)
+            purgedRefundedCents: (int) ($row['purged_refunded_cents'] ?? 0),
+            purgedSurplusCents: (int) ($row['purged_surplus_cents'] ?? 0)
         );
     }
 }

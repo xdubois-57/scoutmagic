@@ -329,6 +329,7 @@ class PurgeOldMovementsHandlerTest extends TestCase
         $this->assertNotNull($receivable);
         $this->assertSame(4500, $receivable->purgedAllocatedCents);
         $this->assertSame(500, $receivable->purgedRefundedCents);
+        $this->assertSame(0, $receivable->purgedSurplusCents, 'a credit exactly absorbed leaves no surplus');
         $settlement = FinanceTestHelper::allocationService($this->pdo, $this->encryption, $receivables)
             ->settlementFor($receivable);
         $this->assertSame(\Modules\Finance\Service\ReceivableSettlement::STATUS_PAID, $settlement->status);

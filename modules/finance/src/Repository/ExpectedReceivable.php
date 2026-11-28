@@ -36,13 +36,15 @@ final class ExpectedReceivable
          */
         public readonly ?int $categoryId = null,
         /**
-         * What allocations whose movement has since been purged had
-         * settled, and refunded (issue #1442) — Task\PurgeOldMovementsHandler
-         * adds them up before the cascade deletes those allocations. Every
-         * settlement counts them with the allocations still on file.
+         * What movements since purged contributed (issue #1442), frozen by
+         * Task\PurgeOldMovementsHandler before deleting them: the share
+         * their allocations settled, what arrived on them naming this
+         * receivable that it did not absorb, and what they refunded.
+         * Every settlement counts them with what is still on file.
          */
         public readonly int $purgedAllocatedCents = 0,
-        public readonly int $purgedRefundedCents = 0
+        public readonly int $purgedRefundedCents = 0,
+        public readonly int $purgedSurplusCents = 0
     ) {
     }
 

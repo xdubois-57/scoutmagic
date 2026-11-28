@@ -26,7 +26,10 @@ use Modules\Finance\Repository\FiscalYearRepository;
 use Modules\Finance\Repository\ReceivableAllocationRepository;
 use Modules\Finance\Repository\TransactionAttachmentRepository;
 use Modules\Finance\Repository\TransactionRepository;
+use Modules\Finance\Service\AccountVisibility;
 use Modules\Finance\Service\BalanceService;
+use Modules\Finance\Service\ReceivableAllocationService;
+use Modules\Finance\Service\TreasurerScope;
 
 /**
  * Runs monthly (module spec "itération 5"): purges one complete fiscal
@@ -40,8 +43,8 @@ use Modules\Finance\Service\BalanceService;
  * 1. Computes the balance as of the fiscal year's end date (before
  *    deleting anything) — this becomes a single consolidated checkpoint
  *    that preserves balance continuity after the purge.
- * 2. Freezes, on each receivable those movements paid or refunded, the
- *    share their allocations carried (issue #1442) — `fk_fra_transaction`
+ * 2. Freezes, on each receivable those movements paid, overpaid or
+ *    refunded, what they contributed to its settlement (issue #1442) — `fk_fra_transaction`
  *    cascades, and a receivable is financial history that stays
  *    (ARCHITECTURE.md §8.82): without this, a fee paid five years ago
  *    read « impayée » again the night its payment was purged. Then
@@ -86,6 +89,13 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
 
         $receivableRepository = new ExpectedReceivableRepository($pdo, $context->encryption);
         $allocationRepository = new ReceivableAllocationRepository($pdo);
+        $allocationService = new ReceivableAllocationService(
+            $receivableRepository,
+            $allocationRepository,
+            $transactionRepository,
+            $accountRepository,
+            new AccountVisibility(TreasurerScope::systemCaller())
+        );
 
         $retentionYears = $this->retentionYears($context);
         $cutoffDate = (new \DateTimeImmutable())->modify("-{$retentionYears} years")->format('Y-m-d');
@@ -105,6 +115,7 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
                     $balanceService,
                     $receivableRepository,
                     $allocationRepository,
+                    $allocationService,
                     $fileRepository,
                     $fileStorage,
                     $context
@@ -164,6 +175,7 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
         BalanceService $balanceService,
         ExpectedReceivableRepository $receivableRepository,
         ReceivableAllocationRepository $allocationRepository,
+        ReceivableAllocationService $allocationService,
         FileRepository $fileRepository,
         EncryptedFileStorageService $fileStorage,
         TaskContext $context
@@ -190,9 +202,14 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
             // what. Same
             // transaction as the delete, so a purge rolled back freezes
             // nothing — the allocations are still there to say it.
-            $shares = $allocationRepository->sharesOnFiscalYear($account->id, $fiscalYear->id);
+            $shares = $allocationService->sharesToFreeze($account->id, $fiscalYear->id);
             foreach ($shares as $receivableId => $share) {
-                $receivableRepository->addPurgedAllocations($receivableId, $share['allocated'], $share['refunded']);
+                $receivableRepository->addPurgedAllocations(
+                    $receivableId,
+                    $share['allocated'],
+                    $share['surplus'],
+                    $share['refunded']
+                );
             }
             $allocationRepository->deleteOnFiscalYear($account->id, $fiscalYear->id);
             $settledReceivables = count($shares);
