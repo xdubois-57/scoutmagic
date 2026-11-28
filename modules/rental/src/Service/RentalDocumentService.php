@@ -1125,11 +1125,34 @@ class RentalDocumentService
      */
     public function absolutePath(RentalDocument $document): ?string
     {
-        $file = $this->fileRepository->findById($document->fileId);
+        return $this->absoluteFilePath($document->fileId);
+    }
+
+    /**
+     * Stores a signed copy's review copy (#1532) — a PDF of the booking
+     * with no document row of its own, the copy's `review_file_id` points
+     * at it — the way every document of the booking is stored: a random
+     * name under the module's directory, readable by the asset's managers
+     * only (`File\RentalDocumentOwnershipChecker`). Returns the file's id.
+     *
+     * @throws RentalException
+     */
+    public function storeReviewCopy(string $pdf, string $displayName, int $bookingId): int
+    {
+        return $this->storePdf($pdf, $displayName, $bookingId);
+    }
+
+    /**
+     * The absolute path of a file this module stored, or null when it is
+     * gone — a review copy's (#1532), which has no document row to ask
+     * `absolutePath()` with.
+     */
+    public function absoluteFilePath(int $fileId): ?string
+    {
+        $file = $this->fileRepository->findById($fileId);
         if ($file === null) {
             return null;
         }
-
         $path = $this->storagePath . '/' . $file->relativePath;
 
         return is_file($path) ? $path : null;
@@ -1193,6 +1216,11 @@ class RentalDocumentService
             $document->fileId,
             $document->ownsItsFile()
         );
+        // A signed copy's review copy (#1532) is this module's own file,
+        // whoever owns the copy's: nothing points at it any more.
+        if ($document->reviewFileId !== null) {
+            $this->fileRemover->removeOrphan($document->reviewFileId);
+        }
 
         $this->journal->log(
             'rental',

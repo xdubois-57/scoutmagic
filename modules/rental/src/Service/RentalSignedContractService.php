@@ -23,6 +23,7 @@ use Modules\Rental\Document\DocumentType;
 use Modules\Rental\Document\RentalDocument;
 use Modules\Rental\Repository\RentalAsset;
 use Modules\Rental\Repository\RentalDocumentRepository;
+use Modules\Rental\Support;
 
 /**
  * The contract's two signatures (#708, IT-16).
@@ -35,8 +36,23 @@ use Modules\Rental\Repository\RentalDocumentRepository;
  * 3. A manager checks it and, in one gesture, either countersigns it or
  *    refuses it with a short reason the renter is sent.
  * 4. Countersigning files the renter's copy with one page added — who
- *    signed for the unit, when, their signature — as the contract signed by
- *    both parties, and mails it to the renter.
+ *    signed for the unit, when, their signature, and what it countersigns:
+ *    the contract sent (version, date, total, SHA-256) and the file the
+ *    renter sent (SHA-256) — as the contract signed by both parties, and
+ *    mails it to the renter.
+ *
+ * **What the manager reviews is what is countersigned** (#1532). A PDF
+ * copy is opened, and assembled, as its review copy: the renter's pages
+ * with their annotations and filled form fields drawn in by Ghostscript
+ * (`PdfCompressor::rewriteForImport()`), made once and kept
+ * (`rental_documents.review_file_id`). FPDI, which assembles, imports a
+ * page's content and nothing else — a signature placed with a « fill and
+ * sign » tool vanished from the contract signed by both parties, and a box
+ * covering « 50,00 EUR » with « 500,00 EUR » showed the manager one price
+ * and countersigned the other. The file the renter sent stays on file as
+ * it came. Without Ghostscript the review copy is the pages as FPDI
+ * imports them, annotations left out: the manager must have opened it,
+ * and confirms it in the signature dialog, before anything is filed.
  *
  * **The manager's signature is applied here and nowhere else**: never on a
  * copy the renter has not signed, never by anyone but its owner. It comes
@@ -67,6 +83,22 @@ class RentalSignedContractService
 
     /** 15 MB — a phone photo of a signed contract, with room to spare. */
     public const MAX_COPY_BYTES = 15 * 1024 * 1024;
+
+    /**
+     * 20 MB — the most a review copy, or the contract signed by both
+     * parties, may weigh (#1532). It goes to the renter as an attachment,
+     * and a mailbox commonly refuses more than 20 to 25 MB. A copy within
+     * MAX_COPY_BYTES stays well below: re-written by Ghostscript, a PDF's
+     * images are carried over as they are; a photo is re-encoded as a JPEG.
+     */
+    public const MAX_SIGNED_CONTRACT_BYTES = 20 * 1024 * 1024;
+
+    /** What the added page says of a copy that answers no contract the site sent. */
+    private const NO_CONTRACT = "Aucun contrat envoyé par le site ne se rattache à cette copie.";
+
+    /** What the manager is told when a copy cannot be made into pages to countersign. */
+    private const UNREADABLE_PDF = "Ce PDF n'a pas pu être repris pour y ajouter la contresignature. Refusez la copie "
+        . 'en demandant au locataire une photo ou un scan du contrat signé.';
 
     public function __construct(
         private RentalDocumentService $documents,
@@ -501,12 +533,20 @@ class RentalSignedContractService
         int $documentId,
         AccountSignature $signature,
         ?int $actorMemberId,
-        \DateTimeImmutable $now
+        \DateTimeImmutable $now,
+        bool $reviewConfirmed = false
     ): RentalDocument {
         // The account's own name, never a totem (issue #825); « un
         // gestionnaire » when the account has none.
         $actorName = $signature->signerName ?? 'un gestionnaire';
         $fileName = 'contrat-signe-' . $booking->reference . '.pdf';
+
+        // The review copy, made before any lock (#1532): Ghostscript may
+        // take seconds on a long scan, and nothing has to wait for it. Made
+        // here only when Ghostscript draws it — without, the manager must
+        // have opened it first, which made it. The copy is checked again,
+        // and its review read again, under the locks.
+        $this->prepareReview($this->pendingCopyOf($booking, $documentId), false);
 
         // Decided, assembled and filed under the booking's lock: a second
         // countersignature, or a refusal, of the same copy waits, then finds
@@ -521,6 +561,7 @@ class RentalSignedContractService
         // as an inventory's is (#805) — the rows go, and the bytes carry
         // the renter's name, address and both signatures.
         $writtenPath = null;
+        $finalSha256 = null;
         $countersign = function () use (
             $booking,
             $asset,
@@ -530,7 +571,9 @@ class RentalSignedContractService
             $actorMemberId,
             $now,
             $fileName,
-            &$writtenPath
+            $reviewConfirmed,
+            &$writtenPath,
+            &$finalSha256
         ): RentalDocument {
             return $this->documentRepository->withBookingLocked(
                 $booking->id,
@@ -543,19 +586,17 @@ class RentalSignedContractService
                     $actorMemberId,
                     $now,
                     $fileName,
-                    &$writtenPath
+                    $reviewConfirmed,
+                    &$writtenPath,
+                    &$finalSha256
                 ): RentalDocument {
                     $copy = $this->pendingCopyOf($booking, $documentId);
                     // « Signer et mémoriser » is one act: kept here, in this
                     // transaction, so that anything failing below — a file
                     // gone, a PDF that cannot be read — keeps nothing.
                     $this->signatures->rememberIfAsked($signature, $now);
-                    $path = $this->documents->absolutePath($copy);
-                    if ($path === null) {
-                        throw new RentalException(
-                            'Le fichier de cette copie est introuvable. Demandez-en une autre au locataire.'
-                        );
-                    }
+                    $path = $this->copyPath($copy);
+                    $review = $this->reviewToCountersign($copy, $path, $reviewConfirmed);
 
                     // A replacement contract signs the project's terms, not the
                     // booking's: its countersignature page says those.
@@ -573,7 +614,17 @@ class RentalSignedContractService
                         )
                         : $booking;
 
-                    $pdf = $this->assemble($path, $signed, $asset, $copy, $signature->png->bytes(), $actorName, $now);
+                    $pdf = $this->assemble(
+                        $path,
+                        $review,
+                        $signed,
+                        $asset,
+                        $copy,
+                        $signature->png->bytes(),
+                        $actorName,
+                        $now
+                    );
+                    $finalSha256 = hash('sha256', $pdf);
                     $final = $this->documents->attachPdf(
                         $booking,
                         $pdf,
@@ -624,14 +675,16 @@ class RentalSignedContractService
             throw $e;
         }
         // The act, in the core's journal, once the contract exists: which
-        // document, by which account, never a pixel.
+        // document, by which account, its SHA-256 as filed (#1532), never a
+        // pixel.
         $this->signatures->recordSigning(
             $signature,
             'rental',
             DocumentType::SIGNED_CONTRACT->value,
             $final->id,
             $booking->id,
-            $now
+            $now,
+            $finalSha256
         );
         // The signer's own trace, whatever becomes of the renter's e-mail.
         $this->notifySigner($signature, $booking, $asset, $final, $now);
@@ -738,12 +791,16 @@ class RentalSignedContractService
     }
 
     /**
-     * The renter's copy and the page the unit signs on, as one PDF.
+     * The renter's copy — its review copy for a PDF, the photo or scan
+     * fitted on a page otherwise — and the page the unit signs on, as one
+     * PDF.
      *
-     * @throws RentalException when the copy cannot be read
+     * @param array{fileId: int, path: string, flattened: bool}|null $review
+     * @throws RentalException when the copy cannot be read, or the result is too heavy to send
      */
     private function assemble(
         string $path,
+        ?array $review,
         RentalBooking $booking,
         RentalAsset $asset,
         RentalDocument $copy,
@@ -751,79 +808,329 @@ class RentalSignedContractService
         string $actorName,
         \DateTimeImmutable $now
     ): string {
-        $bytes = (string) file_get_contents($path);
         $document = new CountersignedContract();
-
-        if (str_starts_with($bytes, '%PDF-')) {
-            $document = $this->withPdfPages($document, $path, $bytes);
+        if ($review !== null) {
+            try {
+                $document->addPdfPages($review['path']);
+            } catch (\Throwable $e) {
+                // @catch-unreachable the review copy was written by CountersignedContract itself (FPDF), a
+                // classic PDF this FPDI always reads; only a file altered on disk since would land here.
+                throw new RentalException(self::UNREADABLE_PDF, 0, $e);
+            }
         } else {
-            $document->addImagePage(self::asJpeg($bytes));
+            $document->addImagePage(self::asJpeg((string) file_get_contents($path)));
         }
 
         $landlord = $this->documents->landlordFor($asset);
+        [$terms, $contractFooter] = $this->whatIsCountersigned($copy, $booking);
+        $footer = [
+            'Réservation ' . $booking->reference . ' — ' . $asset->name . ', du '
+                . self::frenchDate($booking->arrivalDate)
+                . ' au ' . self::frenchDate($booking->departureDate) . '.',
+            'Copie signée du locataire reçue le ' . $copy->createdAt->format('d/m/Y') . '.',
+            ...$contractFooter,
+            'Empreinte SHA-256 du fichier reçu du locataire :',
+            (string) hash_file('sha256', $path),
+        ];
+        if ($review !== null) {
+            $footer[] = $review['flattened']
+                ? "Les pages qui précèdent reproduisent la copie du locataire telle qu'un écran l'affiche, "
+                    . 'annotations et champs remplis compris.'
+                : 'Les pages qui précèdent reproduisent la copie du locataire sans ses annotations ni ses champs '
+                    . 'de formulaire : le gestionnaire les a relues et confirmées sous cette forme.';
+        }
+
         $document->addCountersignaturePage(
             'Contresigné pour le bailleur',
             [
                 'Contresigné pour ' . $landlord->name . ' par ' . $actorName . ', le ' . $now->format('d/m/Y') . '.',
                 'Cette page complète le contrat signé par le locataire, ' . $booking->renterName
                     . ', qui la précède.',
+                ...$terms,
             ],
             $signature,
-            [
-                'Réservation ' . $booking->reference . ' — ' . $asset->name . ', du '
-                    . self::frenchDate($booking->arrivalDate)
-                    . ' au ' . self::frenchDate($booking->departureDate) . '.',
-                'Copie signée du locataire reçue le ' . $copy->createdAt->format('d/m/Y') . '.',
-            ]
+            $footer
         );
 
-        return $document->render();
+        $pdf = $document->render();
+        self::assertSendable($pdf);
+
+        return $pdf;
     }
 
     /**
-     * Imports a PDF's pages — rewritten once as a classic PDF when FPDI's
-     * parser cannot read it as it came, which is the common case for a
-     * phone's scanner.
+     * What the unit countersigns, in words for the added page (#1532): the
+     * contract the copy answers — the replacement contract for a copy of
+     * one — its version and the day it was sent, the total, deposit and
+     * security deposit it printed (`generated_snapshot`, the figures frozen
+     * at its generation, as `RentalDocumentService::billedCents()` reads
+     * an invoice's), and the SHA-256 of the PDF the unit generated, as
+     * filed. A copy answering no contract of the site (one signed on
+     * paper, filed by a manager) says so, and the booking's total stands
+     * in for the contract's.
      *
-     * @throws RentalException
+     * @return array{0: list<string>, 1: list<string>} the lines above the
+     *   signature, and those of the footer
      */
-    private function withPdfPages(CountersignedContract $document, string $path, string $bytes): CountersignedContract
+    private function whatIsCountersigned(RentalDocument $copy, RentalBooking $booking): array
     {
-        try {
-            $document->addPdfPages($path);
+        $contract = $copy->contractDocumentId !== null
+            ? $this->documentRepository->findById($copy->contractDocumentId)
+            : null;
+        if ($contract === null) {
+            $total = $booking->effectiveTotalCents();
 
-            return $document;
-        } catch (\Throwable) {
-            // Fall through to the rewrite, on a fresh document: a failed
-            // import may have left a page half-added.
+            return [
+                $total !== null
+                    ? [self::NO_CONTRACT, 'Prix total de la réservation : ' . Support::euros($total) . '.']
+                    : [self::NO_CONTRACT],
+                [],
+            ];
         }
 
-        $rewritten = $this->pdfRewriter->rewriteForImport($bytes);
-        if ($rewritten !== null) {
-            $temporary = tempnam(sys_get_temp_dir(), 'rental-copy-');
-            if ($temporary !== false) {
-                try {
-                    file_put_contents($temporary, $rewritten);
-                    $fresh = new CountersignedContract();
-                    $fresh->addPdfPages($temporary);
-
-                    return $fresh;
-                } catch (\Throwable) {
-                    // Reported below.
-                    // @catch-unreachable only Ghostscript writing a PDF this FPDI cannot parse, or a full system
-                    // temporary directory, lands here: rewriteForImport() asks pdfwrite for a 1.4 file, with the
-                    // classic cross-reference table FPDI reads, and the constructor's font already loaded once
-                    // in assemble(). A test would have to fake Ghostscript's output or fill the disk.
-                } finally {
-                    @unlink($temporary);
-                }
+        $kind = $copy->modificationId !== null ? 'Contrat de remplacement' : 'Contrat';
+        $terms = [
+            $kind . ' contresigné : version ' . $contract->version
+                . ($contract->sentAt !== null ? ', envoyée le ' . $contract->sentAt->format('d/m/Y') : '') . '.',
+        ];
+        $printed = $this->documentRepository->findSnapshot($contract->id) ?? [];
+        foreach (['prix_total' => 'Prix total', 'acompte' => 'Acompte', 'caution' => 'Caution'] as $key => $label) {
+            $value = $printed[$key] ?? null;
+            if (is_string($value) && trim($value) !== '') {
+                $terms[] = $label . ' : ' . trim($value) . '.';
             }
         }
 
-        throw new RentalException(
-            "Ce PDF n'a pas pu être repris pour y ajouter la contresignature. Refusez la copie en demandant "
-            . 'au locataire une photo ou un scan du contrat signé.'
+        $contractPath = $this->documents->absolutePath($contract);
+
+        return [
+            $terms,
+            [
+                'Empreinte SHA-256 du contrat envoyé (version ' . $contract->version . ') :',
+                $contractPath !== null ? (string) hash_file('sha256', $contractPath) : 'fichier introuvable',
+            ],
+        ];
+    }
+
+    // ── The review copy (#1532) ─────────────────────────────────────────
+
+    /**
+     * The file a manager opens to review a copy waiting for an answer
+     * (#1532): its review copy for a PDF — made now when it does not exist
+     * yet, with Ghostscript when the host has it, else from its pages as
+     * they are — and the file itself for a photo or a scan.
+     *
+     * @throws RentalException when the copy is no longer waiting, or cannot be read
+     */
+    public function reviewFileOf(RentalBooking $booking, int $documentId): int
+    {
+        $copy = $this->pendingCopyOf($booking, $documentId);
+
+        return $this->prepareReview($copy, true)['fileId'] ?? $copy->fileId;
+    }
+
+    /**
+     * Whether countersigning this copy asks the manager to confirm the
+     * review copy they opened (#1532): a PDF whose review copy is, or will
+     * be, its pages without their annotations and fields — no Ghostscript.
+     * For the signature dialog, which then shows the box to tick.
+     */
+    public function reviewNeedsConfirmation(RentalDocument $copy): bool
+    {
+        if ($copy->reviewFileId !== null) {
+            return !$copy->reviewFlattened;
+        }
+        $path = $this->documents->absolutePath($copy);
+
+        return $path !== null && self::isPdf($path) && !$this->pdfRewriter->ghostscriptAvailable();
+    }
+
+    /**
+     * A PDF copy's review copy, made and kept when it does not exist yet —
+     * with Ghostscript, or, when `$withoutGhostscript`, from its pages as
+     * they are. Null for a photo or a scan, and for a PDF with no review
+     * copy that this call may not make.
+     *
+     * Made outside every lock, then kept under the booking's: two managers
+     * opening the copy at once keep the first, and the second's file goes.
+     *
+     * @return array{fileId: int, path: string, flattened: bool}|null
+     * @throws RentalException
+     */
+    private function prepareReview(RentalDocument $copy, bool $withoutGhostscript): ?array
+    {
+        $path = $this->copyPath($copy);
+        if (!self::isPdf($path)) {
+            return null;
+        }
+        $existing = $this->existingReview($copy);
+        if ($existing !== null) {
+            return $existing;
+        }
+
+        $flattened = $this->pdfRewriter->ghostscriptAvailable();
+        if (!$flattened && !$withoutGhostscript) {
+            return null;
+        }
+        $fileId = $this->documents->storeReviewCopy(
+            $this->makeReview($path, $flattened),
+            'copie-relue-' . $copy->id . '.pdf',
+            $copy->bookingId
         );
+
+        $kept = $this->documentRepository->withBookingLocked(
+            $copy->bookingId,
+            function () use ($copy, $fileId, $flattened): ?array {
+                $fresh = $this->documentRepository->findById($copy->id);
+                $theirs = $fresh !== null ? $this->existingReview($fresh) : null;
+                if ($theirs !== null) {
+                    return $theirs;
+                }
+                $this->documentRepository->setReview($copy->id, $fileId, $flattened);
+
+                return null;
+            }
+        );
+        if ($kept !== null) {
+            $this->documents->discardUnusedUpload($fileId);
+
+            return $kept;
+        }
+        // A review copy whose file had gone is replaced, and its row with it.
+        if ($copy->reviewFileId !== null) {
+            $this->documents->discardUnusedUpload($copy->reviewFileId);
+        }
+
+        return [
+            'fileId' => $fileId,
+            'path' => (string) $this->documents->absoluteFilePath($fileId),
+            'flattened' => $flattened,
+        ];
+    }
+
+    /**
+     * The review copy a copy has, when its file is still there.
+     *
+     * @return array{fileId: int, path: string, flattened: bool}|null
+     */
+    private function existingReview(RentalDocument $copy): ?array
+    {
+        if ($copy->reviewFileId === null) {
+            return null;
+        }
+        $path = $this->documents->absoluteFilePath($copy->reviewFileId);
+
+        return $path !== null
+            ? ['fileId' => $copy->reviewFileId, 'path' => $path, 'flattened' => $copy->reviewFlattened]
+            : null;
+    }
+
+    /**
+     * The review copy a countersignature assembles, under the locks: the one
+     * kept — made by `prepareReview()` before them, or when the manager
+     * opened the copy. Without Ghostscript it is the pages without their
+     * annotations, and it is countersigned only once the manager has opened
+     * it and confirmed it. Null for a photo or a scan.
+     *
+     * @return array{fileId: int, path: string, flattened: bool}|null
+     * @throws RentalException
+     */
+    private function reviewToCountersign(RentalDocument $copy, string $path, bool $confirmed): ?array
+    {
+        if (!self::isPdf($path)) {
+            return null;
+        }
+        $review = $this->existingReview($copy);
+        if ($review === null) {
+            throw new RentalException(
+                "Ouvrez d'abord la copie reçue : vous contresignez la copie telle qu'elle s'affiche alors."
+            );
+        }
+        if (!$review['flattened'] && !$confirmed) {
+            throw new RentalException(
+                "Confirmez avoir relu la copie telle qu'elle sera contresignée : sans Ghostscript sur "
+                    . "l'hébergement, ses annotations et ses champs remplis n'y figurent pas."
+            );
+        }
+
+        return $review;
+    }
+
+    /**
+     * The renter's pages as they will be countersigned, as one PDF: drawn
+     * by Ghostscript with their annotations and fields when `$flattened`,
+     * else imported as they are. Read back by FPDI here, so a file it could
+     * not assemble is refused now rather than at the countersignature.
+     *
+     * @throws RentalException
+     */
+    private function makeReview(string $path, bool $flattened): string
+    {
+        $source = $path;
+        $temporary = null;
+        if ($flattened) {
+            $drawn = $this->pdfRewriter->rewriteForImport((string) file_get_contents($path));
+            $temporary = $drawn !== null ? tempnam(sys_get_temp_dir(), 'rental-copy-') : false;
+            if ($drawn === null || $temporary === false || file_put_contents($temporary, $drawn) === false) {
+                if (is_string($temporary)) {
+                    @unlink($temporary);
+                }
+                throw new RentalException(self::UNREADABLE_PDF);
+            }
+            $source = $temporary;
+        }
+
+        try {
+            $pages = new CountersignedContract();
+            $pages->addPdfPages($source);
+            $pdf = $pages->render();
+        } catch (\Throwable $e) {
+            // Without Ghostscript, any PDF FPDI's free parser refuses — the
+            // compressed cross-references of a phone's scanner.
+            throw new RentalException(self::UNREADABLE_PDF, 0, $e);
+        } finally {
+            if (is_string($temporary)) {
+                @unlink($temporary);
+            }
+        }
+        self::assertSendable($pdf);
+
+        return $pdf;
+    }
+
+    /**
+     * @throws RentalException
+     */
+    private function copyPath(RentalDocument $copy): string
+    {
+        return $this->documents->absolutePath($copy) ?? throw new RentalException(
+            'Le fichier de cette copie est introuvable. Demandez-en une autre au locataire.'
+        );
+    }
+
+    private static function isPdf(string $path): bool
+    {
+        $handle = @fopen($path, 'rb');
+        if ($handle === false) {
+            return false;
+        }
+        $head = fread($handle, 5);
+        fclose($handle);
+
+        return $head === '%PDF-';
+    }
+
+    /**
+     * @throws RentalException
+     */
+    private static function assertSendable(string $pdf): void
+    {
+        if (strlen($pdf) > self::MAX_SIGNED_CONTRACT_BYTES) {
+            throw new RentalException(
+                'Cette copie donnerait un contrat de plus de ' . intdiv(self::MAX_SIGNED_CONTRACT_BYTES, 1024 * 1024)
+                    . ' Mo, trop lourd à envoyer par e-mail. Refusez-la en demandant au locataire un scan plus léger.'
+            );
+        }
     }
 
     /**

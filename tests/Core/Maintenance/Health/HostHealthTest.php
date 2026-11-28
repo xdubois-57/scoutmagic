@@ -30,7 +30,7 @@ final class HostHealthTest extends TestCase
         $this->assertSame(
             [
                 'cron', 'secure_connection', 'shell_web', 'shell_cron', 'ffmpeg', 'pdf_compression',
-                'archive_encryption', 'sodium', 'gd', 'mail', 'php', 'database', 'storage',
+                'site_ghostscript', 'archive_encryption', 'sodium', 'gd', 'mail', 'php', 'database', 'storage',
             ],
             array_map(static fn(HostCheck $c): string => $c->key, $checks)
         );
@@ -57,6 +57,7 @@ final class HostHealthTest extends TestCase
             databaseVersion: '5.7.44',
             storageWritable: false,
             lastInsecureAccessAt: self::NOW - 60,
+            siteGhostscript: false,
         ));
 
         foreach ($checks as $check) {
@@ -456,6 +457,7 @@ final class HostHealthTest extends TestCase
         ?CronExecutionFacts $cronExecution = null,
         bool $defaultCron = true,
         ?int $lastInsecureAccessAt = null,
+        ?bool $siteGhostscript = true,
     ): HostFacts {
         return new HostFacts(
             $cron ?? new CronStatus(CronStatus::STATE_ACTIVE, self::NOW - 30, self::NOW - 30, 60, self::NOW),
@@ -474,6 +476,33 @@ final class HostHealthTest extends TestCase
             $cronExecution ?? ($defaultCron ? self::cron() : null),
             $lastInsecureAccessAt,
             self::NOW,
+            $siteGhostscript,
+        );
+    }
+
+    /**
+     * Ghostscript for the site's own PHP (#1532): what countersigns a
+     * rental contract runs in a request, so the cron's compression line
+     * cannot answer for it. Missing, it degrades and says what the manager
+     * then has to do; it never blocks.
+     */
+    public function testGhostscriptForTheSitesPhpIsItsOwnLine(): void
+    {
+        $present = $this->line('site_ghostscript', $this->facts());
+        $this->assertTrue($present->isOk());
+        $this->assertSame('Disponible pour le PHP du site', $present->status);
+
+        $absent = $this->line('site_ghostscript', $this->facts(siteGhostscript: false));
+        $this->assertSame(HostCheck::STATE_DEGRADED, $absent->state);
+        $this->assertStringContainsString('annotations', $absent->consequence);
+        $this->assertStringContainsString('confirmer', $absent->consequence);
+        $this->assertStringContainsString('ghostscript', $absent->ask);
+        // The cron having Ghostscript says nothing of the site's PHP.
+        $this->assertTrue($this->line('pdf_compression', $this->facts(siteGhostscript: false))->isOk());
+
+        $this->assertSame(
+            HostCheck::STATE_DEGRADED,
+            $this->line('site_ghostscript', $this->facts(siteGhostscript: null))->state
         );
     }
 }

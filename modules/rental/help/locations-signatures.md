@@ -25,29 +25,28 @@ refusée bloque les dates **fermement**, sans confirmer la réservation.
 ## Vérifier et contresigner
 
 Sur le tableau de bord, à l'étape « Contrat contresigné », ouvrez la
-copie reçue, puis choisissez :
+copie reçue : elle s'affiche **telle qu'elle sera contresignée**,
+signatures posées à l'écran et champs remplis compris. Puis choisissez :
 
 - **« Valider et contresigner »** ouvre une fenêtre de signature.
-  « Signer le document » ajoute à la copie du locataire **une
-  dernière page** : qui a contresigné pour l'unité, quand, votre
-  signature, la référence de la réservation. Vous y êtes désigné par le
-  nom de votre compte, jamais par votre totem. Le locataire reçoit le
-  contrat signé par les deux parties par e-mail, et peut le télécharger
-  depuis sa page de suivi. Vous seul recevez la notification « Document
-  signé avec votre signature » : quel contrat, quand, et un lien vers la
-  page « Documents ». « Annuler » ne signe rien.
+  « Signer le document » ajoute à la copie **une dernière page** : qui a
+  contresigné pour l'unité (le nom de votre compte, jamais votre totem),
+  quand, votre signature, la version du contrat envoyé, son prix, et
+  l'empreinte du contrat et de la copie. Le locataire reçoit le contrat
+  signé par les deux parties par e-mail et sur sa page de suivi. Vous
+  seul recevez la notification « Document signé avec votre signature ».
 - **« Refuser la copie »** : écrivez un court motif, 300 caractères au
   plus. Le locataire le reçoit par e-mail et peut déposer une autre copie ;
   ses dates restent bloquées au moins trois jours.
 
-Une page ajoutée, car sur un scan ou une photo le site ne sait pas où
-signer.
+Sans Ghostscript sur l'hébergement, la copie s'ouvre sans ses
+annotations ni ses champs remplis : ouvrez-la, puis confirmez-la dans la
+fenêtre de signature.
 
 ## Avec ou sans signature enregistrée
 
 **Sans signature enregistrée** dans votre compte, la fenêtre vous
-demande de la tracer dans le cadre (« Effacer » pour recommencer) ou
-d'en importer l'image. Elle ne sert qu'à ce contrat : rien n'est gardé,
+demande de la tracer dans le cadre ou d'en importer l'image. Elle ne sert qu'à ce contrat : rien n'est gardé,
 sauf si vous cochez « Mémoriser ma signature dans mon compte pour une
 utilisation future ».
 

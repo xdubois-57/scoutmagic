@@ -26,6 +26,9 @@ use Modules\Rental\Document\RentalDocument;
  */
 class RentalDocumentRepository implements AttachedFileRepository
 {
+    /** Matches Service\RentalDocumentService::OWNER_TYPE, which a review copy is stored under. */
+    private const REVIEW_FILE_OWNER_TYPE = 'rental_document';
+
     public function __construct(private \PDO $pdo)
     {
     }
@@ -443,6 +446,28 @@ class RentalDocumentRepository implements AttachedFileRepository
     {
         $stmt = $this->pdo->prepare('UPDATE rental_documents SET booking_id = ? WHERE id = ?');
         $stmt->execute([$bookingId, $id]);
+
+        // A signed copy's review copy (#1532) is a file of this module,
+        // owned by the booking through its `files` row rather than through
+        // this one: it follows, or the managers of the booking it left
+        // would keep reading it.
+        $review = $this->pdo->prepare('SELECT review_file_id FROM rental_documents WHERE id = ?');
+        $review->execute([$id]);
+        $reviewFileId = $review->fetchColumn();
+        if ($reviewFileId !== false && $reviewFileId !== null) {
+            $this->pdo->prepare('UPDATE files SET owner_id = ? WHERE id = ? AND owner_type = ?')
+                ->execute([$bookingId, (int) $reviewFileId, self::REVIEW_FILE_OWNER_TYPE]);
+        }
+    }
+
+    /**
+     * Keeps a signed copy's review copy (#1532): the file the manager opens
+     * and the countersignature assembles, and whether Ghostscript drew it.
+     */
+    public function setReview(int $id, int $fileId, bool $flattened): void
+    {
+        $this->pdo->prepare('UPDATE rental_documents SET review_file_id = ?, review_flattened = ? WHERE id = ?')
+            ->execute([$fileId, $flattened ? 1 : 0, $id]);
     }
 
     /**
@@ -671,7 +696,11 @@ class RentalDocumentRepository implements AttachedFileRepository
             inActiveModification: (int) ($row['in_active_modification'] ?? 0) > 0,
             settlementId: isset($row['settlement_id']) ? (int) $row['settlement_id'] : null,
             billedKeptCents: isset($row['billed_kept_cents']) ? (int) $row['billed_kept_cents'] : null,
-            supplementsDocumentId: isset($row['supplements_document_id']) ? (int) $row['supplements_document_id'] : null
+            supplementsDocumentId: isset($row['supplements_document_id'])
+                ? (int) $row['supplements_document_id']
+                : null,
+            reviewFileId: isset($row['review_file_id']) ? (int) $row['review_file_id'] : null,
+            reviewFlattened: (int) ($row['review_flattened'] ?? 0) === 1
         );
     }
 }

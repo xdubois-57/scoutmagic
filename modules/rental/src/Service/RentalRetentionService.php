@@ -186,6 +186,11 @@ class RentalRetentionService
         // is a broken link rather than a tidy leftover.
         foreach ($this->documentRepository->findForBooking($booking->id) as $document) {
             $this->deleteStoredFile($document->fileId);
+            // A signed copy's review copy (#1532), a file of the booking
+            // that no document row names as its own.
+            if ($document->reviewFileId !== null) {
+                $this->deleteStoredFile($document->reviewFileId);
+            }
             $this->documentRepository->delete($document->id);
         }
 

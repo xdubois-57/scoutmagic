@@ -82,4 +82,43 @@ class RentalDocumentRepositoryTest extends TestCase
         $this->assertFalse($this->pdo->inTransaction());
         $this->assertSame('<p>Version 1</p>', $this->repository->findText(1, DocumentType::CONTRACT));
     }
+
+    /**
+     * A signed copy's review copy (#1532): kept on the copy with whether
+     * Ghostscript drew it, and handed to the booking the copy moves to —
+     * its `files` row is what the ownership checker reads.
+     */
+    public function testAReviewCopyIsKeptAndFollowsItsCopyToAnotherBooking(): void
+    {
+        $files = new \Core\File\FileRepository($this->pdo);
+        $copyFile = $files->create('a.pdf', 'a.pdf', 'application/pdf', 8, 'identified', 'rental', null);
+        $review = $files->create(
+            'rental/documents/b.pdf',
+            'copie-relue.pdf',
+            'application/pdf',
+            8,
+            'identified',
+            'rental',
+            null,
+            false,
+            null,
+            'rental_document',
+            1
+        );
+        $id = $this->repository->create(1, $copyFile, DocumentType::SIGNED_COPY, 1, false, null, null);
+        $this->assertNull($this->repository->findById($id)?->reviewFileId);
+
+        $this->repository->setReview($id, $review, false);
+        $kept = $this->repository->findById($id);
+        $this->assertSame($review, $kept?->reviewFileId);
+        $this->assertFalse($kept->reviewFlattened);
+        $this->repository->setReview($id, $review, true);
+        $this->assertTrue($this->repository->findById($id)?->reviewFlattened);
+
+        $this->repository->moveToBooking($id, 2);
+
+        $this->assertSame(2, $this->repository->findById($id)?->bookingId);
+        $this->assertSame(2, $files->findById($review)?->ownerId);
+        $this->assertNull($files->findById($copyFile)?->ownerId, 'the copy\'s own file is not this method\'s');
+    }
 }
