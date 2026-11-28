@@ -172,6 +172,24 @@ class ReceivableSearchServiceTest extends TestCase
     }
 
     /**
+     * Issue #1442: what a purged movement had settled still counts, or a
+     * receivable paid years ago would be offered for a new attachment.
+     */
+    public function testWhatAPurgedMovementSettledStillCounts(): void
+    {
+        $paid = $this->receivable($this->accountId, 4500, '+++001/0001/00001+++', 'Location salle');
+        $this->receivables->addPurgedAllocations($paid, 4500, 0);
+        $partial = $this->receivable($this->accountId, 4500, '+++001/0001/00002+++', 'Location tentes');
+        $this->receivables->addPurgedAllocations($partial, 2000, 0);
+
+        $rows = $this->service()->search($this->accountId, Role::ADMIN, 'location');
+
+        $this->assertCount(1, $rows);
+        $this->assertSame($partial, $rows[0]['id']);
+        $this->assertSame(2500, $rows[0]['remaining_cents']);
+    }
+
+    /**
      * With no search text and a credit to attach, the receivable owing
      * exactly that comes first — usually the whole answer, and the same
      * idea as the movement picker's `near_date`.

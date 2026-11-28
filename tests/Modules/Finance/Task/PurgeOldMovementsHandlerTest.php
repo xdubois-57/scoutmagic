@@ -306,6 +306,123 @@ class PurgeOldMovementsHandlerTest extends TestCase
         $this->assertStringNotContainsString('BE00000000000001', $row['description'] ?? '');
     }
 
+    /**
+     * Issue #1442, on the suite's own engine (no foreign keys, so no
+     * cascade): the purge itself deletes the allocations it froze, and a
+     * receivable never counts a share twice.
+     */
+    public function testHandleFreezesTheSettlementOfAReceivableItsMovementsPaid(): void
+    {
+        $fiscalYearId = FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        $receivables = new \Modules\Finance\Repository\ExpectedReceivableRepository($this->pdo, $this->encryption);
+        $allocations = new \Modules\Finance\Repository\ReceivableAllocationRepository($this->pdo);
+        $receivableId = $receivables->create('finance', 1, $this->accountId, 4500, '+++100/0000/00197+++', null);
+        $credit = $this->createTransaction($fiscalYearId, '2015-01-01', 45.0);
+        $refund = $this->createTransaction($fiscalYearId, '2015-02-01', -5.0);
+        $allocations->create($credit, $receivableId, 4500, 'auto', null);
+        $allocations->create($refund, $receivableId, -500, 'manual', 7);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertSame([], $allocations->findByReceivableId($receivableId), 'deleted with their movements');
+        $receivable = $receivables->findById($receivableId);
+        $this->assertNotNull($receivable);
+        $this->assertSame(4500, $receivable->purgedAllocatedCents);
+        $this->assertSame(500, $receivable->purgedRefundedCents);
+        $settlement = FinanceTestHelper::allocationService($this->pdo, $this->encryption, $receivables)
+            ->settlementFor($receivable);
+        $this->assertSame(\Modules\Finance\Service\ReceivableSettlement::STATUS_PAID, $settlement->status);
+        $this->assertSame(4500, $settlement->amountAllocatedCents);
+        $this->assertSame(500, $settlement->amountRefundedCents);
+
+        $context = json_decode((string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'movements_purged'"
+        )->fetchColumn(), true);
+        $this->assertSame(2, $context['transactions']);
+        $this->assertSame(1, $context['receivables_settled']);
+        $this->assertSame(5, $context['retention_years']);
+        $this->assertSame($fiscalYearId, $context['fiscal_year_id']);
+        $this->assertSame($this->accountId, $context['account_id']);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function discardedRetentions(): array
+    {
+        return [
+            'empty' => [''],
+            'zero' => ['0'],
+            'text' => ['cinq'],
+            'negative' => ['-2'],
+        ];
+    }
+
+    /**
+     * Issue #1442: `(int)` read each of these as 0 years — a cutoff of
+     * today, which purged every closed fiscal year, one a month.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('discardedRetentions')]
+    public function testAnUnusableRetentionFallsBackToFiveYearsAndSaysSo(string $configured): void
+    {
+        $this->configureRetention($configured);
+        $old = FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        $recent = $this->closedYearEndingTwoYearsAgo();
+        $this->createTransaction($old, '2015-01-01', -10.0);
+        $this->createTransaction($recent, date('Y-m-d', strtotime('-2 years -2 months')), -20.0);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $remaining = $this->transactionRepository->findByAccountId($this->accountId);
+        $this->assertCount(1, $remaining, 'the default still purges what five years allows');
+        $this->assertSame($recent, $remaining[0]->fiscalYearId, 'and nothing recent');
+
+        $warnings = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE category = 'finance' "
+            . "AND event_type = 'movements_purge_setting_invalid'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $warnings);
+        $this->assertSame('warning', $warnings[0]['level']);
+        $this->assertSame(['fallback_years' => 5], json_decode($warnings[0]['context'], true));
+        $context = json_decode((string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'movements_purged'"
+        )->fetchColumn(), true);
+        $this->assertSame(5, $context['retention_years']);
+    }
+
+    public function testAValidRetentionIsAppliedWithoutAWarning(): void
+    {
+        $this->configureRetention('1');
+        $recent = $this->closedYearEndingTwoYearsAgo();
+        $this->createTransaction($recent, date('Y-m-d', strtotime('-2 years -2 months')), -20.0);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertSame([], $this->transactionRepository->findByAccountId($this->accountId));
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'movements_purge_setting_invalid'"
+        )->fetchColumn());
+    }
+
+    private function configureRetention(string $value): void
+    {
+        $settings = new SettingService(new SettingRepository($this->pdo));
+        $settings->register('finance_retention_years', '5', 'number', 'Durée de conservation', 'desc', 'finance');
+        $this->pdo->prepare(
+            "UPDATE settings SET setting_value = ? WHERE module_id = 'finance' AND setting_key = 'finance_retention_years'"
+        )->execute([$value]);
+    }
+
+    /** A fiscal year closed about two years ago: within five years, beyond one. */
+    private function closedYearEndingTwoYearsAgo(): int
+    {
+        $endYear = (int) date('Y', strtotime('-2 years'));
+        $start = ($endYear - 1) . '-09-01';
+        $end = date('Y-m-d', strtotime('-2 years'));
+
+        return FinanceTestHelper::createScoutYear($this->pdo, ($endYear - 1) . '-' . $endYear, $start, $end);
+    }
+
     public function testHandleSchedulesNextMonthlyRun(): void
     {
         $handler = new PurgeOldMovementsHandler();

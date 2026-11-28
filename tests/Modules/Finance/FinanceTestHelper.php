@@ -169,6 +169,8 @@ class FinanceTestHelper
             waived_by INTEGER NULL,
             refund_requested_at TEXT NULL,
             refund_requested_by INTEGER NULL,
+            purged_allocated_cents INTEGER NOT NULL DEFAULT 0,
+            purged_refunded_cents INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (account_id) REFERENCES finance_accounts(id)
         )');

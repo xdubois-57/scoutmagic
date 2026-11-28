@@ -8,9 +8,14 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Finance\Task;
 
+use Core\Config\ScoutYearService;
 use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\Database\Connection;
+use Core\Import\MemberYearRepository;
+use Core\Member\MemberService;
+use Core\Member\Repository\MemberProfileRepository;
+use Core\ScoutYear\ScoutYearResolver;
 use Core\File\EncryptedFileStorageService;
 use Core\File\FileRepository;
 use Core\Journal\JournalRepository;
@@ -22,21 +27,38 @@ use Core\Security\UserAccountRepository;
 use Modules\Finance\Repository\Account;
 use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\AttachmentRepository;
+use Modules\Finance\Repository\CampaignRepository;
+use Modules\Finance\Repository\CampaignRowRepository;
+use Modules\Finance\Repository\ExpectedReceivableRepository;
+use Modules\Finance\Repository\StatementImportRepository;
 use Modules\Finance\Repository\Transaction;
 use Modules\Finance\Repository\TransactionAttachmentRepository;
 use Modules\Finance\Repository\TransactionRepository;
+use Modules\Finance\Service\CampaignService;
+use Modules\Finance\Service\FamilyPaymentService;
+use Modules\Finance\Service\ReceivableQrTokenService;
+use Modules\Finance\Service\ReceivableSettlement;
+use Modules\Finance\Service\StructuredCommunicationService;
 use Modules\Finance\Task\PurgeOldMovementsHandler;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Tests\Modules\Finance\FinanceTestHelper;
 use Tests\UsesProductionEngine;
 
 /**
- * The purge of an orphaned receipt, on the engine production runs.
+ * The purge on the engine production runs.
  *
  * The SQLite suite runs without foreign keys; MariaDB enforces
  * `fk_fatt_file`, which has no ON DELETE clause: a `files` row cannot go
  * while a receipt still points at it. So the receipt row has to be deleted
  * first, and the blob only once both rows are gone.
+ *
+ * It also enforces `fk_fra_transaction … ON DELETE CASCADE`, which is what
+ * erased who paid what along with the movements (issue #1442): only here
+ * does a purge really take the allocations with it, so only here does a
+ * receivable paid years ago prove it stays paid. And the choice of the
+ * year to purge is a correlated `EXISTS` subquery, which is the engine's
+ * to decide.
  */
 #[Group('database')]
 final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
@@ -46,6 +68,8 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
     private \PDO $pdo;
     private EncryptionService $encryption;
     private string $storagePath;
+    /** @var array<string, int> */
+    private array $memberIds = [];
 
     protected function setUp(): void
     {
@@ -134,6 +158,243 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
             '0 reçu(s) orphelin(s) supprimé(s)',
             (string) $this->pdo->query("SELECT description FROM event_log WHERE event_type = 'movements_purged'")
                 ->fetchColumn()
+        );
+    }
+
+    public function testAPurgedPaymentLeavesItsReceivablePaidAndOffTheFamilysOpenPayments(): void
+    {
+        $this->assertSame(
+            'CASCADE',
+            $this->pdo->query(
+                "SELECT DELETE_RULE FROM information_schema.REFERENTIAL_CONSTRAINTS
+                 WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'fk_fra_transaction'"
+            )->fetchColumn(),
+            'the premise: on this engine, deleting a movement deletes its allocations'
+        );
+        $oldYearId = $this->scoutYear('2014-2015', '2014-09-01', '2015-08-31');
+        $accountId = $this->account();
+        $paid = $this->receivable($accountId, $oldYearId, 'Lucie', 4500, 1);
+        $partial = $this->receivable($accountId, $oldYearId, 'Antoine', 4500, 2);
+        $this->credit($accountId, $oldYearId, $paid, 45.0);
+        $this->credit($accountId, $oldYearId, $partial, 20.0);
+        $allocations = FinanceTestHelper::allocationService($this->pdo, $this->encryption);
+        $allocations->reconcileAccount($accountId);
+        $this->assertSame(
+            ReceivableSettlement::STATUS_PAID,
+            $allocations->settlementFor($this->receivables()->findById($paid))->status,
+            'the premise: the payment was allocated before the purge'
+        );
+
+        (new PurgeOldMovementsHandler())->handle([], $this->taskContext());
+
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM finance_transactions')->fetchColumn(),
+            'the movements are purged'
+        );
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM finance_receivable_allocations')->fetchColumn(),
+            'and so are their allocations'
+        );
+        $paidReceivable = $this->receivables()->findById($paid);
+        $partialReceivable = $this->receivables()->findById($partial);
+        $this->assertNotNull($paidReceivable);
+        $this->assertNotNull($partialReceivable);
+        $this->assertSame(4500, $paidReceivable->purgedAllocatedCents);
+
+        $settlements = $allocations->refreshAndSettle([$paidReceivable, $partialReceivable]);
+        $this->assertSame(ReceivableSettlement::STATUS_PAID, $settlements[$paid]->status, 'the receivable stays paid');
+        $this->assertSame(0, $settlements[$paid]->amountRemainingCents());
+        $this->assertSame(
+            ReceivableSettlement::STATUS_PARTIAL,
+            $settlements[$partial]->status,
+            'a partial payment stays partial, it does not become paid'
+        );
+        $this->assertSame(2500, $settlements[$partial]->amountRemainingCents());
+
+        $family = $this->familyPayments();
+        $this->assertSame([], $family->getOpenPayments($this->memberIds['Lucie']), 'nothing to pay, no QR');
+        $antoine = $family->getOpenPayments($this->memberIds['Antoine']);
+        $this->assertCount(1, $antoine);
+        $this->assertSame(2500, $antoine[0]->amountRemainingCents);
+
+        $movementsPurged = $this->pdo->query(
+            "SELECT context FROM event_log WHERE category = 'finance' AND event_type = 'movements_purged'"
+        )->fetchColumn();
+        $this->assertEquals(
+            [
+                'fiscal_year_id' => $oldYearId,
+                'account_id' => $accountId,
+                'transactions' => 2,
+                'receivables_settled' => 2,
+                'retention_years' => 5,
+                'deleted_attachments' => 0,
+                'date_range' => ['2014-09-01', '2015-08-31'],
+            ],
+            json_decode((string) $movementsPurged, true)
+        );
+    }
+
+    /**
+     * Frozen, the settlement still counts what the receivable absorbed: a
+     * later credit carrying the same communication is a surplus, never a
+     * second payment.
+     */
+    public function testAReceivablePaidByAPurgedMovementAbsorbsNoLaterCredit(): void
+    {
+        $oldYearId = $this->scoutYear('2014-2015', '2014-09-01', '2015-08-31');
+        $accountId = $this->account();
+        $paid = $this->receivable($accountId, $oldYearId, 'Lucie', 4500, 1);
+        $this->credit($accountId, $oldYearId, $paid, 45.0);
+        $allocations = FinanceTestHelper::allocationService($this->pdo, $this->encryption);
+        $allocations->reconcileAccount($accountId);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->taskContext());
+
+        $recentYearId = (int) (new ScoutYearService($this->pdo))->getCurrentYear()['id'];
+        $this->credit($accountId, $recentYearId, $paid, 45.0);
+        $allocations->reconcileAccount($accountId);
+
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM finance_receivable_allocations WHERE amount_cents > 0')
+                ->fetchColumn(),
+            'nothing left to absorb'
+        );
+        $receivable = $this->receivables()->findById($paid);
+        $this->assertNotNull($receivable);
+        $settlement = $allocations->settlementFor($receivable);
+        $this->assertSame(ReceivableSettlement::STATUS_PAID, $settlement->status);
+        $this->assertSame(4500, $settlement->amountOverpaidCents, 'the second transfer reads as a trop-perçu');
+    }
+
+    /**
+     * Issue #1442: no scout year is ever deleted, so the oldest one out of
+     * retention stayed the oldest one for ever, and the purge stood still
+     * on it once it was empty — or from the start, when it never had a
+     * movement.
+     */
+    public function testTwoPassesPurgeTwoFiscalYearsOutOfRetentionOneEach(): void
+    {
+        $this->scoutYear('2012-2013', '2012-09-01', '2013-08-31');
+        $first = $this->scoutYear('2013-2014', '2013-09-01', '2014-08-31');
+        $second = $this->scoutYear('2014-2015', '2014-09-01', '2015-08-31');
+        $accountId = $this->account();
+        $transactions = new TransactionRepository($this->pdo, $this->encryption);
+        $transactions->create($accountId, $first, 'ref-1', '2014-01-01', 'x', -10.0, null, null, Transaction::SOURCE_MANUAL, null);
+        $transactions->create($accountId, $second, 'ref-2', '2015-01-01', 'x', -20.0, null, null, Transaction::SOURCE_MANUAL, null);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->taskContext());
+
+        $this->assertSame([$second], $this->fiscalYearsWithMovements(), 'the first pass purges the older year with movements');
+
+        (new PurgeOldMovementsHandler())->handle([], $this->taskContext());
+
+        $this->assertSame([], $this->fiscalYearsWithMovements(), 'the second pass moves on to the next one');
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function fiscalYearsWithMovements(): array
+    {
+        return array_map(
+            'intval',
+            $this->pdo->query('SELECT DISTINCT fiscal_year_id FROM finance_transactions ORDER BY fiscal_year_id')
+                ->fetchAll(\PDO::FETCH_COLUMN)
+        );
+    }
+
+    private function scoutYear(string $label, string $start, string $end): int
+    {
+        $statement = $this->pdo->prepare('INSERT INTO scout_years (label, start_date, end_date) VALUES (?, ?, ?)');
+        $statement->execute([$label, $start, $end]);
+
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    private function account(): int
+    {
+        $accountId = (new AccountRepository($this->pdo, $this->encryption))
+            ->create('Compte', Account::TYPE_BANK, null, 'BE71096123456769', 'Unité', 'intendant');
+        $this->pdo->prepare("UPDATE finance_accounts SET status = 'active' WHERE id = ?")->execute([$accountId]);
+
+        return $accountId;
+    }
+
+    /**
+     * A campaign line and its receivable, for a member of that year.
+     */
+    private function receivable(int $accountId, int $scoutYearId, string $firstName, int $amountCents, int $sequence): int
+    {
+        $this->pdo->prepare('INSERT INTO members (desk_id) VALUES (?)')->execute(['D-' . $firstName]);
+        $memberId = (int) $this->pdo->lastInsertId();
+        $this->memberIds[$firstName] = $memberId;
+
+        $campaigns = new CampaignRepository($this->pdo);
+        $campaignId = $campaigns->create('Cotisations 2014-2015', $scoutYearId, $accountId, null, 'c.xlsx', [], null);
+        $rowId = (new CampaignRowRepository($this->pdo, $this->encryption))
+            ->create($campaignId, $memberId, $amountCents, $sequence, []);
+
+        return $this->receivables()->create(
+            CampaignService::SOURCE_MODULE,
+            $rowId,
+            $accountId,
+            $amountCents,
+            StructuredCommunicationService::format((string) (1000000000 + $sequence)),
+            null,
+            $memberId
+        );
+    }
+
+    private function credit(int $accountId, int $fiscalYearId, int $receivableId, float $amount): void
+    {
+        $receivable = $this->receivables()->findById($receivableId);
+        $this->assertNotNull($receivable);
+        $date = $fiscalYearId === (int) (new ScoutYearService($this->pdo))->getCurrentYear()['id']
+            ? date('Y-m-d')
+            : '2015-01-15';
+        (new TransactionRepository($this->pdo, $this->encryption))->create(
+            $accountId,
+            $fiscalYearId,
+            'ref-' . uniqid(),
+            $date,
+            'Virement ' . $receivable->communication,
+            $amount,
+            null,
+            null,
+            'import',
+            null
+        );
+    }
+
+    private function receivables(): ExpectedReceivableRepository
+    {
+        return new ExpectedReceivableRepository($this->pdo, $this->encryption);
+    }
+
+    private function familyPayments(): FamilyPaymentService
+    {
+        $settings = new SettingService(new SettingRepository($this->pdo));
+        $settings->register(ScoutYearResolver::SETTING_PUBLIC_YEAR, '0', 'number', 'Public', 'desc', null, '^[0-9]+$', null, false);
+        $settings->register(ScoutYearResolver::SETTING_STAFF_YEAR, '0', 'number', 'Staff', 'desc', null, '^[0-9]+$', null, false);
+        $receivables = $this->receivables();
+
+        return new FamilyPaymentService(
+            $receivables,
+            FinanceTestHelper::allocationService($this->pdo, $this->encryption, $receivables),
+            new AccountRepository($this->pdo, $this->encryption),
+            new CampaignRowRepository($this->pdo, $this->encryption),
+            new CampaignRepository($this->pdo),
+            new StatementImportRepository($this->pdo),
+            new ReceivableQrTokenService($this->encryption),
+            new MemberService(
+                new MemberYearRepository($this->pdo),
+                new MemberProfileRepository(Connection::withPdo($this->pdo), $this->encryption)
+            ),
+            new ScoutYearResolver(new ScoutYearService($this->pdo), $settings, new MemberYearRepository($this->pdo)),
+            'https://scoutmagic.test'
         );
     }
 

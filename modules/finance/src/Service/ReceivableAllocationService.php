@@ -195,7 +195,10 @@ class ReceivableAllocationService
             array_map(static fn(ExpectedReceivable $receivable): int => $receivable->id, $receivables)
         );
         foreach ($receivables as $receivable) {
-            $allocatedByReceivable[$receivable->id] = 0;
+            // What purged movements settled counts as absorbed (issue
+            // #1442): a receivable paid in full years ago must not take a
+            // new credit carrying its communication as a second payment.
+            $allocatedByReceivable[$receivable->id] = $receivable->purgedAllocatedCents;
             foreach ($allocationsByReceivable[$receivable->id] ?? [] as $allocation) {
                 $existingByPair[$allocation->transactionId][$allocation->receivableId] = $allocation;
                 if ($allocation->amountCents > 0) {
@@ -393,7 +396,10 @@ class ReceivableAllocationService
         foreach ($receivablesById as $receivableId => $receivable) {
             $designated[$receivableId] = $allocatedByReceivable[$receivableId] ?? 0;
         }
-        $refunded = array_fill_keys(array_keys($receivablesById), 0);
+        $refunded = array_map(
+            static fn(ExpectedReceivable $receivable): int => $receivable->purgedRefundedCents,
+            $receivablesById
+        );
         foreach ($transactions as $transaction) {
             foreach ($existingByPair[$transaction->id] ?? [] as $receivableId => $allocation) {
                 if ($allocation->amountCents < 0 && isset($refunded[$receivableId])) {
@@ -505,7 +511,7 @@ class ReceivableAllocationService
         if ($existing !== null && $existing->isManual()) {
             return null;
         }
-        $refundedOnReceivable = 0;
+        $refundedOnReceivable = $receivable->purgedRefundedCents;
         foreach ($this->allocationRepository->findByReceivableId($receivableId, $this->currentReads()) as $allocation) {
             if ($allocation->amountCents < 0) {
                 $refundedOnReceivable -= $allocation->amountCents;
@@ -577,7 +583,7 @@ class ReceivableAllocationService
         }
 
         $ownShare = $existing !== null ? max(0, $existing->amountCents) : 0;
-        $allocated = $this->allocatedCents($receivableId, $this->currentReads());
+        $allocated = $this->allocatedCents($receivable, $this->currentReads());
         $used = $this->usedCents($credit->id, $this->currentReads());
         $leftOnReceivable = $receivable->amountDueCents - ($allocated - $ownShare);
         $leftOnCredit = self::toCents($credit->amount) - ($used - $ownShare);
@@ -887,7 +893,7 @@ class ReceivableAllocationService
         $existing = $this->allocationRepository->findPair($transactionId, $receivableId, $current);
         $ownShare = $existing !== null ? max(0, $existing->amountCents) : 0;
 
-        $remainingDue = $receivable->amountDueCents - ($this->allocatedCents($receivableId, $current) - $ownShare);
+        $remainingDue = $receivable->amountDueCents - ($this->allocatedCents($receivable, $current) - $ownShare);
         if ($amountCents > $remainingDue) {
             throw new FinanceException(sprintf(
                 'Cette créance n\'attend plus que %s €. Une créance n\'absorbe jamais plus que ce qu\'elle doit : '
@@ -1661,8 +1667,10 @@ class ReceivableAllocationService
 
         $settlements = [];
         foreach ($receivables as $receivable) {
-            $allocated = 0;
-            $refunded = 0;
+            // Frozen by the purge of the movements that carried them (issue
+            // #1442), then what is still on file.
+            $allocated = $receivable->purgedAllocatedCents;
+            $refunded = $receivable->purgedRefundedCents;
             foreach ($allocationsByReceivable[$receivable->id] ?? [] as $allocation) {
                 if ($allocation->amountCents > 0) {
                     $allocated += $allocation->amountCents;
@@ -1772,8 +1780,10 @@ class ReceivableAllocationService
         foreach ($receivables as $receivable) {
             $allocations = $allocationsByReceivable[$receivable->id] ?? [];
 
-            $allocated = 0;
-            $refunded = 0;
+            // Frozen by the purge of the movements that carried them (issue
+            // #1442), then what is still on file.
+            $allocated = $receivable->purgedAllocatedCents;
+            $refunded = $receivable->purgedRefundedCents;
             /** @var array<int, ReceivableAllocation> $byTransaction */
             $byTransaction = [];
             foreach ($allocations as $allocation) {
@@ -1984,10 +1994,14 @@ class ReceivableAllocationService
         return !$this->receivableRepository->seesCommittedWrites();
     }
 
-    private function allocatedCents(int $receivableId, bool $current = false): int
+    /**
+     * What the receivable has absorbed: its settling allocations, plus what
+     * allocations purged with their movement had settled (issue #1442).
+     */
+    private function allocatedCents(ExpectedReceivable $receivable, bool $current = false): int
     {
-        $total = 0;
-        foreach ($this->allocationRepository->findByReceivableId($receivableId, $current) as $allocation) {
+        $total = $receivable->purgedAllocatedCents;
+        foreach ($this->allocationRepository->findByReceivableId($receivable->id, $current) as $allocation) {
             if ($allocation->amountCents > 0) {
                 $total += $allocation->amountCents;
             }

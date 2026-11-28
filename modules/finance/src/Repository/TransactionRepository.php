@@ -657,7 +657,7 @@ class TransactionRepository
     /**
      * Task\PurgeOldMovementsHandler purges one complete fiscal year at a
      * time (per account) rather than a day-based cutoff — see
-     * Repository\FiscalYearRepository::findOldestEndingBefore().
+     * Repository\FiscalYearRepository::findOldestWithMovementsEndingBefore().
      */
     public function deleteByAccountAndFiscalYear(int $accountId, int $fiscalYearId): int
     {

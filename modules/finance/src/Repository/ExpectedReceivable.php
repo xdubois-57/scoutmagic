@@ -34,7 +34,15 @@ final class ExpectedReceivable
          * Where its payments are booked (issue #838) — null only on a
          * receivable raised before categories were mandatory.
          */
-        public readonly ?int $categoryId = null
+        public readonly ?int $categoryId = null,
+        /**
+         * What allocations whose movement has since been purged had
+         * settled, and refunded (issue #1442) — Task\PurgeOldMovementsHandler
+         * adds them up before the cascade deletes those allocations. Every
+         * settlement counts them with the allocations still on file.
+         */
+        public readonly int $purgedAllocatedCents = 0,
+        public readonly int $purgedRefundedCents = 0
     ) {
     }
 

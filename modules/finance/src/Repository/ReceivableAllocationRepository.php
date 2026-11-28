@@ -164,6 +164,60 @@ class ReceivableAllocationRepository
         $stmt->execute([$id]);
     }
 
+    /**
+     * What the allocations on one account's movements of one fiscal year
+     * settle and refund, per receivable — the share Task\
+     * PurgeOldMovementsHandler freezes on each receivable before deleting
+     * those movements (issue #1442). A zero-amount tombstone carries
+     * nothing and names no receivable here. Refunds come back as a
+     * positive number.
+     *
+     * @return array<int, array{allocated: int, refunded: int}> receivable id => shares
+     */
+    public function sharesOnFiscalYear(int $accountId, int $fiscalYearId): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT a.receivable_id,
+                    SUM(CASE WHEN a.amount_cents > 0 THEN a.amount_cents ELSE 0 END) AS allocated,
+                    SUM(CASE WHEN a.amount_cents < 0 THEN -a.amount_cents ELSE 0 END) AS refunded
+             FROM finance_receivable_allocations a
+             JOIN finance_transactions t ON t.id = a.transaction_id
+             WHERE t.account_id = ? AND t.fiscal_year_id = ? AND a.amount_cents <> 0
+             GROUP BY a.receivable_id
+             ORDER BY a.receivable_id ASC'
+        );
+        $stmt->execute([$accountId, $fiscalYearId]);
+
+        $shares = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $shares[(int) $row['receivable_id']] = [
+                'allocated' => (int) $row['allocated'],
+                'refunded' => (int) $row['refunded'],
+            ];
+        }
+
+        return $shares;
+    }
+
+    /**
+     * Deletes the allocations on one account's movements of one fiscal
+     * year, once sharesOnFiscalYear() has been frozen on the receivables
+     * (issue #1442). `fk_fra_transaction` would cascade anyway on a real
+     * installation; saying it here keeps the purge from depending on a
+     * constraint for what it means — a receivable must never count a
+     * share both frozen and still on file.
+     */
+    public function deleteOnFiscalYear(int $accountId, int $fiscalYearId): int
+    {
+        $stmt = $this->pdo->prepare(
+            'DELETE FROM finance_receivable_allocations WHERE transaction_id IN '
+            . '(SELECT id FROM finance_transactions WHERE account_id = ? AND fiscal_year_id = ?)'
+        );
+        $stmt->execute([$accountId, $fiscalYearId]);
+
+        return $stmt->rowCount();
+    }
+
     public function findById(int $id): ?ReceivableAllocation
     {
         $stmt = $this->pdo->prepare('SELECT * FROM finance_receivable_allocations WHERE id = ?');

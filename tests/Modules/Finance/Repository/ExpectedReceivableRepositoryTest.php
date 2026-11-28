@@ -47,6 +47,26 @@ class ExpectedReceivableRepositoryTest extends TestCase
         $this->receivableId = $this->repository->create('news', 42, $accountId, 2500, $this->communication, 'Camp 2026');
     }
 
+    /**
+     * The purge freezes a fiscal year at a time (issue #1442): a
+     * receivable paid across two years is frozen twice, and adds up.
+     */
+    public function testPurgedAllocationsAddUpAndReadBack(): void
+    {
+        $fresh = $this->repository->findById($this->receivableId);
+        $this->assertNotNull($fresh);
+        $this->assertSame(0, $fresh->purgedAllocatedCents);
+        $this->assertSame(0, $fresh->purgedRefundedCents);
+
+        $this->repository->addPurgedAllocations($this->receivableId, 1000, 0);
+        $this->repository->addPurgedAllocations($this->receivableId, 1500, 300);
+
+        $frozen = $this->repository->findById($this->receivableId);
+        $this->assertNotNull($frozen);
+        $this->assertSame(2500, $frozen->purgedAllocatedCents);
+        $this->assertSame(300, $frozen->purgedRefundedCents);
+    }
+
     public function testTheCommunicationDigitsOfAnAccountAreItsReceivablesOnly(): void
     {
         $accountId = (int) $this->pdo->query('SELECT account_id FROM finance_expected_receivables')->fetchColumn();
