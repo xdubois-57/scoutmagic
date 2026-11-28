@@ -108,7 +108,7 @@ final class ModuleMemberReferencesFollowTheMergeTest extends TestCase
                     array_keys($class->getConstant('UNIQUE')),
                     array_values($class->getConstant('UNIQUE'))
                 ),
-                array_map(static fn(array $pair): string => $pair[0] . '.' . $pair[1], $class->getConstant('PLAIN'))
+                self::qualified($class->getConstant('PLAIN'))
             );
             sort($handled);
 
@@ -121,5 +121,21 @@ final class ModuleMemberReferencesFollowTheMergeTest extends TestCase
         }
 
         $this->assertGreaterThan(0, $checked, 'no RepointingMergeListener was found to check');
+    }
+
+    /**
+     * @param array<string, list<string>> $columns table => columns
+     * @return list<string> « table.column »
+     */
+    private static function qualified(array $columns): array
+    {
+        $qualified = [];
+        foreach ($columns as $table => $names) {
+            foreach ($names as $column) {
+                $qualified[] = $table . '.' . $column;
+            }
+        }
+
+        return $qualified;
     }
 }

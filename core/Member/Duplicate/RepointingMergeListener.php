@@ -19,10 +19,11 @@ use Core\Journal\JournalService;
  * - UNIQUE: table => [member column, the rest of its unique index, which
  *   row stays — 'kept', or a column whose larger value wins]
  *   ({@see MergeRowRepository::repointUnique()});
- * - PLAIN: list of [table, member column] with no unique index — the row
+ * - PLAIN: table => its member columns with no unique index — the row
  *   simply follows;
  * - PREVIEW: what the merge screen announces, in the module's own words:
- *   label => [table, column], or label => a list of such pairs, summed.
+ *   label => [table, column], or label => table => columns (PLAIN's own
+ *   shape), every count summed.
  *
  * A UNIQUE collision deletes the losing row, so each is journalled
  * (`member_merge_collisions`, under the module's id): ids and the count per
@@ -36,10 +37,10 @@ abstract class RepointingMergeListener implements MemberMergeListener
     /** @var array<string, array{string, list<string>, string}> */
     protected const UNIQUE = [];
 
-    /** @var list<array{string, string}> */
+    /** @var array<string, list<string>> */
     protected const PLAIN = [];
 
-    /** @var array<string, array{string, string}|list<array{string, string}>> */
+    /** @var array<string, array{string, string}|array<string, list<string>>> */
     protected const PREVIEW = [];
 
     public function __construct(private MergeRowRepository $rows, private JournalService $journal)
@@ -50,10 +51,12 @@ abstract class RepointingMergeListener implements MemberMergeListener
     {
         $preview = [];
         foreach (static::PREVIEW as $label => $spec) {
-            $pairs = is_array($spec[0]) ? $spec : [$spec];
+            $columns = array_is_list($spec) ? [$spec[0] => [$spec[1]]] : $spec;
             $preview[$label] = 0;
-            foreach ($pairs as [$table, $column]) {
-                $preview[$label] += $this->rows->count($table, $column, $duplicateMemberId);
+            foreach ($columns as $table => $names) {
+                foreach ($names as $column) {
+                    $preview[$label] += $this->rows->count($table, $column, $duplicateMemberId);
+                }
             }
         }
 
@@ -78,8 +81,10 @@ abstract class RepointingMergeListener implements MemberMergeListener
                 $collisions[$table] = $result['collisions'];
             }
         }
-        foreach (static::PLAIN as [$table, $column]) {
-            $handled += $this->rows->repoint($table, $column, $keptMemberId, $duplicateMemberId);
+        foreach (static::PLAIN as $table => $columns) {
+            foreach ($columns as $column) {
+                $handled += $this->rows->repoint($table, $column, $keptMemberId, $duplicateMemberId);
+            }
         }
 
         if ($collisions !== []) {

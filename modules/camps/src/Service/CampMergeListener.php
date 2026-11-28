@@ -18,8 +18,8 @@ use Core\Member\Duplicate\RepointingMergeListener;
 final class CampMergeListener extends RepointingMergeListener
 {
     protected const PLAIN = [
-        ['camp_camps', 'booked_by_member_id'],
-        ['camp_reviews', 'author_member_id'],
+        'camp_camps' => ['booked_by_member_id'],
+        'camp_reviews' => ['author_member_id'],
     ];
 
     protected const PREVIEW = [

@@ -26,20 +26,16 @@ final class RentalMergeListener extends RepointingMergeListener
     ];
 
     protected const PLAIN = [
-        ['rental_blocks', 'created_by_member_id'],
-        ['rental_booking_comments', 'author_member_id'],
-        ['rental_booking_milestone_marks', 'marked_by_member_id'],
-        ['rental_booking_modifications', 'closed_by_member_id'],
-        ['rental_booking_modifications', 'created_by_member_id'],
-        ['rental_booking_modifications', 'sent_by_member_id'],
-        ['rental_documents', 'created_by_member_id'],
-        ['rental_meter_readings', 'recorded_by_member_id'],
-        ['rental_inventory_validations', 'validated_by_member_id'],
-        ['rental_incidents', 'created_by_member_id'],
-        ['rental_incidents', 'decided_by_member_id'],
-        ['rental_incident_photos', 'created_by_member_id'],
-        ['rental_settlements', 'created_by_member_id'],
-        ['rental_settlements', 'validated_by_member_id'],
+        'rental_blocks' => ['created_by_member_id'],
+        'rental_booking_comments' => ['author_member_id'],
+        'rental_booking_milestone_marks' => ['marked_by_member_id'],
+        'rental_booking_modifications' => ['closed_by_member_id', 'created_by_member_id', 'sent_by_member_id'],
+        'rental_documents' => ['created_by_member_id'],
+        'rental_meter_readings' => ['recorded_by_member_id'],
+        'rental_inventory_validations' => ['validated_by_member_id'],
+        'rental_incidents' => ['created_by_member_id', 'decided_by_member_id'],
+        'rental_incident_photos' => ['created_by_member_id'],
+        'rental_settlements' => ['created_by_member_id', 'validated_by_member_id'],
     ];
 
     protected const PREVIEW = [

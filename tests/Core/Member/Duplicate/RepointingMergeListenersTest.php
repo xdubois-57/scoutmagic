@@ -46,8 +46,8 @@ final class RepointingMergeListenersTest extends TestCase
             $winnerColumn = $winner === 'kept' ? [] : [$winner];
             $columns[$table] = array_merge($columns[$table] ?? [], [$column], $scope, $winnerColumn);
         }
-        foreach ($reflection->getConstant('PLAIN') as [$table, $column]) {
-            $columns[$table][] = $column;
+        foreach ($reflection->getConstant('PLAIN') as $table => $plainColumns) {
+            $columns[$table] = array_merge($columns[$table] ?? [], $plainColumns);
         }
         foreach ($columns as $table => $names) {
             $this->pdo->exec(
@@ -93,7 +93,12 @@ final class RepointingMergeListenersTest extends TestCase
     {
         $listener = $this->listener($class);
         $reflection = new \ReflectionClass($class);
-        $pairs = $reflection->getConstant('PLAIN');
+        $pairs = [];
+        foreach ($reflection->getConstant('PLAIN') as $table => $plainColumns) {
+            foreach ($plainColumns as $column) {
+                $pairs[] = [$table, $column];
+            }
+        }
         foreach ($reflection->getConstant('UNIQUE') as $table => [$column]) {
             $pairs[] = [$table, $column];
         }

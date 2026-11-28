@@ -26,7 +26,7 @@ final class SosMergeListener extends RepointingMergeListener
     ];
 
     protected const PLAIN = [
-        ['sos_settings', 'default_number_member_id'],
+        'sos_settings' => ['default_number_member_id'],
     ];
 
     protected const PREVIEW = [

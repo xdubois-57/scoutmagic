@@ -26,7 +26,7 @@ final class AttestationMergeListener extends RepointingMergeListener
     ];
 
     protected const PLAIN = [
-        ['attestation_batch_lines', 'member_id'],
+        'attestation_batch_lines' => ['member_id'],
     ];
 
     protected const PREVIEW = [

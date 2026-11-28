@@ -20,8 +20,8 @@ use Core\Member\Duplicate\RepointingMergeListener;
 final class FinanceMergeListener extends RepointingMergeListener
 {
     protected const PLAIN = [
-        ['finance_expected_receivables', 'member_id'],
-        ['finance_campaign_rows', 'member_id'],
+        'finance_expected_receivables' => ['member_id'],
+        'finance_campaign_rows' => ['member_id'],
     ];
 
     protected const PREVIEW = [

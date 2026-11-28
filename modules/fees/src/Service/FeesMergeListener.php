@@ -18,7 +18,7 @@ use Core\Member\Duplicate\RepointingMergeListener;
 final class FeesMergeListener extends RepointingMergeListener
 {
     protected const PLAIN = [
-        ['fees_invoice_people', 'member_id'],
+        'fees_invoice_people' => ['member_id'],
     ];
 
     protected const PREVIEW = [
