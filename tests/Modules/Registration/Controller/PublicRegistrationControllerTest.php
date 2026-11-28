@@ -32,6 +32,8 @@ use Modules\Registration\Repository\SlotCapacityRepository;
 use Modules\Registration\Service\ReenrollmentService;
 use Modules\Registration\Repository\ImportedMemberRepository;
 use Modules\Registration\Service\ExistingMemberGuard;
+use Modules\Registration\Service\ExistingMemberProbeLimiter;
+use Modules\Registration\Repository\ExistingMemberRefusalRepository;
 use Modules\Registration\Service\RegistrationService;
 use Modules\Registration\Service\SlotService;
 use PHPUnit\Framework\TestCase;
@@ -159,9 +161,20 @@ class PublicRegistrationControllerTest extends TestCase
         $twig->addGlobal('menus', null);
         $twig->addGlobal('current_path', '/inscriptions');
 
+        // Composed as public/index.php composes it (#1575 review): the cap on
+        // « enfant déjà membre » refusals sits in front of every submission.
+        $probeLimiter = new ExistingMemberProbeLimiter(
+            $this->pdo,
+            new ExistingMemberGuard(new ImportedMemberRepository($this->pdo, $this->encryption), $scoutYearResolver),
+            new ExistingMemberRefusalRepository($this->pdo),
+            $this->encryption,
+            $journalService
+        );
+
         $this->controller = new PublicRegistrationController(
             $twig, $registrationService, $slotService, $sectionService, $ageBracketRepository,
-            $scoutYearResolver, $memberService, $this->settingService, $humanCheck
+            $scoutYearResolver, $memberService, $this->settingService, $humanCheck,
+            probeLimiter: $probeLimiter
         );
         $this->withFriendWishes = new PublicRegistrationController(
             $twig, $registrationService, $slotService, $sectionService, $ageBracketRepository,
@@ -175,7 +188,8 @@ class PublicRegistrationControllerTest extends TestCase
                 $sectionService
             ),
             new ReenrollmentRepository($this->pdo, $this->encryption),
-            $journalService
+            $journalService,
+            $probeLimiter
         );
 
         if (session_status() === PHP_SESSION_NONE) {
@@ -363,9 +377,11 @@ class PublicRegistrationControllerTest extends TestCase
      * Issue #1518 — the attacker of the issue: a signed-in parent files a
      * request in the name and birth date of another family's child, who is
      * an active member of the CURRENT public year while the form targets
-     * the next one. Refused, the family's input kept, and NOTHING written —
+     * the next one. Refused, the family's input kept, and nothing written —
      * the whole database compared, not a count of requests (issue #387):
-     * no request, no sibling or wish row, no journal line, no e-mail.
+     * no request, no sibling or wish row, no journal line, no e-mail. The
+     * one row the refusal leaves is its own counter (#1575 review), which
+     * is what caps how many names one account can try.
      */
     public function testAChildWhoIsAMemberOfTheCurrentYearIsRefusedAndNothingIsWritten(): void
     {
@@ -386,7 +402,19 @@ class PublicRegistrationControllerTest extends TestCase
         $this->assertStringContainsString('Réinscription', $response->getBody());
         // The family's input is kept, as for any other refusal of the form.
         $this->assertStringContainsString('value="marie.dupont@example.com"', $response->getBody());
-        $this->assertSame($before, DatabaseTestHelper::snapshot($this->pdo));
+        $after = DatabaseTestHelper::snapshot($this->pdo);
+        $this->assertSame(1, $this->addedRows($before, $after, 'registration_existing_member_refusals'));
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query(
+                'SELECT COUNT(*) FROM registration_existing_member_refusals WHERE user_account_id = 1'
+            )->fetchColumn(),
+            'the refusal is counted on the signed-in account'
+        );
+        $this->assertSame(
+            $this->withoutTables($before, 'registration_existing_member_refusals'),
+            $this->withoutTables($after, 'registration_existing_member_refusals')
+        );
         $this->assertSame(0, $this->sentMails);
         $this->assertNull(RegistrationSubmissionReceipt::read());
     }
@@ -394,8 +422,10 @@ class PublicRegistrationControllerTest extends TestCase
     /**
      * The request's own year counts as well (Desk may already hold next
      * year's roster), and an anonymous visitor is refused the same way.
-     * The only row the refusal leaves is HumanCheck's per-IP counter —
-     * which is exactly what bounds how many names one source can try.
+     * The only rows the refusal leaves are the two per-address counters —
+     * HumanCheck's, for every submission, and the refusals' own (#1575
+     * review) — which are exactly what bound how many names one source can
+     * try.
      */
     public function testAnAnonymousRequestForAMemberOfTheRequestsYearIsRefusedLeavingOnlyTheRateCounter(): void
     {
@@ -420,16 +450,146 @@ class PublicRegistrationControllerTest extends TestCase
         $this->assertSame(422, $response->getStatusCode());
         $this->assertStringContainsString('déjà membre de l&#039;unité', $response->getBody());
         $after = DatabaseTestHelper::snapshot($this->pdo);
-        $this->assertCount(count($before['human_check_rate_limits']) + 1, $after['human_check_rate_limits']);
-        unset($before['human_check_rate_limits'], $after['human_check_rate_limits']);
-        $withoutCounterSequence = static fn (array $rows): array => array_values(array_filter(
-            $rows,
-            static fn (string $row): bool => !str_contains($row, '"human_check_rate_limits"')
-        ));
-        $before['sqlite_sequence'] = $withoutCounterSequence($before['sqlite_sequence']);
-        $after['sqlite_sequence'] = $withoutCounterSequence($after['sqlite_sequence']);
-        $this->assertSame($before, $after);
+        $this->assertSame(1, $this->addedRows($before, $after, 'human_check_rate_limits'));
+        $this->assertSame(1, $this->addedRows($before, $after, 'registration_existing_member_refusals'));
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query(
+                'SELECT COUNT(*) FROM registration_existing_member_refusals WHERE user_account_id IS NULL'
+            )->fetchColumn(),
+            'an anonymous refusal is counted on the address alone'
+        );
+        $counters = ['human_check_rate_limits', 'registration_existing_member_refusals'];
+        $this->assertSame($this->withoutTables($before, ...$counters), $this->withoutTables($after, ...$counters));
         $this->assertSame(0, $this->sentMails);
+    }
+
+    /**
+     * #1575 review — the oracle closed at the form: once a signed-in
+     * account has had ExistingMemberProbeLimiter::LIMIT « déjà membre »
+     * refusals in the hour, a member and a non-member get the very same
+     * page, and the non-member's request is not filed either. Filed versus
+     * refused would otherwise still tell.
+     */
+    public function testACappedAccountGetsTheSamePageForAMemberAndANonMember(): void
+    {
+        $this->insertActiveMember($this->publicYearId, 'TARGET4', 'Dupont', 'Léa', '2019-06-01');
+        AuthSession::login(1, 'attacker@example.com', 'identified');
+        for ($i = 1; $i <= ExistingMemberProbeLimiter::LIMIT; $i++) {
+            $refused = $this->submitAs('2019-06-01', '203.0.113.7');
+            $this->assertStringContainsString('déjà membre de l&#039;unité', $refused->getBody(), 'probe ' . $i);
+        }
+        $before = DatabaseTestHelper::snapshot($this->pdo);
+
+        // From another address: the account's cap, not the address's.
+        $member = $this->submitAs('2019-06-01', '198.51.100.9');
+        $nonMember = $this->submitAs('2019-06-02', '198.51.100.9');
+
+        foreach ([$member, $nonMember] as $response) {
+            $this->assertSame(422, $response->getStatusCode());
+            $this->assertStringContainsString('Trop de tentatives', $response->getBody());
+            $this->assertStringNotContainsString('déjà membre', $response->getBody());
+        }
+        $this->assertSame(
+            $this->withoutFormTokens($member->getBody()),
+            $this->withoutFormTokens(str_replace('2019-06-02', '2019-06-01', $nonMember->getBody()))
+        );
+        $this->assertSame($before, DatabaseTestHelper::snapshot($this->pdo), 'a capped answer writes nothing');
+        $this->assertSame(0, $this->sentMails);
+    }
+
+    /** Another account, under the cap, still has its real request filed and a member refused. */
+    public function testAnotherAccountUnderTheCapStillGetsTheNormalAnswers(): void
+    {
+        $this->insertActiveMember($this->publicYearId, 'TARGET5', 'Dupont', 'Léa', '2019-06-01');
+        AuthSession::login(1, 'attacker@example.com', 'identified');
+        for ($i = 1; $i <= ExistingMemberProbeLimiter::LIMIT; $i++) {
+            $this->submitAs('2019-06-01', '203.0.113.7');
+        }
+        AuthSession::logout();
+        AuthSession::login(2, 'parent@example.com', 'identified');
+
+        $member = $this->submitAs('2019-06-01', '198.51.100.9');
+        $this->assertSame(422, $member->getStatusCode());
+        $this->assertStringContainsString('déjà membre de l&#039;unité', $member->getBody());
+
+        $this->assertSubmissionAccepted($this->submitAs('2019-06-02', '198.51.100.9'));
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM registration_requests')->fetchColumn());
+    }
+
+    /**
+     * The address on its own: refusals from it fill its cap whoever is
+     * signed in, and an account never refused is then answered neutrally
+     * from it too — its real request included.
+     */
+    public function testACappedAddressRefusesEverySubmissionFromIt(): void
+    {
+        $this->insertActiveMember($this->publicYearId, 'TARGET6', 'Dupont', 'Léa', '2019-06-01');
+        for ($i = 1; $i <= ExistingMemberProbeLimiter::LIMIT; $i++) {
+            AuthSession::login(10 + $i, 'account' . $i . '@example.com', 'identified');
+            $this->submitAs('2019-06-01', '203.0.113.7');
+            AuthSession::logout();
+        }
+        AuthSession::login(2, 'parent@example.com', 'identified');
+
+        $response = $this->submitAs('2019-06-02', '203.0.113.7');
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString('Trop de tentatives', $response->getBody());
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM registration_requests')->fetchColumn());
+    }
+
+    /** A signed-in submission of the base form, for $birthDate, from $address. */
+    private function submitAs(string $birthDate, string $address): \Core\Http\Response
+    {
+        return $this->controller->submit(
+            new Request(
+                'POST',
+                '/inscriptions',
+                [],
+                $this->baseFields(['birth_date' => $birthDate]),
+                [],
+                ['REMOTE_ADDR' => $address]
+            ),
+            []
+        );
+    }
+
+    /** The page minus what differs between any two renders of it: the CSRF and HumanCheck tokens. */
+    private function withoutFormTokens(string $body): string
+    {
+        return (string) preg_replace('/(name="(?:_csrf_token|human_check_token)" value=")[^"]*"/', '$1"', $body);
+    }
+
+    /**
+     * How many rows $table gained between two snapshots.
+     *
+     * @param array<string, list<string>> $before
+     * @param array<string, list<string>> $after
+     */
+    private function addedRows(array $before, array $after, string $table): int
+    {
+        return count($after[$table] ?? []) - count($before[$table] ?? []);
+    }
+
+    /**
+     * A snapshot without $tables, and without their AUTOINCREMENT counters —
+     * so that what remains can be compared whole.
+     *
+     * @param array<string, list<string>> $snapshot
+     * @return array<string, list<string>>
+     */
+    private function withoutTables(array $snapshot, string ...$tables): array
+    {
+        foreach ($tables as $table) {
+            unset($snapshot[$table]);
+            $snapshot['sqlite_sequence'] = array_values(array_filter(
+                $snapshot['sqlite_sequence'] ?? [],
+                static fn (string $row): bool => !str_contains($row, '"' . $table . '"')
+            ));
+        }
+
+        return $snapshot;
     }
 
     /** Name AND date of birth: a homonym born another day files their request. */

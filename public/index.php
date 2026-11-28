@@ -12559,7 +12559,17 @@ if ($isEnabled('registration')) {
             // reenrollment form's are.
             $registrationReenrollmentService,
             $registrationReenrollmentRepository,
-            $journalService
+            $journalService,
+            // #1575 review: the « enfant déjà membre » refusal tells whether
+            // a child is a member, so it is capped per account and per
+            // address — at the cap, every submission is refused alike.
+            new \Modules\Registration\Service\ExistingMemberProbeLimiter(
+                $pdo,
+                $registrationExistingMemberGuard,
+                new \Modules\Registration\Repository\ExistingMemberRefusalRepository($pdo),
+                $encryptionService,
+                $journalService
+            )
         )
     );
 
@@ -12865,7 +12875,8 @@ if ($isEnabled('registration')) {
     // via ModuleManager::getTaskHandler()), only this one-time nudge.
     $schedulerService->seed('registration', 'purge_registration_requests', 'daily', new DateTimeImmutable());
     // And for the daily sweep of registration_confirmation_sends (Task\
-    // PurgeConfirmationSendsHandler, issue #1126).
+    // PurgeConfirmationSendsHandler, issue #1126) — which also sweeps
+    // registration_existing_member_refusals (#1575 review).
     $schedulerService->seed('registration', 'purge_confirmation_sends', 'daily', new DateTimeImmutable());
     // Same again for the Passage auto-assignment (Task\
     // AutoAssignPassageHandler) — it used to run inside PassageController::

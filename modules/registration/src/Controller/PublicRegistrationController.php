@@ -22,6 +22,7 @@ use Core\Security\CsrfGuard;
 use Core\Security\HumanCheck\HumanCheckService;
 use Modules\Registration\Repository\AgeBracketRepository;
 use Modules\Registration\Repository\RegistrationRequest;
+use Modules\Registration\Service\ExistingMemberProbeLimiter;
 use Modules\Registration\Service\RegistrationException;
 use Modules\Registration\Service\RegistrationRequestValidator;
 use Modules\Registration\Service\RegistrationService;
@@ -60,7 +61,12 @@ class PublicRegistrationController extends AbstractController
         // Where a wish that could not be filed is said (#1236). Nullable, as
         // the two above: a controller built without it behaves as it always
         // did, and the loss is then silent.
-        private ?JournalService $journalService = null
+        private ?JournalService $journalService = null,
+        // The cap on « enfant déjà membre » refusals per account and per
+        // address (#1575 review). Nullable like the three above; the
+        // composition root always passes it, and without it the refusal
+        // is RegistrationService's own, uncapped.
+        private ?ExistingMemberProbeLimiter $probeLimiter = null
     ) {
     }
 
@@ -159,6 +165,28 @@ class PublicRegistrationController extends AbstractController
         $siblingMemberIds = AuthSession::isAuthenticated() ? $this->extractSiblingIds($request) : [];
 
         $slotLabel = RecommendationService::requestSlotLabel($brackets, $slot);
+
+        // Issue #1518, #1575 review: « is this child already a member? »,
+        // asked under a cap per account and per address. Below the cap a
+        // member is refused with the guard's own sentence and the refusal
+        // counted; at the cap EVERY submission from that source is refused
+        // with one neutral sentence, member or not — otherwise filed-versus-
+        // refused would still tell. RegistrationService::submit() asks the
+        // guard again: it is the rule for every caller, this is the cap.
+        $refusal = $this->probeLimiter?->check(
+            AuthSession::isAuthenticated() ? AuthSession::getUserAccountId() : null,
+            (string) $request->getServer('REMOTE_ADDR', ''),
+            (int) $target['id'],
+            $fields['child_last_name'],
+            $fields['child_first_name'],
+            $fields['birth_date']
+        );
+        if ($refusal !== null) {
+            return $this->render(
+                '@registration/public.html.twig',
+                $this->buildPageContext($refusal, $request->getBodyAll(), null)
+            )->setStatusCode(422);
+        }
 
         try {
             $requestId = $this->registrationService->submit(

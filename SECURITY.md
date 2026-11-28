@@ -643,16 +643,32 @@ Two rules are deliberately left armed rather than filtered: "Cookie Without Secu
   addresses would become logins on the child's record (§2).
   **What it reveals:** whoever types a name and a date of birth learns, from the refusal, whether that child is an
   active member — and, given a name, can walk the birth dates of a few years to find the child's. The maintainer
-  accepted this. **What bounds it:** for an anonymous visitor, HumanCheck's per-IP window (5 submissions every 10
-  minutes by default, counted on the IPv4 address or the IPv6 /64, refusals included — every probe is a submission).
-  **A signed-in session skips HumanCheck entirely**, so an `identified` account is bounded by nothing but the cost of
-  holding an account (any mailbox can get one) — and nothing is journaled on a refusal, by design (nothing is written
-  at all). **What would make it unacceptable:** a refusal that says more than « is a member » (the section, the year,
-  a name); a check on fewer than the three values; or evidence of the form being used to enumerate — which would call
-  for a ceiling on refusals per account and per address before anything else. **What it does not cover:** a child
-  who becomes a member *after* the false request was filed (§34), and a spelling Desk and the form do not share —
-  `NameDobKey` folds case and spacing, not accents, so « Lea » is not « Léa ». The second is not a hole: the
-  reconciliation links on the same key, so a request that escapes the refusal by its spelling never links either.
+  accepted this. **What bounds it — five refusals an hour per account and per address** (#1575 review,
+  `Modules\Registration\Service\ExistingMemberProbeLimiter`, `LIMIT` 5 over a rolling `WINDOW` of one hour). Every «
+  déjà membre » refusal is counted in `registration_existing_member_refusals` on the signed-in account, when there is
+  one, and on the address — anonymous refusals included — as its blind index (`RateLimitAddress::key()`: the IPv4
+  address or the IPv6 /64; never in clear, never the name or the date tried). Once either axis holds five, **every**
+  submission from that account or address is refused with « Trop de tentatives : réessayez plus tard ou contactez le
+  Staff d'Unité. », member or not, without the guard even being asked, until the oldest of the five is an hour old.
+  Refusing only the members more vaguely would not do: a non-member's request still filed beside a member's refused is
+  the same oracle read off the contrast. Count, guard and record run under one advisory lock per address and per account
+  (timeout 0), so a burst cannot each count four and each get a true answer; a submission that finds the lock taken gets
+  the same neutral sentence. Reaching the cap writes one journal line, `registration_existing_member_refusals_capped`
+  (`warning`, the account id and which axes filled); nothing else is written on a refusal but its counter row, and
+  nothing at all on a capped one. HumanCheck still bounds an anonymous visitor's submissions on top (5 every 10 minutes
+  by default); a signed-in session skips HumanCheck, which is why the cap counts accounts. **What remains:** five probes
+  an hour per address, and per account — more accounts only help an attacker who also has more addresses, since the
+  address axis is shared by every account using it (an account is created by the first magic link of any mailbox, itself
+  capped at 5 an hour per address requested and 30 an hour per source — §2 and above). A source with many addresses — a
+  botnet, a large IPv6 allocation beyond one /64 — still gets five per address. **What the cap costs:** a family behind
+  the same address as a prober (a school or carrier-grade NAT) is refused for up to an hour, and is told to contact the
+  unit. A probe with a child who is not a member is not counted — but it files a real request, which the unit sees, and
+  sends its e-mails. **What would make it unacceptable:** a refusal that says more than « is a member » (the section,
+  the year, a name); a check on fewer than the three values; or a capped answer that differs between a member and a
+  non-member. **What it does not cover:** a child who becomes a member *after* the false request was filed (§34), and a
+  spelling Desk and the form do not share — `NameDobKey` folds case and spacing, not accents, so « Lea » is not « Léa ».
+  The second is not a hole: the reconciliation links on the same key, so a request that escapes the refusal by its
+  spelling never links either.
 - **A retro board's token is its address, not its key** (issue #833). Before, it opened eight of the board's ten routes to anyone holding it, whatever the board's settings said — including `shorten`, which spends the unit's AI budget. Every `/r/{token}` route now applies the board's access mode first (`Modules\Retro\Service\BoardAccess`): `animators` needs a session at intendant or above, `identified` any logged-in account, and only `public` lets the link alone in. A public board's link is never published in a calendar or an ICS feed, since anybody may pass it on.
 - **The public retro throttle keys on the client IP**, hashed (blind index) exactly as HumanCheck stores an IP — not on the anonymous cookie/session id, which the client picks and could discard to mint a fresh bucket and call the paid LLM "shorten" endpoint without limit.
 - **An IPv6 client is counted by its /64** (issue #1128), in the retro throttle and in HumanCheck alike (`Core\Security\RateLimitAddress::key()`): a subscriber is handed a whole /64 and can use a fresh address for every request, so a counter keyed on the full address never fills. An IPv4 address stays whole, and an IPv4-mapped IPv6 address counts as its IPv4 address. Only the blind index of the key is stored, never the prefix in clear.

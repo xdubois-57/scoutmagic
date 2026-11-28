@@ -225,6 +225,13 @@ class RegistrationTestHelper
             FOREIGN KEY (registration_request_id) REFERENCES registration_requests(id) ON DELETE CASCADE
         )');
 
+        $pdo->exec('CREATE TABLE registration_existing_member_refusals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_account_id INTEGER NULL,
+            ip_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )');
+
         $pdo->exec('CREATE TABLE registration_slot_capacities (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             age_branch_id INTEGER NOT NULL,
