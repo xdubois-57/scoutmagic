@@ -2,6 +2,7 @@
   "id": "second_module",
   "name": "Second Module",
   "version": "1.0.0",
+  "member_merge_stays": "ses lignes restent sur la fiche recréée.",
   "routes": [
     {
       "path": "/config/second-module",
