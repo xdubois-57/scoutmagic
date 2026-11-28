@@ -31,6 +31,7 @@ final class SosMergeListener extends RepointingMergeListener
 
     protected const PREVIEW = [
         'jour(s) au planning des gardes SOS' => ['sos_oncall_assignments', 'member_id'],
+        'numéro par défaut du téléphone d\'urgence' => ['sos_settings', 'default_number_member_id'],
     ];
 
     public function moduleId(): string

@@ -34,8 +34,8 @@ adresse.
 
 ## Vos deux réponses
 
-**« Fusionner les deux fiches »** rattache tout l'historique de la fiche
-recréée à la fiche conservée. La page énumère à l'avance ce qui va être
+**« Fusionner les deux fiches »** rattache l'historique de la fiche recréée
+à la fiche conservée. La page énumère à l'avance ce qui va être
 rattaché : années, photos, badges, documents, et ce que chaque module
 actif apporte (soirées de présence, fiche santé, réponses de
 réinscription…). Elle dit aussi ce qui resterait sur la fiche recréée,

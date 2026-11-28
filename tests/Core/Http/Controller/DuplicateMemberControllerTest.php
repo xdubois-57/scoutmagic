@@ -196,7 +196,10 @@ final class DuplicateMemberControllerTest extends TestCase
             ),
             new ImportReportRepository($this->pdo, $this->encryption),
             new ScoutYearResolver(new ScoutYearService($this->pdo), $settings, new MemberYearRepository($this->pdo)),
-            ['Envoi de mails' => "les envois déjà partis gardent leur destinataire d'origine."]
+            ['mass_mail' => [
+                'name' => 'Envoi de mails',
+                'stays' => "les envois déjà partis gardent leur destinataire d'origine.",
+            ]]
         );
         $body = $withStays->index($request, [])->getBody();
         $this->assertStringContainsString(

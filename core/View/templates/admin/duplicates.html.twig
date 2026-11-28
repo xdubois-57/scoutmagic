@@ -103,8 +103,8 @@
                         </p>
                     {% else %}
                         <ul class="list-unstyled small mb-0">
-                            {% for module, sentence in stays_behind %}
-                                <li><strong>{{ module }}</strong> : {{ sentence }}</li>
+                            {% for item in stays_behind %}
+                                <li><strong>{{ item.name }}</strong> : {{ item.stays }}</li>
                             {% endfor %}
                         </ul>
                     {% endif %}
@@ -112,7 +112,7 @@
 
                 <div class="card-footer d-flex flex-wrap gap-2">
                     <form method="post" action="/admin/doublons/{{ row.candidate.id }}/fusionner"
-                          data-confirm="Fusionner ces deux fiches ? Tout l'historique de la fiche recréée sera rattaché à la fiche conservée, et cette opération ne se défait pas.">
+                          data-confirm="Fusionner ces deux fiches ? Ce que la page énumère sera rattaché à la fiche conservée, et cette opération ne se défait pas.">
                         {{ csrf_field()|raw }}
                         <button type="submit" class="btn btn-outline-danger btn-sm">Fusionner les deux fiches</button>
                     </form>

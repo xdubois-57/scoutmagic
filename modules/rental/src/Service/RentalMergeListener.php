@@ -44,6 +44,7 @@ final class RentalMergeListener extends RepointingMergeListener
 
     protected const PREVIEW = [
         'bien(s) en location géré(s)' => ['rental_asset_managers', 'member_id'],
+        'trace(s) dans le suivi des locations' => self::PLAIN,
     ];
 
     public function moduleId(): string

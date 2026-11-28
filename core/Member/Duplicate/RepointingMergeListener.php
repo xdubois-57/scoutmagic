@@ -21,8 +21,8 @@ use Core\Journal\JournalService;
  *   ({@see MergeRowRepository::repointUnique()});
  * - PLAIN: list of [table, member column] with no unique index — the row
  *   simply follows;
- * - PREVIEW: what the merge screen announces, label => [table, column],
- *   in the module's own words.
+ * - PREVIEW: what the merge screen announces, in the module's own words:
+ *   label => [table, column], or label => a list of such pairs, summed.
  *
  * A UNIQUE collision deletes the losing row, so each is journalled
  * (`member_merge_collisions`, under the module's id): ids and the count per
@@ -39,7 +39,7 @@ abstract class RepointingMergeListener implements MemberMergeListener
     /** @var list<array{string, string}> */
     protected const PLAIN = [];
 
-    /** @var array<string, array{string, string}> */
+    /** @var array<string, array{string, string}|list<array{string, string}>> */
     protected const PREVIEW = [];
 
     public function __construct(private MergeRowRepository $rows, private JournalService $journal)
@@ -49,8 +49,12 @@ abstract class RepointingMergeListener implements MemberMergeListener
     public function mergePreview(int $duplicateMemberId): array
     {
         $preview = [];
-        foreach (static::PREVIEW as $label => [$table, $column]) {
-            $preview[$label] = $this->rows->count($table, $column, $duplicateMemberId);
+        foreach (static::PREVIEW as $label => $spec) {
+            $pairs = is_array($spec[0]) ? $spec : [$spec];
+            $preview[$label] = 0;
+            foreach ($pairs as [$table, $column]) {
+                $preview[$label] += $this->rows->count($table, $column, $duplicateMemberId);
+            }
         }
 
         return $preview;

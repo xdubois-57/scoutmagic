@@ -31,7 +31,7 @@ use Twig\Environment;
 class DuplicateMemberController extends AbstractController
 {
     /**
-     * @param array<string, string> $staysBehind
+     * @param array<string, array{name: string, stays: string}> $staysBehind
      */
     public function __construct(
         protected Environment $twig,
@@ -39,9 +39,9 @@ class DuplicateMemberController extends AbstractController
         private MemberMergeService $mergeService,
         private ImportReportRepository $identities,
         private ScoutYearResolver $scoutYearResolver,
-        // What each enabled module leaves on the absorbed identity,
-        // module name => sentence (ModuleManager::getEnabledMemberMergeStays(),
-        // issue #1462): the screen says what will NOT follow, too.
+        // What each enabled module leaves on the absorbed identity, by
+        // module id (ModuleManager::getEnabledMemberMergeStays(), issue
+        // #1462): the screen says what will NOT follow, too.
         private array $staysBehind = []
     ) {
     }

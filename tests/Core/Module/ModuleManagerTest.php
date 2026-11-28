@@ -778,6 +778,46 @@ class ModuleManagerTest extends TestCase
         @rmdir($cacheDir);
     }
 
+    /**
+     * A cache written by an older release holds manifests serialized
+     * without the properties added since (here `memberMergeStays`, issue
+     * #1462): they come back uninitialized, and reading one was a fatal
+     * error at bootstrap. Such a cache is refused and rebuilt.
+     */
+    public function testACacheFromAnOlderReleaseIsRebuiltRatherThanRead(): void
+    {
+        $cacheDir = sys_get_temp_dir() . '/scoutmagic-manifest-cache-' . bin2hex(random_bytes(4));
+        $this->managerWithManifestCache($cacheDir)->discoverModules();
+        $file = $cacheDir . '/module-manifests.cache';
+        $property = 's:16:"memberMergeStays";';
+        $withoutProperty = (string) preg_replace(
+            '/' . preg_quote($property, '/') . '(?:N;|s:\\d+:"[^"]*";)/',
+            '',
+            (string) file_get_contents($file)
+        );
+        $old = (string) preg_replace_callback(
+            '/O:26:"Core\\\\Module\\\\ModuleManifest":(\\d+):\\{/',
+            static fn(array $m): string => 'O:26:"Core\\Module\\ModuleManifest":' . ((int) $m[1] - 1) . ':{',
+            $withoutProperty
+        );
+        file_put_contents($file, $old);
+        $this->assertStringNotContainsString($property, $old, 'the older cache was not reproduced');
+
+        $manager = $this->managerWithManifestCache($cacheDir);
+        $manager->activate('second_module', null);
+        $manager->loadEnabledModules();
+
+        $this->assertSame(
+            ['second_module' => ['name' => 'Second Module', 'stays' => 'ses lignes restent sur la fiche recréée.']],
+            $manager->getEnabledMemberMergeStays()
+        );
+
+        foreach (glob($cacheDir . '/*') ?: [] as $leftover) {
+            @unlink($leftover);
+        }
+        @rmdir($cacheDir);
+    }
+
     public function testAGarbageManifestCacheFallsBackToTheScan(): void
     {
         $cacheDir = sys_get_temp_dir() . '/scoutmagic-manifest-cache-' . bin2hex(random_bytes(4));
@@ -844,7 +884,7 @@ class ModuleManagerTest extends TestCase
         $this->manager->loadEnabledModules();
 
         $this->assertSame(
-            ['Second Module' => 'ses lignes restent sur la fiche recréée.'],
+            ['second_module' => ['name' => 'Second Module', 'stays' => 'ses lignes restent sur la fiche recréée.']],
             $this->manager->getEnabledMemberMergeStays(),
             'valid_module declares nothing; no disabled module is listed'
         );
