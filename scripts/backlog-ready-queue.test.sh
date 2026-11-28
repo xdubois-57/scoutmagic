@@ -90,9 +90,11 @@ if [[ -f "${dir}/fail-deps" ]] && [[ "$*" == *blocked_by* ]]; then
   echo 'boom' >&2
   exit 1
 fi
+prefix=''
+[[ -f "${dir}/big" ]] && prefix='big-'
 case "$*" in
-  *graphql*after=*) cat "${dir}/page2.json" ;;
-  *graphql*)        cat "${dir}/page1.json" ;;
+  *graphql*after=*) cat "${dir}/${prefix}page2.json" ;;
+  *graphql*)        cat "${dir}/${prefix}page1.json" ;;
   *--slurp*issues/*/dependencies/blocked_by*)
     n="$(sed -E 's#.*issues/([0-9]+)/dependencies.*#\1#' <<<"$*")"
     if [[ -f "${dir}/deps-${n}.json" ]]; then cat "${dir}/deps-${n}.json"; else echo '[[]]'; fi ;;
@@ -128,6 +130,48 @@ check 'a blocker in another repository blocks' '.blocked[] | select(.number == 6
 check 'non-Ready prerequisites are reported, not promoted' '[.needs_ready[] | {number, blocks}] == [{"number": 21, "blocks": [20]}, {"number": 31, "blocks": [30]}]'
 check 'in progress carries the agent' '.in_progress == [{"number": 70, "title": "Issue 70", "url": "https://github.com/'"${REPO}"'/issues/70", "agent": "Claude A1"}]'
 grep -q 'after=CURSOR2' "${mock}/calls.log" || fail 'the second Project page was never requested'
+
+# A Project far past 128 KiB (issue #1568). Linux refuses ONE command-line
+# argument longer than 128 KiB whatever the total limit, so every `jq
+# --argjson` that carried the whole Project made the queue fail with « Argument
+# list too long » (exit 126) and no queue at all — and the accumulation in
+# project_items() would have broken `claim`, `status` and `done` the same way
+# one page later. Thousands of closed, Done issues are added to both pages; they
+# must change nothing in the answer.
+inflate() { # inflate <from> <to> <page.json> → the same page with that many more closed Done nodes
+  jq -c --argjson from "$1" --argjson to "$2" --arg repo "${REPO}" '
+    .data.user.projectV2.items.nodes += [ range($from; $to) as $n
+      | { id: "BULK\($n)",
+          content: {__typename: "Issue", number: $n, title: "Issue \($n), closed long ago and still on the Project",
+                    url: "https://github.com/\($repo)/issues/\($n)", state: "CLOSED", stateReason: "COMPLETED",
+                    repository: {nameWithOwner: $repo}},
+          fieldValues: {pageInfo: {hasNextPage: false}, nodes: [
+            {name: "Done", field: {name: "Status"}}, {name: "P2 - Normale", field: {name: "Priority"}},
+            {name: "M", field: {name: "Effort"}} ]} } ]' "$3"
+}
+inflate 1000 2400 "${mock}/page1.json" >"${mock}/big-page1.json"
+inflate 2400 3800 "${mock}/page2.json" >"${mock}/big-page2.json"
+touch "${mock}/big"
+
+# The premise, measured on the fixture alone and not through the code under
+# test: the title and the address of each item are kept as they are, so what the
+# first page carries is a lower bound of what the reader accumulates after it.
+kept_bytes() { jq '[.data.user.projectV2.items.nodes[] | ((.content.title // "") | utf8bytelength) + ((.content.url // "") | utf8bytelength)] | add' "$1"; }
+[[ "$(kept_bytes "${mock}/big-page1.json")" -gt 131072 ]] || fail 'the inflated first page is not past 128 KiB by itself'
+[[ $(( $(kept_bytes "${mock}/big-page1.json") + $(kept_bytes "${mock}/big-page2.json") )) -gt 262144 ]] \
+  || fail 'the inflated Project is not past 256 KiB'
+
+big_out="$(PATH="${mock}:${PATH}" bash "${root}/scripts/backlog-ready-queue.sh")" \
+  || fail 'the queue failed on a Project past 128 KiB (issue #1568)'
+[[ "$(jq -S . <<<"${big_out}")" == "$(jq -S . <<<"${out}")" ]] \
+  || fail 'a Project full of closed issues changed the queue it reports'
+
+# The readers `claim`, `status` and `done` rely on read the same Project.
+items_big="$(PATH="${mock}:${PATH}" bash -c ". '${root}/scripts/project-lib.sh'; project_items")" \
+  || fail 'project_items failed on a Project past 128 KiB'
+[[ "$(jq 'length' <<<"${items_big}")" -gt 2500 ]] || fail 'project_items lost items of the inflated Project'
+[[ "$(jq '[.[] | select(.issue == 30)] | length' <<<"${items_big}")" == 1 ]] || fail 'project_items lost an item of the original Project'
+rm -f "${mock}/big"
 
 # A Project that cannot be read is an ERROR — never an empty queue, never a
 # fall-back to labels.
