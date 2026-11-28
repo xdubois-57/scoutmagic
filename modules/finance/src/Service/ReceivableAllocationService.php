@@ -148,6 +148,7 @@ class ReceivableAllocationService
      */
     public function refreshAndSettle(array $receivables): array
     {
+        $receivables = $this->absorbFrozenSurplus($receivables);
         $this->reconcileReceivables($receivables);
 
         return $this->settlementsFor($receivables);
@@ -162,6 +163,7 @@ class ReceivableAllocationService
         if ($receivables === []) {
             return 0;
         }
+        $receivables = $this->absorbFrozenSurplus($receivables);
 
         /** @var array<string, ExpectedReceivable[]> $byCommunication */
         $byCommunication = [];
@@ -1502,9 +1504,21 @@ class ReceivableAllocationService
             );
         }
 
-        $surplus = $this->settlementFor($from)->amountOverpaidCents;
+        $fromSettlement = $this->settlementFor($from);
+        $surplus = $fromSettlement->amountOverpaidCents;
         if ($amountCents > $surplus) {
             throw new FinanceException(sprintf('Le trop-perçu de cette créance est de %s €.', self::euros($surplus)));
+        }
+        // What arrived on a purged movement lies on no movement any more,
+        // and a transfer draws on the movements (issue #1442): refused up
+        // front, with the reason, rather than half-way through the loop.
+        $transferable = $fromSettlement->transferableSurplusCents();
+        if ($amountCents > $transferable) {
+            throw new FinanceException(sprintf(
+                'Seuls %s € de ce trop-perçu peuvent être imputés sur une autre créance : le reste est arrivé sur '
+                . 'des mouvements supprimés par la purge automatique. Il peut encore être remboursé.',
+                self::euros($transferable)
+            ));
         }
 
         $target = $this->settlementFor($to)->amountRemainingCents();
@@ -1621,6 +1635,72 @@ class ReceivableAllocationService
         $receivable = $this->requireReceivable($receivableId, $viewerRole);
 
         $this->receivableRepository->setRefundRequested($receivable->id, null, null);
+    }
+
+    /**
+     * Keeps what a purge froze on each receivable (issue #1442) split the
+     * way the automatic pass would split it if the movements were still
+     * there: absorbed up to what is due, the rest a surplus. A receivable
+     * whose amount is raised after its payment was purged absorbs the
+     * frozen surplus — exactly as a live credit's remainder would be
+     * absorbed — and one lowered again gives it back; what went back to
+     * the payer (`purged_refunded_cents`) is never touched. The frozen
+     * money is the oldest the receivable ever received, so it is absorbed
+     * first; the pass then fills what is left from the live credits.
+     *
+     * Decided on the snapshot, written under the receivable's lock after
+     * reading it again; a receivable already split right writes and locks
+     * nothing, which keeps a page read cheap. Returns the receivables,
+     * those rewritten read back.
+     *
+     * @param ExpectedReceivable[] $receivables
+     * @return ExpectedReceivable[]
+     */
+    private function absorbFrozenSurplus(array $receivables): array
+    {
+        $toRewrite = array_filter(
+            $receivables,
+            static fn(ExpectedReceivable $receivable): bool
+                => self::frozenSplit($receivable) !== $receivable->purgedAllocatedCents
+        );
+        // One lock at a time, in ascending id order like every other
+        // gesture taking several (issue #1118).
+        uasort($toRewrite, static fn(ExpectedReceivable $a, ExpectedReceivable $b): int => $a->id <=> $b->id);
+        foreach ($toRewrite as $key => $receivable) {
+            $current = $this->receivableRepository->withReceivableLocked(
+                $receivable->id,
+                function () use ($receivable): ?ExpectedReceivable {
+                    $locked = $this->receivableRepository->findById($receivable->id, $this->currentReads());
+                    if ($locked === null) {
+                        return null;
+                    }
+                    $absorbed = self::frozenSplit($locked);
+                    if ($absorbed !== $locked->purgedAllocatedCents) {
+                        $this->receivableRepository->setPurgedSplit(
+                            $locked->id,
+                            $absorbed,
+                            $locked->purgedAllocatedCents + $locked->purgedSurplusCents - $absorbed
+                        );
+                    }
+
+                    return $this->receivableRepository->findById($receivable->id, $this->currentReads());
+                }
+            );
+            if ($current !== null) {
+                $receivables[$key] = $current;
+            }
+        }
+
+        return $receivables;
+    }
+
+    /** What of a receivable's frozen money it absorbs: all of it, up to what is due. */
+    private static function frozenSplit(ExpectedReceivable $receivable): int
+    {
+        return min(
+            $receivable->purgedAllocatedCents + $receivable->purgedSurplusCents,
+            max(0, $receivable->amountDueCents)
+        );
     }
 
     /**
@@ -1775,7 +1855,8 @@ class ReceivableAllocationService
                 amountRefundedCents: $refunded,
                 amountOverpaidCents: max(0, $grossOverpaid - $refunded),
                 status: $this->statusFor($receivable, $allocated),
-                refundState: $this->refundStateFor($receivable, $grossOverpaid, $refunded)
+                refundState: $this->refundStateFor($receivable, $grossOverpaid, $refunded),
+                frozenSurplusCents: max(0, $receivable->purgedSurplusCents - $receivable->purgedRefundedCents)
             );
         }
 
@@ -1927,7 +2008,8 @@ class ReceivableAllocationService
                 amountRefundedCents: $refunded,
                 amountOverpaidCents: $overpaid,
                 status: $this->statusFor($receivable, $allocated),
-                refundState: $this->refundStateFor($receivable, $grossOverpaid, $refunded)
+                refundState: $this->refundStateFor($receivable, $grossOverpaid, $refunded),
+                frozenSurplusCents: max(0, $receivable->purgedSurplusCents - $receivable->purgedRefundedCents)
             );
         }
 

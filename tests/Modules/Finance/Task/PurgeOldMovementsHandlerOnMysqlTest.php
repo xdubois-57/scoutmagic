@@ -333,6 +333,174 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
     }
 
     /**
+     * Review of #1592: after a purge, raising the amount due absorbs the
+     * frozen surplus — the pass would have absorbed the live credit's
+     * remainder — so neither the settlement, the attach search nor the
+     * family block shows a balance nobody owes; lowering it gives the
+     * surplus back. On the production engine, since the rewrite happens
+     * under the receivable's lock.
+     */
+    public function testRaisingTheAmountAfterThePurgeLeavesNoFalseBalanceAndLoweringItRestoresTheSurplus(): void
+    {
+        $oldYearId = $this->scoutYear('2014-2015', '2014-09-01', '2015-08-31');
+        $accountId = $this->account();
+        $receivableId = $this->receivable($accountId, $oldYearId, 'Lucie', 4500, 1);
+        $this->credit($accountId, $oldYearId, $receivableId, 50.0);
+        $allocations = FinanceTestHelper::allocationService($this->pdo, $this->encryption);
+        $allocations->reconcileAccount($accountId);
+        $before = $this->picture($allocations->settlementFor($this->freshReceivable($receivableId)));
+        (new PurgeOldMovementsHandler())->handle([], $this->taskContext());
+        $receivables = FinanceTestHelper::receivableService($this->pdo, $this->encryption);
+
+        $receivables->updateReceivableAmount($receivableId, 5000);
+
+        $settlement = $allocations->settlementFor($this->freshReceivable($receivableId));
+        $this->assertSame(ReceivableSettlement::STATUS_PAID, $settlement->status);
+        $this->assertSame(0, $settlement->amountRemainingCents());
+        $this->assertSame(0, $settlement->amountOverpaidCents);
+        $this->assertSame([], $this->familyPayments()->getOpenPayments($this->memberIds['Lucie']), 'no « à payer »');
+        $search = new \Modules\Finance\Service\ReceivableSearchService(
+            $this->receivables(),
+            new \Modules\Finance\Repository\ReceivableAllocationRepository($this->pdo),
+            new AccountRepository($this->pdo, $this->encryption),
+            new \Modules\Finance\Service\AccountVisibility(\Modules\Finance\Service\TreasurerScope::systemCaller()),
+            static fn (array $memberIds): array => []
+        );
+        $this->assertSame([], $search->search($accountId, \Core\Security\Role::ADMIN, ''), 'nothing left to attach to');
+
+        $receivables->updateReceivableAmount($receivableId, 4500, true);
+
+        $this->assertSame($before, $this->picture($allocations->settlementFor($this->freshReceivable($receivableId))));
+    }
+
+    /**
+     * Review of #1592: the purge holds every receivable of the account
+     * before it reads what the movements paid. The premise, on the engine
+     * that locks: while the purge's lock is held, a second connection can
+     * take no receivable of that account, and can take another account's.
+     */
+    public function testThePurgeLockHoldsEveryReceivableOfTheAccountAndNoOther(): void
+    {
+        $yearId = $this->scoutYear('2014-2015', '2014-09-01', '2015-08-31');
+        $accountId = $this->account();
+        $first = $this->receivable($accountId, $yearId, 'Lucie', 4500, 1);
+        $second = $this->receivable($accountId, $yearId, 'Antoine', 4500, 2);
+        $elsewhere = $this->receivable($this->account(), $yearId, 'Timeo', 4500, 3);
+        $other = self::productionEngineConnection((string) $this->pdo->query('SELECT DATABASE()')->fetchColumn())
+            ->getPdo();
+        $other->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $tryLock = static function (int $id) use ($other): bool {
+            $other->beginTransaction();
+            try {
+                $statement = $other->prepare('SELECT id FROM finance_expected_receivables WHERE id = ? FOR UPDATE');
+                $statement->execute([$id]);
+                $statement->fetchAll();
+
+                return true;
+            } catch (\PDOException) {
+                return false;
+            } finally {
+                $other->rollBack();
+            }
+        };
+
+        $repository = $this->receivables();
+        $held = $repository->withAccountReceivablesLocked(
+            $accountId,
+            fn (): array => [
+                'first' => $tryLock($first),
+                'second' => $tryLock($second),
+                'elsewhere' => $tryLock($elsewhere),
+                'reads committed' => $repository->seesCommittedWrites(),
+            ]
+        );
+
+        $this->assertSame(['first' => false, 'second' => false, 'elsewhere' => true, 'reads committed' => true], $held);
+        $this->assertFalse($this->pdo->inTransaction(), 'the lock committed its own transaction');
+        $this->assertTrue($tryLock($first), 'and released the rows');
+    }
+
+    /**
+     * The race itself, in two processes: a person detaches the payment of
+     * a receivable — holding its lock, as every allocation gesture does —
+     * while the purge starts. The purge waits on the lock, then reads the
+     * allocations as the person left them: nothing is frozen as settled
+     * that was no longer paid.
+     */
+    public function testAPaymentDetachedWhileThePurgeStartsIsNotFrozenAsSettled(): void
+    {
+        $oldYearId = $this->scoutYear('2014-2015', '2014-09-01', '2015-08-31');
+        $accountId = $this->account();
+        $receivableId = $this->receivable($accountId, $oldYearId, 'Lucie', 4500, 1);
+        $this->credit($accountId, $oldYearId, $receivableId, 45.0);
+        FinanceTestHelper::allocationService($this->pdo, $this->encryption)->reconcileAccount($accountId);
+        $allocationId = (int) $this->pdo->query('SELECT id FROM finance_receivable_allocations')->fetchColumn();
+        $this->assertGreaterThan(0, $allocationId);
+
+        $detaching = $this->detachingProcess($receivableId, $allocationId);
+        try {
+            (new PurgeOldMovementsHandler())->handle([], $this->taskContext());
+        } finally {
+            $this->assertSame("COMMITTED\n", stream_get_contents($detaching['out']));
+            proc_close($detaching['process']);
+        }
+
+        $receivable = $this->freshReceivable($receivableId);
+        $this->assertSame(0, $receivable->purgedAllocatedCents, 'the detached payment is not frozen');
+        $this->assertSame(
+            ReceivableSettlement::STATUS_UNPAID,
+            FinanceTestHelper::allocationService($this->pdo, $this->encryption)->settlementFor($receivable)->status
+        );
+    }
+
+    /**
+     * A second PHP process deleting one allocation under its receivable's
+     * lock and keeping the transaction open a second and a half — returned
+     * once it holds the lock.
+     *
+     * @return array{process: resource, out: resource}
+     */
+    private function detachingProcess(int $receivableId, int $allocationId): array
+    {
+        $credentials = self::productionEngineCredentials();
+        $code = <<<'PHP'
+            require 'vendor/autoload.php';
+            [, $host, $port, $database, $user, $password, $receivable, $allocation] = $argv;
+            $pdo = (new Core\Database\Connection($host, (int) $port, $database, $user, $password))->getPdo();
+            $encryption = new Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+            $repository = new Modules\Finance\Repository\ExpectedReceivableRepository($pdo, $encryption);
+            $repository->withReceivableLocked((int) $receivable, function () use ($pdo, $allocation): void {
+                (new Modules\Finance\Repository\ReceivableAllocationRepository($pdo))->delete((int) $allocation);
+                fwrite(STDOUT, "LOCKED\n");
+                fflush(STDOUT);
+                usleep(1500000);
+            });
+            fwrite(STDOUT, "COMMITTED\n");
+            PHP;
+
+        $process = proc_open(
+            [
+                PHP_BINARY, '-r', $code, '--',
+                $credentials['host'], (string) $credentials['port'],
+                (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn(),
+                $credentials['user'], $credentials['password'],
+                (string) $receivableId, (string) $allocationId,
+            ],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            dirname(__DIR__, 4)
+        );
+        $this->assertIsResource($process);
+
+        $line = fgets($pipes[1]);
+        if ($line !== "LOCKED\n") {
+            $this->fail('the second process did not take its lock: ' . $line . stream_get_contents($pipes[2]));
+        }
+
+        return ['process' => $process, 'out' => $pipes[1]];
+    }
+
+    /**
      * @return array{allocated: int, designated: int, refunded: int, overpaid: int, status: string, refund_state: string}
      */
     private function picture(ReceivableSettlement $settlement): array

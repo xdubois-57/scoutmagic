@@ -542,6 +542,9 @@ class ReconciliationService
             'amount_due' => $settlement->amountDueCents,
             'amount_received' => $settlement->amountDesignatedCents,
             'amount_overpaid' => $settlement->amountOverpaidCents,
+            // Less what arrived on purged movements (issue #1442): still
+            // refundable, never transferable — a transfer draws on movements.
+            'amount_transferable' => $settlement->transferableSurplusCents(),
             'refund_state' => $settlement->refundState,
             'instalments' => $instalments,
             'siblings' => $siblings,

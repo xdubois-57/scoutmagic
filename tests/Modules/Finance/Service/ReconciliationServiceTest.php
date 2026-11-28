@@ -560,6 +560,23 @@ class ReconciliationServiceTest extends TestCase
     /**
      * @return array<string, mixed>
      */
+    /**
+     * Issue #1442: a surplus that arrived on a purged movement still
+     * shows, and is still refundable, but no transfer is offered for it —
+     * a transfer draws on movements and would be refused.
+     */
+    public function testASurplusFrozenByThePurgeIsShownButNotOfferedForATransfer(): void
+    {
+        $solo = $this->receivable('Solo', 3825, '+++123/4567/89012+++');
+        $this->receivables->addPurgedAllocations($solo, 3825, 675, 0);
+
+        $view = $this->build();
+
+        $this->assertCount(1, $view['overpaid']);
+        $this->assertSame(675, $view['overpaid'][0]['amount_overpaid']);
+        $this->assertSame(0, $view['overpaid'][0]['amount_transferable']);
+    }
+
     private function build(): array
     {
         return $this->service->build($this->accountId, $this->scoutYearId, Role::INTENDANT);

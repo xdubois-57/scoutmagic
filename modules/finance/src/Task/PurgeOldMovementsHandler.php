@@ -185,61 +185,89 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
             return;
         }
 
-        $affectedAttachmentIds = [];
-
-        $pdo->beginTransaction();
-        try {
-            // Computed before any deletion — the ledger's own opinion of
-            // the balance at the fiscal year's end, seeding continuity.
-            $consolidatedBalance = $balanceService->getBalanceAt(
+        // Every receivable of the account, locked in ascending id order
+        // before anything is read (issue #1442, review of #1592): a
+        // person detaching a payment between the read of the shares and
+        // their freeze would otherwise see the payment frozen as settled,
+        // then its movement deleted, with nothing left to correct.
+        // Receivables first and movements after — the DELETE below takes
+        // the movements' rows last — is the order every allocation path
+        // takes (ARCHITECTURE.md §8.81), so the purge cannot wait on a
+        // gesture in a circle. The lock opens the transaction itself, at
+        // READ COMMITTED, so every read under it sees what the lock's
+        // previous holder committed.
+        /** @var array{attachments: array<int, true>, transactions: int, receivables: int} $purged */
+        $purged = $receivableRepository->withAccountReceivablesLocked(
+            $account->id,
+            function () use (
                 $account,
-                DateInput::requireFromStorage($fiscalYear->endDate, 'finance_fiscal_years.end_date')
-            );
-
-            // Before the movements go, and their allocations with them
-            // (`fk_fra_transaction` cascades; the delete below says it
-            // anyway): these shares are all that will be left of who paid
-            // what. Same
-            // transaction as the delete, so a purge rolled back freezes
-            // nothing — the allocations are still there to say it.
-            $shares = $allocationService->sharesToFreeze($account->id, $fiscalYear->id);
-            foreach ($shares as $receivableId => $share) {
-                $receivableRepository->addPurgedAllocations(
-                    $receivableId,
-                    $share['allocated'],
-                    $share['surplus'],
-                    $share['refunded']
+                $fiscalYear,
+                $transactionIds,
+                $transactionRepository,
+                $transactionAttachmentRepository,
+                $checkpointRepository,
+                $balanceService,
+                $receivableRepository,
+                $allocationRepository,
+                $allocationService
+            ): array {
+                // Computed before any deletion — the ledger's own opinion of
+                // the balance at the fiscal year's end, seeding continuity.
+                $consolidatedBalance = $balanceService->getBalanceAt(
+                    $account,
+                    DateInput::requireFromStorage($fiscalYear->endDate, 'finance_fiscal_years.end_date')
                 );
-            }
-            $allocationRepository->deleteOnFiscalYear($account->id, $fiscalYear->id);
-            $settledReceivables = count($shares);
 
-            foreach ($transactionIds as $transactionId) {
-                foreach (
-                    $transactionAttachmentRepository->findAttachmentIdsForTransaction($transactionId) as $attachmentId
-                ) {
-                    $affectedAttachmentIds[$attachmentId] = true;
+                // Before the movements go, and their allocations with them
+                // (`fk_fra_transaction` cascades; the delete below says it
+                // anyway): these shares are all that will be left of who
+                // paid what. Same transaction as the delete, so a purge
+                // rolled back freezes nothing — the allocations are still
+                // there to say it.
+                $shares = $allocationService->sharesToFreeze($account->id, $fiscalYear->id);
+                foreach ($shares as $receivableId => $share) {
+                    $receivableRepository->addPurgedAllocations(
+                        $receivableId,
+                        $share['allocated'],
+                        $share['surplus'],
+                        $share['refunded']
+                    );
                 }
-                $transactionAttachmentRepository->deleteAllForTransaction($transactionId);
+                $allocationRepository->deleteOnFiscalYear($account->id, $fiscalYear->id);
+
+                $affectedAttachmentIds = [];
+                foreach ($transactionIds as $transactionId) {
+                    foreach (
+                        $transactionAttachmentRepository->findAttachmentIdsForTransaction($transactionId)
+                        as $attachmentId
+                    ) {
+                        $affectedAttachmentIds[$attachmentId] = true;
+                    }
+                    $transactionAttachmentRepository->deleteAllForTransaction($transactionId);
+                }
+
+                $deleted = $transactionRepository->deleteByAccountAndFiscalYear($account->id, $fiscalYear->id);
+
+                $checkpointRepository->deleteBeforeOrAt($account->id, $fiscalYear->endDate);
+                if ($consolidatedBalance !== null) {
+                    $checkpointRepository->create(
+                        $account->id,
+                        $fiscalYear->endDate,
+                        $consolidatedBalance,
+                        BalanceCheckpoint::SOURCE_MANUAL
+                    );
+                }
+
+                return [
+                    'attachments' => $affectedAttachmentIds,
+                    'transactions' => $deleted,
+                    'receivables' => count($shares),
+                ];
             }
-
-            $deletedTransactions = $transactionRepository->deleteByAccountAndFiscalYear($account->id, $fiscalYear->id);
-
-            $checkpointRepository->deleteBeforeOrAt($account->id, $fiscalYear->endDate);
-            if ($consolidatedBalance !== null) {
-                $checkpointRepository->create(
-                    $account->id,
-                    $fiscalYear->endDate,
-                    $consolidatedBalance,
-                    BalanceCheckpoint::SOURCE_MANUAL
-                );
-            }
-
-            $pdo->commit();
-        } catch (\Throwable $e) {
-            $pdo->rollBack();
-            throw $e;
-        }
+        );
+        $affectedAttachmentIds = $purged['attachments'];
+        $deletedTransactions = $purged['transactions'];
+        $settledReceivables = $purged['receivables'];
 
         // The service memoizes an account's movements; the rows above are
         // gone, and the next fiscal year of this same account computes its

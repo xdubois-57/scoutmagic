@@ -52,8 +52,26 @@ final class ReceivableSettlement
         /** @var self::STATUS_* */
         public readonly string $status,
         /** @var self::REFUND_* */
-        public readonly string $refundState
+        public readonly string $refundState,
+        /**
+         * The surplus that arrived on movements since purged and was not
+         * given back by the refunds purged with them (issue #1442) —
+         * counted in the surplus, but lying on no movement any more.
+         */
+        public readonly int $frozenSurplusCents = 0
     ) {
+    }
+
+    /**
+     * What of the surplus can still be moved to another receivable
+     * (Service\ReceivableAllocationService::transferOverpayment()): only
+     * what lies unabsorbed on a movement still on file, since a transfer
+     * draws on the movements themselves. A surplus that arrived on a
+     * purged movement stays refundable, never transferable (issue #1442).
+     */
+    public function transferableSurplusCents(): int
+    {
+        return max(0, $this->amountOverpaidCents - $this->frozenSurplusCents);
     }
 
     /** What is still expected. Never negative: a surplus is not a debt owed to nobody. */
