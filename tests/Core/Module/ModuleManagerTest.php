@@ -832,4 +832,21 @@ class ModuleManagerTest extends TestCase
         );
     }
 
+    /**
+     * Issue #1462: what an enabled module leaves on the absorbed identity of
+     * a merge, keyed by its name for the merge screen — a disabled one says
+     * nothing, and a module that declares nothing is absent.
+     */
+    public function testWhatStaysAfterAMergeIsSaidByTheEnabledModulesThatDeclareIt(): void
+    {
+        $this->manager->activate('valid_module', null);
+        $this->manager->activate('second_module', null);
+        $this->manager->loadEnabledModules();
+
+        $this->assertSame(
+            ['Second Module' => 'ses lignes restent sur la fiche recréée.'],
+            $this->manager->getEnabledMemberMergeStays(),
+            'valid_module declares nothing; no disabled module is listed'
+        );
+    }
 }
