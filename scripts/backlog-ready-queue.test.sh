@@ -139,7 +139,8 @@ grep -q 'after=CURSOR2' "${mock}/calls.log" || fail 'the second Project page was
 # one page later. Thousands of closed, Done issues are added to both pages; they
 # must change nothing in the answer.
 inflate() { # inflate <from> <to> <page.json> → the same page with that many more closed Done nodes
-  jq -c --argjson from "$1" --argjson to "$2" --arg repo "${REPO}" '
+  local from="$1" to="$2" page="$3"
+  jq -c --argjson from "${from}" --argjson to "${to}" --arg repo "${REPO}" '
     .data.user.projectV2.items.nodes += [ range($from; $to) as $n
       | { id: "BULK\($n)",
           content: {__typename: "Issue", number: $n, title: "Issue \($n), closed long ago and still on the Project",
@@ -147,7 +148,7 @@ inflate() { # inflate <from> <to> <page.json> → the same page with that many m
                     repository: {nameWithOwner: $repo}},
           fieldValues: {pageInfo: {hasNextPage: false}, nodes: [
             {name: "Done", field: {name: "Status"}}, {name: "P2 - Normale", field: {name: "Priority"}},
-            {name: "M", field: {name: "Effort"}} ]} } ]' "$3"
+            {name: "M", field: {name: "Effort"}} ]} } ]' "${page}"
 }
 inflate 1000 2400 "${mock}/page1.json" >"${mock}/big-page1.json"
 inflate 2400 3800 "${mock}/page2.json" >"${mock}/big-page2.json"
@@ -156,7 +157,10 @@ touch "${mock}/big"
 # The premise, measured on the fixture alone and not through the code under
 # test: the title and the address of each item are kept as they are, so what the
 # first page carries is a lower bound of what the reader accumulates after it.
-kept_bytes() { jq '[.data.user.projectV2.items.nodes[] | ((.content.title // "") | utf8bytelength) + ((.content.url // "") | utf8bytelength)] | add' "$1"; }
+kept_bytes() { # kept_bytes <page.json>
+  local page="$1"
+  jq '[.data.user.projectV2.items.nodes[] | ((.content.title // "") | utf8bytelength) + ((.content.url // "") | utf8bytelength)] | add' "${page}"
+}
 [[ "$(kept_bytes "${mock}/big-page1.json")" -gt 131072 ]] || fail 'the inflated first page is not past 128 KiB by itself'
 [[ $(( $(kept_bytes "${mock}/big-page1.json") + $(kept_bytes "${mock}/big-page2.json") )) -gt 262144 ]] \
   || fail 'the inflated Project is not past 256 KiB'
