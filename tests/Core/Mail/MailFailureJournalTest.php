@@ -247,6 +247,36 @@ class MailFailureJournalTest extends TestCase
     }
 
     /**
+     * A send the site suspended itself (#1469) was refused by no relay:
+     * the entry says so with nulls rather than calling it the provider's
+     * (#1571 review).
+     */
+    public function testASuspendedSendCarriesNoReadingOfARefusal(): void
+    {
+        $service = $this->service(
+            new class () implements MailTransportInterface {
+                public function deliver(PHPMailer $mail, \Core\Mail\MailPurpose $purpose): void
+                {
+                    throw \Core\Mail\MailSendingSuspendedException::captureLost();
+                }
+            },
+            null
+        );
+
+        try {
+            $service->send('destinataire@example.be', 'Bonjour', '<p>Bonjour</p>', 'Bonjour');
+            $this->fail('The suspension must surface.');
+        } catch (\Core\Mail\MailSendingSuspendedException) {
+            // Asserted below.
+        }
+
+        $context = json_decode((string) $this->entries()[0]['context'], true);
+        $this->assertIsArray($context);
+        $this->assertNull($context['classification']);
+        $this->assertNull($context['enhanced_code']);
+    }
+
+    /**
      * The exception a transport's long refusal becomes keeps its code too:
      * the deferred-mail drain classifies that message again on a replay,
      * and a bare « 550 » would abandon a quota refusal (#1571 review).

@@ -558,7 +558,7 @@ class MailService
             // marker, and the person who tried to send would read a
             // generic failure instead of the page where the decision is
             // taken (review of #1549). Its message holds no address.
-            $this->journalFailure($e->getMessage());
+            $this->journalFailure($e->getMessage(), fromTransport: false);
 
             throw $e;
         } catch (\Exception $e) {
@@ -905,7 +905,7 @@ class MailService
         foreach ($candidates as $candidate) {
             if (!is_string($candidate) || !self::isValidAddress($candidate)) {
                 $reason = 'Invalid Cc address: the message was not sent.';
-                $this->journalFailure($reason);
+                $this->journalFailure($reason, fromTransport: false);
 
                 throw new MailException($reason);
             }
@@ -1013,7 +1013,14 @@ class MailService
         }
     }
 
-    private function journalFailure(string $reason): void
+    /**
+     * @param bool $fromTransport false for a failure the site decided itself
+     *        — a suspended send (#1469), a copy address refused before
+     *        anything left — which no relay refused: it then carries no
+     *        reading of a refusal (#1571 review), `classification` and
+     *        `enhanced_code` both null.
+     */
+    private function journalFailure(string $reason, bool $fromTransport = true): void
     {
         try {
             // Read before the 400-character cap (#1571 review): PHPMailer
@@ -1044,8 +1051,8 @@ class MailService
                     // read from, null when the relay gave none. Neither
                     // is the server's text: an enum case name and
                     // `class.subject.detail`.
-                    'classification' => Transport\MailFailure::classify($unbounded)->name,
-                    'enhanced_code' => Transport\MailFailure::enhancedCode($unbounded),
+                    'classification' => $fromTransport ? Transport\MailFailure::classify($unbounded)->name : null,
+                    'enhanced_code' => $fromTransport ? Transport\MailFailure::enhancedCode($unbounded) : null,
                 ]
             );
         } catch (\Throwable) {
