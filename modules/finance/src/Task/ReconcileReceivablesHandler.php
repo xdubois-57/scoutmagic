@@ -64,14 +64,16 @@ class ReconcileReceivablesHandler implements TaskHandlerInterface
      */
     public function handle(array $payload, TaskContext $context): void
     {
-        try {
-            $this->reconcileEveryAccount($context);
-        } finally {
-            // In a `finally`: Core\Scheduler has no first-class recurring
-            // task, so a run that throws must still put the next one on
-            // the clock, or the safety net is gone until somebody notices.
-            $this->scheduleNextRun($context);
-        }
+        // Core\Scheduler has no first-class recurring task, so a run that
+        // throws must still put the next one on the clock, or the safety
+        // net is gone until somebody notices — without the re-arm hiding
+        // why the run failed (RecurringRun).
+        RecurringRun::run(
+            $context,
+            self::TASK_KEY,
+            fn() => $this->reconcileEveryAccount($context),
+            fn() => $this->scheduleNextRun($context)
+        );
     }
 
     private function reconcileEveryAccount(TaskContext $context): void

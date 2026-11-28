@@ -57,12 +57,13 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
      */
     public function handle(array $payload, TaskContext $context): void
     {
-        try {
-            $this->purge($context);
-        } finally {
-            // A run that throws still puts the next one on the clock (#1445).
-            $this->scheduleNextRun($context);
-        }
+        // A run that throws still puts the next one on the clock (#1445).
+        RecurringRun::run(
+            $context,
+            'purge_old_movements',
+            fn() => $this->purge($context),
+            fn() => $this->scheduleNextRun($context)
+        );
     }
 
     private function purge(TaskContext $context): void

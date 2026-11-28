@@ -354,6 +354,41 @@ class PurgeOldMovementsHandlerTest extends TestCase
     }
 
     /**
+     * A failed run whose re-arm fails too still reports its own error, and
+     * the lost re-arm is journaled on its own line (RecurringRun).
+     */
+    public function testARunThatThrowsKeepsItsOwnErrorWhenTheRearmFailsToo(): void
+    {
+        $this->pdo->exec('DROP TABLE scout_years');
+        $this->pdo->exec('DROP TABLE scheduled_actions');
+
+        try {
+            (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+            $this->fail('the run\'s failure propagates');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('scout_years', $e->getMessage(), 'the run\'s error, not the re-arm\'s');
+        }
+
+        $count = (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE category = 'finance' AND event_type = 'task_rearm_failed'"
+            . " AND level = 'error'"
+        )->fetchColumn();
+        $this->assertSame(1, $count);
+    }
+
+    public function testASuccessfulRunWhoseRearmFailsReportsTheRearmFailure(): void
+    {
+        $this->pdo->exec('DROP TABLE scheduled_actions');
+
+        try {
+            (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+            $this->fail('the re-arm\'s failure propagates');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('scheduled_actions', $e->getMessage());
+        }
+    }
+
+    /**
      * End-to-end: several years of data older than the retention period,
      * across two accounts, purged in one run (module spec §4 test list).
      */

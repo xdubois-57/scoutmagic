@@ -206,6 +206,50 @@ class ReconcileReceivablesHandlerTest extends TestCase
         $this->assertSame(1, $this->pendingRuns());
     }
 
+    /**
+     * The re-arm shares the run's connection, so a run that failed for a
+     * database reason is a run whose re-arm fails too. The scheduler must
+     * still record WHY the run failed — the re-arm's error, thrown from a
+     * bare `finally`, used to replace it — and the lost re-arm is said on
+     * its own line.
+     */
+    public function testARunThatThrowsKeepsItsOwnErrorWhenTheRearmFailsToo(): void
+    {
+        $this->pdo->exec('DROP TABLE finance_accounts');
+        $this->pdo->exec('DROP TABLE scheduled_actions');
+
+        try {
+            (new ReconcileReceivablesHandler())->handle([], $this->taskContext());
+            $this->fail('the run\'s failure propagates');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('finance_accounts', $e->getMessage(), 'the run\'s error, not the re-arm\'s');
+        }
+
+        $failures = array_values(array_filter(
+            (new JournalRepository($this->pdo))->search(),
+            static fn(array $entry): bool => $entry['event_type'] === 'task_rearm_failed'
+        ));
+        $this->assertCount(1, $failures);
+        $this->assertSame('error', $failures[0]['level']);
+        $this->assertSame(
+            ['task_key' => 'reconcile_receivables', 'error_class' => \PDOException::class],
+            json_decode((string) $failures[0]['context'], true)
+        );
+    }
+
+    /** A run that succeeded and only failed to re-arm: that failure is the task's, and the scheduler records it. */
+    public function testASuccessfulRunWhoseRearmFailsReportsTheRearmFailure(): void
+    {
+        $this->pdo->exec('DROP TABLE scheduled_actions');
+
+        try {
+            (new ReconcileReceivablesHandler())->handle([], $this->taskContext());
+            $this->fail('the re-arm\'s failure propagates');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('scheduled_actions', $e->getMessage());
+        }
+    }
+
     public function testBootstrapSeedsTheChainOnceUnderTheReferenceTheHandlerRearms(): void
     {
         $scheduler = new SchedulerService(new SchedulerRepository($this->pdo));
