@@ -603,7 +603,7 @@ Members can manage their own secondary email addresses (self-service only, no ch
 ### 14.3 Operations
 - **Add**: enter new email, sends verification email. Needs a login less than ten minutes old, like adding a passkey: past that, the member confirms who they are on the login page and comes back (#1531). The member's current addresses (the Desk address of the latest record and every active secondary address) and the account that acted receive a security alert when the address is added, and again when it is confirmed; both are journaled at level `security`
 - **Resend**: re-send verification email for pending addresses
-- **Reactivate**: restore a deactivated email to active state (same recent-login requirement as Add)
+- **Reactivate**: restore a deactivated email to active state (same recent-login requirement as Add; journaled at `security`, and the current addresses of every member the address is restored on, plus the acting account, receive a security alert)
 - **Delete**: remove email (pending or deactivated only; active emails must be deactivated first)
 
 ### 14.4 Access control

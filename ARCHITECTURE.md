@@ -1336,7 +1336,10 @@ role, which « Déconnecter partout » and a password reset of the acting accoun
 journals `member_email_added` and `member_email_confirmed` at `security` and, through
 `AccountSecurityAlertService::reportToAddresses()`, e-mails the member's current addresses
 (`MemberService::currentAddressesOf()`, the same two sources as `isCurrentAddressOf()`) and the acting account — at
-the add, and again at the confirmation (no actor then: the link is the proof). The new address gets only its
+the add, and again at the confirmation (no actor then: the link is the proof). A reactivation is the same new way in:
+`EmailAddressReactivationService` journals `member_email_reactivated` at `security`, and `reactivateEmail()` tells the
+current addresses of **every** member the address was inactive on (it is restored on all of them), deduplicated,
+never the reactivated address itself (`AccountSecurityChange::SecondaryEmailReactivated`). The new address gets only its
 confirmation link. Under a temporary member override (§8.42) the gate is the admin's own session's and the admin is
 told as the acting account (SECURITY.md §32). **The two gestures that take an account back list these addresses
 rather than remove them** (`Core\Member\AccountSecondaryEmailService`): « Mon compte » under « Déconnecter partout »,

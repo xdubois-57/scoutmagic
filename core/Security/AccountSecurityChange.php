@@ -32,6 +32,7 @@ enum AccountSecurityChange: string
     case DeviceCredentialCreated = 'device_credential_created';
     case SecondaryEmailAdded = 'secondary_email_added';
     case SecondaryEmailConfirmed = 'secondary_email_confirmed';
+    case SecondaryEmailReactivated = 'secondary_email_reactivated';
     case PushDeviceAdded = 'push_device_added';
     case SuperAdminGranted = 'super_admin_granted';
     case SuperAdminRevoked = 'super_admin_revoked';
@@ -53,6 +54,8 @@ enum AccountSecurityChange: string
                 . 'liée à votre adresse',
             self::SecondaryEmailConfirmed => 'Une adresse e-mail secondaire a été confirmée sur une fiche de membre '
                 . 'liée à votre adresse : elle permet désormais de se connecter avec les accès de ce membre',
+            self::SecondaryEmailReactivated => 'Une adresse e-mail secondaire a été réactivée sur une fiche '
+                . 'de membre liée à votre adresse : elle permet de nouveau de se connecter avec les accès de ce membre',
             self::PushDeviceAdded => 'Un nouvel appareil a été enregistré pour recevoir les notifications '
                 . 'de votre compte',
             self::SuperAdminGranted => 'Le droit superadmin a été accordé à un compte',
@@ -95,7 +98,8 @@ enum AccountSecurityChange: string
      * The journal entry the alert writes, or null when the action already
      * writes its own: Core\Contact\Device\DeviceCredentialService journals
      * `device_credential_created` itself, Core\Member\MemberEmailService
-     * `member_email_added` and `member_email_confirmed`, Core\Http\
+     * `member_email_added` and `member_email_confirmed`,
+     * Core\Member\EmailAddressReactivationService `member_email_reactivated`, Core\Http\
      * Controller\PushSubscriptionController `push_subscription_created`
      * and Core\Security\SuperAdminService `super_admin_granted` and
      * `super_admin_revoked`, each at level `security` — a second line for
@@ -126,6 +130,7 @@ enum AccountSecurityChange: string
             self::DeviceCredentialCreated,
             self::SecondaryEmailAdded,
             self::SecondaryEmailConfirmed,
+            self::SecondaryEmailReactivated,
             self::PushDeviceAdded,
             self::SuperAdminGranted,
             self::SuperAdminRevoked => null,

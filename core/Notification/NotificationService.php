@@ -793,6 +793,10 @@ class NotificationService
      * button of « Mon compte »). An id that is not this account's removes
      * nothing.
      *
+     * Journaled as `push_subscription_deleted`, the key the browser's own
+     * unsubscribe writes (PushSubscriptionController::unsubscribe()), with
+     * where it came from and the row's id — never the endpoint.
+     *
      * @return bool whether a device was removed
      */
     public function removeDevice(int $userAccountId, int $subscriptionId): bool
@@ -803,6 +807,15 @@ class NotificationService
         }
 
         $this->pushSubscriptionRepository->delete($subscriptionId);
+
+        $this->journalService->log(
+            'core',
+            'push_subscription_deleted',
+            'info',
+            'Appareil de notification retiré depuis « Mon compte »',
+            ['source' => 'account_page', 'push_subscription_id' => $subscriptionId],
+            $userAccountId
+        );
 
         return true;
     }

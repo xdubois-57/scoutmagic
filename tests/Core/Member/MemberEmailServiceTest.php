@@ -1249,6 +1249,64 @@ class MemberEmailServiceTest extends TestCase
     }
 
     /**
+     * Reactivating gives the address its login back on EVERY member it was
+     * inactive on: the current addresses of each of them are told, each
+     * once, plus the account that acted — never the reactivated address,
+     * nor the members it was never inactive on — and the journal says it
+     * at `security`.
+     */
+    public function testReactivatingTellsEveryAffectedMembersCurrentAddressesOnce(): void
+    {
+        $users = $this->withSecurityAlerts();
+        $this->withDeskAddressAndASecondParent();
+        $year = (int) $this->pdo->query("SELECT id FROM scout_years WHERE label = '2025-2026'")->fetchColumn();
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK_SIBLING')");
+        $sibling = (int) $this->pdo->lastInsertId();
+        $this->insertNotificationProfile($sibling, $year, 'Tom', 'desk@example.com');
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK_COUSIN')");
+        $cousin = (int) $this->pdo->lastInsertId();
+        $this->insertNotificationProfile($cousin, $year, 'Zoé', 'cousin-desk@example.com');
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK_UNTOUCHED')");
+        $untouched = (int) $this->pdo->lastInsertId();
+        $this->insertNotificationProfile($untouched, $year, 'Max', 'untouched@example.com');
+
+        $first = $this->repository->create($this->memberId, 'back@example.com', 'manual', 'inactive', null, null);
+        $this->repository->create($sibling, 'back@example.com', 'manual', 'inactive', null, null);
+        $this->repository->create($cousin, 'back@example.com', 'manual', 'inactive', null, null);
+        $pendingElsewhere = $this->repository->create($untouched, 'back@example.com', 'manual', 'pending', null, null);
+        $actor = $users->create('desk@example.com');
+
+        $this->service->reactivateEmail($this->memberId, $first, $actor->id);
+
+        $this->assertSame(
+            ['desk@example.com', 'parent2@example.com', 'cousin-desk@example.com'],
+            $this->alertRecipients
+        );
+        $this->assertTrue($this->repository->findById($pendingElsewhere)->isPending());
+        $levels = $this->pdo
+            ->query("SELECT DISTINCT level FROM event_log WHERE event_type = 'member_email_reactivated'")
+            ->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertSame(['security'], $levels);
+    }
+
+    public function testARefusedReactivationTellsNobody(): void
+    {
+        $this->withSecurityAlerts();
+        $this->withDeskAddressAndASecondParent();
+        $valid = $this->repository->create($this->memberId, 'still@example.com', 'manual', 'pending', null, null);
+        $this->repository->markValid($valid);
+
+        try {
+            $this->service->reactivateEmail($this->memberId, $valid, null);
+            $this->fail('an address that is not inactive cannot be reactivated');
+        } catch (MemberEmailException) {
+            // Expected.
+        }
+
+        $this->assertSame([], $this->alertRecipients);
+    }
+
+    /**
      * Re-adding an address still pending resends its confirmation; it was
      * announced when it was first added.
      */

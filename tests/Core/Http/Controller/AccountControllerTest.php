@@ -1447,6 +1447,18 @@ class AccountControllerTest extends TestCase
         );
         $this->assertNull($this->pushSubscriptions()->findById($mine));
         $this->assertSame('/account', $response->getHeaders()['Location'] ?? null);
+
+        // Journaled like the browser's own unsubscribe, ids only.
+        $rows = $this->pdo->query(
+            "SELECT level, context, user_account_id FROM event_log WHERE event_type = 'push_subscription_deleted'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $rows, 'only the removal that happened is journaled');
+        $this->assertSame('info', $rows[0]['level']);
+        $this->assertSame($this->userId, (int) $rows[0]['user_account_id']);
+        $this->assertSame(
+            ['source' => 'account_page', 'push_subscription_id' => $mine],
+            json_decode((string) $rows[0]['context'], true)
+        );
     }
 
     public function testRemovingANotificationDeviceNeedsTheCsrfToken(): void

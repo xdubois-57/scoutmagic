@@ -270,7 +270,7 @@ class MemberEmailService
         // whoever acted, BEFORE the confirmation goes out: the only mail an
         // added address used to cause went to the new address itself, so a
         // stolen session could add its own and nobody else ever heard of it.
-        $this->alertCurrentAddresses($memberId, $normalized, $actorId, AccountSecurityChange::SecondaryEmailAdded);
+        $this->alertCurrentAddresses([$memberId], $normalized, $actorId, AccountSecurityChange::SecondaryEmailAdded);
 
         $this->sendConfirmationEmail($created->id, $memberId, $normalized, $rawToken, $actorId);
 
@@ -343,8 +343,26 @@ class MemberEmailService
             throw new MemberEmailException("Cette adresse n'est pas inactive.");
         }
 
+        // Reactivation restores the address on EVERY member it is inactive
+        // on (existing behaviour), so every one of those members' current
+        // addresses is told (issue #1531) — read before, since afterwards
+        // the rows no longer say which were inactive.
+        $affectedMemberIds = [];
+        foreach ($this->repository->findAllByEmail($row->email) as $sameAddress) {
+            if ($sameAddress->isInactive() && !in_array($sameAddress->memberId, $affectedMemberIds, true)) {
+                $affectedMemberIds[] = $sameAddress->memberId;
+            }
+        }
+
         ($this->reactivation ?? new EmailAddressReactivationService($this->repository, $this->journalService))
             ->reactivateLogin($row->email, $actorId);
+
+        $this->alertCurrentAddresses(
+            $affectedMemberIds,
+            $row->email,
+            $actorId,
+            AccountSecurityChange::SecondaryEmailReactivated
+        );
 
         $updated = $this->repository->findById($emailId);
         \assert($updated !== null);
@@ -415,7 +433,7 @@ class MemberEmailService
         // Nobody is signed in on this page: the link is the proof. The
         // account that added the address heard about it then.
         $this->alertCurrentAddresses(
-            $row->memberId,
+            [$row->memberId],
             $row->email,
             null,
             AccountSecurityChange::SecondaryEmailConfirmed
@@ -425,14 +443,17 @@ class MemberEmailService
     }
 
     /**
-     * The member's current addresses (MemberService::currentAddressesOf())
-     * other than $newAddress, and the account that acted, are told that
-     * $newAddress was added or confirmed. Never fails the change it
-     * reports: AccountSecurityAlertService swallows its own failures, and
-     * a failure to read the addresses is swallowed here.
+     * The current addresses (MemberService::currentAddressesOf()) of the
+     * members in $memberIds other than $newAddress, deduplicated, and the
+     * account that acted, are told that $newAddress was added, confirmed
+     * or reactivated. Never fails the change it reports:
+     * AccountSecurityAlertService swallows its own failures, and a failure
+     * to read the addresses is swallowed here.
+     *
+     * @param list<int> $memberIds
      */
     private function alertCurrentAddresses(
-        int $memberId,
+        array $memberIds,
         string $newAddress,
         ?int $actorId,
         AccountSecurityChange $change
@@ -442,13 +463,17 @@ class MemberEmailService
         }
 
         $newAddress = strtolower(trim($newAddress));
+        $recipients = [];
         try {
-            $recipients = array_values(array_filter(
-                $this->memberService->currentAddressesOf($memberId),
-                static fn(string $address): bool => $address !== $newAddress
-            ));
+            foreach ($memberIds as $memberId) {
+                foreach ($this->memberService->currentAddressesOf($memberId) as $address) {
+                    if ($address !== $newAddress && !in_array($address, $recipients, true)) {
+                        $recipients[] = $address;
+                    }
+                }
+            }
         } catch (\Throwable) {
-            $recipients = [];
+            // Whoever was read before the failure is still told.
         }
 
         $this->securityAlerts->reportToAddresses($recipients, $actorId, $change, $newAddress);

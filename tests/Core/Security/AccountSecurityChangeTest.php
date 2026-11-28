@@ -30,6 +30,11 @@ final class AccountSecurityChangeTest extends TestCase
                 'Une adresse e-mail secondaire a été confirmée sur une fiche de membre liée à votre adresse : '
                     . 'elle permet désormais de se connecter avec les accès de ce membre',
             ],
+            'secondary address reactivated' => [
+                AccountSecurityChange::SecondaryEmailReactivated,
+                'Une adresse e-mail secondaire a été réactivée sur une fiche de membre liée à votre adresse : '
+                    . 'elle permet de nouveau de se connecter avec les accès de ce membre',
+            ],
             'notification device' => [
                 AccountSecurityChange::PushDeviceAdded,
                 'Un nouvel appareil a été enregistré pour recevoir les notifications de votre compte',
@@ -94,6 +99,7 @@ final class AccountSecurityChangeTest extends TestCase
                 'device_credential_created',
                 'secondary_email_added',
                 'secondary_email_confirmed',
+                'secondary_email_reactivated',
                 'push_device_added',
                 'super_admin_granted',
                 'super_admin_revoked',
