@@ -23,7 +23,8 @@ final class CampMergeListener extends RepointingMergeListener
     ];
 
     protected const PREVIEW = [
-        'camp(s) réservé(s) ou évalué(s)' => ['camp_camps', 'booked_by_member_id'],
+        'camp(s) réservé(s)' => ['camp_camps', 'booked_by_member_id'],
+        'avis de camp rédigé(s)' => ['camp_reviews', 'author_member_id'],
     ];
 
     public function moduleId(): string

@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Core\Member\Duplicate;
 
+use Core\Journal\JournalService;
+
 /**
  * A {@see MemberMergeListener} that only repoints columns (issue #1462):
  * what most modules need, written down as constants by the module's own
@@ -22,7 +24,11 @@ namespace Core\Member\Duplicate;
  * - PREVIEW: what the merge screen announces, label => [table, column],
  *   in the module's own words.
  *
- * `Tests\Architecture\ModuleMemberReferencesFollowTheMergeTest` holds every
+ * A UNIQUE collision deletes the losing row, so each is journalled
+ * (`member_merge_collisions`, under the module's id): ids and the count per
+ * table, never what the row held.
+ *
+ * Tests\Architecture\ModuleMemberReferencesFollowTheMergeTest holds every
  * module's member columns against these lists.
  */
 abstract class RepointingMergeListener implements MemberMergeListener
@@ -36,7 +42,7 @@ abstract class RepointingMergeListener implements MemberMergeListener
     /** @var array<string, array{string, string}> */
     protected const PREVIEW = [];
 
-    public function __construct(private MergeRowRepository $rows)
+    public function __construct(private MergeRowRepository $rows, private JournalService $journal)
     {
     }
 
@@ -53,18 +59,38 @@ abstract class RepointingMergeListener implements MemberMergeListener
     public function onMembersMerged(int $keptMemberId, int $duplicateMemberId): int
     {
         $handled = 0;
+        $collisions = [];
         foreach (static::UNIQUE as $table => [$column, $scope, $winner]) {
-            $handled += $this->rows->repointUnique(
+            $result = $this->rows->repointUnique(
                 $table,
                 $column,
                 $scope,
                 $winner,
                 $keptMemberId,
                 $duplicateMemberId
-            )['handled'];
+            );
+            $handled += $result['handled'];
+            if ($result['collisions'] > 0) {
+                $collisions[$table] = $result['collisions'];
+            }
         }
         foreach (static::PLAIN as [$table, $column]) {
             $handled += $this->rows->repoint($table, $column, $keptMemberId, $duplicateMemberId);
+        }
+
+        if ($collisions !== []) {
+            $this->journal->log(
+                $this->moduleId(),
+                'member_merge_collisions',
+                'info',
+                'Fusion de fiches : données présentes sous les deux fiches, '
+                    . 'une seule est gardée selon la règle de chaque donnée',
+                [
+                    'kept_member_id' => $keptMemberId,
+                    'merged_member_id' => $duplicateMemberId,
+                    'collisions' => $collisions,
+                ]
+            );
         }
 
         return $handled;

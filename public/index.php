@@ -8099,7 +8099,8 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
 if ($isEnabled('sos_staff')) {
     // A merge brings the on-call planning and the default number along (issue #1462).
     $registerMemberMergeListener(new \Modules\SosStaff\Service\SosMergeListener(
-        new \Core\Member\Duplicate\MergeRowRepository($pdo)
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
     ));
     \Core\Debug\RequestTimeline::mark('module_sos_staff');
     $sosProviderCredentialRepo = new \Modules\SosStaff\Repository\ProviderCredentialRepository(
@@ -8217,7 +8218,8 @@ if ($isEnabled('sos_staff')) {
 if ($isEnabled('attestations')) {
     // A merge brings the lines of a batch being prepared along (issue #1462).
     $registerMemberMergeListener(new \Modules\Attestations\Service\AttestationMergeListener(
-        new \Core\Member\Duplicate\MergeRowRepository($pdo)
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
     ));
     \Core\Debug\RequestTimeline::mark('module_attestations');
     $attestationBatchRepository = new \Modules\Attestations\Repository\BatchRepository($connection);
@@ -8932,6 +8934,11 @@ $financeAccountForOthers = null;
 ))->ensure();
 
 if ($isEnabled('finance')) {
+    // A merge brings what a family owes along (issue #1462).
+    $registerMemberMergeListener(new \Modules\Finance\Service\FinanceMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
+    ));
     \Core\Debug\RequestTimeline::mark('module_finance');
     $financeFiscalYearRepo = new \Modules\Finance\Repository\FiscalYearRepository($pdo, $scoutYearService);
     $financeAccountRepo = new \Modules\Finance\Repository\AccountRepository($pdo, $encryptionService);
@@ -11246,7 +11253,8 @@ $campsPlaceImportWriterForOthers = null;
 if ($isEnabled('camps')) {
     // A merge brings who booked and who reviewed a camp along (issue #1462).
     $registerMemberMergeListener(new \Modules\Camps\Service\CampMergeListener(
-        new \Core\Member\Duplicate\MergeRowRepository($pdo)
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
     ));
     \Core\Debug\RequestTimeline::mark('module_camps');
     $campsPlaceRepo = new \Modules\Camps\Repository\PlaceRepository($pdo);
@@ -12932,7 +12940,8 @@ if ($isEnabled('registration')) {
 if ($isEnabled('rental')) {
     // A merge brings the assets managed and every « by » column along (issue #1462).
     $registerMemberMergeListener(new \Modules\Rental\Service\RentalMergeListener(
-        new \Core\Member\Duplicate\MergeRowRepository($pdo)
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
     ));
     \Core\Debug\RequestTimeline::mark('module_rental');
     // The year an authorization question about the CALLER is asked in on
@@ -13743,7 +13752,8 @@ if ($isEnabled('leadership')) {
 if ($isEnabled('fees')) {
     // A merge brings the people matched on a federation invoice along (issue #1462).
     $registerMemberMergeListener(new \Modules\Fees\Service\FeesMergeListener(
-        new \Core\Member\Duplicate\MergeRowRepository($pdo)
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
     ));
     \Core\Debug\RequestTimeline::mark('module_fees');
     $feesImportRepo = new \Modules\Fees\Repository\FeesImportRepository($pdo);
