@@ -101,6 +101,9 @@ class SendCertificatesHandlerTest extends TestCase
         AttestationsTestHelper::removeDirectory($this->storageRoot);
     }
 
+    /** The notification service the next context() carries, when a test sets one. */
+    private ?\Core\Notification\NotificationService $notifications = null;
+
     private function context(): TaskContext
     {
         return new TaskContext(
@@ -118,7 +121,8 @@ class SendCertificatesHandlerTest extends TestCase
             new JournalService(new JournalRepository($this->pdo)),
             new SettingService(new SettingRepository($this->pdo)),
             new UserAccountRepository($this->pdo, $this->encryption),
-            $this->storageRoot
+            $this->storageRoot,
+            $this->notifications
         );
     }
 
@@ -675,5 +679,102 @@ class SendCertificatesHandlerTest extends TestCase
         $counts = $this->lines->countByDeliveryState($batchId);
         $this->assertSame(1, $counts[DeliveryState::Failed->value] ?? 0);
         $this->assertSame(1, $counts[DeliveryState::Sent->value] ?? 0);
+    }
+
+    /**
+     * A real notification service whose dispatch goes through and THEN
+     * throws — standing in for anything failing between a dispatch that
+     * reached every account and what follows it (the old stamp written
+     * afterwards, during an outage), or for a dispatch dying halfway
+     * through its recipients.
+     */
+    private function notificationsThatFailAfterDispatching(): \Core\Notification\NotificationService
+    {
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        $settings = new SettingService(new SettingRepository($this->pdo));
+        $service = new class (
+            new \Core\Notification\NotificationRepository($this->pdo, $this->encryption),
+            new \Core\Notification\PushSubscriptionRepository($this->pdo, $this->encryption),
+            new \Core\Notification\NotificationPreferenceRepository($this->pdo),
+            null,
+            $settings,
+            $journal,
+            SchedulerService::forPdo($this->pdo),
+            new UserAccountRepository($this->pdo, $this->encryption)
+        ) extends \Core\Notification\NotificationService {
+            public function dispatch(
+                string $typeId,
+                array $recipients,
+                array $payload,
+                ?int $actorUserAccountId = null
+            ): void {
+                parent::dispatch($typeId, $recipients, $payload, $actorUserAccountId);
+
+                throw new \RuntimeException('refused after the dispatch');
+            }
+        };
+        $service->registerModuleTypes('attestations', [[
+            'id' => BatchDistributionService::NOTIFICATION_TYPE,
+            'label' => 'Attestation disponible',
+            'description' => 'Un document nominatif vous a été envoyé.',
+            'group' => 'Attestations',
+            'role_min' => 'identified',
+            'channels' => ['in_app' => 'default_on', 'push' => 'default_on', 'email' => 'off'],
+        ]]);
+
+        return $service;
+    }
+
+    /** One login per family address, findable by the address's blind index. */
+    private function giveEachFamilyAnAccount(int $lineCount): void
+    {
+        $accounts = new UserAccountRepository($this->pdo, $this->encryption);
+        for ($position = 1; $position <= $lineCount; $position++) {
+            $address = 'famille' . $position . '@example.org';
+            $this->pdo->prepare('UPDATE member_years SET email_blind_index = ? WHERE email_encrypted IS NOT NULL AND member_id = (SELECT id FROM members WHERE desk_id = ?)')
+                ->execute([$this->encryption->blindIndex($address, 'email'), 'D' . $position]);
+            $accounts->create($address);
+        }
+    }
+
+    /**
+     * « One notification per account » holds through a failure (issue
+     * #1447 review): the notification is claimed before it is dispatched,
+     * so a dispatch that went through and then failed is journaled and
+     * never sent again — neither by the re-armed slice nor by « Reprendre
+     * l'envoi », which the screen does not offer for a closed send.
+     */
+    public function testANotificationThatFailedAfterDispatchingIsNeverSentAgain(): void
+    {
+        $batchId = $this->seedPublishedBatch(2);
+        $this->giveEachFamilyAnAccount(2);
+        $this->notifications = $this->notificationsThatFailAfterDispatching();
+        $this->pdo->prepare(
+            "INSERT INTO scheduled_actions (module_id, task_key, run_at, payload, reference, status)
+             VALUES ('attestations', 'send_batch', '2026-02-11 09:05:00', ?, ?, 'pending')"
+        )->execute([json_encode(['batch_id' => $batchId]), (string) $batchId]);
+
+        $this->drainTheChain();
+
+        $countNotifications = fn(): int => (int) $this->pdo
+            ->query("SELECT COUNT(*) FROM notifications WHERE type_id = 'attestations.published'")
+            ->fetchColumn();
+        $this->assertSame(2, $countNotifications(), 'one notification per account, once');
+
+        $batch = $this->batches->findById($batchId);
+        $this->assertNotNull($batch);
+        $this->assertNull($this->publication()->resumableRemaining($batch));
+        try {
+            $this->publication()->resumeDistribution($batchId, 1);
+        } catch (AttestationsException) {
+        }
+        $this->drainTheChain();
+
+        $this->assertSame(2, $countNotifications());
+        $this->assertSame([], $this->pendingTasks());
+        $journal = $this->journalLines('certificates_notification_failed');
+        $this->assertCount(1, $journal);
+        $this->assertSame('error', $journal[0]['level']);
+        $this->assertStringNotContainsString('famille', (string) $journal[0]['context']);
     }
 }

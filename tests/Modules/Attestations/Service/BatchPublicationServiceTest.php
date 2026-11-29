@@ -358,7 +358,7 @@ class BatchPublicationServiceTest extends TestCase
         }
 
         $this->stopTheSend();
-        $this->batches->markNotified($this->batchId);
+        $this->batches->claimNotification($this->batchId);
         $this->assertNull($this->service->resumableRemaining($this->batch()));
         $this->expectException(AttestationsException::class);
         $this->service->resumeDistribution($this->batchId, 7);

@@ -203,22 +203,49 @@ class BatchDistributionService
             }
         }
 
-        if ($recipients !== [] && $this->notifications !== null) {
-            $this->notifications->dispatch(
-                self::NOTIFICATION_TYPE,
-                array_values($recipients),
-                [
-                    'title' => 'Un document vous attend',
-                    // The batch's own label and nothing about anybody: a
-                    // push lands on a lock screen, readable by whoever is
-                    // holding the phone (SECURITY.md §19).
-                    'body' => $batch->label,
-                    'url' => '/',
-                ]
-            );
+        // Claimed before the dispatch, never stamped after it (issue
+        // #1447): recipients are resolved first, so a failure up to here
+        // leaves the batch unfinished and the retry sends nothing twice.
+        // From here on, whatever happens, nobody dispatches again.
+        if (!$this->batches->claimNotification($batchId)) {
+            return;
         }
 
-        $this->batches->markNotified($batchId);
+        if ($recipients !== [] && $this->notifications !== null) {
+            try {
+                $this->notifications->dispatch(
+                    self::NOTIFICATION_TYPE,
+                    array_values($recipients),
+                    [
+                        'title' => 'Un document vous attend',
+                        // The batch's own label and nothing about anybody: a
+                        // push lands on a lock screen, readable by whoever is
+                        // holding the phone (SECURITY.md §19).
+                        'body' => $batch->label,
+                        'url' => '/',
+                    ]
+                );
+            } catch (\Throwable $e) {
+                // Not retried, for the reason a send is not: a dispatch
+                // that died halfway cannot say who already has it, and a
+                // second round notifies them all again. The certificates
+                // themselves are in the families' inboxes and on the
+                // members' pages; what is lost is the reminder.
+                $this->journal->log(
+                    'attestations',
+                    'certificates_notification_failed',
+                    'error',
+                    sprintf(
+                        'Lot %d : la notification aux comptes a échoué et ne sera pas renvoyée. '
+                            . 'Les attestations, elles, sont parties.',
+                        $batchId
+                    ),
+                    ['batch_id' => $batchId, 'account_count' => count($recipients), 'error_class' => $e::class]
+                );
+
+                return;
+            }
+        }
 
         $counts = $this->lines->countByDeliveryState($batchId);
         $this->journal->log(

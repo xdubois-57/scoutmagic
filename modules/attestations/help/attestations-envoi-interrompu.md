@@ -28,7 +28,8 @@ plus, même si vous cliquez deux fois ou depuis deux onglets. La
 notification aux familles part à la fin, comme pour un premier envoi.
 
 Si le compteur indique zéro attestation restante, tout est parti : il ne
-manquait que la notification, et la reprise l'envoie.
+manquait que la notification, et la reprise l'envoie. Elle ne part jamais
+deux fois.
 
 ## Si l'envoi s'arrête à nouveau
 

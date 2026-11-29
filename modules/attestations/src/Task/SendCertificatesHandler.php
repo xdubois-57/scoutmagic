@@ -144,9 +144,13 @@ class SendCertificatesHandler implements TaskHandlerInterface
      * that could not be written is journaled as such, and the batch screen
      * offers the resume as soon as no run of the batch is queued.
      *
-     * « Unfinished » rather than « lines pending »: a slice that failed in
-     * the final notification leaves no line pending and still has the
-     * notification to send.
+     * « Unfinished » rather than « lines pending »: a slice that failed
+     * while resolving who to notify leaves no line pending and still has
+     * the notification to send. Unfinished means `notified_at` is still
+     * NULL, and the notification claims it BEFORE dispatching
+     * (`BatchRepository::claimNotification()`), so a slice that failed in
+     * or after the dispatch reads finished and is never re-armed to
+     * notify every account a second time.
      *
      * @param array<string, mixed> $payload
      */
@@ -155,6 +159,7 @@ class SendCertificatesHandler implements TaskHandlerInterface
         $failures = self::consecutiveFailures($payload) + 1;
         $pending = null;
         $halted = false;
+        $unfinished = false;
         $rearmFailure = null;
 
         try {
@@ -188,6 +193,10 @@ class SendCertificatesHandler implements TaskHandlerInterface
             $rearmFailure !== null => sprintf(
                 'Lot %d : une tranche d\'envoi a échoué et la suivante n\'a pas pu être planifiée. '
                     . '« Reprendre l\'envoi », sur la page du lot, relance les attestations restantes.',
+                $batchId
+            ),
+            !$unfinished => sprintf(
+                'Lot %d : une tranche d\'envoi a échoué alors que l\'envoi était déjà clos ; rien n\'est relancé.',
                 $batchId
             ),
             $halted => sprintf(
