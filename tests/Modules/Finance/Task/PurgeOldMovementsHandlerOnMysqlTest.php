@@ -36,6 +36,7 @@ use Modules\Finance\Repository\TransactionAttachmentRepository;
 use Modules\Finance\Repository\TransactionRepository;
 use Modules\Finance\Service\CampaignService;
 use Modules\Finance\Service\FamilyPaymentService;
+use Modules\Finance\Service\ReceivableCampaigns;
 use Modules\Finance\Service\ReceivableQrTokenService;
 use Modules\Finance\Service\ReceivableSettlement;
 use Modules\Finance\Service\StructuredCommunicationService;
@@ -1149,8 +1150,10 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
             $receivables,
             FinanceTestHelper::allocationService($this->pdo, $this->encryption, $receivables),
             new AccountRepository($this->pdo, $this->encryption),
-            new CampaignRowRepository($this->pdo, $this->encryption),
-            new CampaignRepository($this->pdo),
+            new ReceivableCampaigns(
+                new CampaignRowRepository($this->pdo, $this->encryption),
+                new CampaignRepository($this->pdo)
+            ),
             new StatementImportRepository($this->pdo),
             new ReceivableQrTokenService($this->encryption),
             new MemberService(

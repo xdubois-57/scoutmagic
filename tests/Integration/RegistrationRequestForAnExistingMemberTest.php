@@ -169,7 +169,7 @@ class RegistrationRequestForAnExistingMemberTest extends TestCase
 
         // A chief accepts it: nothing on the request says the child is a member.
         $journal = new JournalService(new JournalRepository($this->pdo));
-        (new RequestStatusService($this->requests, $journal))->accept($this->requireRequest($requestId));
+        (new RequestStatusService($this->requests, $journal))->accept($this->requireRequest($requestId), null);
 
         // Next year's Desk import: the same child, the same member record.
         $this->assertSame($this->targetMemberId, (new MemberRepository($this->pdo))->upsertByDeskId('TARGET'));
@@ -205,7 +205,7 @@ class RegistrationRequestForAnExistingMemberTest extends TestCase
         // The assertions above can fail: the link an admin may still make
         // by hand, from the fiche, is exactly what would open it — which
         // is why it is a person's decision and never the import's.
-        $migration->migrate($requestId, $this->targetMemberId);
+        $migration->migrate($requestId, $this->targetMemberId, null);
         $this->assertTrue($this->opensRecordAndHealthRecord(self::ATTACKER_SECOND, $targetNextYear));
     }
 
