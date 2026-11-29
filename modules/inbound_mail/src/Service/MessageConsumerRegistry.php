@@ -38,6 +38,14 @@ class MessageConsumerRegistry
     private array $factories = [];
 
     /**
+     * Every consumer at once, built the first time anything is asked
+     * (`deferTo()`). Null once settled, or when nothing was deferred.
+     *
+     * @var (\Closure(): iterable<MessageConsumerInterface>)|null
+     */
+    private ?\Closure $deferred = null;
+
+    /**
      * Where a swallowed failure goes.
      *
      * Null is the read path and the tests: a registry built to answer « may
@@ -74,9 +82,48 @@ class MessageConsumerRegistry
         $this->factories[$consumerId] = $factory;
     }
 
+    /**
+     * Hand this registry its consumers later, all together, from a builder
+     * that runs the first time one is looked up.
+     *
+     * The scheduled path needs this (issue #1475). Its `InboundMailService`
+     * is a capability (`TaskContext::getOptional()`), and the consumers it
+     * must reach are built from that very capability — the rental one
+     * re-runs the rules through it after a decision. Building them while
+     * the capability is still being built would ask for it again before it
+     * exists; handing the service a registry that fills itself on first use
+     * breaks that cycle the way `public/index.php` breaks it with
+     * `registerFactory()`, without repeating the consumer list a second
+     * time.
+     *
+     * @param \Closure(): iterable<MessageConsumerInterface> $consumers
+     */
+    public function deferTo(\Closure $consumers): void
+    {
+        $this->deferred = $consumers;
+    }
+
     public function hasConsumers(): bool
     {
-        return $this->consumers !== [] || $this->factories !== [];
+        return $this->consumers !== [] || $this->factories !== [] || $this->deferred !== null;
+    }
+
+    /**
+     * Run the deferred builder, once. Cleared BEFORE it runs, so a builder
+     * that asks this registry something while it works sees what is
+     * already registered rather than starting itself again.
+     */
+    private function settleDeferred(): void
+    {
+        if ($this->deferred === null) {
+            return;
+        }
+
+        $build = $this->deferred;
+        $this->deferred = null;
+        foreach ($build() as $consumer) {
+            $this->consumers[] = $consumer;
+        }
     }
 
     /**
@@ -86,6 +133,8 @@ class MessageConsumerRegistry
      */
     public function find(string $consumerId): ?MessageConsumerInterface
     {
+        $this->settleDeferred();
+
         foreach ($this->consumers as $consumer) {
             if ($consumer->consumerId() === $consumerId) {
                 return $consumer;
@@ -110,6 +159,8 @@ class MessageConsumerRegistry
      */
     public function all(): array
     {
+        $this->settleDeferred();
+
         foreach (array_keys($this->factories) as $consumerId) {
             $this->find($consumerId);
         }

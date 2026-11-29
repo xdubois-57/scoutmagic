@@ -219,33 +219,9 @@ function scoutmagicBootstrapScheduler(
         )
     );
 
-    $capabilities->register(
-        \Modules\InboundMail\Api\InboundMailInterface::class,
-        'inbound_mail',
-        static fn (): object => new \Modules\InboundMail\Service\InboundMailService(
-            new \Modules\InboundMail\Repository\InboundMessageRepository($pdo, $encryptionService),
-            new \Modules\InboundMail\Repository\InboundMailboxRepository($pdo, $encryptionService),
-            new \Core\File\FileRepository($pdo),
-            null,
-            null,
-            // Signed reply addresses (§8.58) for the mail a task sends —
-            // the rental reminders, for one: the box reserved to the
-            // consumer, else the first enabled general box whose account
-            // is an address.
-            new \Modules\InboundMail\Service\ReplyAddressService(
-                new \Modules\InboundMail\Repository\InboundMailboxRepository($pdo, $encryptionService),
-                $encryptionService,
-                $settingService
-            ),
-            // Row AND bytes when a retention window takes an attachment
-            // away (#242).
-            new \Core\File\EncryptedFileStorageService(
-                new \Core\File\FileRepository($pdo),
-                $encryptionService,
-                $storagePath
-            )
-        )
-    );
+    // The inbound-mail capability (InboundMailInterface) is registered
+    // further down, after its consumer graph: it carries that graph, and
+    // the graph is built from it (issue #1475).
 
     // Finance's four published interfaces, as one shared construction —
     // the same graph public/cron.php used to assemble for the rental purge
@@ -449,6 +425,9 @@ function scoutmagicBootstrapScheduler(
     // them (§8.58). Registered as a lazy factory so the three-module
     // dependency graph below is only ever assembled when a sync task is
     // actually due — never on an ordinary page view.
+    // Null when `inbound_mail` is off: the capability registered after
+    // this block then has no consumer to offer (issue #1475).
+    $inboundConsumerRegistry = null;
     if (in_array('inbound_mail', $enabledModuleIds, true)) {
         // The consumer graph, built once per firing and shared by BOTH
         // inbound-mail tasks: the synchronisation's arrival pass and the
@@ -1044,6 +1023,69 @@ function scoutmagicBootstrapScheduler(
         // is seeded here and nothing else.
         \Modules\InboundMail\Task\PurgeUnlinkedMessagesHandler::bootstrap($schedulerService);
     }
+
+    // ── The inbound-mail capability, with its consumers ─────────────────
+    //
+    // Registered here rather than with the other capabilities above,
+    // because it needs the two things built since: the consumer graph and
+    // the TaskContext. Resolution is lazy all the same — nothing above
+    // asks for it while this function runs.
+    $capabilities->register(
+        \Modules\InboundMail\Api\InboundMailInterface::class,
+        'inbound_mail',
+        static function () use (
+            $pdo,
+            $encryptionService,
+            $settingService,
+            $journalService,
+            $storagePath,
+            $inboundConsumerRegistry,
+            $context
+        ): object {
+            // **With the consumers, as public/index.php builds it** (issue
+            // #1475). Without them `reanalyzeUnlinked()` found no consumer
+            // and answered zero: a message the deferred pass filed on a
+            // booking never brought the rest of its sender's mail along on
+            // this path, and nothing said so. The registry fills itself on
+            // first use, because the consumers are built FROM this very
+            // capability — asking for them now would ask for it again
+            // before it exists.
+            $consumers = new \Modules\InboundMail\Service\MessageConsumerRegistry();
+            $consumers->deferTo(
+                // Nobody to ask when `inbound_mail` was off as this pass
+                // started: no consumer graph was wired.
+                static fn (): iterable => $inboundConsumerRegistry === null
+                    ? []
+                    : $inboundConsumerRegistry($context)->all()
+            );
+
+            return new \Modules\InboundMail\Service\InboundMailService(
+                new \Modules\InboundMail\Repository\InboundMessageRepository($pdo, $encryptionService),
+                new \Modules\InboundMail\Repository\InboundMailboxRepository($pdo, $encryptionService),
+                new \Core\File\FileRepository($pdo),
+                $consumers,
+                // A consumer that throws during a re-run is journalled,
+                // like everywhere else this path analyses mail.
+                new \Modules\InboundMail\Service\AnalysisJournal($journalService),
+                // Signed reply addresses (§8.58) for the mail a task sends —
+                // the rental reminders, for one: the box reserved to the
+                // consumer, else the first enabled general box whose account
+                // is an address.
+                new \Modules\InboundMail\Service\ReplyAddressService(
+                    new \Modules\InboundMail\Repository\InboundMailboxRepository($pdo, $encryptionService),
+                    $encryptionService,
+                    $settingService
+                ),
+                // Row AND bytes when a retention window takes an attachment
+                // away (#242).
+                new \Core\File\EncryptedFileStorageService(
+                    new \Core\File\FileRepository($pdo),
+                    $encryptionService,
+                    $storagePath
+                )
+            );
+        }
+    );
 
     // ── Recurring-task seeds that used to live on the web path only ─────
     //

@@ -71,6 +71,47 @@ class MessageConsumerRegistryTest extends TestCase
         $this->assertNotSame([], $heldBySyncService->analyzeAll($this->candidate()));
     }
 
+    /**
+     * The scheduled capability's registry (issue #1475): its consumers are
+     * built from the service that holds it, so they can only be built once
+     * somebody asks — and then once.
+     */
+    public function testDeferredConsumersAreBuiltOnTheFirstQuestionAndOnlyThen(): void
+    {
+        $registry = new MessageConsumerRegistry();
+        $built = 0;
+        $registry->deferTo(function () use (&$built): array {
+            $built++;
+
+            return [$this->consumer('LOC-K7Q2M4')];
+        });
+
+        $this->assertTrue($registry->hasConsumers(), 'a deferred registry is not an empty one');
+        $this->assertSame(0, $built, 'nothing is built before it is asked for');
+
+        $this->assertNotNull($registry->find('rental'));
+        $this->assertNotSame([], $registry->analyzeAll($this->candidate()));
+        $this->assertCount(1, $registry->all());
+        $this->assertSame(1, $built, 'built once, whatever is asked afterwards');
+    }
+
+    public function testADeferredBuilderThatAsksTheRegistryDoesNotStartItselfAgain(): void
+    {
+        $registry = new MessageConsumerRegistry();
+        $built = 0;
+        $registry->deferTo(function () use (&$built, $registry): array {
+            $built++;
+            // What a consumer's construction could do through the service
+            // that holds this registry.
+            $registry->find('rental');
+
+            return [$this->consumer('LOC-K7Q2M4')];
+        });
+
+        $this->assertNotNull($registry->find('rental'));
+        $this->assertSame(1, $built);
+    }
+
     public function testEveryConsumerIsAskedAndEveryAnswerComesBack(): void
     {
         // This replaced first-claim-wins. Under that rule the second module

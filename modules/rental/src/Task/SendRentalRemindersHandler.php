@@ -167,6 +167,11 @@ class SendRentalRemindersHandler implements TaskHandlerInterface
                 self::emailTemplateRenderer($context),
                 $context->settings,
                 $context->journal,
+                // The signed Reply-To, and the Message-ID remembered, so the
+                // renter's answer to a reminder files itself on the booking
+                // as one sent from the booking's page does (issue #1475).
+                // Null with `inbound_mail` off, like the page's.
+                inboundMail: $context->getOptional(\Modules\InboundMail\Api\InboundMailInterface::class),
                 // The practical-info email is one of the renter's, so it
                 // links to the conditions they accepted (issue #494).
                 conditions: new \Modules\Rental\Service\RentalConditionsService(
