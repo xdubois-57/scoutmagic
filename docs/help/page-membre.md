@@ -28,11 +28,11 @@ La première carte donne la section et son adresse e-mail, le nom et
 l'adresse de la personne responsable de la section, les badges portés
 dans la section, la prochaine activité prévue et les fonctions de
 l'année. Deux boutons mènent au trombinoscope et au calendrier de la
-section quand ces pages existent sur votre site.
+section quand ces pages existent.
 
 À côté, la carte de la branche montre son logo ; « En savoir plus »
-présente la branche sur le site de la fédération, et « Où coudre les
-insignes sur l'uniforme ? » ouvre le guide des insignes de la fédération.
+présente la branche, et « Où coudre les insignes sur l'uniforme ? »
+ouvre le guide des insignes de la fédération.
 
 ## Documents et communications
 
@@ -50,8 +50,9 @@ insignes sur l'uniforme ? » ouvre le guide des insignes de la fédération.
   fiche administrative. Un animateur de section, lui, ne les voit pas.
 - **Documents de section** : plannings, papiers de camp et autres
   documents déposés par le staff de section, année par année.
-- **Galeries photos** : les albums liés aux sections de l'animé, si
-  l'unité utilise la galerie.
+- **Galeries photos** : si l'unité utilise la galerie, les albums liés
+  aux sections de l'animé, de l'année en cours et de la précédente
+  seulement.
 
 ## Les informations personnelles
 

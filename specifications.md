@@ -510,6 +510,10 @@ A section with no member in the public scout year nor in any later one becomes i
   and bounce blocks unchanged. « Réactiver » remains reserved for an inactive address and does not lift a group-mail
   unsubscribe. Unsubscribe notifications are sent once, after commit: confirmation to the holder and notice to
   Staff d'U when member profiles are involved. Desk links use the address on the current public-year profile.
+  On a past year's record whose Desk address has since been replaced or removed, the card shows that former
+  address without its state or buttons, with « Ouvrir la fiche actuelle »; restoring group mail or lifting a bounce
+  block for a Desk address that is no longer the member's current one is refused, however the request names it
+  (issue #1539).
 
 ## 9. Scheduler
 
@@ -1042,7 +1046,7 @@ Results show how many people (or members) answered, never who answered what.
 
 ### 20.4 Notifications
 
-Six types, all optional per member except one: a new post in one of my groups, a reply to my post, a reaction to my post or reply (debounced, so a burst of reactions is one notification), **being named by an "@" in a message or a reply** — the one to keep when the notification for every new post has been switched off — an invitation to a group (sent only when the person inviting asks for it), and — for moderators only — a report needing attention, whose in-app channel cannot be switched off. No email is ever sent for any of them.
+Six types, all optional per member except one: a new post in one of my groups, a reply to my post, a reaction to my post or reply (debounced, so a burst of reactions is one notification), **being named by an "@" in a message or a reply** — the one to keep when the notification for every new post has been switched off — an invitation to a group (sent only when the person inviting asks for it), and — for moderators only — a report needing attention, whose in-app channel cannot be switched off. No email is ever sent for any of them. **Only somebody who can open the group is told, judged in the year their own session is in** (issue #1539): during a year transition the animateur already working in the next year and a family still in the current one are each asked in their own year, so a family whose child joins the section only next year hears nothing yet, and one whose child is in it this year is told.
 
 ### 20.4bis Managing a group
 
