@@ -86,10 +86,13 @@ Vous pouvez aussi marquer certains d'entre eux comme **contact du
 locataire** : ce sont eux dont le nom, l'adresse e-mail et le téléphone
 apparaissent sur la page de suivi et dans l'agenda du locataire — avec le
 numéro d'urgence du bien —, **seulement une fois la réservation
-confirmée**, et jusqu'à trente jours après le départ. N'importe qui peut
-remplir le formulaire public et recevoir une page de suivi : une simple
-demande, refusée ou expirée ne montre aucun contact, et la page invite à
-répondre aux e-mails de l'unité.
+confirmée**, et jusqu'à trente jours après le départ. Les mêmes contacts
+— leur nom et leur téléphone — figurent aussi dans l'e-mail
+« Informations pratiques », qui part une semaine avant le séjour, sous
+« Vos contacts sur place » ; un gestionnaire que vous n'avez pas marqué n'y
+figure pas. N'importe qui peut remplir le formulaire public et recevoir une
+page de suivi : une simple demande, refusée ou expirée ne montre aucun
+contact, et la page invite à répondre aux e-mails de l'unité.
 
 ## 4. Le prix
 

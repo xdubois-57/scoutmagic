@@ -118,6 +118,10 @@ class SendRentalRemindersSelfBuildTest extends TestCase
             $this->assertNotNull(self::read($service, 'documentService'));
             $this->assertNotNull(self::read($service, 'stayService'));
             $this->assertNotNull(self::read($service, 'mailService'));
+            // And the renter's contacts, or the practical-info email goes
+            // without « Vos contacts sur place » on a crontab (issue #1597).
+            $this->assertNotNull(self::read($service, 'managerService'));
+            $this->assertNotNull(self::read($service, 'scoutYearService'));
         }
     }
 

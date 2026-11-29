@@ -60,6 +60,14 @@ class RentalReminderServiceTest extends TestCase
     /** @var array<int, string> booking references whose renter was emailed */
     private array $emailed = [];
 
+    /**
+     * What the practical-info email was handed as « Vos contacts sur place »,
+     * one entry per email (issue #1597).
+     *
+     * @var array<int, array<int, array{display_name: string, phone: ?string}>>
+     */
+    private array $contactsSent = [];
+
     protected function setUp(): void
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
@@ -123,9 +131,14 @@ class RentalReminderServiceTest extends TestCase
     {
         $service = $this->createStub(\Modules\Rental\Service\RentalBookingMailService::class);
         $service->method('sendPracticalInfo')->willReturnCallback(
-            function (RentalBooking $booking) use ($succeeds): bool {
+            function (
+                RentalBooking $booking,
+                \Modules\Rental\Repository\RentalAsset $asset,
+                array $contacts = []
+            ) use ($succeeds): bool {
                 if ($succeeds) {
                     $this->emailed[] = $booking->reference;
+                    $this->contactsSent[] = $contacts;
                 }
 
                 return $succeeds;
@@ -154,6 +167,40 @@ class RentalReminderServiceTest extends TestCase
             null,
             null,
             $mail
+        );
+    }
+
+    /**
+     * The same service, with the renter contacts wired — which is how the
+     * task handler and `public/index.php` build it, and the only way the
+     * practical-info email can name anybody (issue #1597).
+     */
+    private function serviceWithRenterContacts(
+        \Modules\Rental\Service\RentalBookingMailService $mail
+    ): RentalReminderService {
+        $connection = \Core\Database\Connection::withPdo($this->pdo);
+        $journal = new JournalService(new JournalRepository($this->pdo));
+
+        return new RentalReminderService(
+            $this->bookingRepository,
+            $this->assetRepository,
+            $this->managerRepository,
+            $this->complianceService,
+            $this->reminderRepository,
+            new ReminderPlanner(),
+            new MemberYearRepository($this->pdo),
+            new UserAccountRepository($this->pdo, $this->encryption),
+            $journal,
+            mailService: $mail,
+            managerService: new \Modules\Rental\Service\RentalManagerService(
+                $this->managerRepository,
+                new \Core\Member\MemberService(
+                    new MemberYearRepository($this->pdo),
+                    new \Core\Member\Repository\MemberProfileRepository($connection, $this->encryption)
+                ),
+                $journal
+            ),
+            scoutYearService: new \Core\Config\ScoutYearService($this->pdo)
         );
     }
 
@@ -221,6 +268,27 @@ class RentalReminderServiceTest extends TestCase
         ]);
 
         return (int) $this->pdo->lastInsertId();
+    }
+
+    private function addManagerNamed(
+        string $email,
+        string $firstName,
+        string $lastName,
+        bool $isRenterContact,
+        ?int $assetId = null
+    ): void {
+        $memberId = RentalTestHelper::insertMember($this->pdo, 'D-' . strtoupper(substr(md5($email), 0, 8)));
+        RentalTestHelper::insertMemberYear(
+            $this->pdo,
+            $this->encryption,
+            $memberId,
+            $this->scoutYearId,
+            $email,
+            $firstName,
+            null,
+            $lastName
+        );
+        $this->managerRepository->grant($assetId ?? $this->assetId, $memberId, $isRenterContact);
     }
 
     private function addManagerWithoutAccount(string $email): void
@@ -368,6 +436,102 @@ class RentalReminderServiceTest extends TestCase
             ReminderKind::PRACTICAL_INFO->notificationTypeId(),
             $this->dispatchedTypeIds()
         );
+    }
+
+    /**
+     * « Vos contacts sur place » never appeared in the practical-info email:
+     * the pass called sendPracticalInfo() with no third argument, so the list
+     * was always empty (issue #1597). The managers flagged as the renter's
+     * contact are named in it; the others are not.
+     */
+    public function testThePracticalInfoEmailNamesTheManagersMarkedAsRenterContacts(): void
+    {
+        $this->addManagerNamed('paul@unite.be', 'Paul', 'Durand', isRenterContact: true);
+        $this->addManagerNamed('anne@unite.be', 'Anne', 'Leroy', isRenterContact: false);
+        $booking = $this->createBooking(arrival: '2027-07-05', departure: '2027-07-08');
+
+        $this->serviceWithRenterContacts($this->mailService())->run(new \DateTimeImmutable('2027-07-01'));
+
+        $this->assertSame([$booking->reference], $this->emailed);
+        $this->assertCount(1, $this->contactsSent);
+        $names = implode(' | ', array_column($this->contactsSent[0], 'display_name'));
+        $this->assertStringContainsString('Paul', $names, 'the flagged manager is the renter\'s contact');
+        $this->assertStringNotContainsString('Anne', $names, 'a manager nobody flagged is not shown to the renter');
+        $this->assertCount(1, $this->contactsSent[0]);
+    }
+
+    public function testThePracticalInfoEmailStillGoesWhenNoManagerIsMarkedAsRenterContact(): void
+    {
+        $this->addManagerNamed('anne@unite.be', 'Anne', 'Leroy', isRenterContact: false);
+        $booking = $this->createBooking(arrival: '2027-07-05', departure: '2027-07-08');
+
+        $this->serviceWithRenterContacts($this->mailService())->run(new \DateTimeImmutable('2027-07-01'));
+
+        $this->assertSame([$booking->reference], $this->emailed);
+        $this->assertSame([[]], $this->contactsSent);
+    }
+
+    /**
+     * A contact is the one of the asset the booking is for, not of the unit:
+     * another hall's flagged manager is nobody the renter should call.
+     */
+    public function testAnotherAssetsRenterContactIsNotNamedInThePracticalInfoEmail(): void
+    {
+        $otherAssetId = $this->assetRepository->create(
+            'Autre',
+            'Autre local',
+            'autre-local',
+            30,
+            1,
+            '18:00',
+            '11:00',
+            null,
+            true
+        );
+        $this->addManagerNamed('paul@unite.be', 'Paul', 'Durand', isRenterContact: true, assetId: $otherAssetId);
+        $this->createBooking(arrival: '2027-07-05', departure: '2027-07-08');
+
+        $this->serviceWithRenterContacts($this->mailService())->run(new \DateTimeImmutable('2027-07-01'));
+
+        $this->assertSame([[]], $this->contactsSent);
+    }
+
+    /**
+     * A manager whose stored data cannot be read must not cost the renter
+     * their reminder: the lookup throwing used to leave the claim recorded,
+     * and a practical-info email is said once — so it was suppressed for
+     * good, and the rest of the pass with it. The email goes without the
+     * block, as it did before the contacts existed, and the failure is
+     * journaled without a name.
+     */
+    public function testAFailingContactLookupStillSendsThePracticalInfoWithoutContacts(): void
+    {
+        $managers = $this->createStub(\Modules\Rental\Service\RentalManagerService::class);
+        $managers->method('listRenterContactsForAsset')->willThrowException(new \RuntimeException('cannot decrypt'));
+        $booking = $this->createBooking(arrival: '2027-07-05', departure: '2027-07-08');
+
+        $service = new RentalReminderService(
+            $this->bookingRepository,
+            $this->assetRepository,
+            $this->managerRepository,
+            $this->complianceService,
+            $this->reminderRepository,
+            new ReminderPlanner(),
+            new MemberYearRepository($this->pdo),
+            new UserAccountRepository($this->pdo, $this->encryption),
+            new JournalService(new JournalRepository($this->pdo)),
+            mailService: $this->mailService(),
+            managerService: $managers,
+            scoutYearService: new \Core\Config\ScoutYearService($this->pdo)
+        );
+        $service->run(new \DateTimeImmutable('2027-07-01'));
+
+        $this->assertSame([$booking->reference], $this->emailed);
+        $this->assertSame([[]], $this->contactsSent);
+        $logged = $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'rental_reminder_contacts_unreadable'"
+        )->fetchColumn();
+        $this->assertSame(1, (int) $logged, 'the unit can see that the block was left out');
     }
 
     public function testEveryInternalReminderTypeIsDeclaredInTheManifest(): void

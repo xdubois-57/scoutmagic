@@ -90,7 +90,14 @@ class RentalReminderService
          * must not go on being chased as « acompte non reçu ». Null reads
          * as no tick at all.
          */
-        private ?\Modules\Rental\Repository\RentalMilestoneMarkRepository $markRepository = null
+        private ?\Modules\Rental\Repository\RentalMilestoneMarkRepository $markRepository = null,
+        /**
+         * Who the renter can call, for the practical-info email's « Vos
+         * contacts sur place » (issue #1597). Both of these or neither: with
+         * either missing the email goes without the block, as it always did.
+         */
+        private ?RentalManagerService $managerService = null,
+        private ?\Core\Config\ScoutYearService $scoutYearService = null
     ) {
     }
 
@@ -387,8 +394,48 @@ class RentalReminderService
                 $asset,
                 $this->bookingRepository->trackingTokenOf($booking->id)
             ),
-            default => $this->mailService->sendPracticalInfo($booking, $asset),
+            default => $this->mailService->sendPracticalInfo($booking, $asset, $this->renterContactsFor($asset)),
         };
+    }
+
+    /**
+     * The managers the asset's renters may call — the ones flagged « contact
+     * du locataire », named with their mobile first — for the current scout
+     * year, as the booking's tracking page lists them (issue #1597). Nobody
+     * when the lookup is not wired: the email then goes without the block.
+     *
+     * **A manager whose stored data cannot be read does not cost the renter
+     * their reminder.** The practical-info email is said once, and the claim
+     * is recorded before this runs: an exception here would leave it
+     * recorded with nothing sent — suppressed for good — and stop the pass
+     * at this reminder on every run. So the email goes without the block, as
+     * it did before the contacts existed, and the journal says so (the
+     * exception's class, never its message or a name — SECURITY.md §5).
+     *
+     * @return array<int, array{display_name: string, phone: ?string}>
+     */
+    private function renterContactsFor(RentalAsset $asset): array
+    {
+        if ($this->managerService === null || $this->scoutYearService === null) {
+            return [];
+        }
+
+        try {
+            return $this->managerService->listRenterContactsForAsset(
+                $asset->id,
+                (int) $this->scoutYearService->getCurrentYear()['id']
+            );
+        } catch (\Throwable $e) {
+            $this->journal->log(
+                self::MODULE,
+                'rental_reminder_contacts_unreadable',
+                'warning',
+                'Contacts du locataire illisibles : l\'e-mail d\'informations pratiques part sans eux',
+                ['asset_id' => $asset->id, 'error' => $e::class]
+            );
+
+            return [];
+        }
     }
 
     private function recipients(): ManagerRecipientResolver
