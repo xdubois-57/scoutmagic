@@ -197,15 +197,6 @@ class InboundMailService implements InboundMailInterface
         }
 
         $stored = $this->messageRepository->findOneForReference($consumerId, $businessReference, $messageId);
-        $this->journalManualLink(
-            'inbound_link_added',
-            'Message rattaché à la main',
-            $stored,
-            $consumerId,
-            $businessReference,
-            $messageId,
-            $userAccountId
-        );
         if ($stored !== null) {
             $this->notifyLinked(
                 $stored,
@@ -218,6 +209,18 @@ class InboundMailService implements InboundMailInterface
                 )
             );
         }
+
+        // Last, after everything the association needs: the journal is a
+        // record of it, never a step that can leave it half done.
+        $this->journalManualLink(
+            'inbound_link_added',
+            'Message rattaché à la main',
+            $stored,
+            $consumerId,
+            $businessReference,
+            $messageId,
+            $userAccountId
+        );
 
         return true;
     }
@@ -334,7 +337,7 @@ class InboundMailService implements InboundMailInterface
             return false;
         }
 
-        $this->messageRepository->addLink(
+        $created = $this->messageRepository->addLink(
             $messageId,
             $consumerId,
             $candidate->businessReference,
@@ -362,6 +365,18 @@ class InboundMailService implements InboundMailInterface
                     $candidate->attachmentId,
                     $userAccountId
                 )
+            );
+        }
+        // A proposition confirmed is a person's association too (#1519).
+        if ($created) {
+            $this->journalManualLink(
+                'inbound_link_added',
+                'Proposition de rattachement confirmée',
+                $stored,
+                $consumerId,
+                $candidate->businessReference,
+                $messageId,
+                $userAccountId
             );
         }
 
@@ -485,6 +500,16 @@ class InboundMailService implements InboundMailInterface
         }
 
         $this->notifyUnlinked($stored, $consumerId, $businessReference);
+
+        foreach (array_unique($preserveFileIds) as $fileId) {
+            // Whether or not other associations remain: the file has become
+            // the consumer's document, and the message must stop being what
+            // decides its lifetime.
+            $this->messageRepository->releaseAttachmentFile($messageId, $fileId);
+            $this->handOverFileOwnership($fileId, $messageId);
+        }
+
+        // Last, once the files are released: a record, never a step.
         $this->journalManualLink(
             'inbound_link_removed',
             'Message détaché à la main',
@@ -494,14 +519,6 @@ class InboundMailService implements InboundMailInterface
             $messageId,
             $userAccountId
         );
-
-        foreach (array_unique($preserveFileIds) as $fileId) {
-            // Whether or not other associations remain: the file has become
-            // the consumer's document, and the message must stop being what
-            // decides its lifetime.
-            $this->messageRepository->releaseAttachmentFile($messageId, $fileId);
-            $this->handOverFileOwnership($fileId, $messageId);
-        }
 
         return true;
     }
@@ -525,22 +542,34 @@ class InboundMailService implements InboundMailInterface
         if ($this->journal === null) {
             return;
         }
-        $mailbox = $stored !== null ? $this->mailboxRepository->findById($stored->mailboxId) : null;
-        $fromGeneralBox = $mailbox === null || $mailbox->purpose === MailboxPurpose::SHARED;
+        // The record never undoes what it records: the association is saved
+        // and its consumer told before this runs, so a journal or a mailbox
+        // row that cannot be read (its credentials no longer decrypt) costs
+        // the line, not the filing (#1625 review).
+        try {
+            $mailbox = $stored !== null ? $this->mailboxRepository->findById($stored->mailboxId) : null;
+            $fromGeneralBox = $mailbox === null || $mailbox->purpose === MailboxPurpose::SHARED;
+        } catch (\Throwable) {
+            $fromGeneralBox = true;
+        }
 
-        $this->journal->log(
-            'inbound_mail',
-            $eventType,
-            $fromGeneralBox ? 'security' : 'info',
-            $message,
-            [
-                'message_id' => $messageId,
-                'consumer_id' => $consumerId,
-                'business_reference' => $businessReference,
-                'user_account_id' => $userAccountId,
-            ],
-            $userAccountId
-        );
+        try {
+            $this->journal->log(
+                'inbound_mail',
+                $eventType,
+                $fromGeneralBox ? 'security' : 'info',
+                $message,
+                [
+                    'message_id' => $messageId,
+                    'consumer_id' => $consumerId,
+                    'business_reference' => $businessReference,
+                    'user_account_id' => $userAccountId,
+                ],
+                $userAccountId
+            );
+        } catch (\Throwable $e) {
+            error_log('inbound_mail: ' . $eventType . ' not journalled (' . $e::class . ')');
+        }
     }
 
     public function move(
@@ -581,6 +610,25 @@ class InboundMailService implements InboundMailInterface
                 new MessageLink($consumerId, $toReference, LinkOrigin::MANUAL, 0, $userAccountId)
             );
         }
+
+        $this->journalManualLink(
+            'inbound_link_removed',
+            'Message déplacé à la main : ancienne cible',
+            $before,
+            $consumerId,
+            $fromReference,
+            $messageId,
+            $userAccountId
+        );
+        $this->journalManualLink(
+            'inbound_link_added',
+            'Message déplacé à la main : nouvelle cible',
+            $after,
+            $consumerId,
+            $toReference,
+            $messageId,
+            $userAccountId
+        );
 
         return true;
     }

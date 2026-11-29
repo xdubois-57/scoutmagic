@@ -573,6 +573,42 @@ class BusinessTriageTest extends TestCase
         $this->assertSame('LOC-1', $lines[1]['context']['business_reference']);
     }
 
+    /**
+     * The journal is a record, never a step (#1625 review): a journal that
+     * cannot write — here its table is gone — leaves the association saved,
+     * its consumer told and the call successful, and a detach still
+     * releases the files it was asked to keep.
+     */
+    public function testAJournalThatCannotWriteNeverUndoesTheFiling(): void
+    {
+        $id = $this->store('m@x', $this->dedicatedBox);
+        $service = $this->journalledService();
+        $this->pdo->exec('DROP TABLE event_log');
+
+        $this->assertTrue($service->attach('camps', ['camp-1'], 'camp-1', $id, 7));
+        $this->assertCount(1, $this->messages->findLinksForMessage($id));
+        $this->assertTrue($service->detach('camps', 'camp-1', $id, userAccountId: 7));
+        $this->assertSame([], $this->messages->findLinksForMessage($id));
+    }
+
+    public function testConfirmingAPropositionAndMovingAreJournalledToo(): void
+    {
+        $proposed = $this->store('proposed@x', $this->dedicatedBox);
+        $this->addCandidate($proposed, 'camps', 'camp-1');
+        $service = $this->journalledService();
+
+        $this->assertTrue($service->confirmCandidate('camps', ['camp-1'], $proposed, $this->candidateId($proposed), 4));
+        $this->assertTrue($service->move('camps', 'camp-1', 'camp-2', $proposed, 4));
+
+        $this->assertSame(
+            [['inbound_link_added', 'camp-1'], ['inbound_link_removed', 'camp-1'], ['inbound_link_added', 'camp-2']],
+            array_map(
+                static fn(array $line): array => [$line['type'], $line['context']['business_reference']],
+                $this->journalLines()
+            )
+        );
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────
 
     /**
