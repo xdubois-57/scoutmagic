@@ -736,6 +736,7 @@ class CampsMessageConsumerTest extends TestCase
     public function testAnUnverifiedSenderWhoIsAContactOfAStayStillCreatesOne(): void
     {
         $this->contacts->create($this->campId, null, null, 'Info@Mozet.be', null, null);
+        $this->contactsPredateTheMail();
         $stayFromMail = $this->createMock(\Modules\Camps\Mail\StayFromMailService::class);
         $stayFromMail->method('isAutomatic')->willReturn(true);
         $stayFromMail->expects($this->once())->method('createFrom')->willReturn($this->campId);
@@ -749,6 +750,30 @@ class CampsMessageConsumerTest extends TestCase
             'camp-' . $this->campId,
             $consumer->analyzeStored($this->unattachedMessage(self::DEDICATED_MAILBOX, null, false))
                 ->links[0]->businessReference
+        );
+    }
+
+    /**
+     * The contact must predate the message (issue #1519): adding the
+     * address afterwards, then « Relancer l'analyse », must not turn an old
+     * message from an unverified sender into a stay.
+     */
+    public function testAContactAddedAfterTheMessageDoesNotUnlockCreation(): void
+    {
+        $this->contacts->create($this->campId, null, null, 'info@mozet.be', null, null);
+        $stmt = $this->pdo->prepare('UPDATE camp_contacts SET created_at = ?, updated_at = ?');
+        $stmt->execute(['2027-11-03 09:00:00', '2027-11-03 09:00:00']);
+        $stayFromMail = $this->createMock(\Modules\Camps\Mail\StayFromMailService::class);
+        $stayFromMail->method('isAutomatic')->willReturn(true);
+        $stayFromMail->expects($this->never())->method('createFrom');
+
+        $consumer = new CampsMessageConsumer(
+            $this->camps, $this->pdo, $this->encryption,
+            $this->dedicatedTo(self::DEDICATED_MAILBOX), null, null, $stayFromMail
+        );
+
+        $this->assertTrue(
+            $consumer->analyzeStored($this->unattachedMessage(self::DEDICATED_MAILBOX, null, false))->isEmpty()
         );
     }
 

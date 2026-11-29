@@ -652,7 +652,7 @@ class CampsMessageConsumer implements
         // list of places, have the model read their text and notify the
         // animateurs; their message waits in the triage instead, where
         // « Créer un camp depuis ce message » is a person's decision.
-        if ($message->senderUnverified() && !$this->isContactOfAnyStay($message->fromEmail)) {
+        if ($message->senderUnverified() && !$this->wasContactOfAStayWhenSent($message)) {
             $this->stayFromMail->journalSkip($message->id, StayFromMailService::SKIP_SENDER_UNVERIFIED);
 
             return AnalysisResult::nothing();
@@ -983,15 +983,27 @@ class CampsMessageConsumer implements
      * degradation, and the safe direction — a stay invented on a box
      * nobody declared is worse than a stay nobody invented.
      */
-    private function isContactOfAnyStay(string $email): bool
+    /**
+     * Whether the sender was already the contact of a stay when the message
+     * was sent — the same non-retroactive rule as `campIdsForSender()`
+     * (issue #1519): adding the address later, then « Relancer l'analyse »,
+     * must not turn an old message into a stay.
+     */
+    private function wasContactOfAStayWhenSent(InboundMessage $message): bool
     {
-        if (trim($email) === '') {
+        if (trim($message->fromEmail) === '') {
             return false;
         }
 
-        $stmt = $this->pdo->prepare('SELECT 1 FROM camp_contacts WHERE email_blind_index = ? LIMIT 1');
+        $stmt = $this->pdo->prepare(
+            'SELECT 1 FROM camp_contacts WHERE email_blind_index = ? AND updated_at <= ? LIMIT 1'
+        );
         $stmt->execute([
-            $this->encryption->blindIndex(EncryptionService::normalizeEmailForIndex($email), 'camp_contacts.email'),
+            $this->encryption->blindIndex(
+                EncryptionService::normalizeEmailForIndex($message->fromEmail),
+                'camp_contacts.email'
+            ),
+            $message->sentAt->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d H:i:s'),
         ]);
 
         return $stmt->fetchColumn() !== false;
