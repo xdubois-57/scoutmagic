@@ -182,4 +182,18 @@ class PushSubscriptionRepositoryTest extends TestCase
         $stmt->execute(['2026-11-14 02:00:00', $this->userId]);
         $this->assertNotSame($revoked, $this->repository->recipientTag($this->userId));
     }
+
+    /** One query names every account with a device, each once (issue #1579). */
+    public function testAccountsWithASubscriptionAreListedOnceEach(): void
+    {
+        $stmt = $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)');
+        $stmt->execute(['enc2', 'idx2']);
+        $withoutDevice = (int) $this->pdo->lastInsertId();
+        $this->repository->create($this->userId, 'https://push.example/one', 'a', 'p');
+        $this->repository->create($this->userId, 'https://push.example/two', 'a', 'p');
+
+        $this->assertSame([$this->userId => true], $this->repository->findUserAccountIdsWithSubscription());
+        $this->assertTrue($this->repository->hasAnyForUser($this->userId));
+        $this->assertFalse($this->repository->hasAnyForUser($withoutDevice));
+    }
 }

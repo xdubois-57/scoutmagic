@@ -51,21 +51,42 @@
     // reach this account by no channel at all. The server draws the
     // warning as the page opens; this keeps it in step as switches move,
     // reverts included. Locked switches count with the value they show.
+    //
+    // A second warning covers push left on alone for an account with no
+    // subscribed device (data-has-push-device="0"): the switch is on and
+    // nothing would arrive. Which devices exist is the server's to know,
+    // and it does not change on this page.
+    var hasPushDevice = root.dataset.hasPushDevice !== '0';
+
+    /**
+     * @param {string} attribute
+     * @param {string} typeId
+     * @returns {HTMLElement | undefined}
+     */
+    function warningFor(attribute, typeId) {
+        return Array.prototype.find.call(
+            root.querySelectorAll('[' + attribute + ']'),
+            /** @param {HTMLElement} el */
+            function (el) { return el.getAttribute(attribute) === typeId; }
+        );
+    }
+
     /** @param {string | undefined} typeId */
     function refreshUnreachableWarning(typeId) {
         if (!typeId) return;
-        var warning = Array.prototype.find.call(
-            root.querySelectorAll('[data-unreachable-warning]'),
-            /** @param {HTMLElement} el */
-            function (el) { return el.dataset.unreachableWarning === typeId; }
-        );
-        if (!warning) return;
-        var anyOn = Array.prototype.some.call(
-            channelToggles,
-            /** @param {HTMLInputElement} el */
-            function (el) { return el.dataset.typeId === typeId && el.checked; }
-        );
-        warning.classList.toggle('d-none', anyOn);
+        /** @type {Record<string, boolean>} */
+        var on = {};
+        channelToggles.forEach(function (el) {
+            if (el.dataset.typeId === typeId && el.dataset.channel) on[el.dataset.channel] = el.checked;
+        });
+        var anyOn = !!(on.in_app || on.push || on.email);
+        var allOff = warningFor('data-unreachable-warning', typeId);
+        if (allOff) allOff.classList.toggle('d-none', anyOn);
+        var noDevice = warningFor('data-no-device-warning', typeId);
+        if (noDevice) {
+            var pushAlone = !!on.push && !on.in_app && !on.email;
+            noDevice.classList.toggle('d-none', !(pushAlone && !hasPushDevice));
+        }
     }
 
     channelToggles.forEach(function (toggle) {

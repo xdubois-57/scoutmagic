@@ -487,6 +487,34 @@ class OperationalAlertServiceTest extends TestCase
         $this->assertStringContainsString('probe', (string) $rows[0]['context']);
     }
 
+    /**
+     * Push left on alone, and no device subscribed: nothing can arrive, so
+     * the alert reaches nobody and says so (review of #1579).
+     */
+    public function testPushAloneWithoutADeviceIsJournaledAsUnreached(): void
+    {
+        $mailed = new \ArrayObject();
+        $notifications = $this->realNotifications($mailed);
+        $superadmin = $this->superAdmin('sans.appareil@test.example');
+        $preferences = new NotificationPreferenceRepository($this->pdo);
+        $preferences->setChannel($superadmin, OperationalAlertService::TYPE_DEFAULT, 'in_app', false);
+        $preferences->setChannel($superadmin, OperationalAlertService::TYPE_DEFAULT, 'email', false);
+
+        $service = new OperationalAlertService(
+            $this->repository,
+            $notifications,
+            new JournalService(new JournalRepository($this->pdo))
+        );
+        $this->assertTrue($service->evaluate(self::check(over: true, under: false, value: '92 %')));
+
+        $this->assertCount(0, $mailed);
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn());
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'operational_alert_unreached'")->fetchColumn()
+        );
+    }
+
     private static function check(bool $over, bool $under, string $value): OperationalCheck
     {
         return new StubCheck(new AlertReading($over, $under, $value, 'Titre', 'Pourquoi'));

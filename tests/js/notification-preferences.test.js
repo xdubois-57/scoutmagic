@@ -361,3 +361,58 @@ describe('notification-preferences.js — the "every channel off" warning of an 
         expect(warning().classList.contains('d-none')).toBe(true);
     });
 });
+
+// Review of #1579: push left on alone, on an account with no subscribed
+// device, reaches nobody — a second warning says so.
+describe('notification-preferences.js — the "push alone, no device" warning', () => {
+    /** @param {string} hasDevice */
+    async function load(hasDevice) {
+        vi.resetModules();
+        document.body.innerHTML =
+            '<div id="notification-preferences" data-has-push-device="' + hasDevice + '">' +
+            '  <input class="notification-channel-toggle" type="checkbox" data-type-id="core.operational_alert" data-channel="in_app">' +
+            '  <input class="notification-channel-toggle" type="checkbox" data-type-id="core.operational_alert" data-channel="push" checked>' +
+            '  <input class="notification-channel-toggle" type="checkbox" data-type-id="core.operational_alert" data-channel="email" checked>' +
+            '  <table><tbody>' +
+            '    <tr class="d-none" data-unreachable-warning="core.operational_alert"><td></td></tr>' +
+            '    <tr class="d-none" data-no-device-warning="core.operational_alert"><td></td></tr>' +
+            '  </tbody></table>' +
+            '</div>';
+        window.ScoutMagicNav = { syncSwitchAriaChecked() {} };
+        global.Notification = { permission: 'granted' };
+        global.fetch = vi.fn(() => Promise.resolve({ json: () => Promise.resolve({ success: true }) }));
+        await import('../../public/assets/js/api.js');
+        await import('../../public/assets/js/toast.js');
+        await import('../../public/assets/js/notification-preferences.js');
+    }
+
+    const noDevice = () => document.querySelector('[data-no-device-warning]');
+    const email = () => document.querySelector('[data-channel="email"]');
+
+    it('shows it when push becomes the only channel and no device is subscribed', async () => {
+        await load('0');
+        email().checked = false;
+        email().dispatchEvent(new Event('change'));
+
+        expect(noDevice().classList.contains('d-none')).toBe(false);
+        expect(document.querySelector('[data-unreachable-warning]').classList.contains('d-none')).toBe(true);
+    });
+
+    it('keeps it hidden when the account has a subscribed device', async () => {
+        await load('1');
+        email().checked = false;
+        email().dispatchEvent(new Event('change'));
+
+        expect(noDevice().classList.contains('d-none')).toBe(true);
+    });
+
+    it('hides it again once another channel comes back on', async () => {
+        await load('0');
+        email().checked = false;
+        email().dispatchEvent(new Event('change'));
+        email().checked = true;
+        email().dispatchEvent(new Event('change'));
+
+        expect(noDevice().classList.contains('d-none')).toBe(true);
+    });
+});

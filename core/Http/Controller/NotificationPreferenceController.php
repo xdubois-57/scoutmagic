@@ -48,6 +48,10 @@ class NotificationPreferenceController extends AbstractController
         $viewerRole = $this->viewerRole($account->email ?? '');
 
         $preferences = $this->preferenceRepository->findAllForUser($userId);
+        // One lookup for the page: whether push can reach this account at
+        // all (issue #1579), for the warning drawn when push is the only
+        // channel left on a type that must leave the site.
+        $hasPushDevice = $this->notificationService->hasPushDevice($userId);
 
         $groups = [];
         foreach ($this->notificationService->getAllDeclaredTypes() as $type) {
@@ -70,12 +74,20 @@ class NotificationPreferenceController extends AbstractController
                 // switches move; this is the state the page opens on.
                 'unreachable' => $type->mustLeaveSite
                     && array_filter(array_column($channels, 'value')) === [],
+                // Push is the only channel left on, and no device of this
+                // account is subscribed: the switch is on, nothing arrives.
+                'push_without_device' => $type->mustLeaveSite
+                    && !$hasPushDevice
+                    && $channels['push']['value']
+                    && !$channels['in_app']['value']
+                    && !$channels['email']['value'],
             ];
         }
 
         return $this->render('notifications/preferences.html.twig', [
             'groups' => $groups,
             'vapid_public_key' => $this->twig->getGlobals()['vapid_public_key'] ?? '',
+            'has_push_device' => $hasPushDevice,
             'notification_discretion' => $account->notificationDiscretion ?? false,
             'quiet_hours_start' => $account?->quietHoursStart,
             'quiet_hours_end' => $account?->quietHoursEnd,

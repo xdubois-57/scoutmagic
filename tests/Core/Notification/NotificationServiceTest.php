@@ -1090,9 +1090,9 @@ class NotificationServiceTest extends TestCase
         );
     }
 
-    private function createSuperAdmin(bool $active = true): int
+    private function createSuperAdmin(bool $active = true, bool $withDevice = true, ?string $email = null): int
     {
-        $email = 'super_' . uniqid() . '@test.example';
+        $email ??= 'super_' . uniqid() . '@test.example';
         $stmt = $this->pdo->prepare(
             'INSERT INTO user_accounts (email_encrypted, email_blind_index, is_super_admin, is_active) VALUES (?, ?, 1, ?)'
         );
@@ -1103,7 +1103,9 @@ class NotificationServiceTest extends TestCase
         ]);
         $id = (int) $this->pdo->lastInsertId();
         // A device, so a push resolved on has somewhere to go.
-        $this->subscriptionRepository->create($id, 'https://93.184.216.34/send/' . uniqid(), 'auth-key', 'p256dh-key', 'Téléphone');
+        if ($withDevice) {
+            $this->subscriptionRepository->create($id, 'https://93.184.216.34/send/' . uniqid(), 'auth-key', 'p256dh-key', 'Téléphone');
+        }
 
         return $id;
     }
@@ -1301,5 +1303,68 @@ class NotificationServiceTest extends TestCase
             [\Core\Alert\OperationalAlertService::TYPE_DEFAULT, \Core\Alert\OperationalAlertService::TYPE_MAIL],
             $flagged
         );
+    }
+
+    /**
+     * A switch is not a road (review of #1579): push on — its default —
+     * with no subscribed device reaches nobody, so a superadmin whose only
+     * channel left is push, and who never subscribed a device, is not a
+     * recipient, and a send to them writes nothing at all.
+     */
+    public function testPushAloneWithoutADeviceIsNotAWayToReachASuperadmin(): void
+    {
+        $mailed = new \ArrayObject();
+        $pushed = new \ArrayObject();
+        $service = $this->alertService($mailed, $pushed);
+        $superadmin = $this->createSuperAdmin(withDevice: false);
+        $this->setChannels($superadmin, \Core\Alert\OperationalAlertService::TYPE_DEFAULT, false, true, false);
+
+        $this->assertSame([], $service->recipientsForType(\Core\Alert\OperationalAlertService::TYPE_DEFAULT));
+        $this->assertFalse($service->hasRecipientForType(\Core\Alert\OperationalAlertService::TYPE_DEFAULT));
+
+        $service->dispatch(
+            \Core\Alert\OperationalAlertService::TYPE_DEFAULT,
+            [['userAccountId' => $superadmin, 'memberId' => null]],
+            ['title' => 'T', 'body' => 'B']
+        );
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn());
+    }
+
+    public function testPushAloneWithADeviceReachesTheSuperadmin(): void
+    {
+        $pushed = new \ArrayObject();
+        $service = $this->alertService(new \ArrayObject(), $pushed);
+        $superadmin = $this->createSuperAdmin(withDevice: true);
+        $this->setChannels($superadmin, \Core\Alert\OperationalAlertService::TYPE_DEFAULT, false, true, false);
+
+        $recipients = $service->recipientsForType(\Core\Alert\OperationalAlertService::TYPE_DEFAULT);
+        $this->assertSame([$superadmin], array_column($recipients, 'userAccountId'));
+
+        $service->dispatch(\Core\Alert\OperationalAlertService::TYPE_DEFAULT, $recipients, ['title' => 'T', 'body' => 'B']);
+        $this->assertCount(1, $pushed);
+    }
+
+    public function testEmailAloneWithAnAddressReachesTheSuperadmin(): void
+    {
+        $mailed = new \ArrayObject();
+        $service = $this->alertService($mailed, new \ArrayObject());
+        $superadmin = $this->createSuperAdmin(withDevice: false, email: 'seul@test.example');
+        $this->setChannels($superadmin, \Core\Alert\OperationalAlertService::TYPE_DEFAULT, false, false, true);
+
+        $recipients = $service->recipientsForType(\Core\Alert\OperationalAlertService::TYPE_DEFAULT);
+        $this->assertSame([$superadmin], array_column($recipients, 'userAccountId'));
+
+        $service->dispatch(\Core\Alert\OperationalAlertService::TYPE_DEFAULT, $recipients, ['title' => 'T', 'body' => 'B']);
+        $this->assertSame(['seul@test.example'], $mailed->getArrayCopy());
+    }
+
+    /** E-mail on, but no address to send it to: the mail path refuses it, so it does not count. */
+    public function testEmailAloneWithoutAnAddressIsNotAWayToReachASuperadmin(): void
+    {
+        $service = $this->alertService(new \ArrayObject(), new \ArrayObject());
+        $superadmin = $this->createSuperAdmin(withDevice: false, email: '');
+        $this->setChannels($superadmin, \Core\Alert\OperationalAlertService::TYPE_DEFAULT, false, false, true);
+
+        $this->assertSame([], $service->recipientsForType(\Core\Alert\OperationalAlertService::TYPE_DEFAULT));
     }
 }

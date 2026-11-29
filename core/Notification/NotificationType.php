@@ -88,19 +88,22 @@ class NotificationType
          *
          * For a type that sets this, three things change and nothing
          * else does:
-         * - `recipientsForType()` keeps an account as soon as ANY of its
-         *   three channels is on, and leaves out a deactivated account
-         *   (it can no longer sign in to act on the alert);
+         * - `recipientsForType()` keeps an account as soon as one channel
+         *   can actually deliver — « Site » on, e-mail on with an address,
+         *   push on with a subscribed device — and leaves out a
+         *   deactivated account (it can no longer sign in to act on the
+         *   alert);
          * - `dispatch()` writes the centre row only when « Site » is on.
          *   With it off, the row that carries the push and the e-mail is
          *   written hidden from the centre and already read
          *   (`notifications.shown_in_centre = 0`), so it never shows in
          *   the bell or the list and the retention purge removes it like
-         *   any read row; with every outbound channel off as well,
-         *   nothing is written at all;
+         *   any read row; when neither push nor e-mail can actually
+         *   leave, nothing is written at all;
          * - the preferences page warns an account that turns every
-         *   channel off, and the attention-points page says so when no
-         *   active account receives the type by any channel
+         *   channel off or leaves push alone with no device, and the
+         *   attention-points page says so when no active account can
+         *   receive the type by any channel
          *   ({@see NotificationReachAttentionProvider}).
          *
          * Like `$deliversImmediately`, a module cannot declare it: it is a

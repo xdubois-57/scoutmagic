@@ -149,4 +149,30 @@ final class NotificationReachAttentionProviderTest extends TestCase
 
         $this->assertSame([], $this->provider->collect(1));
     }
+
+    /** Push left on alone with no device: the switch is on, nothing would arrive. */
+    public function testPushAloneWithoutADeviceRaisesThePoint(): void
+    {
+        $superadmin = $this->account(superAdmin: true);
+        $this->preferences->setChannel($superadmin, OperationalAlertService::TYPE_DEFAULT, 'in_app', false);
+        $this->preferences->setChannel($superadmin, OperationalAlertService::TYPE_DEFAULT, 'email', false);
+
+        $this->assertSame(['« Alerte opérationnelle » n\'atteint plus personne'], $this->titles());
+    }
+
+    public function testPushAloneWithADeviceKeepsThePageSilent(): void
+    {
+        $superadmin = $this->account(superAdmin: true);
+        $this->preferences->setChannel($superadmin, OperationalAlertService::TYPE_DEFAULT, 'in_app', false);
+        $this->preferences->setChannel($superadmin, OperationalAlertService::TYPE_DEFAULT, 'email', false);
+        (new PushSubscriptionRepository($this->pdo, $this->encryption))->create(
+            $superadmin,
+            'https://93.184.216.34/send/' . uniqid(),
+            'auth-key',
+            'p256dh-key',
+            'Téléphone'
+        );
+
+        $this->assertSame([], $this->provider->collect(1));
+    }
 }

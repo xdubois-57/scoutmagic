@@ -1,7 +1,7 @@
 {% extends 'base.html.twig' %}
 {% block title %}Préférences de notification — {{ site_name }}{% endblock %}
 {% block content %}
-<div class="page-medium" id="notification-preferences" data-vapid-public-key="{{ vapid_public_key }}">
+<div class="page-medium" id="notification-preferences" data-vapid-public-key="{{ vapid_public_key }}" data-has-push-device="{{ has_push_device ? '1' : '0' }}">
     {% include 'partials/page_header.html.twig' with {
         title: 'Préférences de notification',
         subtitle: "Un canal grisé est fixé par le site et ne peut pas être modifié. La colonne « Push » reste désactivée tant que ton navigateur n'a pas donné la permission.",
@@ -83,6 +83,21 @@
                                                 justement quand personne ne regarde le site — garde au moins un canal
                                                 allumé. Si plus aucun superadministrateur ne la reçoit, la page
                                                 « Points d'attention » le signale.
+                                            </div>
+                                        </td>
+                                    </tr>
+                                    {#
+                                      Push is the only channel left on and this account has
+                                      no subscribed device: the switch is on, nothing would
+                                      arrive (issue #1579). Toggled by the same script.
+                                    #}
+                                    <tr class="notification-no-device-warning{% if not item.push_without_device %} d-none{% endif %}" data-no-device-warning="{{ item.type.id }}">
+                                        <td colspan="4" class="border-0 pt-0">
+                                            <div class="alert alert-warning small mb-0" role="status">
+                                                Seul le push reste allumé pour cette alerte, mais aucun de tes appareils
+                                                n'est inscrit aux notifications push : tu ne la recevrais nulle part.
+                                                Active le push sur un appareil depuis <a href="/account">Mon compte</a>,
+                                                ou rallume le site ou l'e-mail.
                                             </div>
                                         </td>
                                     </tr>

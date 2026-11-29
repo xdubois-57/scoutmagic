@@ -17,8 +17,9 @@ use Core\Attention\AttentionPointProvider;
  *
  * A type declaring {@see NotificationType::$mustLeaveSite} — the
  * operational alerts — exists for the day nobody is looking at the site:
- * the disk is full, the cron has stopped. If every active account it is
- * offered to has switched off every one of its channels, the alert still
+ * the disk is full, the cron has stopped. If no active account it is
+ * offered to has a channel that can actually deliver it — every switch
+ * off, or push left on alone with no subscribed device — the alert still
  * trips, and goes nowhere. Nothing would ever say so: the one message that
  * could has no reader. This point is that message, on the page an
  * administrator already reads.
@@ -60,8 +61,9 @@ final class NotificationReachAttentionProvider implements AttentionPointProvider
 
             $points[] = new AttentionPoint(
                 title: '« ' . $type->label . ' » n\'atteint plus personne',
-                why: 'Aucun compte actif autorisé à la recevoir ne la reçoit par un canal, ni sur le site, ni par '
-                    . 'push, ni par e-mail : si le site lui-même tombe en panne, personne ne sera prévenu. '
+                why: 'Aucun compte actif autorisé à la recevoir ne peut la recevoir : ni sur le site, ni par '
+                    . 'e-mail, ni par push sur un appareil inscrit. Si le site lui-même tombe en panne, personne ne '
+                    . 'sera prévenu. '
                     . 'Un superadministrateur doit rallumer au moins un canal de ce type dans ses préférences '
                     . 'de notification.',
                 actionLabel: 'Ouvrir les préférences de notification',
