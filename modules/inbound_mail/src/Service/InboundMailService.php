@@ -19,7 +19,6 @@ use Modules\InboundMail\Api\InboundMessage;
 use Modules\InboundMail\Api\LinkOrigin;
 use Modules\InboundMail\Api\MessageLink;
 use Modules\InboundMail\Mailbox\Mailbox;
-use Modules\InboundMail\Api\MailboxPurpose;
 use Modules\InboundMail\Repository\InboundMailboxRepository;
 use Modules\InboundMail\Repository\InboundMessageRepository;
 
@@ -526,9 +525,10 @@ class InboundMailService implements InboundMailInterface
     /**
      * A person's association, made or removed, recorded with ids alone —
      * never the sender, the subject or the target's label (§8.6). At
-     * `security` when the message came from a general box (#1519): that
-     * is the mail no module reads in full, the one a wrong association
-     * hands to a module's users.
+     * `security` unless the message came from the box reserved to this
+     * very consumer (#1519): the general box, or another module's, is
+     * mail this consumer's users do not read in full, the one a wrong
+     * association hands them.
      */
     private function journalManualLink(
         string $eventType,
@@ -548,7 +548,9 @@ class InboundMailService implements InboundMailInterface
         // the line, not the filing (#1625 review).
         try {
             $mailbox = $stored !== null ? $this->mailboxRepository->findById($stored->mailboxId) : null;
-            $fromGeneralBox = $mailbox === null || $mailbox->purpose === MailboxPurpose::SHARED;
+            // Any box this consumer does not read in full: the general
+            // one, and a box reserved to another module (#1625 review).
+            $fromGeneralBox = $mailbox === null || !$mailbox->isDedicated() || $mailbox->dedicatedTo !== $consumerId;
         } catch (\Throwable) {
             $fromGeneralBox = true;
         }

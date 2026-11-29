@@ -623,6 +623,39 @@ class BusinessTriageTest extends TestCase
         );
     }
 
+    /**
+     * `security` unless the box is the one reserved to this very consumer
+     * (#1625 review): the Staff d'U filing the rentals' mail under a stay
+     * hands the animateurs mail they do not read in full.
+     */
+    public function testAMessageOfAnotherModulesBoxIsJournalledAtSecurity(): void
+    {
+        $rentals = $this->store('rental@x', $this->rentalBox);
+        $service = $this->journalledService();
+
+        $this->assertTrue($service->attachFromUnitMailbox('camps', 'camp-1', $rentals, 2));
+        $this->assertTrue($service->attachFromUnitMailbox('rental', 'LOC-1', $rentals, 2));
+
+        $this->assertSame(['security', 'info'], array_column($this->journalLines(), 'level'));
+    }
+
+    /**
+     * A box whose credentials no longer decrypt: the filing is saved,
+     * reported saved, and journalled at `security` (#1625 review).
+     */
+    public function testAnUnreadableMailboxStillFilesAndJournalsAtSecurity(): void
+    {
+        $id = $this->store('m@x', $this->dedicatedBox);
+        $this->pdo->exec(
+            "UPDATE inbound_mailboxes SET username_encrypted = 'not-a-ciphertext' WHERE id = " . $this->dedicatedBox
+        );
+
+        $this->assertTrue($this->journalledService()->attach('camps', ['camp-1'], 'camp-1', $id, 7));
+
+        $this->assertCount(1, $this->messages->findLinksForMessage($id));
+        $this->assertSame(['security'], array_column($this->journalLines(), 'level'));
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────
 
     /**
