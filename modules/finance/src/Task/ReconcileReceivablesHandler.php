@@ -102,13 +102,7 @@ class ReconcileReceivablesHandler implements TaskHandlerInterface
                 if ($pdo->inTransaction()) {
                     $pdo->rollBack();
                 }
-                $context->journal->log(
-                    'finance',
-                    'receivable_reconciliation_failed',
-                    'error',
-                    'Rapprochement nocturne des créances échoué pour un compte ; les autres comptes sont traités.',
-                    ['account_id' => $account->id, 'error_class' => $e::class]
-                );
+                self::journalAccountFailure($context, $account->id, $e);
                 continue;
             }
             if ($written > 0) {
@@ -153,5 +147,31 @@ class ReconcileReceivablesHandler implements TaskHandlerInterface
             self::REFERENCE,
             new \DateTimeImmutable('tomorrow 04:00'),
         );
+    }
+
+    /**
+     * Said in the journal, and never at the price of the other accounts: a
+     * journal that cannot be written either — the same database trouble
+     * that failed this account, often — falls back to the PHP error log
+     * instead of ending the loop, as RecurringRun does for its own line.
+     */
+    private static function journalAccountFailure(TaskContext $context, int $accountId, \Throwable $failure): void
+    {
+        try {
+            $context->journal->log(
+                'finance',
+                'receivable_reconciliation_failed',
+                'error',
+                'Rapprochement nocturne des créances échoué pour un compte ; les autres comptes sont traités.',
+                ['account_id' => $accountId, 'error_class' => $failure::class]
+            );
+        } catch (\Throwable $journalFailure) {
+            error_log(sprintf(
+                'ScoutMagic finance: could not journal receivable_reconciliation_failed for account %d (%s; journal: %s)',
+                $accountId,
+                $failure::class,
+                $journalFailure::class
+            ));
+        }
     }
 }

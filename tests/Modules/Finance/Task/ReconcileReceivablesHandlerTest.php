@@ -187,6 +187,64 @@ class ReconcileReceivablesHandlerTest extends TestCase
     }
 
     /**
+     * The journal line about a failing account cannot itself stop the pass:
+     * when writing it throws too, the accounts after are still reconciled.
+     */
+    public function testAJournalThatCannotRecordTheFailureDoesNotStopTheOthers(): void
+    {
+        $accounts = new AccountRepository($this->pdo, $this->encryption);
+        $brokenId = $accounts->create('A — compte illisible', Account::TYPE_BANK, null, null, null, 'intendant');
+        $receivables = new ExpectedReceivableRepository($this->pdo, $this->encryption);
+        $brokenReceivable = $receivables->create('finance', 1, $brokenId, 1000, '+++111/1111/11111+++', 'Cotisation');
+        $this->pdo->prepare('UPDATE finance_expected_receivables SET label_encrypted = ? WHERE id = ?')
+            ->execute(['not-a-ciphertext', $brokenReceivable]);
+        $healthyReceivable = $receivables->create('finance', 1, $this->accountId, 4500, '+++123/4567/89012+++', null);
+        (new TransactionRepository($this->pdo, $this->encryption))->create(
+            $this->accountId, $this->fiscalYearId, 'REF-1', '2026-02-18',
+            'Virement +++123/4567/89012+++', 45.00, null, null, Transaction::SOURCE_IMPORT, null
+        );
+        $journal = new class (new JournalRepository($this->pdo)) extends JournalService {
+            public function log(
+                string $category,
+                string $type,
+                string $level,
+                string $description,
+                array $context = [],
+                ?int $userId = null
+            ): void {
+                if ($type === 'receivable_reconciliation_failed') {
+                    throw new \PDOException('journal unavailable');
+                }
+                parent::log($category, $type, $level, $description, $context, $userId);
+            }
+        };
+        $base = $this->taskContext();
+        $context = new TaskContext(
+            $base->connection,
+            $this->encryption,
+            $this->createStub(MailService::class),
+            $journal,
+            new SettingService(new SettingRepository($this->pdo)),
+            $this->createStub(UserAccountRepository::class),
+            sys_get_temp_dir()
+        );
+
+        $previous = ini_set('error_log', '/dev/null');
+        try {
+            (new ReconcileReceivablesHandler())->handle([], $context);
+        } finally {
+            ini_set('error_log', $previous === false ? '' : $previous);
+        }
+
+        $this->assertCount(
+            1,
+            (new ReceivableAllocationRepository($this->pdo))->findByReceivableId($healthyReceivable),
+            'the account after the failing one is reconciled although the journal refused the failure line'
+        );
+        $this->assertSame(1, $this->pendingRuns());
+    }
+
+    /**
      * A run that throws before it reaches any account — the accounts
      * themselves cannot be read — still arms the next night. Re-arming was
      * the last statement of handle(), so one bad night ended the chain
