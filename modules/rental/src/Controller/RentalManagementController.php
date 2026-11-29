@@ -2713,7 +2713,8 @@ class RentalManagementController extends AbstractController
                 $booking,
                 $transactionId,
                 $this->lastSettlementValidatedAt($booking),
-                $this->actorMemberId()
+                $this->actorMemberId(),
+                AuthSession::getUserAccountId()
             );
 
             FlashMessage::set('success', 'Virement détaché.');

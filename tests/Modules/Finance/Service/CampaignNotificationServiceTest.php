@@ -248,6 +248,35 @@ class CampaignNotificationServiceTest extends TestCase
         $this->assertStringContainsString('45,00 €', $rows[0]->title, 'but the notification centre still says what it is about');
     }
 
+    /**
+     * « Notifier les familles » leaves one line that names the campaign —
+     * core's per-account `notification_sent` lines do not — with the count
+     * of accounts and nobody's name (issue #1455).
+     */
+    public function testNotifyingTheFamiliesIsJournaledWithTheCampaignAndTheCount(): void
+    {
+        $campaign = $this->campaignWith([['Lucie', 4500], ['Antoine', 3825], ['Timeo', 1000]]);
+        $actor = $this->accountIds['roskam'];
+
+        $this->service()->notifyFamilies($campaign, $actor);
+        $this->service(false)->notifyFamilies($campaign, $actor);
+
+        $lines = $this->pdo->query(
+            "SELECT level, user_account_id, description, context FROM event_log "
+            . "WHERE category = 'finance' AND event_type = 'campaign_families_notified' ORDER BY id"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(2, $lines);
+        $this->assertSame('info', $lines[0]['level']);
+        $this->assertSame($actor, (int) $lines[0]['user_account_id']);
+        $this->assertSame(['campaign_id' => $campaign->id, 'accounts' => 2], json_decode((string) $lines[0]['context'], true));
+        $this->assertSame(['campaign_id' => $campaign->id, 'accounts' => 0], json_decode((string) $lines[1]['context'], true));
+        foreach ($lines as $line) {
+            foreach (['Lucie', 'Antoine', 'Timeo', 'Cotisations', '45,00'] as $forbidden) {
+                $this->assertStringNotContainsString($forbidden, $line['description'] . $line['context']);
+            }
+        }
+    }
+
     /** With the notification centre absent the gesture still succeeds, quietly. */
     public function testWithoutTheNotificationServiceNothingIsSentAndNothingBreaks(): void
     {
@@ -274,7 +303,8 @@ class CampaignNotificationServiceTest extends TestCase
     new MemberProfileRepository(Connection::withPdo($this->pdo), $this->encryption)
 ),
             new MemberYearRepository($this->pdo),
-            $withNotifications ? ($notifications ?? $this->notifications) : null
+            $withNotifications ? ($notifications ?? $this->notifications) : null,
+            new \Modules\Finance\Service\FinanceJournal(new JournalService(new JournalRepository($this->pdo)))
         );
     }
 

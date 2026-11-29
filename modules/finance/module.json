@@ -399,6 +399,31 @@
       }
     },
     {
+      "path": "/finance/import/history",
+      "method": "GET",
+      "controller": "Modules\\Finance\\Controller\\ImportController",
+      "action": "history",
+      "menu": "espace_chefs",
+      "role_min": "intendant",
+      "label": "",
+      "breadcrumb": {
+        "label": "Historique des imports",
+        "parents": [
+          "Espace animateurs"
+        ],
+        "ancestors": [
+          {
+            "label": "Finances",
+            "path": "/finance"
+          },
+          {
+            "label": "Importer",
+            "path": "/finance/import"
+          }
+        ]
+      }
+    },
+    {
       "path": "/finance/import",
       "method": "POST",
       "controller": "Modules\\Finance\\Controller\\ImportController",

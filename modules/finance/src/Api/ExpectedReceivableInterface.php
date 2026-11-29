@@ -266,9 +266,17 @@ interface ExpectedReceivableInterface
      * consuming module adds to the rule (a settlement that has since
      * counted the payment) is its own to check before calling.
      *
+     * $actorUserAccountId is who detached it (`user_accounts.id`), for the
+     * finance journal's `allocation_changed` line.
+     *
      * @throws \Modules\Finance\Api\FinanceException with a French sentence
      *         when the receivable is not this module's, or when no such
      *         attachment exists on the pair.
      */
-    public function detachPayment(string $sourceModule, int $receivableId, int $transactionId): void;
+    public function detachPayment(
+        string $sourceModule,
+        int $receivableId,
+        int $transactionId,
+        ?int $actorUserAccountId = null
+    ): void;
 }

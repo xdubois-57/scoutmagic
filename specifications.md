@@ -4182,6 +4182,24 @@ Pas de récapitulatif à valider avant écriture : un rapport après coup. Par c
 
 Les lignes d'un même fichier gardent le lien entre elles : une ligne de suivi par compte, reliées par un identifiant de dépôt commun.
 
+**Ce qui suit l'import ne peut pas le faire échouer** (issue #1455). Une fois le fichier écrit, trois étapes suivent, chacune pour elle-même : le rapprochement des paiements avec les créances, l'association des reçus en attente, la catégorisation automatique des nouveaux mouvements. Si l'une échoue, les mouvements restent importés, le rapport s'affiche quand même et un avertissement nomme l'étape et quand elle est reprise (le rapprochement, cette nuit ; les reçus, au prochain import du compte ; la catégorisation, au prochain import ou par « Exécuter les règles ») — jamais une page d'erreur qui ferait croire que l'import a échoué et pousserait à le refaire.
+
+### 48.5bis L'historique des imports
+
+« Historique des imports » (`/finance/import/history`, lié depuis l'écran d'import et le rapport de fin) liste, **compte par compte**, chaque relevé importé, du plus récent au plus ancien : la date, le format, le nom du fichier, les lignes lues, nouvelles et déjà présentes. Même plancher que l'écran d'import (`intendant`) et même choix de compte que le tableau de bord : seuls les comptes actifs que la session peut voir, règle du trésorier de section comprise (§28) ; un compte hors de portée demandé dans l'adresse n'est jamais montré, la page retombe sur un compte autorisé. Les lignes écartées d'un fichier n'appartiennent à aucun compte du site et n'y figurent pas : elles sont au journal.
+
+### 48.5ter Le journal
+
+Un parent dit « j'ai payé le 3 » : le support doit pouvoir lire si un relevé couvrant le 3 a été importé, par qui, ce qu'il a écarté, et qui a touché aux imputations depuis. Le journal (module `finance`, chaque ligne au nom du compte qui agit) écrit :
+
+- **un import réussi** (`statement_imported`, info) : l'identifiant de dépôt, les comptes alimentés, le nombre de lignes nouvelles et déjà présentes, et les comptes écartés **comptés par raison** ;
+- **un import refusé** (`statement_import_refused`, avertissement) : la raison seule, parmi un ensemble fermé — format non reconnu, fichier invalide, date hors année scoute, solde de départ manquant, solde saisi à tort ;
+- **une étape après l'import qui a échoué** (`statement_import_followup_failed`, erreur) : l'import, le compte, l'étape et la classe de l'erreur ;
+- **chaque geste sur une imputation** (`allocation_changed`, info) : rattacher, répartir, détacher, abandonner, marquer à rembourser, imputer un trop-perçu ailleurs, déclarer sans créance — le mouvement, la créance et le montant en centimes. Un geste refusé n'écrit rien ;
+- **« Notifier les familles »** (`campaign_families_notified`, info) : la campagne et le nombre de comptes prévenus.
+
+**Jamais** d'IBAN, de nom de fichier, de communication, de libellé ni de nom, ni la phrase d'un refus, qui peut nommer un compte (ARCHITECTURE.md §8.6). Une ligne qui ne peut pas s'écrire ne défait jamais le geste qu'elle décrit.
+
 ### 48.6 La communication structurée
 
 Le CODA la livre dans son propre champ ; elle est rangée à part (chiffrée, comme le libellé) et c'est elle que le rapprochement des paiements attendus lit en premier. Le CSV BNP la noie dans du texte libre, où elle est toujours cherchée.

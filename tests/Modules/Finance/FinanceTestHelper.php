@@ -296,7 +296,10 @@ class FinanceTestHelper
         return new \Modules\Finance\Service\ExpectedReceivableService(
             $receivableRepository,
             self::allocationService($pdo, $encryption, $receivableRepository),
-            new \Modules\Finance\Repository\CategoryRepository($pdo)
+            new \Modules\Finance\Repository\CategoryRepository($pdo),
+            new \Modules\Finance\Service\FinanceJournal(
+                new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($pdo))
+            )
         );
     }
 

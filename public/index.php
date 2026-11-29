@@ -9059,6 +9059,11 @@ if ($isEnabled('finance')) {
         $financeAccountVisibility
     );
 
+    // The journal lines of an import and of the hand-made allocation
+    // changes (issue #1455), one instance for every finance class that
+    // writes them.
+    $financeJournal = new \Modules\Finance\Service\FinanceJournal($journalService);
+
     $financeImportService = new \Modules\Finance\Service\ImportService(
         $pdo,
         $encryptionService,
@@ -9072,7 +9077,8 @@ if ($isEnabled('finance')) {
         $financeBalanceService,
         $financeReceiptMatchingService,
         $financeBulkCategorizationService,
-        $financeAllocationService
+        $financeAllocationService,
+        $financeJournal
     );
     $financeEncryptedFileStorage = new \Core\File\EncryptedFileStorageService(
         $fileRepository,
@@ -9383,7 +9389,8 @@ if ($isEnabled('finance')) {
     $financeExpectedReceivableForOthers = new \Modules\Finance\Service\ExpectedReceivableService(
         $financeExpectedReceivableRepo,
         $financeAllocationService,
-        $financeCategoryRepo
+        $financeCategoryRepo,
+        $financeJournal
     );
     $financeSepaQrCodeForOthers = new \Modules\Finance\Service\SepaQrCodeService();
     $financeAccountForOthers = new \Modules\Finance\Service\FinanceAccountService(
@@ -9568,7 +9575,8 @@ if ($isEnabled('finance')) {
                 $memberAccountResolver,
                 $memberService,
                 $memberYearRepo,
-                $notificationService
+                $notificationService,
+                $financeJournal
             ),
             $financeService,
             $financeAllocationService,
@@ -9582,7 +9590,8 @@ if ($isEnabled('finance')) {
                 new \Core\Pdf\DocumentPdfService(),
                 $twig
             ),
-            $scoutYearService
+            $scoutYearService,
+            $financeJournal
         );
 
     // The family side (ARCHITECTURE.md §8.85): the payment block on a
@@ -9644,7 +9653,8 @@ if ($isEnabled('finance')) {
                 $financeAccountRepo,
                 $financeAccountVisibility,
                 static fn(array $memberIds): array => $memberService->findNamesForMembers($memberIds)
-            )
+            ),
+            $financeJournal
         )
     );
 

@@ -8,7 +8,8 @@ discovery: 1
 question: Comment charger le relevé bancaire du mois ?
 question: Qu'est-ce qu'un fichier CODA ?
 question: Pourquoi mon solde ne correspond-il pas à celui de la banque ?
-paths: /finance/import
+question: Quels relevés ont déjà été importés, et quand ?
+paths: /finance/import, /finance/import/history
 related: finances, recus, import-bancaire-refus
 ---
 
@@ -56,3 +57,15 @@ du mouvement trouvé. Les virements qui portent la communication structurée d'u
 créance lui sont rattachés : un crédit comme paiement, un débit comme
 remboursement de son trop-perçu, jamais au-delà. Il ne reste qu'à traiter ce que le tableau de bord signale
 encore « À catégoriser ».
+
+Si l'une de ces étapes échoue, la page de résultat le signale : les
+mouvements sont bien importés, ne réimportez pas le fichier. L'avertissement
+dit quand l'étape est reprise.
+
+## Retrouver un import passé
+
+« Historique des imports », lié depuis l'écran d'import, liste les relevés
+déjà importés sur un compte, du plus récent au plus ancien : la date, le
+format, le fichier et le nombre de lignes nouvelles et déjà présentes.
+Choisissez le compte en haut de la page ; seuls ceux auxquels vous avez accès
+y figurent.

@@ -1093,7 +1093,8 @@ class RentalPaymentService
         RentalBooking $booking,
         int $transactionId,
         ?\DateTimeImmutable $lastValidatedAt,
-        ?int $actorMemberId = null
+        ?int $actorMemberId = null,
+        ?int $actorUserAccountId = null
     ): void {
         $receivableId = $this->receivableIdOf($booking);
         if ($receivableId === null || $this->receivables === null) {
@@ -1117,7 +1118,7 @@ class RentalPaymentService
         }
 
         try {
-            $this->receivables->detachPayment(self::SOURCE_MODULE, $receivableId, $transactionId);
+            $this->receivables->detachPayment(self::SOURCE_MODULE, $receivableId, $transactionId, $actorUserAccountId);
         } catch (\Throwable $e) {
             throw new RentalException(
                 UserFacingMessage::from($e, "Ce virement n'a pas pu être détaché — rechargez la page et réessayez."),

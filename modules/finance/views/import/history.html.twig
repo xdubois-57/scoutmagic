@@ -1,0 +1,58 @@
+{% extends "base.html.twig" %}
+{% block stylesheets %}<link rel="stylesheet" href="{{ asset('/assets/css/components.css') }}">{% endblock %}
+
+{% block title %}Historique des imports — Finances — {{ site_name }}{% endblock %}
+
+{% block content %}
+    {% include 'partials/page_header.html.twig' with { title: 'Historique des imports' } only %}
+
+    {# The account picker is the one of every finance page: it lists only
+       the accounts this session may see (issue #1455). #}
+    {% include '@finance/_nav.html.twig' %}
+
+    <p class="text-body-secondary small mb-3">
+        Chaque relevé importé sur ce compte, du plus récent au plus ancien, avec ce qu'il a apporté. Les lignes
+        écartées d'un fichier n'appartiennent à aucun compte du site : elles n'apparaissent pas ici.
+    </p>
+
+    {% if selected_account is null %}
+        {% include 'partials/empty_state.html.twig' with {
+            message: 'Aucun compte disponible.',
+            icon: 'bi-bank',
+        } only %}
+    {% elseif imports is empty %}
+        {% include 'partials/empty_state.html.twig' with {
+            message: 'Aucun relevé importé sur ce compte pour le moment.',
+            icon: 'bi-clock-history',
+        } only %}
+    {% else %}
+        <div class="table-responsive mb-3">
+            <table class="table table-sm align-middle" data-testid="import-history">
+                <thead>
+                    <tr>
+                        <th>Importé le</th>
+                        <th>Format</th>
+                        <th>Fichier</th>
+                        <th class="text-end">Lignes lues</th>
+                        <th class="text-end">Nouvelles</th>
+                        <th class="text-end">Déjà présentes</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for import in imports %}
+                        <tr>
+                            <td>{{ import.importedAt|datetime_fr }}</td>
+                            <td>{{ formats[import.bankCode] ?? import.bankCode|upper }}</td>
+                            <td class="text-break">{{ import.originalFilename }}</td>
+                            <td class="text-end">{{ import.linesTotal }}</td>
+                            <td class="text-end">{{ import.linesNew }}</td>
+                            <td class="text-end">{{ import.linesDuplicate }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endif %}
+
+    <a href="/finance/import" class="btn btn-sm btn-outline-secondary">Importer un relevé</a>
+{% endblock %}

@@ -29,6 +29,14 @@ final class SkippedAccount
     /** Several ACTIVE site accounts carry it: none is picked arbitrarily. */
     public const REASON_AMBIGUOUS = 'ambiguous';
 
+    /** Every reason, the closed set the journal counts by (FinanceJournal). */
+    public const REASONS = [
+        self::REASON_UNKNOWN,
+        self::REASON_INACTIVE,
+        self::REASON_FORBIDDEN,
+        self::REASON_AMBIGUOUS,
+    ];
+
     public function __construct(
         public readonly string $iban,
         public readonly string $reason,
