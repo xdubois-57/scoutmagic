@@ -62,18 +62,15 @@ final class ModuleRecurringTasksAreSeededTest extends TestCase
      * `module_id::task_key` => why. Adding a line here is deciding that a
      * chain may never start; the reason has to say who starts it instead.
      *
-     * The two entries below are not design: they are the same defect as
-     * issue #1445, found by this test when it was written and left out of
-     * that change, which is Finance's. Each is a line to delete, together
-     * with a seed in its module's block, not a precedent to copy.
+     * The entry below is not design: it is the same defect as issue #1445,
+     * found by this test when it was written and left out of that change,
+     * which is Finance's. It is a line to delete, together with a seed in
+     * its module's block, not a precedent to copy. (The news digest, its
+     * sister, was seeded by issue #1594.)
      *
      * @var array<string, string>
      */
     private const UNSEEDED_ALLOWLIST = [
-        // Armed only by Controller\NewsController::manage() — the chiefs'
-        // management page — like Finance's three tasks were armed by their
-        // configuration page.
-        'news::send_response_digest' => 'known defect: armed by the news management page only',
         // Armed by nothing at all: the rate-limit rows are only ever read
         // for the last hour, so the cost is a table that grows.
         'groups::purge_rate_limits' => 'known defect: never armed',

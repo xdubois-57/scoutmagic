@@ -1167,6 +1167,14 @@ function scoutmagicBootstrapScheduler(
         \Modules\Finance\Task\PurgeCampaignFilesHandler::bootstrap($schedulerService);
     }
 
+    // The daily digest of the responses to the news forms (issue #1594),
+    // armed by the chiefs' management page alone until now: a unit where
+    // nobody opened it never sent one. The handler is auto-resolved from
+    // the manifest.
+    if (in_array('news', $enabledModuleIds, true)) {
+        \Modules\News\Task\SendResponseDigestHandler::bootstrap($schedulerService);
+    }
+
     // The mailing queue's chain, started again when messages wait and no
     // batch is queued or running (issue #1443): a batch whose re-arm failed
     // with it, a row cancelled by hand, a queue left by a version that did
