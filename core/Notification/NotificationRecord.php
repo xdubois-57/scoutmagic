@@ -34,7 +34,12 @@ class NotificationRecord
          * channel was off for this recipient" and "not sent yet"; nothing
          * needs to tell those apart.
          */
-        public readonly ?string $emailSentAt = null
+        public readonly ?string $emailSentAt = null,
+        /**
+         * False for a row that only carries a push or an e-mail and never
+         * appears in the centre — see NotificationRepository::create().
+         */
+        public readonly bool $shownInCentre = true
     ) {
     }
 

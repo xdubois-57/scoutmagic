@@ -35,6 +35,13 @@ use Modules\Registration\Repository\ReenrollmentRepository;
  * opens early, and how it lets one late family back in. Flipping it never
  * touches the applied-on markers, so it can never make the scheduled
  * transition fire twice or not at all.
+ *
+ * **But it wins for one year only** (issue #1435). `open()` records the
+ * target year the switch was turned on for, and the campaign is open only
+ * while that is still the target year: once the public year moves on, a
+ * switch left on — reopened for a late family, or a close date the hourly
+ * pass missed — opens nothing, and the next pass turns it off
+ * (endSupersededOpening()).
  */
 class ReenrollmentCampaignService
 {
@@ -71,9 +78,110 @@ class ReenrollmentCampaignService
     ) {
     }
 
+    /**
+     * Whether the current campaign — the target year's — is open: the
+     * switch is on AND it was turned on for that target year (issue #1435).
+     * A switch still on for a year the public year has left behind opens
+     * nothing: not the menu, not `POST /reinscription`, not stateFor().
+     */
     public function isOpen(): bool
     {
-        return (string) $this->settingService->get(self::SETTING_OPEN, 'registration', '0') === '1';
+        return $this->isOpenFor($this->targetLabel());
+    }
+
+    /**
+     * Whether the campaign asking about the scout year `$targetLabel` is
+     * open — the question an answer about that year must ask before it is
+     * written.
+     */
+    public function isOpenFor(string $targetLabel): bool
+    {
+        return self::switchOpens($this->settingService, $targetLabel);
+    }
+
+    /**
+     * The rule behind isOpenFor(), for a caller that holds the settings but
+     * not this service (Service\ReenrollmentDepartureService).
+     *
+     * **An opening recorded for no year counts as the current one.** An
+     * installation upgraded while its campaign was open has the switch on
+     * and no `SETTING_LAST_OPENED_YEAR`: closing it would lock out every
+     * family mid-campaign, so it is read as opened for the target year of
+     * the moment — the same assumption close() already makes — and the
+     * hourly pass records that year (recordUnrecordedOpening()), so the
+     * next change of public year ends it like any other.
+     */
+    public static function switchOpens(SettingService $settings, string $targetLabel): bool
+    {
+        if ((string) $settings->get(self::SETTING_OPEN, 'registration', '0') !== '1') {
+            return false;
+        }
+        $openedFor = (string) $settings->get(self::SETTING_LAST_OPENED_YEAR, 'registration', '');
+
+        return $openedFor === '' || $openedFor === $targetLabel;
+    }
+
+    /**
+     * Turns off a switch left on for a year that is no longer the target
+     * year, and says which years were involved — once: the switch is off
+     * afterwards, so the next pass finds nothing (issue #1435).
+     *
+     * **Nothing else is written.** No closing marker and no closing e-mail:
+     * that campaign ended the day the public year changed
+     * (ARCHITECTURE.md §8.37quinquies), and a « la campagne est clôturée »
+     * months after the fact, about a year the families are already in, is
+     * the October 2026 incident again. `SETTING_LAST_OPENED_YEAR` keeps
+     * naming the year it was opened for, so that campaign still reads
+     * `finished` and the new target year still `not_started`.
+     *
+     * @return array{opened_for_year_id: ?int, target_year_id: ?int}|null
+     *         null when nothing was superseded
+     */
+    public function endSupersededOpening(): ?array
+    {
+        if ((string) $this->settingService->get(self::SETTING_OPEN, 'registration', '0') !== '1') {
+            return null;
+        }
+        $openedFor = (string) $this->settingService->get(self::SETTING_LAST_OPENED_YEAR, 'registration', '');
+        $target = $this->targetLabel();
+        if ($openedFor === '' || $openedFor === $target) {
+            return null;
+        }
+
+        $this->settingService->setManyInternal([self::SETTING_OPEN => '0'], 'registration');
+
+        return [
+            'opened_for_year_id' => $this->scoutYearService->findByLabel($openedFor)['id'] ?? null,
+            'target_year_id' => $this->scoutYearService->findByLabel($target)['id'] ?? null,
+        ];
+    }
+
+    /**
+     * Records the target year of a switch that was turned on before
+     * `SETTING_LAST_OPENED_YEAR` existed, so a later change of public year
+     * ends it (see switchOpens()). Does nothing otherwise.
+     */
+    public function recordUnrecordedOpening(): void
+    {
+        if (
+            (string) $this->settingService->get(self::SETTING_OPEN, 'registration', '0') !== '1'
+            || (string) $this->settingService->get(self::SETTING_LAST_OPENED_YEAR, 'registration', '') !== ''
+        ) {
+            return;
+        }
+
+        $this->settingService->setManyInternal(
+            [self::SETTING_LAST_OPENED_YEAR => $this->targetLabel()],
+            'registration'
+        );
+    }
+
+    /**
+     * The label of the target year, without creating it (unlike years()).
+     */
+    private function targetLabel(): string
+    {
+        return ScoutYearService::nextLabel((string) $this->scoutYearResolver->getCurrentPublicYear()['label']);
     }
 
     /**
@@ -573,9 +681,10 @@ class ReenrollmentCampaignService
      * "Année scoute" workflow can refuse to mark its departures step while
      * the families are still answering (chantier « Année scoute » §2.3).
      *
-     * - `open`: the switch is on. The switch is the current campaign's —
-     *   the one for the year after the public year — so it is read for
-     *   that year only;
+     * - `open`: the switch is on for that year (isOpenFor()). The switch is
+     *   the current campaign's — the one for the year after the public
+     *   year — so it is read for that year only, and only when it was
+     *   turned on for it (issue #1435);
      * - `finished`: the target year was actually opened, or the campaign
      *   has started (hasStarted()), and it is not open;
      * - `not_started`: anything else.
@@ -602,7 +711,7 @@ class ReenrollmentCampaignService
     {
         $publicYear = $this->scoutYearResolver->getCurrentPublicYear();
         $isCurrent = $targetLabel === ScoutYearService::nextLabel((string) $publicYear['label']);
-        $switchOn = $isCurrent && $this->isOpen();
+        $switchOn = $isCurrent && $this->isOpenFor($targetLabel);
 
         $openAt = $this->monthDay(self::SETTING_OPEN_AT);
         $closeAt = $this->monthDay(self::SETTING_CLOSE_AT);

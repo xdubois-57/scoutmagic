@@ -1405,6 +1405,106 @@ class MemberEmailServiceTest extends TestCase
         $this->assertSame([], $this->alertRecipients);
     }
 
+    // ── a Desk-sourced row of a former address (issue #1539) ───────────
+
+    /**
+     * Last year Desk gave parent A's address, this year parent B's. The
+     * Desk-sourced row of A's address waits for the next import to delete
+     * it (issue #1100), and returns the member's id: so its own id would
+     * reach A's mailbox, which is not the member's any more.
+     */
+    private function giveTheMemberADeskAddressReplacedThisYear(): int
+    {
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES
+            ('2024-2025', '2024-09-01', '2025-08-31', 0), ('2025-2026', '2025-09-01', '2026-08-31', 1)");
+        $current = (int) $this->pdo->lastInsertId();
+        $previous = (int) $this->pdo->query("SELECT id FROM scout_years WHERE label = '2024-2025'")->fetchColumn();
+        $this->insertNotificationProfile($this->memberId, $previous, 'Jean', 'parent-a@example.com');
+        $this->insertNotificationProfile($this->memberId, $current, 'Jean', 'parent-b@example.com');
+
+        return $this->repository->create(
+            $this->memberId, 'parent-a@example.com', MemberEmail::SOURCE_DESK, MemberEmail::STATUS_VALID, null, null
+        );
+    }
+
+    public function testADeskRowOfAFormerAddressCannotLiftTheBlockOnThatMailbox(): void
+    {
+        $staleRowId = $this->giveTheMemberADeskAddressReplacedThisYear();
+        $this->blockAddress('parent-a@example.com');
+
+        try {
+            $this->service->unblockBounce($this->memberId, $staleRowId);
+            $this->fail('A Desk row of a former address must not reach that mailbox.');
+        } catch (MemberEmailException $e) {
+            $this->assertSame(MemberEmailService::FORMER_DESK_ADDRESS_MESSAGE, $e->getMessage());
+        }
+
+        $this->assertTrue($this->bounceStates->find('parent-a@example.com')?->isBlocked());
+    }
+
+    public function testADeskRowOfAFormerAddressCannotRestoreItsGroupMail(): void
+    {
+        $staleRowId = $this->giveTheMemberADeskAddressReplacedThisYear();
+
+        $this->expectException(MemberEmailException::class);
+        $this->expectExceptionMessage(MemberEmailService::FORMER_DESK_ADDRESS_MESSAGE);
+        $this->service->restoreGroupMail($this->memberId, $staleRowId, null, null);
+    }
+
+    /** Desk removed the address altogether: the row's is just as much a former one. */
+    public function testADeskRowIsRefusedWhenTheLatestRecordCarriesNoAddress(): void
+    {
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES
+            ('2025-2026', '2025-09-01', '2026-08-31', 1)");
+        $year = (int) $this->pdo->lastInsertId();
+        $this->pdo->prepare('INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted,
+            last_name_encrypted) VALUES (?, ?, ?, ?)')->execute([
+                $this->memberId, $year,
+                $this->encryption->encrypt('Jean', 'member_years.first_name'),
+                $this->encryption->encrypt('Dupont', 'member_years.last_name'),
+            ]);
+        $rowId = $this->repository->create(
+            $this->memberId, 'parent-a@example.com', MemberEmail::SOURCE_DESK, MemberEmail::STATUS_VALID, null, null
+        );
+        $this->blockAddress('parent-a@example.com');
+
+        $this->expectException(MemberEmailException::class);
+        $this->expectExceptionMessage(MemberEmailService::FORMER_DESK_ADDRESS_MESSAGE);
+        $this->service->unblockBounce($this->memberId, $rowId);
+    }
+
+    /**
+     * The other side: the Desk row of the CURRENT address — the override
+     * row the page lists with its own id — still works, whatever the case
+     * Desk exported it with.
+     */
+    public function testTheDeskRowOfTheCurrentAddressStillLiftsItsBlock(): void
+    {
+        $this->giveTheMemberADeskAddressReplacedThisYear();
+        $currentRowId = $this->repository->create(
+            $this->memberId, 'Parent-B@example.com', MemberEmail::SOURCE_DESK, MemberEmail::STATUS_VALID, null, null
+        );
+        $this->blockAddress('parent-b@example.com');
+
+        $this->assertTrue($this->service->unblockBounce($this->memberId, $currentRowId));
+        $this->assertFalse($this->service->restoreGroupMail($this->memberId, $currentRowId, null, null));
+    }
+
+    /**
+     * A manual row is not Desk's word, so it is never compared with the
+     * Desk address: a confirmed secondary address that happens to be the
+     * former Desk one stays the member's to manage.
+     */
+    public function testAConfirmedManualRowIsNotComparedWithTheDeskAddress(): void
+    {
+        $this->giveTheMemberADeskAddressReplacedThisYear();
+        $rawToken = $this->addPendingRowAndCaptureToken('secondaire@example.com');
+        $this->assertTrue($this->service->confirmEmail($this->lastRowId, $rawToken));
+        $this->blockAddress('secondaire@example.com');
+
+        $this->assertTrue($this->service->unblockBounce($this->memberId, $this->lastRowId));
+    }
+
     /**
      * Adds a pending row directly (bypassing addEmail()'s own MailService
      * call, since these tests only care about the token, not the send) and

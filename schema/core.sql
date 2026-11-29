@@ -1325,6 +1325,12 @@ CREATE TABLE security_alert_slots (
 -- all any caller needs to know. The push channel needs no equivalent: a
 -- duplicate push replaces its predecessor in the device's tray, a duplicate
 -- email does not.
+-- shown_in_centre is 0 for a row that exists only to carry a push or an
+-- e-mail: a type that must reach its reader outside the site
+-- (NotificationType::$mustLeaveSite, issue #1579) still goes out by those
+-- channels when the recipient has switched « Site » off, and the row they
+-- are sent from must not then appear in the bell or the list. Such a row is
+-- written already read, so the retention purge of read rows removes it.
 CREATE TABLE notifications (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     user_account_id INT UNSIGNED NOT NULL,
@@ -1336,6 +1342,7 @@ CREATE TABLE notifications (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     read_at DATETIME,
     email_sent_at DATETIME,
+    shown_in_centre TINYINT(1) NOT NULL DEFAULT 1,
     INDEX idx_notif_user (user_account_id),
     INDEX idx_notif_user_unread (user_account_id, read_at),
     INDEX idx_notif_type (type_id),

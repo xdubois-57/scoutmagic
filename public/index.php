@@ -3465,6 +3465,10 @@ $attentionProviders = [
         // superadmins only (issue #1358).
         \Core\Alert\AlertSurfaces::superadminOnlyKeys()
     ),
+    // A type that must leave the site — the operational alerts — that no
+    // active account receives by any channel any more (issue #1579): the
+    // alert would trip and reach nobody, and nothing else would say so.
+    new \Core\Notification\NotificationReachAttentionProvider($notificationService),
     new \Core\Member\Duplicate\DuplicateAttentionProvider(
         new \Core\Member\Duplicate\DuplicateMemberRepository($pdo, $encryptionService)
     ),
@@ -6699,6 +6703,13 @@ $householdRepository = new \Core\Member\Household\HouseholdRepository($pdo, $enc
 $householdRegistrationCountForOthers = null;
 if ($isEnabled('registration')) {
     \Core\Debug\RequestTimeline::mark('module_registration');
+    // A merge brings the reenrollment answers, passage notes and the
+    // rest of the module's rows along (issue #1462).
+    $registerMemberMergeListener(new \Modules\Registration\Service\RegistrationMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService,
+        new \Modules\Registration\Repository\PassageNoteRepository($pdo, $encryptionService)
+    ));
     $householdRegistrationCountForOthers = new \Modules\Registration\Service\HouseholdRegistrationCountService(
         new \Modules\Registration\Repository\RegistrationRequestRepository(
             $pdo,
@@ -8135,6 +8146,11 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
 }
 
 if ($isEnabled('sos_staff')) {
+    // A merge brings the on-call planning and the default number along (issue #1462).
+    $registerMemberMergeListener(new \Modules\SosStaff\Service\SosMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
+    ));
     \Core\Debug\RequestTimeline::mark('module_sos_staff');
     $sosProviderCredentialRepo = new \Modules\SosStaff\Repository\ProviderCredentialRepository(
         $pdo,
@@ -8249,6 +8265,11 @@ if ($isEnabled('sos_staff')) {
 }
 
 if ($isEnabled('attestations')) {
+    // A merge brings the lines of a batch being prepared along (issue #1462).
+    $registerMemberMergeListener(new \Modules\Attestations\Service\AttestationMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
+    ));
     \Core\Debug\RequestTimeline::mark('module_attestations');
     $attestationBatchRepository = new \Modules\Attestations\Repository\BatchRepository($connection);
     $attestationLineRepository = new \Modules\Attestations\Repository\BatchLineRepository(
@@ -8962,6 +8983,11 @@ $financeAccountForOthers = null;
 ))->ensure();
 
 if ($isEnabled('finance')) {
+    // A merge brings what a family owes along (issue #1462).
+    $registerMemberMergeListener(new \Modules\Finance\Service\FinanceMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
+    ));
     \Core\Debug\RequestTimeline::mark('module_finance');
     $financeFiscalYearRepo = new \Modules\Finance\Repository\FiscalYearRepository($pdo, $scoutYearService);
     $financeAccountRepo = new \Modules\Finance\Repository\AccountRepository($pdo, $encryptionService);
@@ -10499,6 +10525,14 @@ if ($isEnabled('gallery')) {
 // module is off, and the « Groupe de discussion » destination disappears.
 $groupsPublisherForOthers = null;
 if ($isEnabled('groups')) {
+    // A merge brings explicit memberships, messages and reactions along
+    // (issue #1462).
+    $registerMemberMergeListener(new \Modules\Groups\Service\GroupMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        new \Modules\Groups\Repository\PollRepository($pdo),
+        new \Modules\Groups\Repository\GroupMemberRepository($pdo),
+        $journalService
+    ));
     \Core\Debug\RequestTimeline::mark('module_groups');
     // Reported messages no moderator has answered, on the attention page
     // only while the module is on (#718 § C point 6).
@@ -11266,6 +11300,11 @@ if ($isEnabled('test_tools')) {
 // (ARCHITECTURE.md §7.5); null while camps is off.
 $campsPlaceImportWriterForOthers = null;
 if ($isEnabled('camps')) {
+    // A merge brings who booked and who reviewed a camp along (issue #1462).
+    $registerMemberMergeListener(new \Modules\Camps\Service\CampMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
+    ));
     \Core\Debug\RequestTimeline::mark('module_camps');
     $campsPlaceRepo = new \Modules\Camps\Repository\PlaceRepository($pdo);
     $campsCampRepo = new \Modules\Camps\Repository\CampRepository($pdo, $encryptionService);
@@ -12948,6 +12987,11 @@ if ($isEnabled('registration')) {
 // reusing its locals would only mean a forward reference nothing can prove
 // is defined. Both are stateless wrappers around the same PDO handle.
 if ($isEnabled('rental')) {
+    // A merge brings the assets managed and every « by » column along (issue #1462).
+    $registerMemberMergeListener(new \Modules\Rental\Service\RentalMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
+    ));
     \Core\Debug\RequestTimeline::mark('module_rental');
     // The year an authorization question about the CALLER is asked in on
     // this module's screens: the year they are served, preview excluded
@@ -13755,6 +13799,11 @@ if ($isEnabled('leadership')) {
 }
 
 if ($isEnabled('fees')) {
+    // A merge brings the people matched on a federation invoice along (issue #1462).
+    $registerMemberMergeListener(new \Modules\Fees\Service\FeesMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
+    ));
     \Core\Debug\RequestTimeline::mark('module_fees');
     $feesImportRepo = new \Modules\Fees\Repository\FeesImportRepository($pdo);
     $feesIgnoredHouseholdRepo = new \Modules\Fees\Repository\IgnoredHouseholdRepository($pdo, $encryptionService);
@@ -14131,7 +14180,8 @@ $frontController->registerController(
         $duplicateMemberRepository,
         $memberMergeService,
         new \Core\Import\ImportReportRepository($pdo, $encryptionService),
-        $scoutYearResolver
+        $scoutYearResolver,
+        $moduleManager->getEnabledMemberMergeStays()
     )
 );
 

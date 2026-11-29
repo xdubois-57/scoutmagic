@@ -87,6 +87,11 @@ class GroupNotificationService
      * replyReceived(), the two reactions, mentioned() and memberInvited()
      * each already drop the actor where they resolve their recipients,
      * and itemReported() excludes both the reporter and the author.
+     *
+     * "Can currently read" is asked of each account in its own
+     * authorization year (GroupRecipientResolver::forGroup(), issue
+     * #1539), not in the author's $effectiveScoutYearId, which is only
+     * where the candidates start from.
      */
     public function postPublished(DiscussionGroup $group, Post $post, int $effectiveScoutYearId): void
     {
@@ -524,6 +529,13 @@ class GroupNotificationService
      * an author who left the section being told about replies to a post
      * they can no longer open.
      *
+     * **In the recipient's own authorization year, not the actor's**
+     * (issue #1539, GroupRecipientResolver::readerAccountForMember()):
+     * during a year transition the chief who mentions or reacts is served
+     * the staff year and the parent the public one, and judging the parent
+     * in the chief's year handed them an excerpt of a group their own
+     * session refuses — or kept quiet about one it opens.
+     *
      * @return array<int, array{userAccountId: int, memberId: ?int}>
      */
     private function recipientsForMember(
@@ -532,11 +544,7 @@ class GroupNotificationService
         int $actorUserAccountId,
         int $effectiveScoutYearId
     ): array {
-        if (!$this->recipientResolver->isCurrentMember($group, $memberId, $effectiveScoutYearId)) {
-            return [];
-        }
-
-        $accountId = $this->recipientResolver->accountIdForMember($memberId);
+        $accountId = $this->recipientResolver->readerAccountForMember($group, $memberId, $effectiveScoutYearId);
         if ($accountId === null || $accountId === $actorUserAccountId) {
             return [];
         }

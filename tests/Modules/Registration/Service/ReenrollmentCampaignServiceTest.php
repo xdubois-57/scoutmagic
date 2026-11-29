@@ -418,6 +418,89 @@ class ReenrollmentCampaignServiceTest extends TestCase
         $this->assertFalse($this->campaign->alreadyDone(ReenrollmentCampaignService::MARKER_CLOSED, '2027-05-15'));
     }
 
+    // ── a switch left on across the year change (issue #1435) ────────
+
+    /**
+     * Opened for 2027-2028; the public year then becomes 2027-2028 with the
+     * switch still on. Nobody opened 2028-2029's campaign, so it is closed —
+     * here, and in stateFor(), which the « Année scoute » journey reads.
+     */
+    public function testASwitchOpenedForTheYearBeforeOpensNothing(): void
+    {
+        $this->campaign->open();
+        $this->usePublicYear('2027-2028');
+
+        $this->assertSame([false, false, true, 'not_started'], [
+            $this->campaign->isOpen(),
+            $this->campaign->isOpenFor('2028-2029'),
+            $this->campaign->isOpenFor('2027-2028'),
+            $this->campaign->stateFor('2028-2029', new \DateTimeImmutable('2027-09-15'))['state'] ?? null,
+        ]);
+    }
+
+    public function testASupersededSwitchIsTurnedOffOnceWithNoClosingMarker(): void
+    {
+        $this->campaign->open();
+        $this->usePublicYear('2027-2028');
+        $newTargetId = (new ScoutYearService($this->pdo))->ensureYear('2028-2029');
+
+        $first = $this->campaign->endSupersededOpening();
+        $second = $this->campaign->endSupersededOpening();
+
+        $this->assertSame([
+            ['opened_for_year_id' => $this->targetYearId, 'target_year_id' => $newTargetId],
+            null,
+            '0',
+            '2027-2028',
+            false,
+        ], [
+            $first,
+            $second,
+            (string) $this->settingService->get(ReenrollmentCampaignService::SETTING_OPEN, 'registration'),
+            (string) $this->settingService->get(ReenrollmentCampaignService::SETTING_LAST_OPENED_YEAR, 'registration'),
+            $this->campaign->alreadyDone(ReenrollmentCampaignService::MARKER_CLOSED, '2027-05-15'),
+        ]);
+    }
+
+    public function testACampaignOpenForItsOwnYearIsNotSuperseded(): void
+    {
+        $this->campaign->open();
+
+        $this->assertSame([null, true], [$this->campaign->endSupersededOpening(), $this->campaign->isOpen()]);
+    }
+
+    /**
+     * Legacy: a switch turned on before the opened year was recorded. Read
+     * as opened for the current target year — closing it would lock every
+     * family out mid-campaign — and given that year, so the next change of
+     * public year ends it like any other.
+     */
+    public function testAnOpeningFromBeforeTheYearWasRecordedIsTheCurrentYearsAndGetsRecorded(): void
+    {
+        $this->settingService->setInternal(ReenrollmentCampaignService::SETTING_OPEN, '1', 'registration');
+        $openBefore = $this->campaign->isOpen();
+
+        $this->campaign->recordUnrecordedOpening();
+        $this->usePublicYear('2027-2028');
+
+        $this->assertSame([true, '2027-2028', false], [
+            $openBefore,
+            (string) $this->settingService->get(ReenrollmentCampaignService::SETTING_LAST_OPENED_YEAR, 'registration'),
+            $this->campaign->isOpen(),
+        ]);
+    }
+
+    public function testNothingIsRecordedForAClosedSwitch(): void
+    {
+        $this->campaign->recordUnrecordedOpening();
+
+        $this->assertSame('', (string) $this->settingService->get(
+            ReenrollmentCampaignService::SETTING_LAST_OPENED_YEAR,
+            'registration',
+            ''
+        ));
+    }
+
     // ── what a save would set off (issue #732) ───────────────────────
 
     public function testTheEmailsAreOnUnlessSwitchedOff(): void

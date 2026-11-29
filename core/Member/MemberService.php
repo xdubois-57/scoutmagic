@@ -231,6 +231,53 @@ class MemberService
     }
 
     /**
+     * The member's Desk address as it is NOW: the one on their latest
+     * record, by the scout year's start date — the same record
+     * isCurrentAddressOf() reads, and like it read even when it carries
+     * none (null then), so Desk removing an address is never undone by an
+     * older record's (issue #1539, extending #1101 from who may open a
+     * record to which address the member page acts on).
+     *
+     * The address printed on an older record is what Desk gave that year;
+     * it is not the member's any more once Desk replaced it, and the
+     * bounce block, the unsubscribe and the group-mail consent it carries
+     * belong to whoever holds that mailbox.
+     */
+    public function currentDeskEmailOf(int $memberId): ?string
+    {
+        $latest = $this->memberYearRepo->findMostRecentForMember($memberId);
+        if ($latest === null) {
+            return null;
+        }
+
+        $email = $this->hydrateMemberProfile($latest)->email;
+
+        return $email !== null && trim($email) !== '' ? $email : null;
+    }
+
+    /**
+     * The member_years id of the member's latest record — the « fiche
+     * actuelle » an older record sends its reader to for anything about
+     * the member's current addresses. Null for a member with no record.
+     */
+    public function currentMemberYearIdOf(int $memberId): ?int
+    {
+        $latest = $this->memberYearRepo->findMostRecentForMember($memberId);
+
+        return $latest !== null ? (int) $latest['id'] : null;
+    }
+
+    /**
+     * Whether two Desk addresses name the same mailbox, the way login
+     * matches them (trimmed, case-insensitive); two absent addresses are
+     * the same absence.
+     */
+    public static function isSameDeskAddress(?string $a, ?string $b): bool
+    {
+        return strtolower(trim($a ?? '')) === strtolower(trim($b ?? ''));
+    }
+
+    /**
      * The member_years row of the session's temporary member (§8.42), when
      * there is one AND it belongs to $scoutYearId — null otherwise.
      *

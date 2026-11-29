@@ -29,7 +29,9 @@ peut les gérer — jamais un animateur.
 La première ligne est l'adresse importée depuis la base de la
 fédération : elle ne peut pas être supprimée ici — elle se corrige
 auprès du Staff d'Unité. Si la fédération la remplace ou la retire,
-l'ancienne adresse perd aussitôt tout accès à cet animé.
+l'ancienne adresse perd aussitôt tout accès à cet animé. La fiche d'une
+année passée montre encore l'ancienne adresse, sans son état ni ses
+boutons : « Ouvrir la fiche actuelle » mène à celle qui vaut aujourd'hui.
 
 ## Ajouter une adresse
 

@@ -64,6 +64,19 @@ class MemberEmailService
     /** The budget's counter; null means no bound (fail open, never silent). */
     private ?MemberEmailAlertLogRepository $alertLog = null;
 
+    /**
+     * Said when a Desk address that is no longer the member's is named by
+     * « rétablir les e-mails groupés » or « réessayer cette adresse »
+     * (issue #1539): nothing is changed, and the reader is sent to the
+     * record that shows the address the member has now. One sentence for
+     * both ways of naming it — id 0 posted from a past year's record
+     * (Core\Http\Controller\MemberEmailAddressController::deskEmailFor())
+     * and the id of a Desk-sourced row left over from a former address
+     * (requireCurrentProvenOwnRow()).
+     */
+    public const FORMER_DESK_ADDRESS_MESSAGE = 'Cette adresse importée depuis Desk n’est plus l’adresse actuelle '
+        . 'de ce membre : rien n’a été modifié. Ouvrez sa fiche actuelle pour gérer ses adresses.';
+
     public function __construct(
         private MemberEmailRepository $repository,
         private MailService $mailService,
@@ -159,7 +172,7 @@ class MemberEmailService
         // on trust from the page would let a member name somebody else's.
         $email = $emailId === 0
             ? $this->requireOwnDeskEmail($memberId, $deskEmail)
-            : $this->requireProvenOwnRow($memberId, $emailId)->email;
+            : $this->requireCurrentProvenOwnRow($memberId, $emailId)->email;
 
         if ($this->bounces === null) {
             return false;
@@ -406,7 +419,7 @@ class MemberEmailService
     ): bool {
         $email = $emailId === 0
             ? $this->requireOwnDeskEmail($memberId, $deskEmail)
-            : $this->requireProvenOwnRow($memberId, $emailId)->email;
+            : $this->requireCurrentProvenOwnRow($memberId, $emailId)->email;
 
         return ($this->reactivation?->restoreGroupMail($email, $actorId) ?? 0) > 0;
     }
@@ -951,6 +964,34 @@ class MemberEmailService
             // to whoever asked, that the address exists elsewhere on the
             // site and is currently suspended.
             throw new MemberEmailException('Adresse introuvable.');
+        }
+
+        return $row;
+    }
+
+    /**
+     * requireProvenOwnRow(), plus: a Desk-sourced row must carry the
+     * member's CURRENT Desk address (issue #1539).
+     *
+     * A Desk-sourced row proves control by being Desk's word — but only
+     * Desk's word of the year it was imported. Once Desk has replaced or
+     * removed the address, the row stays until the next import deletes it
+     * (StaleDeskEmailCleanup, issue #1100), and the mailbox it names is
+     * the former holder's: lifting its block or undoing its unsubscribe
+     * would act for somebody who is no longer this member's contact. The
+     * page never lists such a row (listForMember()), so only a crafted or
+     * stale request names its id; it is refused with the sentence id 0
+     * gets in the same situation. A manual row keeps its own test,
+     * confirmation, unchanged.
+     */
+    private function requireCurrentProvenOwnRow(int $memberId, int $emailId): MemberEmail
+    {
+        $row = $this->requireProvenOwnRow($memberId, $emailId);
+        if (
+            $row->isDeskSourced()
+            && !MemberService::isSameDeskAddress($row->email, $this->memberService->currentDeskEmailOf($memberId))
+        ) {
+            throw new MemberEmailException(self::FORMER_DESK_ADDRESS_MESSAGE);
         }
 
         return $row;

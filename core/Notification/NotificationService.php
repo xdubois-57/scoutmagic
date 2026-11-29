@@ -200,6 +200,9 @@ class NotificationService
      * 2. Always creates a `notifications` row (the in-app centre), even
      *    for a recipient whose push/email channel is off — "the row is
      *    created and appears in their centre" holds regardless of channel.
+     *    The one exception is a type that must leave the site ({@see
+     *    NotificationType::$mustLeaveSite}, issue #1579): its row is shown
+     *    in the centre only when the recipient's « Site » channel is on.
      * 3. Never pushes OR emails $actorUserAccountId — the row is still
      *    created, only the two outbound copies are skipped: nobody needs
      *    telling about the thing they just did.
@@ -266,6 +269,12 @@ class NotificationService
 
         $authorizationYears = $this->authorizationYears();
 
+        // A type that must leave the site counts a push only for an
+        // account that has a device: one query for the whole send.
+        $withDevice = $type->mustLeaveSite
+            ? $this->pushSubscriptionRepository->findUserAccountIdsWithSubscription()
+            : [];
+
         /** @var array<string, array{runAt: \DateTimeImmutable, ids: int[]}> $pushBuckets */
         $pushBuckets = [];
         /** @var int[] $emailIds */
@@ -281,7 +290,11 @@ class NotificationService
             // re-check below and, further down, whether a type declaring
             // default_on_role_min counts this recipient as one of the
             // audiences its "default_on" channels are on for.
-            $role = $this->resolveRole($userAccountId, $authorizationYears);
+            // Fetched once for a type that must leave the site, whose
+            // e-mail only counts when the account has an address to send
+            // it to; the role resolution below reuses it.
+            $account = $type->mustLeaveSite ? $this->findAccountSafely($userAccountId) : null;
+            $role = $this->resolveRole($userAccountId, $authorizationYears, $account);
             if (!$this->isRoleAllowed($role, $type->roleMin)) {
                 continue;
             }
@@ -292,6 +305,28 @@ class NotificationService
             // everybody", so per-role defaults follow the same reading and
             // apply as declared.
             $defaultsOn = $role === null || $type->defaultsOnForRole($role);
+            $isActor = $actorUserAccountId !== null && $userAccountId === $actorUserAccountId;
+
+            // A type that must leave the site (issue #1579) writes its
+            // centre row only when « Site » is on; with it off, the row
+            // still exists to carry the push and the e-mail, hidden from
+            // the centre — and when neither can actually arrive (no
+            // device, no address), nothing is written: a hidden row with
+            // nothing to carry would be an alert that pretends it left.
+            // Every other type keeps point 2 above exactly as it was.
+            $preference = null;
+            $preferenceLoaded = false;
+            $shownInCentre = true;
+            if ($type->mustLeaveSite) {
+                $preference = $this->preferenceRepository->find($userAccountId, $type->id);
+                $preferenceLoaded = true;
+                $shownInCentre = $this->resolveChannel($type, 'in_app', $preference, $defaultsOn);
+                $leaves = !$isActor
+                    && $this->outboundPathOpen($type, $account, $preference, $defaultsOn, $withDevice);
+                if (!$shownInCentre && !$leaves) {
+                    continue;
+                }
+            }
 
             $notificationId = $this->notificationRepository->create(
                 $userAccountId,
@@ -299,7 +334,8 @@ class NotificationService
                 $typeId,
                 $title,
                 $body,
-                $url
+                $url,
+                $shownInCentre
             );
 
             $this->journalService->log(
@@ -314,12 +350,14 @@ class NotificationService
             // The actor never gets a push or an email for their own
             // action — the row above still exists, only the outbound
             // copies are skipped.
-            if ($actorUserAccountId !== null && $userAccountId === $actorUserAccountId) {
+            if ($isActor) {
                 continue;
             }
 
             // One lookup, both channels — see resolveChannel().
-            $preference = $this->preferenceRepository->find($userAccountId, $type->id);
+            if (!$preferenceLoaded) {
+                $preference = $this->preferenceRepository->find($userAccountId, $type->id);
+            }
 
             if ($this->resolveChannel($type, 'push', $preference, $defaultsOn)) {
                 $runAt = $this->resolvePushRunAt($userAccountId);
@@ -991,13 +1029,13 @@ class NotificationService
      * gone. Callers read null as "no role information", never as "no
      * role": isRoleAllowed() below is what turns it into a decision.
      */
-    private function resolveRole(int $userAccountId, ?AuthorizationYears $years): ?Role
+    private function resolveRole(int $userAccountId, ?AuthorizationYears $years, ?UserAccount $account = null): ?Role
     {
         if ($this->roleResolver === null || $years === null) {
             return null;
         }
 
-        $account = $this->findAccountSafely($userAccountId);
+        $account ??= $this->findAccountSafely($userAccountId);
         if ($account === null) {
             return null;
         }
@@ -1053,6 +1091,17 @@ class NotificationService
      * the in-app channel here, before dispatch(), is what makes that
      * switch mean something for a type nobody individually opted into.
      *
+     * **A type that must leave the site is the exception** ({@see
+     * NotificationType::$mustLeaveSite}, issue #1579). Deciding on in-app
+     * alone took out of its list the superadmin who had switched « Site »
+     * off to keep the e-mail — and that superadmin then received nothing
+     * by any channel. For such a type an account is kept as soon as one
+     * channel can actually reach it: « Site » on, e-mail on with an
+     * address, or push on with a subscribed device ({@see
+     * outboundPathOpen()}). dispatch() then writes its centre row only if
+     * « Site » is on, and a deactivated account is left out: it can no
+     * longer sign in to act on what it would be told.
+     *
      * @return array<int, array{userAccountId: int, memberId: null}>
      */
     public function recipientsForType(string $typeId): array
@@ -1062,23 +1111,121 @@ class NotificationService
             return [];
         }
 
-        $authorizationYears = $this->authorizationYears();
-
         $recipients = [];
-        foreach ($this->userAccountRepository->findAllIds() as $userAccountId) {
-            $role = $this->resolveRole($userAccountId, $authorizationYears);
-            if (!$this->isRoleAllowed($role, $type->roleMin)) {
-                continue;
-            }
-
-            if (!$this->channelEnabled($userAccountId, $type, 'in_app', $role)) {
-                continue;
-            }
-
+        foreach ($this->eligibleRecipientIds($type) as $userAccountId) {
             $recipients[] = ['userAccountId' => $userAccountId, 'memberId' => null];
         }
 
         return $recipients;
+    }
+
+    /**
+     * Whether recipientsForType() would name anybody at all — stopping at
+     * the first account it finds.
+     *
+     * What the attention-points page asks of a type that must leave the
+     * site ({@see NotificationReachAttentionProvider}, issue #1579): the
+     * page is rendered on demand, and the answer is almost always « yes,
+     * the first super-administrator », which this finds without resolving
+     * the role of every other account on the site.
+     */
+    public function hasRecipientForType(string $typeId): bool
+    {
+        $type = $this->findType($typeId);
+        if ($type === null) {
+            return false;
+        }
+
+        foreach ($this->eligibleRecipientIds($type) as $ignored) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * The one rule both methods above apply, account by account.
+     *
+     * @return \Generator<int, int>
+     */
+    private function eligibleRecipientIds(NotificationType $type): \Generator
+    {
+        $authorizationYears = $this->authorizationYears();
+        $withDevice = $type->mustLeaveSite
+            ? $this->pushSubscriptionRepository->findUserAccountIdsWithSubscription()
+            : [];
+
+        foreach ($this->userAccountRepository->findAllIds() as $userAccountId) {
+            $account = null;
+            if ($type->mustLeaveSite) {
+                $account = $this->findAccountSafely($userAccountId);
+                if ($account === null || !$account->isActive) {
+                    continue;
+                }
+            }
+
+            $role = $this->resolveRole($userAccountId, $authorizationYears, $account);
+            if (!$this->isRoleAllowed($role, $type->roleMin)) {
+                continue;
+            }
+
+            if (!$type->mustLeaveSite) {
+                if ($this->channelEnabled($userAccountId, $type, 'in_app', $role)) {
+                    yield $userAccountId;
+                }
+                continue;
+            }
+
+            $preference = $this->preferenceRepository->find($userAccountId, $type->id);
+            $defaultsOn = $role === null || $type->defaultsOnForRole($role);
+            if ($this->resolveChannel($type, 'in_app', $preference, $defaultsOn)
+                || $this->outboundPathOpen($type, $account, $preference, $defaultsOn, $withDevice)) {
+                yield $userAccountId;
+            }
+        }
+    }
+
+    /**
+     * Whether a push or an e-mail of $type can actually reach $account —
+     * a channel switched on AND the means to deliver it (issue #1579).
+     *
+     * A switch alone is not a road. Push is `default_on` for the
+     * operational alerts, so a superadmin who turned « Site » and the
+     * e-mail off without ever subscribing a device kept push « on » and
+     * received nothing, while counting as reached: no journal entry, no
+     * attention point. So push counts only for an account with at least
+     * one subscribed device, and e-mail only for an account with an
+     * address — exactly what {@see sendEmailsForNotifications()} requires
+     * before it sends.
+     *
+     * @param array<int, true> $withDevice accounts with a subscribed device
+     */
+    private function outboundPathOpen(
+        NotificationType $type,
+        ?UserAccount $account,
+        ?NotificationPreference $preference,
+        bool $defaultsOn,
+        array $withDevice
+    ): bool {
+        if ($account === null) {
+            return false;
+        }
+
+        if ($this->resolveChannel($type, 'email', $preference, $defaultsOn) && trim($account->email) !== '') {
+            return true;
+        }
+
+        return isset($withDevice[$account->id]) && $this->resolveChannel($type, 'push', $preference, $defaultsOn);
+    }
+
+    /**
+     * Whether this account has at least one device subscribed to push —
+     * what the preferences page asks to warn an account whose only channel
+     * left on for a type that must leave the site is push (issue #1579).
+     */
+    public function hasPushDevice(int $userAccountId): bool
+    {
+        return $this->pushSubscriptionRepository->hasAnyForUser($userAccountId);
     }
 
     /**
