@@ -122,29 +122,20 @@ class CalendarEventService
         ?Role $viewerRole = null,
         array $staffedSectionIds = []
     ): CalendarEvent {
-        $title = trim($title);
-        $this->validateEventFields($title, $startDate, $endDate);
-        if ($this->calendarService->findById($calendarId) === null) {
-            throw new CalendarException('Calendrier introuvable.');
-        }
-        $this->assertCalendarEditable($calendarId, $viewerRole, $staffedSectionIds);
-
-        $id = $this->eventRepository->create(
+        $event = $this->storeNewEvent(
             $calendarId,
             $title,
             $startDate,
-            $this->emptyToNull($endDate),
-            $this->emptyToNull($startTime),
-            $this->emptyToNull($endTime),
-            $this->emptyToNull($location),
-            $this->emptyToNull($description),
+            $endDate,
+            $startTime,
+            $endTime,
+            $location,
+            $description,
             $createdBy,
-            $autoCreateRetro
+            $autoCreateRetro,
+            $viewerRole,
+            $staffedSectionIds
         );
-        $event = $this->eventRepository->findById($id);
-        \assert($event !== null);
-        $this->notificationService->syncReminderForEvent($event);
-        $this->notificationService->syncActivityReminderForEvent($event);
         // Not for an event already over — recorded after the fact
         // (CalendarNotificationService::dispatchEventNotification()).
         $this->notificationService->dispatchEventPublished($event, $createdBy);
@@ -188,18 +179,54 @@ class CalendarEventService
         Role $viewerRole,
         array $staffedSectionIds
     ): CalendarEvent {
+        return $this->storeNewEvent(
+            $calendarId,
+            $title,
+            $startDate,
+            $endDate,
+            $startTime,
+            $endTime,
+            $location,
+            $description,
+            $createdBy,
+            false,
+            $viewerRole,
+            $staffedSectionIds
+        );
+    }
+
+    /**
+     * What a new event takes, whoever writes it: the checks
+     * (validateEventFields(), the calendar, the caller's right to it), the
+     * row, and its reminders. createEvent() adds the announcement and the
+     * retrospective; the import adds nothing.
+     *
+     * @param int[] $staffedSectionIds
+     * @throws CalendarException
+     */
+    private function storeNewEvent(
+        int $calendarId,
+        string $title,
+        string $startDate,
+        ?string $endDate,
+        ?string $startTime,
+        ?string $endTime,
+        ?string $location,
+        ?string $description,
+        ?int $createdBy,
+        bool $autoCreateRetro,
+        ?Role $viewerRole,
+        array $staffedSectionIds
+    ): CalendarEvent {
         $title = trim($title);
-        $this->validateEventFields($title, $startDate, $endDate);
-        if (mb_strlen($title) > self::MAX_TITLE_LENGTH || mb_strlen((string) $location) > self::MAX_LOCATION_LENGTH) {
-            throw new CalendarException('Le titre ou le lieu est trop long.');
-        }
-        $startTime = $this->emptyToNull($startTime);
-        $endTime = $startTime === null ? null : $this->emptyToNull($endTime);
-        foreach ([$startTime, $endTime] as $time) {
-            if ($time !== null && preg_match('/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/', $time) !== 1) {
-                throw new CalendarException('Heure invalide.');
-            }
-        }
+        [$startTime, $endTime] = $this->validateEventFields(
+            $title,
+            $startDate,
+            $endDate,
+            $startTime,
+            $endTime,
+            $location
+        );
         if ($this->calendarService->findById($calendarId) === null) {
             throw new CalendarException('Calendrier introuvable.');
         }
@@ -215,7 +242,7 @@ class CalendarEventService
             $this->emptyToNull($location),
             $this->emptyToNull($description),
             $createdBy,
-            false
+            $autoCreateRetro
         );
         $event = $this->eventRepository->findById($id);
         \assert($event !== null);
@@ -250,7 +277,14 @@ class CalendarEventService
         }
 
         $title = trim($title);
-        $this->validateEventFields($title, $startDate, $endDate);
+        [$startTime, $endTime] = $this->validateEventFields(
+            $title,
+            $startDate,
+            $endDate,
+            $startTime,
+            $endTime,
+            $location
+        );
         if ($this->calendarService->findById($calendarId) === null) {
             throw new CalendarException('Calendrier introuvable.');
         }
@@ -266,8 +300,8 @@ class CalendarEventService
             $title,
             $startDate,
             $this->emptyToNull($endDate),
-            $this->emptyToNull($startTime),
-            $this->emptyToNull($endTime),
+            $startTime,
+            $endTime,
             $this->emptyToNull($location),
             $this->emptyToNull($description),
             $autoCreateRetro
@@ -370,10 +404,37 @@ class CalendarEventService
         throw new CalendarException('Calendrier introuvable.');
     }
 
-    private function validateEventFields(string $title, string $startDate, ?string $endDate): void
-    {
+    /**
+     * The checks every write applies — by hand, edited or imported (#1511):
+     * the import's length and time rules used to be its own, so a title of
+     * more than 200 characters typed in the dialog reached MySQL/MariaDB and
+     * came back as a 500 rather than a sentence, and an hour the feeds
+     * cannot read could be stored.
+     *
+     * @return array{0: ?string, 1: ?string} the start and end times as they are stored — an end time
+     *     without a start time is dropped, as an all-day event has none
+     * @throws CalendarException
+     */
+    private function validateEventFields(
+        string $title,
+        string $startDate,
+        ?string $endDate,
+        ?string $startTime,
+        ?string $endTime,
+        ?string $location
+    ): array {
         if ($title === '') {
             throw new CalendarException('Le titre est obligatoire.');
+        }
+        if (mb_strlen($title) > self::MAX_TITLE_LENGTH) {
+            throw new CalendarException(
+                'Le titre est trop long (' . self::MAX_TITLE_LENGTH . ' caractères au maximum).'
+            );
+        }
+        if (mb_strlen((string) $location) > self::MAX_LOCATION_LENGTH) {
+            throw new CalendarException(
+                'La localisation est trop longue (' . self::MAX_LOCATION_LENGTH . ' caractères au maximum).'
+            );
         }
         if (!$this->isValidDate($startDate)) {
             throw new CalendarException('Date de début invalide.');
@@ -387,6 +448,40 @@ class CalendarEventService
                 throw new CalendarException('La date de fin doit être postérieure à la date de début.');
             }
         }
+
+        $startTime = $this->emptyToNull($startTime);
+        $endTime = $startTime === null ? null : $this->emptyToNull($endTime);
+        if ($startTime !== null && !self::isValidTime($startTime)) {
+            throw new CalendarException('Heure de début invalide.');
+        }
+        if ($endTime !== null && !self::isValidTime($endTime)) {
+            throw new CalendarException('Heure de fin invalide.');
+        }
+        // On one day the end must not come before the start, compared in
+        // seconds so `10:00` and `10:00:00` are one time.
+        if (
+            $startTime !== null
+            && $endTime !== null
+            && ($endDate === null || $endDate === $startDate)
+            && self::seconds($endTime) < self::seconds($startTime)
+        ) {
+            throw new CalendarException("L'heure de fin doit être postérieure à l'heure de début.");
+        }
+
+        return [$startTime, $endTime];
+    }
+
+    private static function isValidTime(string $value): bool
+    {
+        return preg_match('/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/', $value) === 1;
+    }
+
+    /** `HH:MM` and `HH:MM:SS` alike, as seconds since midnight — for a time isValidTime() accepted. */
+    private static function seconds(string $time): int
+    {
+        $parts = array_map('intval', explode(':', $time));
+
+        return $parts[0] * 3600 + $parts[1] * 60 + ($parts[2] ?? 0);
     }
 
     private function isValidDate(string $value): bool

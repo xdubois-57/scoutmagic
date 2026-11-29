@@ -157,6 +157,20 @@ class IcsBuilderTest extends TestCase
         $this->assertContains('DTEND;TZID=Europe/Brussels:20260406T160000', $lines);
     }
 
+    /**
+     * #1511: a weekend with a start time and none for its end had no DTEND,
+     * and read as an instant on its first day. It ends on its last day at
+     * the start's hour, as a virtual event does.
+     */
+    public function testMultiDayTimedEventWithoutEndTimeEndsOnItsLastDay(): void
+    {
+        $event = $this->makeEvent(startDate: '2026-04-04', endDate: '2026-04-05', startTime: '10:00:00', endTime: null);
+        $lines = $this->lines($this->builder->build('Test', [$event]));
+
+        $this->assertContains('DTSTART;TZID=Europe/Brussels:20260404T100000', $lines);
+        $this->assertContains('DTEND;TZID=Europe/Brussels:20260405T100000', $lines);
+    }
+
     public function testSummaryLocationAndDescriptionArePresent(): void
     {
         $event = $this->makeEvent(title: 'Réunion', location: 'Local Scout', description: 'Prévoir le pique-nique');

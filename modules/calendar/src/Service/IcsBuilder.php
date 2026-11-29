@@ -132,9 +132,16 @@ class IcsBuilder implements \Modules\Calendar\Api\IcsFeedBuilderInterface
             $start = $this->read($event->startDate . ' ' . $event->startTime, new \DateTimeZone(self::TIMEZONE_ID));
             $lines[] = $this->property('DTSTART', $start->format('Ymd\THis'), ['TZID' => self::TIMEZONE_ID]);
 
-            if ($event->endTime !== null) {
-                $endDate = $event->endDate ?? $event->startDate;
-                $end = $this->read($endDate . ' ' . $event->endTime, new \DateTimeZone(self::TIMEZONE_ID));
+            // A stay over several days with a start time and none for its
+            // end ends on its last day at the start's hour (#1511) — the
+            // rule buildVirtualEventBlock() applies. Without a DTEND a
+            // weekend read as an instant on its first day.
+            $endDate = $event->endDate ?? $event->startDate;
+            if ($event->endTime !== null || $endDate !== $event->startDate) {
+                $end = $this->read(
+                    $endDate . ' ' . ($event->endTime ?? $event->startTime),
+                    new \DateTimeZone(self::TIMEZONE_ID)
+                );
                 $lines[] = $this->property('DTEND', $end->format('Ymd\THis'), ['TZID' => self::TIMEZONE_ID]);
             }
         }
