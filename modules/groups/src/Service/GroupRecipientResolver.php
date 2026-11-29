@@ -71,13 +71,87 @@ class GroupRecipientResolver
     private ?MemberAccountResolver $memberAccounts = null;
 
     /**
-     * Everyone who can currently read $group, as dispatch() wants them.
+     * Everyone who can currently read $group, as dispatch() wants them —
+     * each account judged in ITS OWN authorization year (issue #1539).
+     *
+     * The membership read in one year only gives the CANDIDATES: during a
+     * year transition the author of a post is served the staff year while
+     * a family is still served the public one, and a year-less invitation
+     * group resolves its sections in whichever year its reader is in. So
+     * the candidates are gathered in every year a reader can be served
+     * (the actor's, the public one, the staff one), then each account is
+     * kept only if accountsThatCanRead() — the reply path's per-account
+     * question, Service\GroupAccessService::canRead() asked from the
+     * account's side — says its own session would open the group.
+     * Without that, a parent whose child is in the attached section only
+     * in the year being prepared received the post's excerpt for a group
+     * their session refuses, and one whose child is in it in the public
+     * year was never told.
      *
      * @return array<int, array{userAccountId: int, memberId: ?int}>
      */
     public function forGroup(DiscussionGroup $group, int $effectiveScoutYearId): array
     {
-        return $this->toRecipients($this->memberIdsFor($group, $effectiveScoutYearId));
+        $memberIds = [];
+        foreach ($this->candidateYearIds($group, $effectiveScoutYearId) as $yearId) {
+            $memberIds = array_merge($memberIds, $this->memberIdsFor($group, $yearId));
+        }
+
+        return $this->accountsThatCanRead(
+            $group,
+            $effectiveScoutYearId,
+            array_column($this->toRecipients(array_values(array_unique($memberIds))), 'userAccountId')
+        );
+    }
+
+    /**
+     * The account behind $memberId — the one their mail goes to — when
+     * that account can open $group in its own authorization year AND
+     * $memberId is still in the group in that year; null otherwise, or
+     * when the member has no account.
+     *
+     * The audience of a mention and of a reaction (Service\GroupNotificationService::
+     * recipientsForMember()). It used to ask
+     * isCurrentMember() in the ACTOR's year, which during a transition
+     * told a parent about a group their session refuses, and forgot one
+     * it would open (issue #1539).
+     */
+    public function readerAccountForMember(DiscussionGroup $group, int $memberId, int $effectiveScoutYearId): ?int
+    {
+        $accountId = $this->accountIdForMember($memberId);
+        if ($accountId === null) {
+            return null;
+        }
+
+        $yearId = $this->authorizationYearIdFor($accountId, $effectiveScoutYearId);
+        if (!in_array($memberId, $this->memberIdsFor($group, $yearId), true)) {
+            return null;
+        }
+
+        return $this->accountsThatCanRead($group, $effectiveScoutYearId, [$accountId]) !== [] ? $accountId : null;
+    }
+
+    /**
+     * Every year one of $group's readers can be served: the year handed
+     * in, plus — when the composition root wired a ScoutYearResolver —
+     * the public year and the staff year, the two answers
+     * authorizationYearIdFor() can give. A group with a year of its own
+     * resolves its membership in that year whoever reads, so one pass is
+     * enough for it.
+     *
+     * @return int[]
+     */
+    private function candidateYearIds(DiscussionGroup $group, int $effectiveScoutYearId): array
+    {
+        $years = [$effectiveScoutYearId];
+        if ($group->scoutYearId !== null || $this->scoutYearResolver === null) {
+            return $years;
+        }
+
+        $years[] = $this->scoutYearResolver->getEffectiveYear(null, Role::PUBLIC, static fn(int $id): bool => false)->id;
+        $years[] = $this->scoutYearResolver->getEffectiveYear(null, Role::PUBLIC, static fn(int $id): bool => true)->id;
+
+        return array_values(array_unique($years));
     }
 
     /**

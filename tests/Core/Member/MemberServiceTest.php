@@ -374,6 +374,50 @@ class MemberServiceTest extends TestCase
         );
     }
 
+    /**
+     * Issue #1539: the Desk address the member page acts on is the one on
+     * the member's LATEST record, whichever record is open — and none when
+     * that record carries none, never an older record's.
+     */
+    public function testTheCurrentDeskAddressIsTheLatestRecordsEvenWhenItIsEmpty(): void
+    {
+        $encryption = new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $oldRecord = $this->createTestMember('parent-a@example.org');
+        $memberId = $this->memberIdOf($oldRecord);
+        $this->assertSame('parent-a@example.org', $this->service->currentDeskEmailOf($memberId));
+        $this->assertSame($oldRecord, $this->service->currentMemberYearIdOf($memberId));
+
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2026-2027', '2026-09-01', '2027-08-31', 0)");
+        $newYearId = (int) $this->pdo->lastInsertId();
+        $insert = $this->pdo->prepare(
+            'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, email_encrypted, email_blind_index)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        );
+        $insert->execute([
+            $memberId, $newYearId,
+            $encryption->encrypt('John', 'member_years.first_name'), $encryption->encrypt('Doe', 'member_years.last_name'),
+            $encryption->encrypt('parent-b@example.org', 'member_years.email'), $encryption->blindIndex('parent-b@example.org', 'email'),
+        ]);
+        $newRecord = (int) $this->pdo->lastInsertId();
+        $this->assertSame('parent-b@example.org', $this->service->currentDeskEmailOf($memberId));
+        $this->assertSame($newRecord, $this->service->currentMemberYearIdOf($memberId));
+
+        $this->pdo->prepare('UPDATE member_years SET email_encrypted = NULL, email_blind_index = NULL WHERE id = ?')
+            ->execute([$newRecord]);
+        $this->assertNull($this->service->currentDeskEmailOf($memberId), 'removed in Desk: no fallback to last year');
+
+        $this->assertNull($this->service->currentDeskEmailOf(999999));
+        $this->assertNull($this->service->currentMemberYearIdOf(999999));
+    }
+
+    public function testTwoDeskAddressesAreTheSameTheWayLoginMatchesThem(): void
+    {
+        $this->assertTrue(MemberService::isSameDeskAddress(' Parent@Example.org', 'parent@example.org'));
+        $this->assertTrue(MemberService::isSameDeskAddress(null, ''));
+        $this->assertFalse(MemberService::isSameDeskAddress('parent-a@example.org', 'parent-b@example.org'));
+        $this->assertFalse(MemberService::isSameDeskAddress('parent-a@example.org', null));
+    }
+
     private function serviceWithSecondaryEmails(): MemberService
     {
         $encryption = new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));

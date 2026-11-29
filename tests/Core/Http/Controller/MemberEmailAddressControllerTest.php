@@ -110,6 +110,7 @@ class MemberEmailAddressControllerTest extends TestCase
         $token = $this->startSessionWithCsrfToken();
         $this->memberService->method('canAccess')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn($this->makeProfile(42, 'desk@example.org'));
+        $this->memberService->method('currentDeskEmailOf')->willReturn('desk@example.org');
         $this->memberEmailService->expects($this->once())->method('restoreGroupMail')
             ->with(42, $emailId, $emailId === 0 ? 'desk@example.org' : null, 1)->willReturn(true);
         $response = $this->controller->restoreGroupMail(new Request('POST', '/members/1/emails/' . $emailId . '/restore-group-mail',
@@ -689,6 +690,7 @@ class MemberEmailAddressControllerTest extends TestCase
         $this->memberService->method('canAccess')->willReturn(true);
         $this->memberService->method('getMemberProfile')
             ->willReturn($this->makeProfile(42, 'desk@example.com'));
+        $this->memberService->expects($this->once())->method('currentDeskEmailOf')->with(42)->willReturn('desk@example.com');
         $this->memberEmailService->expects($this->once())->method('unblockBounce')
             ->with(42, 0, 'desk@example.com')
             ->willReturn(true);
@@ -763,5 +765,92 @@ class MemberEmailAddressControllerTest extends TestCase
             new Request('POST', '/members/1/emails/5/bounce-unblock', [], ['_csrf_token' => $token], [], []),
             ['id' => '1', 'email_id' => '5']
         );
+    }
+
+    // --- a past year's record bearing another address (issue #1539) ---
+
+    /**
+     * Desk replaced parent A's address with B's this year. B opens last
+     * year's record — every record of the member is theirs (#1101) — which
+     * still prints A's address as the Desk one (id 0). Neither « rétablir
+     * les e-mails groupés » nor « réessayer cette adresse » may then act on
+     * A's mailbox, nor be silently pointed at B's: id 0 is refused with a
+     * sentence that says where to go.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('deskAddressActions')]
+    public function testIdZeroIsRefusedOnAPastRecordBearingAFormerAddress(string $action): void
+    {
+        $token = $this->startSessionWithCsrfToken();
+        $this->memberService->method('canAccess')->willReturn(true);
+        // Last year's record: A's address. The latest record: B's.
+        $this->memberService->method('getMemberProfile')->willReturn($this->makeProfile(42, 'parent-a@example.org'));
+        $this->memberService->expects($this->once())->method('currentDeskEmailOf')->with(42)->willReturn('parent-b@example.org');
+        $this->memberEmailService->expects($this->never())->method('restoreGroupMail');
+        $this->memberEmailService->expects($this->never())->method('unblockBounce');
+
+        $response = $this->controller->$action(
+            new Request('POST', '/members/1/emails/0/x', [], ['_csrf_token' => $token], [], []),
+            ['id' => '1', 'email_id' => '0']
+        );
+
+        $this->assertSame('/members/1', $response->getHeaders()['Location'] ?? null);
+        $this->assertSame(
+            ['type' => 'error', 'message' => MemberEmailAddressController::FORMER_DESK_ADDRESS_MESSAGE],
+            \Core\Http\FlashMessage::get()
+        );
+    }
+
+    /**
+     * A record whose Desk address is still the member's — a past year's
+     * record of a member whose address never changed — behaves as before,
+     * whatever the case or spacing Desk exported it with.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('deskAddressActions')]
+    public function testIdZeroStillActsOnAPastRecordBearingTheCurrentAddress(string $action): void
+    {
+        $token = $this->startSessionWithCsrfToken();
+        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('getMemberProfile')->willReturn($this->makeProfile(42, ' Parent@Example.org'));
+        $this->memberService->method('currentDeskEmailOf')->willReturn('parent@example.org');
+        if ($action === 'restoreGroupMail') {
+            $this->memberEmailService->expects($this->once())->method('restoreGroupMail')
+                ->with(42, 0, 'parent@example.org', 1)->willReturn(true);
+        } else {
+            $this->memberEmailService->expects($this->once())->method('unblockBounce')
+                ->with(42, 0, 'parent@example.org')->willReturn(true);
+        }
+
+        $this->controller->$action(
+            new Request('POST', '/members/1/emails/0/x', [], ['_csrf_token' => $token], [], []),
+            ['id' => '1', 'email_id' => '0']
+        );
+
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+    }
+
+    /**
+     * Desk REMOVED the address since: the latest record carries none. The
+     * old record's address is just as much a former one.
+     */
+    public function testIdZeroIsRefusedWhenTheLatestRecordCarriesNoAddressAnyMore(): void
+    {
+        $token = $this->startSessionWithCsrfToken();
+        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('getMemberProfile')->willReturn($this->makeProfile(42, 'parent-a@example.org'));
+        $this->memberService->method('currentDeskEmailOf')->willReturn(null);
+        $this->memberEmailService->expects($this->never())->method('unblockBounce');
+
+        $this->controller->unblockBounce(
+            new Request('POST', '/members/1/emails/0/bounce-unblock', [], ['_csrf_token' => $token], [], []),
+            ['id' => '1', 'email_id' => '0']
+        );
+
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+    }
+
+    public static function deskAddressActions(): iterable
+    {
+        yield 'rétablir les e-mails groupés' => ['restoreGroupMail'];
+        yield 'réessayer cette adresse' => ['unblockBounce'];
     }
 }
