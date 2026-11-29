@@ -487,6 +487,108 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
     }
 
     /**
+     * Review of #1592: the race the postponement exists for. The purge
+     * holds the account's receivables and is stopped before it holds any
+     * movement — this test holds the year's first one, so the purge waits
+     * on it inside its movements' lock, having locked none yet. Meanwhile
+     * a receivable is created (after the receivables' lock, so outside the
+     * set it holds) and handed an old credit of the year, committed. When
+     * the purge goes on, it finds a payment on a receivable it may not
+     * write: it purges nothing on that account — the movement and the
+     * allocation stay, nothing is frozen on any receivable, not even the
+     * one it does hold — and says so in the journal.
+     */
+    public function testAnAllocationCommittedBetweenTheTwoLocksPostponesTheAccount(): void
+    {
+        $oldYearId = $this->scoutYear('2014-2015', '2014-09-01', '2015-08-31');
+        $accountId = $this->account();
+        $transactions = new TransactionRepository($this->pdo, $this->encryption);
+        $first = $transactions->create(
+            $accountId, $oldYearId, 'ref-1', '2015-01-05', 'Frais', -10.0, null, null, 'import', null
+        );
+        $held = $this->receivable($accountId, $oldYearId, 'Lucie', 4500, 1);
+        $this->credit($accountId, $oldYearId, $held, 45.0);
+        $credit = $transactions->create(
+            $accountId, $oldYearId, 'ref-3', '2015-03-05', 'Virement', 45.0, null, null, 'import', null
+        );
+        FinanceTestHelper::allocationService($this->pdo, $this->encryption)->reconcileAccount($accountId);
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM finance_receivable_allocations')->fetchColumn(),
+            'the premise: the held receivable is paid by a movement of the year'
+        );
+        $this->assertSame(
+            $first,
+            (int) $this->pdo->query("SELECT MIN(id) FROM finance_transactions WHERE fiscal_year_id = {$oldYearId}")
+                ->fetchColumn(),
+            'the premise: the movement held here is the first the purge locks'
+        );
+        $holder = self::productionEngineConnection((string) $this->pdo->query('SELECT DATABASE()')->fetchColumn())
+            ->getPdo();
+        $holder->beginTransaction();
+        $holder->prepare('SELECT id FROM finance_transactions WHERE id = ? FOR UPDATE')->execute([$first]);
+
+        $purge = $this->purgeProcess();
+        $this->awaitLockWait(
+            'SELECT id FROM finance_transactions WHERE account_id = ? AND fiscal_year_id = ?',
+            'the purge did not stop on the movements, past the receivables',
+            $purge
+        );
+        $allocation = $this->allocationProcess($accountId, $credit, '2000000003');
+        $allocated = stream_get_contents($allocation['out']);
+        $allocationErrors = stream_get_contents($allocation['err']);
+        proc_close($allocation['process']);
+        $this->assertSame("ALLOCATED\n", $allocated, 'the gesture went through between the two locks: ' . $allocationErrors);
+
+        $holder->rollBack();
+        $purged = stream_get_contents($purge['out']);
+        $purgeErrors = stream_get_contents($purge['err']);
+        proc_close($purge['process']);
+
+        $this->assertSame("PURGED\n", $purged, $purgeErrors);
+        $this->assertSame(
+            3,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM finance_transactions')->fetchColumn(),
+            'nothing purged on that account'
+        );
+        $late = (int) $this->pdo->query('SELECT id FROM finance_expected_receivables WHERE source_reference_id = 99')
+            ->fetchColumn();
+        $statement = $this->pdo->prepare(
+            'SELECT amount_cents FROM finance_receivable_allocations WHERE transaction_id = ? AND receivable_id = ?'
+        );
+        $statement->execute([$credit, $late]);
+        $this->assertSame(4500, (int) $statement->fetchColumn(), 'the late payment is still on file');
+        $this->assertSame(
+            2,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM finance_receivable_allocations')->fetchColumn()
+        );
+        $this->assertSame(
+            '0',
+            (string) $this->pdo->query(
+                'SELECT SUM(purged_allocated_cents + purged_surplus_cents + purged_refunded_cents
+                            + purged_held_surplus_cents)
+                 FROM finance_expected_receivables WHERE account_id = ' . $accountId
+            )->fetchColumn(),
+            'nothing frozen on any receivable of the account'
+        );
+        $postponed = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE category = 'finance' AND event_type = 'movements_purge_postponed'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $postponed);
+        $this->assertSame('warning', $postponed[0]['level']);
+        // assertEquals: MariaDB keeps a JSON column's keys in its own order.
+        $this->assertEquals(
+            ['fiscal_year_id' => $oldYearId, 'account_id' => $accountId],
+            json_decode((string) $postponed[0]['context'], true)
+        );
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'movements_purged'")
+                ->fetchColumn()
+        );
+    }
+
+    /**
      * The real purge, run in a process of its own.
      *
      * @return array{process: resource, out: resource, err: resource, connection: int}
