@@ -18,8 +18,13 @@ use PHPUnit\Framework\TestCase;
  * CronPassSingleFlightTest): every construct that writes to stdout — the
  * output statements, the printing functions, an `exit`/`die` given
  * anything but an integer status, a stream opened on stdout, inline HTML
- * outside the PHP tags — is refused anywhere in the file. A
- * real error still reaches stderr, which PHP writes on its own.
+ * outside the PHP tags — is refused anywhere in the file. A real error
+ * still reaches stderr, which PHP writes on its own.
+ *
+ * Each detector returns what it found rather than asserting, so the same
+ * detectors run once on the file (nothing found) and once on a sample that
+ * prints in every one of those ways (each found): a detector broken into
+ * finding nothing fails the second run instead of passing the first.
  */
 final class CronEntryPointIsSilentTest extends TestCase
 {
@@ -28,63 +33,35 @@ final class CronEntryPointIsSilentTest extends TestCase
         'readfile', 'fpassthru', 'passthru', 'flush', 'ob_end_flush', 'ob_flush',
     ];
 
-    /** @var list<array{0: int, 1: string, 2: int}|string> */
-    private array $tokens;
-
-    protected function setUp(): void
-    {
-        $source = @file_get_contents(dirname(__DIR__, 2) . '/public/cron.php');
-        $this->assertNotFalse($source, 'public/cron.php must be readable');
-        $this->tokens = array_values(token_get_all($source));
-    }
+    private const SAMPLE = <<<'PHP'
+        <?php
+        echo 'a';
+        print 'b';
+        printf('%s', 'c');
+        $logger->printf('not a print');
+        fwrite(STDOUT, 'd');
+        $out = fopen('php://output', 'w');
+        exit;
+        exit();
+        exit(1);
+        exit('Site not initialized.');
+        ?>
+        inline
+        PHP;
 
     public function testNoOutputStatement(): void
     {
-        foreach ($this->tokens as $token) {
-            if (!is_array($token)) {
-                continue;
-            }
-            $this->assertNotContains(
-                $token[0],
-                [T_ECHO, T_PRINT, T_OPEN_TAG_WITH_ECHO, T_INLINE_HTML],
-                sprintf('public/cron.php line %d writes to stdout (%s): one cron email per pass', $token[2], token_name($token[0]))
-            );
-        }
+        $this->assertSame([], self::outputStatements(self::cronTokens()));
     }
 
     public function testNoPrintingFunctionCall(): void
     {
-        foreach ($this->tokens as $index => $token) {
-            if (!is_array($token) || $token[0] !== T_STRING) {
-                continue;
-            }
-            if (!in_array(strtolower($token[1]), self::PRINTING_FUNCTIONS, true)) {
-                continue;
-            }
-            $this->assertFalse(
-                $this->isCall($index),
-                sprintf('public/cron.php line %d calls %s(), which prints to stdout', $token[2], $token[1])
-            );
-        }
+        $this->assertSame([], self::printingCalls(self::cronTokens()));
     }
 
     public function testNoStreamOnStdout(): void
     {
-        foreach ($this->tokens as $token) {
-            if (!is_array($token)) {
-                continue;
-            }
-            if ($token[0] === T_STRING && strtoupper($token[1]) === 'STDOUT') {
-                $this->fail(sprintf('public/cron.php line %d writes to STDOUT', $token[2]));
-            }
-            if ($token[0] === T_CONSTANT_ENCAPSED_STRING) {
-                $this->assertDoesNotMatchRegularExpression(
-                    '#php://(stdout|output)#i',
-                    $token[1],
-                    sprintf('public/cron.php line %d opens a stream on stdout', $token[2])
-                );
-            }
-        }
+        $this->assertSame([], self::stdoutStreams(self::cronTokens()));
     }
 
     /**
@@ -94,108 +71,154 @@ final class CronEntryPointIsSilentTest extends TestCase
      */
     public function testNoExitThatPrints(): void
     {
-        foreach ($this->tokens as $index => $token) {
+        $this->assertSame([], self::printingExits(self::cronTokens()));
+    }
+
+    /**
+     * The same detectors on a sample that prints in each of those ways:
+     * every one is found, on its line, and the forms that print nothing —
+     * a method that happens to be called printf, a bare or integer exit —
+     * are not.
+     */
+    public function testEachDetectorFindsWhatItLooksFor(): void
+    {
+        $tokens = array_values(token_get_all(self::SAMPLE));
+
+        $this->assertSame(['line 2: T_ECHO', 'line 3: T_PRINT', 'line 13: T_INLINE_HTML'], self::outputStatements($tokens));
+        $this->assertSame(['line 4: printf()'], self::printingCalls($tokens));
+        $this->assertSame(['line 6: STDOUT', "line 7: 'php://output'"], self::stdoutStreams($tokens));
+        $this->assertSame(['line 11: exit()'], self::printingExits($tokens));
+    }
+
+    /**
+     * @return list<array{0: int, 1: string, 2: int}|string>
+     */
+    private static function cronTokens(): array
+    {
+        $source = @file_get_contents(dirname(__DIR__, 2) . '/public/cron.php');
+        self::assertNotFalse($source, 'public/cron.php must be readable');
+
+        return array_values(token_get_all($source));
+    }
+
+    /**
+     * @param list<array{0: int, 1: string, 2: int}|string> $tokens
+     * @return list<string>
+     */
+    private static function outputStatements(array $tokens): array
+    {
+        $found = [];
+        foreach ($tokens as $token) {
+            if (is_array($token) && in_array($token[0], [T_ECHO, T_PRINT, T_OPEN_TAG_WITH_ECHO, T_INLINE_HTML], true)) {
+                $found[] = sprintf('line %d: %s', $token[2], token_name($token[0]));
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * @param list<array{0: int, 1: string, 2: int}|string> $tokens
+     * @return list<string>
+     */
+    private static function printingCalls(array $tokens): array
+    {
+        $found = [];
+        foreach ($tokens as $index => $token) {
+            if (!is_array($token) || $token[0] !== T_STRING) {
+                continue;
+            }
+            if (!in_array(strtolower($token[1]), self::PRINTING_FUNCTIONS, true)) {
+                continue;
+            }
+            $previous = self::significant($tokens, $index, -1);
+            $isMember = is_array($previous)
+                && in_array($previous[0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON, T_FUNCTION], true);
+            if (!$isMember && self::significant($tokens, $index, 1) === '(') {
+                $found[] = sprintf('line %d: %s()', $token[2], $token[1]);
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * @param list<array{0: int, 1: string, 2: int}|string> $tokens
+     * @return list<string>
+     */
+    private static function stdoutStreams(array $tokens): array
+    {
+        $found = [];
+        foreach ($tokens as $token) {
+            if (!is_array($token)) {
+                continue;
+            }
+            if ($token[0] === T_STRING && strtoupper($token[1]) === 'STDOUT') {
+                $found[] = sprintf('line %d: STDOUT', $token[2]);
+            }
+            if ($token[0] === T_CONSTANT_ENCAPSED_STRING && preg_match('#php://(stdout|output)#i', $token[1]) === 1) {
+                $found[] = sprintf('line %d: %s', $token[2], $token[1]);
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * An exit whose argument is anything but an integer literal: a string,
+     * a variable, an expression — what PHP prints rather than returns as
+     * the status.
+     *
+     * @param list<array{0: int, 1: string, 2: int}|string> $tokens
+     * @return list<string>
+     */
+    private static function printingExits(array $tokens): array
+    {
+        $found = [];
+        foreach ($tokens as $index => $token) {
             if (!is_array($token) || $token[0] !== T_EXIT) {
                 continue;
             }
-            $this->assertFalse(
-                $this->exitPrints($index),
-                sprintf('public/cron.php line %d passes %s() something other than an integer status, which it prints', $token[2], $token[1])
-            );
-        }
-    }
-
-    /**
-     * The guard itself: a file that prints is caught, so a passing run is
-     * not a tokenizer that matched nothing.
-     */
-    public function testThePrintingConstructsAreRecognised(): void
-    {
-        $tokens = token_get_all("<?php\necho 'x';\nprint 'y';\nprintf('%s', 'z');\n");
-        $kinds = array_map(static fn ($t) => is_array($t) ? $t[0] : null, $tokens);
-        $this->assertContains(T_ECHO, $kinds);
-        $this->assertContains(T_PRINT, $kinds);
-        $names = array_map(static fn ($t) => is_array($t) && $t[0] === T_STRING ? $t[1] : null, $tokens);
-        $this->assertContains('printf', $names);
-
-        $this->tokens = array_values(token_get_all("<?php\nexit;\nexit();\nexit(1);\nexit('Site not initialized.');\n"));
-        $exits = array_keys(array_filter($this->tokens, static fn ($t) => is_array($t) && $t[0] === T_EXIT));
-        $this->assertSame(
-            [false, false, false, true],
-            array_map(fn (int $i): bool => $this->exitPrints($i), $exits)
-        );
-    }
-
-    /**
-     * Whether the exit at $index has an argument other than an integer
-     * literal: a string, a variable, an expression — anything PHP would
-     * print rather than return as the status.
-     */
-    private function exitPrints(int $index): bool
-    {
-        if ($this->significant($index, 1) !== '(') {
-            return false;
-        }
-        $offset = $this->offsetOfNext($index, '(');
-        $argument = $this->significant($offset, 1);
-        if ($argument === ')') {
-            return false;
-        }
-        if (is_array($argument) && $argument[0] === T_LNUMBER) {
-            return $this->significant($this->offsetOfToken($offset, $argument), 1) !== ')';
-        }
-
-        return true;
-    }
-
-    private function offsetOfNext(int $index, string $char): int
-    {
-        for ($i = $index + 1; isset($this->tokens[$i]); $i++) {
-            if ($this->tokens[$i] === $char) {
-                return $i;
+            $open = self::significantIndex($tokens, $index, 1);
+            if ($open === null || $tokens[$open] !== '(') {
+                continue;
+            }
+            $argument = self::significantIndex($tokens, $open, 1);
+            if ($argument === null || $tokens[$argument] === ')') {
+                continue;
+            }
+            $isStatus = is_array($tokens[$argument]) && $tokens[$argument][0] === T_LNUMBER
+                && self::significant($tokens, $argument, 1) === ')';
+            if (!$isStatus) {
+                $found[] = sprintf('line %d: %s()', $token[2], strtolower($token[1]));
             }
         }
 
-        return $index;
+        return $found;
     }
 
     /**
-     * @param array{0: int, 1: string, 2: int} $token
-     */
-    private function offsetOfToken(int $from, array $token): int
-    {
-        for ($i = $from + 1; isset($this->tokens[$i]); $i++) {
-            if ($this->tokens[$i] === $token) {
-                return $i;
-            }
-        }
-
-        return $from;
-    }
-
-    private function isCall(int $index): bool
-    {
-        $previous = $this->significant($index, -1);
-        if (is_array($previous) && in_array($previous[0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON, T_FUNCTION], true)) {
-            return false;
-        }
-        $next = $this->significant($index, 1);
-
-        return $next === '(';
-    }
-
-    /**
+     * @param list<array{0: int, 1: string, 2: int}|string> $tokens
      * @return array{0: int, 1: string, 2: int}|string|null
      */
-    private function significant(int $index, int $step): array|string|null
+    private static function significant(array $tokens, int $index, int $step): array|string|null
     {
-        for ($i = $index + $step; isset($this->tokens[$i]); $i += $step) {
-            $token = $this->tokens[$i];
-            if (is_array($token) && in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+        $at = self::significantIndex($tokens, $index, $step);
+
+        return $at === null ? null : $tokens[$at];
+    }
+
+    /**
+     * @param list<array{0: int, 1: string, 2: int}|string> $tokens
+     */
+    private static function significantIndex(array $tokens, int $index, int $step): ?int
+    {
+        for ($i = $index + $step; isset($tokens[$i]); $i += $step) {
+            if (is_array($tokens[$i]) && in_array($tokens[$i][0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
                 continue;
             }
 
-            return $token;
+            return $i;
         }
 
         return null;
