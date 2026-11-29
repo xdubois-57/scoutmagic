@@ -775,7 +775,8 @@ class GroupNotificationServiceTest extends TestCase
      * Asked in the author's year, the three audiences used to tell the
      * second parent and forget the first.
      *
-     * @return array{group: DiscussionGroup, staffYear: int, chief: array{account: int, member: int},
+     * @return array{group: DiscussionGroup, staffYear: int, publicYear: int, section: int,
+     *     chief: array{account: int, member: int},
      *     current: array{account: int, member: int}, future: array{account: int, member: int}}
      */
     private function transition(): array
@@ -810,6 +811,8 @@ class GroupNotificationServiceTest extends TestCase
         return [
             'group' => $group,
             'staffYear' => $staffYearId,
+            'publicYear' => $publicYearId,
+            'section' => $sectionId,
             'chief' => ['account' => $this->accountFor('chef@test.be'), 'member' => $chief],
             'current' => ['account' => $this->accountFor('actuel@test.be'), 'member' => $currentChild],
             'future' => ['account' => $this->accountFor('futur@test.be'), 'member' => $futureChild],
@@ -863,6 +866,64 @@ class GroupNotificationServiceTest extends TestCase
         }
 
         $this->assertSame([$t['current']['account']], $this->recipientsOf('groups.reaction_received'));
+    }
+
+    /**
+     * Desk gave a member another address in the year being prepared:
+     * « ancien » on this year's record, « nouveau » on next year's. The
+     * child is in the section this year. The parent behind « ancien » is
+     * served the public year, in which their address reaches the child —
+     * their session opens the group. The latest record's account
+     * (« nouveau »), served the public year too, reaches nobody in it.
+     * Only « ancien » may be told, and used never to be a candidate at all.
+     *
+     * @return array{t: array{group: DiscussionGroup, staffYear: int, publicYear: int, section: int,
+     *     chief: array{account: int, member: int}, current: array{account: int, member: int},
+     *     future: array{account: int, member: int}}, member: int, former: int, latest: int}
+     */
+    private function transitionWithAReplacedDeskAddress(): array
+    {
+        $t = $this->transition();
+        $child = GroupsTestHelper::createMemberWithPeriod($this->pdo, 'MOVED', $t['section'], $t['publicYear']);
+        $this->recordIn($child, 'ancien@test.be', $t['publicYear']);
+        $this->recordIn($child, 'nouveau@test.be', $t['staffYear']);
+
+        return [
+            't' => $t,
+            'member' => $child,
+            'former' => $this->accountFor('ancien@test.be'),
+            'latest' => $this->accountFor('nouveau@test.be'),
+        ];
+    }
+
+    public function testAPostDuringATransitionReachesTheParentTheReadersYearStillCarries(): void
+    {
+        $r = $this->transitionWithAReplacedDeskAddress();
+        $t = $r['t'];
+        $id = GroupsTestHelper::createPostAt(
+            $this->pdo, $t['group']->id, 'Départ samedi 9 h', '2026-08-20 10:00:00', $t['chief']['account'], $t['chief']['member']
+        );
+        $post = $this->postRepo->findById($id);
+        \assert($post !== null);
+
+        $this->transitionService()->postPublished($t['group'], $post, $t['staffYear']);
+
+        $this->assertSame(
+            $this->sorted([$t['current']['account'], $r['former']]),
+            $this->recipientsOf('groups.post_published')
+        );
+    }
+
+    public function testAMentionDuringATransitionReachesTheParentTheReadersYearStillCarries(): void
+    {
+        $r = $this->transitionWithAReplacedDeskAddress();
+        $t = $r['t'];
+
+        $this->transitionService()->mentioned(
+            $t['group'], 1, [$r['member']], 'Merci @Mowgli', false, $t['chief']['account'], $t['staffYear']
+        );
+
+        $this->assertSame([$r['former']], $this->recipientsOf('groups.mentioned'));
     }
 
     private int $staffYearId = 0;

@@ -795,7 +795,7 @@ class MemberEmailAddressControllerTest extends TestCase
 
         $this->assertSame('/members/1', $response->getHeaders()['Location'] ?? null);
         $this->assertSame(
-            ['type' => 'error', 'message' => MemberEmailAddressController::FORMER_DESK_ADDRESS_MESSAGE],
+            ['type' => 'error', 'message' => MemberEmailService::FORMER_DESK_ADDRESS_MESSAGE],
             \Core\Http\FlashMessage::get()
         );
     }
@@ -846,6 +846,43 @@ class MemberEmailAddressControllerTest extends TestCase
         );
 
         $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+    }
+
+    /**
+     * The same former address named by the id of its Desk-sourced row,
+     * which survives until the next import (issue #1100). The controller
+     * hands that id to the service untouched — no Desk address read off
+     * the record, no check of its own — and says the service's refusal
+     * as it says the one for id 0: nothing changed, go to the current
+     * record. The refusal itself is MemberEmailServiceTest's
+     * testADeskRowOfAFormerAddress* cases, over a real database.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('deskAddressActions')]
+    public function testAPositiveIdOfAFormerDeskRowIsRefusedWithTheSameSentence(string $action): void
+    {
+        $token = $this->startSessionWithCsrfToken();
+        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('getMemberProfile')->willReturn($this->makeProfile(42, 'parent-b@example.org'));
+        $this->memberService->expects($this->never())->method('currentDeskEmailOf');
+        $refusal = new MemberEmailException(MemberEmailService::FORMER_DESK_ADDRESS_MESSAGE);
+        if ($action === 'restoreGroupMail') {
+            $this->memberEmailService->expects($this->once())->method('restoreGroupMail')
+                ->with(42, 7, null, 1)->willThrowException($refusal);
+        } else {
+            $this->memberEmailService->expects($this->once())->method('unblockBounce')
+                ->with(42, 7, null)->willThrowException($refusal);
+        }
+
+        $response = $this->controller->$action(
+            new Request('POST', '/members/1/emails/7/x', [], ['_csrf_token' => $token], [], []),
+            ['id' => '1', 'email_id' => '7']
+        );
+
+        $this->assertSame('/members/1', $response->getHeaders()['Location'] ?? null);
+        $this->assertSame(
+            ['type' => 'error', 'message' => MemberEmailService::FORMER_DESK_ADDRESS_MESSAGE],
+            \Core\Http\FlashMessage::get()
+        );
     }
 
     public static function deskAddressActions(): iterable

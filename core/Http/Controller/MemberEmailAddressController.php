@@ -43,16 +43,6 @@ class MemberEmailAddressController extends AbstractController
      */
     private const SELF_ONLY_MESSAGE = 'Vous ne pouvez gérer que vos propres adresses e-mail.';
 
-    /**
-     * Said when id 0 — the Desk address — is posted from a record whose
-     * Desk address is no longer the member's (issue #1539): nothing is
-     * changed, and the reader is sent to the record that shows the
-     * address the member has now.
-     */
-    public const FORMER_DESK_ADDRESS_MESSAGE = 'L’adresse importée depuis Desk sur cette fiche d’une année passée '
-        . 'n’est plus l’adresse actuelle de ce membre : rien n’a été modifié. Ouvrez sa fiche actuelle pour '
-        . 'gérer ses adresses.';
-
     public function __construct(
         protected Environment $twig,
         private MemberEmailService $memberEmailService,
@@ -352,6 +342,9 @@ class MemberEmailAddressController extends AbstractController
      * a sentence rather than silently pointed at another address than
      * the one the page showed. When the two are the same — any record of
      * a member whose address never changed — nothing differs from before.
+     * A positive id naming a Desk-sourced row of a former address is the
+     * same situation reached another way, and MemberEmailService refuses
+     * it itself, with the same sentence.
      *
      * A profile that has gone between this read and the one
      * requireOwnMemberId() already made is a member deleted mid-request:
@@ -370,7 +363,7 @@ class MemberEmailAddressController extends AbstractController
 
         $current = $this->memberService->currentDeskEmailOf($memberId);
         if (!MemberService::isSameDeskAddress($onRecord, $current)) {
-            throw new MemberEmailException(self::FORMER_DESK_ADDRESS_MESSAGE);
+            throw new MemberEmailException(MemberEmailService::FORMER_DESK_ADDRESS_MESSAGE);
         }
 
         return $current;

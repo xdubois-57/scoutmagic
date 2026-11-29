@@ -88,19 +88,35 @@ class GroupRecipientResolver
      * their session refuses, and one whose child is in it in the public
      * year was never told.
      *
+     * **Each candidate year brings the Desk account its members have in
+     * THAT year**, besides the account their mail goes to now
+     * (accountIdForMember(), the latest record's). Desk may give a member
+     * another address in the year being prepared than in the public one:
+     * the latest record's account is then the new parent's, served the
+     * public year in which it reaches nobody, and the parent whose address
+     * the public year still carries — whose session opens the group — was
+     * never even a candidate. Adding candidates never widens the audience:
+     * accountsThatCanRead() alone decides who is kept.
+     *
      * @return array<int, array{userAccountId: int, memberId: ?int}>
      */
     public function forGroup(DiscussionGroup $group, int $effectiveScoutYearId): array
     {
         $memberIds = [];
+        $yearAccountIds = [];
         foreach ($this->candidateYearIds($group, $effectiveScoutYearId) as $yearId) {
-            $memberIds = array_merge($memberIds, $this->memberIdsFor($group, $yearId));
+            $inYear = $this->memberIdsFor($group, $yearId);
+            $memberIds = array_merge($memberIds, $inYear);
+            $yearAccountIds = array_merge($yearAccountIds, array_values($this->deskAccountIdsInYear($inYear, $yearId)));
         }
 
         return $this->accountsThatCanRead(
             $group,
             $effectiveScoutYearId,
-            array_column($this->toRecipients(array_values(array_unique($memberIds))), 'userAccountId')
+            [
+                ...array_column($this->toRecipients(array_values(array_unique($memberIds))), 'userAccountId'),
+                ...$yearAccountIds,
+            ]
         );
     }
 
@@ -115,20 +131,70 @@ class GroupRecipientResolver
      * isCurrentMember() in the ACTOR's year, which during a transition
      * told a parent about a group their session refuses, and forgot one
      * it would open (issue #1539).
+     *
+     * The account their mail goes to is asked first; when it fails, the
+     * Desk account the member has in each candidate year is asked next —
+     * the parent whose address the public year still carries, when Desk
+     * gave the year being prepared another one (see forGroup()).
      */
     public function readerAccountForMember(DiscussionGroup $group, int $memberId, int $effectiveScoutYearId): ?int
     {
-        $accountId = $this->accountIdForMember($memberId);
-        if ($accountId === null) {
-            return null;
+        // The account their mail goes to first, then — as in forGroup() —
+        // the Desk account the member has in each year a reader can be
+        // served: the first of them that passes both tests is the one told.
+        $candidates = [$this->accountIdForMember($memberId)];
+        foreach ($this->candidateYearIds($group, $effectiveScoutYearId) as $yearId) {
+            $candidates[] = $this->deskAccountIdsInYear([$memberId], $yearId)[$memberId] ?? null;
         }
 
-        $yearId = $this->authorizationYearIdFor($accountId, $effectiveScoutYearId);
-        if (!in_array($memberId, $this->memberIdsFor($group, $yearId), true)) {
-            return null;
+        foreach (array_unique(array_filter($candidates, static fn(?int $id): bool => $id !== null)) as $accountId) {
+            $yearId = $this->authorizationYearIdFor($accountId, $effectiveScoutYearId);
+            if (
+                in_array($memberId, $this->memberIdsFor($group, $yearId), true)
+                && $this->accountsThatCanRead($group, $effectiveScoutYearId, [$accountId]) !== []
+            ) {
+                return $accountId;
+            }
         }
 
-        return $this->accountsThatCanRead($group, $effectiveScoutYearId, [$accountId]) !== [] ? $accountId : null;
+        return null;
+    }
+
+    /**
+     * The account behind each of these members' Desk address IN THIS
+     * YEAR — their record of that year, not their latest one — for the
+     * members that have a record and an account. Two batched queries,
+     * whatever the number of members; no address is decrypted.
+     *
+     * @param int[] $memberIds
+     * @return array<int, int> member id => account id
+     */
+    private function deskAccountIdsInYear(array $memberIds, int $scoutYearId): array
+    {
+        if ($memberIds === []) {
+            return [];
+        }
+
+        $indexByMember = [];
+        foreach ($this->memberYearRepository->findAllByMemberIds($memberIds, $scoutYearId) as $row) {
+            $index = (string) ($row['email_blind_index'] ?? '');
+            if ($index !== '') {
+                $indexByMember[(int) $row['member_id']] = $index;
+            }
+        }
+        if ($indexByMember === []) {
+            return [];
+        }
+
+        $accountByIndex = $this->userAccountRepository->findIdsByBlindIndexes(array_values($indexByMember));
+        $accounts = [];
+        foreach ($indexByMember as $memberId => $index) {
+            if (isset($accountByIndex[$index])) {
+                $accounts[$memberId] = $accountByIndex[$index];
+            }
+        }
+
+        return $accounts;
     }
 
     /**

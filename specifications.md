@@ -512,7 +512,8 @@ A section with no member in the public scout year nor in any later one becomes i
   Staff d'U when member profiles are involved. Desk links use the address on the current public-year profile.
   On a past year's record whose Desk address has since been replaced or removed, the card shows that former
   address without its state or buttons, with « Ouvrir la fiche actuelle »; restoring group mail or lifting a bounce
-  block for it is refused (issue #1539).
+  block for a Desk address that is no longer the member's current one is refused, however the request names it
+  (issue #1539).
 
 ## 9. Scheduler
 
