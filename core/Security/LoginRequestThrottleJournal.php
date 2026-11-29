@@ -73,7 +73,12 @@ final class LoginRequestThrottleJournal
             // The line was not written, so the hour is not spent: the next
             // refusal tries again. The caller decides what the failure costs
             // the answer (nothing, on the request forms).
-            $this->notices->release($mechanism, $emailBlindIndex);
+            // A release that fails too must not hide why the line was not
+            // written: the claim then simply waits out its hour.
+            try {
+                $this->notices->release($mechanism, $emailBlindIndex);
+            } catch (\Throwable) {
+            }
 
             throw $e;
         }

@@ -220,6 +220,23 @@ class LoginRequestThrottleJournalTest extends TestCase
         $this->assertSame([['magic_link', null]], $this->throttleLines());
     }
 
+    public function testAReleaseThatFailsTooKeepsTheJournalFailure(): void
+    {
+        $failing = $this->createStub(JournalService::class);
+        $failing->method('log')->willThrowException(new \RuntimeException('journal down'));
+        $notices = $this->createStub(LoginRequestThrottleRepository::class);
+        $notices->method('claimNotice')->willReturn(true);
+        $notices->method('release')->willThrowException(new \LogicException('release down'));
+        $throttle = new LoginRequestThrottleJournal($notices);
+
+        try {
+            $throttle->record($failing, LoginRequestThrottleJournal::MECHANISM_MAGIC_LINK, str_repeat('f', 64));
+            $this->fail('the journal failure reaches the caller');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('journal down', $e->getMessage());
+        }
+    }
+
     /** @return list<array{mixed, int|null}> [mechanism, account id] per line */
     private function throttleLines(): array
     {
