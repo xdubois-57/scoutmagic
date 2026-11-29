@@ -1114,6 +1114,15 @@ function scoutmagicBootstrapScheduler(
         // And the mail already associated whose receipt was never filed,
         // walked once, until a run finds nothing left.
         \Modules\Finance\Task\CatchUpMailReceiptsHandler::bootstrap($schedulerService, $settingService);
+        // The three chains that used to be armed by « Configuration >
+        // Finances » alone (issue #1445), a superadmin page a unit may
+        // never open: the nightly reconciliation FamilyPaymentService
+        // relies on, the monthly movement retention, and the daily
+        // campaign-file retention — an RGPD promise. Their first runs keep
+        // the moments that page gave them.
+        \Modules\Finance\Task\ReconcileReceivablesHandler::bootstrap($schedulerService);
+        $schedulerService->seed('finance', 'purge_old_movements', 'monthly', '+1 month');
+        \Modules\Finance\Task\PurgeCampaignFilesHandler::bootstrap($schedulerService);
     }
 
     // The mailing queue's chain, started again when messages wait and no

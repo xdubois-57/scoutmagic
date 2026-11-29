@@ -9391,7 +9391,7 @@ if ($isEnabled('finance')) {
     );
     $frontController->registerController(
         \Modules\Finance\Controller\ConfigController::class,
-        new \Modules\Finance\Controller\ConfigController($twig, $financeService, $schedulerService)
+        new \Modules\Finance\Controller\ConfigController($twig, $financeService)
     );
     $frontController->registerController(
         \Modules\Finance\Controller\ConfigAccountController::class,
