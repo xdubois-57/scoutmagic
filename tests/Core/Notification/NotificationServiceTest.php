@@ -1040,4 +1040,266 @@ class NotificationServiceTest extends TestCase
         $record = $this->notificationRepository->findById($notificationId);
         $this->assertTrue($record === null || $record->emailSentAt === null);
     }
+
+    // --- Types that must leave the site (issue #1579) ---
+
+    /**
+     * The service as the composition root builds it for these tests: the
+     * real role resolver, so `role_min: superadmin` is judged rather than
+     * waved through, a real mailer factory over a recording transport, and
+     * a WebPush that records what it is asked to queue.
+     *
+     * @param \ArrayObject<int, string> $mailed every address a message left for
+     * @param \ArrayObject<int, string> $pushed every push payload queued
+     */
+    private function alertService(\ArrayObject $mailed, \ArrayObject $pushed): NotificationService
+    {
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2025-2026', '2025-09-01', '2026-08-31', 1)");
+        // A zero-width window is no quiet hours at all: the push goes now,
+        // whatever the hour the suite runs at (the default is 22:00–07:00).
+        $this->settingService->register('notifications_quiet_hours_start', '12:00', 'text', 'L', 'D');
+        $this->settingService->register('notifications_quiet_hours_end', '12:00', 'text', 'L', 'D');
+
+        $mailService = $this->createStub(MailService::class);
+        $mailService->method('send')->willReturnCallback(static function (string $to) use ($mailed): void {
+            $mailed[] = $to;
+        });
+        $webPush = $this->createStub(WebPush::class);
+        $webPush->method('queueNotification')->willReturnCallback(
+            static function ($subscription, ?string $payload = null) use ($pushed): bool {
+                $pushed[] = (string) $payload;
+
+                return true;
+            }
+        );
+        $journal = new JournalService(new JournalRepository($this->pdo));
+
+        return new NotificationService(
+            $this->notificationRepository,
+            $this->subscriptionRepository,
+            $this->preferenceRepository,
+            $webPush,
+            $this->settingService,
+            $journal,
+            new SchedulerService($this->schedulerRepository),
+            $this->userAccountRepository,
+            new RoleResolver(new MemberYearRepository($this->pdo), $this->encryption, $this->pdo),
+            new \Core\Config\ScoutYearService($this->pdo),
+            null,
+            new \Core\Notification\NotificationMailerFactory($mailService, $this->pdo, $this->settingService, $journal)
+        );
+    }
+
+    private function createSuperAdmin(bool $active = true): int
+    {
+        $email = 'super_' . uniqid() . '@test.example';
+        $stmt = $this->pdo->prepare(
+            'INSERT INTO user_accounts (email_encrypted, email_blind_index, is_super_admin, is_active) VALUES (?, ?, 1, ?)'
+        );
+        $stmt->execute([
+            $this->encryption->encrypt($email, 'user_accounts.email'),
+            $this->encryption->blindIndex($email, 'email'),
+            $active ? 1 : 0,
+        ]);
+        $id = (int) $this->pdo->lastInsertId();
+        // A device, so a push resolved on has somewhere to go.
+        $this->subscriptionRepository->create($id, 'https://93.184.216.34/send/' . uniqid(), 'auth-key', 'p256dh-key', 'Téléphone');
+
+        return $id;
+    }
+
+    private function setChannels(int $userAccountId, string $typeId, bool $inApp, bool $push, bool $email): void
+    {
+        $this->preferenceRepository->setChannel($userAccountId, $typeId, 'in_app', $inApp);
+        $this->preferenceRepository->setChannel($userAccountId, $typeId, 'push', $push);
+        $this->preferenceRepository->setChannel($userAccountId, $typeId, 'email', $email);
+    }
+
+    /**
+     * @return iterable<string, array{bool, bool, bool}>
+     */
+    public static function channelCombinations(): iterable
+    {
+        foreach ([true, false] as $inApp) {
+            foreach ([true, false] as $push) {
+                foreach ([true, false] as $email) {
+                    $name = sprintf('site %s, push %s, mail %s', $inApp ? 'on' : 'off', $push ? 'on' : 'off', $email ? 'on' : 'off');
+                    yield $name => [$inApp, $push, $email];
+                }
+            }
+        }
+    }
+
+    /**
+     * The defect, as a test: a superadmin with « Site » off fell out of the
+     * operational alert's list whatever the other two said, and so received
+     * it by no channel at all. Kept now as soon as ANY channel is on.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('channelCombinations')]
+    public function testAnOperationalAlertKeepsASuperadminAsSoonAsAnyChannelIsOn(bool $inApp, bool $push, bool $email): void
+    {
+        $service = $this->alertService(new \ArrayObject(), new \ArrayObject());
+        $superadmin = $this->createSuperAdmin();
+        $this->setChannels($superadmin, \Core\Alert\OperationalAlertService::TYPE_DEFAULT, $inApp, $push, $email);
+
+        $recipients = array_column(
+            $service->recipientsForType(\Core\Alert\OperationalAlertService::TYPE_DEFAULT),
+            'userAccountId'
+        );
+
+        $this->assertSame($inApp || $push || $email ? [$superadmin] : [], $recipients);
+        $this->assertSame($inApp || $push || $email, $service->hasRecipientForType(\Core\Alert\OperationalAlertService::TYPE_DEFAULT));
+    }
+
+    /**
+     * The alert about e-mail cannot use e-mail (locked off), so for it a
+     * superadmin is kept by « Site » or push — and push alone is enough.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('channelCombinations')]
+    public function testTheMailAlertKeepsASuperadminBySiteOrPushAlone(bool $inApp, bool $push, bool $email): void
+    {
+        $service = $this->alertService(new \ArrayObject(), new \ArrayObject());
+        $superadmin = $this->createSuperAdmin();
+        $this->preferenceRepository->setChannel($superadmin, \Core\Alert\OperationalAlertService::TYPE_MAIL, 'in_app', $inApp);
+        $this->preferenceRepository->setChannel($superadmin, \Core\Alert\OperationalAlertService::TYPE_MAIL, 'push', $push);
+
+        $recipients = array_column(
+            $service->recipientsForType(\Core\Alert\OperationalAlertService::TYPE_MAIL),
+            'userAccountId'
+        );
+
+        $this->assertSame($inApp || $push ? [$superadmin] : [], $recipients);
+    }
+
+    /**
+     * Ordinary broadcasts keep their rule exactly: « Site » off takes the
+     * account out, whatever push and e-mail say.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('channelCombinations')]
+    public function testAnOrdinaryBroadcastStillDecidesOnSiteAlone(bool $inApp, bool $push, bool $email): void
+    {
+        $service = $this->alertService(new \ArrayObject(), new \ArrayObject());
+        $superadmin = $this->createSuperAdmin();
+        $this->setChannels($superadmin, 'core.update_installed', $inApp, $push, $email);
+
+        $recipients = array_column($service->recipientsForType('core.update_installed'), 'userAccountId');
+
+        $this->assertSame($inApp ? [$superadmin] : [], $recipients);
+    }
+
+    /** A deactivated superadmin cannot sign in to act on an alert, and is not told it. */
+    public function testAnOperationalAlertLeavesOutADeactivatedSuperadmin(): void
+    {
+        $service = $this->alertService(new \ArrayObject(), new \ArrayObject());
+        $active = $this->createSuperAdmin();
+        $this->createSuperAdmin(active: false);
+
+        $this->assertSame(
+            [$active],
+            array_column($service->recipientsForType(\Core\Alert\OperationalAlertService::TYPE_DEFAULT), 'userAccountId')
+        );
+    }
+
+    /** All three channels on: one centre row, one e-mail, one push — never two of any. */
+    public function testWithEveryChannelOnTheAlertDeliversEachChannelExactlyOnce(): void
+    {
+        $mailed = new \ArrayObject();
+        $pushed = new \ArrayObject();
+        $service = $this->alertService($mailed, $pushed);
+        $superadmin = $this->createSuperAdmin();
+        $this->setChannels($superadmin, \Core\Alert\OperationalAlertService::TYPE_DEFAULT, true, true, true);
+
+        $service->dispatch(
+            \Core\Alert\OperationalAlertService::TYPE_DEFAULT,
+            $service->recipientsForType(\Core\Alert\OperationalAlertService::TYPE_DEFAULT),
+            ['title' => 'Disque presque plein', 'body' => 'Corps', 'url' => '/config/maintenance']
+        );
+
+        $centre = $this->notificationRepository->findByUserAccountId($superadmin);
+        $this->assertCount(1, $centre);
+        $this->assertTrue($centre[0]->shownInCentre);
+        $this->assertSame(1, $this->notificationRepository->countUnread($superadmin));
+        $this->assertCount(1, $mailed);
+        $this->assertCount(1, $pushed);
+        $this->assertSame((int) $this->pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn(), 1);
+    }
+
+    /**
+     * « Site » off, push and e-mail on: both leave, and nothing appears in
+     * the bell or the list — the row that carried them is hidden and read.
+     */
+    public function testWithSiteOffTheAlertStillLeavesButShowsNothingInTheCentre(): void
+    {
+        $mailed = new \ArrayObject();
+        $pushed = new \ArrayObject();
+        $service = $this->alertService($mailed, $pushed);
+        $superadmin = $this->createSuperAdmin();
+        $this->setChannels($superadmin, \Core\Alert\OperationalAlertService::TYPE_DEFAULT, false, true, true);
+
+        $service->dispatch(
+            \Core\Alert\OperationalAlertService::TYPE_DEFAULT,
+            $service->recipientsForType(\Core\Alert\OperationalAlertService::TYPE_DEFAULT),
+            ['title' => 'Disque presque plein', 'body' => 'Corps', 'url' => '/config/maintenance']
+        );
+
+        $this->assertCount(1, $mailed);
+        $this->assertCount(1, $pushed);
+        $this->assertSame([], $this->notificationRepository->findByUserAccountId($superadmin));
+        $this->assertSame(0, $this->notificationRepository->countByUserAccountId($superadmin));
+        $this->assertSame(0, $this->notificationRepository->countUnread($superadmin));
+        $this->assertSame([], $this->notificationRepository->findRecentUnread($superadmin));
+    }
+
+    /** Every channel off, even handed in directly: nothing is written at all. */
+    public function testWithEveryChannelOffTheAlertWritesNothing(): void
+    {
+        $mailed = new \ArrayObject();
+        $pushed = new \ArrayObject();
+        $service = $this->alertService($mailed, $pushed);
+        $superadmin = $this->createSuperAdmin();
+        $this->setChannels($superadmin, \Core\Alert\OperationalAlertService::TYPE_DEFAULT, false, false, false);
+
+        $service->dispatch(
+            \Core\Alert\OperationalAlertService::TYPE_DEFAULT,
+            [['userAccountId' => $superadmin, 'memberId' => null]],
+            ['title' => 'T', 'body' => 'B']
+        );
+
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn());
+        $this->assertCount(0, $mailed);
+        $this->assertCount(0, $pushed);
+    }
+
+    /** An ordinary type keeps writing its centre row with « Site » off, as before. */
+    public function testAnOrdinaryTypeStillWritesItsCentreRowWithSiteOff(): void
+    {
+        $userId = $this->createUserAccount();
+        $this->preferenceRepository->setChannel($userId, self::TEST_TYPE, 'in_app', false);
+
+        $this->service->dispatch(self::TEST_TYPE, [['userAccountId' => $userId, 'memberId' => null]], [
+            'title' => 'Titre', 'body' => 'Corps',
+        ]);
+
+        $records = $this->notificationRepository->findByUserAccountId($userId);
+        $this->assertCount(1, $records);
+        $this->assertTrue($records[0]->shownInCentre);
+        $this->assertFalse($records[0]->isRead());
+    }
+
+    /** Only the two operational alert types carry the flag; a module type never can. */
+    public function testOnlyTheOperationalAlertsMustLeaveTheSite(): void
+    {
+        $flagged = [];
+        foreach ($this->service->getAllDeclaredTypes() as $type) {
+            if ($type->mustLeaveSite) {
+                $flagged[] = $type->id;
+            }
+        }
+        sort($flagged);
+
+        $this->assertSame(
+            [\Core\Alert\OperationalAlertService::TYPE_DEFAULT, \Core\Alert\OperationalAlertService::TYPE_MAIL],
+            $flagged
+        );
+    }
 }

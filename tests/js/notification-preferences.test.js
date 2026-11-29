@@ -292,3 +292,72 @@ describe('notification-preferences.js — aria-checked stays in sync on a revert
         expect(document.querySelector('.toast').className).toContain('text-bg-danger');
     });
 });
+
+// Issue #1579: a type that must leave the site (the operational alerts)
+// warns when every one of its switches is off. The server draws the
+// warning as the page opens; the script keeps it in step.
+describe('notification-preferences.js — the "every channel off" warning of an operational alert', () => {
+    beforeEach(async () => {
+        vi.resetModules();
+        document.body.innerHTML =
+            '<div id="notification-preferences">' +
+            '  <input class="notification-channel-toggle" type="checkbox" data-type-id="core.operational_alert" data-channel="in_app">' +
+            '  <input class="notification-channel-toggle" type="checkbox" data-type-id="core.operational_alert" data-channel="push">' +
+            '  <input class="notification-channel-toggle" type="checkbox" data-type-id="core.operational_alert" data-channel="email" checked>' +
+            '  <input class="notification-channel-toggle" type="checkbox" data-type-id="other.type" data-channel="in_app">' +
+            '  <table><tbody><tr class="d-none" data-unreachable-warning="core.operational_alert"><td></td></tr></tbody></table>' +
+            '</div>';
+        window.ScoutMagicNav = { syncSwitchAriaChecked() {} };
+        global.Notification = { permission: 'granted' };
+        await import('../../public/assets/js/api.js');
+        await import('../../public/assets/js/toast.js');
+    });
+
+    const warning = () => document.querySelector('[data-unreachable-warning]');
+    const emailToggle = () => document.querySelector('[data-channel="email"]');
+
+    it('shows the warning the moment the last channel goes off', async () => {
+        global.fetch = vi.fn(() => Promise.resolve({ json: () => Promise.resolve({ success: true }) }));
+        await import('../../public/assets/js/notification-preferences.js');
+
+        emailToggle().checked = false;
+        emailToggle().dispatchEvent(new Event('change'));
+
+        expect(warning().classList.contains('d-none')).toBe(false);
+    });
+
+    it('hides it again when a channel comes back on', async () => {
+        global.fetch = vi.fn(() => Promise.resolve({ json: () => Promise.resolve({ success: true }) }));
+        await import('../../public/assets/js/notification-preferences.js');
+        emailToggle().checked = false;
+        emailToggle().dispatchEvent(new Event('change'));
+
+        const push = document.querySelector('[data-channel="push"]');
+        push.checked = true;
+        push.dispatchEvent(new Event('change'));
+
+        expect(warning().classList.contains('d-none')).toBe(true);
+    });
+
+    it('puts the warning back as it was when the save is refused and the switch reverts', async () => {
+        global.fetch = vi.fn(() => Promise.resolve({ json: () => Promise.resolve({ success: false }) }));
+        await import('../../public/assets/js/notification-preferences.js');
+
+        emailToggle().checked = false;
+        emailToggle().dispatchEvent(new Event('change'));
+
+        await vi.waitFor(() => expect(emailToggle().checked).toBe(true));
+        expect(warning().classList.contains('d-none')).toBe(true);
+    });
+
+    it('ignores another type\'s switches', async () => {
+        global.fetch = vi.fn(() => Promise.resolve({ json: () => Promise.resolve({ success: true }) }));
+        await import('../../public/assets/js/notification-preferences.js');
+
+        const other = document.querySelector('[data-type-id="other.type"]');
+        other.checked = true;
+        other.dispatchEvent(new Event('change'));
+
+        expect(warning().classList.contains('d-none')).toBe(true);
+    });
+});

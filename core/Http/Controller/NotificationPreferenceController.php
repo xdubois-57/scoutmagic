@@ -56,13 +56,20 @@ class NotificationPreferenceController extends AbstractController
             }
 
             $preference = $preferences[$type->id] ?? null;
+            $channels = [
+                'in_app' => $this->channelViewModel($type, 'in_app', $preference?->inApp, $viewerRole),
+                'push' => $this->channelViewModel($type, 'push', $preference?->push, $viewerRole),
+                'email' => $this->channelViewModel($type, 'email', $preference?->email, $viewerRole),
+            ];
             $groups[$type->group][] = [
                 'type' => $type,
-                'channels' => [
-                    'in_app' => $this->channelViewModel($type, 'in_app', $preference?->inApp, $viewerRole),
-                    'push' => $this->channelViewModel($type, 'push', $preference?->push, $viewerRole),
-                    'email' => $this->channelViewModel($type, 'email', $preference?->email, $viewerRole),
-                ],
+                'channels' => $channels,
+                // A type that must leave the site, with every channel off
+                // (issue #1579): the page says it will no longer arrive at
+                // all. notification-preferences.js keeps it in step as
+                // switches move; this is the state the page opens on.
+                'unreachable' => $type->mustLeaveSite
+                    && array_filter(array_column($channels, 'value')) === [],
             ];
         }
 

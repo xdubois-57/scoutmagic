@@ -725,7 +725,8 @@ class DatabaseTestHelper
             url TEXT,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             read_at TEXT,
-            email_sent_at TEXT
+            email_sent_at TEXT,
+            shown_in_centre INTEGER NOT NULL DEFAULT 1
         )');
 
         $pdo->exec('CREATE TABLE notification_preferences (

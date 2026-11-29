@@ -34,6 +34,7 @@ class NotificationType
      * @param ?string $defaultOnRoleMin role at or above which a "default_on" channel actually starts on — see
      *     defaultsOnForRole()
      * @param bool $deliversImmediately see the property's own note below
+     * @param bool $mustLeaveSite see the property's own note below
      */
     public function __construct(
         public readonly string $id,
@@ -69,7 +70,44 @@ class NotificationType
          * about the site's own health, and a module asking for it is
          * usually asking for something else.
          */
-        public readonly bool $deliversImmediately = false
+        public readonly bool $deliversImmediately = false,
+        /**
+         * Whether the type exists to reach its reader OUTSIDE the site —
+         * by push or e-mail, for somebody who is not looking at the bell.
+         *
+         * **False for everything but the operational alerts** (issue
+         * #1579). For an ordinary type the « Site » channel is the switch
+         * that decides whether somebody hears of it at all:
+         * {@see NotificationService::recipientsForType()} keeps only the
+         * accounts whose in-app channel is on, because `dispatch()` always
+         * writes the centre row. That reasoning turns against a type
+         * whose whole point is to leave the site: a superadmin who
+         * switched « Site » off to keep only the e-mail fell out of the
+         * list, and received nothing by any channel — the cron could stop
+         * on a one-superadmin unit with nobody told.
+         *
+         * For a type that sets this, three things change and nothing
+         * else does:
+         * - `recipientsForType()` keeps an account as soon as ANY of its
+         *   three channels is on, and leaves out a deactivated account
+         *   (it can no longer sign in to act on the alert);
+         * - `dispatch()` writes the centre row only when « Site » is on.
+         *   With it off, the row that carries the push and the e-mail is
+         *   written hidden from the centre and already read
+         *   (`notifications.shown_in_centre = 0`), so it never shows in
+         *   the bell or the list and the retention purge removes it like
+         *   any read row; with every outbound channel off as well,
+         *   nothing is written at all;
+         * - the preferences page warns an account that turns every
+         *   channel off, and the attention-points page says so when no
+         *   active account receives the type by any channel
+         *   ({@see NotificationReachAttentionProvider}).
+         *
+         * Like `$deliversImmediately`, a module cannot declare it: it is a
+         * statement about the site's own health, and `module.json` has no
+         * such key.
+         */
+        public readonly bool $mustLeaveSite = false
     ) {
     }
 

@@ -68,6 +68,25 @@
                                         {{ item.type.description }}
                                     </td>
                                 </tr>
+                                {#
+                                  A type that must leave the site, every channel off
+                                  (issue #1579). Rendered for every such type and only
+                                  hidden, so notification-preferences.js can show it the
+                                  moment the last switch goes off, without a reload.
+                                #}
+                                {% if item.type.mustLeaveSite %}
+                                    <tr class="notification-unreachable-warning{% if not item.unreachable %} d-none{% endif %}" data-unreachable-warning="{{ item.type.id }}">
+                                        <td colspan="4" class="border-0 pt-0">
+                                            <div class="alert alert-warning small mb-0" role="status">
+                                                Tous les canaux de cette alerte sont coupés : tu ne la recevras plus du
+                                                tout, ni sur le site, ni sur ton téléphone, ni par e-mail. Elle sert
+                                                justement quand personne ne regarde le site — garde au moins un canal
+                                                allumé. Si plus aucun superadministrateur ne la reçoit, la page
+                                                « Points d'attention » le signale.
+                                            </div>
+                                        </td>
+                                    </tr>
+                                {% endif %}
                             {% endfor %}
                         </tbody>
                     </table>

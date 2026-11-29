@@ -45,8 +45,32 @@
     }
 
     var channelToggles = /** @type {NodeListOf<HTMLInputElement>} */ (root.querySelectorAll('.notification-channel-toggle'));
+
+    // A type that must leave the site (the operational alerts, issue
+    // #1579) warns when every one of its switches is off: it would then
+    // reach this account by no channel at all. The server draws the
+    // warning as the page opens; this keeps it in step as switches move,
+    // reverts included. Locked switches count with the value they show.
+    /** @param {string | undefined} typeId */
+    function refreshUnreachableWarning(typeId) {
+        if (!typeId) return;
+        var warning = Array.prototype.find.call(
+            root.querySelectorAll('[data-unreachable-warning]'),
+            /** @param {HTMLElement} el */
+            function (el) { return el.dataset.unreachableWarning === typeId; }
+        );
+        if (!warning) return;
+        var anyOn = Array.prototype.some.call(
+            channelToggles,
+            /** @param {HTMLInputElement} el */
+            function (el) { return el.dataset.typeId === typeId && el.checked; }
+        );
+        warning.classList.toggle('d-none', anyOn);
+    }
+
     channelToggles.forEach(function (toggle) {
         toggle.addEventListener('change', function () {
+            refreshUnreachableWarning(toggle.dataset.typeId);
             var value = toggle.checked ? 'on' : 'off';
             void window.ScoutMagicApi.postJson('/notifications/preferences', {
                 type_id: toggle.dataset.typeId,
@@ -62,6 +86,7 @@
                     }
                     toggle.checked = !toggle.checked;
                     syncAriaChecked(toggle);
+                    refreshUnreachableWarning(toggle.dataset.typeId);
                     toastFailure(res);
                 });
         });

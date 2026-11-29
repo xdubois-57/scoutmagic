@@ -218,4 +218,30 @@ class NotificationRepositoryTest extends TestCase
         $this->assertContains($oldUnread, $remainingIds);
         $this->assertNotContains($oldRead, $remainingIds);
     }
+
+    /**
+     * A row that only carries a push or an e-mail (issue #1579): readable
+     * by id for the senders, absent from the bell, the list and the count,
+     * written already read — and so purged like any read row.
+     */
+    public function testARowHiddenFromTheCentreIsReadableByIdButNeverListedOrCounted(): void
+    {
+        $shown = $this->repository->create($this->userId, null, 'core.system', 'Vue', 'Corps', null);
+        $hidden = $this->repository->create($this->userId, null, 'core.operational_alert', 'Cachée', 'Corps', null, false);
+
+        $record = $this->repository->findById($hidden);
+        $this->assertNotNull($record);
+        $this->assertFalse($record->shownInCentre);
+        $this->assertTrue($record->isRead());
+        $this->assertTrue($this->repository->findById($shown)?->shownInCentre);
+
+        $this->assertSame([$shown], array_map(static fn($r) => $r->id, $this->repository->findByUserAccountId($this->userId)));
+        $this->assertSame(1, $this->repository->countByUserAccountId($this->userId));
+        $this->assertSame(1, $this->repository->countUnread($this->userId));
+        $this->assertSame([$shown], array_map(static fn($r) => $r->id, $this->repository->findRecentUnread($this->userId)));
+
+        $this->repository->deleteReadOlderThan(new \DateTimeImmutable('+1 minute'));
+        $this->assertNull($this->repository->findById($hidden));
+        $this->assertNotNull($this->repository->findById($shown));
+    }
 }
