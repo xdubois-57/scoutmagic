@@ -749,6 +749,27 @@ class FinanceRbacTest extends TestCase
     }
 
     /**
+     * A crafted `?account_id[]=` arrives as an array: the page falls back
+     * to the default account instead of failing on a typed parameter.
+     */
+    public function testAnArrayAccountIdFallsBackToTheDefaultAccount(): void
+    {
+        [$mineAccount] = $this->twoSectionAccounts();
+        $this->statementImportRepository->create($mineAccount, 'coda', 'extrait-louveteaux.cod', 4, 3, 1, 1, '2026-10-02 09:00:00');
+        $this->scopeToTreasurerOf(self::SECTION_MINE);
+        AuthSession::login(1, 'tresorier@test.be', 'intendant');
+        $controller = $this->instantiateController('ImportController');
+        \assert($controller instanceof ImportController);
+
+        $page = $controller->history(
+            new Request('GET', '/finance/import/history', ['account_id' => ['1']], [], [], []),
+            []
+        )->getBody();
+
+        $this->assertStringContainsString('extrait-louveteaux.cod', $page);
+    }
+
+    /**
      * A treasurer whose only section has no account of its own sees no
      * import at all — and certainly not another section's.
      */
