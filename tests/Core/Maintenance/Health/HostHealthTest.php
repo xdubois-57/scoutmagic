@@ -29,8 +29,8 @@ final class HostHealthTest extends TestCase
 
         $this->assertSame(
             [
-                'cron', 'secure_connection', 'shell_web', 'shell_cron', 'ffmpeg', 'pdf_compression',
-                'archive_encryption', 'sodium', 'gd', 'mail', 'php', 'database', 'storage',
+                'cron', 'secure_connection', 'installer_files', 'shell_web', 'shell_cron', 'ffmpeg',
+                'pdf_compression', 'archive_encryption', 'sodium', 'gd', 'mail', 'php', 'database', 'storage',
             ],
             array_map(static fn(HostCheck $c): string => $c->key, $checks)
         );
@@ -57,6 +57,7 @@ final class HostHealthTest extends TestCase
             databaseVersion: '5.7.44',
             storageWritable: false,
             lastInsecureAccessAt: self::NOW - 60,
+            installerLeftovers: ['token.php'],
         ));
 
         foreach ($checks as $check) {
@@ -408,6 +409,61 @@ final class HostHealthTest extends TestCase
         $this->assertSame('Aucun accès non sécurisé depuis plus de 24 h', $aDayLater->status);
     }
 
+    /**
+     * #1582: a bootstrap.php or a token.php still on a configured site is
+     * named, with what to delete — never blocking, since both stay behind
+     * a token only FTP can read.
+     */
+    public function testTheInstallerFilesLineNamesWhatIsLeftToDelete(): void
+    {
+        $clean = $this->line('installer_files', $this->facts());
+        $this->assertTrue($clean->isOk());
+        $this->assertSame('Ni bootstrap.php ni token.php ne restent sur le serveur', $clean->status);
+
+        $token = $this->line('installer_files', $this->facts(installerLeftovers: ['token.php']));
+        $this->assertSame(HostCheck::STATE_DEGRADED, $token->state);
+        $this->assertSame('Encore présent : token.php', $token->status);
+        $this->assertStringContainsString('ce fichier via FTP', $token->ask);
+
+        $both = $this->line('installer_files', $this->facts(installerLeftovers: ['bootstrap.php', 'token.php']));
+        $this->assertSame('Encore présents : bootstrap.php, token.php', $both->status);
+        $this->assertStringContainsString('ces fichiers via FTP', $both->ask);
+    }
+
+    /**
+     * Looked for where the installer writes them: the document root, which
+     * is the directory of public/index.php in layout A and its parent in
+     * layout B.
+     */
+    public function testTheInstallerLeftoversAreFoundInEitherLayout(): void
+    {
+        $root = sys_get_temp_dir() . '/host_health_leftovers_' . uniqid();
+        mkdir($root . '/public', 0755, true);
+
+        try {
+            $this->assertSame([], HostHealth::installerLeftovers($root . '/public'));
+            $this->assertSame([], HostHealth::installerLeftovers(''));
+
+            // Layout A: the document root is public/ itself.
+            touch($root . '/public/bootstrap.php');
+            $this->assertSame(['bootstrap.php'], HostHealth::installerLeftovers($root . '/public'));
+
+            // Layout B: the document root is one level up.
+            touch($root . '/token.php');
+            $this->assertSame(['bootstrap.php', 'token.php'], HostHealth::installerLeftovers($root . '/public/'));
+
+            // Found once, wherever it is.
+            touch($root . '/public/token.php');
+            $this->assertSame(['bootstrap.php', 'token.php'], HostHealth::installerLeftovers($root . '/public'));
+        } finally {
+            foreach (['/public/bootstrap.php', '/public/token.php', '/token.php'] as $file) {
+                @unlink($root . $file);
+            }
+            @rmdir($root . '/public');
+            @rmdir($root);
+        }
+    }
+
     private function line(string $key, HostFacts $facts): HostCheck
     {
         foreach (HostHealth::checks($facts) as $check) {
@@ -456,6 +512,7 @@ final class HostHealthTest extends TestCase
         ?CronExecutionFacts $cronExecution = null,
         bool $defaultCron = true,
         ?int $lastInsecureAccessAt = null,
+        array $installerLeftovers = [],
     ): HostFacts {
         return new HostFacts(
             $cron ?? new CronStatus(CronStatus::STATE_ACTIVE, self::NOW - 30, self::NOW - 30, 60, self::NOW),
@@ -474,6 +531,7 @@ final class HostHealthTest extends TestCase
             $cronExecution ?? ($defaultCron ? self::cron() : null),
             $lastInsecureAccessAt,
             self::NOW,
+            $installerLeftovers,
         );
     }
 }

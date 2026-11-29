@@ -817,7 +817,8 @@ class BootstrapRequestHandlersTest extends TestCase
         string $method = 'GET',
         string $raw = '',
         array $cookies = [],
-        bool $https = true
+        bool $https = true,
+        ?string $docRoot = null
     ): string {
         $_GET = $get;
         $_POST = [];
@@ -827,7 +828,7 @@ class BootstrapRequestHandlersTest extends TestCase
         $_SERVER['SCRIPT_NAME'] = '/bootstrap.php';
         $_SERVER['HTTPS'] = $https ? 'on' : '';
 
-        return $this->outputOf($raw, fn () => \bootstrapMain($this->tempDir));
+        return $this->outputOf($raw, fn () => \bootstrapMain($docRoot ?? $this->tempDir));
     }
 
     /** @return array<string, string> */
@@ -886,6 +887,43 @@ class BootstrapRequestHandlersTest extends TestCase
             $this->assertTrue($json['auth_required'] ?? false, $action);
         }
         $this->assertFileDoesNotExist($this->tempDir . '/' . \BOOTSTRAP_LOCK_FILE, 'no step ran');
+    }
+
+    /**
+     * A bootstrap.php left behind after a layout-A install (#1582): the
+     * application sits in the parent of the document root, so the folder
+     * the file runs from holds no VERSION and no core/. It must still see
+     * the site, refuse, and above all not write token.php again — a fresh
+     * token is a fresh way into an installer pointed at a live site.
+     */
+    #[RunInSeparateProcess]
+    public function testALeftoverInALayoutAWebRootRefusesAndWritesNoToken(): void
+    {
+        $site = $this->tempDir . '/site';
+        mkdir($site . '/public', 0755, true);
+        mkdir($site . '/core', 0755, true);
+        mkdir($site . '/schema', 0755, true);
+        file_put_contents($site . '/VERSION', "3.2.1\n");
+        file_put_contents($site . '/schema/core.sql', "-- core schema\n");
+
+        $html = $this->main([], docRoot: $site . '/public');
+
+        $this->assertStringContainsString('déjà une installation ScoutMagic', $html);
+        $this->assertStringNotContainsString('id="token-form"', $html);
+        $this->assertFileDoesNotExist($site . '/public/' . \BOOTSTRAP_TOKEN_FILE);
+    }
+
+    /** Same for layout B, where the tree is in the document root itself. */
+    #[RunInSeparateProcess]
+    public function testALeftoverInALayoutBRootRefusesAndWritesNoToken(): void
+    {
+        mkdir($this->tempDir . '/core', 0755, true);
+        file_put_contents($this->tempDir . '/VERSION', "3.2.1\n");
+
+        $html = $this->main([]);
+
+        $this->assertStringContainsString('déjà une installation ScoutMagic', $html);
+        $this->assertFileDoesNotExist($this->tempDir . '/' . \BOOTSTRAP_TOKEN_FILE);
     }
 
     #[RunInSeparateProcess]

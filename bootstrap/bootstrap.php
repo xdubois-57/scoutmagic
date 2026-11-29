@@ -472,6 +472,28 @@ function bootstrapIsZipSlip(string $entryName): bool
     return false;
 }
 
+/**
+ * Whether entry $index is a symbolic link, read from its external
+ * attributes — which ZipArchive::statIndex() does not return: reading an
+ * `external_attr` key from its array (as this file once did) always found
+ * nothing, and the refusal below never fired (#1582). The Unix mode sits
+ * in the high 16 bits, and only an archive made on Unix carries one; the
+ * file type is the S_IFMT nibble, S_IFLNK being 0120000.
+ */
+function bootstrapZipEntryIsSymlink(\ZipArchive $zip, int $index): bool
+{
+    $opsys = 0;
+    $attributes = 0;
+    if (!$zip->getExternalAttributesIndex($index, $opsys, $attributes)) {
+        return false;
+    }
+    if ($opsys !== \ZipArchive::OPSYS_UNIX) {
+        return false;
+    }
+
+    return (($attributes >> 16) & 0xF000) === 0xA000;
+}
+
 function bootstrapExtractZipSafely(string $zipPath, string $destDir): void
 {
     $zip = new \ZipArchive();
@@ -490,10 +512,7 @@ function bootstrapExtractZipSafely(string $zipPath, string $destDir): void
                 . "d'extraction) : {$name}");
         }
 
-        $stat = $zip->statIndex($i);
-        $externalAttr = (int) ($stat['external_attr'] ?? 0);
-        $unixMode = ($externalAttr >> 16) & 0xFFFF;
-        if (($unixMode & 0xA000) === 0xA000) {
+        if (bootstrapZipEntryIsSymlink($zip, $i)) {
             $zip->close();
             throw new RuntimeException("L'archive contient un lien symbolique, ce qui n'est pas autorisé : {$name}");
         }
@@ -1838,9 +1857,11 @@ function bootstrapStepCleanup(string $docRoot, array $state, ?callable $selfDele
     if (!$selfDeleted) {
         // Never auto-redirect if self-deletion failed — name the file to
         // delete via FTP, then let the operator continue manually.
+        // True in both layouts since #1582: bootstrapAlreadyInstalled()
+        // now sees a layout-A installation from the document root too.
         $state['cleanup_warning'] = "Impossible de supprimer bootstrap.php automatiquement — supprimez-le manuellement "
-            . "via FTP (il ne réinstallera rien tant que le fichier VERSION existe, mais le laisser en place est un "
-            . "risque inutile).";
+            . "via FTP. Tant que ScoutMagic reste installé ici, il refuse de réinstaller et ne recrée pas token.php, "
+            . "mais le laisser en place est un risque inutile.";
     }
     $state['label'] = 'Nettoyage';
     $state['percent'] = 100;
@@ -1849,9 +1870,38 @@ function bootstrapStepCleanup(string $docRoot, array $state, ?callable $selfDele
     return $state;
 }
 
+/**
+ * Whether ScoutMagic is already installed where this file runs — in either
+ * layout, seen from the document root.
+ *
+ * Layout B puts the whole tree in the document root, so its own `VERSION`
+ * or `core/` answers. Layout A puts everything but `public/` in the PARENT
+ * (bootstrapStepInstall()'s install target), so the document root holds
+ * neither, and checking it alone let a leftover bootstrap.php take an
+ * installed layout-A site for an empty folder: write token.php again and
+ * offer to install over it (#1582).
+ *
+ * The parent is not read by its `VERSION` alone: on a shared host it is
+ * the account's home, and a `VERSION` file there may belong to anything.
+ * What says ScoutMagic is the tree this file itself installs and the
+ * acceptance gate verifies — `VERSION` (S1) with `schema/core.sql` (S4)
+ * and `core/` beside it. Every layout-A site ever installed has those, so
+ * this needs nothing written and nothing migrated to recognise them.
+ */
 function bootstrapAlreadyInstalled(string $docRoot): bool
 {
-    return is_file($docRoot . '/VERSION') || is_dir($docRoot . '/core');
+    if (is_file($docRoot . '/VERSION') || is_dir($docRoot . '/core')) {
+        return true;
+    }
+
+    $parent = dirname($docRoot);
+
+    return $parent !== $docRoot && bootstrapHoldsScoutMagicTree($parent);
+}
+
+function bootstrapHoldsScoutMagicTree(string $dir): bool
+{
+    return is_file($dir . '/VERSION') && is_file($dir . '/schema/core.sql') && is_dir($dir . '/core');
 }
 
 // =============================================================================
@@ -3795,10 +3845,9 @@ function bootstrapMain(?string $docRoot = null): void
 
     if (bootstrapAlreadyInstalled($docRoot) && !is_file($stateFile)) {
         bootstrapRenderErrorPage(
-            'Ce dossier contient déjà une installation ScoutMagic (fichier VERSION ou dossier core/ présent). '
-            . 'Utilisez Configuration > Maintenance pour mettre à jour, ou retirez '
-            . 'manuellement les fichiers existants '
-            . 'avant de relancer bootstrap.php.'
+            'Ce dossier contient déjà une installation ScoutMagic (fichier VERSION ou dossier core/ présent, ici '
+            . 'ou dans le dossier parent). Utilisez Configuration > Maintenance pour mettre à jour, et supprimez '
+            . 'bootstrap.php via FTP. Pour réinstaller, retirez d\'abord manuellement les fichiers existants.'
         );
         return;
     }

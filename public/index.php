@@ -7358,7 +7358,14 @@ $frontController->registerController(
         $remoteBackupDestination,
         $storageLocationService,
         // What the site depends on at the host, for Santé de l'hébergement.
-        new \Core\Maintenance\Health\HostHealth($storagePath, $settingService, $backupService, $connection->getPdo())
+        // __DIR__ also says where the installer's leftovers would be (#1582).
+        new \Core\Maintenance\Health\HostHealth(
+            $storagePath,
+            $settingService,
+            $backupService,
+            $connection->getPdo(),
+            __DIR__
+        )
     )
 );
 $frontController->registerController(VersionController::class, new VersionController($twig, $storagePath));

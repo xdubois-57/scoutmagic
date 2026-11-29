@@ -61,12 +61,54 @@ final class HostHealth
      */
     public const MAIL_EXTENSIONS = ['mbstring', 'openssl', 'iconv', 'fileinfo', 'libxml', 'zip'];
 
+    /** What the first install leaves in the document root, and nothing needs once the site is configured. */
+    public const INSTALLER_FILES = ['bootstrap.php', 'token.php'];
+
     public function __construct(
         private readonly string $storagePath,
         private readonly SettingService $settingService,
         private readonly BackupService $backupService,
         private readonly \PDO $pdo,
+        /**
+         * The directory holding public/index.php, which is the document
+         * root in layout A and one level below it in layout B — where the
+         * installer's leftovers are looked for. '' looks nowhere.
+         */
+        private readonly string $publicDir = '',
     ) {
+    }
+
+    /**
+     * The installer's files still present (#1582), by name. Looked for
+     * where they are written: the document root, which is `$publicDir`
+     * itself in layout A and its parent in layout B — the same two places
+     * SetupController looks for token.php in.
+     *
+     * On a configured site — the only one this page is shown on — neither
+     * has anything left to do: a bootstrap.php older than #1582 does not
+     * see a layout-A installation and writes token.php again, and a
+     * token.php reopens the setup wizard the day a full reset removes
+     * secrets.enc.
+     *
+     * @return list<string>
+     */
+    public static function installerLeftovers(string $publicDir): array
+    {
+        if ($publicDir === '') {
+            return [];
+        }
+        $publicDir = rtrim($publicDir, '/');
+        $found = [];
+        foreach (self::INSTALLER_FILES as $file) {
+            foreach (array_unique([$publicDir, dirname($publicDir)]) as $dir) {
+                if (is_file($dir . '/' . $file)) {
+                    $found[] = $file;
+                    break;
+                }
+            }
+        }
+
+        return $found;
     }
 
     /**
@@ -103,6 +145,7 @@ final class HostHealth
             cronExecution: CronExecutionFacts::read($this->settingService),
             lastInsecureAccessAt: (new InsecureBrowserAccess($this->settingService))->lastObservedAt(),
             measuredAt: time(),
+            installerLeftovers: self::installerLeftovers($this->publicDir),
         );
     }
 
@@ -112,6 +155,7 @@ final class HostHealth
         return [
             self::cronCheck($facts->cron),
             self::secureConnection($facts->lastInsecureAccessAt, $facts->measuredAt),
+            self::installerFiles($facts->installerLeftovers),
             self::webExecution($facts),
             self::cronExecution($facts),
             self::video($facts),
@@ -627,6 +671,33 @@ final class HostHealth
             'Sans elle, les mots de passe et les données des membres circulent en clair entre le '
                 . 'navigateur et le serveur.',
             'Activer le certificat HTTPS de l\'hébergement et rediriger l\'adresse en http:// vers https://.'
+        );
+    }
+
+    /**
+     * The first-install files left on the server (#1582). Not blocking —
+     * each is still behind a 256-bit token only FTP can read — but neither
+     * has a use any more, so the line says which to delete.
+     *
+     * @param list<string> $leftovers
+     */
+    public static function installerFiles(array $leftovers): HostCheck
+    {
+        $count = count($leftovers);
+
+        return new HostCheck(
+            'installer_files',
+            'Fichiers d\'installation',
+            $count === 0 ? HostCheck::STATE_OK : HostCheck::STATE_DEGRADED,
+            match ($count) {
+                0 => 'Ni bootstrap.php ni token.php ne restent sur le serveur',
+                1 => 'Encore présent : ' . $leftovers[0],
+                default => 'Encore présents : ' . implode(', ', $leftovers),
+            },
+            'Ils ne servent qu\'à la première installation. Laissés en place, un ancien bootstrap.php peut '
+                . 'recréer token.php, et token.php rouvrirait l\'assistant d\'installation si le site était '
+                . 'réinitialisé.',
+            'Supprimer ' . ($count > 1 ? 'ces fichiers' : 'ce fichier') . ' via FTP, à la racine du site.'
         );
     }
 

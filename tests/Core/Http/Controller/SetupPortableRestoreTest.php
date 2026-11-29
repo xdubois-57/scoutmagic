@@ -21,6 +21,7 @@ use Core\Mail\DkimManager;
 use Core\Maintenance\BackupService;
 use Core\Maintenance\Portable\DepositedArchive;
 use Core\Security\SecretManager;
+use Core\Security\SetupTokenAttempts;
 use Core\Statistics\InstallationIdentityService;
 use Core\View\TwigFactory;
 use PHPUnit\Framework\Attributes\Group;
@@ -244,6 +245,8 @@ final class SetupPortableRestoreTest extends TestCase
         $this->migrate($connection);
 
         $_SESSION['setup_token_verified'] = true;
+        // Layout A: token.php sits beside index.php, in public/ (#1582).
+        $tokenDir = $this->plantTokenWithAFailedAttempt($this->installRoot . '/public');
         $uploadId = $this->assembleUpload($origin['zipPath']);
 
         $body = $this->targetCredentials() + [
@@ -287,6 +290,8 @@ final class SetupPortableRestoreTest extends TestCase
 
         // Restored: the copy of the unit's data does not stay behind (#719).
         $this->assertFalse((new DepositedArchive($this->installRoot))->exists());
+        // Nor the token, nor its count (#1582): the wizard is finished.
+        $this->assertTokenAndItsCountAreGone($tokenDir, $decoded);
 
         // And the restored site is a new installation, not a second copy of
         // the old one (D6).
@@ -494,6 +499,8 @@ final class SetupPortableRestoreTest extends TestCase
         $deposit = $this->deposit($origin['zipPath']);
 
         $_SESSION['setup_token_verified'] = true;
+        // Layout B: token.php sits at the root, one level above public/ (#1582).
+        $tokenDir = $this->plantTokenWithAFailedAttempt($this->installRoot);
         $body = $this->targetCredentials() + [
             '_csrf_token' => $this->issueCsrfToken(),
             'source' => 'deposited',
@@ -509,6 +516,37 @@ final class SetupPortableRestoreTest extends TestCase
         $this->assertTrue($decoded['success'] ?? false, (string) ($decoded['message'] ?? 'no message'));
         $this->assertFileExists($this->installRoot . '/storage/uploads/tresorerie.pdf');
         $this->assertFalse($deposit->exists());
+        $this->assertTokenAndItsCountAreGone($tokenDir, $decoded);
+    }
+
+    /**
+     * A token.php where the bootstrap writes it, and one wrong guess
+     * counted beside it — the state a restore inherits.
+     */
+    private function plantTokenWithAFailedAttempt(string $dir): string
+    {
+        $token = str_repeat('b', 64);
+        file_put_contents($dir . '/token.php', "<?php /* TOKEN: {$token} */\n");
+        $attempt = (new SetupTokenAttempts($dir))->verify(str_repeat('0', 64), $token, time());
+        $this->assertFalse($attempt['ok']);
+        $this->assertFileExists($dir . '/' . SetupTokenAttempts::ACCESS_FILE);
+
+        return $dir;
+    }
+
+    /**
+     * A restore finishes the wizard, so it deletes token.php and the count
+     * as « Installer » does (#1582): left behind, the token would open the
+     * gate again the day a full reset removes secrets.enc.
+     *
+     * @param array<string, mixed>|null $decoded
+     */
+    private function assertTokenAndItsCountAreGone(string $dir, ?array $decoded): void
+    {
+        $this->assertFileDoesNotExist($dir . '/token.php');
+        $this->assertFileDoesNotExist($dir . '/' . SetupTokenAttempts::ACCESS_FILE);
+        $this->assertFileDoesNotExist($dir . '/' . SetupTokenAttempts::LOCK_FILE);
+        $this->assertTrue($decoded['token_deleted'] ?? false);
     }
 
     /**

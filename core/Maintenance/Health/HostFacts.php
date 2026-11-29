@@ -47,6 +47,13 @@ final class HostFacts
         public readonly ?int $lastInsecureAccessAt = null,
         /** When these facts were measured — what « il y a » counts from. */
         public readonly int $measuredAt = 0,
+        /**
+         * The first-install files still on the server — `bootstrap.php`,
+         * `token.php` — by name, empty when none is (#1582).
+         *
+         * @var list<string>
+         */
+        public readonly array $installerLeftovers = [],
     ) {
     }
 }
