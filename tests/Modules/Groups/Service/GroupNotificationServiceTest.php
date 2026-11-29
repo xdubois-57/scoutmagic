@@ -926,6 +926,63 @@ class GroupNotificationServiceTest extends TestCase
         $this->assertSame([$r['former']], $this->recipientsOf('groups.mentioned'));
     }
 
+    /**
+     * The same replaced address, in a group with a year of its own — the
+     * public one — posted to by the chief served the staff year. The
+     * group's membership is read in its own year whoever reads, but the
+     * family opens it through the address of THEIR year (the public one),
+     * so that year's Desk account must be a candidate too.
+     *
+     * @return array{group: DiscussionGroup, staffYear: int, chief: array{account: int, member: int},
+     *     current: int, member: int, former: int}
+     */
+    private function publicYearGroupWithAReplacedDeskAddress(): array
+    {
+        $r = $this->transitionWithAReplacedDeskAddress();
+        $t = $r['t'];
+        $groupId = $this->groupRepo->create('Meute 2025-2026', $t['publicYear'], null, 1);
+        (new GroupSectionRepository($this->pdo))->add($groupId, $t['section']);
+        $group = $this->groupRepo->findById($groupId);
+        \assert($group !== null && $group->scoutYearId === $t['publicYear']);
+
+        return [
+            'group' => $group,
+            'staffYear' => $t['staffYear'],
+            'chief' => $t['chief'],
+            'current' => $t['current']['account'],
+            'member' => $r['member'],
+            'former' => $r['former'],
+        ];
+    }
+
+    public function testAPostInAPublicYearGroupByAStaffYearAuthorReachesThePublicYearParent(): void
+    {
+        $g = $this->publicYearGroupWithAReplacedDeskAddress();
+        $id = GroupsTestHelper::createPostAt(
+            $this->pdo, $g['group']->id, 'Souper samedi', '2026-08-20 10:00:00', $g['chief']['account'], $g['chief']['member']
+        );
+        $post = $this->postRepo->findById($id);
+        \assert($post !== null);
+
+        $this->transitionService()->postPublished($g['group'], $post, $g['staffYear']);
+
+        $this->assertSame(
+            $this->sorted([$g['current'], $g['former']]),
+            $this->recipientsOf('groups.post_published')
+        );
+    }
+
+    public function testAMentionInAPublicYearGroupByAStaffYearAuthorReachesThePublicYearParent(): void
+    {
+        $g = $this->publicYearGroupWithAReplacedDeskAddress();
+
+        $this->transitionService()->mentioned(
+            $g['group'], 1, [$g['member']], 'Merci @Mowgli', false, $g['chief']['account'], $g['staffYear']
+        );
+
+        $this->assertSame([$g['former']], $this->recipientsOf('groups.mentioned'));
+    }
+
     private int $staffYearId = 0;
 
     private ?SettingService $transitionSettings = null;

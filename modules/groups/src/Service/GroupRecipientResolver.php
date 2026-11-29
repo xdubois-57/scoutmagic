@@ -102,13 +102,23 @@ class GroupRecipientResolver
      */
     public function forGroup(DiscussionGroup $group, int $effectiveScoutYearId): array
     {
-        $memberIds = [];
+        // Two different years per pass: the one membership is read in (a
+        // group with a year of its own always uses it) and the reader year
+        // a member's Desk account is looked up in. A fixed-year group still
+        // has readers in every year — a public-year group posted to by a
+        // chief served the staff year is opened by a family through the
+        // address their PUBLIC-year record carries.
+        $inGroupByMembershipYear = [];
         $yearAccountIds = [];
-        foreach ($this->candidateYearIds($group, $effectiveScoutYearId) as $yearId) {
-            $inYear = $this->memberIdsFor($group, $yearId);
-            $memberIds = array_merge($memberIds, $inYear);
-            $yearAccountIds = array_merge($yearAccountIds, array_values($this->deskAccountIdsInYear($inYear, $yearId)));
+        foreach ($this->readerYearIds($effectiveScoutYearId) as $yearId) {
+            $membershipYearId = $group->scoutYearId ?? $yearId;
+            $inGroupByMembershipYear[$membershipYearId] ??= $this->memberIdsFor($group, $membershipYearId);
+            $yearAccountIds = array_merge(
+                $yearAccountIds,
+                array_values($this->deskAccountIdsInYear($inGroupByMembershipYear[$membershipYearId], $yearId))
+            );
         }
+        $memberIds = array_merge(...array_values($inGroupByMembershipYear));
 
         return $this->accountsThatCanRead(
             $group,
@@ -143,7 +153,7 @@ class GroupRecipientResolver
         // the Desk account the member has in each year a reader can be
         // served: the first of them that passes both tests is the one told.
         $candidates = [$this->accountIdForMember($memberId)];
-        foreach ($this->candidateYearIds($group, $effectiveScoutYearId) as $yearId) {
+        foreach ($this->readerYearIds($effectiveScoutYearId) as $yearId) {
             $candidates[] = $this->deskAccountIdsInYear([$memberId], $yearId)[$memberId] ?? null;
         }
 
@@ -198,19 +208,23 @@ class GroupRecipientResolver
     }
 
     /**
-     * Every year one of $group's readers can be served: the year handed
-     * in, plus — when the composition root wired a ScoutYearResolver —
-     * the public year and the staff year, the two answers
-     * authorizationYearIdFor() can give. A group with a year of its own
-     * resolves its membership in that year whoever reads, so one pass is
-     * enough for it.
+     * Every year a reader can be served: the year handed in, plus — when
+     * the composition root wired a ScoutYearResolver — the public year and
+     * the staff year, the two answers authorizationYearIdFor() can give.
+     *
+     * These are the years a member's Desk account is looked up in, for
+     * EVERY group, a group with a year of its own included: its membership
+     * is read in its own year whoever reads, but the reader's account is
+     * linked to the member through the address of the reader's own
+     * authorization year (GroupSessionContextFactory, accountsThatCanRead()),
+     * and Desk may carry a different one in each.
      *
      * @return int[]
      */
-    private function candidateYearIds(DiscussionGroup $group, int $effectiveScoutYearId): array
+    private function readerYearIds(int $effectiveScoutYearId): array
     {
         $years = [$effectiveScoutYearId];
-        if ($group->scoutYearId !== null || $this->scoutYearResolver === null) {
+        if ($this->scoutYearResolver === null) {
             return $years;
         }
 
