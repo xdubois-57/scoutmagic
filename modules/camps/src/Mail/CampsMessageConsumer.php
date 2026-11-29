@@ -356,9 +356,9 @@ class CampsMessageConsumer implements
      * The sender becomes a contact of the stay — the farmer's spouse, the
      * commune's clerk — so the next message from that address is
      * recognised on its own. And the unattributed mail is offered to this
-     * module again straight away: the rest of the thread, and every
-     * earlier message from that address, just became attributable.
-     * Bounded, and only ever inside a request — a manual association
+     * module again straight away: the rest of the thread just became
+     * attributable. An earlier message from that address did not — a
+     * contact counts only for the mail sent after it (issue #1519). Bounded, and only ever inside a request — a manual association
      * never happens during a synchronisation. The rules only: the deferred
      * pass keeps its marker and its attempts, because that marker is the
      * message's and not this module's — resetting it would hand every
