@@ -105,14 +105,22 @@ class FiscalYearRepository
 
     /**
      * The oldest scout year (by end_date) whose end_date is strictly
-     * before $date — used by Task\PurgeOldMovementsHandler to purge one
-     * complete fiscal year at a time, oldest first, rather than a
-     * day-by-day cutoff.
+     * before $date AND that still has at least one finance movement —
+     * used by Task\PurgeOldMovementsHandler to purge one complete fiscal
+     * year at a time, oldest first, rather than a day-by-day cutoff.
+     *
+     * "Still has a movement" is the point (issue #1442): a scout year row
+     * is never deleted, so the plain oldest year out of retention is the
+     * same year on every run once its movements are gone — or when it
+     * never had any — and the purge stood still on it for ever while the
+     * years after it kept their movements past the retention.
      */
-    public function findOldestEndingBefore(string $date): ?FiscalYear
+    public function findOldestWithMovementsEndingBefore(string $date): ?FiscalYear
     {
         $stmt = $this->pdo->prepare(
-            'SELECT * FROM scout_years WHERE end_date < ? ORDER BY end_date ASC LIMIT 1'
+            'SELECT sy.* FROM scout_years sy WHERE sy.end_date < ? '
+            . 'AND EXISTS (SELECT 1 FROM finance_transactions ft WHERE ft.fiscal_year_id = sy.id) '
+            . 'ORDER BY sy.end_date ASC, sy.id ASC LIMIT 1'
         );
         $stmt->execute([$date]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);

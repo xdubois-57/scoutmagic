@@ -64,6 +64,13 @@ use Modules\Finance\Repository\TransactionRepository;
  */
 class ReceivableAllocationService
 {
+    /**
+     * A gesture whose movement disappeared while it waited on its lock —
+     * the monthly purge of a fiscal year out of retention (issue #1442).
+     */
+    private const MOVEMENT_GONE = "Ce mouvement n'existe plus : il a été supprimé entre-temps, par exemple par la "
+        . 'purge automatique des mouvements anciens. Rien n\'a été imputé.';
+
     public function __construct(
         private ExpectedReceivableRepository $receivableRepository,
         private ReceivableAllocationRepository $allocationRepository,
@@ -148,6 +155,7 @@ class ReceivableAllocationService
      */
     public function refreshAndSettle(array $receivables): array
     {
+        $receivables = $this->absorbFrozenSurplus($receivables);
         $this->reconcileReceivables($receivables);
 
         return $this->settlementsFor($receivables);
@@ -162,6 +170,7 @@ class ReceivableAllocationService
         if ($receivables === []) {
             return 0;
         }
+        $receivables = $this->absorbFrozenSurplus($receivables);
 
         /** @var array<string, ExpectedReceivable[]> $byCommunication */
         $byCommunication = [];
@@ -195,7 +204,10 @@ class ReceivableAllocationService
             array_map(static fn(ExpectedReceivable $receivable): int => $receivable->id, $receivables)
         );
         foreach ($receivables as $receivable) {
-            $allocatedByReceivable[$receivable->id] = 0;
+            // What purged movements settled counts as absorbed (issue
+            // #1442): a receivable paid in full years ago must not take a
+            // new credit carrying its communication as a second payment.
+            $allocatedByReceivable[$receivable->id] = $receivable->purgedAllocatedCents;
             foreach ($allocationsByReceivable[$receivable->id] ?? [] as $allocation) {
                 $existingByPair[$allocation->transactionId][$allocation->receivableId] = $allocation;
                 if ($allocation->amountCents > 0) {
@@ -391,9 +403,13 @@ class ReceivableAllocationService
         }
         $designated = [];
         foreach ($receivablesById as $receivableId => $receivable) {
-            $designated[$receivableId] = $allocatedByReceivable[$receivableId] ?? 0;
+            $designated[$receivableId] = ($allocatedByReceivable[$receivableId] ?? 0)
+                + $receivable->purgedSurplusCents;
         }
-        $refunded = array_fill_keys(array_keys($receivablesById), 0);
+        $refunded = array_map(
+            static fn(ExpectedReceivable $receivable): int => $receivable->purgedRefundedCents,
+            $receivablesById
+        );
         foreach ($transactions as $transaction) {
             foreach ($existingByPair[$transaction->id] ?? [] as $receivableId => $allocation) {
                 if ($allocation->amountCents < 0 && isset($refunded[$receivableId])) {
@@ -485,7 +501,9 @@ class ReceivableAllocationService
      */
     private function writeAutomaticRefund(int $receivableId, Transaction $debit, int $designatedCents): ?array
     {
-        $this->transactionRepository->lockForUpdate($debit->id);
+        if (!$this->transactionRepository->lockForUpdate($debit->id)) {
+            return null; // purged while this pass waited on it
+        }
 
         $receivable = $this->receivableRepository->findById($receivableId, $this->currentReads());
         if ($receivable === null) {
@@ -505,7 +523,7 @@ class ReceivableAllocationService
         if ($existing !== null && $existing->isManual()) {
             return null;
         }
-        $refundedOnReceivable = 0;
+        $refundedOnReceivable = $receivable->purgedRefundedCents;
         foreach ($this->allocationRepository->findByReceivableId($receivableId, $this->currentReads()) as $allocation) {
             if ($allocation->amountCents < 0) {
                 $refundedOnReceivable -= $allocation->amountCents;
@@ -564,7 +582,9 @@ class ReceivableAllocationService
      */
     private function writeAutomaticPayment(int $receivableId, Transaction $credit): ?array
     {
-        $this->transactionRepository->lockForUpdate($credit->id);
+        if (!$this->transactionRepository->lockForUpdate($credit->id)) {
+            return null; // purged while this pass waited on it
+        }
 
         $receivable = $this->receivableRepository->findById($receivableId, $this->currentReads());
         if ($receivable === null) {
@@ -577,7 +597,7 @@ class ReceivableAllocationService
         }
 
         $ownShare = $existing !== null ? max(0, $existing->amountCents) : 0;
-        $allocated = $this->allocatedCents($receivableId, $this->currentReads());
+        $allocated = $this->allocatedCents($receivable, $this->currentReads());
         $used = $this->usedCents($credit->id, $this->currentReads());
         $leftOnReceivable = $receivable->amountDueCents - ($allocated - $ownShare);
         $leftOnCredit = self::toCents($credit->amount) - ($used - $ownShare);
@@ -859,7 +879,9 @@ class ReceivableAllocationService
         int $amountCents,
         ?int $actorUserAccountId
     ): void {
-        $this->transactionRepository->lockForUpdate($transactionId);
+        if (!$this->transactionRepository->lockForUpdate($transactionId)) {
+            throw new FinanceException(self::MOVEMENT_GONE);
+        }
 
         $receivable = $this->receivableRepository->findById($receivableId, $this->currentReads());
         $transaction = $this->transactionRepository->findById($transactionId);
@@ -887,7 +909,7 @@ class ReceivableAllocationService
         $existing = $this->allocationRepository->findPair($transactionId, $receivableId, $current);
         $ownShare = $existing !== null ? max(0, $existing->amountCents) : 0;
 
-        $remainingDue = $receivable->amountDueCents - ($this->allocatedCents($receivableId, $current) - $ownShare);
+        $remainingDue = $receivable->amountDueCents - ($this->allocatedCents($receivable, $current) - $ownShare);
         if ($amountCents > $remainingDue) {
             throw new FinanceException(sprintf(
                 'Cette créance n\'attend plus que %s €. Une créance n\'absorbe jamais plus que ce qu\'elle doit : '
@@ -981,7 +1003,9 @@ class ReceivableAllocationService
         int $amountCents,
         ?int $actorUserAccountId
     ): void {
-        $this->transactionRepository->lockForUpdate($transactionId);
+        if (!$this->transactionRepository->lockForUpdate($transactionId)) {
+            throw new FinanceException(self::MOVEMENT_GONE);
+        }
         $current = $this->currentReads();
 
         $receivable = $this->receivableRepository->findById($receivableId, $current);
@@ -1105,7 +1129,9 @@ class ReceivableAllocationService
         return $this->receivableRepository->withReceivableLocked(
             $receivable->id,
             function () use ($receivable, $transactionId, $sinceDate, $actorUserAccountId): int {
-                $this->transactionRepository->lockForUpdate($transactionId);
+                if (!$this->transactionRepository->lockForUpdate($transactionId)) {
+                    throw new FinanceException(self::MOVEMENT_GONE);
+                }
 
                 $current = $this->receivableRepository->findById($receivable->id, $this->currentReads());
                 if ($current === null) {
@@ -1271,7 +1297,9 @@ class ReceivableAllocationService
         return $this->receivableRepository->withReceivableLocked(
             $receivable->id,
             function () use ($receivable, $transactionId, $amountCents, $sinceDate, $actorUserAccountId): int {
-                $this->transactionRepository->lockForUpdate($transactionId);
+                if (!$this->transactionRepository->lockForUpdate($transactionId)) {
+                    throw new FinanceException(self::MOVEMENT_GONE);
+                }
 
                 $current = $this->receivableRepository->findById($receivable->id, $this->currentReads());
                 if ($current === null) {
@@ -1332,7 +1360,9 @@ class ReceivableAllocationService
         return $this->receivableRepository->withReceivableLocked(
             $receivable->id,
             function () use ($receivable, $transactionId): int {
-                $this->transactionRepository->lockForUpdate($transactionId);
+                if (!$this->transactionRepository->lockForUpdate($transactionId)) {
+                    throw new FinanceException(self::MOVEMENT_GONE);
+                }
 
                 $current = $this->receivableRepository->findById($receivable->id, $this->currentReads());
                 if ($current === null) {
@@ -1495,9 +1525,21 @@ class ReceivableAllocationService
             );
         }
 
-        $surplus = $this->settlementFor($from)->amountOverpaidCents;
+        $fromSettlement = $this->settlementFor($from);
+        $surplus = $fromSettlement->amountOverpaidCents;
         if ($amountCents > $surplus) {
             throw new FinanceException(sprintf('Le trop-perçu de cette créance est de %s €.', self::euros($surplus)));
+        }
+        // What arrived on a purged movement lies on no movement any more,
+        // and a transfer draws on the movements (issue #1442): refused up
+        // front, with the reason, rather than half-way through the loop.
+        $transferable = $fromSettlement->transferableSurplusCents();
+        if ($amountCents > $transferable) {
+            throw new FinanceException(sprintf(
+                'Seuls %s € de ce trop-perçu peuvent être imputés sur une autre créance : le reste est arrivé sur '
+                . 'des mouvements supprimés par la purge automatique. Il peut encore être remboursé.',
+                self::euros($transferable)
+            ));
         }
 
         $target = $this->settlementFor($to)->amountRemainingCents();
@@ -1516,7 +1558,9 @@ class ReceivableAllocationService
                 continue;
             }
 
-            $this->transactionRepository->lockForUpdate($transaction->id);
+            if (!$this->transactionRepository->lockForUpdate($transaction->id)) {
+                continue; // purged meanwhile: nothing left on it to draw
+            }
             $available = $this->unallocatedCentsOf($transaction, $this->currentReads());
             if ($available <= 0) {
                 continue;
@@ -1616,6 +1660,234 @@ class ReceivableAllocationService
         $this->receivableRepository->setRefundRequested($receivable->id, null, null);
     }
 
+    /**
+     * Keeps what a purge froze on each receivable (issue #1442) split the
+     * way the automatic pass would split it if the movements were still
+     * there: absorbed up to what is due, the rest a surplus. A receivable
+     * whose amount is raised after its payment was purged absorbs the
+     * frozen surplus — exactly as a live credit's remainder would be
+     * absorbed — and one lowered again gives it back; what went back to
+     * the payer (`purged_refunded_cents`) is never touched. The frozen
+     * money is the oldest the receivable ever received, so it is absorbed
+     * first; the pass then fills what is left from the live credits.
+     *
+     * Decided on the snapshot, written under the receivable's lock after
+     * reading it again; a receivable already split right writes and locks
+     * nothing, which keeps a page read cheap. Returns the receivables,
+     * those rewritten read back.
+     *
+     * @param ExpectedReceivable[] $receivables
+     * @return ExpectedReceivable[]
+     */
+    private function absorbFrozenSurplus(array $receivables): array
+    {
+        $frozen = array_filter(
+            $receivables,
+            static fn(ExpectedReceivable $receivable): bool
+                => $receivable->purgedAllocatedCents + $receivable->purgedSurplusCents > 0
+        );
+        if ($frozen === []) {
+            return $receivables;
+        }
+        // The people's rows, read for the whole set in one query: the
+        // frozen money is absorbed around them (frozenSplit()).
+        $allocationsByReceivable = $this->allocationRepository->findByReceivableIds(
+            array_map(static fn(ExpectedReceivable $receivable): int => $receivable->id, array_values($frozen))
+        );
+        $toRewrite = array_filter(
+            $frozen,
+            static fn(ExpectedReceivable $receivable): bool => self::frozenSplit(
+                $receivable,
+                self::manualCents($allocationsByReceivable[$receivable->id] ?? [])
+            ) !== $receivable->purgedAllocatedCents
+        );
+        // One lock at a time, in ascending id order like every other
+        // gesture taking several (issue #1118).
+        uasort($toRewrite, static fn(ExpectedReceivable $a, ExpectedReceivable $b): int => $a->id <=> $b->id);
+        foreach ($toRewrite as $key => $receivable) {
+            $current = $this->receivableRepository->withReceivableLocked(
+                $receivable->id,
+                function () use ($receivable): ?ExpectedReceivable {
+                    $locked = $this->receivableRepository->findById($receivable->id, $this->currentReads());
+                    if ($locked === null) {
+                        return null;
+                    }
+                    $absorbed = self::frozenSplit($locked, self::manualCents(
+                        $this->allocationRepository->findByReceivableId($locked->id, $this->currentReads())
+                    ));
+                    if ($absorbed !== $locked->purgedAllocatedCents) {
+                        $this->receivableRepository->setPurgedSplit(
+                            $locked->id,
+                            $absorbed,
+                            $locked->purgedAllocatedCents + $locked->purgedSurplusCents - $absorbed
+                        );
+                    }
+
+                    return $this->receivableRepository->findById($receivable->id, $this->currentReads());
+                }
+            );
+            if ($current !== null) {
+                $receivables[$key] = $current;
+            }
+        }
+
+        return $receivables;
+    }
+
+    /**
+     * What of a receivable's frozen money it absorbs: what it absorbed, plus
+     * the frozen surplus LESS the frozen refunds — money that went back to
+     * the payer pays nothing — and less the part held by a person's own
+     * attachment (`purged_held_surplus_cents`: the pass never revises a
+     * person's row, so it was never going to absorb that remainder), up to
+     * what is due LESS what a person's live rows already settle — rows the
+     * pass never moves, so the frozen money fits around them, never past
+     * them; the automatic rows fit around the frozen money in turn, since
+     * reconcile() runs after and counts it as taken. Stable under its own rewrite: once absorbed, the surplus
+     * left is the refunds plus the held part, so a second pass computes the
+     * same split, and lowering the amount gives back exactly what raising
+     * it absorbed.
+     */
+    private static function frozenSplit(ExpectedReceivable $receivable, int $liveManualCents): int
+    {
+        return min(
+            $receivable->purgedAllocatedCents + max(
+                0,
+                $receivable->purgedSurplusCents - $receivable->purgedHeldSurplusCents - $receivable->purgedRefundedCents
+            ),
+            max(0, $receivable->amountDueCents - $liveManualCents)
+        );
+    }
+
+    /**
+     * What a person's live rows settle on a receivable: an attachment by
+     * hand, a split, a surplus transferred in. The pass never revises
+     * them, so the frozen money is absorbed around them; the automatic
+     * rows are the pass's own, and it fits them around the frozen money
+     * itself (reconcile() counts the frozen absorbed share as already
+     * taken).
+     *
+     * @param ReceivableAllocation[] $allocations
+     */
+    private static function manualCents(array $allocations): int
+    {
+        $total = 0;
+        foreach ($allocations as $allocation) {
+            if ($allocation->isManual() && $allocation->amountCents > 0) {
+                $total += $allocation->amountCents;
+            }
+        }
+
+        return $total;
+    }
+
+    /**
+     * What one account's movements of one fiscal year contribute to each
+     * receivable, frozen by Task\PurgeOldMovementsHandler before it deletes
+     * them (issue #1442): the settling share of their allocations, what
+     * arrived on those credits naming the receivable that it did not
+     * absorb, and the refunded share — the three quantities a settlement
+     * is computed from. The surplus lives on the movement rather than in
+     * an allocation, so it is measured here exactly as settlementsFor()
+     * scans it: a credit naming several receivables of the account is
+     * nobody's surplus, and a person's « pays nothing here » rules the
+     * credit out for that receivable. Freezing the refunds without the
+     * surplus they gave back would understate every surplus read
+     * afterwards by exactly those refunds.
+     *
+     * Reads only; the caller writes, in the transaction that deletes.
+     *
+     * The surplus goes only to $lockedReceivableIds — the receivables the
+     * purge holds. One created since names nobody the purge saw: when the
+     * lock was taken, the credit's remainder named no receivable it could
+     * be frozen on, so it counted for nobody, as it did then. Its
+     * allocations, if any, are still returned, so the caller can see one
+     * it must not lose.
+     *
+     * @param list<int> $lockedReceivableIds
+     * `held` is the part of `surplus` lying on credits a person attached
+     * to the receivable by hand, which the pass never absorbs.
+     *
+     * @return array<int, array{allocated: int, surplus: int, refunded: int, held: int}> receivable id => shares
+     */
+    public function sharesToFreeze(int $accountId, int $fiscalYearId, array $lockedReceivableIds): array
+    {
+        $locked = array_flip($lockedReceivableIds);
+        $shares = [];
+        foreach ($this->allocationRepository->sharesOnFiscalYear($accountId, $fiscalYearId) as $receivableId => $share) {
+            $shares[$receivableId] = [
+                'allocated' => $share['allocated'],
+                'surplus' => 0,
+                'refunded' => $share['refunded'],
+                'held' => 0,
+            ];
+        }
+
+        $credits = array_values(array_filter(
+            $this->transactionRepository->findByAccountId($accountId),
+            static fn(Transaction $transaction): bool
+                => $transaction->fiscalYearId === $fiscalYearId && $transaction->amount > 0
+        ));
+        if ($credits === []) {
+            return $shares;
+        }
+
+        /** @var array<string, list<int>> $receivablesByDigits */
+        $receivablesByDigits = [];
+        // The account's communications as the lock found them: a receivable
+        // created since is not a second claimant on a credit either.
+        $accountCommunications = [];
+        foreach ($this->receivableRepository->findByAccountId($accountId) as $receivable) {
+            if (isset($locked[$receivable->id])) {
+                $digits = self::digitsOnly($receivable->communication);
+                $receivablesByDigits[$digits][] = $receivable->id;
+                $accountCommunications[$digits] = true;
+            }
+        }
+        $allocationsByTransaction = $this->allocationRepository->findByTransactionIds(
+            array_map(static fn(Transaction $transaction): int => $transaction->id, $credits)
+        );
+
+        foreach ($credits as $credit) {
+            $communications = $this->communicationsOf($credit);
+            if (self::countNamed($communications, $accountCommunications) > 1) {
+                continue;
+            }
+            $used = 0;
+            $pairs = [];
+            foreach ($allocationsByTransaction[$credit->id] ?? [] as $allocation) {
+                $pairs[$allocation->receivableId] = $allocation;
+                if ($allocation->amountCents > 0) {
+                    $used += $allocation->amountCents;
+                }
+            }
+            $left = self::toCents($credit->amount) - $used;
+            if ($left === 0) {
+                continue;
+            }
+            foreach (array_unique($communications) as $communication) {
+                foreach ($receivablesByDigits[$communication] ?? [] as $receivableId) {
+                    $pair = $pairs[$receivableId] ?? null;
+                    if ($pair !== null && $pair->isManual() && $pair->amountCents <= 0) {
+                        continue;
+                    }
+                    $shares[$receivableId] ??= ['allocated' => 0, 'surplus' => 0, 'refunded' => 0, 'held' => 0];
+                    $shares[$receivableId]['surplus'] += $left;
+                    // A person attached part of this credit by hand: the
+                    // live pass never revises their row, so it was never
+                    // going to absorb the rest — it is surplus as the live
+                    // reading shows it, but held out of any absorption.
+                    if ($pair !== null && $pair->isManual()) {
+                        $shares[$receivableId]['held'] += $left;
+                    }
+                }
+            }
+        }
+        ksort($shares);
+
+        return $shares;
+    }
+
     // ── reading ─────────────────────────────────────────────────────────
 
     public function settlementFor(ExpectedReceivable $receivable): ReceivableSettlement
@@ -1661,8 +1933,10 @@ class ReceivableAllocationService
 
         $settlements = [];
         foreach ($receivables as $receivable) {
-            $allocated = 0;
-            $refunded = 0;
+            // Frozen by the purge of the movements that carried them (issue
+            // #1442), then what is still on file.
+            $allocated = $receivable->purgedAllocatedCents;
+            $refunded = $receivable->purgedRefundedCents;
             foreach ($allocationsByReceivable[$receivable->id] ?? [] as $allocation) {
                 if ($allocation->amountCents > 0) {
                     $allocated += $allocation->amountCents;
@@ -1671,17 +1945,22 @@ class ReceivableAllocationService
                 }
             }
 
-            $grossOverpaid = max(0, $allocated - $receivable->amountDueCents);
+            // The frozen surplus is exact, not a scan: what purged credits
+            // naming it left unabsorbed — so the refunds frozen with it
+            // are measured against the surplus they gave back.
+            $designated = $allocated + $receivable->purgedSurplusCents;
+            $grossOverpaid = self::grossOverpaid($receivable, $designated);
 
             $settlements[$receivable->id] = new ReceivableSettlement(
                 receivableId: $receivable->id,
                 amountDueCents: $receivable->amountDueCents,
                 amountAllocatedCents: $allocated,
-                amountDesignatedCents: $allocated,
+                amountDesignatedCents: $designated,
                 amountRefundedCents: $refunded,
                 amountOverpaidCents: max(0, $grossOverpaid - $refunded),
                 status: $this->statusFor($receivable, $allocated),
-                refundState: $this->refundStateFor($receivable, $grossOverpaid, $refunded)
+                refundState: $this->refundStateFor($receivable, $grossOverpaid, $refunded),
+                frozenSurplusCents: max(0, $receivable->purgedSurplusCents - $receivable->purgedRefundedCents)
             );
         }
 
@@ -1772,8 +2051,10 @@ class ReceivableAllocationService
         foreach ($receivables as $receivable) {
             $allocations = $allocationsByReceivable[$receivable->id] ?? [];
 
-            $allocated = 0;
-            $refunded = 0;
+            // Frozen by the purge of the movements that carried them (issue
+            // #1442), then what is still on file.
+            $allocated = $receivable->purgedAllocatedCents;
+            $refunded = $receivable->purgedRefundedCents;
             /** @var array<int, ReceivableAllocation> $byTransaction */
             $byTransaction = [];
             foreach ($allocations as $allocation) {
@@ -1785,7 +2066,10 @@ class ReceivableAllocationService
                 }
             }
 
-            $designated = $allocated;
+            // What purged credits naming it left unabsorbed (issue #1442):
+            // the scan below can no longer see them, and the refunds
+            // frozen with them were paid out of that surplus.
+            $designated = $allocated + $receivable->purgedSurplusCents;
             $digits = self::digitsOnly($receivable->communication);
             foreach ($transactionsByAccount[$receivable->accountId] ?? [] as $transaction) {
                 if ($transaction->amount <= 0) {
@@ -1817,8 +2101,8 @@ class ReceivableAllocationService
                 $designated += self::toCents($transaction->amount) - ($usedByTransaction[$transaction->id] ?? 0);
             }
 
-            $overpaid = max(0, $designated - $receivable->amountDueCents - $refunded);
-            $grossOverpaid = max(0, $designated - $receivable->amountDueCents);
+            $grossOverpaid = self::grossOverpaid($receivable, $designated);
+            $overpaid = max(0, $grossOverpaid - $refunded);
 
             $settlements[$receivable->id] = new ReceivableSettlement(
                 receivableId: $receivable->id,
@@ -1828,7 +2112,8 @@ class ReceivableAllocationService
                 amountRefundedCents: $refunded,
                 amountOverpaidCents: $overpaid,
                 status: $this->statusFor($receivable, $allocated),
-                refundState: $this->refundStateFor($receivable, $grossOverpaid, $refunded)
+                refundState: $this->refundStateFor($receivable, $grossOverpaid, $refunded),
+                frozenSurplusCents: max(0, $receivable->purgedSurplusCents - $receivable->purgedRefundedCents)
             );
         }
 
@@ -1854,6 +2139,14 @@ class ReceivableAllocationService
      * getReceivableMovements()). A zero-amount allocation is a person
      * saying the movement pays nothing here, so it is not one of them.
      *
+     * What movements since purged had absorbed and refunded (issue #1442)
+     * comes first — the oldest money there is — as one entry each, flagged
+     * `purged`: the purge deleted exactly the rows this list would show,
+     * while amountAllocated and amountDesignated still count them, and a
+     * consumer adding up the shares against what arrived (rental's
+     * « Reçu au-delà du montant attendu ») must come to the same figures
+     * as before the purge.
+     *
      * Reads what is written and writes nothing.
      *
      * @return list<ReceivableMovement>
@@ -1877,6 +2170,12 @@ class ReceivableAllocationService
         );
 
         $movements = [];
+        if ($receivable->purgedAllocatedCents > 0) {
+            $movements[] = self::purgedEntry($receivable->purgedAllocatedCents);
+        }
+        if ($receivable->purgedRefundedCents > 0) {
+            $movements[] = self::purgedEntry(-$receivable->purgedRefundedCents);
+        }
         foreach ($transactions as $transaction) {
             // Never across two accounts (an allocation cannot be written
             // so), and checked rather than assumed: this list is handed to
@@ -1900,6 +2199,19 @@ class ReceivableAllocationService
         }
 
         return $movements;
+    }
+
+    /** What purged movements paid (positive) or refunded (negative), as one entry. */
+    private static function purgedEntry(int $amountCents): ReceivableMovement
+    {
+        return new ReceivableMovement(
+            date: '',
+            label: '',
+            counterpartyName: null,
+            amountCents: $amountCents,
+            automatic: true,
+            purged: true
+        );
     }
 
     /**
@@ -1984,10 +2296,14 @@ class ReceivableAllocationService
         return !$this->receivableRepository->seesCommittedWrites();
     }
 
-    private function allocatedCents(int $receivableId, bool $current = false): int
+    /**
+     * What the receivable has absorbed: its settling allocations, plus what
+     * allocations purged with their movement had settled (issue #1442).
+     */
+    private function allocatedCents(ExpectedReceivable $receivable, bool $current = false): int
     {
-        $total = 0;
-        foreach ($this->allocationRepository->findByReceivableId($receivableId, $current) as $allocation) {
+        $total = $receivable->purgedAllocatedCents;
+        foreach ($this->allocationRepository->findByReceivableId($receivable->id, $current) as $allocation) {
             if ($allocation->amountCents > 0) {
                 $total += $allocation->amountCents;
             }
@@ -2006,6 +2322,25 @@ class ReceivableAllocationService
         }
 
         return $total;
+    }
+
+    /**
+     * What arrived beyond what is due, before any refund — never less than
+     * the frozen refunds still covered by frozen surplus (issue #1442). A
+     * raised amount absorbs the frozen surplus only down to the frozen
+     * refunds, so the refunds stay refunded against what is left of it
+     * rather than against a surplus the raise made disappear. Before any
+     * raise this changes nothing: a refund is capped at the surplus when
+     * written, and a purge moves neither what arrived nor what is due.
+     * Without a purge both frozen amounts are 0.
+     */
+    private static function grossOverpaid(ExpectedReceivable $receivable, int $designatedCents): int
+    {
+        return max(
+            0,
+            $designatedCents - $receivable->amountDueCents,
+            min($receivable->purgedSurplusCents, $receivable->purgedRefundedCents)
+        );
     }
 
     /**

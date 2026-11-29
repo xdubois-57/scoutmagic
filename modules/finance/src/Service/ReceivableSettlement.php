@@ -15,7 +15,12 @@ namespace Modules\Finance\Service;
  * Everything here is derived — from finance_receivable_allocations, from
  * the receivable's own abandon and refund-request marks, and from the
  * credits whose text spells out its communication. Nothing is stored,
- * which is what lets a correction take effect the moment it is made.
+ * which is what lets a correction take effect the moment it is made —
+ * with one exception: what movements since purged had contributed —
+ * settled, arrived without being absorbed, refunded
+ * (`purged_allocated_cents`, `purged_surplus_cents`,
+ * `purged_refunded_cents`, issue #1442) — which no correction can reach
+ * any more, since the movement it would correct is gone.
  */
 final class ReceivableSettlement
 {
@@ -47,8 +52,26 @@ final class ReceivableSettlement
         /** @var self::STATUS_* */
         public readonly string $status,
         /** @var self::REFUND_* */
-        public readonly string $refundState
+        public readonly string $refundState,
+        /**
+         * The surplus that arrived on movements since purged and was not
+         * given back by the refunds purged with them (issue #1442) —
+         * counted in the surplus, but lying on no movement any more.
+         */
+        public readonly int $frozenSurplusCents = 0
     ) {
+    }
+
+    /**
+     * What of the surplus can still be moved to another receivable
+     * (Service\ReceivableAllocationService::transferOverpayment()): only
+     * what lies unabsorbed on a movement still on file, since a transfer
+     * draws on the movements themselves. A surplus that arrived on a
+     * purged movement stays refundable, never transferable (issue #1442).
+     */
+    public function transferableSurplusCents(): int
+    {
+        return max(0, $this->amountOverpaidCents - $this->frozenSurplusCents);
     }
 
     /** What is still expected. Never negative: a surplus is not a debt owed to nobody. */

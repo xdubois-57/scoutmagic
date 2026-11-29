@@ -178,6 +178,50 @@ class ReceivableAllocationRepositoryTest extends TestCase
         $this->repository->create($transactionId, $receivableId, 1000, ReceivableAllocation::SOURCE_AUTO, null);
     }
 
+    /**
+     * What the purge freezes before deleting a fiscal year's movements
+     * (issue #1442): per receivable, the settling and the refunding
+     * shares, a tombstone counting for nothing, another fiscal year left
+     * out.
+     */
+    public function testSharesOnFiscalYearSumsSettlementsAndRefundsPerReceivable(): void
+    {
+        $first = $this->receivable();
+        $second = $this->receivable();
+        $this->repository->create($this->transaction(30.0), $first, 3000, ReceivableAllocation::SOURCE_AUTO, null);
+        $this->repository->create($this->transaction(20.0), $first, 1500, ReceivableAllocation::SOURCE_MANUAL, 7);
+        $this->repository->create($this->transaction(-5.0), $first, -500, ReceivableAllocation::SOURCE_MANUAL, 7);
+        $this->repository->create($this->transaction(10.0), $second, 0, ReceivableAllocation::SOURCE_MANUAL, 7);
+        $otherYear = FinanceTestHelper::createScoutYear($this->pdo, '2026-2027', '2026-09-01', '2027-08-31');
+        $otherTransaction = $this->transactions->create(
+            $this->accountId, $otherYear, null, '2026-10-01', 'Virement', 45.0, null, null, 'import', null
+        );
+        $this->repository->create($otherTransaction, $second, 4500, ReceivableAllocation::SOURCE_AUTO, null);
+
+        $this->assertSame(
+            [$first => ['allocated' => 4500, 'refunded' => 500]],
+            $this->repository->sharesOnFiscalYear($this->accountId, $this->fiscalYearId)
+        );
+    }
+
+    public function testDeleteOnFiscalYearLeavesTheOtherYearsAllocations(): void
+    {
+        $receivable = $this->receivable();
+        $this->repository->create($this->transaction(30.0), $receivable, 3000, ReceivableAllocation::SOURCE_AUTO, null);
+        $otherYear = FinanceTestHelper::createScoutYear($this->pdo, '2026-2027', '2026-09-01', '2027-08-31');
+        $otherTransaction = $this->transactions->create(
+            $this->accountId, $otherYear, null, '2026-10-01', 'Virement', 15.0, null, null, 'import', null
+        );
+        $kept = $this->repository->create($otherTransaction, $receivable, 1500, ReceivableAllocation::SOURCE_AUTO, null);
+
+        $this->assertSame(1, $this->repository->deleteOnFiscalYear($this->accountId, $this->fiscalYearId));
+
+        $this->assertSame(
+            [$kept],
+            array_map(static fn(ReceivableAllocation $a): int => $a->id, $this->repository->findByReceivableId($receivable))
+        );
+    }
+
     private function receivable(): int
     {
         static $sequence = 0;

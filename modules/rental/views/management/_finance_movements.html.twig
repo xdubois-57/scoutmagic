@@ -23,6 +23,12 @@
   « Rapprocher un virement » opens the dialog of
   `_finance_transfer.html.twig`.
 
+  Movements deleted since by Finance's monthly purge of old fiscal years
+  come first as one line each — what they paid, what they refunded —
+  flagged `purged` (issue #1442): no date, no bank text, nothing to
+  detach. They keep the column adding up to what the renter paid, as it
+  did before the purge, so no false surplus line appears.
+
   Requires `movements` (list<Finance\Api\ReceivableMovement>), `payment`,
   `asset`, `booking`, `booking_page` and the keys of
   RentalManagementController::transferContext(): `transfer_available`,
@@ -52,6 +58,25 @@
                         </thead>
                         <tbody>
                             {% for movement in movements %}
+                                {% if movement.purged %}
+                                    <tr data-finance-movement-purged>
+                                        <td></td>
+                                        <td>
+                                            {{ movement.isRefund ? "Remboursements d'exercices purgés" : "Paiements d'exercices purgés" }}
+                                            <span class="small text-body-secondary d-block">
+                                                Mouvements supprimés par la purge automatique des anciens exercices
+                                            </span>
+                                        </td>
+                                        <td class="text-end text-nowrap">
+                                            {{ movement.amountCents > 0 ? '+' : '' }}{{ movement.amountCents|money_cents }}
+                                        </td>
+                                        <td>
+                                            {% include 'partials/status_badge.html.twig' with {
+                                                status: 'info', label: 'Purgé',
+                                            } only %}
+                                        </td>
+                                    </tr>
+                                {% else %}
                                 <tr>
                                     <td class="text-nowrap">{{ movement.date|date_fr }}</td>
                                     <td class="text-break">
@@ -80,6 +105,7 @@
                                         {% endif %}
                                     </td>
                                 </tr>
+                                {% endif %}
                             {% endfor %}
                             {% if beyond > 0 %}
                                 <tr data-finance-movement-beyond>
