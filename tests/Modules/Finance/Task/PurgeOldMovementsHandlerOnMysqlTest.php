@@ -450,50 +450,15 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
         $holder->prepare('SELECT * FROM finance_transaction_attachments WHERE transaction_id = ? FOR UPDATE')
             ->execute([$movementId]);
 
-        $purge = $this->phpProcess(<<<'PHP'
-            [, $host, $port, $database, $user, $password, $storage] = $argv;
-            $connection = new Core\Database\Connection($host, (int) $port, $database, $user, $password);
-            $pdo = $connection->getPdo();
-            $pdo->exec('SET SESSION innodb_lock_wait_timeout = 30');
-            $none = static fn (string $class): object => (new ReflectionClass($class))->newInstanceWithoutConstructor();
-            $context = new Core\Scheduler\TaskContext(
-                $connection,
-                new Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)),
-                $none(Core\Mail\MailService::class),
-                new Core\Journal\JournalService(new Core\Journal\JournalRepository($pdo)),
-                new Core\Config\SettingService(new Core\Config\SettingRepository($pdo)),
-                $none(Core\Security\UserAccountRepository::class),
-                $storage
-            );
-            (new Modules\Finance\Task\PurgeOldMovementsHandler())->handle([], $context);
-            fwrite(STDOUT, "PURGED\n");
-            PHP, [$this->storagePath]);
-        $this->awaitStatement(
+        $purge = $this->purgeProcess();
+        $this->awaitLockWait(
             'DELETE FROM finance_transaction_attachments',
             'the purge did not stop at the receipt, past the shares',
             $purge
         );
 
-        $allocation = $this->phpProcess(<<<'PHP'
-            [, $host, $port, $database, $user, $password, $account, $movement] = $argv;
-            $pdo = (new Core\Database\Connection($host, (int) $port, $database, $user, $password))->getPdo();
-            $pdo->exec('SET SESSION innodb_lock_wait_timeout = 30');
-            $encryption = new Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
-            $receivables = new Modules\Finance\Repository\ExpectedReceivableRepository($pdo, $encryption);
-            $receivable = $receivables->create(
-                'finance', 99, (int) $account, 4500, Modules\Finance\Service\StructuredCommunicationService::format('2000000001'), null
-            );
-            try {
-                Tests\Modules\Finance\FinanceTestHelper::allocationService($pdo, $encryption, $receivables)
-                    ->allocate((int) $movement, $receivable, 4500, Core\Security\Role::INTENDANT, 9);
-                fwrite(STDOUT, "ALLOCATED\n");
-            } catch (Modules\Finance\Api\FinanceException $e) {
-                fwrite(STDOUT, 'REFUSED ' . $e->getMessage() . "\n");
-            } catch (Throwable $e) {
-                fwrite(STDOUT, 'ERROR ' . $e::class . ' ' . $e->getMessage() . "\n");
-            }
-            PHP, [(string) $accountId, (string) $movementId]);
-        $this->awaitStatement(
+        $allocation = $this->allocationProcess($accountId, $movementId, '2000000001');
+        $this->awaitLockWait(
             'SELECT id FROM finance_transactions WHERE id = ? FOR UPDATE',
             'the allocation did not wait on the movement',
             $allocation
@@ -522,11 +487,136 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
     }
 
     /**
+     * The real purge, run in a process of its own.
+     *
+     * @return array{process: resource, out: resource, err: resource, connection: int}
+     */
+    private function purgeProcess(): array
+    {
+        return $this->phpProcess(<<<'PHP'
+            [, $host, $port, $database, $user, $password, $storage] = $argv;
+            $connection = new Core\Database\Connection($host, (int) $port, $database, $user, $password);
+            $pdo = $connection->getPdo();
+            fwrite(STDOUT, 'CONN ' . $pdo->query('SELECT CONNECTION_ID()')->fetchColumn() . "\n");
+            fflush(STDOUT);
+            $pdo->exec('SET SESSION innodb_lock_wait_timeout = 30');
+            $none = static fn (string $class): object => (new ReflectionClass($class))->newInstanceWithoutConstructor();
+            $context = new Core\Scheduler\TaskContext(
+                $connection,
+                new Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)),
+                $none(Core\Mail\MailService::class),
+                new Core\Journal\JournalService(new Core\Journal\JournalRepository($pdo)),
+                new Core\Config\SettingService(new Core\Config\SettingRepository($pdo)),
+                $none(Core\Security\UserAccountRepository::class),
+                $storage
+            );
+            (new Modules\Finance\Task\PurgeOldMovementsHandler())->handle([], $context);
+            fwrite(STDOUT, "PURGED\n");
+            PHP, [$this->storagePath]);
+    }
+
+    /**
+     * A process creating a receivable on the account with the given
+     * communication base, then allocating $movementId to it whole; it
+     * prints ALLOCATED, REFUSED and the sentence, or ERROR and the class.
+     *
+     * @return array{process: resource, out: resource, err: resource, connection: int}
+     */
+    private function allocationProcess(int $accountId, int $movementId, string $communicationBase): array
+    {
+        return $this->phpProcess(<<<'PHP'
+            [, $host, $port, $database, $user, $password, $account, $movement, $base] = $argv;
+            $pdo = (new Core\Database\Connection($host, (int) $port, $database, $user, $password))->getPdo();
+            fwrite(STDOUT, 'CONN ' . $pdo->query('SELECT CONNECTION_ID()')->fetchColumn() . "\n");
+            fflush(STDOUT);
+            $pdo->exec('SET SESSION innodb_lock_wait_timeout = 30');
+            $encryption = new Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+            $receivables = new Modules\Finance\Repository\ExpectedReceivableRepository($pdo, $encryption);
+            $receivable = $receivables->create(
+                'finance', 99, (int) $account, 4500, Modules\Finance\Service\StructuredCommunicationService::format($base), null
+            );
+            try {
+                Tests\Modules\Finance\FinanceTestHelper::allocationService($pdo, $encryption, $receivables)
+                    ->allocate((int) $movement, $receivable, 4500, Core\Security\Role::INTENDANT, 9);
+                fwrite(STDOUT, "ALLOCATED\n");
+            } catch (Modules\Finance\Api\FinanceException $e) {
+                fwrite(STDOUT, 'REFUSED ' . $e->getMessage() . "\n");
+            } catch (Throwable $e) {
+                fwrite(STDOUT, 'ERROR ' . $e::class . ' ' . $e->getMessage() . "\n");
+            }
+            PHP, [(string) $accountId, (string) $movementId, $communicationBase]);
+    }
+
+    /**
+     * Review of #1592: the deadlock that writing outside the held set
+     * would cause. The purge holds the account's receivables and the first
+     * movement of the year — it waits on the second, held here, so it is
+     * stopped BEFORE it reads the shares. Meanwhile a receivable is
+     * created whose communication the old credit carries, and its gesture
+     * allocates that credit: it holds the new receivable and waits on the
+     * movement. Released, the purge freezes nothing on a receivable it
+     * does not hold — the credit named nobody it saw — so it never waits
+     * on that gesture: it completes, and the gesture is refused cleanly.
+     */
+    public function testANewReceivableNamedByAnOldCreditGetsNothingFrozenAndCausesNoDeadlock(): void
+    {
+        $oldYearId = $this->scoutYear('2014-2015', '2014-09-01', '2015-08-31');
+        $accountId = $this->account();
+        $communication = StructuredCommunicationService::format('2000000002');
+        $transactions = new TransactionRepository($this->pdo, $this->encryption);
+        $credit = $transactions->create(
+            $accountId, $oldYearId, 'ref-a', '2015-01-15', 'Virement ' . $communication, 45.0, null, null, 'import', null
+        );
+        $later = $transactions->create(
+            $accountId, $oldYearId, 'ref-b', '2015-02-15', 'Frais', -10.0, null, null, 'import', null
+        );
+        $this->assertGreaterThan($credit, $later, 'the premise: the purge locks the credit first');
+        $holder = self::productionEngineConnection((string) $this->pdo->query('SELECT DATABASE()')->fetchColumn())
+            ->getPdo();
+        $holder->beginTransaction();
+        $holder->prepare('SELECT id FROM finance_transactions WHERE id = ? FOR UPDATE')->execute([$later]);
+
+        $purge = $this->purgeProcess();
+        $this->awaitLockWait(
+            'SELECT id FROM finance_transactions WHERE account_id = ? AND fiscal_year_id = ?',
+            'the purge did not stop on the movements, before the shares',
+            $purge
+        );
+        $allocation = $this->allocationProcess($accountId, $credit, '2000000002');
+        $this->awaitLockWait(
+            'SELECT id FROM finance_transactions WHERE id = ? FOR UPDATE',
+            'the allocation did not wait on the credit',
+            $allocation
+        );
+
+        $holder->rollBack();
+        $purged = stream_get_contents($purge['out']);
+        $purgeErrors = stream_get_contents($purge['err']);
+        $refusal = stream_get_contents($allocation['out']);
+        proc_close($purge['process']);
+        proc_close($allocation['process']);
+
+        $this->assertSame("PURGED\n", $purged, 'no deadlock: ' . $purgeErrors);
+        $this->assertStringStartsWith("REFUSED Ce mouvement n'existe plus", $refusal);
+        $created = (int) $this->pdo->query('SELECT id FROM finance_expected_receivables WHERE source_reference_id = 99')
+            ->fetchColumn();
+        $receivable = $this->freshReceivable($created);
+        $this->assertSame(
+            [0, 0, 0],
+            [$receivable->purgedAllocatedCents, $receivable->purgedSurplusCents, $receivable->purgedRefundedCents],
+            'nothing frozen on a receivable the purge did not hold'
+        );
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_transactions')->fetchColumn());
+    }
+
+    /**
      * A PHP process running $code with the connection's credentials and
      * $arguments after them, from the repository root.
      *
+     * $code must print `CONN <connection id>` first, once connected.
+     *
      * @param list<string> $arguments
-     * @return array{process: resource, out: resource, err: resource}
+     * @return array{process: resource, out: resource, err: resource, connection: int}
      */
     private function phpProcess(string $code, array $arguments): array
     {
@@ -545,34 +635,70 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
         );
         $this->assertIsResource($process);
 
-        return ['process' => $process, 'out' => $pipes[1], 'err' => $pipes[2]];
+        // The child names its connection first, so a wait can be told
+        // apart from every other session on a shared server.
+        $line = (string) fgets($pipes[1]);
+        if (preg_match('/^CONN (\d+)$/', trim($line), $match) !== 1) {
+            $this->fail('the process did not connect: ' . $line . stream_get_contents($pipes[2]));
+        }
+
+        return ['process' => $process, 'out' => $pipes[1], 'err' => $pipes[2], 'connection' => (int) $match[1]];
     }
 
     /**
-     * Waits (ten seconds at most) until a connection to this database is
-     * executing a statement starting with $statement — a process blocked
-     * on a lock sits there until the lock is released.
+     * Waits (ten seconds at most) until the process's own connection is
+     * blocked on a lock in a statement starting with $statement, and still
+     * is a moment later — settled in its wait rather than passing through.
      *
-     * @param array{process: resource, out: resource, err: resource} $process the one expected to be waiting
+     * Read the same way on both engines: `INNODB_TRX` reports a lock wait
+     * as `trx_state = 'LOCK WAIT'` on MySQL 8 and MariaDB alike, keyed by
+     * the connection id the child printed. The statement is matched on the
+     * text before its first placeholder, because what an engine shows for
+     * a server-side prepared statement differs — MariaDB keeps the `?`,
+     * MySQL 8 may show the values — and the whole text was what made the
+     * first version of this wait blind on MySQL 8. `PROCESSLIST`, for the
+     * same connection only, is the second witness.
+     *
+     * The polling is paced on purpose: InnoDB refreshes what `INNODB_TRX`
+     * shows only when the table has not been read for 0.1 s, so a loop
+     * reading it every 50 ms reads the same stale picture for ever — seen
+     * here on MariaDB, and the same InnoDB cache serves MySQL 8.
+     *
+     * @param array{process: resource, out: resource, err: resource, connection: int} $process
      */
-    private function awaitStatement(string $statement, string $failure, array $process): void
+    private function awaitLockWait(string $statement, string $failure, array $process): void
     {
-        $deadline = microtime(true) + 10;
-        $find = $this->pdo->prepare(
-            "SELECT COUNT(*) FROM information_schema.PROCESSLIST
-             WHERE DB = DATABASE() AND COMMAND = 'Execute' AND INFO LIKE ?"
-        );
-        while (microtime(true) < $deadline) {
-            $find->execute([$statement . '%']);
-            if ((int) $find->fetchColumn() > 0) {
-                usleep(200000); // settled in its wait rather than passing through
+        $prefix = rtrim(strstr($statement, '?', true) ?: $statement) . '%';
+        $waiting = function () use ($process, $prefix): bool {
+            $trx = $this->pdo->prepare(
+                "SELECT COUNT(*) FROM information_schema.INNODB_TRX
+                 WHERE trx_mysql_thread_id = ? AND trx_state = 'LOCK WAIT'
+                   AND (trx_query IS NULL OR trx_query LIKE ?)"
+            );
+            $trx->execute([$process['connection'], $prefix]);
+            if ((int) $trx->fetchColumn() > 0) {
+                return true;
+            }
+            $list = $this->pdo->prepare(
+                'SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID = ? AND INFO LIKE ?'
+            );
+            $list->execute([$process['connection'], $prefix]);
 
-                return;
+            return (int) $list->fetchColumn() > 0;
+        };
+
+        $deadline = microtime(true) + 10;
+        while (microtime(true) < $deadline) {
+            if ($waiting()) {
+                usleep(250000);
+                if ($waiting()) {
+                    return;
+                }
             }
             if (!proc_get_status($process['process'])['running']) {
                 $this->fail($failure . ': ' . stream_get_contents($process['out']) . stream_get_contents($process['err']));
             }
-            usleep(50000);
+            usleep(150000);
         }
         $this->fail($failure . ' within ten seconds');
     }
@@ -586,6 +712,39 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
             new \Modules\Finance\Service\AccountVisibility(\Modules\Finance\Service\TreasurerScope::systemCaller()),
             static fn (array $memberIds): array => []
         );
+    }
+
+    /**
+     * Review of #1592, on the production engine: 30 € of a 100 € credit
+     * attached by hand to a receivable of 80 €. It reads the same after
+     * the purge as before — partly paid, 20 € of surplus — and raising the
+     * amount does not absorb the rest of the credit the person left aside.
+     */
+    public function testAPersonsPartialAttachmentReadsTheSameAfterThePurgeAndIsNeverAbsorbed(): void
+    {
+        $oldYearId = $this->scoutYear('2014-2015', '2014-09-01', '2015-08-31');
+        $accountId = $this->account();
+        $receivableId = $this->receivable($accountId, $oldYearId, 'Lucie', 8000, 1);
+        $this->credit($accountId, $oldYearId, $receivableId, 100.0);
+        $credit = (int) $this->pdo->query('SELECT id FROM finance_transactions')->fetchColumn();
+        $allocations = FinanceTestHelper::allocationService($this->pdo, $this->encryption);
+        $allocations->allocate($credit, $receivableId, 3000, \Core\Security\Role::INTENDANT, 7);
+        $allocations->reconcileAccount($accountId);
+        $before = $this->picture($allocations->settlementFor($this->freshReceivable($receivableId)));
+        $this->assertSame([3000, 10000, 2000, ReceivableSettlement::STATUS_PARTIAL], [
+            $before['allocated'], $before['designated'], $before['overpaid'], $before['status'],
+        ]);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->taskContext());
+
+        $this->assertSame(
+            $before,
+            $this->picture($allocations->refreshAndSettle([$this->freshReceivable($receivableId)])[$receivableId])
+        );
+        FinanceTestHelper::receivableService($this->pdo, $this->encryption)->updateReceivableAmount($receivableId, 10000);
+        $raised = $allocations->settlementFor($this->freshReceivable($receivableId));
+        $this->assertSame(ReceivableSettlement::STATUS_PARTIAL, $raised->status);
+        $this->assertSame(7000, $raised->amountRemainingCents());
     }
 
     /**

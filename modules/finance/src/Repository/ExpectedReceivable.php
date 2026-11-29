@@ -44,7 +44,13 @@ final class ExpectedReceivable
          */
         public readonly int $purgedAllocatedCents = 0,
         public readonly int $purgedRefundedCents = 0,
-        public readonly int $purgedSurplusCents = 0
+        public readonly int $purgedSurplusCents = 0,
+        /**
+         * The part of the frozen surplus that lay on credits a person had
+         * attached to this receivable by hand — never absorbed by the
+         * automatic pass, so never absorbed after the purge either.
+         */
+        public readonly int $purgedHeldSurplusCents = 0
     ) {
     }
 

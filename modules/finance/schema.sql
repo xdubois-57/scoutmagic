@@ -407,7 +407,11 @@ CREATE TABLE IF NOT EXISTS finance_ai_category_suggestions (
 -- absorb (a surplus lives on the movement, not in an allocation), and the
 -- refunded share as a positive number. The three go together: a refund
 -- frozen without the surplus it gave back would understate every surplus
--- read afterwards by exactly that refund. A purge deletes the movements of a fiscal year out of
+-- read afterwards by exactly that refund. purged_held_surplus_cents is the
+-- part of purged_surplus_cents that lay on credits a person had attached
+-- to this receivable by hand: the automatic pass never revises a person's
+-- row, so that remainder was never going to be absorbed, and a raised
+-- amount must not absorb it after the purge either. A purge deletes the movements of a fiscal year out of
 -- retention, and `fk_fra_transaction` cascades to their allocations — so
 -- without these two columns a receivable paid five years ago went back to
 -- « impayée » the night its payment was purged, while the receivable
@@ -434,6 +438,7 @@ CREATE TABLE IF NOT EXISTS finance_expected_receivables (
     refund_requested_by INT UNSIGNED NULL,
     purged_allocated_cents INT UNSIGNED NOT NULL DEFAULT 0,
     purged_surplus_cents INT UNSIGNED NOT NULL DEFAULT 0,
+    purged_held_surplus_cents INT UNSIGNED NOT NULL DEFAULT 0,
     purged_refunded_cents INT UNSIGNED NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_fer_source (source_module, source_reference_id),

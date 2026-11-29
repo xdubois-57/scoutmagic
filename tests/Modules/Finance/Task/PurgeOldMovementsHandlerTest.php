@@ -347,6 +347,113 @@ class PurgeOldMovementsHandlerTest extends TestCase
     }
 
     /**
+     * Review of #1592: a movement of the year that pays a receivable the
+     * purge does not hold (on the production engine, one created between
+     * its two locks) is never deleted unfrozen, and that receivable is
+     * never written. Here the allocation names another account's
+     * receivable — the one way to stage it in a single process. The
+     * account is left for next month, untouched, and the journal says so.
+     */
+    public function testAnAllocationOutsideTheHeldReceivablesPostponesTheAccount(): void
+    {
+        $fiscalYearId = FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        $otherAccountId = $this->accountRepository->create('Autre', Account::TYPE_BANK, null, null, null, 'intendant');
+        $receivables = new \Modules\Finance\Repository\ExpectedReceivableRepository($this->pdo, $this->encryption);
+        $outside = $receivables->create('finance', 1, $otherAccountId, 4500, '+++100/0000/00197+++', null);
+        $credit = $this->createTransaction($fiscalYearId, '2015-01-01', 45.0);
+        (new \Modules\Finance\Repository\ReceivableAllocationRepository($this->pdo))
+            ->create($credit, $outside, 4500, 'manual', 7);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertCount(1, $this->transactionRepository->findByAccountId($this->accountId), 'nothing deleted');
+        $receivable = $receivables->findById($outside);
+        $this->assertNotNull($receivable);
+        $this->assertSame(0, $receivable->purgedAllocatedCents, 'and nothing written outside the held set');
+        $logged = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE category = 'finance' AND event_type = 'movements_purge_postponed'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $logged);
+        $this->assertSame('warning', $logged[0]['level']);
+        $this->assertSame(
+            ['fiscal_year_id' => $fiscalYearId, 'account_id' => $this->accountId],
+            json_decode($logged[0]['context'], true)
+        );
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'movements_purged'"
+        )->fetchColumn());
+    }
+
+    /**
+     * Review of #1592: a treasurer attached 30 € of a 100 € credit to a
+     * receivable of 80 € by hand. The live pass never revises a person's
+     * row, so the receivable stays partly paid, 50 € still due, with 20 €
+     * reading as surplus. The purge freezes exactly that — and a raised
+     * amount does not absorb the rest of the credit either.
+     */
+    public function testAPersonsPartialAttachmentIsFrozenAsItReadsAndNeverAbsorbed(): void
+    {
+        $fiscalYearId = FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        $receivables = new \Modules\Finance\Repository\ExpectedReceivableRepository($this->pdo, $this->encryption);
+        $communication = \Modules\Finance\Service\StructuredCommunicationService::format('1000000005');
+        $receivableId = $receivables->create('finance', 1, $this->accountId, 8000, $communication, null);
+        $credit = $this->transactionRepository->create(
+            $this->accountId, $fiscalYearId, 'ref-m', '2015-01-01', 'Virement ' . $communication, 100.0, null, null,
+            Transaction::SOURCE_MANUAL, null
+        );
+        $allocations = FinanceTestHelper::allocationService($this->pdo, $this->encryption, $receivables);
+        $allocations->allocate($credit, $receivableId, 3000, \Core\Security\Role::INTENDANT, 7);
+        $allocations->reconcileAccount($this->accountId);
+        $before = $this->picture($allocations->settlementFor($this->fresh($receivables, $receivableId)));
+        $this->assertSame(
+            ['allocated' => 3000, 'designated' => 10000, 'refunded' => 0, 'overpaid' => 2000,
+                'status' => 'partial', 'refund_state' => 'open'],
+            $before,
+            'the premise: the pass left the person\'s row alone'
+        );
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $frozen = $this->fresh($receivables, $receivableId);
+        $this->assertSame([3000, 7000, 7000], [
+            $frozen->purgedAllocatedCents, $frozen->purgedSurplusCents, $frozen->purgedHeldSurplusCents,
+        ]);
+        $this->assertSame($before, $this->picture($allocations->refreshAndSettle([$frozen])[$receivableId]));
+
+        FinanceTestHelper::receivableService($this->pdo, $this->encryption, $receivables)
+            ->updateReceivableAmount($receivableId, 10000);
+
+        $raised = $allocations->settlementFor($this->fresh($receivables, $receivableId));
+        $this->assertSame('partial', $raised->status, 'the rest of the credit is not absorbed');
+        $this->assertSame(7000, $raised->amountRemainingCents());
+    }
+
+    /**
+     * @return array{allocated: int, designated: int, refunded: int, overpaid: int, status: string, refund_state: string}
+     */
+    private function picture(\Modules\Finance\Service\ReceivableSettlement $settlement): array
+    {
+        return [
+            'allocated' => $settlement->amountAllocatedCents,
+            'designated' => $settlement->amountDesignatedCents,
+            'refunded' => $settlement->amountRefundedCents,
+            'overpaid' => $settlement->amountOverpaidCents,
+            'status' => $settlement->status,
+            'refund_state' => $settlement->refundState,
+        ];
+    }
+
+    private function fresh(
+        \Modules\Finance\Repository\ExpectedReceivableRepository $receivables,
+        int $id
+    ): \Modules\Finance\Repository\ExpectedReceivable {
+        $receivable = $receivables->findById($id);
+        $this->assertNotNull($receivable);
+
+        return $receivable;
+    }
+
+    /**
      * @return array<string, array{string}>
      */
     public static function discardedRetentions(): array

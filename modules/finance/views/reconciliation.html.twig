@@ -315,7 +315,7 @@
                                 <p class="small text-body-secondary mt-2 mb-1">
                                     {{ (item.amount_overpaid - item.amount_transferable)|money_cents }} de ce trop-perçu
                                     sont arrivés sur des mouvements supprimés par la purge automatique : ils peuvent
-                                    encore être remboursés, plus être imputés sur une autre créance.
+                                    encore être remboursés, mais ne peuvent plus être imputés sur une autre créance.
                                 </p>
                             {% endif %}
                             {% if item.siblings is not empty and item.amount_transferable > 0 %}

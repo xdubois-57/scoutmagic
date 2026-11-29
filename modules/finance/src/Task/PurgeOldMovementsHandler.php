@@ -200,10 +200,20 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
         // cannot wait on a gesture in a circle. The lock opens the
         // transaction itself, at READ COMMITTED, so every read under it
         // sees what the lock's previous holder committed.
-        /** @var array{attachments: array<int, true>, transactions: int, receivables: int} $purged */
+        //
+        // Nothing is written to a receivable outside the set locked first.
+        // One created since may be held by its own gesture, waiting on a
+        // movement held here: writing it would close the circle. So a
+        // credit's remainder is frozen only on the receivables the lock
+        // found — when it was taken, the credit named no other, and its
+        // remainder counted for nobody else. And should such a receivable
+        // already hold an allocation on a movement of the year (written
+        // between the two locks), the account is left for next month
+        // rather than that payment lost: nothing has been written yet.
+        /** @var array{postponed: bool, attachments: array<int, true>, transactions: int, receivables: int} $purged */
         $purged = $receivableRepository->withAccountReceivablesLocked(
             $account->id,
-            function () use (
+            function (array $lockedReceivableIds) use (
                 $account,
                 $fiscalYear,
                 $transactionRepository,
@@ -231,13 +241,17 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
                 // paid what. Same transaction as the delete, so a purge
                 // rolled back freezes nothing — the allocations are still
                 // there to say it.
-                $shares = $allocationService->sharesToFreeze($account->id, $fiscalYear->id);
+                $shares = $allocationService->sharesToFreeze($account->id, $fiscalYear->id, $lockedReceivableIds);
+                if (array_diff_key($shares, array_flip($lockedReceivableIds)) !== []) {
+                    return ['postponed' => true, 'attachments' => [], 'transactions' => 0, 'receivables' => 0];
+                }
                 foreach ($shares as $receivableId => $share) {
                     $receivableRepository->addPurgedAllocations(
                         $receivableId,
                         $share['allocated'],
                         $share['surplus'],
-                        $share['refunded']
+                        $share['refunded'],
+                        $share['held']
                     );
                 }
                 $allocationRepository->deleteOnFiscalYear($account->id, $fiscalYear->id);
@@ -266,12 +280,27 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
                 }
 
                 return [
+                    'postponed' => false,
                     'attachments' => $affectedAttachmentIds,
                     'transactions' => $deleted,
                     'receivables' => count($shares),
                 ];
             }
         );
+        if ($purged['postponed']) {
+            $context->journal->log(
+                'finance',
+                'movements_purge_postponed',
+                'warning',
+                "Purge automatique : exercice « {$fiscalYear->label} », compte « {$account->name} » reporté au mois "
+                . 'prochain — une créance créée pendant la purge venait de recevoir un de ses mouvements. Rien n\'a '
+                . 'été supprimé.',
+                ['fiscal_year_id' => $fiscalYear->id, 'account_id' => $account->id],
+                null
+            );
+
+            return;
+        }
         $affectedAttachmentIds = $purged['attachments'];
         $deletedTransactions = $purged['transactions'];
         $settledReceivables = $purged['receivables'];

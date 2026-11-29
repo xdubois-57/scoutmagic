@@ -1720,16 +1720,21 @@ class ReceivableAllocationService
     /**
      * What of a receivable's frozen money it absorbs: what it absorbed, plus
      * the frozen surplus LESS the frozen refunds — money that went back to
-     * the payer pays nothing — up to what is due. Stable under its own
-     * rewrite: once absorbed, the surplus left equals the refunds, so a
-     * second pass computes the same split, and lowering the amount gives
-     * back exactly what raising it absorbed.
+     * the payer pays nothing — and less the part held by a person's own
+     * attachment (`purged_held_surplus_cents`: the pass never revises a
+     * person's row, so it was never going to absorb that remainder), up to
+     * what is due. Stable under its own rewrite: once absorbed, the surplus
+     * left is the refunds plus the held part, so a second pass computes the
+     * same split, and lowering the amount gives back exactly what raising
+     * it absorbed.
      */
     private static function frozenSplit(ExpectedReceivable $receivable): int
     {
         return min(
-            $receivable->purgedAllocatedCents
-                + max(0, $receivable->purgedSurplusCents - $receivable->purgedRefundedCents),
+            $receivable->purgedAllocatedCents + max(
+                0,
+                $receivable->purgedSurplusCents - $receivable->purgedHeldSurplusCents - $receivable->purgedRefundedCents
+            ),
             max(0, $receivable->amountDueCents)
         );
     }
@@ -1750,16 +1755,29 @@ class ReceivableAllocationService
      *
      * Reads only; the caller writes, in the transaction that deletes.
      *
-     * @return array<int, array{allocated: int, surplus: int, refunded: int}> receivable id => shares
+     * The surplus goes only to $lockedReceivableIds — the receivables the
+     * purge holds. One created since names nobody the purge saw: when the
+     * lock was taken, the credit's remainder named no receivable it could
+     * be frozen on, so it counted for nobody, as it did then. Its
+     * allocations, if any, are still returned, so the caller can see one
+     * it must not lose.
+     *
+     * @param list<int> $lockedReceivableIds
+     * `held` is the part of `surplus` lying on credits a person attached
+     * to the receivable by hand, which the pass never absorbs.
+     *
+     * @return array<int, array{allocated: int, surplus: int, refunded: int, held: int}> receivable id => shares
      */
-    public function sharesToFreeze(int $accountId, int $fiscalYearId): array
+    public function sharesToFreeze(int $accountId, int $fiscalYearId, array $lockedReceivableIds): array
     {
+        $locked = array_flip($lockedReceivableIds);
         $shares = [];
         foreach ($this->allocationRepository->sharesOnFiscalYear($accountId, $fiscalYearId) as $receivableId => $share) {
             $shares[$receivableId] = [
                 'allocated' => $share['allocated'],
                 'surplus' => 0,
                 'refunded' => $share['refunded'],
+                'held' => 0,
             ];
         }
 
@@ -1774,10 +1792,16 @@ class ReceivableAllocationService
 
         /** @var array<string, list<int>> $receivablesByDigits */
         $receivablesByDigits = [];
+        // The account's communications as the lock found them: a receivable
+        // created since is not a second claimant on a credit either.
+        $accountCommunications = [];
         foreach ($this->receivableRepository->findByAccountId($accountId) as $receivable) {
-            $receivablesByDigits[self::digitsOnly($receivable->communication)][] = $receivable->id;
+            if (isset($locked[$receivable->id])) {
+                $digits = self::digitsOnly($receivable->communication);
+                $receivablesByDigits[$digits][] = $receivable->id;
+                $accountCommunications[$digits] = true;
+            }
         }
-        $accountCommunications = $this->receivableRepository->findCommunicationDigitsByAccountId($accountId);
         $allocationsByTransaction = $this->allocationRepository->findByTransactionIds(
             array_map(static fn(Transaction $transaction): int => $transaction->id, $credits)
         );
@@ -1805,8 +1829,15 @@ class ReceivableAllocationService
                     if ($pair !== null && $pair->isManual() && $pair->amountCents <= 0) {
                         continue;
                     }
-                    $shares[$receivableId] ??= ['allocated' => 0, 'surplus' => 0, 'refunded' => 0];
+                    $shares[$receivableId] ??= ['allocated' => 0, 'surplus' => 0, 'refunded' => 0, 'held' => 0];
                     $shares[$receivableId]['surplus'] += $left;
+                    // A person attached part of this credit by hand: the
+                    // live pass never revises their row, so it was never
+                    // going to absorb the rest — it is surplus as the live
+                    // reading shows it, but held out of any absorption.
+                    if ($pair !== null && $pair->isManual()) {
+                        $shares[$receivableId]['held'] += $left;
+                    }
                 }
             }
         }
@@ -2225,17 +2256,22 @@ class ReceivableAllocationService
     }
 
     /**
-     * What arrived beyond what is due, before any refund. Never less than
-     * the surplus still frozen on the receivable (issue #1442): a raised
-     * amount absorbs the frozen surplus only up to the frozen refunds, so
-     * what is left of it is exactly what went back — the refunds stay
-     * refunded against it rather than against a surplus the raise made
-     * disappear. Without a purge, the frozen surplus is 0 and this is
-     * what arrived less what is due.
+     * What arrived beyond what is due, before any refund — never less than
+     * the frozen refunds still covered by frozen surplus (issue #1442). A
+     * raised amount absorbs the frozen surplus only down to the frozen
+     * refunds, so the refunds stay refunded against what is left of it
+     * rather than against a surplus the raise made disappear. Before any
+     * raise this changes nothing: a refund is capped at the surplus when
+     * written, and a purge moves neither what arrived nor what is due.
+     * Without a purge both frozen amounts are 0.
      */
     private static function grossOverpaid(ExpectedReceivable $receivable, int $designatedCents): int
     {
-        return max(0, $designatedCents - $receivable->amountDueCents, $receivable->purgedSurplusCents);
+        return max(
+            0,
+            $designatedCents - $receivable->amountDueCents,
+            min($receivable->purgedSurplusCents, $receivable->purgedRefundedCents)
+        );
     }
 
     /**

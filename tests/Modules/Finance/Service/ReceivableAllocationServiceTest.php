@@ -715,6 +715,29 @@ class ReceivableAllocationServiceTest extends TestCase
     }
 
     /**
+     * Review of #1592: the surplus goes only to the receivables the purge
+     * holds. One created after its lock — here, left out of the set — is
+     * given nothing, and is no second claimant either: the remainder of a
+     * credit naming it and a held receivable goes to the held one.
+     */
+    public function testSharesToFreezeGiveNoSurplusToAReceivableThePurgeDoesNotHold(): void
+    {
+        $a = \Modules\Finance\Service\StructuredCommunicationService::format('1000000001');
+        $b = \Modules\Finance\Service\StructuredCommunicationService::format('1000000002');
+        $held = $this->receivable(4500, $a);
+        $this->credit('Virement ' . $a, 50.00);
+        $this->service->reconcileAccount($this->accountId);
+        $late = $this->receivable(1000, $b);
+        $this->credit('Virement ' . $b, 20.00);
+        $this->credit('Virement ' . $a . ' et ' . $b, 5.00);
+
+        $this->assertSame(
+            [$held => ['allocated' => 4500, 'surplus' => 1000, 'refunded' => 0, 'held' => 0]],
+            $this->service->sharesToFreeze($this->accountId, $this->fiscalYearId, [$held])
+        );
+    }
+
+    /**
      * What the purge freezes (issue #1442) is what settlementsFor() reads
      * from those movements: the settled and refunded shares, and the
      * surplus left on a credit naming the receivable — but not the rest
@@ -739,12 +762,12 @@ class ReceivableAllocationServiceTest extends TestCase
             $this->accountId, $otherYear, null, '2026-10-01', 'Virement ' . $c, 20.00, null, null, 'import', null
         );
 
-        $shares = $this->service->sharesToFreeze($this->accountId, $this->fiscalYearId);
+        $shares = $this->service->sharesToFreeze($this->accountId, $this->fiscalYearId, [$first, $second, $third]);
 
         $this->assertSame(
             [
-                $first => ['allocated' => 4500, 'surplus' => 500, 'refunded' => 0],
-                $second => ['allocated' => 1000, 'surplus' => 0, 'refunded' => 0],
+                $first => ['allocated' => 4500, 'surplus' => 500, 'refunded' => 0, 'held' => 0],
+                $second => ['allocated' => 1000, 'surplus' => 0, 'refunded' => 0, 'held' => 0],
             ],
             $shares
         );

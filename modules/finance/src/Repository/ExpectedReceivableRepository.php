@@ -219,8 +219,13 @@ class ExpectedReceivableRepository
      * Opens its own transaction at READ COMMITTED (or joins the one open),
      * commits what $work wrote, rolls all of it back when it throws.
      *
+     * $work receives the ids it holds: a receivable created after the lock
+     * is not among them, and nothing done under it may write one (issue
+     * #1442) — that receivable's own gesture may hold it while waiting on
+     * a movement the caller holds, and the two would wait on each other.
+     *
      * @template T
-     * @param callable(): T $work
+     * @param callable(list<int>): T $work
      * @return T
      */
     public function withAccountReceivablesLocked(int $accountId, callable $work): mixed
@@ -231,15 +236,14 @@ class ExpectedReceivableRepository
         }
 
         try {
-            if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
-                $lock = $this->pdo->prepare(
-                    'SELECT id FROM finance_expected_receivables WHERE account_id = ? ORDER BY id ASC FOR UPDATE'
-                );
-                $lock->execute([$accountId]);
-                $lock->fetchAll();
-            }
+            $lock = $this->pdo->prepare(
+                'SELECT id FROM finance_expected_receivables WHERE account_id = ? ORDER BY id ASC'
+                . ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR UPDATE' : '')
+            );
+            $lock->execute([$accountId]);
+            $locked = array_map('intval', $lock->fetchAll(\PDO::FETCH_COLUMN));
 
-            $result = $work();
+            $result = $work($locked);
             if ($ownTransaction) {
                 $this->endOwnTransaction(true);
             }
@@ -513,14 +517,20 @@ class ExpectedReceivableRepository
      * never an assignment: a receivable paid in two instalments across two
      * fiscal years is frozen twice, one year at a time.
      */
-    public function addPurgedAllocations(int $id, int $allocatedCents, int $surplusCents, int $refundedCents): void
-    {
+    public function addPurgedAllocations(
+        int $id,
+        int $allocatedCents,
+        int $surplusCents,
+        int $refundedCents,
+        int $heldSurplusCents = 0
+    ): void {
         $stmt = $this->pdo->prepare(
             'UPDATE finance_expected_receivables SET purged_allocated_cents = purged_allocated_cents + ?, '
             . 'purged_surplus_cents = purged_surplus_cents + ?, '
-            . 'purged_refunded_cents = purged_refunded_cents + ? WHERE id = ?'
+            . 'purged_refunded_cents = purged_refunded_cents + ?, '
+            . 'purged_held_surplus_cents = purged_held_surplus_cents + ? WHERE id = ?'
         );
-        $stmt->execute([$allocatedCents, $surplusCents, $refundedCents, $id]);
+        $stmt->execute([$allocatedCents, $surplusCents, $refundedCents, $heldSurplusCents, $id]);
     }
 
     /**
@@ -562,7 +572,8 @@ class ExpectedReceivableRepository
             categoryId: isset($row['category_id']) ? (int) $row['category_id'] : null,
             purgedAllocatedCents: (int) ($row['purged_allocated_cents'] ?? 0),
             purgedRefundedCents: (int) ($row['purged_refunded_cents'] ?? 0),
-            purgedSurplusCents: (int) ($row['purged_surplus_cents'] ?? 0)
+            purgedSurplusCents: (int) ($row['purged_surplus_cents'] ?? 0),
+            purgedHeldSurplusCents: (int) ($row['purged_held_surplus_cents'] ?? 0)
         );
     }
 }
