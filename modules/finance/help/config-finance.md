@@ -56,4 +56,6 @@ qu'à repartir de zéro après des essais.
 > Vérifiez l'exercice comptable courant en début d'année : sans
 > exercice couvrant leurs dates, les imports bancaires sont refusés.
 > Les mouvements plus vieux que la durée de conservation réglée (cinq
-> ans par défaut) sont purgés automatiquement.
+> ans par défaut, un an au minimum) sont purgés automatiquement, un
+> exercice par mois, le plus ancien d'abord. Une créance qu'ils
+> payaient reste payée : son règlement est conservé.

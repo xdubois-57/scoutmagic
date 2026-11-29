@@ -778,13 +778,92 @@ class NotificationService
     }
 
     /**
-     * Removes every device registered for this account (toggle off in
-     * "Mon compte" — the account-wide preference, as opposed to
-     * unsubscribe() which drops a single device).
+     * Removes every device registered for this account, as opposed to
+     * unsubscribe() which drops a single device. « Déconnecter partout »
+     * and a password reset call it, through Core\Security\
+     * AccountAccessRevoker (issue #1531): a registered endpoint receives
+     * the title and excerpt of every notification, and one that is not a
+     * browser never checks whose session it belongs to (SECURITY.md §19).
+     *
+     * @return int how many devices were removed
      */
-    public function unsubscribeAll(int $userAccountId): void
+    public function unsubscribeAll(int $userAccountId): int
     {
-        $this->pushSubscriptionRepository->deleteAllForUser($userAccountId);
+        return $this->pushSubscriptionRepository->deleteAllForUser($userAccountId);
+    }
+
+    /**
+     * Whether this account already has $endpoint registered — what tells
+     * a new notification device, which its holder is alerted about, from
+     * the same browser registering again (issue #1531).
+     */
+    public function isRegisteredDevice(int $userAccountId, string $endpoint): bool
+    {
+        return $this->pushSubscriptionRepository->findByEndpoint($userAccountId, $endpoint) !== null;
+    }
+
+    /**
+     * The account's notification devices as « Mon compte » lists them
+     * (issue #1531), newest first: an id, the label derived from the
+     * browser when it registered, and when. Never the endpoint or the
+     * keys — the endpoint is a capability. Only its SHA-256, so the page can
+     * tell whether THIS browser's subscription is one of them
+     * (push-notifications.js hashes its own endpoint and compares) without
+     * the server holding a second lookup key or the page holding anybody's
+     * address: an endpoint carries far too much randomness for its hash to
+     * be reversed.
+     *
+     * @return list<array{
+     *     id: int, label: string, created_at: string, last_success_at: ?string, endpoint_sha256: string
+     * }>
+     */
+    public function devicesOf(int $userAccountId): array
+    {
+        $devices = [];
+        foreach ($this->pushSubscriptionRepository->findByUserAccountId($userAccountId) as $subscription) {
+            $devices[] = [
+                'id' => $subscription->id,
+                'label' => $subscription->deviceLabel ?? '',
+                'created_at' => $subscription->createdAt,
+                'last_success_at' => $subscription->lastSuccessAt,
+                'endpoint_sha256' => hash('sha256', $subscription->endpoint),
+            ];
+        }
+        usort($devices, static fn(array $a, array $b): int => $b['id'] <=> $a['id']);
+
+        return $devices;
+    }
+
+    /**
+     * Removes one of the account's own devices by its id (the « Retirer »
+     * button of « Mon compte »). An id that is not this account's removes
+     * nothing.
+     *
+     * Journaled as `push_subscription_deleted`, the key the browser's own
+     * unsubscribe writes (PushSubscriptionController::unsubscribe()), with
+     * where it came from and the row's id — never the endpoint.
+     *
+     * @return bool whether a device was removed
+     */
+    public function removeDevice(int $userAccountId, int $subscriptionId): bool
+    {
+        $subscription = $this->pushSubscriptionRepository->findById($subscriptionId);
+        if ($subscription === null || $subscription->userAccountId !== $userAccountId) {
+            return false;
+        }
+
+        $this->pushSubscriptionRepository->delete($subscriptionId);
+
+        $this->journalService->log(
+            'core',
+            'push_subscription_deleted',
+            'info',
+            'Appareil de notification retiré depuis « Mon compte »',
+            ['source' => 'account_page', 'push_subscription_id' => $subscriptionId],
+            $userAccountId
+        );
+
+        return true;
     }
 
     /**

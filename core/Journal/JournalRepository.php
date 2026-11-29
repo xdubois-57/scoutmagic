@@ -156,6 +156,35 @@ class JournalRepository
     }
 
     /**
+     * How many times one specific event was journaled for one account
+     * since a moment, optionally at one level — countEventsSince() for a
+     * single account. Read by Core\Security\AccountSecurityAlertService
+     * to bound the alerts one account receives about new notification
+     * devices (issue #1531): the journal already holds every registration,
+     * so it is the counter, and no table of its own is needed.
+     *
+     * @param string $since 'Y-m-d H:i:s'
+     */
+    public function countAccountEventsSince(
+        string $category,
+        string $eventType,
+        int $userAccountId,
+        string $since,
+        ?string $level = null
+    ): int {
+        $stmt = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM event_log WHERE category = ? AND event_type = ? AND user_account_id = ? '
+                . 'AND logged_at >= ?' . ($level !== null ? ' AND level = ?' : '')
+        );
+        $stmt->execute(array_merge(
+            [$category, $eventType, $userAccountId, $since],
+            $level !== null ? [$level] : []
+        ));
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    /**
      * The most recent occurrence of one specific event, or null when the
      * journal holds none (never logged, or purged by the retention).
      * Keyed on `event_type`, the stable identifier, for the same reason as

@@ -318,6 +318,8 @@ class PasswordResetControllerTest extends TestCase
                 'valid' => true,
                 'passkeys' => [['id' => $key, 'label' => 'Mon téléphone']],
                 'devices' => [['id' => $device, 'label' => 'Ordinateur']],
+                // No secondary-address service wired here: none listed.
+                'secondary_emails' => [],
             ],
             $good
         );
@@ -463,6 +465,74 @@ class PasswordResetControllerTest extends TestCase
         $this->controller->submit($this->submitRequest($id, $rawToken, []), ['id' => (string) $id]);
 
         $this->assertCount(1, $this->passkeys->findByUserAccountId($account->id));
+    }
+
+    /**
+     * Issue #1531: the check lists the secondary addresses of the
+     * account's records (address and record only), and the submit removes
+     * exactly the ones that came back ticked.
+     */
+    public function testTheSecondaryAddressesAreListedAndOnlyTheTickedOnesRemoved(): void
+    {
+        $this->userRepo->create('parent@test.com');
+        $secondary = $this->createMock(\Core\Member\AccountSecondaryEmailService::class);
+        $secondary->method('listForAccount')->willReturn([
+            ['id' => 4, 'email' => 'x@attacker.example', 'status' => 'valid', 'member_id' => 9,
+                'member_name' => 'Léa'],
+        ]);
+        $secondary->expects($this->once())->method('removeForAccount')->with('parent@test.com', [4], $this->isInt());
+        $this->service->setSecondaryEmails($secondary);
+        [$id, $rawToken] = $this->createRawToken('parent@test.com');
+
+        $checked = json_decode($this->controller->check(
+            new Request('POST', '/x', [], ['token' => $rawToken, '_csrf_token' => CsrfGuard::generateToken()], [], []),
+            ['id' => (string) $id]
+        )->getBody(), true);
+        $this->assertSame(
+            [['id' => 4, 'email' => 'x@attacker.example', 'member_name' => 'Léa']],
+            $checked['secondary_emails']
+        );
+
+        $this->controller->submit(
+            $this->submitRequest($id, $rawToken, ['remove_secondary_emails' => ['4', 'nope']]),
+            ['id' => (string) $id]
+        );
+        $this->assertStringContainsString('adresses secondaires', \Core\Http\FlashMessage::get()['message'] ?? '');
+    }
+
+    /**
+     * The addresses are removed after the password and the link are
+     * committed: a failure there must not read as a failed reset the holder
+     * could not retry. The reset succeeds, the page says what was not done
+     * and where to do it, and the journal records it.
+     */
+    public function testAFailedRemovalOfTheTickedAddressesStillReportsTheResetAndSaysWhatWasNotDone(): void
+    {
+        $this->userRepo->create('parent@test.com');
+        $this->service->setJournalService(
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
+        );
+        $secondary = $this->createStub(\Core\Member\AccountSecondaryEmailService::class);
+        $secondary->method('removeForAccount')->willThrowException(new \PDOException('deadlock'));
+        $this->service->setSecondaryEmails($secondary);
+        [$id, $rawToken] = $this->createRawToken('parent@test.com');
+
+        $response = $this->controller->submit(
+            $this->submitRequest($id, $rawToken, ['remove_secondary_emails' => ['4']]),
+            ['id' => (string) $id]
+        );
+
+        $this->assertSame('/login', $response->getHeaders()['Location'] ?? null);
+        $this->assertFalse($this->service->checkToken($id, $rawToken), 'the link is spent: the reset happened');
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('warning', $flash['type'] ?? null);
+        $this->assertStringContainsString('réinitialisé', $flash['message'] ?? '');
+        $this->assertStringContainsString('n\'ont toutefois pas pu être retirées', $flash['message'] ?? '');
+        $this->assertStringContainsString('« Mon compte »', $flash['message'] ?? '');
+        $logged = $this->pdo->query(
+            "SELECT level FROM event_log WHERE event_type = 'password_reset_secondary_email_removal_failed'"
+        )->fetchColumn();
+        $this->assertSame('warning', $logged);
     }
 
     private \Core\Security\WebAuthnCredentialRepository $passkeys;

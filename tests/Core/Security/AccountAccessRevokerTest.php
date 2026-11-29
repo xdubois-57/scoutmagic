@@ -73,9 +73,49 @@ class AccountAccessRevokerTest extends TestCase
             $this->holder
         );
 
-        $this->assertSame(['passkeys' => 1, 'devices' => 1], $count);
+        $this->assertSame(['passkeys' => 1, 'devices' => 1, 'push_devices' => 0], $count);
         $this->assertNull($this->passkeys->findByCredentialId($credentialId));
         $this->assertTrue($this->devices->findById($device)?->isRevoked());
+    }
+
+    /**
+     * Issue #1531: every notification device of the account goes, on both
+     * gestures, and none is listed or kept — another account's stays.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function reasons(): array
+    {
+        return [
+            'sign out everywhere' => [AccountAccessRevoker::REASON_SIGN_OUT_EVERYWHERE],
+            'password reset' => [AccountAccessRevoker::REASON_PASSWORD_RESET],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('reasons')]
+    public function testRevokeRemovesEveryNotificationDeviceOfTheAccount(string $reason): void
+    {
+        $encryption = new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $subscriptions = new \Core\Notification\PushSubscriptionRepository($this->pdo, $encryption);
+        $revoker = new AccountAccessRevoker(
+            $this->passkeys,
+            $this->devices,
+            new JournalService(new JournalRepository($this->pdo)),
+            \Tests\Core\Notification\NotificationServiceFactory::overTestDatabase($this->pdo, $encryption)
+        );
+        $subscriptions->create($this->holder, 'https://push.example/mine', 'a', 'p', 'Chrome sur Android');
+        $subscriptions->create($this->holder, 'https://collector.example/x', 'a', 'p', null);
+        $subscriptions->create($this->other, 'https://push.example/theirs', 'a', 'p', null);
+
+        $count = $revoker->revoke($this->holder, [], [], $reason, $this->holder);
+
+        $this->assertSame(2, $count['push_devices']);
+        $this->assertSame([], $subscriptions->findByUserAccountId($this->holder));
+        $this->assertCount(1, $subscriptions->findByUserAccountId($this->other));
+        $context = json_decode((string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'account_accesses_revoked'"
+        )->fetchColumn(), true);
+        $this->assertSame(2, $context['push_devices_removed']);
     }
 
     public function testRevokeLeavesExactlyTheKeptOnes(): void
@@ -93,7 +133,7 @@ class AccountAccessRevokerTest extends TestCase
             $this->holder
         );
 
-        $this->assertSame(['passkeys' => 1, 'devices' => 1], $count);
+        $this->assertSame(['passkeys' => 1, 'devices' => 1, 'push_devices' => 0], $count);
         $this->assertSame(
             [$keptKey],
             array_map(
@@ -123,7 +163,7 @@ class AccountAccessRevokerTest extends TestCase
             $this->holder
         );
 
-        $this->assertSame(['passkeys' => 0, 'devices' => 0], $count);
+        $this->assertSame(['passkeys' => 0, 'devices' => 0, 'push_devices' => 0], $count);
         $this->assertCount(1, $this->passkeys->findByUserAccountId($this->other));
         $this->assertFalse($this->devices->findById($theirDevice)?->isRevoked());
     }
@@ -147,7 +187,7 @@ class AccountAccessRevokerTest extends TestCase
             $this->holder
         );
 
-        $this->assertSame(['passkeys' => 0, 'devices' => 0], $count);
+        $this->assertSame(['passkeys' => 0, 'devices' => 0, 'push_devices' => 0], $count);
         $this->assertSame('2020-01-01', $this->devices->findById($device)?->revokedAt?->format('Y-m-d'));
     }
 

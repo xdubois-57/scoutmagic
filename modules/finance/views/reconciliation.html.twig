@@ -293,7 +293,11 @@
                         </p>
                         <ul class="small text-body-secondary">
                             {% for instalment in item.instalments %}
-                                <li>{{ instalment.amount_cents|money_cents }} le {{ instalment.date|date_fr }}{{ instalment.is_refund ? ' (remboursement)' : '' }}</li>
+                                {% if instalment.is_purged %}
+                                    <li>{{ instalment.amount_cents|money_cents }} sur des mouvements d'exercices purgés{{ instalment.is_refund ? ' (remboursement)' : '' }}</li>
+                                {% else %}
+                                    <li>{{ instalment.amount_cents|money_cents }} le {{ instalment.date|date_fr }}{{ instalment.is_refund ? ' (remboursement)' : '' }}</li>
+                                {% endif %}
                             {% endfor %}
                         </ul>
 
@@ -311,7 +315,14 @@
                                 <button type="submit" class="btn btn-sm btn-primary tap-target">Déclarer à rembourser</button>
                             </form>
 
-                            {% if item.siblings is not empty %}
+                            {% if item.amount_transferable < item.amount_overpaid %}
+                                <p class="small text-body-secondary mt-2 mb-1">
+                                    {{ (item.amount_overpaid - item.amount_transferable)|money_cents }} de ce trop-perçu
+                                    sont arrivés sur des mouvements supprimés par la purge automatique : ils peuvent
+                                    encore être remboursés, mais ne peuvent plus être imputés sur une autre créance.
+                                </p>
+                            {% endif %}
+                            {% if item.siblings is not empty and item.amount_transferable > 0 %}
                                 <form method="post" action="/finance/reconciliation/overpaid/{{ item.receivable_id }}"
                                       class="row g-2 align-items-end mt-1">
                                     {{ csrf_field()|raw }}
@@ -333,7 +344,7 @@
                                         {% include 'partials/form_field.html.twig' with {
                                             field_id: 'transfer-amount-' ~ item.receivable_id,
                                             field_name: 'amount', label: 'Montant', size: 'sm', wrapper_class: 'mb-0',
-                                            value: (item.amount_overpaid / 100)|number_format(2, ',', ''),
+                                            value: (item.amount_transferable / 100)|number_format(2, ',', ''),
                                             inputmode: 'decimal',
                                         } only %}
                                     </div>

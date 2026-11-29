@@ -101,8 +101,10 @@ class EmailTemplateRegistry
                 id: 'account_security_change',
                 label: 'Alerte de sécurité du compte',
                 description: "Envoyé au titulaire d'un compte quand un mot de passe y est défini ou modifié, "
-                    . "quand une clé d'accès (passkey) y est ajoutée ou retirée, ou quand un identifiant "
-                    . "d'appareil y est créé.",
+                    . "quand une clé d'accès (passkey) y est ajoutée ou retirée, quand un identifiant "
+                    . "d'appareil ou un appareil de notification y est enregistré ; aux adresses d'un membre "
+                    . "quand une adresse secondaire est ajoutée à sa fiche puis confirmée ; et à chaque "
+                    . "superadmin quand le droit superadmin est accordé ou retiré.",
                 defaultSubject: 'Alerte de sécurité sur votre compte',
                 template: 'email/account_security_change.html.twig',
                 variables: [
@@ -120,9 +122,10 @@ class EmailTemplateRegistry
                     ),
                     new EmailTemplateVariable(
                         'account_url',
-                        'Lien vers « Mon compte »',
+                        'Lien vers la page où vérifier',
                         'https://exemple.be/account'
                     ),
+                    new EmailTemplateVariable('review_page', 'Nom de la page où vérifier', '« Mon compte »'),
                 ],
                 editable: false
             ),

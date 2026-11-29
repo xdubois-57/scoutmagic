@@ -398,6 +398,26 @@ CREATE TABLE IF NOT EXISTS finance_ai_category_suggestions (
 -- allocations against the receivable (finance_receivable_allocations
 -- with a negative amount), because the debit leaving the account is what
 -- makes a refund real, not a checkbox somebody ticked.
+--
+-- purged_allocated_cents/purged_surplus_cents/purged_refunded_cents are
+-- what movements Task\PurgeOldMovementsHandler has since deleted
+-- contributed to this receivable (issue #1442), added up at the moment of
+-- the purge, in the same transaction: the settling share of their
+-- allocations, what arrived on those credits naming it that it did not
+-- absorb (a surplus lives on the movement, not in an allocation), and the
+-- refunded share as a positive number. The three go together: a refund
+-- frozen without the surplus it gave back would understate every surplus
+-- read afterwards by exactly that refund. purged_held_surplus_cents is the
+-- part of purged_surplus_cents that lay on credits a person had attached
+-- to this receivable by hand: the automatic pass never revises a person's
+-- row, so that remainder was never going to be absorbed, and a raised
+-- amount must not absorb it after the purge either. A purge deletes the movements of a fiscal year out of
+-- retention, and `fk_fra_transaction` cascades to their allocations — so
+-- without these two columns a receivable paid five years ago went back to
+-- « impayée » the night its payment was purged, while the receivable
+-- itself is financial history that stays (ARCHITECTURE.md §8.82). Every
+-- reading of a settlement adds them to the allocations still on file, so
+-- a partial payment stays partial and a full one stays paid.
 CREATE TABLE IF NOT EXISTS finance_expected_receivables (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     source_module VARCHAR(50) NOT NULL,
@@ -416,6 +436,10 @@ CREATE TABLE IF NOT EXISTS finance_expected_receivables (
     waived_by INT UNSIGNED NULL,
     refund_requested_at DATETIME NULL,
     refund_requested_by INT UNSIGNED NULL,
+    purged_allocated_cents INT UNSIGNED NOT NULL DEFAULT 0,
+    purged_surplus_cents INT UNSIGNED NOT NULL DEFAULT 0,
+    purged_held_surplus_cents INT UNSIGNED NOT NULL DEFAULT 0,
+    purged_refunded_cents INT UNSIGNED NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_fer_source (source_module, source_reference_id),
     INDEX idx_fer_communication (communication),

@@ -18,6 +18,7 @@ use Core\Member\MemberNotFoundException;
 use Core\Member\MemberService;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
+use Core\Security\RecentAuthentication;
 use Twig\Environment;
 
 /**
@@ -53,6 +54,12 @@ class MemberEmailAddressController extends AbstractController
     /**
      * POST /members/{id}/emails — add a secondary address.
      *
+     * Needs a recent login (issue #1531, SECURITY.md §2), like a passkey:
+     * once confirmed, the address is a login identity of its own with the
+     * member's role, on an account « Déconnecter partout » and a password
+     * reset of this one do not touch. A thirty-day-old session — possibly
+     * a copied cookie — is sent to confirm who it is first.
+     *
      * @param array<string, string> $params
      */
     public function add(Request $request, array $params): Response
@@ -65,6 +72,10 @@ class MemberEmailAddressController extends AbstractController
 
         if (($guard = $this->guardCsrf($request, '/members/' . $memberYearId)) !== null) {
             return $guard;
+        }
+
+        if (!RecentAuthentication::isRecent()) {
+            return $this->redirect(RecentAuthentication::loginUrl('/members/' . $memberYearId));
         }
 
         try {
@@ -154,6 +165,9 @@ class MemberEmailAddressController extends AbstractController
     /**
      * POST /members/{id}/emails/{email_id}/reactivate
      *
+     * Gated like add() (issue #1531): reactivating gives an inactive
+     * address its login back.
+     *
      * @param array<string, string> $params
      */
     public function reactivate(Request $request, array $params): Response
@@ -166,6 +180,10 @@ class MemberEmailAddressController extends AbstractController
 
         if (($guard = $this->guardCsrf($request, '/members/' . $memberYearId)) !== null) {
             return $guard;
+        }
+
+        if (!RecentAuthentication::isRecent()) {
+            return $this->redirect(RecentAuthentication::loginUrl('/members/' . $memberYearId));
         }
 
         try {
