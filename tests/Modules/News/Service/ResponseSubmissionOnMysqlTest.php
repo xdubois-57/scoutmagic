@@ -209,6 +209,28 @@ final class ResponseSubmissionOnMysqlTest extends TestCase
         return $responses;
     }
 
+    /**
+     * The second request, sent while the first holds the form; the first is
+     * committed afterwards whatever happened, so a request that did not
+     * wait — the regression this class exists for — fails its own
+     * assertions instead of leaving the form locked for every test after it.
+     *
+     * @param callable(): mixed $second
+     * @return string why the second request stopped, empty when it did not
+     */
+    private function secondRequestWhileTheFirstHoldsTheForm(callable $second): string
+    {
+        try {
+            $second();
+
+            return '';
+        } catch (\PDOException $e) {
+            return $e->getMessage();
+        } finally {
+            $this->other->commit();
+        }
+    }
+
     private function responseCount(): int
     {
         $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM news_form_responses WHERE form_id = ?');
@@ -247,15 +269,13 @@ final class ResponseSubmissionOnMysqlTest extends TestCase
         $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
 
         $this->firstRequestInFlight(null, '2');
-        try {
-            $this->submit($service, $form, null, [$this->field->id => '2']);
-            $this->fail('The second request did not wait for the form held by the first.');
-        } catch (\PDOException $e) {
-            $this->assertStringContainsString('Lock wait timeout', $e->getMessage());
-        }
+        $waited = $this->secondRequestWhileTheFirstHoldsTheForm(
+            fn() => $this->submit($service, $form, null, [$this->field->id => '2'])
+        );
+
+        $this->assertStringContainsString('Lock wait timeout', $waited);
         $this->assertFalse($responses->checked, 'the duplicate was looked for before the form was locked');
         $this->assertFalse($this->pdo->inTransaction(), 'the waiting request rolled back');
-        $this->other->commit();
 
         $response = $this->submit($service, $form, null, [$this->field->id => '2']);
 
@@ -272,14 +292,12 @@ final class ResponseSubmissionOnMysqlTest extends TestCase
         $this->pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
 
         $this->firstRequestInFlight($this->accountId, '1');
-        try {
-            $this->submit($service, $form, $this->accountId, [$this->field->id => '3']);
-            $this->fail('The second request did not wait for the form held by the first.');
-        } catch (\PDOException $e) {
-            $this->assertStringContainsString('Lock wait timeout', $e->getMessage());
-        }
+        $waited = $this->secondRequestWhileTheFirstHoldsTheForm(
+            fn() => $this->submit($service, $form, $this->accountId, [$this->field->id => '3'])
+        );
+
+        $this->assertStringContainsString('Lock wait timeout', $waited);
         $this->assertFalse($responses->checked, '« already answered » was asked before the form was locked');
-        $this->other->commit();
 
         try {
             $this->submit($service, $form, $this->accountId, [$this->field->id => '3']);
