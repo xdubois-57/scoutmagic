@@ -106,6 +106,9 @@ class BatchController extends AbstractController
             'pending_count' => $this->countPending($lines),
             'is_editable' => $batch->status === BatchStatus::Draft,
             'delivery_counts' => $this->deliveryCounts($batchId),
+            // Null unless the send stopped before the end, with nothing
+            // queued to finish it (issue #1447).
+            'resume_remaining' => $this->publication->resumableRemaining($batch),
             'delivery_labels' => array_combine(
                 array_map(static fn(DeliveryState $state): string => $state->value, DeliveryState::cases()),
                 array_map(static fn(DeliveryState $state): string => $state->label(), DeliveryState::cases())
@@ -252,6 +255,55 @@ class BatchController extends AbstractController
                 UserFacingMessage::from(
                     $e,
                     'L\'envoi n\'a pas pu être lancé. Rechargez la page et réessayez.'
+                )
+            );
+        }
+
+        return $this->redirect($path);
+    }
+
+    /**
+     * POST /admin/attestations/{id}/relancer-envoi — start a stopped send
+     * again (issue #1447).
+     *
+     * Offered only when the chain stopped before the end — its failures
+     * capped, or a batch sent before the chain re-armed itself after a
+     * failure — and it sends only what is still pending: the families
+     * already served are not written to again. Not to be confused with
+     * « Reprendre le lot » below, which takes the documents back.
+     *
+     * @param array<string, string> $params
+     */
+    public function resumeDistribution(Request $request, array $params): Response
+    {
+        $batchId = IntegerInput::id($params['id'] ?? null);
+        if ($batchId === null) {
+            return $this->notFound();
+        }
+
+        $path = AttestationsController::PATH . '/' . $batchId;
+        if (($guard = $this->guardCsrf($request, $path)) !== null) {
+            return $guard;
+        }
+
+        try {
+            $pending = $this->publication->resumeDistribution($batchId, AuthSession::getUserAccountId());
+            FlashMessage::set(
+                'success',
+                $pending === 0
+                    ? 'Envoi repris : toutes les attestations sont parties, la notification aux familles va suivre.'
+                    : sprintf(
+                        'Envoi repris : %d attestation(s) restante(s) partent par petits groupes ; '
+                            . 'revenez sur cette page pour suivre.',
+                        $pending
+                    )
+            );
+        } catch (\Throwable $e) {
+            FlashMessage::set(
+                'error',
+                UserFacingMessage::from(
+                    $e,
+                    'L\'envoi n\'a pas pu être repris. Rechargez la page et réessayez.'
                 )
             );
         }

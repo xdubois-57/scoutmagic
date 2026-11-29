@@ -9053,12 +9053,16 @@ if ($isEnabled('finance')) {
     // §7.5), same instance reused for RGPD content generation above —
     // the AI-assisted matching fallback degrades to rule-based-only
     // whenever it's null/unavailable.
+    // A match for a receipt nobody vouched for is proposed there, never
+    // applied (#1526); the receipts page answers it.
+    $financeMatchProposalRepo = new \Modules\Finance\Repository\ReceiptMatchProposalRepository($pdo);
     $financeReceiptMatchingService = new \Modules\Finance\Service\ReceiptMatchingService(
         $financeAttachmentRepo,
         $financeTransactionRepo,
         $financeTransactionAttachmentRepo,
         $journalService,
         $llmConnectorForOthers,
+        proposals: $financeMatchProposalRepo,
     );
 
     // Optional dependency on the llm_connector module (ARCHITECTURE.md
@@ -9243,7 +9247,7 @@ if ($isEnabled('finance')) {
                         $sectionStaffAuthorizationService,
                         $financeAccountRepo,
                         $authorizationScoutYear->id,
-                        // The staff of the year the mail was sent (#1342).
+                        // Turns the reception date into its year (#1342, #1526).
                         $scoutYearService
                     ),
                     new \Modules\Finance\Mail\ForwardedSenderExtractor(),
@@ -9294,7 +9298,20 @@ if ($isEnabled('finance')) {
                     // the deferred pass. It does file receipts, though — when
                     // a treasurer confirms a proposition — and says what
                     // became of each one, as the relève does (#1406).
-                    trace: new \Modules\Finance\Mail\MailReceiptTrace($journalService)
+                    trace: new \Modules\Finance\Mail\MailReceiptTrace($journalService),
+                    // Whether a receipt filed from here may be matched to a
+                    // movement without a treasurer (#1526). A treasurer's
+                    // confirmation files as a person and needs none; an
+                    // association nobody made on this path does.
+                    senderTrust: new \Modules\Finance\Mail\SenderTrust(
+                        new \Modules\Finance\Repository\SenderStaffRepository(
+                            $pdo,
+                            $encryptionService,
+                            $memberEmailRepository,
+                            $badgeRepository
+                        ),
+                        $scoutYearService
+                    )
                 )
         );
 
@@ -9375,7 +9392,7 @@ if ($isEnabled('finance')) {
     );
     $frontController->registerController(
         \Modules\Finance\Controller\ConfigController::class,
-        new \Modules\Finance\Controller\ConfigController($twig, $financeService, $schedulerService)
+        new \Modules\Finance\Controller\ConfigController($twig, $financeService)
     );
     $frontController->registerController(
         \Modules\Finance\Controller\ConfigAccountController::class,
@@ -9528,7 +9545,16 @@ if ($isEnabled('finance')) {
             // (§7.5): null without `inbound_mail`, and no block then.
             $inboundMailForOthers,
             // Where a receipt that arrived by e-mail came from (#1342).
-            new \Modules\Finance\Repository\ReceiptMailSourceRepository($pdo)
+            new \Modules\Finance\Repository\ReceiptMailSourceRepository($pdo),
+            // The matches only proposed, answered in « Courrier à trier »
+            // (#1526).
+            new \Modules\Finance\Service\ReceiptMatchProposalService(
+                $financeMatchProposalRepo,
+                $financeAttachmentRepo,
+                $financeTransactionRepo,
+                $financeReceiptService,
+                $journalService
+            )
         )
     );
     $frontController->registerController(
@@ -9639,12 +9665,18 @@ if ($isEnabled('finance')) {
     // member's own page and the homepage band summarising a whole
     // family's open demands. One service for both, because they are one
     // question asked at two scales.
+    // Which campaign a receivable belongs to, and whether that campaign
+    // still asks (issue #1436) — one answer for the member page, the home
+    // band and the public QR, so the three can never disagree.
+    $financeReceivableCampaigns = new \Modules\Finance\Service\ReceivableCampaigns(
+        $financeCampaignRowRepo,
+        $financeCampaignRepo
+    );
     $financeFamilyPaymentService = new \Modules\Finance\Service\FamilyPaymentService(
         $financeExpectedReceivableRepo,
         $financeAllocationService,
         $financeAccountRepo,
-        $financeCampaignRowRepo,
-        $financeCampaignRepo,
+        $financeReceivableCampaigns,
         $financeStatementImportRepo,
         $financeQrTokenService,
         $memberService,
@@ -9665,6 +9697,7 @@ if ($isEnabled('finance')) {
             $financeAccountRepo,
             $financeAllocationService,
             $financeQrTokenService,
+            $financeReceivableCampaigns,
             $financeSepaQrCodeForOthers
         )
     );
@@ -12277,8 +12310,16 @@ if ($isEnabled('registration')) {
         $settingService,
         $journalService
     );
+    // Issue #1518: a child who is already a member re-enrols, and is never
+    // filed as a new request — on the public form and on the import of an
+    // old site's requests alike.
+    $registrationExistingMemberGuard = new \Modules\Registration\Service\ExistingMemberGuard(
+        $registrationImportedMemberRepo,
+        $scoutYearResolver
+    );
     $registrationService = new \Modules\Registration\Service\RegistrationService(
         $registrationRequestRepo,
+        $registrationExistingMemberGuard,
         $registrationYearCodeRepo,
         $scoutYearResolver,
         $scoutYearService,
@@ -12336,7 +12377,8 @@ if ($isEnabled('registration')) {
         $registrationDecisionEmailRepo,
         $registrationSecondaryEmailRepo,
         $settingService,
-        $journalService
+        $journalService,
+        $registrationExistingMemberGuard
     );
     $registrationDecisionEmailService = new \Modules\Registration\Service\DecisionEmailService(
         $registrationDecisionEmailRepo,
@@ -12493,7 +12535,8 @@ if ($isEnabled('registration')) {
             $scoutYearResolver,
             $scoutYearService,
             $memberService,
-            $registrationDecisionService
+            $registrationDecisionService,
+            $userAccountRepo
         )
     );
     // The fiche's « E-mail de décision » buttons (issue #843, IT-08):
@@ -12635,7 +12678,17 @@ if ($isEnabled('registration')) {
             // reenrollment form's are.
             $registrationReenrollmentService,
             $registrationReenrollmentRepository,
-            $journalService
+            $journalService,
+            // #1575 review: the « enfant déjà membre » refusal tells whether
+            // a child is a member, so it is capped per account and per
+            // address — at the cap, every submission is refused alike.
+            new \Modules\Registration\Service\ExistingMemberProbeLimiter(
+                $pdo,
+                $registrationExistingMemberGuard,
+                new \Modules\Registration\Repository\ExistingMemberRefusalRepository($pdo),
+                $encryptionService,
+                $journalService
+            )
         )
     );
 
@@ -12941,7 +12994,8 @@ if ($isEnabled('registration')) {
     // via ModuleManager::getTaskHandler()), only this one-time nudge.
     $schedulerService->seed('registration', 'purge_registration_requests', 'daily', new DateTimeImmutable());
     // And for the daily sweep of registration_confirmation_sends (Task\
-    // PurgeConfirmationSendsHandler, issue #1126).
+    // PurgeConfirmationSendsHandler, issue #1126) — which also sweeps
+    // registration_existing_member_refusals (#1575 review).
     $schedulerService->seed('registration', 'purge_confirmation_sends', 'daily', new DateTimeImmutable());
     // Same again for the Passage auto-assignment (Task\
     // AutoAssignPassageHandler) — it used to run inside PassageController::
@@ -13901,7 +13955,9 @@ if ($isEnabled('fees')) {
                 new \Modules\Fees\Repository\InvoiceMemberMatchRepository($pdo, $encryptionService),
                 $feesSnapshotRepo,
                 $sectionService,
-                $journalService
+                $journalService,
+                // The season an issue date falls in (issue #1468).
+                $scoutYearService
             ),
             new \Modules\Fees\Service\InvoiceSeasonService($feesInvoiceRepo),
             $feesVerification,

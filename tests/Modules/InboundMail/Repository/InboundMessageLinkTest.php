@@ -796,6 +796,23 @@ class InboundMessageLinkTest extends TestCase
         return new MessageCandidate($reference, 'Cible', 'sender_window', 'Explication', $attachmentId);
     }
 
+    /**
+     * A stored message says when it was RECEIVED (#1526), apart from the
+     * `Date:` header its sender wrote: a consumer asking « who was this
+     * sender on the day » asks it of the reception.
+     */
+    public function testAStoredMessageCarriesItsReceptionApartFromItsDateHeader(): void
+    {
+        $id = $this->storeMessage('antidate@example.be');
+        $this->pdo->prepare("UPDATE inbound_messages SET created_at = '2027-10-03 08:15:00' WHERE id = ?")->execute([$id]);
+
+        $message = $this->messages->findAnyForAnalysis($id);
+
+        $this->assertNotNull($message);
+        $this->assertSame('2027-07-12 09:30:00', $message->sentAt->format('Y-m-d H:i:s'));
+        $this->assertSame('2027-10-03 08:15:00', $message->receivedAt?->format('Y-m-d H:i:s'));
+    }
+
     private function storeMessageWithHtml(string $html): int
     {
         static $uid = 900;

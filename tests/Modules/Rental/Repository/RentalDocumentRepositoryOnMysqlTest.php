@@ -38,6 +38,7 @@ final class RentalDocumentRepositoryOnMysqlTest extends TestCase
     private \PDO $pdo;
     private RentalDocumentRepository $repository;
     private int $bookingId;
+    private int $assetId;
 
     protected function setUp(): void
     {
@@ -47,15 +48,19 @@ final class RentalDocumentRepositoryOnMysqlTest extends TestCase
         $this->pdo->exec(
             "INSERT INTO rental_assets (asset_type, name, slug) VALUES ('building', 'Local', 'local')"
         );
-        $assetId = (int) $this->pdo->lastInsertId();
+        $this->assetId = (int) $this->pdo->lastInsertId();
+        $this->bookingId = $this->createBooking('LOC-A2B3C4');
+    }
 
+    private function createBooking(string $reference): int
+    {
         $bookings = new RentalBookingRepository(
             $this->pdo,
             new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
         );
         $created = $bookings->create(
-            $assetId,
-            'LOC-A2B3C4',
+            $this->assetId,
+            $reference,
             '2027-07-01',
             '2027-07-04',
             1,
@@ -78,7 +83,8 @@ final class RentalDocumentRepositoryOnMysqlTest extends TestCase
             str_repeat('0', 64),
             new \DateTimeImmutable('2027-01-01 10:00:00')
         );
-        $this->bookingId = $created['id'];
+
+        return $created['id'];
     }
 
     /**
@@ -253,5 +259,92 @@ final class RentalDocumentRepositoryOnMysqlTest extends TestCase
         $database = (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn();
 
         return self::productionEngineConnection($database)->getPdo();
+    }
+
+    /**
+     * #1532: a review file is owned by the booking its copy belongs to when
+     * it is linked, read in the same statement — on the engine where an
+     * UPDATE reading another table through a subquery is the engine's to
+     * accept. The copy moved after the file was stored for the old booking:
+     * linking hands it to the new one, and a move back follows.
+     */
+    public function testAReviewFileIsOwnedByTheBookingItsCopyHasWhenLinked(): void
+    {
+        $other = $this->createBooking('LOC-Z9Y8X7');
+        $files = new \Core\File\FileRepository($this->pdo);
+        $copyFile = $files->create('rental/documents/c.pdf', 'c.pdf', 'application/pdf', 8, 'identified', 'rental', null);
+        $review = $files->create(
+            'rental/documents/r.pdf',
+            'r.pdf',
+            'application/pdf',
+            8,
+            'identified',
+            'rental',
+            null,
+            false,
+            null,
+            'rental_document',
+            $this->bookingId
+        );
+        $copy = $this->repository->create($this->bookingId, $copyFile, DocumentType::SIGNED_COPY, 1, false, null, null);
+
+        $this->repository->moveToBooking($copy, $other);
+        $this->repository->setReview($copy, $review, true);
+
+        $this->assertSame($other, $files->findById($review)?->ownerId);
+        $this->assertNull($files->findById($copyFile)?->ownerId);
+
+        $this->repository->moveToBooking($copy, $this->bookingId);
+        $this->assertSame($this->bookingId, $files->findById($review)?->ownerId);
+    }
+
+    /**
+     * Another connection never reads a copy moved without its review file,
+     * nor the reverse: the two writes of a move are one transaction on the
+     * production engine. Inside a caller's transaction they are that
+     * transaction's, and its rollback takes back both (#1532).
+     */
+    public function testAnotherConnectionNeverSeesACopyMovedWithoutItsReviewFile(): void
+    {
+        $other = $this->createBooking('LOC-Q1W2E3');
+        $files = new \Core\File\FileRepository($this->pdo);
+        $copyFile = $files->create('rental/documents/c.pdf', 'c.pdf', 'application/pdf', 8, 'identified', 'rental', null);
+        $review = $files->create(
+            'rental/documents/r.pdf',
+            'r.pdf',
+            'application/pdf',
+            8,
+            'identified',
+            'rental',
+            null,
+            false,
+            null,
+            'rental_document',
+            $this->bookingId
+        );
+        $copy = $this->repository->create($this->bookingId, $copyFile, DocumentType::SIGNED_COPY, 1, false, null, null);
+        $this->repository->setReview($copy, $review, true);
+
+        $database = (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn();
+        $reader = self::productionEngineConnection($database)->getPdo();
+        $seen = static function () use ($reader, $copy, $review): array {
+            $booking = $reader->prepare('SELECT booking_id FROM rental_documents WHERE id = ?');
+            $booking->execute([$copy]);
+            $owner = $reader->prepare('SELECT owner_id FROM files WHERE id = ?');
+            $owner->execute([$review]);
+
+            return [(int) $booking->fetchColumn(), (int) $owner->fetchColumn()];
+        };
+
+        $this->pdo->beginTransaction();
+        $this->repository->moveToBooking($copy, $other);
+        $this->assertTrue($this->pdo->inTransaction(), 'the move joined the caller\'s transaction');
+        $this->assertSame([$this->bookingId, $this->bookingId], $seen(), 'nothing is visible before the commit');
+        $this->pdo->rollBack();
+        $this->assertSame([$this->bookingId, $this->bookingId], $seen(), 'the caller\'s rollback takes back both');
+
+        $this->repository->moveToBooking($copy, $other);
+        $this->assertFalse($this->pdo->inTransaction());
+        $this->assertSame([$other, $other], $seen(), 'committed together');
     }
 }

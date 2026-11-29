@@ -58,7 +58,7 @@ class RequestStatusServiceTest extends TestCase
     {
         $request = $this->createRequest();
 
-        $this->service->accept($request);
+        $this->service->accept($request, null);
 
         $updated = $this->requestRepository->findById($request->id);
         $this->assertSame('accepted', $updated->status);
@@ -73,8 +73,8 @@ class RequestStatusServiceTest extends TestCase
      */
     public function testAnAutomaticAcceptanceIsJournaledApartFromAManualOne(): void
     {
-        $this->service->accept($this->createRequest());
-        $this->service->accept($this->createRequest(), true);
+        $this->service->accept($this->createRequest(), null);
+        $this->service->accept($this->createRequest(), null, true);
 
         $rows = $this->pdo->query(
             "SELECT description, context FROM event_log WHERE event_type = 'registration_request_status_changed'
@@ -87,23 +87,83 @@ class RequestStatusServiceTest extends TestCase
         $this->assertStringEndsWith('(acceptation automatique)', (string) $rows[1]['description']);
     }
 
+    /**
+     * Issue #1456: each transition journals the account that took it and
+     * writes it, dated, as the request's last decision; the automatic
+     * acceptance journals none and is dated with no account.
+     */
+    public function testEveryTransitionCarriesItsAuthorAndTheAutomaticAcceptanceNone(): void
+    {
+        $chiefId = 7;
+        $request = $this->createRequest();
+        $before = new \DateTimeImmutable('-1 second');
+
+        $this->service->accept($request, $chiefId);
+        $this->service->revertToPending($this->requestRepository->findById($request->id), $chiefId);
+        $this->service->refuse($this->requestRepository->findById($request->id), RegistrationRequest::REFUSAL_OTHER, $chiefId);
+        $this->service->revertToPending($this->requestRepository->findById($request->id), $chiefId);
+        $this->service->withdraw($this->requestRepository->findById($request->id), $chiefId);
+        $automatic = $this->createRequest();
+        $this->service->accept($automatic, null, true);
+
+        $this->assertSame(
+            [$chiefId, $chiefId, $chiefId, $chiefId, $chiefId, null],
+            array_map(
+                static fn (mixed $id): ?int => $id !== null ? (int) $id : null,
+                $this->pdo->query(
+                    "SELECT user_account_id FROM event_log
+                      WHERE event_type = 'registration_request_status_changed' ORDER BY id"
+                )->fetchAll(\PDO::FETCH_COLUMN)
+            )
+        );
+        $withdrawn = $this->requestRepository->findById($request->id);
+        $this->assertSame($chiefId, $withdrawn->decidedByUserAccountId);
+        $this->assertGreaterThanOrEqual($before->getTimestamp(), $withdrawn->decidedAt?->getTimestamp());
+        $accepted = $this->requestRepository->findById($automatic->id);
+        $this->assertNull($accepted->decidedByUserAccountId);
+        $this->assertNotNull($accepted->decidedAt);
+    }
+
+    /** A transition refused on its status records no decision. */
+    public function testARefusedTransitionRecordsNoDecision(): void
+    {
+        $request = $this->createRequest();
+
+        try {
+            $this->service->revertToPending($request, 7);
+            $this->fail('A pending request cannot go back to pending.');
+        } catch (RegistrationException) {
+            // expected
+        }
+
+        $this->assertNull($this->requestRepository->findById($request->id)->decidedAt);
+    }
+
+    /** An automatic acceptance is the site's: never one by an account. */
+    public function testAnAutomaticAcceptanceByAnAccountIsAProgrammingError(): void
+    {
+        $this->expectException(\LogicException::class);
+
+        $this->service->accept($this->createRequest(), 7, true);
+    }
+
     public function testRefuseAndWithdrawAreFinalWithFinalAtSet(): void
     {
         $refused = $this->createRequest();
-        $this->service->refuse($refused, RegistrationRequest::REFUSAL_OTHER);
+        $this->service->refuse($refused, RegistrationRequest::REFUSAL_OTHER, null);
         $this->assertNotNull($this->requestRepository->findById($refused->id)->finalAt);
 
         $withdrawn = $this->createRequest();
-        $this->service->withdraw($withdrawn);
+        $this->service->withdraw($withdrawn, null);
         $this->assertNotNull($this->requestRepository->findById($withdrawn->id)->finalAt);
     }
 
     public function testRevertToPendingClearsFinalAt(): void
     {
         $request = $this->createRequest();
-        $this->service->refuse($request, RegistrationRequest::REFUSAL_OTHER);
+        $this->service->refuse($request, RegistrationRequest::REFUSAL_OTHER, null);
 
-        $this->service->revertToPending($this->requestRepository->findById($request->id));
+        $this->service->revertToPending($this->requestRepository->findById($request->id), null);
 
         $updated = $this->requestRepository->findById($request->id);
         $this->assertSame('pending', $updated->status);
@@ -113,10 +173,10 @@ class RequestStatusServiceTest extends TestCase
     public function testAcceptedCanBeRefusedWithdrawnOrRevertedToPending(): void
     {
         $request = $this->createRequest();
-        $this->service->accept($request);
+        $this->service->accept($request, null);
         $accepted = $this->requestRepository->findById($request->id);
 
-        $this->service->revertToPending($accepted);
+        $this->service->revertToPending($accepted, null);
         $this->assertSame('pending', $this->requestRepository->findById($request->id)->status);
     }
 
@@ -131,8 +191,8 @@ class RequestStatusServiceTest extends TestCase
         foreach (['accept', 'refuse', 'withdraw', 'revertToPending'] as $method) {
             try {
                 $method === 'refuse'
-                    ? $this->service->refuse($encoded, RegistrationRequest::REFUSAL_NO_ROOM)
-                    : $this->service->$method($encoded);
+                    ? $this->service->refuse($encoded, RegistrationRequest::REFUSAL_NO_ROOM, null)
+                    : $this->service->$method($encoded, null);
                 $this->fail("Expected RegistrationException for {$method}() on an encoded request");
             } catch (RegistrationException) {
                 // expected
@@ -144,27 +204,27 @@ class RequestStatusServiceTest extends TestCase
     public function testRefusingAnAlreadyRefusedRequestIsRejected(): void
     {
         $request = $this->createRequest();
-        $this->service->refuse($request, RegistrationRequest::REFUSAL_OTHER);
+        $this->service->refuse($request, RegistrationRequest::REFUSAL_OTHER, null);
         $refused = $this->requestRepository->findById($request->id);
 
         $this->expectException(RegistrationException::class);
-        $this->service->refuse($refused, RegistrationRequest::REFUSAL_OTHER);
+        $this->service->refuse($refused, RegistrationRequest::REFUSAL_OTHER, null);
     }
 
     public function testAcceptingAnAlreadyAcceptedRequestIsRejected(): void
     {
         $request = $this->createRequest();
-        $this->service->accept($request);
+        $this->service->accept($request, null);
         $accepted = $this->requestRepository->findById($request->id);
 
         $this->expectException(RegistrationException::class);
-        $this->service->accept($accepted);
+        $this->service->accept($accepted, null);
     }
 
     public function testVisibleStatusHidesAcceptanceUntilEmailSent(): void
     {
         $request = $this->createRequest();
-        $this->service->accept($request);
+        $this->service->accept($request, null);
         $accepted = $this->requestRepository->findById($request->id);
 
         $this->assertSame('pending', $this->service->visibleStatus($accepted));
@@ -206,14 +266,14 @@ class RequestStatusServiceTest extends TestCase
         $this->assertNull($accepted?->decisionEmailSentAt);
         $this->assertSame('accepted', $this->service->visibleStatus($accepted));
 
-        $this->service->refuse($accepted, RegistrationRequest::REFUSAL_OTHER);
+        $this->service->refuse($accepted, RegistrationRequest::REFUSAL_OTHER, null);
         $this->assertSame('pending', $this->service->visibleStatus($this->requestRepository->findById($request->id)));
     }
 
     public function testVisibleStatusHidesRefusalUntilEmailSent(): void
     {
         $request = $this->createRequest();
-        $this->service->refuse($request, RegistrationRequest::REFUSAL_OTHER);
+        $this->service->refuse($request, RegistrationRequest::REFUSAL_OTHER, null);
         $refused = $this->requestRepository->findById($request->id);
 
         $this->assertSame('pending', $this->service->visibleStatus($refused));
@@ -227,7 +287,7 @@ class RequestStatusServiceTest extends TestCase
     {
         $request = $this->createRequest();
         $memberId = RegistrationTestHelper::insertMember($this->pdo, 'M3');
-        $this->service->accept($request);
+        $this->service->accept($request, null);
         RegistrationTestHelper::recordDecisionEmailSent($this->pdo, $request->id, 'accepted');
         // Encoding does not change the decision the family was told: the
         // acceptance e-mail still counts for it.
@@ -244,11 +304,11 @@ class RequestStatusServiceTest extends TestCase
     public function testAnEarlierDecisionsEmailNeverRevealsTheNewDecision(): void
     {
         $request = $this->createRequest();
-        $this->service->accept($request);
+        $this->service->accept($request, null);
         RegistrationTestHelper::recordDecisionEmailSent($this->pdo, $request->id, 'accepted');
         $this->assertSame('accepted', $this->service->visibleStatus($this->requestRepository->findById($request->id)));
 
-        $this->service->refuse($this->requestRepository->findById($request->id), RegistrationRequest::REFUSAL_OTHER);
+        $this->service->refuse($this->requestRepository->findById($request->id), RegistrationRequest::REFUSAL_OTHER, null);
         $refused = $this->requestRepository->findById($request->id);
         $this->assertSame('pending', $this->service->visibleStatus($refused));
         $this->assertNull($refused->decisionEmailSentAt);
@@ -265,11 +325,11 @@ class RequestStatusServiceTest extends TestCase
     public function testAReAcceptanceWaitsForItsOwnEmail(): void
     {
         $request = $this->createRequest();
-        $this->service->accept($request);
+        $this->service->accept($request, null);
         RegistrationTestHelper::recordDecisionEmailSent($this->pdo, $request->id, 'accepted');
 
-        $this->service->revertToPending($this->requestRepository->findById($request->id));
-        $this->service->accept($this->requestRepository->findById($request->id));
+        $this->service->revertToPending($this->requestRepository->findById($request->id), null);
+        $this->service->accept($this->requestRepository->findById($request->id), null);
 
         $this->assertSame('pending', $this->service->visibleStatus($this->requestRepository->findById($request->id)));
 
@@ -285,7 +345,7 @@ class RequestStatusServiceTest extends TestCase
     public function testAChangeOfDecisionCancelsTheScheduledEmailAndJournalsTheCount(): void
     {
         $request = $this->createRequest();
-        $this->service->accept($request);
+        $this->service->accept($request, null);
         $repository = new \Modules\Registration\Repository\DecisionEmailRepository($this->pdo);
         $scheduled = $repository->insert(
             $request->id,
@@ -298,7 +358,7 @@ class RequestStatusServiceTest extends TestCase
         );
         $this->assertNotNull($scheduled);
 
-        $this->service->refuse($this->requestRepository->findById($request->id), RegistrationRequest::REFUSAL_OTHER);
+        $this->service->refuse($this->requestRepository->findById($request->id), RegistrationRequest::REFUSAL_OTHER, null);
 
         $email = $repository->findById($scheduled);
         $this->assertSame('cancelled', $email?->state);
@@ -317,7 +377,7 @@ class RequestStatusServiceTest extends TestCase
         $this->assertSame('pending', $this->service->visibleStatus($pending));
 
         $withdrawRequest = $this->createRequest();
-        $this->service->withdraw($withdrawRequest);
+        $this->service->withdraw($withdrawRequest, null);
         $withdrawn = $this->requestRepository->findById($withdrawRequest->id);
         $this->assertSame('withdrawn', $this->service->visibleStatus($withdrawn));
     }
@@ -325,7 +385,7 @@ class RequestStatusServiceTest extends TestCase
     public function testStatusChangeJournalNeverContainsPersonalData(): void
     {
         $request = $this->createRequest();
-        $this->service->accept($request);
+        $this->service->accept($request, null);
 
         $stmt = $this->pdo->query('SELECT description, context FROM event_log');
         foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
@@ -345,7 +405,7 @@ class RequestStatusServiceTest extends TestCase
     {
         $request = $this->createRequest();
 
-        $this->service->refuse($request, RegistrationRequest::REFUSAL_NO_ROOM);
+        $this->service->refuse($request, RegistrationRequest::REFUSAL_NO_ROOM, null);
 
         $refused = $this->requestRepository->findById($request->id);
         $this->assertSame('refused', $refused?->status);
@@ -356,7 +416,7 @@ class RequestStatusServiceTest extends TestCase
         )->fetchColumn();
         $this->assertSame(['request_id' => $request->id, 'refusal_reason' => 'no_room'], json_decode($context, true));
 
-        $this->service->revertToPending($refused);
+        $this->service->revertToPending($refused, null);
         $this->assertNull($this->requestRepository->findById($request->id)?->refusalReason);
     }
 
@@ -370,7 +430,7 @@ class RequestStatusServiceTest extends TestCase
         $request = $this->createRequest();
 
         try {
-            $this->service->refuse($request, '');
+            $this->service->refuse($request, '', null);
             $this->fail('a refusal without a reason was accepted');
         } catch (RegistrationException $e) {
             $this->assertSame(RequestStatusService::MESSAGE_REFUSAL_REASON_REQUIRED, $e->getMessage());
@@ -398,7 +458,7 @@ class RequestStatusServiceTest extends TestCase
         $request = $this->createRequest();
 
         try {
-            $this->service->refuse($request, 'full');
+            $this->service->refuse($request, 'full', null);
             $this->fail('an unknown reason was accepted');
         } catch (RegistrationException $e) {
             $this->assertSame(RequestStatusService::MESSAGE_REFUSAL_REASON_REQUIRED, $e->getMessage());

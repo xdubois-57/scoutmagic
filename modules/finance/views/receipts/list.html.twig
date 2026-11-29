@@ -53,18 +53,23 @@
         {% endif %}
     {% endif %}
 
-    {% if mail_propositions|default([]) is not empty %}
+    {% set mail_propositions = mail_propositions|default([]) %}
+    {% set match_proposals = match_proposals|default([]) %}
+    {% if mail_propositions is not empty or match_proposals is not empty %}
         {# The treasury's own triage. A proposition made on a mailed invoice
            existed to be confirmed by a treasurer, and until this block only
-           the Chef d'Unité could see it. #}
+           the Chef d'Unité could see it. Below the messages, the matches
+           finance only proposed for a receipt nobody vouched for (#1526). #}
         <div class="card border-warning mb-4" id="courrier-a-trier">
             <div class="card-body">
-                <h2 class="h6 mb-2">Courrier à trier ({{ mail_propositions|length }})</h2>
+                <h2 class="h6 mb-2">Courrier à trier ({{ mail_propositions|length + match_proposals|length }})</h2>
+                {% if mail_propositions is not empty %}
                 <p class="text-body-secondary small">
                     Des messages reçus portent une pièce jointe qui pourrait être un reçu d'un de vos
                     comptes. Rattacher enregistre la pièce jointe comme reçu de ce compte, en votre nom ;
                     écarter est définitif.
                 </p>
+                {% endif %}
                 {% for row in mail_propositions %}
                     <div class="border rounded p-3 mb-2">
                         <div class="d-flex flex-wrap justify-content-between gap-2">
@@ -101,6 +106,65 @@
                         {% endfor %}
                     </div>
                 {% endfor %}
+                {% if match_proposals is not empty %}
+                    <p class="text-body-secondary small mt-3" id="rapprochements-proposes">
+                        Ces reçus sont arrivés par courrier d'un expéditeur que le site ne peut pas garantir :
+                        inconnu, adresse non vérifiée, ou ancien membre du staff. Le site a trouvé le mouvement
+                        qui leur correspond, mais ne les y associe pas sans vous. Confirmer associe le reçu au
+                        mouvement et le range sur son compte ; refuser ne le propose plus pour ce mouvement.
+                    </p>
+                    {% for proposal in match_proposals %}
+                        {% set receipt = proposal.receipt %}
+                        {% set movement = proposal.movement %}
+                        <div class="border rounded p-3 mb-2">
+                            <div class="d-flex flex-wrap justify-content-between gap-2">
+                                {% set receipt_url = file_url(receipt.fileId) %}
+                                <span class="min-w-0">
+                                    {% if receipt_url %}
+                                        <a href="{{ receipt_url }}" class="fw-semibold text-truncate"
+                                           data-file-viewer="{{ receipt_url }}"
+                                           data-file-name="{{ receipt.originalFilename }}"
+                                           data-file-image="{{ receipt.mimeType starts with 'image/' ? '1' : '0' }}"
+                                           download="{{ receipt.originalFilename }}" target="_blank" rel="noopener">
+                                            {{- receipt.originalFilename -}}
+                                        </a>
+                                    {% else %}
+                                        <strong class="text-truncate">{{ receipt.originalFilename }}</strong>
+                                    {% endif %}
+                                </span>
+                                <span class="small text-body-secondary">
+                                    {% if proposal.method == 'ai' %}Trouvé par l'IA
+                                    {%- else %}Trouvé par le montant et la date{% endif %}
+                                </span>
+                            </div>
+                            <div class="small my-1">
+                                Lu dans le document :
+                                {% if receipt.suggestedAmount is not null %}{{ receipt.suggestedAmount|money }}
+                                {%- else %}montant inconnu{% endif %}
+                                {% if receipt.suggestedDate %} — {{ receipt.suggestedDate|date_fr }}{% endif %}
+                            </div>
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                <div class="small">
+                                    Mouvement proposé : <strong>{{ movement.transactionDate|date_fr }}</strong>,
+                                    {{ movement.amount|money }} — {{ proposal.description }}
+                                    <span class="text-body-secondary">({{ proposal.account_name }})</span>
+                                </div>
+                                <div class="d-flex gap-2">
+                                    <form method="post"
+                                          action="/finance/receipts/rapprochement/{{ proposal.id }}/confirmation">
+                                        {{ csrf_field()|raw }}
+                                        <button type="submit" class="btn btn-sm btn-primary">Confirmer</button>
+                                    </form>
+                                    <form method="post"
+                                          action="/finance/receipts/rapprochement/{{ proposal.id }}/rejet">
+                                        {{ csrf_field()|raw }}
+                                        <button type="submit" class="btn btn-sm btn-outline-secondary">Refuser</button>
+                                    </form>
+                                </div>
+                            </div>
+                        </div>
+                    {% endfor %}
+                {% endif %}
             </div>
         </div>
     {% endif %}

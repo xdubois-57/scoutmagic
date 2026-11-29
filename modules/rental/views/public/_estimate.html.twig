@@ -24,7 +24,7 @@
   - a price line explains its own arithmetic in words ("5,50 € par personne
     et par nuit"), never as a bare machine quantity ("75").
 
-  Requires `asset`, `calendar_month`, `selection`, `form_persons`,
+  Requires `asset`, `calendar_month`, `selection`, `selection_error`, `form_persons`,
   `form_units`, `form_category`, `categories`, `has_tariff`,
   `estimate_requested` and `estimate`.
 #}
@@ -86,6 +86,12 @@
                 <button type="submit" class="btn btn-primary w-100">Estimer</button>
             </div>
         </form>
+
+        {# The dates asked for, cut short before anything was computed from
+           them (#1538): too far back, too far ahead, or too long. #}
+        {% if selection_error %}
+            <div class="alert alert-warning py-2 small" role="alert">{{ selection_error }}</div>
+        {% endif %}
 
         {% if estimate %}
             {% for error in estimate.errors %}
@@ -196,7 +202,7 @@
                     Arrivée le <strong>{{ selection[0]|date_fr }}</strong> — touchez maintenant
                     votre jour de départ dans le calendrier, ou indiquez-le ci-dessus.
                 </p>
-            {% elseif estimate_requested %}
+            {% elseif estimate_requested and not selection_error %}
                 {# « Estimer » was pressed with no usable dates. Answering
                    nothing here is what made the button look broken. #}
                 <div class="alert alert-warning py-2 small" role="alert">

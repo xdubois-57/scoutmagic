@@ -22,10 +22,11 @@ use Modules\News\Service\DigestService;
  * Self-rescheduling, once-daily task (same pattern as Modules\MassMail\
  * Task\SendBatchHandler's own SchedulerService reconstruction from
  * TaskContext — see docs/module-development.md). The very first run is
- * scheduled idempotently by Controller\NewsController::manage() (same
- * "ensure" pattern as Modules\Finance\Controller\ConfigController's
- * purge_old_movements task), so simply visiting the chief management
- * page is enough to keep the chain alive even if a run is ever missed.
+ * scheduled idempotently by Controller\NewsController::manage(), so simply
+ * visiting the chief management page is enough to keep the chain alive
+ * even if a run is ever missed — and nothing else starts it, the shape
+ * issue #1445 removed from Finance (see
+ * Tests\Architecture\ModuleRecurringTasksAreSeededTest's allowlist).
  */
 class SendResponseDigestHandler implements TaskHandlerInterface
 {

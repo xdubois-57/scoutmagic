@@ -725,6 +725,9 @@ class RegistrationConfigController extends AbstractController
         // The latest due date the automatic sending planned (IT-09), for
         // the confirmation; null when it planned nothing.
         $plannedFor = null;
+        // Who is acting (issue #1456): recorded on every request this
+        // touches and on the bulk line itself.
+        $actorUserAccountId = AuthSession::getUserAccountId();
         foreach ($this->requestRepository->findNonFinalForYear($yearId) as $registrationRequest) {
             try {
                 if ($action === 'refuse') {
@@ -733,13 +736,14 @@ class RegistrationConfigController extends AbstractController
                     $planned = $this->decisionService->apply(
                         $registrationRequest,
                         RequestDecisionService::DECISION_REFUSE,
-                        $reason
+                        $reason,
+                        $actorUserAccountId
                     );
                     $plannedFor = $planned !== null && ($plannedFor === null || $planned > $plannedFor)
                         ? $planned
                         : $plannedFor;
                 } else {
-                    $this->statusService->withdraw($registrationRequest);
+                    $this->statusService->withdraw($registrationRequest, $actorUserAccountId);
                 }
                 $count++;
             } catch (RegistrationException) {
@@ -757,7 +761,8 @@ class RegistrationConfigController extends AbstractController
                 ? 'Refus en masse des demandes non clôturées'
                 : 'Retrait en masse des demandes non clôturées',
             ['scout_year_id' => $yearId, 'count' => $count]
-                + ($action === 'refuse' ? ['refusal_reason' => $reason] : [])
+                + ($action === 'refuse' ? ['refusal_reason' => $reason] : []),
+            $actorUserAccountId
         );
 
         // A refusal says whether an e-mail is leaving, like every decision

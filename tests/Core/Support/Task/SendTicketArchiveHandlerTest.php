@@ -13,9 +13,34 @@ use Core\Mail\MailService;
 use Core\Scheduler\TaskContext;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
+use Core\File\EncryptedFileStorageService;
+use Core\File\FileRepository;
+use Core\Security\SecretManager;
+use Core\Statistics\InstallationIdentityService;
+use Core\Statistics\StatisticsTransportResponse;
+use Core\Support\SupportPackageState;
 use Core\Support\Task\SendTicketArchiveHandler;
+use Core\Support\Ticket\ArchiveTransportInterface;
+use Core\Support\Ticket\SupportArchiveSender;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
+
+/**
+ * Records the archive upload instead of making it. Declared here rather
+ * than shared: the PSR-4 autoloader maps Tests\ to one file per class.
+ */
+final class HandlerRecordingArchiveTransport implements ArchiveTransportInterface
+{
+    /** @var list<array{url: string, bytes: string}> */
+    public array $calls = [];
+
+    public function postArchive(string $url, string $bytes, string $bearerToken, string $userAgent): StatisticsTransportResponse
+    {
+        $this->calls[] = ['url' => $url, 'bytes' => $bytes];
+
+        return StatisticsTransportResponse::response(200, '{"status":"accepted"}');
+    }
+}
 
 /**
  * The task that waits for a ticket's diagnostic archive.
@@ -47,11 +72,19 @@ class SendTicketArchiveHandlerTest extends TestCase
 
     private \PDO $pdo;
     private SettingService $settingService;
+    private ?string $storagePath = null;
 
     protected function setUp(): void
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         $this->settingService = new SettingService(new SettingRepository($this->pdo));
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->storagePath !== null) {
+            self::removeTree(dirname($this->storagePath));
+        }
     }
 
     // ── nothing to wait for ───────────────────────────────────────────
@@ -191,7 +224,155 @@ class SendTicketArchiveHandlerTest extends TestCase
         $this->assertSame([], $this->journal(), 'Still waiting is not yet news.');
     }
 
+    // ── joining the archive (issue #1481) ─────────────────────────────
+
+    /**
+     * The end of the regeneration road: the ticket found an archive too
+     * old for it, a new one was generated, and this task joins THAT one.
+     */
+    public function testTheNewArchiveIsJoinedToTheTicketOnceItExists(): void
+    {
+        $transport = $this->receiverThatAcceptsArchives();
+        $ticketOpenedAt = time() - 120;
+        $this->storeArchive('PK-new-archive', new \DateTimeImmutable('@' . ($ticketOpenedAt + 60)));
+
+        (new SendTicketArchiveHandler($transport))->handle(
+            ['reference' => self::REFERENCE, 'attempt' => 3, 'generated_after' => $ticketOpenedAt],
+            $this->context()
+        );
+
+        $this->assertCount(1, $transport->calls);
+        $this->assertStringEndsWith('/' . self::REFERENCE . '/archive', $transport->calls[0]['url']);
+        $this->assertSame('PK-new-archive', $transport->calls[0]['bytes']);
+        $this->assertSame(
+            self::REFERENCE,
+            (string) $this->settingService->get(SupportArchiveSender::ARCHIVE_REFERENCE_SETTING),
+            'the page then reads « Archive transmise » for this ticket'
+        );
+        $this->assertSame([], $this->retries());
+    }
+
+    /**
+     * Until the generation has replaced it, the old archive is still the
+     * current one — and « a package exists » used to be enough to send it
+     * at the first look.
+     */
+    public function testTheArchiveTheTicketFoundTooOldIsNotTheOneJoined(): void
+    {
+        $transport = $this->receiverThatAcceptsArchives();
+        $ticketOpenedAt = time();
+        $this->storeArchive('PK-monday', new \DateTimeImmutable('-5 days'));
+
+        (new SendTicketArchiveHandler($transport))->handle(
+            ['reference' => self::REFERENCE, 'attempt' => 1, 'generated_after' => $ticketOpenedAt],
+            $this->context()
+        );
+
+        $this->assertSame([], $transport->calls, "Monday's archive must not go with Saturday's ticket");
+        $payloads = $this->rawRetryPayloads();
+        $this->assertCount(1, $payloads);
+        $this->assertSame($ticketOpenedAt, $payloads[0]['generated_after'] ?? null, 'the bound travels with every retry');
+        $this->assertSame(2, $payloads[0]['attempt'] ?? null);
+    }
+
+    /** Without the bound — no archive existed at all — any package will do, as before. */
+    public function testWithoutABoundTheArchiveThatExistsIsJoined(): void
+    {
+        $transport = $this->receiverThatAcceptsArchives();
+        $this->storeArchive('PK-first', new \DateTimeImmutable('-2 minutes'));
+
+        (new SendTicketArchiveHandler($transport))->handle(['reference' => self::REFERENCE], $this->context());
+
+        $this->assertCount(1, $transport->calls);
+        $this->assertSame('PK-first', $transport->calls[0]['bytes']);
+    }
+
     // ── harness ───────────────────────────────────────────────────────
+
+    /**
+     * A storage tree with a master key and a secrets file, and the
+     * settings a ticket's identity needs — what the real task finds on an
+     * installation — plus a receiver that accepts any archive.
+     */
+    private function receiverThatAcceptsArchives(): HandlerRecordingArchiveTransport
+    {
+        $root = sys_get_temp_dir() . '/scoutmagic-ticket-archive-' . bin2hex(random_bytes(6));
+        $this->storagePath = $root . '/storage';
+        mkdir($this->storagePath . '/keys', 0700, true);
+        mkdir($this->storagePath . '/config', 0700, true);
+        $secrets = new SecretManager($this->storagePath . '/keys/master.key', $this->storagePath . '/config/secrets.enc');
+        $secrets->generateMasterKey();
+        $secrets->writeSecrets([]);
+
+        $this->settingService->register('statistics_destination', 'https://www.scoutmagic.be', 'url', 'L', 'D');
+        $this->settingService->register('base_url', 'https://unite-exemple.be', 'url', 'L', 'D');
+        InstallationIdentityService::register($this->settingService);
+        foreach ([
+            SupportPackageState::FILE_ID,
+            SupportPackageState::GENERATED_AT,
+            SupportArchiveSender::ARCHIVE_SENT_AT_SETTING,
+            SupportArchiveSender::ARCHIVE_REFERENCE_SETTING,
+        ] as $key) {
+            $this->settingService->register($key, '', 'text', 'L', 'D', null, null, null, false);
+        }
+        $this->settingService->clearCache();
+
+        return new HandlerRecordingArchiveTransport();
+    }
+
+    /** An archive stored and stamped the way SupportPackageService does it. */
+    private function storeArchive(string $bytes, \DateTimeImmutable $generatedAt): void
+    {
+        $fileId = (new EncryptedFileStorageService(
+            new FileRepository($this->pdo),
+            $this->encryption(),
+            (string) $this->storagePath
+        ))->store($bytes, 'application/zip', 'support.zip', 'core/support', 'superadmin');
+
+        $this->settingService->setInternal(SupportPackageState::FILE_ID, (string) $fileId);
+        $this->settingService->setInternal(
+            SupportPackageState::GENERATED_AT,
+            $generatedAt->setTimezone(new \DateTimeZone('UTC'))->format(\DateTimeInterface::ATOM)
+        );
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function rawRetryPayloads(): array
+    {
+        $rows = $this->pdo
+            ->query("SELECT payload FROM scheduled_actions WHERE task_key = 'send_ticket_archive'")
+            ->fetchAll(\PDO::FETCH_COLUMN);
+
+        return array_values(array_map(
+            static fn (string $payload): array => (array) json_decode($payload, true),
+            $rows
+        ));
+    }
+
+    private function encryption(): EncryptionService
+    {
+        return new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+    }
+
+    private static function removeTree(string $path): void
+    {
+        if (!is_dir($path)) {
+            if (is_file($path)) {
+                unlink($path);
+            }
+
+            return;
+        }
+        foreach (scandir($path) ?: [] as $entry) {
+            if ($entry !== '.' && $entry !== '..') {
+                self::removeTree($path . '/' . $entry);
+            }
+        }
+        rmdir($path);
+    }
+
 
     /**
      * @return array<int, array{reference: string, attempt: int}>
@@ -225,7 +406,7 @@ class SendTicketArchiveHandlerTest extends TestCase
 
     private function context(): TaskContext
     {
-        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $encryption = $this->encryption();
 
         return new TaskContext(
             Connection::withPdo($this->pdo),
@@ -234,7 +415,7 @@ class SendTicketArchiveHandlerTest extends TestCase
             new JournalService(new JournalRepository($this->pdo)),
             $this->settingService,
             new UserAccountRepository($this->pdo, $encryption),
-            sys_get_temp_dir()
+            $this->storagePath ?? sys_get_temp_dir()
         );
     }
 }

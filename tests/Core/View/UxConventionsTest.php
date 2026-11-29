@@ -710,6 +710,9 @@ final class UxConventionsTest extends TestCase
         // The blank inventory checklist to print (#989, lot F) — a PDF
         // made on request, no page.
         '/mes-locations/{slug}/reservations/{id}/etat-des-lieux/liste.pdf',
+        // A signed copy as it will be countersigned (#1532) — a redirect
+        // to its review copy under /files/{id}, no page.
+        '/mes-locations/{slug}/reservations/{id}/copie-signee/{documentId}',
         // The contact group dialog's JSON contacts, and its two XLSX
         // downloads — the group's file and the empty template.
         '/admin/listes-de-diffusion/contact-groups/{id}/contacts',

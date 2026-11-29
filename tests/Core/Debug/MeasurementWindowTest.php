@@ -81,6 +81,61 @@ class MeasurementWindowTest extends TestCase
         $this->assertSame(2, $window->recordedRequests(), 'the Support page still says what the next archive carries');
     }
 
+    public function testNoWindowEverOpenedHasMeasuredNothing(): void
+    {
+        $this->assertNull((new MeasurementWindow($this->flag))->measuredUntil());
+    }
+
+    /**
+     * Where the window ended is what a ticket compares its archive with
+     * (issue #1481): the expiry once it has passed, now while it lasts.
+     */
+    public function testTheWindowRecordsUntilItsExpiryAndUntilNowWhileOpen(): void
+    {
+        $window = new MeasurementWindow($this->flag);
+        $now = new \DateTimeImmutable('2026-09-04 10:00:00');
+        $window->open(5, $now);
+
+        $this->assertSame($now->getTimestamp() + 120, $window->measuredUntil($now->getTimestamp() + 120));
+        $this->assertSame($now->getTimestamp() + 300, $window->measuredUntil($now->getTimestamp() + 3600));
+    }
+
+    /**
+     * Closing used to delete the flag, and with it the only record of
+     * when the window ended: a window stopped early then read as one
+     * never opened.
+     */
+    public function testClosingEarlyRecordsWhenItEnded(): void
+    {
+        $window = new MeasurementWindow($this->flag);
+        $now = time();
+        $window->open(5);
+
+        $window->close($now);
+
+        $this->assertFalse($window->isOpen());
+        $this->assertSame($now, $window->measuredUntil($now + 3600));
+        $this->assertNull($window->expiresAt());
+    }
+
+    public function testClosingAWindowThatHasAlreadyExpiredKeepsItsEnd(): void
+    {
+        $window = new MeasurementWindow($this->flag);
+        $openedAt = new \DateTimeImmutable('-1 hour');
+        $window->open(5, $openedAt);
+
+        $window->close();
+
+        $this->assertSame($openedAt->getTimestamp() + 300, $window->measuredUntil());
+    }
+
+    public function testClosingWhenNothingWasOpenedCreatesNothing(): void
+    {
+        (new MeasurementWindow($this->flag))->close();
+
+        $this->assertFileDoesNotExist($this->flag);
+    }
+
     public function testReopeningRestartsTheCount(): void
     {
         $window = new MeasurementWindow($this->flag);

@@ -798,6 +798,96 @@ class RentalMessageConsumerTest extends TestCase
     }
 
     /**
+     * A gateway whose re-run throws, as the one above does when its box no
+     * longer decrypts. Everything else answers as the real one would.
+     */
+    private function gatewayWhoseReanalysisThrows(): \Modules\InboundMail\Api\InboundMailInterface
+    {
+        return new class implements \Modules\InboundMail\Api\InboundMailInterface {
+            use \Tests\Modules\InboundMail\InertInboundMail;
+
+            public function reanalyzeUnlinked(string $consumerId, int $limit = 100, bool $requeueStoredPass = true): array
+            {
+                throw new \Core\Security\DecryptionException('illisible');
+            }
+        };
+    }
+
+    private function decisionAbout(RentalBooking $booking): \Modules\InboundMail\Api\InboundMessage
+    {
+        return new \Modules\InboundMail\Api\InboundMessage(
+            41, $this->mailboxId, RentalMessageConsumer::CONSUMER_ID, $booking->reference, LinkOrigin::MANUAL,
+            'Les clés', 'tresorier@groupe.example', null,
+            'a@b', null, new \DateTimeImmutable('2027-07-02 09:30:00'), '', '',
+            senderVerified: true
+        );
+    }
+
+    /**
+     * The re-run that cannot happen is said (issue #1475): it used to be
+     * swallowed whole, and the sender's other mail stayed unattributed with
+     * nothing anywhere to say why. The booking and the kind of failure,
+     * never an address; and the filing still does all of its own work.
+     */
+    public function testAReanalysisThatCannotRunIsJournalled(): void
+    {
+        $booking = $this->createBooking();
+
+        (new RentalMessageConsumer(
+            $this->bookingRepository,
+            $this->gatewayWhoseReanalysisThrows(),
+            $this->documentService,
+            journalService: new JournalService(new JournalRepository($this->pdo))
+        ))->onLinked(
+            $this->decisionAbout($booking),
+            new MessageLink(RentalMessageConsumer::CONSUMER_ID, $booking->reference, LinkOrigin::MANUAL)
+        );
+
+        $entries = $this->pdo->query(
+            "SELECT category, level, description, context FROM event_log WHERE event_type = 'rental_mail_reanalysis_skipped'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $entries);
+        $this->assertSame('rental', $entries[0]['category']);
+        $this->assertSame('warning', $entries[0]['level']);
+        $this->assertSame(
+            ['booking_id' => $booking->id, 'reason' => 'DecryptionException'],
+            json_decode($entries[0]['context'], true)
+        );
+        $this->assertStringNotContainsString('tresorier@groupe.example', $entries[0]['description'] . $entries[0]['context']);
+        $this->assertStringNotContainsString('jeanne@example.be', $entries[0]['description'] . $entries[0]['context']);
+        $this->assertSame(
+            ['tresorier@groupe.example'],
+            array_map(static fn($o) => $o->email, $this->bookingRepository->otherRenterEmails($booking->id)),
+            'the address is learned all the same'
+        );
+    }
+
+    public function testAReanalysisThatCannotRunFallsBackToTheServerLogWithoutAJournal(): void
+    {
+        $booking = $this->createBooking();
+        $log = tempnam(sys_get_temp_dir(), 'serverlog');
+        $previous = ini_set('error_log', (string) $log);
+        try {
+            (new RentalMessageConsumer(
+                $this->bookingRepository,
+                $this->gatewayWhoseReanalysisThrows(),
+                $this->documentService
+            ))->onLinked(
+                $this->decisionAbout($booking),
+                new MessageLink(RentalMessageConsumer::CONSUMER_ID, $booking->reference, LinkOrigin::MANUAL)
+            );
+        } finally {
+            ini_set('error_log', (string) $previous);
+        }
+
+        $written = (string) file_get_contents((string) $log);
+        unlink((string) $log);
+        $this->assertStringContainsString('the unattributed mail could not be re-examined (DecryptionException)', $written);
+        $this->assertStringContainsString("booking #{$booking->id}", $written);
+        $this->assertStringNotContainsString('tresorier@groupe.example', $written);
+    }
+
+    /**
      * #231. The reference is sequential and printed on every contract, so
      * it is guessable — and the rule asked nothing else: any sender who
      * quoted `[LOC-K7Q2M4]` had their message, and its attachments,

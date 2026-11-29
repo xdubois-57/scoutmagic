@@ -284,6 +284,27 @@ class RentalRetentionServiceTest extends TestCase
     }
 
     /**
+     * A signed copy's review copy (#1532) is a file of the booking no
+     * document row names as its own: the purge finds it through its copy.
+     */
+    public function testASignedCopysReviewCopyGoesWithTheBooking(): void
+    {
+        $booking = $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04');
+        $copyFile = $this->attachDocument($booking);
+        $relative = 'rental/documents/' . bin2hex(random_bytes(8)) . '.pdf';
+        file_put_contents($this->storagePath . '/' . $relative, '%PDF-1.4');
+        $review = $this->fileRepository->create($relative, 'r.pdf', 'application/pdf', 8, 'identified', 'rental', null);
+        $copy = $this->documentRepository->findForBooking($booking->id)[0];
+        $this->assertSame($copyFile, $copy->fileId);
+        $this->documentRepository->setReview($copy->id, $review, true);
+
+        $this->service->purge(new \DateTimeImmutable('2026-01-01'));
+
+        $this->assertFileDoesNotExist($this->storagePath . '/' . $relative);
+        $this->assertNull($this->fileRepository->findById($review));
+    }
+
+    /**
      * The photos of the incidents and of the meter readings are files with
      * no document row: the purge finds them all the same, thumbnails
      * included (#989) — the RGPD page says « fichiers compris ».
@@ -313,6 +334,48 @@ class RentalRetentionServiceTest extends TestCase
         $this->assertSame([$kept], array_map('intval', $this->pdo->query('SELECT id FROM files')->fetchAll(\PDO::FETCH_COLUMN)));
         $left = glob($this->storagePath . '/rental/documents/*') ?: [];
         $this->assertCount(2, $left, 'the recent booking\'s photo and its thumbnail, nothing else');
+    }
+
+    /**
+     * #1538: a copy a renter sent at the same instant as the one kept was
+     * stored and then refused, and nothing lists it — no document row, no
+     * photo. The purge still finds it by its owner, and leaves another
+     * booking's alone.
+     */
+    public function testAFileFiledUnderTheBookingButListedNowhereGoesWithIt(): void
+    {
+        $booking = $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04');
+        $recent = $this->createBooking('LOC-3B4C5D', '2025-07-01', '2025-07-04');
+        $orphan = $this->storeOwnedFile($booking->id);
+        $kept = $this->storeOwnedFile($recent->id);
+        $record = $this->fileRepository->findById($orphan);
+        $this->assertNotNull($record);
+
+        $this->service->purge(new \DateTimeImmutable('2026-01-01'));
+
+        $this->assertNull($this->fileRepository->findById($orphan));
+        $this->assertFileDoesNotExist($this->storagePath . '/' . $record->relativePath);
+        $this->assertNotNull($this->fileRepository->findById($kept));
+    }
+
+    private function storeOwnedFile(int $bookingId): int
+    {
+        $relative = 'rental/documents/' . bin2hex(random_bytes(8)) . '.jpg';
+        file_put_contents($this->storagePath . '/' . $relative, 'jpeg');
+
+        return $this->fileRepository->create(
+            $relative,
+            'contrat-signe.jpg',
+            'image/jpeg',
+            4,
+            'identified',
+            'rental',
+            null,
+            false,
+            null,
+            \Modules\Rental\Service\RentalDocumentService::OWNER_TYPE,
+            $bookingId
+        );
     }
 
     /** A photo, as the controller stores one: a JPEG and its thumbnail beside it. */

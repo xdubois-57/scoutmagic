@@ -212,6 +212,39 @@ class MovementDescriptionServiceTest extends TestCase
      * @param int[] $ids
      * @return array<int, array{counterparty: string, description: string}>
      */
+    // ── a receipt only proposed lends the movement nothing (#1526) ─────
+
+    /**
+     * A stranger's « facture acquittée » proposed for a real payment: until
+     * a treasurer confirms, neither its merchant nor its description is
+     * shown as the movement's counterparty or description — and once
+     * confirmed, they are, exactly as for a receipt matched on its own.
+     */
+    public function testAReceiptOnlyProposedGivesTheMovementNeitherCounterpartyNorDescription(): void
+    {
+        $movement = $this->movement('VIREMENT 0123', -250.00);
+        $this->pdo->exec(
+            "INSERT INTO finance_attachments (account_id, file_id, mime_type, original_filename, match_requires_confirmation)
+             VALUES (NULL, 1, 'application/pdf', 'facture.pdf', 1)"
+        );
+        $receipt = (int) $this->pdo->lastInsertId();
+        $attachments = new \Modules\Finance\Repository\AttachmentRepository($this->pdo, $this->encryption);
+        $attachments->updateSuggestedLabel($receipt, 'Fournisseur en litige');
+        $attachments->updateSuggestedDescription($receipt, 'Facture acquittée');
+        (new \Modules\Finance\Repository\ReceiptMatchProposalRepository($this->pdo))->propose($receipt, $movement, 'rules');
+
+        $proposed = $this->present([$movement])[$movement];
+        $this->assertSame('Compte Unité', $proposed['counterparty']);
+        $this->assertStringNotContainsString('Fournisseur en litige', $proposed['description']);
+        $this->assertStringNotContainsString('Facture acquittée', $proposed['description']);
+
+        $this->pdo->prepare('INSERT INTO finance_transaction_attachments (transaction_id, attachment_id) VALUES (?, ?)')
+            ->execute([$movement, $receipt]);
+        $confirmed = $this->present([$movement])[$movement];
+        $this->assertSame('Fournisseur en litige', $confirmed['counterparty']);
+        $this->assertStringContainsString('Facture acquittée', $confirmed['description']);
+    }
+
     private function present(array $ids): array
     {
         return $this->service($this->transactions)->present($this->transactions->findByIds($ids), [$this->accountId => 'Compte Unité']);

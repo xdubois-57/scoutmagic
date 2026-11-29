@@ -93,6 +93,7 @@ class AttestationsRbacTest extends TestCase
             'assign' => ['POST', '/admin/attestations/1/rattacher'],
             'publish' => ['POST', '/admin/attestations/1/publier'],
             'notify' => ['POST', '/admin/attestations/1/prevenir'],
+            'resume' => ['POST', '/admin/attestations/1/relancer-envoi'],
             'reset' => ['POST', '/admin/attestations/1/reprendre'],
             'coverage' => ['GET', '/admin/attestations/couverture'],
         ];
@@ -420,6 +421,13 @@ class AttestationsRbacTest extends TestCase
         $router->addRoute('POST', '/admin/attestations/{id}/rattacher', BatchController::class, 'assign', 'admin');
         $router->addRoute('POST', '/admin/attestations/{id}/publier', BatchController::class, 'publish', 'admin');
         $router->addRoute('POST', '/admin/attestations/{id}/prevenir', BatchController::class, 'notify', 'admin');
+        $router->addRoute(
+            'POST',
+            '/admin/attestations/{id}/relancer-envoi',
+            BatchController::class,
+            'resumeDistribution',
+            'admin'
+        );
         $router->addRoute('POST', '/admin/attestations/{id}/reprendre', BatchController::class, 'resetBatch', 'admin');
         // Before the {id} route, as the manifest declares it — {id} matches
         // digits only, so the two could not collide, but the reader checks

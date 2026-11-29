@@ -11,6 +11,7 @@ namespace Modules\Registration\Service;
 use Core\Journal\JournalService;
 use Core\Member\MemberEmail;
 use Core\Member\MemberEmailRepository;
+use Modules\Registration\Repository\DecisionAuthor;
 use Modules\Registration\Repository\RegistrationRequest;
 use Modules\Registration\Repository\RegistrationRequestRepository;
 use Modules\Registration\Repository\RegistrationSecondaryEmailRepository;
@@ -42,6 +43,14 @@ class MigrationService
     }
 
     /**
+     * $actorUserAccountId is the account linking the request by hand
+     * (issue #1456), journaled with the migration; null for the automatic
+     * reconciliation, which nobody triggers on purpose. Encoding an
+     * accepted request carries out its acceptance and is no decision of
+     * its own, so the request's last decision stays the acceptance's. A
+     * manual link of a request that was NOT accepted makes it one, and is
+     * recorded as the request's last decision.
+     *
      * @throws RegistrationException when $memberId is already linked to a
      *         different request
      * @throws \PDOException on a write the database refuses — among them
@@ -49,7 +58,7 @@ class MigrationService
      *         request links $memberId between the check above and the
      *         UPDATE (the transaction is rolled back first)
      */
-    public function migrate(int $requestId, int $memberId): void
+    public function migrate(int $requestId, int $memberId, ?int $actorUserAccountId): void
     {
         $request = $this->requestRepository->findById($requestId);
         if ($request === null) {
@@ -83,7 +92,14 @@ class MigrationService
                 }
             }
 
-            $this->requestRepository->linkToMemberAndEncode($requestId, $memberId, new \DateTimeImmutable());
+            $this->requestRepository->linkToMemberAndEncode(
+                $requestId,
+                $memberId,
+                new \DateTimeImmutable(),
+                $request->status !== RegistrationRequest::STATUS_ACCEPTED
+                    ? DecisionAuthor::now($actorUserAccountId)
+                    : null
+            );
 
             $this->pdo->commit();
         } catch (\Throwable $e) {
@@ -96,7 +112,8 @@ class MigrationService
             'registration_request_migrated',
             'info',
             "Demande d'inscription migrée vers un membre existant",
-            ['request_id' => $requestId, 'member_id' => $memberId]
+            ['request_id' => $requestId, 'member_id' => $memberId],
+            $actorUserAccountId
         );
     }
 }
