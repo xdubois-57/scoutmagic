@@ -134,6 +134,15 @@ class MemberSearchRbacTest extends TestCase
         AuthSession::login(1, 'c@test.com', 'chief');
         $response = $this->buildFrontController()->handle(new Request('GET', '/admin/members/42', [], [], [], []));
         $this->assertSame(403, $response->getStatusCode());
+
+        // The suspended-address mention (issue #1497) is part of this page
+        // and of no other route, so this floor is the whole of its access
+        // rule — a parent's account is refused like a chef de section's.
+        // The real controller behind the real guard is pinned in
+        // MemberSearchControllerTest::testTheMentionIsBehindExactlyThePagesOwnFloor().
+        AuthSession::login(1, 'i@test.com', 'identified');
+        $response = $this->buildFrontController()->handle(new Request('GET', '/admin/members/42', [], [], [], []));
+        $this->assertSame(403, $response->getStatusCode());
     }
 
     /**

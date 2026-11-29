@@ -14111,7 +14111,11 @@ $frontController->registerController(
             $scoutYearService,
             $memberEmailRepository,
             $memberDocumentService,
-            $moduleHooks
+            $moduleHooks,
+            // Which shown address the site has suspended after repeated
+            // bounces (issue #1497) — the same service, and so the same
+            // proof-of-control rule, as the member's own page.
+            $memberEmailService
         ),
         $memberYearRepo,
         new \Core\Member\MemberNoteService(

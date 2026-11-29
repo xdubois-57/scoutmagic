@@ -134,6 +134,25 @@ class MemberEmailService
     }
 
     /**
+     * {@see bounceFor()} for the member's Desk address, which most members
+     * have no `member_emails` row for at all — the same virtual row
+     * `listForMember()` synthesises, so the proof-of-control rule is asked
+     * rather than restated (a Desk address is the federation's record,
+     * hence proven).
+     *
+     * The caller supplies the address from the member's own sheet, as
+     * `listForMember()` takes it; this service never looks it up.
+     */
+    public function bounceForDeskAddress(int $memberId, string $deskEmail): ?BounceState
+    {
+        if ($deskEmail === '') {
+            return null;
+        }
+
+        return $this->bounceFor($this->virtualDeskRow($memberId, $deskEmail));
+    }
+
+    /**
      * The member lifts a block the SITE placed (D19).
      *
      * **Not a fourth status, and not a contradiction of `isOwnMember()`.**
