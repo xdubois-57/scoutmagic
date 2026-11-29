@@ -23,7 +23,25 @@ PROJECT_REPO='xdubois-57/scoutmagic'
 # when the Project cannot be read completely — a truncated read must never
 # look like a short backlog.
 project_items() {
-  local query cursor='' page items='[]' has_next
+  local out status=0
+  out="$(mktemp)" || return 1
+  _project_items_into "${out}" || status=$?
+  if [[ "${status}" -eq 0 ]]; then
+    cat "${out}" || status=$?
+  fi
+  rm -f "${out}" "${out}.next"
+
+  return "${status}"
+}
+
+# Reads the whole Project into <file>, one page at a time. The list so far lives
+# in that file and is handed to jq with --slurpfile, never as an argument:
+# Linux refuses ONE command-line argument longer than 128 KiB whatever the
+# total limit (MAX_ARG_STRLEN), and once the Project passed that size every
+# `--argjson` carrying it failed with « Argument list too long » (issue #1568).
+_project_items_into() {
+  local out="$1" query cursor='' page has_next
+  printf '[]\n' >"${out}"
 
   read -r -d '' query <<'GRAPHQL' || true
 query($owner: String!, $number: Int!, $after: String) {
@@ -83,9 +101,9 @@ GRAPHQL
       return 1
     fi
 
-    items="$(jq -c --argjson acc "${items}" '
+    jq -c --slurpfile acc "${out}" '
       def field($n): [.fieldValues.nodes[]? | select(.field.name == $n)] | first | (.name // .text // null);
-      $acc + [ .data.user.projectV2.items.nodes[]
+      $acc[0] + [ .data.user.projectV2.items.nodes[]
         | select(.content.__typename == "Issue")
         | { item_id: .id,
             issue: .content.number,
@@ -97,7 +115,8 @@ GRAPHQL
             status: field("Status"),
             priority: field("Priority"),
             agent: field("Agent"),
-            effort: field("Effort") } ]' <<<"${page}")"
+            effort: field("Effort") } ]' <<<"${page}" >"${out}.next" || return 1
+    mv "${out}.next" "${out}" || return 1
 
     has_next="$(printf '%s' "${page}" | jq -r '.data.user.projectV2.items.pageInfo.hasNextPage')"
     if [[ "${has_next}" != 'true' ]]; then
@@ -106,8 +125,6 @@ GRAPHQL
     cursor="$(printf '%s' "${page}" | jq -r '.data.user.projectV2.items.pageInfo.endCursor')"
     [[ -n "${cursor}" ]] && [[ "${cursor}" != 'null' ]] || { echo 'ERROR: Project pagination returned no cursor.' >&2; return 1; }
   done
-
-  printf '%s\n' "${items}"
 }
 
 # Prints {project_id, fields: {<name>: {id, options: {<option name>: <id>}}}}

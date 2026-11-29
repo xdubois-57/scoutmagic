@@ -179,15 +179,19 @@ class FinanceService
      * one shared account picker across all three) resolve to: the
      * requested id when it's valid and visible to $role, otherwise the
      * first visible account, or null when none are visible at all.
+     *
+     * $requestedAccountId is whatever the query string carried: a crafted
+     * `?account_id[]=1` arrives as an array, and is treated as no request
+     * at all rather than reaching a typed parameter and failing the page.
      */
-    public function resolveSelectedAccount(Role $role, ?string $requestedAccountId): ?Account
+    public function resolveSelectedAccount(Role $role, mixed $requestedAccountId): ?Account
     {
         $accounts = $this->getAccountsForUser($role);
         if ($accounts === []) {
             return null;
         }
 
-        if ($requestedAccountId !== null) {
+        if (is_string($requestedAccountId) || is_int($requestedAccountId)) {
             foreach ($accounts as $account) {
                 if ($account->id === (int) $requestedAccountId) {
                     return $account;

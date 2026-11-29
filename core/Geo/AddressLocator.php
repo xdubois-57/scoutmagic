@@ -42,8 +42,9 @@ namespace Core\Geo;
  *   never be why an address is not found.
  *
  * The form says which answer it got (AddressLookup, issue #692): found,
- * not found, unavailable — the slot stayed busy past MAX_WAIT_SECONDS, or
- * the database failed — or superseded by the same person's next request.
+ * not found, unavailable — the slot stayed busy past MAX_WAIT_SECONDS, the
+ * database failed, or the service itself did not answer validly (issue
+ * #1491) — or superseded by the same person's next request.
  * Whatever it is, the form stays usable and the pin can be placed by hand
  * (and the background task still looks the address up after saving).
  * Only a place is ever sent — an outing's venue, or the meeting point a
@@ -65,9 +66,12 @@ class AddressLocator
 
     /**
      * A place does not move; three months keeps a season of outings. « Not
-     * found » is kept for hours only: it may be a network failure as much
-     * as an address Nominatim does not know (GeocodingService cannot tell
-     * the two apart), and a typo corrected is a new fingerprint anyway.
+     * found » — a valid, empty answer — is kept for hours only: the
+     * gazetteer is edited, and a typo corrected is a new fingerprint
+     * anyway. An UNAVAILABLE answer (no response, 429, 5xx) is never
+     * cached at all (issue #1491): it used to be, as « not found », for
+     * these six hours, because GeocodingService could not tell the two
+     * apart.
      */
     public const FOUND_TTL_DAYS = 90;
     public const NOT_FOUND_TTL_HOURS = 6;
@@ -135,11 +139,18 @@ class AddressLocator
             if ($known !== null && self::isFresh($known['point'], $known['looked_up_at'])) {
                 return AddressLookup::of($known['point']);
             }
-            $found = $this->geocoder->geocodeLine($line);
-            $point = $found !== null ? new GeoPoint($found['latitude'], $found['longitude']) : null;
-            $cache->store($fingerprint, $point, new \DateTimeImmutable());
+            $result = $this->geocoder->geocodeLine($line);
+            if ($result->isUnavailable()) {
+                // The service did not answer, or refused (issue #1491):
+                // nothing is learnt about the address, so nothing is
+                // cached — the next time the field is left asks again —
+                // and the form says the service is unavailable, never
+                // that the address is unknown.
+                return AddressLookup::unavailable();
+            }
+            $cache->store($fingerprint, $result->point, new \DateTimeImmutable());
 
-            return AddressLookup::of($point);
+            return AddressLookup::of($result->point);
         };
         [$outcome, $result] = $this->throttle->runWaiting(
             $lookup,

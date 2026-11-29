@@ -22,14 +22,26 @@ use Modules\News\Service\DigestService;
  * Self-rescheduling, once-daily task (same pattern as Modules\MassMail\
  * Task\SendBatchHandler's own SchedulerService reconstruction from
  * TaskContext — see docs/module-development.md). The very first run is
- * scheduled idempotently by Controller\NewsController::manage() (same
- * "ensure" pattern as Modules\Finance\Controller\ConfigController's
- * purge_old_movements task), so simply visiting the chief management
- * page is enough to keep the chain alive even if a run is ever missed.
+ * seeded by bootstrap(), from the scheduler bootstrap's news block, on every
+ * request and every cron pass: it used to be armed by the chiefs' management
+ * page alone, so a unit where nobody opened it never sent a digest (issue
+ * #1594, the shape issue #1445 removed from Finance).
  */
 class SendResponseDigestHandler implements TaskHandlerInterface
 {
+    public const TASK_KEY = 'send_response_digest';
     public const REFERENCE = 'daily';
+    private const FIRST_RUN_DELAY_SECONDS = 86400;
+
+    /**
+     * Seed the chain — from the shared scheduler bootstrap. seed() and not
+     * rearm(), see SchedulerService::seed(): a chain already live, running
+     * included, is left alone, and one that was doubled collapses to one.
+     */
+    public static function bootstrap(SchedulerService $scheduler): void
+    {
+        $scheduler->seedAfter('news', self::TASK_KEY, self::REFERENCE, self::FIRST_RUN_DELAY_SECONDS);
+    }
 
     public function handle(array $payload, TaskContext $context): void
     {
@@ -68,6 +80,6 @@ class SendResponseDigestHandler implements TaskHandlerInterface
         $digestService->sendPendingDigests();
 
         $schedulerService = new SchedulerService(new SchedulerRepository($pdo));
-        $schedulerService->rearm('news', 'send_response_digest', self::REFERENCE, new \DateTimeImmutable('+1 day'));
+        $schedulerService->rearm('news', self::TASK_KEY, self::REFERENCE, new \DateTimeImmutable('+1 day'));
     }
 }

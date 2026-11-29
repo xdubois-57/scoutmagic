@@ -6,12 +6,13 @@ category: Espace chefs d'U
 role_min: admin
 question: Où voir tout ce que le site sait d'une personne ?
 question: Comment savoir dans quelles sections quelqu'un est passé ?
+question: Pourquoi un membre ne reçoit-il plus nos e-mails ?
 paths: /admin/members/*
 related: membres-admin, import-desk
 ---
 
-La fiche d'un membre a sa propre page, dont vous pouvez copier l'adresse
-pour la transmettre à un autre chef d'unité.
+La fiche d'un membre a sa propre adresse, à transmettre à un autre chef
+d'unité.
 
 Elle affiche toujours la **dernière année connue** du membre, et le dit
 quand ce n'est pas l'année en cours : les coordonnées d'une année
@@ -24,6 +25,11 @@ téléphones des parents. Une correction se fait dans Desk, puis par un
 nouvel import. Les adresses secondaires y figurent aussi : le membre
 seul les gère.
 
+Une adresse **suspendue** après des refus répétés est signalée avec sa
+date et sa raison (boîte pleine, adresse inexistante…) : le site n'y
+écrit plus. La famille la réactive depuis sa page, rubrique « Adresses
+email » ; un super-admin, depuis Rebonds.
+
 ## Ce que le site sait
 
 La photo, les badges et les fonctions de l'année, et le **parcours dans
@@ -34,8 +40,7 @@ l'historique replié en dessous ; un lien vers la **demande d'inscription
 d'origine** ; le **parcours de formation** ; les **camps** où sa section
 est partie ; et les **groupes de discussion** dont elle fait partie.
 
-Les camps sont déduits : ce sont des sections qui partent, pas des
-personnes une par une. Une ligne apparaît quand sa section est partie
+Les camps sont déduits : une ligne apparaît quand sa section est partie
 une année où elle en faisait partie.
 
 ## Les documents privés
@@ -45,8 +50,8 @@ confondues** : une famille qui réclame la sienne parle presque toujours
 de l'année passée.
 
 Vous pouvez ouvrir un document, ou le **renvoyer par e-mail** à l'adresse
-que le site connaît pour ce membre — c'est la réponse à « nous n'avons
-rien reçu », sans avoir à redéposer le fichier de la fédération.
+que le site connaît pour ce membre — la réponse à « nous n'avons rien
+reçu », sans redéposer le fichier de la fédération.
 
 Ces documents appartiennent au membre. Chaque ouverture et chaque renvoi
 sont consignés au journal du site. Un animateur de section n'y a pas
@@ -56,7 +61,7 @@ accès.
 
 - **Année dans la branche** : « −1 an », « Normal » ou « +1 an », pour
   un enfant maintenu ou avancé d'un an. Le choix s'enregistre aussitôt
-  et vaut partout sur le site, statistiques comprises.
+  et vaut partout, statistiques comprises.
 - **Départ** : la même case que sur la page Départs, avec un
   commentaire facultatif. Disponible pour tout membre trouvé.
 - **Voir le site à sa place** : vous agissez réellement au nom du

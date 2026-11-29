@@ -20,6 +20,7 @@ use Core\Security\Role;
 use Modules\Finance\Api\SepaQrCodeInterface;
 use Modules\Finance\Repository\ExpectedReceivableRepository;
 use Modules\Finance\Api\FinanceException;
+use Modules\Finance\Service\FinanceJournal;
 use Modules\Finance\Service\FinanceService;
 use Modules\Finance\Service\IbanNormalizer;
 use Modules\Finance\Service\ReceivableAllocationService;
@@ -35,6 +36,14 @@ use Twig\Environment;
  * which is where the account partition and the never-across-two-accounts
  * invariant are enforced. The controller resolves the caller's role and
  * passes it on; it decides nothing itself.
+ *
+ * Each gesture is journaled here, once it has returned (`allocation_changed`,
+ * issue #1455): the service commits under its own locks, a refusal throws
+ * before anything is written, and a refused gesture therefore leaves no
+ * line. Here rather than in Service\ReceivableAllocationService, whose
+ * methods also run inside other callers' transactions (another module's,
+ * through the `Api\`): there, returning is not yet committing, while this
+ * controller opens no transaction around them.
  */
 class ReconciliationController extends AbstractController
 {
@@ -52,7 +61,8 @@ class ReconciliationController extends AbstractController
          * searchReceivables(). Null simply leaves the picker with nothing
          * to offer, and the field still accepts an id typed by hand.
          */
-        private ?ReceivableSearchService $receivableSearch = null
+        private ?ReceivableSearchService $receivableSearch = null,
+        private FinanceJournal $journal = new FinanceJournal()
     ) {
     }
 
@@ -170,13 +180,22 @@ class ReconciliationController extends AbstractController
             }
         }
 
+        $transactionId = (int) ($params['transactionId'] ?? 0);
+        $actor = AuthSession::getUserAccountId();
+
         try {
-            $this->allocations->split(
-                (int) ($params['transactionId'] ?? 0),
-                $amounts,
-                Role::fromString(AuthSession::getRole()),
-                AuthSession::getUserAccountId()
-            );
+            $this->allocations->split($transactionId, $amounts, Role::fromString(AuthSession::getRole()), $actor);
+            // One line per share, so every line keeps the shape of a
+            // single allocation: one movement, one receivable, one amount.
+            foreach ($amounts as $receivableId => $cents) {
+                $this->journal->allocationChanged(
+                    FinanceJournal::ACTION_SPLIT,
+                    $transactionId,
+                    $receivableId,
+                    $cents,
+                    $actor
+                );
+            }
             FlashMessage::set('success', 'Le virement a été réparti.');
         } catch (FinanceException $e) {
             FlashMessage::set('error', $e->getMessage());
@@ -199,15 +218,25 @@ class ReconciliationController extends AbstractController
             return $guard;
         }
 
-        $amount = self::parseAmountCents((string) $request->getBody('amount', ''));
+        $amount = self::parseAmountCents((string) $request->getBody('amount', '')) ?? 0;
+        $transactionId = (int) ($params['transactionId'] ?? 0);
+        $receivableId = (int) $request->getBody('receivable_id', 0);
+        $actor = AuthSession::getUserAccountId();
 
         try {
             $this->allocations->allocate(
-                (int) ($params['transactionId'] ?? 0),
-                (int) $request->getBody('receivable_id', 0),
-                $amount ?? 0,
+                $transactionId,
+                $receivableId,
+                $amount,
                 Role::fromString(AuthSession::getRole()),
-                AuthSession::getUserAccountId()
+                $actor
+            );
+            $this->journal->allocationChanged(
+                FinanceJournal::ACTION_ALLOCATE,
+                $transactionId,
+                $receivableId,
+                $amount,
+                $actor
             );
             FlashMessage::set('success', 'Le paiement a été rattaché.');
         } catch (FinanceException $e) {
@@ -232,11 +261,21 @@ class ReconciliationController extends AbstractController
             return $guard;
         }
 
+        $transactionId = (int) ($params['transactionId'] ?? 0);
+        $actor = AuthSession::getUserAccountId();
+
         try {
             $this->reconciliation->declareNotAReceivable(
-                (int) ($params['transactionId'] ?? 0),
+                $transactionId,
                 Role::fromString(AuthSession::getRole()),
-                AuthSession::getUserAccountId()
+                $actor
+            );
+            $this->journal->allocationChanged(
+                FinanceJournal::ACTION_NOT_A_RECEIVABLE,
+                $transactionId,
+                null,
+                null,
+                $actor
             );
             FlashMessage::set('success', 'Ce paiement ne sera plus proposé : il reste visible dans les mouvements.');
         } catch (FinanceException $e) {
@@ -268,16 +307,23 @@ class ReconciliationController extends AbstractController
 
         try {
             if ((string) $request->getBody('action', '') === 'transfer') {
-                $this->allocations->transferOverpayment(
+                $targetId = (int) $request->getBody('target_receivable_id', 0);
+                $amount = self::parseAmountCents((string) $request->getBody('amount', '')) ?? 0;
+                $this->allocations->transferOverpayment($receivableId, $targetId, $amount, $role, $actor);
+                // The surplus is drawn from whichever movements named the
+                // first receivable, oldest first: no single movement to name.
+                $this->journal->allocationChanged(
+                    FinanceJournal::ACTION_TRANSFER,
+                    null,
                     $receivableId,
-                    (int) $request->getBody('target_receivable_id', 0),
-                    self::parseAmountCents((string) $request->getBody('amount', '')) ?? 0,
-                    $role,
-                    $actor
+                    $amount,
+                    $actor,
+                    ['target_receivable_id' => $targetId]
                 );
                 FlashMessage::set('success', 'Le trop-perçu a été imputé sur une autre créance du foyer.');
             } else {
                 $this->allocations->requestRefund($receivableId, $role, $actor);
+                $this->journal->allocationChanged(FinanceJournal::ACTION_REFUND, null, $receivableId, null, $actor);
                 FlashMessage::set('success', 'Le trop-perçu est marqué à rembourser.');
             }
         } catch (FinanceException $e) {

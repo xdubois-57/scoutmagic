@@ -26,10 +26,13 @@ use Modules\Registration\Repository\RegistrationYearCodeRepository;
  * supplied), persists the request (encryption confined to Repository\
  * RegistrationRequestRepository), and sends both notification emails.
  *
- * Never refuses a submission over a blind-index match (module spec: the
- * blind index only ever feeds a later iteration's staff-facing duplicate
- * signal), and never logs anything but the request's own id (SECURITY.md
- * §11 / the module's own "no personal data in the journal" rule).
+ * Refuses one blind-index match, and only one: a child who is already an
+ * active member of the unit (Service\ExistingMemberGuard, issue #1518) —
+ * before anything is written or sent. Two requests for the same child are
+ * still never refused (the staff-facing « doublon possible » signal is
+ * there for them). Never logs anything but the request's own id
+ * (SECURITY.md §11 / the module's own "no personal data in the journal"
+ * rule).
  */
 class RegistrationService
 {
@@ -42,6 +45,7 @@ class RegistrationService
 
     public function __construct(
         private RegistrationRequestRepository $requestRepository,
+        private ExistingMemberGuard $existingMemberGuard,
         private RegistrationYearCodeRepository $yearCodeRepository,
         private ScoutYearResolver $scoutYearResolver,
         private ScoutYearService $scoutYearService,
@@ -119,7 +123,9 @@ class RegistrationService
      *        (sendReceiptEmail()); false, the anonymous wording, unless the
      *        caller knows otherwise
      * @throws RegistrationException when the answer about a previous unit
-     *         says « oui » without naming one
+     *         says « oui » without naming one, or when the child is already
+     *         an active member (ExistingMemberGuard::MESSAGE) — in both
+     *         cases before anything is written, journaled or sent
      */
     public function submit(
         int $targetScoutYearId,
@@ -131,6 +137,12 @@ class RegistrationService
         bool $fromSignedInAccount = false
     ): int {
         $this->assertPreviousUnitIsNamedWhenClaimed($fields);
+        $this->existingMemberGuard->assertNotAlreadyMember(
+            $targetScoutYearId,
+            $fields['child_last_name'],
+            $fields['child_first_name'],
+            $fields['birth_date']
+        );
 
         // The link's lifetime is read once, here, and frozen on the row by
         // the repository: a later change of the setting never reaches a

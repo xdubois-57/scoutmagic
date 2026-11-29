@@ -809,4 +809,59 @@ class AvailabilityCalculatorTest extends TestCase
             $this->assertContains($state->state, [DayState::STATE_FREE, DayState::STATE_UNSELECTABLE]);
         }
     }
+
+    // ── Bounded before it is walked (#1538) ─────────────────────────────
+
+    /**
+     * Seven centuries asked of the public page: the duration rule answers,
+     * the availability of every day is not computed on top of it, and the
+     * answer costs no memory worth the name.
+     */
+    public function testAStayOfSevenCenturiesIsRefusedWithoutWalkingItsDays(): void
+    {
+        $before = memory_get_usage();
+        $errors = $this->calculator->validateRange(
+            $this->date('1300-01-01'), $this->date('2027-01-05'), 1, 1, [new Occupancy('2000-01-01', '2000-01-05')],
+            BillingUnit::PER_NIGHT, new BookingConstraints(maxNights: 30), $this->today()
+        );
+
+        $this->assertContains('La durée maximum est de 30 nuits.', $errors);
+        $this->assertNotContains("Cette période n'est pas disponible.", $errors);
+        $this->assertLessThan(1024 * 1024, memory_get_usage() - $before);
+    }
+
+    /** « No maximum » on an asset still stops at BookingConstraints::MAX_STAY_NIGHTS. */
+    public function testAnAssetWithNoMaximumStillHasTheFormsCeiling(): void
+    {
+        $longest = BookingConstraints::MAX_STAY_NIGHTS;
+        $arrival = $this->date('2027-07-01');
+
+        $atTheCeiling = $this->calculator->validateRange(
+            $arrival, $arrival->modify('+' . $longest . ' days'), 1, 1, [],
+            BillingUnit::PER_NIGHT, new BookingConstraints(), $this->today()
+        );
+        $past = $this->calculator->validateRange(
+            $arrival, $arrival->modify('+' . ($longest + 1) . ' days'), 1, 1, [],
+            BillingUnit::PER_NIGHT, new BookingConstraints(), $this->today()
+        );
+
+        $this->assertSame([], $atTheCeiling);
+        $this->assertSame(['La durée maximum est de ' . $longest . ' nuits.'], $past);
+        $this->assertSame($longest, (new BookingConstraints(maxNights: 5000))->longestStay());
+        $this->assertSame(7, (new BookingConstraints(maxNights: 7))->longestStay());
+    }
+
+    /** The calendar marks the selected days it shows, and only computes those. */
+    public function testAGiantSelectionCostsOnlyTheDaysOnScreen(): void
+    {
+        $before = memory_get_usage();
+        $states = $this->calculator->monthDayStates(
+            2027, 7, 1, [], BillingUnit::PER_NIGHT, new BookingConstraints(), $this->today(),
+            ['0001-01-01', '9999-12-31']
+        );
+
+        $this->assertSame(DayState::STATE_SELECTED, $states['2027-07-15']->state);
+        $this->assertSame(DayState::STATE_SELECTED, $states['2027-06-24']->state, 'the padding days too');
+        $this->assertLessThan(1024 * 1024, memory_get_usage() - $before);
+    }
 }

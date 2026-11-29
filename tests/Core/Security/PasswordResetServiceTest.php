@@ -134,8 +134,14 @@ class PasswordResetServiceTest extends TestCase
         $this->assertSame(2, (int) $this->pdo->query('SELECT COUNT(*) FROM password_reset_tokens')->fetchColumn());
         // The failure is journaled for the staff (issue #1267), and only
         // for the address that has an account: the visitor sees none of it.
+        // The unknown address has its own line (issue #1458).
         $this->assertSame(
-            ['password_reset_requested', 'password_reset_send_failed', 'password_reset_requested'],
+            [
+                'password_reset_requested',
+                'password_reset_send_failed',
+                'password_reset_requested',
+                'password_reset_no_account_found',
+            ],
             $this->pdo->query('SELECT event_type FROM event_log ORDER BY id')->fetchAll(\PDO::FETCH_COLUMN)
         );
     }
@@ -465,6 +471,68 @@ class PasswordResetServiceTest extends TestCase
     }
 
     /**
+     * Issue #1531: after a reset the account has no push subscription
+     * left — a registered endpoint received every notification's title and
+     * excerpt, and nothing used to remove it.
+     */
+    public function testResetPasswordLeavesTheAccountWithNoPushSubscription(): void
+    {
+        $account = $this->userRepo->create('push@test.com');
+        $subscriptions = new \Core\Notification\PushSubscriptionRepository($this->pdo, $this->encryption);
+        $this->service->setAccessRevoker(new \Core\Security\AccountAccessRevoker(
+            new \Core\Security\WebAuthnCredentialRepository($this->pdo),
+            new \Core\Contact\Device\DeviceCredentialRepository($this->pdo),
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo)),
+            \Tests\Core\Notification\NotificationServiceFactory::overTestDatabase($this->pdo, $this->encryption)
+        ));
+        $subscriptions->create($account->id, 'https://collector.example/endpoint', 'auth', 'p256dh', null);
+
+        $this->service->requestReset('push@test.com');
+        [$id, $raw] = $this->tokenFromCapturedUrl();
+
+        $this->assertTrue($this->service->resetPassword($id, $raw, 'MyNewSecureP@ss1'));
+        $this->assertSame([], $subscriptions->findByUserAccountId($account->id));
+    }
+
+    /**
+     * Issue #1531: the secondary addresses the holder ticked go, through
+     * the service that lists them for the account — and only once the
+     * reset has gone through.
+     */
+    public function testResetPasswordRemovesTheTickedSecondaryAddressesOnly(): void
+    {
+        $this->userRepo->create('parent@test.com');
+        $secondary = $this->createMock(\Core\Member\AccountSecondaryEmailService::class);
+        $secondary->expects($this->once())
+            ->method('removeForAccount')
+            ->with('parent@test.com', [41], $this->isInt());
+        $this->service->setSecondaryEmails($secondary);
+
+        $this->service->requestReset('parent@test.com');
+        [$id, $raw] = $this->tokenFromCapturedUrl();
+
+        $this->assertFalse($this->service->resetPassword($id, $raw, 'weak', [], [], [41]), 'refused: nothing removed');
+        $this->assertTrue($this->service->resetPassword($id, $raw, 'MyNewSecureP@ss1', [], [], [41]));
+    }
+
+    public function testSecondaryEmailsForTokenNeedsAValidToken(): void
+    {
+        $this->userRepo->create('listing@test.com');
+        $secondary = $this->createStub(\Core\Member\AccountSecondaryEmailService::class);
+        $listed = [
+            ['id' => 3, 'email' => 'x@example.com', 'status' => 'valid', 'member_id' => 9, 'member_name' => 'Léa'],
+        ];
+        $secondary->method('listForAccount')->willReturn($listed);
+        $this->service->setSecondaryEmails($secondary);
+
+        $this->service->requestReset('listing@test.com');
+        [$id, $raw] = $this->tokenFromCapturedUrl();
+
+        $this->assertNull($this->service->secondaryEmailsForToken($id, 'wrong'));
+        $this->assertSame($listed, $this->service->secondaryEmailsForToken($id, $raw));
+    }
+
+    /**
      * @return array{0: int, 1: string}
      */
     private function tokenFromCapturedUrl(): array
@@ -563,6 +631,50 @@ class PasswordResetServiceTest extends TestCase
         $this->assertSame($account->id, (int) $row['user_account_id']);
         $this->assertStringNotContainsString('refused@test.com', (string) $row['context']);
         $this->assertStringContainsString('[adresse]', (string) $row['context']);
+    }
+
+    /**
+     * Issue #1458: « je n'ai jamais reçu l'e-mail » has the same three
+     * answers in the journal as for a magic link — sent, no account, send
+     * failed — each written after the answer, and none naming the address.
+     */
+    public function testEachOutcomeIsJournaledAfterTheAnswerLikeTheMagicLink(): void
+    {
+        $delivered = $this->userRepo->create('delivered@test.com');
+        $refused = $this->userRepo->create('refused@test.com');
+        $after = $this->finishingFirst();
+        $sentTo = [];
+        $service = $this->serviceAfterTheAnswer($after, $sentTo);
+        $failingAfter = $this->finishingFirst();
+        $failingSentTo = [];
+        $failing = $this->serviceAfterTheAnswer($failingAfter, $failingSentTo, failing: true);
+
+        $service->requestReset('delivered@test.com');
+        $service->requestReset('nobody@test.com');
+        $failing->requestReset('refused@test.com');
+
+        $outcomes = "SELECT event_type, user_account_id FROM event_log
+            WHERE event_type IN ('password_reset_email_sent', 'password_reset_no_account_found', 'password_reset_send_failed')
+            ORDER BY id";
+        $this->assertSame([], $this->pdo->query($outcomes)->fetchAll(\PDO::FETCH_ASSOC), 'nothing before the answer');
+
+        $after->flush();
+        $failingAfter->flush();
+
+        $this->assertSame(
+            [
+                ['event_type' => 'password_reset_email_sent', 'user_account_id' => $delivered->id],
+                ['event_type' => 'password_reset_no_account_found', 'user_account_id' => null],
+                ['event_type' => 'password_reset_send_failed', 'user_account_id' => $refused->id],
+            ],
+            array_map(static fn(array $row): array => [
+                'event_type' => $row['event_type'],
+                'user_account_id' => $row['user_account_id'] === null ? null : (int) $row['user_account_id'],
+            ], $this->pdo->query($outcomes)->fetchAll(\PDO::FETCH_ASSOC))
+        );
+        foreach ($this->pdo->query('SELECT description, context FROM event_log')->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $this->assertStringNotContainsString('@', $row['description'] . ' ' . $row['context']);
+        }
     }
 
     public function testWithoutAnEarlyFinishEveryAddressWaitsTheSameRandomTime(): void

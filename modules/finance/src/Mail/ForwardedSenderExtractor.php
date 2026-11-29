@@ -20,7 +20,9 @@ namespace Modules\Finance\Mail;
  * this class:
  *
  *  - what an address can win here is where a **document** gets filed —
- *    never an amount, never a movement, never a euro;
+ *    never an amount, never a euro, and never a movement: a receipt is
+ *    matched to one on its own only for the verified real `From:`
+ *    (`SenderTrust`, #1526), never for an address read out of a body;
  *  - the address still has to resolve to a member who animates exactly one
  *    staff (`SenderStaffAccountResolver`), so an invented address wins
  *    nothing at all.

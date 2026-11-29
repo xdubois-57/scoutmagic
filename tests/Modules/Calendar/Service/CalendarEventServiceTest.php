@@ -215,6 +215,128 @@ class CalendarEventServiceTest extends TestCase
         $this->assertNull($event->description);
     }
 
+    // ── The import's checks, on every write (#1511) ─────────────────────
+
+    private function create(
+        string $title = 'Réunion',
+        ?string $endDate = null,
+        ?string $startTime = null,
+        ?string $endTime = null,
+        ?string $location = null
+    ): \Modules\Calendar\Repository\CalendarEvent {
+        return $this->service->createEvent(
+            $this->calendarId,
+            $title,
+            '2026-03-15',
+            $endDate,
+            $startTime,
+            $endTime,
+            $location,
+            null,
+            null,
+            false,
+            Role::CHIEF
+        );
+    }
+
+    private function update(
+        int $id,
+        ?string $startTime,
+        ?string $endTime,
+        ?string $location = null
+    ): \Modules\Calendar\Repository\CalendarEvent {
+        return $this->service->updateEvent(
+            $id,
+            $this->calendarId,
+            'Réunion',
+            '2026-03-15',
+            null,
+            $startTime,
+            $endTime,
+            $location,
+            null,
+            false,
+            null,
+            Role::CHIEF
+        );
+    }
+
+    public function testATitleOrALocationPastItsColumnIsRefusedWithASentence(): void
+    {
+        try {
+            $this->create(title: str_repeat('é', CalendarEventService::MAX_TITLE_LENGTH + 1));
+            $this->fail('A title past 200 characters was accepted.');
+        } catch (CalendarException $e) {
+            $this->assertSame('Le titre est trop long (200 caractères au maximum).', $e->getMessage());
+        }
+
+        $event = $this->create();
+        try {
+            $this->update($event->id, null, null, str_repeat('x', CalendarEventService::MAX_LOCATION_LENGTH + 1));
+            $this->fail('A location past 255 characters was accepted.');
+        } catch (CalendarException $e) {
+            $this->assertSame('La localisation est trop longue (255 caractères au maximum).', $e->getMessage());
+        }
+
+        // Exactly the column's width is fine, counted in characters.
+        $title = str_repeat('é', CalendarEventService::MAX_TITLE_LENGTH);
+        $this->assertSame($title, $this->create(title: $title)->title);
+    }
+
+    public function testAnEndTimeBeforeTheStartOnOneDayIsRefused(): void
+    {
+        foreach ([null, '2026-03-15'] as $endDate) {
+            try {
+                $this->create(endDate: $endDate, startTime: '16:00', endTime: '14:00');
+                $this->fail('An end time before the start time was accepted.');
+            } catch (CalendarException $e) {
+                $this->assertSame("L'heure de fin doit être postérieure à l'heure de début.", $e->getMessage());
+            }
+        }
+
+        // Over two days the end time may be the earlier hour, and the same
+        // hour written both ways is one time.
+        $overnight = $this->create(endDate: '2026-03-16', startTime: '20:00', endTime: '08:00');
+        $this->assertSame('2026-03-16', $overnight->endDate);
+        $this->create(startTime: '10:00', endTime: '10:00:00');
+
+        $event = $this->create(startTime: '14:00', endTime: '16:00');
+        $this->expectException(CalendarException::class);
+        $this->update($event->id, '16:00', '15:59');
+    }
+
+    /**
+     * #1511 point 4: an hour the feeds cannot read is never stored — a
+     * posted `25:00` used to be, and every feed carrying the event then
+     * failed to build.
+     */
+    public function testAnHourOutOfRangeIsNeverStored(): void
+    {
+        $cases = [
+            ['25:00', null, 'Heure de début invalide.'],
+            ['10:00', '10:60', 'Heure de fin invalide.'],
+            ['soon', null, 'Heure de début invalide.'],
+        ];
+        foreach ($cases as [$start, $end, $message]) {
+            try {
+                $this->create(startTime: $start, endTime: $end);
+                $this->fail("The hour {$start}/{$end} was accepted.");
+            } catch (CalendarException $e) {
+                $this->assertSame($message, $e->getMessage());
+            }
+        }
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM calendar_events')->fetchColumn());
+    }
+
+    /** As the import already did: an all-day event has no end time to keep. */
+    public function testAnEndTimeWithoutAStartTimeIsDropped(): void
+    {
+        $event = $this->create(endTime: '16:00');
+
+        $this->assertNull($event->startTime);
+        $this->assertNull($event->endTime);
+    }
+
     public function testUpdateEventChangesFields(): void
     {
         $event = $this->service->createEvent($this->calendarId, 'Old', '2026-03-15', null, null, null, null, null, null, false, Role::CHIEF);

@@ -14,6 +14,7 @@ use Core\Http\AfterResponse;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
 use Core\Mail\Template\EmailTemplateRenderer;
+use Core\Member\AccountSecondaryEmailService;
 
 /**
  * "Mot de passe oublié" flow — same token generation/hashing convention as
@@ -23,6 +24,7 @@ use Core\Mail\Template\EmailTemplateRenderer;
  * user (find the email, think of a new password) than a login link.
  *
  * @phpstan-import-type LiveAccesses from AccountAccessRevoker
+ * @phpstan-import-type ListedAddress from AccountSecondaryEmailService
  */
 class PasswordResetService
 {
@@ -32,11 +34,21 @@ class PasswordResetService
     /** The journal event a failed send writes; what the attention points count (issue #1267). */
     public const EVENT_SEND_FAILED = 'password_reset_send_failed';
 
+    /** The reset e-mail left (issue #1458), as `magic_link_email_sent` says of a link. */
+    public const EVENT_EMAIL_SENT = 'password_reset_email_sent';
+
+    /** No account has the address (issue #1458), as `magic_link_no_account_found` says of a link. */
+    public const EVENT_NO_ACCOUNT_FOUND = 'password_reset_no_account_found';
+
     private UserAccountRepository $userRepo;
     private PasswordResetRepository $resetRepo;
     private ?JournalService $journalService = null;
     private ?AccountAccessRevoker $accessRevoker = null;
+    private ?AccountSecondaryEmailService $secondaryEmails = null;
+    /** Whether the last resetPassword() could not remove the addresses it was asked to. */
+    private bool $secondaryEmailRemovalFailed = false;
     private ?AfterResponse $afterResponse = null;
+    private LoginRequestThrottleJournal $throttleJournal;
 
     public function __construct(
         private Connection $connection,
@@ -52,6 +64,7 @@ class PasswordResetService
         // The parameter is a seam for the test that plays the loser of a race
         // for the same token; production never passes one.
         $this->resetRepo = $resetRepo ?? new PasswordResetRepository($pdo);
+        $this->throttleJournal = new LoginRequestThrottleJournal(new LoginRequestThrottleRepository($pdo));
     }
 
     public function setJournalService(JournalService $journalService): void
@@ -80,9 +93,26 @@ class PasswordResetService
     }
 
     /**
+     * The secondary addresses on the account's member records, which the
+     * reset page lists, unticked, for the holder to remove what they do
+     * not recognise (issue #1531). Without it the page lists none.
+     */
+    public function setSecondaryEmails(AccountSecondaryEmailService $secondaryEmails): void
+    {
+        $this->secondaryEmails = $secondaryEmails;
+    }
+
+    /**
      * Always completes silently, whether or not the email matches an
      * account — the caller must show the exact same message either way
      * (no enumeration).
+     *
+     * The journal tells the staff what the visitor is not told, in the same
+     * three outcomes as the magic link (issue #1458): `password_reset_email_sent`,
+     * `password_reset_no_account_found`, `password_reset_send_failed` — written
+     * after the answer, like the e-mail, and never with the address. A request
+     * past the hourly limit writes `login_request_throttled`, once per address
+     * and per hour.
      */
     public function requestReset(string $email): void
     {
@@ -90,6 +120,12 @@ class PasswordResetService
         $blindIndex = $this->encryption->blindIndex($normalizedEmail, 'email');
 
         if ($this->resetRepo->countRecentByEmail($blindIndex) >= self::MAX_REQUESTS_PER_HOUR) {
+            $this->journalBestEffort(fn() => $this->throttleJournal->record(
+                $this->journalService,
+                LoginRequestThrottleJournal::MECHANISM_PASSWORD_RESET,
+                $blindIndex
+            ));
+
             return;
         }
 
@@ -100,7 +136,7 @@ class PasswordResetService
 
         $user = $this->userRepo->findByEmail($normalizedEmail);
 
-        $this->journalService?->log(
+        $this->journalBestEffort(fn() => $this->journalService?->log(
             'core',
             'password_reset_requested',
             'info',
@@ -108,16 +144,26 @@ class PasswordResetService
             // See AuthService: the address is already event_log.ip_address.
             [],
             null
-        );
+        ));
 
         // The e-mail is the only thing that differs between an address with an
         // account and one without, so it leaves AFTER the answer (issue #1267,
         // Core\Http\AfterResponse): sent inside the request, the SMTP
         // connection would make an address that has an account answer later.
-        // An address with no account hands over nothing to do, and the wait a
-        // host without early finish adds is the same for both.
+        // So does the journal line saying what became of the request (issue
+        // #1458): an address with no account hands over that line only, and
+        // the wait a host without early finish adds is the same for both.
         if ($user === null) {
-            $this->afterTheAnswer(null);
+            $this->afterTheAnswer(function (): void {
+                $this->journalService?->log(
+                    'core',
+                    self::EVENT_NO_ACCOUNT_FOUND,
+                    'info',
+                    'Demande de réinitialisation de mot de passe pour une adresse sans compte correspondant',
+                    [],
+                    null
+                );
+            });
 
             return;
         }
@@ -150,8 +196,34 @@ class PasswordResetService
                     ['error' => $reason],
                     $userId
                 );
+
+                return;
             }
+
+            $this->journalService?->log(
+                'core',
+                self::EVENT_EMAIL_SENT,
+                'info',
+                'Email de réinitialisation de mot de passe envoyé',
+                [],
+                $userId
+            );
         });
+    }
+
+    /**
+     * A journal write on an anonymous request form is best-effort (issue
+     * #1458): whatever becomes of it, the visitor gets the answer every
+     * address gets. A failure goes to the PHP error log — a fixed sentence
+     * and the class, never the message, which can carry an address.
+     */
+    private function journalBestEffort(\Closure $write): void
+    {
+        try {
+            $write();
+        } catch (\Throwable $e) {
+            error_log('ScoutMagic: ' . self::class . ' could not journal a request (' . $e::class . ').');
+        }
     }
 
     /** Run $work once the answer has been given — at once when nothing was wired. */
@@ -159,7 +231,9 @@ class PasswordResetService
     {
         if ($this->afterResponse === null) {
             if ($work !== null) {
-                $work();
+                // Inside the request, it is as best-effort as AfterResponse
+                // makes it after the answer: the answer stays the same.
+                $this->journalBestEffort($work);
             }
 
             return;
@@ -203,6 +277,28 @@ class PasswordResetService
     }
 
     /**
+     * The secondary addresses the reset page offers to remove (issue
+     * #1531), or null when the token is not usable — the answer
+     * liveAccessesForToken() gives. A confirmed secondary address signs in
+     * on its own account, which this reset does not touch, so it is listed
+     * here; never ticked, since it is very often the other parent's.
+     *
+     * The holder of a valid link is one of the member's current addresses
+     * — the people who see these addresses on the member's page already.
+     *
+     * @return list<ListedAddress>|null
+     */
+    public function secondaryEmailsForToken(int $id, string $rawToken): ?array
+    {
+        $user = $this->userForToken($id, $rawToken);
+        if ($user === null) {
+            return null;
+        }
+
+        return $this->secondaryEmails?->listForAccount($user->email) ?? [];
+    }
+
+    /**
      * Re-validates the token, then atomically consumes it and sets the new
      * password. Returns false (nothing changed) when the token is invalid/
      * expired/already used — including when a parallel request consumed it
@@ -216,15 +312,23 @@ class PasswordResetService
      * rather than the revoked ones). Sessions end regardless, through
      * updatePasswordHash().
      *
+     * It also removes every notification device (issue #1531, through the
+     * revoker), and the secondary addresses named in
+     * $removeSecondaryEmailIds — the ones the holder ticked, among those
+     * listed for the account: unlike a passkey, an address is removed only
+     * when named.
+     *
      * @param list<int> $keepPasskeyIds
      * @param list<int> $keepDeviceIds
+     * @param list<int> $removeSecondaryEmailIds
      */
     public function resetPassword(
         int $id,
         string $rawToken,
         string $newPassword,
         array $keepPasskeyIds = [],
-        array $keepDeviceIds = []
+        array $keepDeviceIds = [],
+        array $removeSecondaryEmailIds = []
     ): bool {
         $token = $this->loadValidToken($id, $rawToken);
         if ($token === null || !PasswordPolicy::isValid($newPassword)) {
@@ -271,7 +375,38 @@ class PasswordResetService
             $user->id
         );
 
+        // After the commit: the password is set and the link spent, so a
+        // failure here must not read as a failed reset the holder could
+        // not retry (issue #1531). Journaled, and said on the page.
+        $this->secondaryEmailRemovalFailed = false;
+        try {
+            $this->secondaryEmails?->removeForAccount($user->email, $removeSecondaryEmailIds, $user->id);
+        } catch (\Throwable $error) {
+            $this->secondaryEmailRemovalFailed = true;
+            try {
+                $this->journalService?->log(
+                    'core',
+                    'password_reset_secondary_email_removal_failed',
+                    'warning',
+                    'Réinitialisation effectuée, mais les adresses secondaires cochées n\'ont pas pu être retirées',
+                    ['requested' => count($removeSecondaryEmailIds), 'error_class' => $error::class],
+                    $user->id
+                );
+            } catch (\Throwable) {
+                // The reset stands; the page says what was not done.
+            }
+        }
+
         return true;
+    }
+
+    /**
+     * Whether the last successful resetPassword() failed to remove the
+     * secondary addresses the holder ticked — the reset itself stands.
+     */
+    public function secondaryEmailRemovalFailed(): bool
+    {
+        return $this->secondaryEmailRemovalFailed;
     }
 
     private function userForToken(int $id, string $rawToken): ?UserAccount

@@ -306,6 +306,231 @@ class PurgeOldMovementsHandlerTest extends TestCase
         $this->assertStringNotContainsString('BE00000000000001', $row['description'] ?? '');
     }
 
+    /**
+     * Issue #1442, on the suite's own engine (no foreign keys, so no
+     * cascade): the purge itself deletes the allocations it froze, and a
+     * receivable never counts a share twice.
+     */
+    public function testHandleFreezesTheSettlementOfAReceivableItsMovementsPaid(): void
+    {
+        $fiscalYearId = FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        $receivables = new \Modules\Finance\Repository\ExpectedReceivableRepository($this->pdo, $this->encryption);
+        $allocations = new \Modules\Finance\Repository\ReceivableAllocationRepository($this->pdo);
+        $receivableId = $receivables->create('finance', 1, $this->accountId, 4500, '+++100/0000/00197+++', null);
+        $credit = $this->createTransaction($fiscalYearId, '2015-01-01', 45.0);
+        $refund = $this->createTransaction($fiscalYearId, '2015-02-01', -5.0);
+        $allocations->create($credit, $receivableId, 4500, 'auto', null);
+        $allocations->create($refund, $receivableId, -500, 'manual', 7);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertSame([], $allocations->findByReceivableId($receivableId), 'deleted with their movements');
+        $receivable = $receivables->findById($receivableId);
+        $this->assertNotNull($receivable);
+        $this->assertSame(4500, $receivable->purgedAllocatedCents);
+        $this->assertSame(500, $receivable->purgedRefundedCents);
+        $this->assertSame(0, $receivable->purgedSurplusCents, 'a credit exactly absorbed leaves no surplus');
+        $settlement = FinanceTestHelper::allocationService($this->pdo, $this->encryption, $receivables)
+            ->settlementFor($receivable);
+        $this->assertSame(\Modules\Finance\Service\ReceivableSettlement::STATUS_PAID, $settlement->status);
+        $this->assertSame(4500, $settlement->amountAllocatedCents);
+        $this->assertSame(500, $settlement->amountRefundedCents);
+
+        $context = json_decode((string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'movements_purged'"
+        )->fetchColumn(), true);
+        $this->assertSame(2, $context['transactions']);
+        $this->assertSame(1, $context['receivables_settled']);
+        $this->assertSame(5, $context['retention_years']);
+        $this->assertSame($fiscalYearId, $context['fiscal_year_id']);
+        $this->assertSame($this->accountId, $context['account_id']);
+    }
+
+    /**
+     * Review of #1592: a movement of the year that pays a receivable the
+     * purge does not hold (on the production engine, one created between
+     * its two locks) is never deleted unfrozen, and that receivable is
+     * never written. Here the allocation names another account's
+     * receivable — the one way to stage it in a single process. The
+     * account is left for next month, untouched, and the journal says so.
+     */
+    public function testAnAllocationOutsideTheHeldReceivablesPostponesTheAccount(): void
+    {
+        $fiscalYearId = FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        $otherAccountId = $this->accountRepository->create('Autre', Account::TYPE_BANK, null, null, null, 'intendant');
+        $receivables = new \Modules\Finance\Repository\ExpectedReceivableRepository($this->pdo, $this->encryption);
+        $outside = $receivables->create('finance', 1, $otherAccountId, 4500, '+++100/0000/00197+++', null);
+        $credit = $this->createTransaction($fiscalYearId, '2015-01-01', 45.0);
+        (new \Modules\Finance\Repository\ReceivableAllocationRepository($this->pdo))
+            ->create($credit, $outside, 4500, 'manual', 7);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertCount(1, $this->transactionRepository->findByAccountId($this->accountId), 'nothing deleted');
+        $receivable = $receivables->findById($outside);
+        $this->assertNotNull($receivable);
+        $this->assertSame(0, $receivable->purgedAllocatedCents, 'and nothing written outside the held set');
+        $logged = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE category = 'finance' AND event_type = 'movements_purge_postponed'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $logged);
+        $this->assertSame('warning', $logged[0]['level']);
+        $this->assertSame(
+            ['fiscal_year_id' => $fiscalYearId, 'account_id' => $this->accountId],
+            json_decode($logged[0]['context'], true)
+        );
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'movements_purged'"
+        )->fetchColumn());
+    }
+
+    /**
+     * Review of #1592: a treasurer attached 30 € of a 100 € credit to a
+     * receivable of 80 € by hand. The live pass never revises a person's
+     * row, so the receivable stays partly paid, 50 € still due, with 20 €
+     * reading as surplus. The purge freezes exactly that — and a raised
+     * amount does not absorb the rest of the credit either.
+     */
+    public function testAPersonsPartialAttachmentIsFrozenAsItReadsAndNeverAbsorbed(): void
+    {
+        $fiscalYearId = FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        $receivables = new \Modules\Finance\Repository\ExpectedReceivableRepository($this->pdo, $this->encryption);
+        $communication = \Modules\Finance\Service\StructuredCommunicationService::format('1000000005');
+        $receivableId = $receivables->create('finance', 1, $this->accountId, 8000, $communication, null);
+        $credit = $this->transactionRepository->create(
+            $this->accountId, $fiscalYearId, 'ref-m', '2015-01-01', 'Virement ' . $communication, 100.0, null, null,
+            Transaction::SOURCE_MANUAL, null
+        );
+        $allocations = FinanceTestHelper::allocationService($this->pdo, $this->encryption, $receivables);
+        $allocations->allocate($credit, $receivableId, 3000, \Core\Security\Role::INTENDANT, 7);
+        $allocations->reconcileAccount($this->accountId);
+        $before = $this->picture($allocations->settlementFor($this->fresh($receivables, $receivableId)));
+        $this->assertSame(
+            ['allocated' => 3000, 'designated' => 10000, 'refunded' => 0, 'overpaid' => 2000,
+                'status' => 'partial', 'refund_state' => 'open'],
+            $before,
+            'the premise: the pass left the person\'s row alone'
+        );
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $frozen = $this->fresh($receivables, $receivableId);
+        $this->assertSame([3000, 7000, 7000], [
+            $frozen->purgedAllocatedCents, $frozen->purgedSurplusCents, $frozen->purgedHeldSurplusCents,
+        ]);
+        $this->assertSame($before, $this->picture($allocations->refreshAndSettle([$frozen])[$receivableId]));
+
+        FinanceTestHelper::receivableService($this->pdo, $this->encryption, $receivables)
+            ->updateReceivableAmount($receivableId, 10000);
+
+        $raised = $allocations->settlementFor($this->fresh($receivables, $receivableId));
+        $this->assertSame('partial', $raised->status, 'the rest of the credit is not absorbed');
+        $this->assertSame(7000, $raised->amountRemainingCents());
+    }
+
+    /**
+     * @return array{allocated: int, designated: int, refunded: int, overpaid: int, status: string, refund_state: string}
+     */
+    private function picture(\Modules\Finance\Service\ReceivableSettlement $settlement): array
+    {
+        return [
+            'allocated' => $settlement->amountAllocatedCents,
+            'designated' => $settlement->amountDesignatedCents,
+            'refunded' => $settlement->amountRefundedCents,
+            'overpaid' => $settlement->amountOverpaidCents,
+            'status' => $settlement->status,
+            'refund_state' => $settlement->refundState,
+        ];
+    }
+
+    private function fresh(
+        \Modules\Finance\Repository\ExpectedReceivableRepository $receivables,
+        int $id
+    ): \Modules\Finance\Repository\ExpectedReceivable {
+        $receivable = $receivables->findById($id);
+        $this->assertNotNull($receivable);
+
+        return $receivable;
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function discardedRetentions(): array
+    {
+        return [
+            'empty' => [''],
+            'zero' => ['0'],
+            'text' => ['cinq'],
+            'negative' => ['-2'],
+        ];
+    }
+
+    /**
+     * Issue #1442: `(int)` read each of these as 0 years — a cutoff of
+     * today, which purged every closed fiscal year, one a month.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('discardedRetentions')]
+    public function testAnUnusableRetentionFallsBackToFiveYearsAndSaysSo(string $configured): void
+    {
+        $this->configureRetention($configured);
+        $old = FinanceTestHelper::createScoutYear($this->pdo, '2014-2015', '2014-09-01', '2015-08-31');
+        $recent = $this->closedYearEndingTwoYearsAgo();
+        $this->createTransaction($old, '2015-01-01', -10.0);
+        $this->createTransaction($recent, date('Y-m-d', strtotime('-2 years -2 months')), -20.0);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $remaining = $this->transactionRepository->findByAccountId($this->accountId);
+        $this->assertCount(1, $remaining, 'the default still purges what five years allows');
+        $this->assertSame($recent, $remaining[0]->fiscalYearId, 'and nothing recent');
+
+        $warnings = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE category = 'finance' "
+            . "AND event_type = 'movements_purge_setting_invalid'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $warnings);
+        $this->assertSame('warning', $warnings[0]['level']);
+        $this->assertSame(['fallback_years' => 5], json_decode($warnings[0]['context'], true));
+        $context = json_decode((string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'movements_purged'"
+        )->fetchColumn(), true);
+        $this->assertSame(5, $context['retention_years']);
+    }
+
+    public function testAValidRetentionIsAppliedWithoutAWarning(): void
+    {
+        $this->configureRetention('1');
+        $recent = $this->closedYearEndingTwoYearsAgo();
+        $this->createTransaction($recent, date('Y-m-d', strtotime('-2 years -2 months')), -20.0);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+
+        $this->assertSame([], $this->transactionRepository->findByAccountId($this->accountId));
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'movements_purge_setting_invalid'"
+        )->fetchColumn());
+    }
+
+    private function configureRetention(string $value): void
+    {
+        $settings = new SettingService(new SettingRepository($this->pdo));
+        $settings->register('finance_retention_years', '5', 'number', 'Durée de conservation', 'desc', 'finance');
+        $this->pdo->prepare(
+            "UPDATE settings SET setting_value = ? WHERE module_id = 'finance' AND setting_key = 'finance_retention_years'"
+        )->execute([$value]);
+    }
+
+    /** A fiscal year closed about two years ago: within five years, beyond one. */
+    private function closedYearEndingTwoYearsAgo(): int
+    {
+        $endYear = (int) date('Y', strtotime('-2 years'));
+        $start = ($endYear - 1) . '-09-01';
+        $end = date('Y-m-d', strtotime('-2 years'));
+
+        return FinanceTestHelper::createScoutYear($this->pdo, ($endYear - 1) . '-' . $endYear, $start, $end);
+    }
+
     public function testHandleSchedulesNextMonthlyRun(): void
     {
         $handler = new PurgeOldMovementsHandler();
@@ -327,6 +552,65 @@ class PurgeOldMovementsHandlerTest extends TestCase
         $stmt = $this->pdo->prepare("SELECT COUNT(*) FROM scheduled_actions WHERE module_id = 'finance' AND task_key = 'purge_old_movements'");
         $stmt->execute();
         $this->assertSame(1, (int) $stmt->fetchColumn());
+    }
+
+    /**
+     * A run that throws still arms next month's: re-arming was the last
+     * statement of handle(), so one failed run ended the retention until
+     * somebody opened « Configuration > Finances » (issue #1445).
+     */
+    public function testARunThatThrowsStillArmsTheNextOne(): void
+    {
+        // A fiscal year is a scout year: with no table to read them from,
+        // the run fails before it reaches any account.
+        $this->pdo->exec('DROP TABLE scout_years');
+
+        try {
+            (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+            $this->fail('the failure is not swallowed: the runner records it');
+        } catch (\PDOException) {
+            // expected
+        }
+
+        $scheduled = (new SchedulerService(new SchedulerRepository($this->pdo)))
+            ->find('finance', 'purge_old_movements', 'monthly');
+        $this->assertNotNull($scheduled);
+        $this->assertSame('pending', $scheduled['status']);
+    }
+
+    /**
+     * A failed run whose re-arm fails too still reports its own error, and
+     * the lost re-arm is journaled on its own line (RecurringRun).
+     */
+    public function testARunThatThrowsKeepsItsOwnErrorWhenTheRearmFailsToo(): void
+    {
+        $this->pdo->exec('DROP TABLE scout_years');
+        $this->pdo->exec('DROP TABLE scheduled_actions');
+
+        try {
+            (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+            $this->fail('the run\'s failure propagates');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('scout_years', $e->getMessage(), 'the run\'s error, not the re-arm\'s');
+        }
+
+        $count = (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE category = 'finance' AND event_type = 'task_rearm_failed'"
+            . " AND level = 'error'"
+        )->fetchColumn();
+        $this->assertSame(1, $count);
+    }
+
+    public function testASuccessfulRunWhoseRearmFailsReportsTheRearmFailure(): void
+    {
+        $this->pdo->exec('DROP TABLE scheduled_actions');
+
+        try {
+            (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+            $this->fail('the re-arm\'s failure propagates');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('scheduled_actions', $e->getMessage());
+        }
     }
 
     /**

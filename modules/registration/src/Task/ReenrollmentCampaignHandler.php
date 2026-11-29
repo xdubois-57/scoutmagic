@@ -32,6 +32,11 @@ use Modules\Registration\Service\ReenrollmentCampaignService;
  * once and hand over each e-mail once; a run that arrives late still does
  * what it should, and a run after a manual close does nothing.
  *
+ * **A campaign outlives neither its year nor this pass.** A switch left on
+ * for a year the public year has since left behind is turned off here,
+ * journalled once as `reenrollment_campaign_superseded`, and never closed
+ * with an e-mail (issue #1435).
+ *
  * **No catch-up on the dates themselves.** A missed opening is missed
  * (roadmap IT-15): a campaign that opened four days late would send an
  * « ouverture » e-mail whose own deadline is already closer than it says,
@@ -65,6 +70,27 @@ class ReenrollmentCampaignHandler implements TaskHandlerInterface
     private function run(TaskContext $context, SchedulerService $scheduler, \DateTimeImmutable $now): void
     {
         $campaign = self::campaignService($context);
+
+        // ── a campaign the public year has left behind ───────────────
+        // Opened for a year that is no longer the target year — reopened
+        // for a late family, or a close date this pass missed, when the
+        // public year changed (issue #1435). It already reads closed
+        // everywhere; this turns the switch off, once, and says so. No
+        // closing marker, no closing e-mail: it ended on the day the year
+        // changed, and nobody is told months later that it has just closed.
+        $superseded = $campaign->endSupersededOpening();
+        if ($superseded !== null) {
+            $context->journal->log(
+                'registration',
+                'reenrollment_campaign_superseded',
+                'warning',
+                "Campagne de réinscription arrêtée : l'année publique a changé alors qu'elle était encore ouverte",
+                $superseded
+            );
+        }
+        // An opening from before its year was recorded is given the
+        // current target year, so the next change of year ends it too.
+        $campaign->recordUnrecordedOpening();
 
         // ── opening ──────────────────────────────────────────────────
         $openingKey = $campaign->openingDueToday($now);

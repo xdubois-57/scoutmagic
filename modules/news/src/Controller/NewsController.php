@@ -46,7 +46,6 @@ use Modules\News\Service\SeoKeywordService;
 use Modules\News\Service\TicketService;
 use Modules\News\Task\PublishScheduledArticlesHandler;
 use Modules\News\Task\SendPendingTicketsHandler;
-use Modules\News\Task\SendResponseDigestHandler;
 use Twig\Environment;
 
 class NewsController extends AbstractController
@@ -180,8 +179,6 @@ class NewsController extends AbstractController
     {
         $role = Role::fromString(AuthSession::getRole());
         $accountId = (int) AuthSession::getUserAccountId();
-
-        $this->ensureDigestTaskScheduled();
 
         $articles = $this->articleService->findManagerList($role, $accountId);
 
@@ -1783,23 +1780,6 @@ class NewsController extends AbstractController
     private function nullableString(mixed $value): ?string
     {
         return $value === null || $value === '' ? null : (string) $value;
-    }
-
-    private function ensureDigestTaskScheduled(): void
-    {
-        if ($this->schedulerService->find(
-            'news',
-            'send_response_digest',
-            SendResponseDigestHandler::REFERENCE
-        ) === null) {
-            $this->schedulerService->schedule(
-                'news',
-                'send_response_digest',
-                new \DateTimeImmutable('+1 day'),
-                [],
-                SendResponseDigestHandler::REFERENCE,
-            );
-        }
     }
 
 }

@@ -31,6 +31,9 @@ use Modules\Finance\Service\AiCategorizationService;
 use Modules\Finance\Service\BalanceService;
 use Modules\Finance\Service\BulkCategorizationService;
 use Modules\Finance\Service\CategoryRuleEngine;
+use Modules\Finance\Service\FinanceJournal;
+use Modules\Finance\Service\ReceivableAllocationService;
+use Modules\Finance\Service\StatementImportRefused;
 use Modules\Finance\Api\FinanceException;
 use Modules\Finance\Service\ImportResult;
 use Modules\Finance\Service\ImportService;
@@ -60,6 +63,8 @@ class ImportServiceTest extends TestCase
     private FakeBankStatementParserFactory $parserFactory;
     private BulkCategorizationService $bulkCategorizationService;
     private Account $account;
+    /** @var \Closure(ReceivableAllocationService, ?ReceiptMatchingService=): ImportService */
+    private \Closure $makeService;
 
     protected function setUp(): void
     {
@@ -93,12 +98,14 @@ class ImportServiceTest extends TestCase
             $this->transactionRepository, $ruleEngine, $aiService, $settingService, new SchedulerService(new SchedulerRepository($this->pdo))
         );
 
-        $this->service = new ImportService(
-            $this->pdo, $encryption, $this->parserFactory, $this->accountRepository, $this->transactionRepository,
-            $this->checkpointRepository, $statementImportRepository, $this->fiscalYearRepository, $ruleEngine, $balanceService,
-            $receiptMatchingService, $this->bulkCategorizationService,
-            FinanceTestHelper::allocationService($this->pdo, $encryption)
-        );
+        $this->makeService = fn (ReceivableAllocationService $allocations, ?ReceiptMatchingService $matching = null)
+            => new ImportService(
+                $this->pdo, $encryption, $this->parserFactory, $this->accountRepository, $this->transactionRepository,
+                $this->checkpointRepository, $statementImportRepository, $this->fiscalYearRepository, $ruleEngine,
+                $balanceService, $matching ?? $receiptMatchingService, $this->bulkCategorizationService, $allocations,
+                new FinanceJournal(new JournalService(new JournalRepository($this->pdo)))
+            );
+        $this->service = ($this->makeService)(FinanceTestHelper::allocationService($this->pdo, $encryption));
 
         $this->account = $this->activeAccount('Compte', 'BE00000000000001');
 
@@ -161,6 +168,283 @@ class ImportServiceTest extends TestCase
         $this->pdo->prepare('UPDATE finance_attachments SET uploaded_at = ? WHERE id = ?')->execute([$uploadedAt, $attachmentId]);
 
         return $attachmentId;
+    }
+
+    // --- The journal (issue #1455) ---------------------------------------
+
+    /**
+     * @return list<array{level: string, user_account_id: ?int, description: string, context: array<string, mixed>, raw: string}>
+     */
+    private function journalLines(string $type): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT * FROM event_log WHERE category = 'finance' AND event_type = ? ORDER BY id"
+        );
+        $stmt->execute([$type]);
+
+        return array_map(static fn (array $row): array => [
+            'level' => (string) $row['level'],
+            'user_account_id' => $row['user_account_id'] !== null ? (int) $row['user_account_id'] : null,
+            'description' => (string) $row['description'],
+            'context' => (array) json_decode((string) $row['context'], true),
+            'raw' => $row['description'] . ' ' . $row['context'],
+        ], $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * What a journal line about a statement may never carry (ARCHITECTURE.md
+     * §8.6): an IBAN in any spelling, the file's name, a movement's label or
+     * communication, a counterparty's name.
+     */
+    private function assertCarriesNoBankData(string $raw): void
+    {
+        foreach ([
+            'BE00000000000001', 'BE00 0000 0000 0001', 'BE99999999999999', 'BE99 9999 9999 9999',
+            'BE00000000000002', 'releve-dupont-octobre.csv', 'Cotisation Dupont', '123/4567/89012', '123456789012',
+            'DUPONT MARIE', 'Compte Dupont',
+        ] as $forbidden) {
+            $this->assertStringNotContainsString($forbidden, $raw);
+        }
+    }
+
+    public function testASuccessfulImportIsJournaledWithItsCountsAndSetAsideAccountsByReason(): void
+    {
+        $this->pdo->prepare('UPDATE finance_accounts SET name = ? WHERE id = ?')->execute(['Compte Dupont', $this->account->id]);
+        $restricted = $this->activeAccount('Réservé', 'BE00000000000002', 'admin');
+        $this->checkpointRepository->create($this->account->id, '2026-09-01', 0.0, 'manual');
+        $this->parserFactory->ibans = ['BE00000000000001', 'BE99999999999999', 'BE00000000000002'];
+        $this->parserFactory->lines = [
+            new StatementLine(
+                'BE00000000000001', 'R1', new \DateTimeImmutable('2026-10-01'), 45.0,
+                'Cotisation Dupont +++123/4567/89012+++', 'BE00000000000009', 'DUPONT MARIE', null, null, '123456789012'
+            ),
+            $this->line('R2', '2026-10-02', -20.0, 'Inconnu', 'BE99999999999999'),
+            $this->line('R3', '2026-10-03', -30.0, 'Réservé', 'BE00000000000002'),
+        ];
+        $this->import(null, 'releve-dupont-octobre.csv', static fn (Account $a): bool => $a->id !== $restricted->id);
+        $result = $this->import(null, 'releve-dupont-octobre.csv', static fn (Account $a): bool => $a->id !== $restricted->id);
+
+        $lines = $this->journalLines(FinanceJournal::STATEMENT_IMPORTED);
+        $this->assertCount(2, $lines);
+        $line = $lines[1];
+        $this->assertSame('info', $line['level']);
+        $this->assertSame(1, $line['user_account_id']);
+        $this->assertSame([
+            'import_id' => $result->accounts[0]->statementImport->uploadId,
+            'account_ids' => [$this->account->id],
+            'new_lines' => 0,
+            'duplicate_lines' => 1,
+            'skipped_accounts' => ['unknown' => 1, 'inactive' => 0, 'forbidden' => 1, 'ambiguous' => 0],
+        ], $line['context']);
+        $this->assertSame(1, $lines[0]['context']['new_lines']);
+        foreach ($lines as $each) {
+            $this->assertCarriesNoBankData($each['raw']);
+        }
+        $this->assertSame([], $this->journalLines(FinanceJournal::STATEMENT_IMPORT_REFUSED));
+    }
+
+    /**
+     * Every account of the file set aside: nothing written, no upload id
+     * to name — and still a line, since what was set aside is the question.
+     */
+    public function testAFileWhoseAccountsAreAllSetAsideIsJournaledWithoutAnImportId(): void
+    {
+        $this->parserFactory->ibans = ['BE99999999999999'];
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-01', -10.0, 'Inconnu', 'BE99999999999999')];
+
+        $this->import(1000.0, 'releve-dupont-octobre.csv');
+
+        $lines = $this->journalLines(FinanceJournal::STATEMENT_IMPORTED);
+        $this->assertCount(1, $lines);
+        $this->assertNull($lines[0]['context']['import_id']);
+        $this->assertSame([], $lines[0]['context']['account_ids']);
+        $this->assertSame(1, $lines[0]['context']['skipped_accounts']['unknown']);
+        $this->assertCarriesNoBankData($lines[0]['raw']);
+    }
+
+    /**
+     * @return array<string, array{\Closure(self): void, string}>
+     */
+    public static function refusalProvider(): array
+    {
+        return [
+            'format not recognized' => [
+                static function (self $test): void {
+                    $test->parserFactory->detected = null;
+                },
+                StatementImportRefused::REASON_FORMAT_NOT_RECOGNIZED,
+            ],
+            'invalid file' => [
+                static function (self $test): void {
+                    $test->parserFactory->lines = [$test->line('R1', '2026-10-01', -10.0, 'Égarée', 'BE00000000000002')];
+                },
+                StatementImportRefused::REASON_INVALID_FILE,
+            ],
+            'date outside every scout year' => [
+                static function (self $test): void {
+                    $test->checkpointRepository->create($test->account->id, '2026-09-01', 0.0, 'manual');
+                    $test->parserFactory->lines = [$test->line('R1', '2099-01-05', -10.0, 'Hors année')];
+                },
+                StatementImportRefused::REASON_DATE_OUTSIDE_SCOUT_YEAR,
+            ],
+            'missing opening balance' => [
+                static function (self $test): void {
+                    $test->parserFactory->lines = [$test->line('R1', '2026-10-01', -10.0, 'Achat')];
+                },
+                StatementImportRefused::REASON_MISSING_OPENING_BALANCE,
+            ],
+            'unexpected balance' => [
+                static function (self $test): void {
+                    $test->checkpointRepository->create($test->account->id, '2026-09-01', 0.0, 'manual');
+                    $test->parserFactory->lines = [$test->line('R1', '2026-10-01', -10.0, 'Achat')];
+                },
+                StatementImportRefused::REASON_UNEXPECTED_BALANCE,
+            ],
+        ];
+    }
+
+    /**
+     * @param \Closure(self): void $arrange
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('refusalProvider')]
+    public function testARefusedImportIsJournaledWithItsReasonCodeAndNothingElse(\Closure $arrange, string $reason): void
+    {
+        $this->pdo->prepare('UPDATE finance_accounts SET name = ? WHERE id = ?')->execute(['Compte Dupont', $this->account->id]);
+        $this->account = $this->accountRepository->findById($this->account->id) ?? $this->account;
+        $this->parserFactory->ibans = ['BE00000000000001'];
+        $arrange($this);
+        $typed = $reason === StatementImportRefused::REASON_UNEXPECTED_BALANCE ? 10.0 : null;
+
+        // Detection only runs when no format is named.
+        $bankCode = $reason === StatementImportRefused::REASON_FORMAT_NOT_RECOGNIZED ? null : 'bnp';
+
+        try {
+            $this->service->import(
+                $bankCode,
+                $this->tmpCsvFile(),
+                'releve-dupont-octobre.csv',
+                $typed,
+                1,
+                static fn (): bool => true
+            );
+            $this->fail('the file was not refused');
+        } catch (FinanceException $e) {
+            $message = $e->getMessage();
+        }
+
+        $lines = $this->journalLines(FinanceJournal::STATEMENT_IMPORT_REFUSED);
+        $this->assertCount(1, $lines);
+        $this->assertSame('warning', $lines[0]['level']);
+        $this->assertSame(1, $lines[0]['user_account_id']);
+        $this->assertSame(['reason' => $reason], $lines[0]['context']);
+        $this->assertContains($reason, StatementImportRefused::REASONS);
+        $this->assertStringNotContainsString($message, $lines[0]['raw']);
+        $this->assertCarriesNoBankData($lines[0]['raw']);
+        $this->assertSame([], $this->journalLines(FinanceJournal::STATEMENT_IMPORTED));
+    }
+
+    /**
+     * The statement committed; the step after it broke. The result comes
+     * back with the step named, the lines stay, each step is tried on its
+     * own — receipt matching still runs after the reconcile pass failed —
+     * and the journal says which step, with the class and not the message.
+     */
+    public function testAFailureAfterTheCommitIsReportedAndJournaledAndTheOtherStepsStillRun(): void
+    {
+        $service = ($this->makeService)(new FailingAllocationService(
+            new \Modules\Finance\Repository\ExpectedReceivableRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))),
+            new \Modules\Finance\Repository\ReceivableAllocationRepository($this->pdo),
+            $this->transactionRepository,
+            $this->accountRepository,
+            new \Modules\Finance\Service\AccountVisibility(\Modules\Finance\Service\TreasurerScope::systemCaller())
+        ));
+        $attachmentId = $this->createPendingReceipt(10.0, '2026-10-01', '2026-10-01 12:00:00');
+        $this->parserFactory->ibans = ['BE00000000000001'];
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-02', -10.0, 'Achat')];
+
+        $result = $service->import('bnp', $this->tmpCsvFile(), 'releve-dupont-octobre.csv', 1000.0, 1, static fn (): bool => true);
+
+        $this->assertSame([ImportService::STEP_RECONCILE], $result->failedSteps);
+        $this->assertSame(1, $result->linesNew());
+        $this->assertCount(1, $this->transactionRepository->findByAccountId($this->account->id));
+        $this->assertNotSame([], $this->transactionAttachmentRepository->findTransactionIdsForAttachment($attachmentId));
+
+        $lines = $this->journalLines(FinanceJournal::STATEMENT_IMPORT_FOLLOWUP_FAILED);
+        $this->assertCount(1, $lines);
+        $this->assertSame('error', $lines[0]['level']);
+        $this->assertSame(1, $lines[0]['user_account_id']);
+        $this->assertSame([
+            'import_id' => $result->accounts[0]->statementImport->uploadId,
+            'account_id' => $this->account->id,
+            'step' => ImportService::STEP_RECONCILE,
+            'error_class' => \RuntimeException::class,
+        ], $lines[0]['context']);
+        $this->assertStringNotContainsString('reconcile pass broke', $lines[0]['raw']);
+        $this->assertCarriesNoBankData($lines[0]['raw']);
+        $this->assertCount(1, $this->journalLines(FinanceJournal::STATEMENT_IMPORTED));
+    }
+
+    public function testAFailingReceiptMatchIsItsOwnStep(): void
+    {
+        $service = ($this->makeService)(
+            FinanceTestHelper::allocationService($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))),
+            new FailingReceiptMatchingService(
+                $this->attachmentRepository, $this->transactionRepository, $this->transactionAttachmentRepository,
+                new JournalService(new JournalRepository($this->pdo))
+            )
+        );
+        $this->parserFactory->ibans = ['BE00000000000001'];
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-02', -10.0, 'Achat')];
+
+        $result = $service->import('bnp', $this->tmpCsvFile(), 'a.csv', 1000.0, 1, static fn (): bool => true);
+
+        $this->assertSame([ImportService::STEP_RECEIPT_MATCHING], $result->failedSteps);
+        $this->assertSame(
+            [ImportService::STEP_RECEIPT_MATCHING],
+            array_map(
+                static fn (array $l): string => $l['context']['step'],
+                $this->journalLines(FinanceJournal::STATEMENT_IMPORT_FOLLOWUP_FAILED)
+            )
+        );
+    }
+
+    /**
+     * A journal that cannot be written never turns an import that went
+     * through into an error: the line is lost, the statement is not.
+     */
+    public function testAnImportStandsWhenItsJournalLineCannotBeWritten(): void
+    {
+        $this->pdo->exec('DROP TABLE event_log');
+        $this->parserFactory->ibans = ['BE00000000000001'];
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-02', -10.0, 'Achat')];
+
+        $logged = ini_set('error_log', '/dev/null');
+        try {
+            $result = $this->import(1000.0);
+        } finally {
+            ini_set('error_log', $logged !== false ? $logged : '');
+        }
+
+        $this->assertSame(1, $result->linesNew());
+        $this->assertSame([], $result->failedSteps);
+    }
+
+    /**
+     * « Historique des imports » reads one account's rows, newest first,
+     * and none of another account's.
+     */
+    public function testTheHistoryOfAnAccountIsItsOwnImportsNewestFirst(): void
+    {
+        $other = $this->activeAccount('Autre', 'BE00000000000002');
+        $repository = new StatementImportRepository($this->pdo);
+        $old = $repository->create($this->account->id, 'coda', 'a.cod', 3, 3, 0, 1, '2026-10-01 10:00:00');
+        $new = $repository->create($this->account->id, 'bnp', 'b.csv', 2, 1, 1, 1, '2026-11-01 10:00:00');
+        $repository->create($other->id, 'bnp', 'c.csv', 5, 5, 0, 1, '2026-12-01 10:00:00');
+
+        $this->assertSame(
+            [$new, $old],
+            array_map(static fn ($i): int => $i->id, $this->service->historyForAccount($this->account->id))
+        );
     }
 
     // --- The file's IBANs decide (issue #511, IT-01) --------------------

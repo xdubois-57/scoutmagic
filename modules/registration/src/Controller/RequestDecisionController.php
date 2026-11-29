@@ -12,6 +12,7 @@ use Core\Http\Controller\AbstractController;
 use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
+use Core\Security\AuthSession;
 use Modules\Registration\Repository\RegistrationRequest;
 use Modules\Registration\Repository\RegistrationRequestRepository;
 use Modules\Registration\Service\RegistrationException;
@@ -70,6 +71,7 @@ class RequestDecisionController extends AbstractController
                 $decision,
                 (string) $request->getBody('internal_notes', ''),
                 $reason !== '' ? $reason : null,
+                AuthSession::getUserAccountId(),
                 is_string($noteShown) ? $noteShown : null
             );
         } catch (RegistrationException $e) {

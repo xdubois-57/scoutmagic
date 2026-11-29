@@ -261,6 +261,327 @@ class PushSubscriptionControllerTest extends TestCase
         $this->assertSame([], $this->subscriptionRepository->findByUserAccountId($this->userId));
     }
 
+    // ── Issue #1531: a new device is announced, a renewal is frictionless ──
+
+    /** @var list<string> */
+    private array $alertedAddresses = [];
+
+    /**
+     * A controller over a real account (the fixture's row has no readable
+     * address) whose alerts are recorded.
+     *
+     * @return array{PushSubscriptionController, int}
+     */
+    private function controllerWithAlerts(?JournalService $journal = null, ?\Closure $send = null): array
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $users = new UserAccountRepository($this->pdo, $encryption);
+        $holder = $users->create('titulaire@example.com');
+        AuthSession::login($holder->id, $holder->email, 'identified');
+
+        $this->alertedAddresses = [];
+        $mailService = $this->createStub(\Core\Mail\MailService::class);
+        $mailService->method('send')->willReturnCallback($send ?? function (string $to): void {
+            $this->alertedAddresses[] = $to;
+        });
+        $journal ??= new JournalService(new JournalRepository($this->pdo));
+        $notifications = \Tests\Core\Notification\NotificationServiceFactory::overTestDatabase($this->pdo, $encryption);
+        $alerts = new \Core\Security\AccountSecurityAlertService(
+            $users,
+            $mailService,
+            \Tests\Core\Mail\Template\EmailTemplateRendererFactory::overTestDatabase($this->pdo, $this->twig),
+            'Unité Test',
+            'https://unite.example',
+            $journal
+        );
+        // The production budget: atomic slots (issue #1531).
+        $alerts->setPushDeviceAlertSlots(new \Core\Security\SecurityAlertSlotRepository($this->pdo));
+        $controller = new PushSubscriptionController(
+            $this->twig,
+            $notifications,
+            $journal,
+            new PushSubscriptionThrottle(new PushSubscriptionRequestLogRepository($this->pdo)),
+            new \Core\Notification\PushDeviceRegistration($notifications, $journal, $this->pdo, $alerts)
+        );
+
+        return [$controller, $holder->id];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function subscription(string $endpoint): array
+    {
+        return [
+            'endpoint' => $endpoint,
+            'auth_key' => 'auth',
+            'p256dh_key' => 'p256dh',
+            '_csrf_token' => $this->csrfToken(),
+        ];
+    }
+
+    /** @return list<array{level: string, context: string}> */
+    private function subscriptionJournal(): array
+    {
+        return $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'push_subscription_created' ORDER BY id"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    public function testANewNotificationDeviceIsAnnouncedToItsHolder(): void
+    {
+        [$controller] = $this->controllerWithAlerts();
+
+        $response = $controller->subscribe(
+            $this->jsonRequest('POST', $this->subscription('https://93.184.216.34/a')),
+            []
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(['titulaire@example.com'], $this->alertedAddresses);
+        $journal = $this->subscriptionJournal();
+        $this->assertSame('security', $journal[0]['level']);
+        $this->assertSame(['new_device' => true], json_decode($journal[0]['context'], true));
+    }
+
+    /**
+     * The same browser registering its endpoint again — the switch turned
+     * back on, a page re-sending what it holds — is not a new device: it
+     * says nothing and keeps receiving.
+     */
+    public function testTheSameBrowserRegisteringAgainIsNotAnnounced(): void
+    {
+        [$controller, $holderId] = $this->controllerWithAlerts();
+        $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/a')), []);
+
+        $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/a')), []);
+
+        $this->assertSame(['titulaire@example.com'], $this->alertedAddresses, 'announced once, not twice');
+        $this->assertSame('info', $this->subscriptionJournal()[1]['level']);
+        $this->assertCount(1, $this->subscriptionRepository->findByUserAccountId($holderId));
+    }
+
+    /**
+     * No recent login is asked (issue #1531, left to the maintainer): a
+     * browser whose push service handed it a new endpoint registers it
+     * from a session signed in weeks ago, without anyone being asked to
+     * sign in again — and keeps receiving notifications.
+     */
+    public function testARenewalFromAnOldSessionIsAcceptedWithoutAskingToSignInAgain(): void
+    {
+        [$controller, $holderId] = $this->controllerWithAlerts();
+        $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/old')), []);
+        $_SESSION['_auth']['authenticated_at'] = time() - 30 * 86400;
+
+        $response = $controller->subscribe(
+            $this->jsonRequest('POST', $this->subscription('https://93.184.216.34/new')),
+            []
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertTrue(json_decode($response->getBody(), true)['success']);
+        $endpoints = array_map(
+            static fn($subscription): string => $subscription->endpoint,
+            $this->subscriptionRepository->findByUserAccountId($holderId)
+        );
+        $this->assertContains('https://93.184.216.34/new', $endpoints);
+    }
+
+    /**
+     * Any public HTTPS address passes as an endpoint, so a stolen session
+     * could register hundreds and bury the real alert: the holder is told
+     * about the first PUSH_DEVICE_ALERTS_PER_WINDOW, the rest are still
+     * registered and journaled, and each withheld alert is journaled.
+     */
+    public function testNewDeviceAlertsAreBoundedPerAccountAndTheRestJournaled(): void
+    {
+        [$controller, $holderId] = $this->controllerWithAlerts();
+        $limit = \Core\Security\AccountSecurityAlertService::PUSH_DEVICE_ALERTS_PER_WINDOW;
+
+        for ($i = 0; $i <= $limit + 1; $i++) {
+            $response = $controller->subscribe(
+                $this->jsonRequest('POST', $this->subscription('https://93.184.216.34/flood-' . $i)),
+                []
+            );
+            $this->assertSame(200, $response->getStatusCode());
+        }
+
+        $this->assertCount($limit, $this->alertedAddresses, 'told, but not flooded');
+        $this->assertCount($limit + 2, $this->subscriptionRepository->findByUserAccountId($holderId));
+        $this->assertCount($limit + 2, array_filter(
+            $this->subscriptionJournal(),
+            static fn(array $row): bool => $row['level'] === 'security'
+        ));
+        $suppressed = $this->pdo->query(
+            "SELECT level, context, user_account_id FROM event_log WHERE event_type = 'push_device_alert_suppressed'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(2, $suppressed);
+        $this->assertSame('warning', $suppressed[0]['level']);
+        $this->assertSame($holderId, (int) $suppressed[0]['user_account_id']);
+        $this->assertSame(
+            ['alerts_sent' => $limit, 'limit' => $limit, 'window_hours' => 24],
+            json_decode((string) $suppressed[0]['context'], true)
+        );
+        $this->assertStringNotContainsString('93.184', (string) $suppressed[0]['context']);
+    }
+
+    public function testNewDeviceAlertsResumeOnceTheWindowHasPassed(): void
+    {
+        [$controller] = $this->controllerWithAlerts();
+        $limit = \Core\Security\AccountSecurityAlertService::PUSH_DEVICE_ALERTS_PER_WINDOW;
+        for ($i = 0; $i <= $limit; $i++) {
+            $controller->subscribe(
+                $this->jsonRequest('POST', $this->subscription('https://93.184.216.34/d-' . $i)),
+                []
+            );
+        }
+        $this->assertCount($limit, $this->alertedAddresses);
+
+        $old = (new \DateTimeImmutable('-25 hours'))->format('Y-m-d H:i:s');
+        $this->pdo->prepare('UPDATE event_log SET logged_at = ?')->execute([$old]);
+        $this->pdo->prepare('UPDATE security_alert_slots SET claimed_at = ?')->execute([$old]);
+        $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/later')), []);
+
+        $this->assertCount($limit + 1, $this->alertedAddresses);
+    }
+
+    /**
+     * Another account's flood spends nothing of this one's budget, and a
+     * re-registration of a known endpoint spends nothing either.
+     */
+    public function testTheBudgetIsPerAccountAndReRegistrationsDoNotSpendIt(): void
+    {
+        [$controller] = $this->controllerWithAlerts();
+        $limit = \Core\Security\AccountSecurityAlertService::PUSH_DEVICE_ALERTS_PER_WINDOW;
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        for ($i = 0; $i < 10; $i++) {
+            $journal->log('core', 'push_subscription_created', 'security', 'x', [], $this->userId);
+        }
+        $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/same')), []);
+        for ($i = 0; $i < 5; $i++) {
+            $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/same')), []);
+        }
+        for ($i = 1; $i < $limit; $i++) {
+            $controller->subscribe(
+                $this->jsonRequest('POST', $this->subscription('https://93.184.216.34/n-' . $i)),
+                []
+            );
+        }
+
+        $this->assertCount($limit, $this->alertedAddresses);
+    }
+
+    /**
+     * The budget counts alerts that reached the holder: a send that failed
+     * spends nothing, and the next new device is announced again.
+     */
+    public function testAFailedAlertDoesNotSpendTheBudget(): void
+    {
+        $failing = true;
+        [$controller] = $this->controllerWithAlerts(null, function (string $to) use (&$failing): void {
+            if ($failing) {
+                throw new \Core\Mail\MailException('relay down');
+            }
+            $this->alertedAddresses[] = $to;
+        });
+        $limit = \Core\Security\AccountSecurityAlertService::PUSH_DEVICE_ALERTS_PER_WINDOW;
+        for ($i = 0; $i < $limit + 2; $i++) {
+            $controller->subscribe(
+                $this->jsonRequest('POST', $this->subscription('https://93.184.216.34/down-' . $i)),
+                []
+            );
+        }
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'push_device_alert_sent'")
+                ->fetchColumn()
+        );
+
+        $failing = false;
+        $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/up')), []);
+
+        $this->assertSame(['titulaire@example.com'], $this->alertedAddresses);
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'push_device_alert_suppressed'")
+                ->fetchColumn()
+        );
+    }
+
+    /**
+     * A journal that refuses the registration's own line must not cost the
+     * holder their alert: the device is registered by then, and its next
+     * registration would no longer be « new ».
+     */
+    public function testAJournalThatRefusesTheRegistrationLineStillLetsTheAlertLeave(): void
+    {
+        $repository = new class ($this->pdo) extends JournalRepository {
+            public function insert(
+                string $category,
+                string $type,
+                string $level,
+                string $description,
+                ?string $contextJson,
+                ?int $userId,
+                ?string $ipAddress = null
+            ): void {
+                if ($type === 'push_subscription_created') {
+                    throw new \PDOException('journal down');
+                }
+                parent::insert($category, $type, $level, $description, $contextJson, $userId, $ipAddress);
+            }
+        };
+        [$controller, $holderId] = $this->controllerWithAlerts(new JournalService($repository));
+
+        $response = $controller->subscribe(
+            $this->jsonRequest('POST', $this->subscription('https://93.184.216.34/a')),
+            []
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(['titulaire@example.com'], $this->alertedAddresses);
+        $this->assertCount(1, $this->subscriptionRepository->findByUserAccountId($holderId));
+    }
+
+    /**
+     * A slot store that fails fails OPEN, deliberately: the holder's alert
+     * still leaves, unbudgeted — and the failure is journaled, so the
+     * missing cap is seen rather than silent.
+     */
+    public function testABrokenSlotStoreStillAlertsAndSaysSo(): void
+    {
+        [$controller, $holderId] = $this->controllerWithAlerts();
+        $this->pdo->exec('DROP TABLE security_alert_slots');
+
+        $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/a')), []);
+
+        $this->assertSame(['titulaire@example.com'], $this->alertedAddresses);
+        $row = $this->pdo->query(
+            "SELECT level, context, user_account_id FROM event_log WHERE event_type = 'security_alert_slot_failed'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+        $this->assertSame('warning', $row['level']);
+        $this->assertSame($holderId, (int) $row['user_account_id']);
+        $context = json_decode((string) $row['context'], true);
+        $this->assertSame('push_device_added', $context['kind']);
+        $this->assertSame($holderId, $context['user_account_id']);
+        $this->assertSame(\PDOException::class, $context['error_class']);
+    }
+
+    /**
+     * A device another account held on the same browser — a shared phone —
+     * is new for the account that registers it now.
+     */
+    public function testAnEndpointAnotherAccountHeldIsNewForThisOne(): void
+    {
+        $this->subscriptionRepository->create($this->userId, 'https://93.184.216.34/shared', 'a', 'p', null);
+        [$controller] = $this->controllerWithAlerts();
+
+        $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/shared')), []);
+
+        $this->assertSame(['titulaire@example.com'], $this->alertedAddresses);
+    }
+
     /**
      * RBAC boundary: role_min identified — public visitor denied, identified allowed.
      */

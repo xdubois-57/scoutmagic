@@ -120,7 +120,8 @@ class AdminMemberPageServiceTest extends TestCase
         ?\Core\Module\MemberRegistrationOriginProvider $origin,
         ?\Core\Module\FormationPathProvider $formation = null,
         ?\Core\Module\MemberCampStayProvider $camps = null,
-        ?\Core\Module\MemberDiscussionGroupProvider $groups = null
+        ?\Core\Module\MemberDiscussionGroupProvider $groups = null,
+        ?\Core\Member\MemberEmailService $emails = null
     ): AdminMemberPageService {
         $hooks = new \Core\Module\HookRegistry();
         if ($payments !== null) {
@@ -147,7 +148,8 @@ class AdminMemberPageServiceTest extends TestCase
             $this->scoutYearService,
             $this->emailRepository,
             new \Core\Member\MemberDocumentService(new \Core\Member\MemberDocumentRepository($this->pdo)),
-            $hooks
+            $hooks,
+            $emails
         );
     }
 
@@ -277,8 +279,10 @@ class AdminMemberPageServiceTest extends TestCase
         $this->assertSame('margaux@ex.be', $rows[0]['address']);
         $this->assertSame('valid', $rows[0]['status']);
         // No id, no token, no confirmation hash — nothing a mutation
-        // endpoint could be built on from this data.
-        $this->assertSame(['address', 'status'], array_keys($rows[0]));
+        // endpoint could be built on from this data. `suspension` is a
+        // notice (a date and words), never a state id.
+        $this->assertSame(['address', 'status', 'suspension'], array_keys($rows[0]));
+        $this->assertNull($rows[0]['suspension']);
     }
 
     /**
@@ -339,6 +343,184 @@ class AdminMemberPageServiceTest extends TestCase
     public function testAMemberWithNoPrivateDocumentGetsAnEmptyList(): void
     {
         $this->assertSame([], $this->build()['member_documents']);
+    }
+
+    // ── addresses suspended after repeated bounces (issue #1497) ──────
+
+    /** The same bounce table the mailbox consumer fills. */
+    private function bounceStates(): \Core\Mail\Feedback\Bounce\BounceStateRepository
+    {
+        return new \Core\Mail\Feedback\Bounce\BounceStateRepository($this->pdo, $this->enc);
+    }
+
+    /** The service with the bounce reader wired, as public/index.php wires it. */
+    private function serviceWithBounces(): AdminMemberPageService
+    {
+        $memberEmails = new \Core\Member\MemberEmailService(
+            $this->emailRepository,
+            $this->createStub(\Core\Mail\MailService::class),
+            \Tests\Core\Mail\Template\EmailTemplateRendererFactory::overTestDatabase(
+                $this->pdo,
+                $this->createStub(\Twig\Environment::class)
+            ),
+            $this->createStub(\Core\Journal\JournalService::class),
+            $this->sectionService,
+            $this->memberService,
+            $this->scoutYearService,
+            'https://example.test',
+            'Test Unité',
+            bounces: new \Core\Mail\Feedback\Bounce\BounceService($this->bounceStates())
+        );
+
+        return $this->serviceWith(null, null, emails: $memberEmails);
+    }
+
+    /**
+     * One bounce of the given category — on file, written to, refused.
+     * Returns the state's id.
+     */
+    private function bounceOnce(
+        string $email,
+        \DateTimeImmutable $at,
+        \Core\Mail\Feedback\Bounce\BounceCategory $category = \Core\Mail\Feedback\Bounce\BounceCategory::MailboxFull
+    ): int {
+        \Tests\DatabaseTestHelper::markAddressOnFile($this->pdo, $email);
+        $states = $this->bounceStates();
+        $states->recordSend($email, $at);
+        $state = $states->record(
+            $email,
+            $category,
+            \Core\Mail\Feedback\Bounce\BounceSeverity::Permanent,
+            '5.2.2',
+            $at->modify('+1 minute')
+        );
+        self::assertNotNull($state);
+
+        return $state->id;
+    }
+
+    /**
+     * Blocked on 8 March, then refused again in September — what moves
+     * `last_seen_at` away from `blocked_at`.
+     */
+    private function suspend(
+        string $email,
+        \Core\Mail\Feedback\Bounce\BounceCategory $category = \Core\Mail\Feedback\Bounce\BounceCategory::MailboxFull
+    ): int {
+        $t = new \DateTimeImmutable('2026-03-01 09:00:00');
+        $this->bounceOnce($email, $t, $category);
+        $id = $this->bounceOnce($email, $t->modify('+7 days'), $category);
+        $this->bounceStates()->block($id, $t->modify('+7 days +2 minutes'));
+        $this->bounceOnce($email, $t->modify('+6 months'), $category);
+
+        return $id;
+    }
+
+    /**
+     * The Desk address — the one the site writes to for most families —
+     * says it is suspended, since the day of the BLOCK (not the newest
+     * refusal), and why, in the category's own words.
+     */
+    public function testASuspendedDeskAddressSaysSinceWhenAndWhy(): void
+    {
+        $this->suspend('famille@ex.be');
+
+        $notice = $this->serviceWithBounces()->buildPageData(
+            $this->memberService->getMemberProfile($this->memberYearId),
+            $this->currentYearId
+        )['desk_email_suspension'];
+
+        $this->assertInstanceOf(\Core\Member\MemberEmailBounceNotice::class, $notice);
+        $this->assertTrue($notice->blocked);
+        $this->assertSame('2026-03-08', $notice->since->format('Y-m-d'));
+        $this->assertSame('Boîte pleine', $notice->label);
+    }
+
+    /**
+     * A confirmed secondary address is checked too, and each category
+     * keeps the label the member reads on their own page — one mapping,
+     * {@see \Core\Mail\Feedback\Bounce\BounceCategory::label()}.
+     */
+    public function testASuspendedSecondaryAddressCarriesTheSameLabelAsTheMembersOwnPage(): void
+    {
+        $this->emailRepository->create($this->memberId, 'margaux@ex.be', 'manual', 'valid', null, null);
+        $this->emailRepository->create($this->memberId, 'autre@ex.be', 'manual', 'valid', null, null);
+        $this->suspend('margaux@ex.be', \Core\Mail\Feedback\Bounce\BounceCategory::NoSuchAddress);
+
+        $data = $this->serviceWithBounces()->buildPageData(
+            $this->memberService->getMemberProfile($this->memberYearId),
+            $this->currentYearId
+        );
+        $byAddress = array_column($data['member_emails'], 'suspension', 'address');
+
+        $this->assertNull($data['desk_email_suspension']);
+        $this->assertNull($byAddress['autre@ex.be']);
+        $this->assertNotNull($byAddress['margaux@ex.be']);
+        $this->assertSame(
+            \Core\Mail\Feedback\Bounce\BounceCategory::NoSuchAddress->label(),
+            $byAddress['margaux@ex.be']->label
+        );
+    }
+
+    /**
+     * A single failure blocked nothing: the site still writes there, so
+     * this page has nothing to report — that warning is the member's, on
+     * their own page.
+     */
+    public function testAnAddressThatBouncedOnceButIsNotSuspendedSaysNothing(): void
+    {
+        $this->bounceOnce('famille@ex.be', new \DateTimeImmutable('2026-03-01 09:00:00'));
+
+        $data = $this->serviceWithBounces()->buildPageData(
+            $this->memberService->getMemberProfile($this->memberYearId),
+            $this->currentYearId
+        );
+
+        $this->assertNull($data['desk_email_suspension']);
+    }
+
+    /** Reactivated, the address is no longer suspended and is no longer said to be. */
+    public function testAReactivatedAddressIsNoLongerSignalled(): void
+    {
+        $stateId = $this->suspend('famille@ex.be');
+        $this->assertTrue(
+            (new \Core\Mail\Feedback\Bounce\BounceService($this->bounceStates()))->unblock($stateId, true),
+            'premise: the block is lifted'
+        );
+
+        $data = $this->serviceWithBounces()->buildPageData(
+            $this->memberService->getMemberProfile($this->memberYearId),
+            $this->currentYearId
+        );
+
+        $this->assertNull($data['desk_email_suspension']);
+    }
+
+    /**
+     * The proof-of-control rule of the member's own page holds here too:
+     * an unconfirmed row naming somebody else's suspended address reports
+     * nothing about that mailbox.
+     */
+    public function testAnUnconfirmedSecondaryAddressReportsNoSuspension(): void
+    {
+        $this->emailRepository->create($this->memberId, 'voisin@ex.be', 'manual', 'pending', 'h', new \DateTimeImmutable('+1 day'));
+        $this->suspend('voisin@ex.be');
+
+        $rows = $this->serviceWithBounces()->buildPageData(
+            $this->memberService->getMemberProfile($this->memberYearId),
+            $this->currentYearId
+        )['member_emails'];
+
+        $this->assertSame('voisin@ex.be', $rows[0]['address']);
+        $this->assertNull($rows[0]['suspension']);
+    }
+
+    /** Without the bounce reader wired, the page builds and says nothing. */
+    public function testWithoutTheBounceReaderNothingIsSaid(): void
+    {
+        $this->suspend('famille@ex.be');
+
+        $this->assertNull($this->build()['desk_email_suspension']);
     }
 
     private function insertPeriod(int $scoutYearId, int $sectionId, string $start = '2025-09-01', ?string $end = null): void
@@ -464,6 +646,11 @@ class AdminMemberPageServiceTest extends TestCase
 
             public function getOpenPayments(int $memberId): array
             {
+                return [];
+            }
+
+            public function getOutstandingPayments(int $memberId): array
+            {
                 $this->openAskedFor = $memberId;
 
                 return [];
@@ -560,6 +747,11 @@ class AdminMemberPageServiceTest extends TestCase
             }
 
             public function getOpenPayments(int $memberId): array
+            {
+                return [];
+            }
+
+            public function getOutstandingPayments(int $memberId): array
             {
                 return $this->open;
             }

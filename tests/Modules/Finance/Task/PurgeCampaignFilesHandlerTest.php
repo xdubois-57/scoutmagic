@@ -145,6 +145,50 @@ class PurgeCampaignFilesHandlerTest extends TestCase
     }
 
     /**
+     * The re-arm shares the run's connection: a run that failed for a
+     * database reason has a re-arm that fails too, and the scheduler must
+     * still record the run's error, not the re-arm's (RecurringRun). The
+     * lost re-arm is said on its own line.
+     */
+    public function testARunThatThrowsKeepsItsOwnErrorWhenTheRearmFailsToo(): void
+    {
+        // The retention window is counted in scout years: with no table to
+        // read them from, the run fails before it touches any campaign.
+        $this->pdo->exec('DROP TABLE scout_years');
+        $this->pdo->exec('DROP TABLE scheduled_actions');
+
+        try {
+            (new PurgeCampaignFilesHandler())->handle([], $this->taskContext());
+            $this->fail('the run\'s failure propagates');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('scout_years', $e->getMessage(), 'the run\'s error, not the re-arm\'s');
+        }
+
+        $entries = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE category = 'finance' AND event_type = 'task_rearm_failed'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $entries);
+        $this->assertSame('error', $entries[0]['level']);
+        $this->assertSame(
+            ['task_key' => 'purge_campaign_files', 'error_class' => \PDOException::class],
+            json_decode((string) $entries[0]['context'], true)
+        );
+    }
+
+    /** A run that succeeded and only failed to re-arm: that failure is the task's, and the scheduler records it. */
+    public function testASuccessfulRunWhoseRearmFailsReportsTheRearmFailure(): void
+    {
+        $this->pdo->exec('DROP TABLE scheduled_actions');
+
+        try {
+            (new PurgeCampaignFilesHandler())->handle([], $this->taskContext());
+            $this->fail('the re-arm\'s failure propagates');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('scheduled_actions', $e->getMessage());
+        }
+    }
+
+    /**
      * @return array{int, int, int} campaign id, file id, row id
      */
     private function campaignWithFile(string $yearKey): array

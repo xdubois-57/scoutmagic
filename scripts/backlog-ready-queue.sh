@@ -40,11 +40,23 @@ command -v jq >/dev/null || { echo 'ERROR: jq is required.' >&2; exit 1; }
 
 MAX_GRAPH_NODES="${BACKLOG_MAX_GRAPH_NODES:-300}"
 
+# The Project, the dependency edges and the ranked queue are each far larger
+# than ONE command-line argument may be: Linux refuses a single argument past
+# 128 KiB (MAX_ARG_STRLEN) whatever the total limit, and once the Project grew
+# past that, `jq --argjson items "${items}"` failed with « Argument list too
+# long » and nobody could read the queue any more (issue #1568). Whatever can
+# grow with the Project therefore goes to jq through a file (`--slurpfile`),
+# never as an argument; here-strings and pipes are not arguments and are fine.
+scratch="$(mktemp -d)"
+trap 'rm -rf "${scratch}"' EXIT
+
 items="$(project_items)" || {
   echo 'ERROR: The Project could not be read, so the queue is UNKNOWN, not empty.' >&2
   echo '       Give this gh login permission to read GitHub Projects (scope read:project).' >&2
   exit 1
 }
+
+printf '%s' "${items}" >"${scratch}/items.json"
 
 ready_numbers="$(jq -c --arg repo "${PROJECT_REPO}" \
   '[.[] | select(.status == "Ready" and .repo == $repo and .state == "OPEN") | .issue] | unique' <<<"${items}")"
@@ -52,8 +64,8 @@ ready_numbers="$(jq -c --arg repo "${PROJECT_REPO}" \
 # Breadth-first walk of `blocked by`, so a chain is followed through every
 # link. An unreadable dependency list is an error: guessing "no blockers"
 # would start work on an issue that cannot be finished.
-edges_file="$(mktemp)"
-trap 'rm -f "${edges_file}"' EXIT
+edges_file="${scratch}/edges.ndjson"
+: >"${edges_file}"
 declare -A seen=()
 queue=()
 while IFS= read -r number; do
@@ -95,9 +107,9 @@ while [[ "${#queue[@]}" -gt 0 ]]; do
   done < <(jq -r '.[] | .to' <<<"${blockers}")
 done
 
-edges="$(jq -sc '.' "${edges_file}")"
+jq -sc '.' "${edges_file}" >"${scratch}/edges.json"
 
-ranked="$(jq -nc --arg repo "${PROJECT_REPO}" --argjson items "${items}" --argjson edges "${edges}" '
+ranked="$(jq -nc --arg repo "${PROJECT_REPO}" --slurpfile items_in "${scratch}/items.json" --slurpfile edges_in "${scratch}/edges.json" '
   def rank($p):
     if $p == null then 4
     elif ($p | test("^P0")) then 0
@@ -106,7 +118,9 @@ ranked="$(jq -nc --arg repo "${PROJECT_REPO}" --argjson items "${items}" --argjs
     elif ($p | test("^P3")) then 3
     else 4 end;
 
-  ($items | map({key: (.issue | tostring), value: .}) | from_entries) as $by
+  $items_in[0] as $items
+  | $edges_in[0] as $edges
+  | ($items | map({key: (.issue | tostring), value: .}) | from_entries) as $by
   | ($edges | map(select(.to != null))) as $graph
   | ($edges | map(select(.to == null))) as $outside
   | def item($n): $by[($n | tostring)];
@@ -165,5 +179,8 @@ while IFS= read -r entry; do
   fi
 done < <(jq -c '.executable[]' <<<"${ranked}")
 
-jq -n --argjson ready "${ready_out}" --argjson reserved "${reserved_out}" --argjson r "${ranked}" \
-  '{ready: $ready, reserved: $reserved, blocked: $r.blocked, needs_ready: $r.needs_ready, in_progress: $r.in_progress}'
+printf '%s' "${ready_out}" >"${scratch}/ready.json"
+printf '%s' "${reserved_out}" >"${scratch}/reserved.json"
+printf '%s' "${ranked}" >"${scratch}/ranked.json"
+jq -n --slurpfile ready "${scratch}/ready.json" --slurpfile reserved "${scratch}/reserved.json" --slurpfile r "${scratch}/ranked.json" \
+  '{ready: $ready[0], reserved: $reserved[0], blocked: $r[0].blocked, needs_ready: $r[0].needs_ready, in_progress: $r[0].in_progress}'

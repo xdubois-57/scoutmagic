@@ -34,6 +34,19 @@ final class BookingConstraints
      */
     public const DEFAULT_MAX_NIGHTS = 30;
 
+    /**
+     * The ceilings of the public form, whatever an asset says — even
+     * « no maximum » (#1538). A stay is checked day by day, so without them
+     * `?arrival=1300-01-01` made the server walk seven centuries of dates
+     * for an anonymous visitor; and a head count or a quantity with no
+     * bound overflowed the price arithmetic.
+     */
+    public const MAX_STAY_NIGHTS = 366;
+
+    public const MAX_PERSONS = 9999;
+
+    public const MAX_UNITS = 9999;
+
     /** About eighteen months. */
     public const DEFAULT_MAX_HORIZON_DAYS = 548;
 
@@ -80,6 +93,15 @@ final class BookingConstraints
         return $this->maxHorizonDays > 0
             ? $today->setTime(0, 0)->modify('+' . $this->maxHorizonDays . ' days')
             : null;
+    }
+
+    /**
+     * The longest stay the public form accepts: the asset's own maximum,
+     * never above MAX_STAY_NIGHTS (#1538).
+     */
+    public function longestStay(): int
+    {
+        return $this->maxNights > 0 ? min($this->maxNights, self::MAX_STAY_NIGHTS) : self::MAX_STAY_NIGHTS;
     }
 
     public function allowsArrivalOn(\DateTimeImmutable $date): bool

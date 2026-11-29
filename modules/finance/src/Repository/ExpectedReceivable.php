@@ -34,7 +34,23 @@ final class ExpectedReceivable
          * Where its payments are booked (issue #838) — null only on a
          * receivable raised before categories were mandatory.
          */
-        public readonly ?int $categoryId = null
+        public readonly ?int $categoryId = null,
+        /**
+         * What movements since purged contributed (issue #1442), frozen by
+         * Task\PurgeOldMovementsHandler before deleting them: the share
+         * their allocations settled, what arrived on them naming this
+         * receivable that it did not absorb, and what they refunded.
+         * Every settlement counts them with what is still on file.
+         */
+        public readonly int $purgedAllocatedCents = 0,
+        public readonly int $purgedRefundedCents = 0,
+        public readonly int $purgedSurplusCents = 0,
+        /**
+         * The part of the frozen surplus that lay on credits a person had
+         * attached to this receivable by hand — never absorbed by the
+         * automatic pass, so never absorbed after the purge either.
+         */
+        public readonly int $purgedHeldSurplusCents = 0
     ) {
     }
 

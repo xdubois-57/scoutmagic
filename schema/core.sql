@@ -157,6 +157,27 @@ CREATE TABLE password_reset_tokens (
     INDEX idx_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- login_request_throttle_notices: when the hourly per-address limit of a
+-- sign-in e-mail (a magic link, a password reset) last wrote its
+-- `login_request_throttled` journal line for an address (issue #1458). The
+-- limit refuses every request past the fifth in an hour; the journal says so
+-- once per address and per hour, not once per attempt, and keeps the address
+-- out of the line — so what is aggregated on is the address's blind index,
+-- kept here and never in the journal. Same HMAC as magic_links and
+-- password_reset_tokens, which already hold it for the same hour. Purged with
+-- the expired magic links once the hour is over
+-- (Core\Security\Task\PurgeExpiredMagicLinksHandler).
+CREATE TABLE login_request_throttle_notices (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    mechanism VARCHAR(20) NOT NULL,
+    email_blind_index CHAR(64) NOT NULL,
+    noticed_at DATETIME NOT NULL,
+    -- One row per address and mechanism: the second of two concurrent
+    -- first refusals fails here and writes no second line.
+    UNIQUE INDEX uq_login_request_throttle_address (mechanism, email_blind_index),
+    INDEX idx_login_request_throttle_noticed_at (noticed_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- One row per free-text page a superadmin has added to a menu (issue #368,
 -- ARCHITECTURE.md §8.116). A page is a menu name, a title and a place in a
 -- menu; its TEXT is not here. The text lives in `editable_contents` under
@@ -1086,6 +1107,25 @@ CREATE TABLE member_emails (
     CONSTRAINT fk_me_member FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- member_email_alert_log: one row per security alert sent about a secondary
+-- address of a member — added, confirmed or reactivated (Core\Member\
+-- MemberEmailService, issue #1531). Each alert e-mails every current
+-- address of the member, and removing an address is silent, so an add,
+-- remove, add loop would mail a co-parent without bound: past Core\Member\
+-- MemberEmailService::SECONDARY_EMAIL_ALERTS_PER_WINDOW alerts in a rolling
+-- day, the change still happens and is journaled, the e-mail is withheld.
+-- Counted per MEMBER, not per account, because a confirmation is made by a
+-- link and carries no session. The journal cannot count it: the member is
+-- only in its JSON context. An id and an instant, never an address, and no
+-- foreign key — a stale row of a deleted or merged member only ever counts
+-- for nobody. Purged opportunistically on every write.
+CREATE TABLE member_email_alert_log (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    member_id INT UNSIGNED NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_member_email_alert_log_lookup (member_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Transversal roles assignable to chiefs/chief-d'unité (e.g. Infirmier,
 -- Trésorier), configured once in Configuration générale and displayed on the
 -- trombinoscope. See Core\Badge.
@@ -1272,6 +1312,26 @@ CREATE TABLE push_subscription_request_log (
     INDEX idx_push_subscription_request_log_lookup (user_account_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- security_alert_slots: security-alert budgets as a fixed number of slots
+-- per account and kind (issue #1531, Core\Security\
+-- SecurityAlertSlotRepository): the « nouvel appareil de notification »
+-- alerts of an account (AccountSecurityAlertService::
+-- PUSH_DEVICE_ALERTS_PER_WINDOW) and the alerts every super admin receives
+-- when one account is reactivated (SuperAdminService::
+-- REACTIVATION_ALERTS_PER_WINDOW). An alert is sent only by the request
+-- that claims a slot — an INSERT the primary key refuses to a second
+-- claimant, or an UPDATE of a slot whose last claim left the 24-hour window
+-- — so requests racing each other can never send more alerts than there are
+-- slots. A slot whose alert reached nobody is given back. An id, a kind, a
+-- number and an instant, never an address; a few rows per account at most.
+CREATE TABLE security_alert_slots (
+    user_account_id INT UNSIGNED NOT NULL,
+    kind VARCHAR(40) NOT NULL,
+    slot TINYINT UNSIGNED NOT NULL,
+    claimed_at DATETIME NOT NULL,
+    PRIMARY KEY (user_account_id, kind, slot)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- History of notifications dispatched via Core\Notification\
 -- NotificationService::dispatch() (one row per recipient/member pair,
 -- regardless of how many devices — or zero — actually received a push for
@@ -1303,6 +1363,12 @@ CREATE TABLE push_subscription_request_log (
 -- all any caller needs to know. The push channel needs no equivalent: a
 -- duplicate push replaces its predecessor in the device's tray, a duplicate
 -- email does not.
+-- shown_in_centre is 0 for a row that exists only to carry a push or an
+-- e-mail: a type that must reach its reader outside the site
+-- (NotificationType::$mustLeaveSite, issue #1579) still goes out by those
+-- channels when the recipient has switched « Site » off, and the row they
+-- are sent from must not then appear in the bell or the list. Such a row is
+-- written already read, so the retention purge of read rows removes it.
 CREATE TABLE notifications (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     user_account_id INT UNSIGNED NOT NULL,
@@ -1314,6 +1380,7 @@ CREATE TABLE notifications (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     read_at DATETIME,
     email_sent_at DATETIME,
+    shown_in_centre TINYINT(1) NOT NULL DEFAULT 1,
     INDEX idx_notif_user (user_account_id),
     INDEX idx_notif_user_unread (user_account_id, read_at),
     INDEX idx_notif_type (type_id),
@@ -2035,6 +2102,12 @@ CREATE TABLE IF NOT EXISTS mail_deferred_messages (
     expires_at DATETIME NOT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     settled_at DATETIME NULL,
+    -- The sender's own reference for the message (Core\Mail\SendTracking,
+    -- issue #1454) — `mass_mail.delivery:42` — so the drain can tell it
+    -- what became of the message once it leaves or is abandoned. NULL for
+    -- every sender that does not ask. Plain text on purpose, and never
+    -- personal data: SendTracking accepts [a-z0-9_.:-] only.
+    origin VARCHAR(64) NULL,
     INDEX idx_mail_deferred_due (status, next_attempt_at),
     INDEX idx_mail_deferred_lane (lane, status),
     INDEX idx_mail_deferred_settled (status, settled_at)

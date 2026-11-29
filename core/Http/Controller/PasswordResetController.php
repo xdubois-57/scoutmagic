@@ -134,8 +134,20 @@ class PasswordResetController extends AbstractController
 
         // The passkeys and devices the form offers to take back, each
         // ticked by default (issue #1115): the maintainer's decision is a
-        // list the holder can untick, not a silent sweep.
-        return $this->json(['valid' => true] + $accesses);
+        // list the holder can untick, not a silent sweep. And the secondary
+        // addresses on the account's member records, each UNticked (issue
+        // #1531): an address is often the other parent's, so only one the
+        // holder ticks is removed.
+        $secondaryEmails = [];
+        foreach ($this->passwordResetService->secondaryEmailsForToken($id, $token) ?? [] as $address) {
+            $secondaryEmails[] = [
+                'id' => $address['id'],
+                'email' => $address['email'],
+                'member_name' => $address['member_name'],
+            ];
+        }
+
+        return $this->json(['valid' => true] + $accesses + ['secondary_emails' => $secondaryEmails]);
     }
 
     /**
@@ -174,7 +186,16 @@ class PasswordResetController extends AbstractController
         $keepDeviceIds = $this->keptIds($request, 'devices');
         $before = $this->passwordResetService->liveAccessesForToken($id, $token);
 
-        if (!$this->passwordResetService->resetPassword($id, $token, $newPassword, $keepPasskeyIds, $keepDeviceIds)) {
+        $removeSecondaryEmailIds = $this->intList($request->getBody('remove_secondary_emails', []));
+
+        if (!$this->passwordResetService->resetPassword(
+            $id,
+            $token,
+            $newPassword,
+            $keepPasskeyIds,
+            $keepDeviceIds,
+            $removeSecondaryEmailIds
+        )) {
             FlashMessage::set(
                 'error',
                 'Ce lien de réinitialisation n\'est plus valide. Veuillez en demander un nouveau.'
@@ -183,7 +204,19 @@ class PasswordResetController extends AbstractController
         }
 
         AuthSession::logout();
-        FlashMessage::set('success', $this->successMessage($before, $keepPasskeyIds, $keepDeviceIds));
+        $message = $this->successMessage($before, $keepPasskeyIds, $keepDeviceIds);
+        if ($removeSecondaryEmailIds !== [] && $this->passwordResetService->secondaryEmailRemovalFailed()) {
+            $message .= ' Les adresses secondaires que vous avez cochées n\'ont toutefois pas pu être retirées : '
+                . 'reconnectez-vous et retirez-les depuis « Mon compte », carte « Déconnecter partout ».';
+        } elseif ($removeSecondaryEmailIds !== []) {
+            $message .= ' Les adresses secondaires que vous avez cochées ont été retirées de vos fiches.';
+        }
+        FlashMessage::set(
+            $removeSecondaryEmailIds !== [] && $this->passwordResetService->secondaryEmailRemovalFailed()
+                ? 'warning'
+                : 'success',
+            $message
+        );
         return $this->redirect('/login');
     }
 

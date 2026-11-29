@@ -10,11 +10,13 @@ namespace Core\Security;
 
 use Core\Contact\Device\DeviceCredentialRepository;
 use Core\Journal\JournalService;
+use Core\Notification\NotificationService;
 
 /**
- * Takes back the lasting ways into an account — its passkeys and its
- * contact-synchronisation device credentials — in one gesture (issue
- * #1115, audit SEC-018).
+ * Takes back the lasting ways into an account — its passkeys, its
+ * contact-synchronisation device credentials and, since issue #1531, the
+ * devices registered to receive its push notifications — in one gesture
+ * (issue #1115, audit SEC-018).
  *
  * A password reset used to end every open session and stop there. Someone
  * who had held a stolen session long enough to register a passkey or mint
@@ -39,6 +41,15 @@ use Core\Journal\JournalService;
  * reads a dead one); a device credential is marked revoked, as it is
  * everywhere else, so the row stays as the trace that the device existed.
  *
+ * **Every notification device goes, on both gestures, and none is
+ * listed** (issue #1531). A registered push endpoint receives the title
+ * and excerpt of every notification, and an endpoint that is not a
+ * browser never runs the service worker's recipient check (SECURITY.md
+ * §19), so it kept receiving after a reset or a sign-out everywhere: no
+ * server-side code ever removed it. Nothing is lost by removing the
+ * holder's own devices too: turning « Notifications push » back on in
+ * « Mon compte » registers the browser again.
+ *
  * One `security` journal entry per call, holding identifiers only — never
  * a label somebody typed (SECURITY.md §11).
  *
@@ -53,7 +64,10 @@ final class AccountAccessRevoker
     public function __construct(
         private WebAuthnCredentialRepository $passkeys,
         private DeviceCredentialRepository $devices,
-        private JournalService $journalService
+        private JournalService $journalService,
+        // Trailing and optional: with none, notification devices stay
+        // registered, as before issue #1531. Production always wires it.
+        private ?NotificationService $notifications = null
     ) {
     }
 
@@ -95,7 +109,7 @@ final class AccountAccessRevoker
      * @param list<int> $keepPasskeyIds
      * @param list<int> $keepDeviceIds
      * @param self::REASON_* $reason
-     * @return array{passkeys: int, devices: int} how many of each were taken back
+     * @return array{passkeys: int, devices: int, push_devices: int} how many of each were taken back
      */
     public function revoke(
         int $userAccountId,
@@ -123,6 +137,8 @@ final class AccountAccessRevoker
             }
         }
 
+        $removedPushDevices = $this->notifications?->unsubscribeAll($userAccountId) ?? 0;
+
         $this->journalService->log(
             'core',
             'account_accesses_revoked',
@@ -140,10 +156,15 @@ final class AccountAccessRevoker
                 'device_credential_ids' => $revokedDevices,
                 'kept_passkeys' => count($live['passkeys']) - count($revokedPasskeys),
                 'kept_devices' => count($live['devices']) - count($revokedDevices),
+                'push_devices_removed' => $removedPushDevices,
             ],
             $actorAccountId
         );
 
-        return ['passkeys' => count($revokedPasskeys), 'devices' => count($revokedDevices)];
+        return [
+            'passkeys' => count($revokedPasskeys),
+            'devices' => count($revokedDevices),
+            'push_devices' => $removedPushDevices,
+        ];
     }
 }

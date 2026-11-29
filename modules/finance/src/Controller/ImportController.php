@@ -90,6 +90,32 @@ class ImportController extends AbstractController
     }
 
     /**
+     * GET /finance/import/history — « Historique des imports », one account
+     * at a time (issue #1455). The bookkeeping rows were kept « as an audit
+     * trail » and read by nothing but the dashboard's « Dernier extrait
+     * importé ».
+     *
+     * The account comes through resolveSelectedAccount(), the dashboard's
+     * own resolution: only an active account this session may see, its
+     * treasurer rule included, and an id outside them falls back to the
+     * first one the session may see — never to the account it named.
+     *
+     * @param array<string, string> $params
+     */
+    public function history(Request $request, array $params): Response
+    {
+        $role = Role::fromString(AuthSession::getRole());
+        $account = $this->financeService->resolveSelectedAccount($role, $request->getQuery('account_id'));
+
+        return $this->render('@finance/import/history.html.twig', [
+            'accounts' => $this->financeService->getAccountsForUser($role),
+            'selected_account' => $account,
+            'imports' => $account !== null ? $this->importService->historyForAccount($account->id) : [],
+            'formats' => $this->parserFactory->getFormatLabels(),
+        ]);
+    }
+
+    /**
      * The format list is only ever on screen after a failed detection
      * ($unrecognized set): a choice always offered would be taken out of
      * habit, including wrongly — BNP picked for a CODA file.

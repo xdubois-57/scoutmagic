@@ -150,6 +150,14 @@ class HtmlSanitizer
             $children[] = $child;
         }
         foreach ($children as $child) {
+            // Keep only elements (sanitized below) and text nodes, the
+            // same rule walkNode() applies: a comment or processing
+            // instruction directly inside an unwrapped
+            // element is dropped here, or it would be hoisted into the
+            // parent without ever being looked at (issue #1540, point 5).
+            if (!($child instanceof \Dom\Element) && !($child instanceof \Dom\Text)) {
+                continue;
+            }
             $cloned = $child->cloneNode(true);
             $parent->insertBefore($cloned, $element);
             $insertedNodes[] = $cloned;

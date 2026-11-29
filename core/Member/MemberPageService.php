@@ -105,7 +105,23 @@ class MemberPageService
         // the wait time for a still-cooling-down pending row; the real
         // enforcement is server-side, in MemberEmailService::
         // resendConfirmation() itself.
-        $memberEmails = $isSelf ? $this->memberEmailService->listForMember($profile->memberId, $profile->email) : [];
+        //
+        // The Desk address is the member's CURRENT one (issue #1539): on a
+        // record of a past year whose Desk address has since been replaced
+        // (or removed), the address printed on that record is not the
+        // member's any more. Its bounce block, its unsubscribe and its
+        // override row belong to whoever holds that mailbox, not to the
+        // reader — so none of it is listed, and the card says where the
+        // current address is managed instead ($formerDeskAddress). The
+        // matching actions (id 0) are refused by Core\Http\Controller\
+        // MemberEmailAddressController::deskEmailFor().
+        $formerDeskAddress = $isSelf ? $this->formerDeskAddress($profile) : null;
+        $memberEmails = $isSelf
+            ? $this->memberEmailService->listForMember(
+                $profile->memberId,
+                $formerDeskAddress === null ? $profile->email : null
+            )
+            : [];
         $resendCooldownMinutes = [];
         // What the site knows about each address's failures, keyed by row
         // id and absent for the addresses that work — which is nearly all
@@ -125,25 +141,10 @@ class MemberPageService
 
             $bounce = $this->memberEmailService->bounceFor($memberEmail);
             if ($bounce !== null) {
-                $bounces[$memberEmail->id] = [
-                    'blocked' => $bounce->isBlocked(),
-                    // The category and the gesture, never the remote
-                    // server's own sentence: it quotes the address back and
-                    // means nothing to a parent (SECURITY.md §11).
-                    'label' => $bounce->category->label(),
-                    'guidance' => $bounce->category->guidance(),
-                    // Only where the button is: see BounceCategory.
-                    'reactivation_hint' => $bounce->category->reactivationHint(),
-                    // **`blockedAt` when there is one, and that is not the
-                    // same date.** `last_seen_at` moves with every bounce
-                    // the address goes on producing — including after it
-                    // was blocked, since the module's list path can still
-                    // reach one — while `blocked_at` is written once. Read
-                    // from `last_seen_at`, « Suspendue depuis le … » would
-                    // show today to somebody blocked months ago. The
-                    // super-admin page already falls back the same way.
-                    'since' => $bounce->blockedAt ?? $bounce->lastSeenAt,
-                ];
+                // The category's words and the gesture, never the remote
+                // server's own sentence (SECURITY.md §11) — and the same
+                // reading the Staff d'Unité's page of this member uses.
+                $bounces[$memberEmail->id] = MemberEmailBounceNotice::fromState($bounce)->toArray();
             }
         }
 
@@ -169,7 +170,8 @@ class MemberPageService
             'member_email_resend_cooldown_minutes' => $resendCooldownMinutes,
             'member_email_bounces' => $bounces,
             'member_email_group_mail_unsubscribed' => $groupMailUnsubscribed,
-            'gallery_albums' => $this->getGalleryAlbums($profile),
+            'member_email_former_desk' => $formerDeskAddress,
+            'gallery_albums' => $this->getGalleryAlbums($profile, $viewerRole),
             // Self only — never $showPersonal, which admits a chief. §44.1
             // of the functional specification makes that an interdiction
             // rather than a preference.
@@ -207,6 +209,32 @@ class MemberPageService
                     $scoutYearId
                 )
                 : null,
+        ];
+    }
+
+    /**
+     * Null when this record's Desk address is the member's current one —
+     * the record is the latest, or the address never changed — and the
+     * card is then exactly what it always was. Otherwise the address this
+     * record printed (null when it printed none) and the record that holds
+     * the current one, for the card's « fiche actuelle » link.
+     *
+     * @return array{email: ?string, current_member_year_id: ?int}|null
+     */
+    private function formerDeskAddress(MemberProfile $profile): ?array
+    {
+        if (MemberService::isSameDeskAddress(
+            $profile->email,
+            $this->memberService->currentDeskEmailOf($profile->memberId)
+        )) {
+            return null;
+        }
+
+        $currentMemberYearId = $this->memberService->currentMemberYearIdOf($profile->memberId);
+
+        return [
+            'email' => $profile->email !== null && trim($profile->email) !== '' ? $profile->email : null,
+            'current_member_year_id' => $currentMemberYearId !== $profile->memberYearId ? $currentMemberYearId : null,
         ];
     }
 
@@ -383,9 +411,14 @@ class MemberPageService
      * with a secondary function in another section should still see that
      * section's galleries).
      *
+     * The reader's role travels with the call (issue #1539): the gallery
+     * decides, with its own visibility period, which of those albums the
+     * reader may open — a family reaches every year's record (#1101),
+     * not every year's albums.
+     *
      * @return array<int, array<string, mixed>>
      */
-    private function getGalleryAlbums(MemberProfile $profile): array
+    private function getGalleryAlbums(MemberProfile $profile, Role $viewerRole): array
     {
         if ($this->galleryAlbumProvider === null) {
             return [];
@@ -394,7 +427,8 @@ class MemberPageService
         return $this->galleryAlbumProvider->getAlbumsForMember(
             array_values(array_filter(array_map(fn($f) => $f->sectionCode, $profile->functions))),
             $profile->scoutYearLabel,
-            6
+            6,
+            $viewerRole
         );
     }
 }

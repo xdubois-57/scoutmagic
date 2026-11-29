@@ -135,6 +135,10 @@ interface ExpectedReceivableInterface
      * receivable or of the rest of the account is ever handed out
      * (ReceivableMovement).
      *
+     * What movements since purged had paid and refunded comes first, as
+     * one entry each flagged `purged` (issue #1442), so the shares still
+     * add up to what getReceivableStanding() says arrived.
+     *
      * @return list<ReceivableMovement>
      */
     public function getReceivableMovements(string $sourceModule, int $receivableId): array;
@@ -266,9 +270,17 @@ interface ExpectedReceivableInterface
      * consuming module adds to the rule (a settlement that has since
      * counted the payment) is its own to check before calling.
      *
+     * $actorUserAccountId is who detached it (`user_accounts.id`), for the
+     * finance journal's `allocation_changed` line.
+     *
      * @throws \Modules\Finance\Api\FinanceException with a French sentence
      *         when the receivable is not this module's, or when no such
      *         attachment exists on the pair.
      */
-    public function detachPayment(string $sourceModule, int $receivableId, int $transactionId): void;
+    public function detachPayment(
+        string $sourceModule,
+        int $receivableId,
+        int $transactionId,
+        ?int $actorUserAccountId = null
+    ): void;
 }

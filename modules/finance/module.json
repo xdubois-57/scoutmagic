@@ -2,7 +2,7 @@
   "id": "finance",
   "name": "Finances",
   "description": "Comptes, mouvements et justificatifs.",
-  "version": "1.31.0",
+  "version": "1.32.0",
   "enabled_by_default": false,
   "routes": [
     {
@@ -399,6 +399,31 @@
       }
     },
     {
+      "path": "/finance/import/history",
+      "method": "GET",
+      "controller": "Modules\\Finance\\Controller\\ImportController",
+      "action": "history",
+      "menu": "espace_chefs",
+      "role_min": "intendant",
+      "label": "",
+      "breadcrumb": {
+        "label": "Historique des imports",
+        "parents": [
+          "Espace animateurs"
+        ],
+        "ancestors": [
+          {
+            "label": "Finances",
+            "path": "/finance"
+          },
+          {
+            "label": "Importer",
+            "path": "/finance/import"
+          }
+        ]
+      }
+    },
+    {
       "path": "/finance/import",
       "method": "POST",
       "controller": "Modules\\Finance\\Controller\\ImportController",
@@ -514,6 +539,24 @@
       "method": "POST",
       "controller": "Modules\\Finance\\Controller\\ReceiptController",
       "action": "dismissMailProposition",
+      "menu": "espace_chefs",
+      "role_min": "intendant",
+      "label": ""
+    },
+    {
+      "path": "/finance/receipts/rapprochement/{id}/confirmation",
+      "method": "POST",
+      "controller": "Modules\\Finance\\Controller\\ReceiptController",
+      "action": "confirmMatchProposal",
+      "menu": "espace_chefs",
+      "role_min": "intendant",
+      "label": ""
+    },
+    {
+      "path": "/finance/receipts/rapprochement/{id}/rejet",
+      "method": "POST",
+      "controller": "Modules\\Finance\\Controller\\ReceiptController",
+      "action": "refuseMatchProposal",
       "menu": "espace_chefs",
       "role_min": "intendant",
       "label": ""
@@ -691,9 +734,10 @@
     {
       "key": "finance_retention_years",
       "default_value": "5",
-      "type": "text",
+      "type": "number",
       "label": "Durée de conservation",
-      "description": "Nombre d'années après lesquelles les mouvements sont purgés."
+      "description": "Nombre d'années, entier de 1 à 99, après lesquelles les mouvements bancaires d'un exercice clôturé sont supprimés — un exercice par mois, le plus ancien d'abord. Une créance déjà payée le reste : son règlement est conservé avant la suppression. Une valeur vide ou invalide est remplacée par 5 ans, et le journal le signale.",
+      "validation_regex": "^([1-9]|[1-9]\\d)$"
     },
     {
       "key": "finance_mail_receipts_caught_up_at",

@@ -45,8 +45,53 @@
     }
 
     var channelToggles = /** @type {NodeListOf<HTMLInputElement>} */ (root.querySelectorAll('.notification-channel-toggle'));
+
+    // A type that must leave the site (the operational alerts, issue
+    // #1579) warns when every one of its switches is off: it would then
+    // reach this account by no channel at all. The server draws the
+    // warning as the page opens; this keeps it in step as switches move,
+    // reverts included. Locked switches count with the value they show.
+    //
+    // A second warning covers push left on alone for an account with no
+    // subscribed device (data-has-push-device="0"): the switch is on and
+    // nothing would arrive. Which devices exist is the server's to know,
+    // and it does not change on this page.
+    var hasPushDevice = root.dataset.hasPushDevice !== '0';
+
+    /**
+     * @param {string} attribute
+     * @param {string} typeId
+     * @returns {HTMLElement | undefined}
+     */
+    function warningFor(attribute, typeId) {
+        return Array.prototype.find.call(
+            root.querySelectorAll('[' + attribute + ']'),
+            /** @param {HTMLElement} el */
+            function (el) { return el.getAttribute(attribute) === typeId; }
+        );
+    }
+
+    /** @param {string | undefined} typeId */
+    function refreshUnreachableWarning(typeId) {
+        if (!typeId) return;
+        /** @type {Record<string, boolean>} */
+        var on = {};
+        channelToggles.forEach(function (el) {
+            if (el.dataset.typeId === typeId && el.dataset.channel) on[el.dataset.channel] = el.checked;
+        });
+        var anyOn = !!(on.in_app || on.push || on.email);
+        var allOff = warningFor('data-unreachable-warning', typeId);
+        if (allOff) allOff.classList.toggle('d-none', anyOn);
+        var noDevice = warningFor('data-no-device-warning', typeId);
+        if (noDevice) {
+            var pushAlone = !!on.push && !on.in_app && !on.email;
+            noDevice.classList.toggle('d-none', !(pushAlone && !hasPushDevice));
+        }
+    }
+
     channelToggles.forEach(function (toggle) {
         toggle.addEventListener('change', function () {
+            refreshUnreachableWarning(toggle.dataset.typeId);
             var value = toggle.checked ? 'on' : 'off';
             void window.ScoutMagicApi.postJson('/notifications/preferences', {
                 type_id: toggle.dataset.typeId,
@@ -62,6 +107,7 @@
                     }
                     toggle.checked = !toggle.checked;
                     syncAriaChecked(toggle);
+                    refreshUnreachableWarning(toggle.dataset.typeId);
                     toastFailure(res);
                 });
         });

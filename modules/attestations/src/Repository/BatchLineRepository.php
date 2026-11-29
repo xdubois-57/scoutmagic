@@ -260,6 +260,52 @@ class BatchLineRepository
         return array_map(fn(array $row): BatchLine => $this->mapRow($row, []), $rows);
     }
 
+    /**
+     * How many lines {@see findPendingDelivery()} has still to hand out —
+     * the same rows, counted rather than read. What the « Reprendre
+     * l'envoi » panel announces, and what a failed slice journals.
+     */
+    public function countPendingDelivery(int $batchId): int
+    {
+        $stmt = $this->connection->getPdo()->prepare(
+            'SELECT COUNT(*) FROM attestation_batch_lines
+             WHERE batch_id = ? AND member_id IS NOT NULL AND delivery_state = ?'
+        );
+        $stmt->execute([$batchId, DeliveryState::Pending->value]);
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    /**
+     * Take one pending line for sending, before anything leaves (issue
+     * #1447). The line goes from `pending` to `failed` in one conditional
+     * statement, and only the caller that moved it may send it.
+     *
+     * Two things hang on it. **A line is never handed out twice**: a second
+     * run of the chain — a resume racing a slice, two tabs — finds it no
+     * longer pending and skips it. **And a line whose outcome could not be
+     * written is never sent again**: when the slice dies between the SMTP
+     * call and the write that follows it (the database refusing both that
+     * write and everything after), the line already reads `failed`, the
+     * state a transport failure gets — « never left » and « left, then the
+     * connection dropped » cannot be told apart, and a certificate sent
+     * twice is worse than one sent once. The re-armed slice, or the resume,
+     * then sends only what is really still pending.
+     *
+     * Decided on `rowCount()`: the statement CHANGES the row it matches, so
+     * the changed-rows count MySQL reports and the matched-rows count SQLite
+     * reports agree — `BatchLineRepositoryOnMysqlTest` holds that premise.
+     */
+    public function claimForDelivery(int $lineId): bool
+    {
+        $stmt = $this->connection->getPdo()->prepare(
+            'UPDATE attestation_batch_lines SET delivery_state = ? WHERE id = ? AND delivery_state = ?'
+        );
+        $stmt->execute([DeliveryState::Failed->value, $lineId, DeliveryState::Pending->value]);
+
+        return $stmt->rowCount() === 1;
+    }
+
     public function recordDelivery(int $lineId, DeliveryState $state, ?string $sentAt): void
     {
         $stmt = $this->connection->getPdo()->prepare(

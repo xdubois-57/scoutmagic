@@ -11,6 +11,7 @@ namespace Core\Member;
 use Core\Badge\Badge;
 use Core\Badge\MemberBadgeRepository;
 use Core\Config\ScoutYearService;
+use Core\Mail\Feedback\Bounce\BounceState;
 use Core\Module\FormationPathProvider;
 use Core\Module\FormationPathView;
 use Core\Module\MemberCampStayProvider;
@@ -120,7 +121,14 @@ class AdminMemberPageService
          * registration-origin line, the three parcours) resolve through
          * the hook registry at use time (ARCHITECTURE.md §7.4).
          */
-        private ?HookRegistry $hooks = null
+        private ?HookRegistry $hooks = null,
+        /**
+         * Which of the addresses this page shows the site has stopped
+         * writing to after repeated bounces (issue #1497). Null means the
+         * page says nothing about it — which is also what a site whose
+         * mailbox never reports a bounce would truthfully say.
+         */
+        private ?MemberEmailService $memberEmailService = null
     ) {
     }
 
@@ -130,7 +138,8 @@ class AdminMemberPageService
      *   badges: Badge[],
      *   functions: array<int, array{label: string, section: ?string, is_main: bool}>,
      *   section_history: array<int, array{scout_year_label: string, section_name: string, is_current: bool}>,
-     *   member_emails: array<int, array{address: string, status: string}>,
+     *   desk_email_suspension: ?MemberEmailBounceNotice,
+     *   member_emails: array<int, array{address: string, status: string, suspension: ?MemberEmailBounceNotice}>,
      *   open_payments: list<MemberPaymentView>,
      *   settled_payments: list<MemberSettledPaymentView>,
      *   settled_payments_capped: bool,
@@ -156,10 +165,12 @@ class AdminMemberPageService
             'badges' => $this->memberBadgeRepository->getActiveBadgesForMemberYear($profile->memberYearId),
             'functions' => $this->buildFunctions($profile),
             'section_history' => $this->buildSectionHistory($profile->memberId, $scoutYearId),
+            'desk_email_suspension' => $this->deskEmailSuspension($profile),
             'member_emails' => $this->buildReadOnlyEmails($profile),
             'member_documents' => $this->buildDocuments($profile->memberId),
             'open_payments' =>
-                $this->hooks?->getOptional(MemberPaymentProvider::class)?->getOpenPayments($profile->memberId) ?? [],
+                $this->hooks?->getOptional(MemberPaymentProvider::class)?->getOutstandingPayments($profile->memberId)
+                    ?? [],
             'settled_payments' => $settled,
             // Said on screen rather than left to be inferred: a member of
             // ten years has more closed rows than this page shows, and a
@@ -283,7 +294,13 @@ class AdminMemberPageService
      * because there is no server-side endpoint that would honour them
      * for anyone but the member.
      *
-     * @return array<int, array{address: string, status: string}>
+     * Each row also says whether the site has suspended the address after
+     * repeated bounces — a fact about the mailbox, read through
+     * {@see MemberEmailService::bounceFor()} so an unconfirmed row naming
+     * somebody else's address reports nothing, exactly as on the member's
+     * own page.
+     *
+     * @return array<int, array{address: string, status: string, suspension: ?MemberEmailBounceNotice}>
      */
     private function buildReadOnlyEmails(MemberProfile $profile): array
     {
@@ -296,12 +313,45 @@ class AdminMemberPageService
             if ($memberEmail->source !== MemberEmail::SOURCE_MANUAL) {
                 continue;
             }
+            $state = $this->memberEmailService?->bounceFor($memberEmail);
             $rows[] = [
                 'address' => $memberEmail->email,
                 'status' => $memberEmail->status,
+                'suspension' => $this->suspensionOf($state),
             ];
         }
 
         return $rows;
+    }
+
+    /**
+     * The Desk address's suspension, if any — the line the page prints in
+     * its Desk half. The page always shows the member's latest year, so
+     * this is the address the site writes to today.
+     */
+    private function deskEmailSuspension(MemberProfile $profile): ?MemberEmailBounceNotice
+    {
+        if ($profile->email === null) {
+            return null;
+        }
+
+        return $this->suspensionOf(
+            $this->memberEmailService?->bounceForDeskAddress($profile->memberId, $profile->email)
+        );
+    }
+
+    /**
+     * Only a SUSPENSION is said here (issue #1497). A single failure that
+     * blocked nothing is the member's to hear about, on their own page;
+     * on this one it would read as a problem the site does not have, and
+     * an address reactivated since has no state left and says nothing.
+     */
+    private function suspensionOf(?BounceState $state): ?MemberEmailBounceNotice
+    {
+        if ($state === null || !$state->isBlocked()) {
+            return null;
+        }
+
+        return MemberEmailBounceNotice::fromState($state);
     }
 }

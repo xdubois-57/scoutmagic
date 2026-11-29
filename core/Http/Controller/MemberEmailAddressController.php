@@ -18,6 +18,7 @@ use Core\Member\MemberNotFoundException;
 use Core\Member\MemberService;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
+use Core\Security\RecentAuthentication;
 use Twig\Environment;
 
 /**
@@ -53,6 +54,12 @@ class MemberEmailAddressController extends AbstractController
     /**
      * POST /members/{id}/emails — add a secondary address.
      *
+     * Needs a recent login (issue #1531, SECURITY.md §2), like a passkey:
+     * once confirmed, the address is a login identity of its own with the
+     * member's role, on an account « Déconnecter partout » and a password
+     * reset of this one do not touch. A thirty-day-old session — possibly
+     * a copied cookie — is sent to confirm who it is first.
+     *
      * @param array<string, string> $params
      */
     public function add(Request $request, array $params): Response
@@ -65,6 +72,10 @@ class MemberEmailAddressController extends AbstractController
 
         if (($guard = $this->guardCsrf($request, '/members/' . $memberYearId)) !== null) {
             return $guard;
+        }
+
+        if (!RecentAuthentication::isRecent()) {
+            return $this->redirect(RecentAuthentication::loginUrl('/members/' . $memberYearId));
         }
 
         try {
@@ -154,6 +165,9 @@ class MemberEmailAddressController extends AbstractController
     /**
      * POST /members/{id}/emails/{email_id}/reactivate
      *
+     * Gated like add() (issue #1531): reactivating gives an inactive
+     * address its login back.
+     *
      * @param array<string, string> $params
      */
     public function reactivate(Request $request, array $params): Response
@@ -166,6 +180,10 @@ class MemberEmailAddressController extends AbstractController
 
         if (($guard = $this->guardCsrf($request, '/members/' . $memberYearId)) !== null) {
             return $guard;
+        }
+
+        if (!RecentAuthentication::isRecent()) {
+            return $this->redirect(RecentAuthentication::loginUrl('/members/' . $memberYearId));
         }
 
         try {
@@ -203,7 +221,7 @@ class MemberEmailAddressController extends AbstractController
             $restored = $this->memberEmailService->restoreGroupMail(
                 $memberId,
                 $emailId,
-                $emailId === 0 ? $this->deskEmailFor($memberYearId) : null,
+                $emailId === 0 ? $this->deskEmailFor($memberYearId, $memberId) : null,
                 AuthSession::getUserAccountId()
             );
             FlashMessage::set(
@@ -257,7 +275,7 @@ class MemberEmailAddressController extends AbstractController
             $lifted = $this->memberEmailService->unblockBounce(
                 $memberId,
                 $emailId,
-                $emailId === 0 ? $this->deskEmailFor($memberYearId) : null
+                $emailId === 0 ? $this->deskEmailFor($memberYearId, $memberId) : null
             );
 
             // Mirrors the admin path: a no-op is said out loud rather than
@@ -327,23 +345,46 @@ class MemberEmailAddressController extends AbstractController
     }
 
     /**
-     * The Desk address on this member's profile, or null when they have
-     * none. Read here rather than taken from the request: an address the
-     * browser supplied would let somebody name a mailbox that is not
-     * theirs.
+     * The member's Desk address, or null when they have none. Read here
+     * rather than taken from the request: an address the browser supplied
+     * would let somebody name a mailbox that is not theirs.
+     *
+     * **The address the member has NOW** — their latest record's, as
+     * MemberService::isCurrentAddressOf() reads it (issue #1539). A
+     * record of a past year still prints the address Desk gave that
+     * year, and the record id in the URL used to decide which mailbox
+     * these two actions touched: a parent Desk had put in place of
+     * another, opening last year's record, undid the other parent's
+     * unsubscribe or lifted the block on their failing mailbox. So when
+     * the record's address is not the current one, id 0 is refused with
+     * a sentence rather than silently pointed at another address than
+     * the one the page showed. When the two are the same — any record of
+     * a member whose address never changed — nothing differs from before.
+     * A positive id naming a Desk-sourced row of a former address is the
+     * same situation reached another way, and MemberEmailService refuses
+     * it itself, with the same sentence.
      *
      * A profile that has gone between this read and the one
      * requireOwnMemberId() already made is a member deleted mid-request:
      * null is the right answer there too, and it keeps the block liftable
      * by its own row instead of answering 500.
+     *
+     * @throws MemberEmailException when the record's address is a former one
      */
-    private function deskEmailFor(int $memberYearId): ?string
+    private function deskEmailFor(int $memberYearId, int $memberId): ?string
     {
         try {
-            return $this->memberService->getMemberProfile($memberYearId)->email;
+            $onRecord = $this->memberService->getMemberProfile($memberYearId)->email;
         } catch (MemberNotFoundException) {
             return null;
         }
+
+        $current = $this->memberService->currentDeskEmailOf($memberId);
+        if (!MemberService::isSameDeskAddress($onRecord, $current)) {
+            throw new MemberEmailException(MemberEmailService::FORMER_DESK_ADDRESS_MESSAGE);
+        }
+
+        return $current;
     }
 
     /**

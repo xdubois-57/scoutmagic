@@ -71,6 +71,71 @@ class MessageConsumerRegistryTest extends TestCase
         $this->assertNotSame([], $heldBySyncService->analyzeAll($this->candidate()));
     }
 
+    /**
+     * The scheduled capability's registry (issue #1475): its consumers are
+     * built from the service that holds it, so they can only be built once
+     * somebody asks — and then once.
+     */
+    public function testDeferredConsumersAreBuiltOnTheFirstQuestionAndOnlyThen(): void
+    {
+        $registry = new MessageConsumerRegistry();
+        $built = 0;
+        $registry->deferTo(function () use (&$built): array {
+            $built++;
+
+            return [$this->consumer('LOC-K7Q2M4')];
+        });
+
+        $this->assertTrue($registry->hasConsumers(), 'a deferred registry is not an empty one');
+        $this->assertSame(0, $built, 'nothing is built before it is asked for');
+
+        $this->assertNotNull($registry->find('rental'));
+        $this->assertNotSame([], $registry->analyzeAll($this->candidate()));
+        $this->assertCount(1, $registry->all());
+        $this->assertSame(1, $built, 'built once, whatever is asked afterwards');
+    }
+
+    public function testADeferredBuilderThatAsksTheRegistryDoesNotStartItselfAgain(): void
+    {
+        $registry = new MessageConsumerRegistry();
+        $built = 0;
+        $registry->deferTo(function () use (&$built, $registry): array {
+            $built++;
+            // What a consumer's construction could do through the service
+            // that holds this registry.
+            $registry->find('rental');
+
+            return [$this->consumer('LOC-K7Q2M4')];
+        });
+
+        $this->assertNotNull($registry->find('rental'));
+        $this->assertSame(1, $built);
+    }
+
+    public function testADeferredBuilderThatFailsIsTriedAgainOnTheNextLookup(): void
+    {
+        $registry = new MessageConsumerRegistry();
+        $attempts = 0;
+        $registry->deferTo(function () use (&$attempts): \Generator {
+            $attempts++;
+            yield $this->consumer('LOC-K7Q2M4');
+            if ($attempts === 1) {
+                throw new \RuntimeException('database briefly away');
+            }
+        });
+
+        try {
+            $registry->find('rental');
+            $this->fail('the first failure reaches the caller');
+        } catch (\RuntimeException) {
+        }
+
+        $this->assertTrue($registry->hasConsumers(), 'the builder is kept for the next lookup');
+        $this->assertNotNull($registry->find('rental'));
+        $this->assertCount(1, $registry->all(), 'nothing half-built is kept from the failed attempt');
+        $this->assertSame(2, $attempts);
+    }
+
     public function testEveryConsumerIsAskedAndEveryAnswerComesBack(): void
     {
         // This replaced first-claim-wins. Under that rule the second module

@@ -212,7 +212,7 @@ class AuthSessionTest extends TestCase
         $_SESSION['_auth']['authenticated_at'] = $old;
         $sessionId = session_id();
 
-        AuthSession::markAuthenticatedNow();
+        $this->assertTrue(AuthSession::markAuthenticatedNow(), 'it says it stamped');
 
         $this->assertNotSame($sessionId, session_id());
         $this->assertSame($old, AuthSession::getIssuedAt());
@@ -371,7 +371,7 @@ class AuthSessionTest extends TestCase
         });
         $id = session_id();
 
-        AuthSession::markAuthenticatedNow();
+        $this->assertFalse(AuthSession::markAuthenticatedNow(), 'it says nothing was stamped (issue #1458)');
 
         $this->assertSame($id, session_id());
     }

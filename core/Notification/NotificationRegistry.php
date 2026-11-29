@@ -170,7 +170,12 @@ class NotificationRegistry
                 group: 'Maintenance',
                 roleMin: 'superadmin',
                 channels: ['in_app' => 'default_on', 'push' => 'default_on', 'email' => 'default_on'],
-                deliversImmediately: true
+                deliversImmediately: true,
+                // « Site » off must not mean « nothing at all » for a type
+                // whose reason to exist is to leave the site (issue #1579,
+                // NotificationType::$mustLeaveSite): the superadmin who
+                // keeps only the e-mail still gets the e-mail.
+                mustLeaveSite: true
             ),
             // The same alert, for the one check that is ABOUT e-mail.
             //
@@ -199,7 +204,10 @@ class NotificationRegistry
                     . "e-mail : elle arrive dans la cloche et dans les points d'attention",
                 group: 'Maintenance',
                 roleMin: 'superadmin',
-                channels: ['in_app' => 'default_on', 'push' => 'default_on', 'email' => 'off']
+                channels: ['in_app' => 'default_on', 'push' => 'default_on', 'email' => 'off'],
+                // The same rule as its sibling (issue #1579): « Site » off
+                // and push on still means the push.
+                mustLeaveSite: true
             ),
             // The two bounce types (roadmap IT-05). **Two, not one with a
             // variable**: « un message n'est pas arrivé » and « cette

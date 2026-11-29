@@ -93,11 +93,49 @@ final class MeasurementWindow
     /**
      * Closes the window now. The count of what was recorded is kept, so
      * the Support page can still say how much the next archive carries.
+     *
+     * The flag is kept too, its time moved back to now: that time is where
+     * the window's end is recorded, and a ticket asks for it afterwards to
+     * tell an archive built before the measurements from one built after
+     * them (measuredUntil(), issue #1481). Deleting the flag, as this did
+     * before, made a window stopped early look as though it had never been
+     * opened.
      */
-    public function close(): void
+    public function close(?int $now = null): void
     {
-        @unlink($this->flagPath);
+        $now ??= time();
+        $expires = @filemtime($this->flagPath);
+        if ($expires === false) {
+            return;
+        }
+        if ($expires > $now) {
+            $openedAt = $this->openedAt()?->getTimestamp() ?? $now;
+            @file_put_contents(
+                $this->flagPath,
+                (string) json_encode(['opened_at' => $openedAt, 'expires_at' => $now]),
+                LOCK_EX
+            );
+            @touch($this->flagPath, $now);
+        }
         clearstatcache(true, $this->flagPath);
+    }
+
+    /**
+     * Until when the latest window recorded, as a Unix timestamp: its end
+     * once it has closed (on its own or early), now while it is still
+     * open, null when no window was ever opened here.
+     *
+     * Read off the flag's modification time — the one place the window's
+     * end is recorded — and never off the journal, so it holds on an
+     * installation whose journal retention has already let the
+     * `measurement_window_opened` line go.
+     */
+    public function measuredUntil(?int $now = null): ?int
+    {
+        $now ??= time();
+        $expires = @filemtime($this->flagPath);
+
+        return $expires === false ? null : min($expires, $now);
     }
 
     public function expiresAt(): ?\DateTimeImmutable

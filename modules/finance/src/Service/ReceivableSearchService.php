@@ -174,7 +174,8 @@ class ReceivableSearchService
      */
     private static function remainingCents(ExpectedReceivable $receivable, array $allocations): int
     {
-        $allocated = 0;
+        // What purged movements settled still counts (issue #1442).
+        $allocated = $receivable->purgedAllocatedCents;
         foreach ($allocations as $allocation) {
             // A refund is a negative allocation, and it does not put money
             // back on the receivable's bill — the same reading

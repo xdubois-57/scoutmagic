@@ -74,7 +74,19 @@ final class RentalDocument
         public readonly ?int $settlementId = null,
         public readonly ?int $billedKeptCents = null,
         /** The invoice a supplementary invoice completes. */
-        public readonly ?int $supplementsDocumentId = null
+        public readonly ?int $supplementsDocumentId = null,
+        /**
+         * A signed copy as the manager reviews it and as it is
+         * countersigned (#1532, `rental_documents.review_file_id`): null
+         * until first made, and for a photo or a scan.
+         */
+        public readonly ?int $reviewFileId = null,
+        /**
+         * Whether Ghostscript drew that review copy with its annotations
+         * and form fields; false when the host had none and its pages were
+         * imported as they are — the manager then confirms it.
+         */
+        public readonly bool $reviewFlattened = false
     ) {
     }
 

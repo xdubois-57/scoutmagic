@@ -213,7 +213,7 @@ class SqlParserTest extends TestCase
         $schemaPath = dirname(__DIR__, 3) . '/schema/core.sql';
         $tables = $this->parser->parseFile($schemaPath);
 
-        $this->assertCount(75, $tables);
+        $this->assertCount(78, $tables);
 
         $tableNames = array_map(fn($t) => $t->name, $tables);
         $this->assertContains('sent_email_claims', $tableNames);
@@ -237,6 +237,10 @@ class SqlParserTest extends TestCase
         $this->assertContains('user_account_signatures', $tableNames);
         // The per-account budget of push registrations (issue #1529).
         $this->assertContains('push_subscription_request_log', $tableNames);
+        // The budget of secondary-address security alerts (issue #1531).
+        $this->assertContains('member_email_alert_log', $tableNames);
+        // The security-alert slots (issue #1531).
+        $this->assertContains('security_alert_slots', $tableNames);
         $this->assertContains('mail_send_counters', $tableNames);
         // And the two the reserve, the queue and the circuit breaker need.
         $this->assertContains('mail_provider_health', $tableNames);

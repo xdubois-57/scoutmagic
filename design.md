@@ -627,6 +627,11 @@ helpers; a page-level primary action that happens to call an AI
   same question twice; « Annuler » posts nothing and empties the pad.
   The trigger button names the act (« Contresigner »), the dialog's
   title says it in full.
+  A statement the signer must make first — Locations without
+  Ghostscript: « J'ai ouvert la copie reçue et je la contresigne telle
+  qu'elle s'affiche… » (#1532) — is a required box inside the dialog
+  (`confirmation`), above the signature, checked again on the server;
+  still never a second question.
   **Two people signing one document** (the renter and the manager, on
   an inventory — issue #989) sign in one form of the page rather than a
   dialog: one block per signer, the same fields as the dialog's

@@ -149,7 +149,7 @@ class DecisionEmailServiceTest extends TestCase
         $planned = $this->service->schedule($request, new \DateTimeImmutable('-1 minute'));
         $this->assertNotNull($planned);
 
-        $this->statusService->refuse($request, RegistrationRequest::REFUSAL_NO_ROOM);
+        $this->statusService->refuse($request, RegistrationRequest::REFUSAL_NO_ROOM, null);
 
         $cancelled = $this->repository->findById($planned->id);
         $this->assertSame(DecisionEmail::STATE_CANCELLED, $cancelled?->state);
@@ -179,8 +179,8 @@ class DecisionEmailServiceTest extends TestCase
         $first = $this->service->schedule($withdrawn, new \DateTimeImmutable('+1 day'));
         $second = $this->service->schedule($reverted, new \DateTimeImmutable('+1 day'));
 
-        $this->statusService->withdraw($withdrawn);
-        $this->statusService->revertToPending($reverted);
+        $this->statusService->withdraw($withdrawn, null);
+        $this->statusService->revertToPending($reverted, null);
 
         $this->assertSame(DecisionEmail::STATE_CANCELLED, $this->repository->findById((int) $first?->id)?->state);
         $this->assertSame(DecisionEmail::STATE_CANCELLED, $this->repository->findById((int) $second?->id)?->state);
@@ -276,7 +276,7 @@ class DecisionEmailServiceTest extends TestCase
         $this->service->recordSuccess($sent);
         $this->service->schedule($this->reload($request->id), new \DateTimeImmutable('+1 day'));
 
-        $this->statusService->refuse($this->reload($request->id), RegistrationRequest::REFUSAL_OTHER);
+        $this->statusService->refuse($this->reload($request->id), RegistrationRequest::REFUSAL_OTHER, null);
         $attempt = $this->service->begin($this->reload($request->id), DecisionEmail::DECISION_REFUSED);
 
         $this->assertSame(1, $attempt->attempt);
@@ -294,8 +294,8 @@ class DecisionEmailServiceTest extends TestCase
         $this->service->recordSuccess($this->service->begin($request, DecisionEmail::DECISION_ACCEPTED));
         $this->service->recordSuccess($this->service->begin($request, DecisionEmail::DECISION_ACCEPTED));
 
-        $this->statusService->revertToPending($this->reload($request->id));
-        $this->statusService->accept($this->reload($request->id));
+        $this->statusService->revertToPending($this->reload($request->id), null);
+        $this->statusService->accept($this->reload($request->id), null);
         $attempt = $this->service->begin($this->reload($request->id), DecisionEmail::DECISION_ACCEPTED);
 
         $this->assertSame(1, $attempt->attempt);
@@ -313,7 +313,7 @@ class DecisionEmailServiceTest extends TestCase
         $request = $this->request('accepted');
         $inFlight = $this->service->begin($request, DecisionEmail::DECISION_ACCEPTED);
 
-        $this->statusService->refuse($this->reload($request->id), RegistrationRequest::REFUSAL_OTHER);
+        $this->statusService->refuse($this->reload($request->id), RegistrationRequest::REFUSAL_OTHER, null);
         $attempt = $this->service->begin($this->reload($request->id), DecisionEmail::DECISION_REFUSED);
 
         $this->assertSame(DecisionEmail::DECISION_REFUSED, $attempt->decision);

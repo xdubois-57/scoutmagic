@@ -6,6 +6,7 @@ namespace Tests\Bootstrap;
 
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use ZipArchive;
 
 if (!defined('BOOTSTRAP_TEST')) {
     define('BOOTSTRAP_TEST', true);
@@ -137,6 +138,50 @@ class BootstrapTest extends TestCase
         $this->assertTrue(\bootstrapIsZipSlip('C:\\Windows\\System32'));
     }
 
+    /**
+     * #1582: the refusal read `external_attr` from statIndex(), which never
+     * returns it — so a symbolic link was extracted like any file. Built
+     * here the way an archive made on Unix records one.
+     */
+    public function testExtractionRefusesAnArchiveHoldingASymbolicLink(): void
+    {
+        $zipPath = $this->tempDir . '/link.zip';
+        $zip = new ZipArchive();
+        $zip->open($zipPath, ZipArchive::CREATE);
+        $zip->addFromString('public/index.php', "<?php\n");
+        $zip->addFromString('public/escape', '/etc/passwd');
+        $zip->setExternalAttributesName('public/escape', ZipArchive::OPSYS_UNIX, (0120777 << 16));
+        $zip->close();
+
+        $dest = $this->tempDir . '/out';
+        mkdir($dest);
+        try {
+            \bootstrapExtractZipSafely($zipPath, $dest);
+            $this->fail('a symbolic link was extracted');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('lien symbolique', $e->getMessage());
+        }
+        $this->assertFileDoesNotExist($dest . '/public/index.php', 'refused before anything is written');
+    }
+
+    public function testExtractionKeepsOrdinaryUnixFilesAndDirectories(): void
+    {
+        $zipPath = $this->tempDir . '/plain.zip';
+        $zip = new ZipArchive();
+        $zip->open($zipPath, ZipArchive::CREATE);
+        $zip->addEmptyDir('core');
+        $zip->setExternalAttributesName('core/', ZipArchive::OPSYS_UNIX, (040755 << 16));
+        $zip->addFromString('core/a.php', "<?php\n");
+        $zip->setExternalAttributesName('core/a.php', ZipArchive::OPSYS_UNIX, (0100644 << 16));
+        $zip->close();
+
+        $dest = $this->tempDir . '/out';
+        mkdir($dest);
+        \bootstrapExtractZipSafely($zipPath, $dest);
+
+        $this->assertFileExists($dest . '/core/a.php');
+    }
+
     public function testIsZipSlipAcceptsOrdinaryRelativeEntries(): void
     {
         $this->assertFalse(\bootstrapIsZipSlip('core/Http/Controller/PageController.php'));
@@ -157,6 +202,52 @@ class BootstrapTest extends TestCase
 
         $this->assertSame('A', $result['layout']);
         $this->assertSame($parent, $result['parent']);
+    }
+
+    /**
+     * Layout A copies the whole artifact into the parent, `public/` included:
+     * the document root only receives the front controller when it IS
+     * `<parent>/public`. Any other name — `www`, `htdocs`, the very common
+     * `public_html` — used to be sent down layout A all the same and failed
+     * the entry-point check at the end of the install (issue #1599). Such a
+     * root is now refused for layout A before anything is copied, and the
+     * reason says what to do.
+     *
+     * @return array<string, array{0: string}>
+     */
+    public static function documentRootsLayoutACannotServe(): array
+    {
+        return [
+            'www' => ['www'],
+            'public_html' => ['public_html'],
+            'htdocs' => ['htdocs'],
+            'a name that merely contains « public »' => ['not-public'],
+            'the right name in the wrong case' => ['Public'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('documentRootsLayoutACannotServe')]
+    public function testSelectLayoutRefusesLayoutAForADocumentRootNotNamedPublic(string $name): void
+    {
+        $parent = $this->tempDir . '/home-' . md5($name);
+        $docRoot = $parent . '/' . $name;
+        mkdir($docRoot, 0755, true);
+
+        $result = \bootstrapSelectLayout($docRoot, static fn (string $dir): bool => true);
+
+        $this->assertSame('B', $result['layout'], 'a root that is not `public` was sent down layout A');
+        $this->assertNull($result['parent']);
+        $this->assertStringContainsString('« public »', $result['reason']);
+    }
+
+    public function testTheReasonForRefusingLayoutAOnTheNameTellsWhatToDo(): void
+    {
+        $docRoot = $this->tempDir . '/home-www/www';
+        mkdir($docRoot, 0755, true);
+
+        $reason = \bootstrapSelectLayout($docRoot, static fn (string $dir): bool => true)['reason'];
+
+        $this->assertStringContainsString('renommez', $reason);
     }
 
     public function testSelectLayoutChoosesBWhenParentNotWritable(): void

@@ -20,7 +20,7 @@ class StatementImportRepository
     public function findByAccountId(int $accountId): array
     {
         $stmt = $this->pdo->prepare('SELECT * FROM finance_statement_imports WHERE account_id = ? ORDER BY '
-            . 'imported_at DESC');
+            . 'imported_at DESC, id DESC');
         $stmt->execute([$accountId]);
         return array_map([$this, 'hydrate'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
     }

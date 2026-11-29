@@ -254,7 +254,9 @@ CREATE TABLE IF NOT EXISTS rental_asset_managers (
     -- their tracking page. This NEVER means "publicly visible" — no
     -- manager's name, phone or email is ever shown to the public
     -- (roadmap §6.6). It only widens the audience from "internal" to
-    -- "internal + this booking's renter".
+    -- "internal + the renter of a CONFIRMED booking": anyone who fills in
+    -- the public form gets a tracking page, so a mere request shows none
+    -- (#1538, RentalBooking::showsRenterContacts()).
     is_renter_contact TINYINT(1) NOT NULL DEFAULT 0,
     -- Set to 0 by Service\RentalDeskImportListener when a Desk import no
     -- longer lists the member, and back to 1 if they reappear. Never
@@ -983,6 +985,22 @@ CREATE TABLE IF NOT EXISTS rental_documents (
     -- counts as received, and the renter may send another.
     refused_at DATETIME NULL,
     refusal_reason VARCHAR(300) NULL,
+
+    -- A signed copy as the manager reviews it and as it is countersigned
+    -- (#1532): the renter's pages re-written with their annotations and
+    -- form fields drawn in, made once — when a manager first opens it, or
+    -- at the countersignature — and kept, so the bytes the manager opened
+    -- are the bytes the contract signed by both parties is assembled
+    -- from. `file_id` keeps the file the renter sent, untouched. The file
+    -- is stored like any document of the booking (owner_type
+    -- 'rental_document', the booking's managers only). NULL for a photo
+    -- or scan, which is shown and assembled as it came.
+    review_file_id INT UNSIGNED NULL,
+    -- 1 when Ghostscript drew that review copy, annotations and fields
+    -- included; 0 when this host has no Ghostscript and the pages were
+    -- imported as they are, annotations and fields left out — then the
+    -- manager confirms, before countersigning, the copy so shown.
+    review_flattened TINYINT(1) NULL,
 
     -- A contract stops being valid the moment the booking no longer says
     -- what it says (#708, IT-20). `fingerprint` is the hash of the values a

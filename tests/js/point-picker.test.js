@@ -708,7 +708,7 @@ describe('point-picker', () => {
             leave('Rue des Grottes 12, Han');
             await settle();
 
-            expect(status().textContent).toBe('La carte n’a pas pu chercher cette adresse pour l’instant : placez le point à la main.');
+            expect(status().textContent).toBe('Service de recherche d’adresse indisponible pour l’instant : placez le point à la main.');
         });
 
         it('says nothing for a request a newer one replaced', async () => {

@@ -785,7 +785,7 @@
       "default_value": "",
       "type": "text",
       "label": "Campagne de réinscription : dernière année cible ouverte",
-      "description": "Suivi interne de l'année cible d'une campagne réellement ouverte, même manuellement et sans e-mail. Distingue une fermeture d'une campagne à venir sans modifier les déclenchements programmés. Non modifiable.",
+      "description": "Suivi interne de l'année cible d'une campagne réellement ouverte, même manuellement et sans e-mail. Distingue une fermeture d'une campagne à venir sans modifier les déclenchements programmés, et réserve l'interrupteur « Campagne ouverte » à cette année-là. Non modifiable.",
       "editable": false
     },
     {
@@ -1041,7 +1041,7 @@
       "default_value": "0",
       "type": "boolean",
       "label": "Campagne de réinscription ouverte",
-      "description": "Interrupteur manuel de forçage : quand il est actif, la campagne est ouverte quelles que soient les dates programmées ci-dessus. Sert à ouvrir plus tôt, ou à rouvrir après la fermeture pour une famille en retard."
+      "description": "Interrupteur manuel de forçage : quand il est actif, la campagne est ouverte quelles que soient les dates programmées ci-dessus. Sert à ouvrir plus tôt, ou à rouvrir après la fermeture pour une famille en retard. Il ne vaut que pour l'année visée au moment où il a été activé : au changement d'année publique, la campagne s'arrête sans e-mail de clôture, et celle de l'année suivante reste fermée tant qu'on ne l'ouvre pas."
     },
     {
       "key": "registration_reenrollment_reminder_1_days",

@@ -198,6 +198,33 @@ class AutomaticAcceptanceServiceTest extends TestCase
     }
 
     /**
+     * Issue #1456: an acceptance the site takes itself carries no account
+     * — not on its status change, not as the request's last decision,
+     * which is dated and reads « automatique » — and writes none of the
+     * staff's own lines (the dialog's decision, a bulk action, a note).
+     */
+    public function testAnAutomaticAcceptanceCarriesNoAccount(): void
+    {
+        $this->seedMockupDataSet();
+
+        $this->service()->run();
+
+        $accounts = $this->pdo->query(
+            "SELECT user_account_id FROM event_log WHERE event_type = 'registration_request_status_changed'"
+        )->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertSame(array_fill(0, 6, null), $accounts);
+        foreach ($this->autoAcceptedIds() as $id) {
+            $request = $this->requests->findById($id);
+            $this->assertNotNull($request->decidedAt, "#{$id}");
+            $this->assertNull($request->decidedByUserAccountId, "#{$id}");
+            $this->assertTrue($request->lastDecisionIsAutomatic(), "#{$id}");
+        }
+        foreach (['registration_request_decided', 'registration_bulk_action', 'registration_request_note_saved'] as $type) {
+            $this->assertSame([], $this->journalContexts($type), $type);
+        }
+    }
+
+    /**
      * Ten places, six taken, « Oui » up to 70 % and « Peut-être » up to
      * 80 %: two ranked requests are « Oui » (60 %, 70 %), then
      * « Peut-être » (80 %), then « Non » (90 %) — the pass accepts the two

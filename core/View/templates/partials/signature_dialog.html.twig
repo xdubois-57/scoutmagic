@@ -46,6 +46,11 @@
   adds attributes to the form — a page whose script turns forms into
   fetches passes what makes it stand aside (Locations: `data-async: 'off'`),
   since an open dialog does not survive its panels being re-rendered.
+  `confirmation` (a sentence, optional) adds a required box above the
+  signature, posted as `<confirmation_name>=1` (`confirmation_name`,
+  default `confirmed`): what the signer must state before signing, which
+  the module checks again on the server — Locations, without Ghostscript,
+  asks the manager to confirm the copy as they opened it (issue #1532).
   `submit_label` names the footer button (default « Signer le document »):
   « Ma signature » records a signature rather than signing anything, and
   says « Enregistrer la signature » (issue #1356). An attribute
@@ -79,6 +84,8 @@
     manage_return: manage_return|default(''),
     form_attributes: form_attributes|default({}),
     submit_label: submit_label|default('Signer le document'),
+    confirmation: confirmation|default(''),
+    confirmation_name: confirmation_name|default('confirmed'),
 } only %}
     {% block body %}
         <form method="post" action="{{ action }}" id="{{ form_id }}" enctype="multipart/form-data"
@@ -89,6 +96,13 @@
             {% for name, value in fields %}
                 <input type="hidden" name="{{ name }}" value="{{ value }}">
             {% endfor %}
+            {% if confirmation %}
+                <div class="form-check mb-3" data-signature-confirmation>
+                    <input class="form-check-input" type="checkbox" name="{{ confirmation_name }}" value="1"
+                           id="{{ id }}-confirmation" required>
+                    <label class="form-check-label" for="{{ id }}-confirmation">{{ confirmation }}</label>
+                </div>
+            {% endif %}
             {% include 'partials/signature_fields.html.twig' with {
                 id: id,
                 witness: witness,

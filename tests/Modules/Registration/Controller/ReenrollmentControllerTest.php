@@ -28,6 +28,7 @@ use Modules\Registration\Repository\SectionTransferRepository;
 use Modules\Registration\Service\PassageService;
 use Modules\Registration\Service\ReenrollmentCampaignService;
 use Modules\Registration\Service\ReenrollmentFormService;
+use Modules\Registration\Service\ReenrollmentMenuHookService;
 use Modules\Registration\Service\ReenrollmentService;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
@@ -63,6 +64,8 @@ class ReenrollmentControllerTest extends TestCase
     private ReenrollmentRepository $repository;
     private SettingService $settingService;
     private ReenrollmentCampaignService $campaign;
+    private ReenrollmentFormService $formService;
+    private ScoutYearResolver $scoutYearResolver;
     private int $currentYearId;
     private int $targetYearId;
     private int $louveteauxA;
@@ -176,9 +179,11 @@ class ReenrollmentControllerTest extends TestCase
         $this->settingService->setInternal(ReenrollmentCampaignService::SETTING_CLOSE_AT, '05-15', 'registration');
         $this->campaign->open();
 
+        $this->formService = new ReenrollmentFormService($memberService, $passageService, $reenrollmentService);
+        $this->scoutYearResolver = $scoutYearResolver;
         $this->controller = new ReenrollmentController(
             $twig,
-            new ReenrollmentFormService($memberService, $passageService, $reenrollmentService),
+            $this->formService,
             $reenrollmentService,
             $scoutYearResolver,
             $scoutYearService,
@@ -522,6 +527,9 @@ class ReenrollmentControllerTest extends TestCase
     {
         $year = (int) \Core\Config\AppClock::now()->format('Y') - 1;
         $this->useCampaignForYear($year);
+        // Opened for THIS target year: the fixture's opening was for the
+        // year before the public year moved, and opens nothing now (#1435).
+        $this->campaign->open();
         $memberId = $this->createAnime('Alix', ($year - 10) . '-06-01', $this->louveteauxA, self::PARENT_EMAIL);
         AuthSession::login(1, self::PARENT_EMAIL, 'identified');
         $this->controller->save($this->post([
@@ -618,6 +626,66 @@ class ReenrollmentControllerTest extends TestCase
             $response->getStatusCode(),
             $this->repository->findAnswer($memberId, $this->targetYearId)?->isReenrolled(),
             \Core\Http\FlashMessage::get(),
+        ]);
+    }
+
+    /**
+     * Issue #1435. The switch was turned on for 2027-2028, and the public
+     * year then became 2027-2028 while it was still on — a campaign reopened
+     * for a late family, or a close the hourly pass missed. Nobody opened
+     * 2028-2029's campaign: the page offers no form, the save is refused,
+     * and the « il ne revient pas » never reaches the departure box of the
+     * year that has just started.
+     */
+    public function testASwitchLeftOnAcrossTheYearChangeOpensNothingForTheNextYear(): void
+    {
+        $this->assertTrue($this->campaign->isOpen(), 'the fixture opened 2027-2028');
+        $this->useCampaignForYear(2028);
+        $memberId = $this->createAnime('Alix', '2018-06-01', $this->louveteauxA, self::PARENT_EMAIL);
+        AuthSession::login(1, self::PARENT_EMAIL, 'identified');
+
+        $body = $this->page();
+        $response = $this->controller->save($this->post([
+            'member_id' => (string) $memberId,
+            'decision' => 'leaving',
+        ]), []);
+        $leaving = $this->pdo->query(
+            'SELECT leaving FROM member_years WHERE member_id = ' . $memberId . ' AND scout_year_id = ' . $this->currentYearId
+        )->fetchColumn();
+
+        $this->assertSame([false, false, 302, null, 0, 'error'], [
+            $this->campaign->isOpen(),
+            str_contains($body, 'class="reenrollment-form"'),
+            $response->getStatusCode(),
+            $this->repository->findAnswer($memberId, $this->targetYearId),
+            (int) $leaving,
+            \Core\Http\FlashMessage::get()['type'] ?? null,
+        ]);
+    }
+
+    /**
+     * Issue #1435, the menu. The same switch left on across the year
+     * change: with no dates set there is no campaign at all and no entry;
+     * with dates, the entry leads to the read-only page and asks for no
+     * answer.
+     */
+    public function testASwitchLeftOnAcrossTheYearChangeOffersNothingInTheMenu(): void
+    {
+        $this->useCampaignForYear(2028);
+        $this->createAnime('Alix', '2018-06-01', $this->louveteauxA, self::PARENT_EMAIL);
+        $menu = new ReenrollmentMenuHookService(
+            $this->formService,
+            $this->scoutYearResolver,
+            new ScoutYearService($this->pdo),
+            $this->campaign
+        );
+
+        $withDates = $menu->getMenuEntries(self::PARENT_EMAIL);
+        $this->settingService->setInternal(ReenrollmentCampaignService::SETTING_OPEN_AT, '', 'registration');
+
+        $this->assertSame(['Campagne clôturée', []], [
+            $withDates[0]->subtitle ?? null,
+            $menu->getMenuEntries(self::PARENT_EMAIL),
         ]);
     }
 

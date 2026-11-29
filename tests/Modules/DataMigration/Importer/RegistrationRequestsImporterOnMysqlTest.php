@@ -98,7 +98,8 @@ final class RegistrationRequestsImporterOnMysqlTest extends TestCase
                 $this->decisionEmails,
                 $this->secondaryEmails,
                 new SettingService(new SettingRepository($this->pdo)),
-                $this->journal
+                $this->journal,
+                RegistrationTestHelper::existingMemberGuard($this->pdo, $encryption)
             ),
             $scoutYears,
             new SectionByDeskCode(new SectionService(

@@ -85,17 +85,64 @@ class DeliveryRepositoryTest extends TestCase
         $this->assertSame([$family => [$aliceTarget, $bobTarget]], $this->repository->findTargetIdsByEmail($this->emailId));
     }
 
-    public function testTheUnsubscribeTokenIsVerifiedAgainstItsHashOnly(): void
+    public function testTheUnsubscribeTokenIsDerivedFromTheMessageAndVerifiedInConstantTime(): void
     {
         $id = $this->repository->create($this->emailId, 'a@test.be');
-        $this->assertNull($this->repository->verifyUnsubscribeToken($id, 'anything'), 'no token minted yet');
+        $other = $this->repository->create($this->emailId, 'b@test.be');
+        $delivery = $this->repository->findById($id);
+        $this->assertNotNull($delivery);
+        $this->assertNull($this->repository->verifyUnsubscribeToken($id, 'anything'));
 
-        $raw = CapabilityToken::generate();
-        $this->repository->setUnsubscribeTokenHash($id, CapabilityToken::hash($raw));
-
+        $raw = $this->repository->unsubscribeTokenFor($delivery);
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $raw);
+        $this->assertSame($raw, $this->repository->unsubscribeTokenFor($delivery), 'the same on every call');
         $this->assertSame($id, $this->repository->verifyUnsubscribeToken($id, $raw)?->id);
         $this->assertNull($this->repository->verifyUnsubscribeToken($id, $raw . 'x'));
-        $this->assertNull($this->repository->verifyUnsubscribeToken($id + 1, $raw));
+        $this->assertNull($this->repository->verifyUnsubscribeToken($id, ''));
+        $this->assertNull($this->repository->verifyUnsubscribeToken($other, $raw));
+        $this->assertNull($this->repository->verifyUnsubscribeToken($id + 100, $raw));
+
+        // Nothing of the token is stored: the legacy hash column stays empty.
+        $stmt = $this->pdo->prepare('SELECT unsubscribe_token_hash FROM mass_mail_deliveries WHERE id = ?');
+        $stmt->execute([$id]);
+        $this->assertNull($stmt->fetchColumn());
+    }
+
+    /**
+     * The same message id under another email (an id reused after its row
+     * went) is another token: the email's id is part of what is derived.
+     */
+    public function testTheTokenIsBoundToTheEmailAsWellAsToTheMessageId(): void
+    {
+        $id = $this->repository->create($this->emailId, 'a@test.be');
+        $delivery = $this->repository->findById($id);
+        $this->assertNotNull($delivery);
+        $sameIdOtherEmail = new Delivery($id, $this->emailId + 1, null, 'a@test.be', null, Delivery::STATUS_SENT,
+            null, null, 0, '2026-01-01 00:00:00');
+
+        $this->assertNotSame(
+            $this->repository->unsubscribeTokenFor($delivery),
+            $this->repository->unsubscribeTokenFor($sameIdOtherEmail)
+        );
+    }
+
+    /** A message sent before issue #1514: its stored hash still opens it. */
+    public function testALegacyStoredHashStillVerifies(): void
+    {
+        $id = $this->repository->create($this->emailId, 'a@test.be');
+        $legacy = CapabilityToken::generate();
+        $this->pdo->prepare('UPDATE mass_mail_deliveries SET unsubscribe_token_hash = ? WHERE id = ?')
+            ->execute([CapabilityToken::hash($legacy), $id]);
+        $delivery = $this->repository->findById($id);
+        $this->assertNotNull($delivery);
+
+        $this->assertSame($id, $this->repository->verifyUnsubscribeToken($id, $legacy)?->id);
+        $derived = $this->repository->unsubscribeTokenFor($delivery);
+        $this->assertSame($id, $this->repository->verifyUnsubscribeToken($id, $derived)?->id);
+        $this->assertNull(
+            $this->repository->verifyUnsubscribeToken($id, CapabilityToken::hash($legacy)),
+            'the stored hash is not itself a token'
+        );
     }
 
     public function testFindOldestPendingRespectsLimitAndFifoOrder(): void
@@ -131,7 +178,7 @@ class DeliveryRepositoryTest extends TestCase
         $this->assertSame(Delivery::STATUS_SENT, $delivery?->status);
         $this->assertSame(1, $delivery->attempts);
         $this->assertNotNull($delivery->sentAt);
-        $this->assertFalse($this->repository->hasPending($this->emailId));
+        $this->assertFalse($this->repository->hasUnsettled($this->emailId));
     }
 
     public function testRecordSendFailureMarksErrorWithMessageAndIncrementsAttempts(): void
@@ -150,13 +197,26 @@ class DeliveryRepositoryTest extends TestCase
     {
         $id = $this->repository->create($this->emailId, 'a@test.be', Delivery::STATUS_ERROR, 'Adresse invalide');
 
-        $this->repository->resend($id);
+        $this->assertTrue($this->repository->resend($id));
 
         $delivery = $this->repository->findById($id);
         $this->assertSame(Delivery::STATUS_PENDING, $delivery?->status);
         $this->assertNull($delivery->errorMessage);
         $this->assertSame(1, $delivery->attempts);
-        $this->assertTrue($this->repository->hasPending($this->emailId));
+        $this->assertTrue($this->repository->hasUnsettled($this->emailId));
+    }
+
+    /** A message the core's deferred queue holds is not put back by the write itself (issue #1454). */
+    public function testResendLeavesADeferredMessageAloneUnlessItsOutcomeWasLost(): void
+    {
+        $id = $this->repository->create($this->emailId, 'a@test.be');
+        $this->repository->recordDeferred($id);
+
+        $this->assertFalse($this->repository->resend($id));
+        $this->assertSame(Delivery::STATUS_DEFERRED, $this->repository->findById($id)?->status);
+
+        $this->assertTrue($this->repository->resend($id, lostDeferred: true));
+        $this->assertSame(Delivery::STATUS_PENDING, $this->repository->findById($id)?->status);
     }
 
     public function testCountGroupedByStatusCountsMessages(): void
@@ -167,7 +227,7 @@ class DeliveryRepositoryTest extends TestCase
 
         $counts = $this->repository->countGroupedByStatus($this->emailId);
 
-        $this->assertSame(['pending' => 1, 'sent' => 1, 'error' => 1, 'unknown' => 0, 'total' => 3], $counts);
+        $this->assertSame(['pending' => 1, 'sent' => 1, 'error' => 1, 'unknown' => 0, 'deferred' => 0, 'total' => 3], $counts);
         $this->assertCount(3, $this->repository->findByEmailId($this->emailId));
     }
 }

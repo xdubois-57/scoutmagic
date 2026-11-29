@@ -16,16 +16,22 @@ namespace Modules\Finance\Service;
  * $accounts holds one entry per site account that received the file's
  * lines, in the order the file names them; $skipped one per account IBAN
  * of the file whose lines were set aside, with the reason.
+ *
+ * $failedSteps names the steps after the commit that failed
+ * (ImportService::STEP_*): the lines are in, what those steps do is not
+ * yet, and the page says so instead of an error page (issue #1455).
  */
 final class ImportResult
 {
     /**
      * @param list<AccountImportOutcome> $accounts
      * @param list<SkippedAccount> $skipped
+     * @param list<string> $failedSteps
      */
     public function __construct(
         public readonly array $accounts,
-        public readonly array $skipped = []
+        public readonly array $skipped = [],
+        public readonly array $failedSteps = []
     ) {
     }
 

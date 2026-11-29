@@ -3465,6 +3465,10 @@ $attentionProviders = [
         // superadmins only (issue #1358).
         \Core\Alert\AlertSurfaces::superadminOnlyKeys()
     ),
+    // A type that must leave the site — the operational alerts — that no
+    // active account receives by any channel any more (issue #1579): the
+    // alert would trip and reach nobody, and nothing else would say so.
+    new \Core\Notification\NotificationReachAttentionProvider($notificationService),
     new \Core\Member\Duplicate\DuplicateAttentionProvider(
         new \Core\Member\Duplicate\DuplicateMemberRepository($pdo, $encryptionService)
     ),
@@ -4537,6 +4541,16 @@ $router->addRoute(
     '/account/sign-out-everywhere',
     AccountController::class,
     'signOutEverywhere',
+    'identified'
+);
+// The notification devices and the secondary addresses « Mon compte »
+// lists beside « Déconnecter partout » (issue #1531), each removed on its own.
+$router->addRoute('POST', '/account/push-devices/delete', AccountController::class, 'removePushDevice', 'identified');
+$router->addRoute(
+    'POST',
+    '/account/secondary-emails/delete',
+    AccountController::class,
+    'removeSecondaryEmail',
     'identified'
 );
 $router->addRoute('POST', '/account/photo/delete', AccountController::class, 'deletePhoto', 'identified');
@@ -6689,6 +6703,13 @@ $householdRepository = new \Core\Member\Household\HouseholdRepository($pdo, $enc
 $householdRegistrationCountForOthers = null;
 if ($isEnabled('registration')) {
     \Core\Debug\RequestTimeline::mark('module_registration');
+    // A merge brings the reenrollment answers, passage notes and the
+    // rest of the module's rows along (issue #1462).
+    $registerMemberMergeListener(new \Modules\Registration\Service\RegistrationMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService,
+        new \Modules\Registration\Repository\PassageNoteRepository($pdo, $encryptionService)
+    ));
     $householdRegistrationCountForOthers = new \Modules\Registration\Service\HouseholdRegistrationCountService(
         new \Modules\Registration\Repository\RegistrationRequestRepository(
             $pdo,
@@ -7053,6 +7074,7 @@ $webAuthnService = new WebAuthnService(
     (string) ($settingService->get('site_name') ?: 'Unité scoute'),
     $webAuthnBaseUrl
 );
+$webAuthnService->setJournalService($journalService);
 
 $authController = new AuthController(
     $twig,
@@ -7086,9 +7108,30 @@ $accountSecurityAlertService = new \Core\Security\AccountSecurityAlertService(
 $accountAccessRevoker = new \Core\Security\AccountAccessRevoker(
     $webAuthnCredentialRepo,
     new \Core\Contact\Device\DeviceCredentialRepository($pdo),
-    $journalService
+    $journalService,
+    // And every device registered for its push notifications (issue #1531).
+    $notificationService
 );
 $passwordResetService->setAccessRevoker($accountAccessRevoker);
+// The secondary addresses on the member records an account reaches, which
+// « Déconnecter partout » and the reset page list without removing them
+// (issue #1531); and who hears about one added or confirmed, and about the
+// super-admin right granted or withdrawn.
+$accountSecondaryEmailService = new \Core\Member\AccountSecondaryEmailService(
+    $memberService,
+    $memberEmailRepository,
+    $memberEmailService
+);
+$passwordResetService->setSecondaryEmails($accountSecondaryEmailService);
+// The new-device alert budget, claimed atomically per account (issue #1531).
+$accountSecurityAlertService->setPushDeviceAlertSlots(new \Core\Security\SecurityAlertSlotRepository($pdo));
+$memberEmailService->setSecurityAlerts(
+    $accountSecurityAlertService,
+    // At most a few alerts a day per member (issue #1531).
+    new \Core\Member\MemberEmailAlertLogRepository($pdo)
+);
+$securityAlertSlots = new \Core\Security\SecurityAlertSlotRepository($pdo);
+$superAdminService->setSecurityAlerts($accountSecurityAlertService, $securityAlertSlots);
 $frontController->registerController(
     AccountController::class,
     new AccountController(
@@ -7100,7 +7143,9 @@ $frontController->registerController(
         $seenHelpTopicRepository,
         $personalSignatureService,
         $accountSecurityAlertService,
-        $accountAccessRevoker
+        $accountAccessRevoker,
+        $accountSecondaryEmailService,
+        $notificationService
     )
 );
 $frontController->registerController(
@@ -7185,12 +7230,21 @@ $frontController->registerController(
 );
 $frontController->registerController(
     PushSubscriptionController::class,
+    // The throttle budgets registrations per account (issue #1529); the
+    // alert service tells the holder about a new notification device
+    // (issue #1531).
     new PushSubscriptionController(
         $twig,
         $notificationService,
         $journalService,
         new \Core\Notification\PushSubscriptionThrottle(
             new \Core\Notification\PushSubscriptionRequestLogRepository($pdo)
+        ),
+        new \Core\Notification\PushDeviceRegistration(
+            $notificationService,
+            $journalService,
+            $pdo,
+            $accountSecurityAlertService
         )
     )
 );
@@ -7358,7 +7412,14 @@ $frontController->registerController(
         $remoteBackupDestination,
         $storageLocationService,
         // What the site depends on at the host, for Santé de l'hébergement.
-        new \Core\Maintenance\Health\HostHealth($storagePath, $settingService, $backupService, $connection->getPdo())
+        // __DIR__ also says where the installer's leftovers would be (#1582).
+        new \Core\Maintenance\Health\HostHealth(
+            $storagePath,
+            $settingService,
+            $backupService,
+            $connection->getPdo(),
+            __DIR__
+        )
     )
 );
 $frontController->registerController(VersionController::class, new VersionController($twig, $storagePath));
@@ -8097,6 +8158,11 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
 }
 
 if ($isEnabled('sos_staff')) {
+    // A merge brings the on-call planning and the default number along (issue #1462).
+    $registerMemberMergeListener(new \Modules\SosStaff\Service\SosMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
+    ));
     \Core\Debug\RequestTimeline::mark('module_sos_staff');
     $sosProviderCredentialRepo = new \Modules\SosStaff\Repository\ProviderCredentialRepository(
         $pdo,
@@ -8211,6 +8277,11 @@ if ($isEnabled('sos_staff')) {
 }
 
 if ($isEnabled('attestations')) {
+    // A merge brings the lines of a batch being prepared along (issue #1462).
+    $registerMemberMergeListener(new \Modules\Attestations\Service\AttestationMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
+    ));
     \Core\Debug\RequestTimeline::mark('module_attestations');
     $attestationBatchRepository = new \Modules\Attestations\Repository\BatchRepository($connection);
     $attestationLineRepository = new \Modules\Attestations\Repository\BatchLineRepository(
@@ -8924,6 +8995,11 @@ $financeAccountForOthers = null;
 ))->ensure();
 
 if ($isEnabled('finance')) {
+    // A merge brings what a family owes along (issue #1462).
+    $registerMemberMergeListener(new \Modules\Finance\Service\FinanceMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
+    ));
     \Core\Debug\RequestTimeline::mark('module_finance');
     $financeFiscalYearRepo = new \Modules\Finance\Repository\FiscalYearRepository($pdo, $scoutYearService);
     $financeAccountRepo = new \Modules\Finance\Repository\AccountRepository($pdo, $encryptionService);
@@ -8988,12 +9064,16 @@ if ($isEnabled('finance')) {
     // §7.5), same instance reused for RGPD content generation above —
     // the AI-assisted matching fallback degrades to rule-based-only
     // whenever it's null/unavailable.
+    // A match for a receipt nobody vouched for is proposed there, never
+    // applied (#1526); the receipts page answers it.
+    $financeMatchProposalRepo = new \Modules\Finance\Repository\ReceiptMatchProposalRepository($pdo);
     $financeReceiptMatchingService = new \Modules\Finance\Service\ReceiptMatchingService(
         $financeAttachmentRepo,
         $financeTransactionRepo,
         $financeTransactionAttachmentRepo,
         $journalService,
         $llmConnectorForOthers,
+        proposals: $financeMatchProposalRepo,
     );
 
     // Optional dependency on the llm_connector module (ARCHITECTURE.md
@@ -9044,6 +9124,11 @@ if ($isEnabled('finance')) {
         $financeAccountVisibility
     );
 
+    // The journal lines of an import and of the hand-made allocation
+    // changes (issue #1455), one instance for every finance class that
+    // writes them.
+    $financeJournal = new \Modules\Finance\Service\FinanceJournal($journalService);
+
     $financeImportService = new \Modules\Finance\Service\ImportService(
         $pdo,
         $encryptionService,
@@ -9057,7 +9142,8 @@ if ($isEnabled('finance')) {
         $financeBalanceService,
         $financeReceiptMatchingService,
         $financeBulkCategorizationService,
-        $financeAllocationService
+        $financeAllocationService,
+        $financeJournal
     );
     $financeEncryptedFileStorage = new \Core\File\EncryptedFileStorageService(
         $fileRepository,
@@ -9178,7 +9264,7 @@ if ($isEnabled('finance')) {
                         $sectionStaffAuthorizationService,
                         $financeAccountRepo,
                         $authorizationScoutYear->id,
-                        // The staff of the year the mail was sent (#1342).
+                        // Turns the reception date into its year (#1342, #1526).
                         $scoutYearService
                     ),
                     new \Modules\Finance\Mail\ForwardedSenderExtractor(),
@@ -9229,7 +9315,20 @@ if ($isEnabled('finance')) {
                     // the deferred pass. It does file receipts, though — when
                     // a treasurer confirms a proposition — and says what
                     // became of each one, as the relève does (#1406).
-                    trace: new \Modules\Finance\Mail\MailReceiptTrace($journalService)
+                    trace: new \Modules\Finance\Mail\MailReceiptTrace($journalService),
+                    // Whether a receipt filed from here may be matched to a
+                    // movement without a treasurer (#1526). A treasurer's
+                    // confirmation files as a person and needs none; an
+                    // association nobody made on this path does.
+                    senderTrust: new \Modules\Finance\Mail\SenderTrust(
+                        new \Modules\Finance\Repository\SenderStaffRepository(
+                            $pdo,
+                            $encryptionService,
+                            $memberEmailRepository,
+                            $badgeRepository
+                        ),
+                        $scoutYearService
+                    )
                 )
         );
 
@@ -9310,7 +9409,7 @@ if ($isEnabled('finance')) {
     );
     $frontController->registerController(
         \Modules\Finance\Controller\ConfigController::class,
-        new \Modules\Finance\Controller\ConfigController($twig, $financeService, $schedulerService)
+        new \Modules\Finance\Controller\ConfigController($twig, $financeService)
     );
     $frontController->registerController(
         \Modules\Finance\Controller\ConfigAccountController::class,
@@ -9368,7 +9467,8 @@ if ($isEnabled('finance')) {
     $financeExpectedReceivableForOthers = new \Modules\Finance\Service\ExpectedReceivableService(
         $financeExpectedReceivableRepo,
         $financeAllocationService,
-        $financeCategoryRepo
+        $financeCategoryRepo,
+        $financeJournal
     );
     $financeSepaQrCodeForOthers = new \Modules\Finance\Service\SepaQrCodeService();
     $financeAccountForOthers = new \Modules\Finance\Service\FinanceAccountService(
@@ -9463,7 +9563,16 @@ if ($isEnabled('finance')) {
             // (§7.5): null without `inbound_mail`, and no block then.
             $inboundMailForOthers,
             // Where a receipt that arrived by e-mail came from (#1342).
-            new \Modules\Finance\Repository\ReceiptMailSourceRepository($pdo)
+            new \Modules\Finance\Repository\ReceiptMailSourceRepository($pdo),
+            // The matches only proposed, answered in « Courrier à trier »
+            // (#1526).
+            new \Modules\Finance\Service\ReceiptMatchProposalService(
+                $financeMatchProposalRepo,
+                $financeAttachmentRepo,
+                $financeTransactionRepo,
+                $financeReceiptService,
+                $journalService
+            )
         )
     );
     $frontController->registerController(
@@ -9553,7 +9662,8 @@ if ($isEnabled('finance')) {
                 $memberAccountResolver,
                 $memberService,
                 $memberYearRepo,
-                $notificationService
+                $notificationService,
+                $financeJournal
             ),
             $financeService,
             $financeAllocationService,
@@ -9567,19 +9677,26 @@ if ($isEnabled('finance')) {
                 new \Core\Pdf\DocumentPdfService(),
                 $twig
             ),
-            $scoutYearService
+            $scoutYearService,
+            $financeJournal
         );
 
     // The family side (ARCHITECTURE.md §8.85): the payment block on a
     // member's own page and the homepage band summarising a whole
     // family's open demands. One service for both, because they are one
     // question asked at two scales.
+    // Which campaign a receivable belongs to, and whether that campaign
+    // still asks (issue #1436) — one answer for the member page, the home
+    // band and the public QR, so the three can never disagree.
+    $financeReceivableCampaigns = new \Modules\Finance\Service\ReceivableCampaigns(
+        $financeCampaignRowRepo,
+        $financeCampaignRepo
+    );
     $financeFamilyPaymentService = new \Modules\Finance\Service\FamilyPaymentService(
         $financeExpectedReceivableRepo,
         $financeAllocationService,
         $financeAccountRepo,
-        $financeCampaignRowRepo,
-        $financeCampaignRepo,
+        $financeReceivableCampaigns,
         $financeStatementImportRepo,
         $financeQrTokenService,
         $memberService,
@@ -9600,6 +9717,7 @@ if ($isEnabled('finance')) {
             $financeAccountRepo,
             $financeAllocationService,
             $financeQrTokenService,
+            $financeReceivableCampaigns,
             $financeSepaQrCodeForOthers
         )
     );
@@ -9629,7 +9747,8 @@ if ($isEnabled('finance')) {
                 $financeAccountRepo,
                 $financeAccountVisibility,
                 static fn(array $memberIds): array => $memberService->findNamesForMembers($memberIds)
-            )
+            ),
+            $financeJournal
         )
     );
 
@@ -9763,7 +9882,10 @@ if ($isEnabled('mass_mail')) {
         // The original sender of an email imported from a former site,
         // shown as is (data_migration, D6). Display only: the read-only
         // lock is the email's own imported_at.
-        $massMailImportedEmailRepo
+        $massMailImportedEmailRepo,
+        // Whether a message still « en attente chez le fournisseur » is
+        // really in the core's deferred queue (issue #1454).
+        new \Core\Mail\Transport\DeferredMailRepository($pdo, $encryptionService)
     );
 
     // « L'envoi … est à l'arrêt » (issue #1443): a mailing still shown
@@ -10461,6 +10583,14 @@ if ($isEnabled('gallery')) {
 // module is off, and the « Groupe de discussion » destination disappears.
 $groupsPublisherForOthers = null;
 if ($isEnabled('groups')) {
+    // A merge brings explicit memberships, messages and reactions along
+    // (issue #1462).
+    $registerMemberMergeListener(new \Modules\Groups\Service\GroupMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        new \Modules\Groups\Repository\PollRepository($pdo),
+        new \Modules\Groups\Repository\GroupMemberRepository($pdo),
+        $journalService
+    ));
     \Core\Debug\RequestTimeline::mark('module_groups');
     // Reported messages no moderator has answered, on the attention page
     // only while the module is on (#718 § C point 6).
@@ -11228,6 +11358,11 @@ if ($isEnabled('test_tools')) {
 // (ARCHITECTURE.md §7.5); null while camps is off.
 $campsPlaceImportWriterForOthers = null;
 if ($isEnabled('camps')) {
+    // A merge brings who booked and who reviewed a camp along (issue #1462).
+    $registerMemberMergeListener(new \Modules\Camps\Service\CampMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
+    ));
     \Core\Debug\RequestTimeline::mark('module_camps');
     $campsPlaceRepo = new \Modules\Camps\Repository\PlaceRepository($pdo);
     $campsCampRepo = new \Modules\Camps\Repository\CampRepository($pdo, $encryptionService);
@@ -11372,6 +11507,35 @@ if ($isEnabled('camps')) {
     // instead of restarting. The arming below is seed() and not rearm()
     // for the reason §8.5 gives: one place left to geocode and a pass
     // already `processing` it is a live chain, not an absent one.
+    //
+    // One-time reprise (issue #1491), BEFORE that guard so the requeued
+    // places are seeded on the same page load: until then a geocoding
+    // service that did not answer was stamped exactly like an address it
+    // does not know, so a place marked during an outage was never tried
+    // again. The two cannot be told apart afterwards, so every automatic
+    // place without a point is requeued once — an unknown address costs
+    // one more request at the task's pace. Same shape as
+    // member_section_periods_backfilled.
+    if ($settingService->get('camps_unplaced_places_requeued') !== '1') {
+        $settingService->register(
+            'camps_unplaced_places_requeued',
+            '0',
+            'boolean',
+            'Lieux de camp sans coordonnées remis en file',
+            'Indique si les lieux de camp marqués « adresse non reconnue » avant la distinction entre adresse '
+                . 'inconnue et service indisponible ont été remis une fois dans la file de géocodage.',
+            null,
+            null,
+            null,
+            false,
+            999
+        );
+
+        $campsPlaceRepo->requeuePlacesWithoutPoint();
+
+        $settingRepo->updateValue(null, 'camps_unplaced_places_requeued', '1');
+        $settingService->clearCache();
+    }
     if ($campsPlaceRepo->countPendingGeocoding() > 0) {
         $schedulerService->seed(
             'camps',
@@ -12199,8 +12363,16 @@ if ($isEnabled('registration')) {
         $settingService,
         $journalService
     );
+    // Issue #1518: a child who is already a member re-enrols, and is never
+    // filed as a new request — on the public form and on the import of an
+    // old site's requests alike.
+    $registrationExistingMemberGuard = new \Modules\Registration\Service\ExistingMemberGuard(
+        $registrationImportedMemberRepo,
+        $scoutYearResolver
+    );
     $registrationService = new \Modules\Registration\Service\RegistrationService(
         $registrationRequestRepo,
+        $registrationExistingMemberGuard,
         $registrationYearCodeRepo,
         $scoutYearResolver,
         $scoutYearService,
@@ -12258,7 +12430,8 @@ if ($isEnabled('registration')) {
         $registrationDecisionEmailRepo,
         $registrationSecondaryEmailRepo,
         $settingService,
-        $journalService
+        $journalService,
+        $registrationExistingMemberGuard
     );
     $registrationDecisionEmailService = new \Modules\Registration\Service\DecisionEmailService(
         $registrationDecisionEmailRepo,
@@ -12415,7 +12588,8 @@ if ($isEnabled('registration')) {
             $scoutYearResolver,
             $scoutYearService,
             $memberService,
-            $registrationDecisionService
+            $registrationDecisionService,
+            $userAccountRepo
         )
     );
     // The fiche's « E-mail de décision » buttons (issue #843, IT-08):
@@ -12557,7 +12731,17 @@ if ($isEnabled('registration')) {
             // reenrollment form's are.
             $registrationReenrollmentService,
             $registrationReenrollmentRepository,
-            $journalService
+            $journalService,
+            // #1575 review: the « enfant déjà membre » refusal tells whether
+            // a child is a member, so it is capped per account and per
+            // address — at the cap, every submission is refused alike.
+            new \Modules\Registration\Service\ExistingMemberProbeLimiter(
+                $pdo,
+                $registrationExistingMemberGuard,
+                new \Modules\Registration\Repository\ExistingMemberRefusalRepository($pdo),
+                $encryptionService,
+                $journalService
+            )
         )
     );
 
@@ -12810,7 +12994,8 @@ if ($isEnabled('registration')) {
             new \Core\Mail\Feedback\Bounce\BounceService(
                 new \Core\Mail\Feedback\Bounce\BounceStateRepository($pdo, $encryptionService)
             ),
-            new \Modules\MassMail\Repository\ImportedEmailRepository($pdo, $encryptionService)
+            new \Modules\MassMail\Repository\ImportedEmailRepository($pdo, $encryptionService),
+            new \Core\Mail\Transport\DeferredMailRepository($pdo, $encryptionService)
         );
         $frontController->registerController(
             \Modules\MassMail\Controller\MassMailController::class,
@@ -12863,7 +13048,8 @@ if ($isEnabled('registration')) {
     // via ModuleManager::getTaskHandler()), only this one-time nudge.
     $schedulerService->seed('registration', 'purge_registration_requests', 'daily', new DateTimeImmutable());
     // And for the daily sweep of registration_confirmation_sends (Task\
-    // PurgeConfirmationSendsHandler, issue #1126).
+    // PurgeConfirmationSendsHandler, issue #1126) — which also sweeps
+    // registration_existing_member_refusals (#1575 review).
     $schedulerService->seed('registration', 'purge_confirmation_sends', 'daily', new DateTimeImmutable());
     // Same again for the Passage auto-assignment (Task\
     // AutoAssignPassageHandler) — it used to run inside PassageController::
@@ -12910,6 +13096,11 @@ if ($isEnabled('registration')) {
 // reusing its locals would only mean a forward reference nothing can prove
 // is defined. Both are stateless wrappers around the same PDO handle.
 if ($isEnabled('rental')) {
+    // A merge brings the assets managed and every « by » column along (issue #1462).
+    $registerMemberMergeListener(new \Modules\Rental\Service\RentalMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
+    ));
     \Core\Debug\RequestTimeline::mark('module_rental');
     // The year an authorization question about the CALLER is asked in on
     // this module's screens: the year they are served, preview excluded
@@ -13717,6 +13908,11 @@ if ($isEnabled('leadership')) {
 }
 
 if ($isEnabled('fees')) {
+    // A merge brings the people matched on a federation invoice along (issue #1462).
+    $registerMemberMergeListener(new \Modules\Fees\Service\FeesMergeListener(
+        new \Core\Member\Duplicate\MergeRowRepository($pdo),
+        $journalService
+    ));
     \Core\Debug\RequestTimeline::mark('module_fees');
     $feesImportRepo = new \Modules\Fees\Repository\FeesImportRepository($pdo);
     $feesIgnoredHouseholdRepo = new \Modules\Fees\Repository\IgnoredHouseholdRepository($pdo, $encryptionService);
@@ -13813,7 +14009,9 @@ if ($isEnabled('fees')) {
                 new \Modules\Fees\Repository\InvoiceMemberMatchRepository($pdo, $encryptionService),
                 $feesSnapshotRepo,
                 $sectionService,
-                $journalService
+                $journalService,
+                // The season an issue date falls in (issue #1468).
+                $scoutYearService
             ),
             new \Modules\Fees\Service\InvoiceSeasonService($feesInvoiceRepo),
             $feesVerification,
@@ -14023,7 +14221,11 @@ $frontController->registerController(
             $scoutYearService,
             $memberEmailRepository,
             $memberDocumentService,
-            $moduleHooks
+            $moduleHooks,
+            // Which shown address the site has suspended after repeated
+            // bounces (issue #1497) — the same service, and so the same
+            // proof-of-control rule, as the member's own page.
+            $memberEmailService
         ),
         $memberYearRepo,
         new \Core\Member\MemberNoteService(
@@ -14093,7 +14295,8 @@ $frontController->registerController(
         $duplicateMemberRepository,
         $memberMergeService,
         new \Core\Import\ImportReportRepository($pdo, $encryptionService),
-        $scoutYearResolver
+        $scoutYearResolver,
+        $moduleManager->getEnabledMemberMergeStays()
     )
 );
 

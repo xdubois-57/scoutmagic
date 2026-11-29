@@ -47,6 +47,20 @@ final class HostFacts
         public readonly ?int $lastInsecureAccessAt = null,
         /** When these facts were measured — what « il y a » counts from. */
         public readonly int $measuredAt = 0,
+        /**
+         * The first-install files still on the server — `bootstrap.php`,
+         * `token.php` — by name, empty when none is (#1582).
+         *
+         * @var list<string>
+         */
+        public readonly array $installerLeftovers = [],
+        /**
+         * Whether Ghostscript answers to THIS (web) PHP (PdfCompressor::
+         * ghostscriptAvailable()) — the countersignature of a rental
+         * contract runs in a request, not in the cron (#1532). Null when
+         * not measured.
+         */
+        public readonly ?bool $siteGhostscript = null,
     ) {
     }
 }

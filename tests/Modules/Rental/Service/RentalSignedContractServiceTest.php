@@ -170,7 +170,8 @@ class RentalSignedContractServiceTest extends TestCase
     /** The service as public/index.php wires it, with or without the notifications. */
     private function buildService(
         ?NotificationService $notifications,
-        ?\Modules\Rental\Service\ManagerRecipientResolver $recipients = null
+        ?\Modules\Rental\Service\ManagerRecipientResolver $recipients = null,
+        ?PdfCompressor $pdfRewriter = null
     ): RentalSignedContractService {
         return new RentalSignedContractService(
             $this->documents,
@@ -178,7 +179,7 @@ class RentalSignedContractServiceTest extends TestCase
             $this->signatures,
             RentalTestHelper::bookingAudit($this->pdo, $this->encryption),
             $this->mail,
-            new PdfCompressor($this->storagePath . '/temp'),
+            $pdfRewriter ?? new PdfCompressor($this->storagePath . '/temp'),
             $this->journal,
             $notifications,
             $recipients,
@@ -218,8 +219,11 @@ class RentalSignedContractServiceTest extends TestCase
         return $asset;
     }
 
-    private function booking(bool $contractSent = true): RentalBooking
-    {
+    private function booking(
+        bool $contractSent = true,
+        ?\Modules\Rental\Pricing\PriceQuote $price = null,
+        ?PaymentSettings $paymentSettings = null
+    ): RentalBooking {
         $created = $this->bookingRepository->create(
             $this->assetId,
             'LOC-K7Q2M4',
@@ -236,7 +240,7 @@ class RentalSignedContractServiceTest extends TestCase
                 'purpose' => null,
                 'comment' => null,
             ],
-            null,
+            $price,
             null,
             null,
             'v1',
@@ -250,12 +254,27 @@ class RentalSignedContractServiceTest extends TestCase
         $booking = $this->bookingRepository->findById($created['id']);
         $this->assertNotNull($booking);
 
-        $contract = $this->documents->generate($booking, $this->asset(), DocumentType::CONTRACT, new PaymentSettings());
+        $contract = $this->documents->generate(
+            $booking,
+            $this->asset(),
+            DocumentType::CONTRACT,
+            $paymentSettings ?? new PaymentSettings()
+        );
         if ($contractSent) {
             $this->documents->markSent($contract->id, new \DateTimeImmutable('2027-01-02 10:00:00'));
         }
 
         return $booking;
+    }
+
+    private function storedPhoto(): int
+    {
+        return $this->storedFile(self::photo(), 'jpg', 'image/jpeg');
+    }
+
+    private function storedPdf(string $bytes): int
+    {
+        return $this->storedFile($bytes, 'pdf', 'application/pdf');
     }
 
     /** A file the renter sent, stored as the upload handler would. */
@@ -836,7 +855,7 @@ class RentalSignedContractServiceTest extends TestCase
     public function testAReplacedCopyCanNeitherBeCountersignedNorRefused(): void
     {
         $booking = $this->booking();
-        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedFile(self::twoPagePdf(), 'pdf', 'application/pdf'));
+        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPdf(self::twoPagePdf()));
         $account = $this->account();
         $this->signatures->save($account, SignatureImage::fromBytes(self::signaturePng()), new \DateTimeImmutable());
         $this->documentRepository->markSuperseded([$copy->id], new \DateTimeImmutable());
@@ -861,11 +880,22 @@ class RentalSignedContractServiceTest extends TestCase
     public function testCountersigningAPdfKeepsItsPagesAndAddsOne(): void
     {
         $booking = $this->booking();
-        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedFile(self::twoPagePdf(), 'pdf', 'application/pdf'));
+        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPdf(self::twoPagePdf()));
         $account = $this->account();
         $this->signatures->save($account, SignatureImage::fromBytes(self::signaturePng()), new \DateTimeImmutable());
 
-        $final = $this->service->countersign($booking, $this->asset(), $copy->id, $this->stored($account), null, new \DateTimeImmutable('2027-01-05 12:00:00'));
+        // Opened first, and confirmed: what a host without Ghostscript
+        // asks (#1532); with it, neither changes anything.
+        $this->service->reviewFileOf($booking, $copy->id);
+        $final = $this->service->countersign(
+            $booking,
+            $this->asset(),
+            $copy->id,
+            $this->stored($account),
+            null,
+            new \DateTimeImmutable('2027-01-05 12:00:00'),
+            true
+        );
 
         $this->assertSame(DocumentType::SIGNED_CONTRACT, $final->type);
         $path = $this->documents->absolutePath($final);
@@ -979,6 +1009,518 @@ class RentalSignedContractServiceTest extends TestCase
             $this->documentRepository->findForBooking($booking->id),
             'no signed contract may be filed'
         );
+    }
+
+    // ── What is reviewed is what is countersigned (#1532) ──────────────
+
+    private static function requireGhostscript(): void
+    {
+        exec('which gs 2>/dev/null', $out, $exit);
+        if ($exit !== 0) {
+            self::markTestSkipped('Ghostscript not available in this environment.');
+        }
+    }
+
+    /** A host where Ghostscript does not answer to the site's PHP. */
+    private function withoutGhostscript(): RentalSignedContractService
+    {
+        $rewriter = new class ($this->storagePath . '/temp') extends PdfCompressor {
+            public function ghostscriptAvailable(): bool
+            {
+                return false;
+            }
+
+            public function rewriteForImport(string $content): ?string
+            {
+                return null;
+            }
+        };
+
+        return $this->buildService(null, null, $rewriter);
+    }
+
+    private function countersignWithANewSignature(
+        RentalBooking $booking,
+        int $copyId,
+        ?RentalSignedContractService $service = null,
+        bool $reviewConfirmed = false
+    ): \Modules\Rental\Document\RentalDocument {
+        return ($service ?? $this->service)->countersign(
+            $booking,
+            $this->asset(),
+            $copyId,
+            $this->drawnNow($this->account(), false),
+            null,
+            new \DateTimeImmutable('2027-01-05 12:00:00'),
+            $reviewConfirmed
+        );
+    }
+
+    private function pathOf(\Modules\Rental\Document\RentalDocument $document): string
+    {
+        $path = $this->documents->absolutePath($document);
+        $this->assertIsString($path);
+
+        return $path;
+    }
+
+    private static function textOf(string $path): string
+    {
+        return (string) preg_replace(
+            '/\s+/',
+            ' ',
+            (new \Smalot\PdfParser\Parser())->parseContent((string) file_get_contents($path))->getText()
+        );
+    }
+
+    /**
+     * The renter signed on screen, and the tool placed the signature as an
+     * annotation — not even flagged for printing. FPDI alone dropped it:
+     * the contract « signed by both parties » came out without the
+     * renter's signature.
+     */
+    public function testASignaturePlacedAsAnAnnotationIsInTheCountersignedContract(): void
+    {
+        self::requireGhostscript();
+        $booking = $this->booking();
+        $copy = $this->service->receiveCopy(
+            $booking,
+            $this->asset(),
+            $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve, Jeanne Martin'))
+        );
+
+        $final = $this->countersignWithANewSignature($booking, $copy->id);
+
+        $text = self::textOf($this->pathOf($final));
+        $this->assertStringContainsString('Signature du locataire', $text);
+        $this->assertStringContainsString('Lu et approuve, Jeanne Martin', $text);
+        $this->assertSame(2, self::pageCount($this->pathOf($final)));
+    }
+
+    public function testTheValueOfAFilledFormFieldIsInTheCountersignedContract(): void
+    {
+        self::requireGhostscript();
+        $booking = $this->booking();
+        $copy = $this->service->receiveCopy(
+            $booking,
+            $this->asset(),
+            $this->storedPdf(\Tests\AnnotatedPdf::filledFormField('Jeanne Formulaire'))
+        );
+
+        $final = $this->countersignWithANewSignature($booking, $copy->id);
+
+        $this->assertStringContainsString('Jeanne Formulaire', self::textOf($this->pathOf($final)));
+    }
+
+    /**
+     * The audit's file: the page says 50, a box over it says 500. The
+     * manager opens the copy — its review copy, made then — and the
+     * contract signed by both parties shows exactly what they saw, which
+     * is what a screen showed of the renter's file. The file the renter
+     * sent is kept as it came.
+     */
+    public function testThePriceUnderABoxIsCountersignedAsTheManagerSawIt(): void
+    {
+        self::requireGhostscript();
+        $booking = $this->booking();
+        $sent = \Tests\AnnotatedPdf::priceUnderABox();
+        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPdf($sent));
+
+        $opened = $this->service->reviewFileOf($booking, $copy->id);
+        $this->assertNotSame($copy->fileId, $opened, 'the manager never opens the file as it came');
+        $this->assertSame($opened, $this->service->reviewFileOf($booking, $copy->id), 'made once, then kept');
+        $reviewPath = $this->documents->absoluteFilePath($opened);
+        $this->assertIsString($reviewPath);
+        $reviewed = (string) hash_file('sha256', $reviewPath);
+        $record = $this->fileRepository->findById($opened);
+        $this->assertSame('rental_document', $record?->ownerType, 'guarded like every document of the booking');
+        $this->assertSame($booking->id, $record?->ownerId);
+        $this->assertTrue($this->documentRepository->findById($copy->id)?->reviewFlattened);
+
+        $final = $this->countersignWithANewSignature($booking, $copy->id);
+
+        $finalPath = $this->pathOf($final);
+        $this->assertStringContainsString('500,00 EUR', self::textOf($finalPath));
+        $shown = \Tests\AnnotatedPdf::pixelsOf($this->pathOf($copy));
+        $this->assertNotNull($shown);
+        // The review copy shows what a screen showed, and the countersigned page the same.
+        $this->assertSame($shown, \Tests\AnnotatedPdf::pixelsOf($reviewPath));
+        $this->assertSame($shown, \Tests\AnnotatedPdf::pixelsOf($finalPath));
+        $this->assertSame($reviewed, hash_file('sha256', $reviewPath), 'the review copy assembled is the one opened');
+        $this->assertSame($opened, $this->documentRepository->findById($copy->id)?->reviewFileId);
+        $this->assertSame($sent, file_get_contents($this->pathOf($copy)), 'the renter\'s file stays as it came');
+    }
+
+    /**
+     * Opening a photo opens the photo: there is nothing to draw in, and
+     * nothing is made.
+     */
+    public function testOpeningAPhotoOpensThePhotoItself(): void
+    {
+        $booking = $this->booking();
+        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPhoto());
+
+        $this->assertSame($copy->fileId, $this->service->reviewFileOf($booking, $copy->id));
+        $this->assertNull($this->documentRepository->findById($copy->id)?->reviewFileId);
+        $this->assertFalse($this->withoutGhostscript()->reviewNeedsConfirmation($copy));
+    }
+
+    /**
+     * The added page says what the unit countersigns: the contract sent,
+     * its version and day, its total, deposit and security deposit, and
+     * both files' SHA-256 — the photo of a paper copy, the common case,
+     * gets the same page. The journal line carries the SHA-256 of the
+     * contract as filed.
+     */
+    public function testTheAddedPageSaysWhatTheUnitCountersignsAndTheJournalItsFingerprint(): void
+    {
+        $booking = $this->booking(
+            true,
+            new \Modules\Rental\Pricing\PriceQuote([], 45000, 3, 20, 1, \Modules\Rental\Pricing\BillingUnit::PER_NIGHT),
+            new PaymentSettings(
+                depositMode: \Modules\Rental\Payment\DepositMode::FIXED,
+                depositAmountCents: 15000,
+                securityDepositEnabled: true,
+                securityDepositAmountCents: 20000
+            )
+        );
+        $contract = $this->service->sentContract($booking->id);
+        $this->assertNotNull($contract);
+        $photo = self::photo();
+        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedFile($photo, 'jpg', 'image/jpeg'));
+
+        $final = $this->countersignWithANewSignature($booking, $copy->id);
+
+        $path = $this->pathOf($final);
+        $text = self::textOf($path);
+        $this->assertStringContainsString('Contrat contresigné : version 1, envoyée le 02/01/2027.', $text);
+        $this->assertStringContainsString('Prix total : 450,00 €.', $text);
+        $this->assertStringContainsString('Acompte : 150,00 €.', $text);
+        $this->assertStringContainsString('Caution : 200,00 €.', $text);
+        $this->assertStringContainsString('Empreinte SHA-256 du contrat envoyé (version 1) :', $text);
+        $this->assertStringContainsString((string) hash_file('sha256', $this->pathOf($contract)), $text);
+        $this->assertStringContainsString('Empreinte SHA-256 du fichier reçu du locataire :', $text);
+        $this->assertStringContainsString(hash('sha256', $photo), $text);
+        $this->assertSame(2, self::pageCount($path), 'a photo is still one page, and the unit\'s');
+
+        $line = $this->pdo
+            ->query("SELECT context FROM event_log WHERE event_type = 'personal_signature_document_signed'")
+            ->fetchColumn();
+        $context = json_decode((string) $line, true);
+        $this->assertSame(hash_file('sha256', $path), $context['document_sha256'] ?? null);
+    }
+
+    /**
+     * A copy answers the contract it was signed from: the page names that
+     * contract's version and the figures it printed — a later version
+     * included, as a replacement contract is (#927).
+     */
+    public function testTheAddedPageNamesTheContractTheCopyAnswers(): void
+    {
+        $booking = $this->booking(
+            true,
+            new \Modules\Rental\Pricing\PriceQuote([], 30000, 3, 20, 1, \Modules\Rental\Pricing\BillingUnit::PER_NIGHT)
+        );
+        $second = $this->documents->generate(
+            $booking,
+            $this->asset(),
+            DocumentType::CONTRACT,
+            new PaymentSettings(depositMode: \Modules\Rental\Payment\DepositMode::FIXED, depositAmountCents: 9900)
+        );
+        $this->documents->markSent($second->id, new \DateTimeImmutable('2027-01-03 09:00:00'));
+        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPhoto());
+        $this->assertSame($second->id, $copy->contractDocumentId);
+
+        $text = self::textOf($this->pathOf($this->countersignWithANewSignature($booking, $copy->id)));
+
+        $this->assertStringContainsString('Contrat contresigné : version 2, envoyée le 03/01/2027.', $text);
+        $this->assertStringContainsString('Prix total : 300,00 €.', $text);
+        $this->assertStringContainsString('Acompte : 99,00 €.', $text);
+        $this->assertStringNotContainsString('Caution', $text, 'a figure the contract did not print is not invented');
+        $this->assertStringContainsString('Empreinte SHA-256 du contrat envoyé (version 2) :', $text);
+        $this->assertStringContainsString((string) hash_file('sha256', $this->pathOf($second)), $text);
+    }
+
+    /**
+     * No Ghostscript on the host: the copy opens as its pages stand,
+     * annotations left out — which is how it is countersigned, once the
+     * manager has opened it AND confirmed it. Nothing is filed or sent
+     * before.
+     */
+    public function testWithoutGhostscriptTheManagerOpensThenConfirmsWhatIsCountersigned(): void
+    {
+        $service = $this->withoutGhostscript();
+        $booking = $this->booking();
+        $copy = $service->receiveCopy(
+            $booking,
+            $this->asset(),
+            $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve, Jeanne Martin'))
+        );
+        $this->assertTrue($service->reviewNeedsConfirmation($copy));
+
+        try {
+            $this->countersignWithANewSignature($booking, $copy->id, $service, true);
+            $this->fail('a copy nobody opened was countersigned');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString("Ouvrez d'abord la copie reçue", $e->getMessage());
+        }
+
+        $opened = $service->reviewFileOf($booking, $copy->id);
+        $reviewPath = $this->documents->absoluteFilePath($opened);
+        $this->assertIsString($reviewPath);
+        // What the manager sees: no annotation.
+        $this->assertStringNotContainsString('Lu et approuve', self::textOf($reviewPath));
+        $fresh = $this->documentRepository->findById($copy->id);
+        $this->assertNotNull($fresh);
+        $this->assertFalse($fresh->reviewFlattened);
+        $this->assertTrue($service->reviewNeedsConfirmation($fresh));
+
+        try {
+            $this->countersignWithANewSignature($booking, $copy->id, $service);
+            $this->fail('an unconfirmed copy was countersigned');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('Confirmez avoir relu la copie', $e->getMessage());
+        }
+        $this->assertNull($service->finalContract($booking->id));
+        $this->assertSame([], $this->mails, 'nothing was sent');
+
+        $final = $this->countersignWithANewSignature($booking, $copy->id, $service, true);
+
+        $text = self::textOf($this->pathOf($final));
+        $this->assertStringContainsString('Signature du locataire', $text);
+        $this->assertStringContainsString('sans ses annotations ni ses champs de formulaire', $text);
+        $this->assertSame('signed', $this->mails[0]['kind']);
+    }
+
+    /**
+     * With Ghostscript, nothing is asked: the review copy is made at the
+     * countersignature when nobody opened the copy before.
+     */
+    public function testWithGhostscriptAPdfCopyNeedsNoConfirmation(): void
+    {
+        self::requireGhostscript();
+        $booking = $this->booking();
+        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPdf(self::twoPagePdf()));
+
+        $this->assertFalse($this->service->reviewNeedsConfirmation($copy));
+        $this->countersignWithANewSignature($booking, $copy->id);
+
+        $this->assertNotNull($this->documentRepository->findById($copy->id)?->reviewFileId);
+        $this->assertStringContainsString(
+            "telle qu'un écran l'affiche",
+            self::textOf($this->pathOf($this->service->finalContract($booking->id) ?? $copy))
+        );
+    }
+
+    /**
+     * A PdfCompressor that does something to the copy while the review copy
+     * is being made — between the read of the copy and its link (#1532).
+     */
+    private function rewriterThatMeanwhile(\Closure $meanwhile): PdfCompressor
+    {
+        return new class ($this->storagePath . '/temp', $meanwhile) extends PdfCompressor {
+            public function __construct(string $temp, private \Closure $meanwhile)
+            {
+                parent::__construct($temp);
+            }
+
+            public function ghostscriptAvailable(): bool
+            {
+                return true;
+            }
+
+            public function rewriteForImport(string $content): ?string
+            {
+                ($this->meanwhile)();
+
+                return $content;
+            }
+        };
+    }
+
+    /** The review files on disk and in `files`, beyond the copy's own. */
+    private function storedFileCount(): int
+    {
+        return (int) $this->pdo->query('SELECT COUNT(*) FROM files')->fetchColumn();
+    }
+
+    /**
+     * The copy moved to another booking while its review copy was made
+     * (an e-mail re-filed, RentalCommunicationService): the file, stored
+     * for the booking the copy had, is linked owned by the one it has now.
+     */
+    public function testAReviewCopyMadeWhileItsCopyMovedBelongsToTheCopysNewBooking(): void
+    {
+        $booking = $this->booking();
+        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPdf(self::twoPagePdf()));
+        $service = $this->buildService(null, null, $this->rewriterThatMeanwhile(
+            fn() => $this->documentRepository->moveToBooking($copy->id, 999)
+        ));
+
+        $review = $service->reviewFileOf($booking, $copy->id);
+
+        $this->assertSame($review, $this->documentRepository->findById($copy->id)?->reviewFileId);
+        $this->assertSame(999, $this->fileRepository->findById($review)?->ownerId);
+    }
+
+    /** A copy gone meanwhile is refused, and the file made for it removed. */
+    public function testAReviewCopyWhoseCopyIsGoneMeanwhileIsRefusedAndRemoved(): void
+    {
+        $booking = $this->booking();
+        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPdf(self::twoPagePdf()));
+        $files = $this->storedFileCount();
+        $onDisk = count(glob($this->storagePath . '/rental/documents/*') ?: []);
+        $service = $this->buildService(null, null, $this->rewriterThatMeanwhile(
+            fn() => $this->documentRepository->delete($copy->id)
+        ));
+
+        try {
+            $service->reviewFileOf($booking, $copy->id);
+            $this->fail('a review copy was linked to a copy that is gone');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString("Cette copie n'existe pas", $e->getMessage());
+        }
+
+        $this->assertSame($files, $this->storedFileCount());
+        $this->assertCount($onDisk, glob($this->storagePath . '/rental/documents/*') ?: []);
+    }
+
+    /** A link the database refuses removes the file made for it. */
+    public function testAReviewCopyWhoseLinkFailsIsRemoved(): void
+    {
+        $booking = $this->booking();
+        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPdf(self::twoPagePdf()));
+        $files = $this->storedFileCount();
+        $onDisk = count(glob($this->storagePath . '/rental/documents/*') ?: []);
+        $this->pdo->exec(
+            'CREATE TRIGGER refuse_review BEFORE UPDATE OF review_file_id ON rental_documents'
+                . " BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        );
+        $service = $this->buildService(null, null, $this->rewriterThatMeanwhile(static function (): void {
+        }));
+
+        try {
+            $service->reviewFileOf($booking, $copy->id);
+            $this->fail('the refused link was not reported');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('refused', $e->getMessage());
+        }
+
+        $this->assertSame($files, $this->storedFileCount());
+        $this->assertCount($onDisk, glob($this->storagePath . '/rental/documents/*') ?: []);
+        $this->assertNull($this->documentRepository->findById($copy->id)?->reviewFileId);
+    }
+
+    /**
+     * Ghostscript on the host, failing on this file: a non-zero exit, its
+     * timeout, « no page processed » — `rewriteForImport()` answers null.
+     */
+    private function failingGhostscript(): RentalSignedContractService
+    {
+        $rewriter = new class ($this->storagePath . '/temp') extends PdfCompressor {
+            public function ghostscriptAvailable(): bool
+            {
+                return true;
+            }
+
+            public function rewriteForImport(string $content): ?string
+            {
+                return null;
+            }
+        };
+
+        return $this->buildService(null, null, $rewriter);
+    }
+
+    /**
+     * Installing Ghostscript never makes things worse: when it fails on a
+     * PDF FPDI reads, the copy takes the path of a host without it —
+     * opened unflattened, confirmed, then countersigned, the page saying
+     * so — never refused. The failure is journaled, ids only.
+     */
+    public function testWhenGhostscriptFailsOnAFileTheCopyIsConfirmedAsWithoutIt(): void
+    {
+        $service = $this->failingGhostscript();
+        $booking = $this->booking();
+        $copy = $service->receiveCopy(
+            $booking,
+            $this->asset(),
+            $this->storedPdf(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve, Jeanne Martin'))
+        );
+
+        // Not made by the countersignature: the manager opens it first.
+        try {
+            $this->countersignWithANewSignature($booking, $copy->id, $service, true);
+            $this->fail('a copy nobody opened was countersigned');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString("Ouvrez d'abord la copie reçue", $e->getMessage());
+        }
+        $this->assertNull($this->documentRepository->findById($copy->id)?->reviewFileId);
+
+        $opened = $service->reviewFileOf($booking, $copy->id);
+        $fresh = $this->documentRepository->findById($copy->id);
+        $this->assertNotNull($fresh);
+        $this->assertSame($opened, $fresh->reviewFileId);
+        $this->assertFalse($fresh->reviewFlattened);
+        $this->assertTrue($service->reviewNeedsConfirmation($fresh), 'the dialog asks, from the stored review copy');
+
+        try {
+            $this->countersignWithANewSignature($booking, $copy->id, $service);
+            $this->fail('an unconfirmed copy was countersigned');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString('Confirmez avoir relu la copie', $e->getMessage());
+        }
+        $this->assertNull($service->finalContract($booking->id));
+
+        $final = $this->countersignWithANewSignature($booking, $copy->id, $service, true);
+
+        $text = self::textOf($this->pathOf($final));
+        $this->assertStringContainsString('Signature du locataire', $text);
+        $this->assertStringContainsString('sans ses annotations ni ses champs de formulaire', $text);
+        $lines = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'rental_signed_copy_not_flattened'"
+        )->fetchAll();
+        $this->assertNotEmpty($lines);
+        $this->assertSame('warning', $lines[0]['level']);
+        $this->assertSame(
+            ['booking_id' => $booking->id, 'document_id' => $copy->id],
+            json_decode((string) $lines[0]['context'], true)
+        );
+    }
+
+    /** Ghostscript failing AND FPDI unable to read the file: refused, nothing kept. */
+    public function testAFileNeitherGhostscriptNorFpdiCanReadIsRefused(): void
+    {
+        $service = $this->failingGhostscript();
+        $booking = $this->booking();
+        $copy = $service->receiveCopy($booking, $this->asset(), $this->storedPdf(self::pdfWithACrossReferenceStream()));
+        $files = $this->storedFileCount();
+
+        try {
+            $service->reviewFileOf($booking, $copy->id);
+            $this->fail('a copy nothing could read was opened');
+        } catch (RentalException $e) {
+            $this->assertStringContainsString("n'a pas pu être repris", $e->getMessage());
+        }
+
+        $this->assertSame($files, $this->storedFileCount());
+        $this->assertNull($this->documentRepository->findById($copy->id)?->reviewFileId);
+    }
+
+    /** A copy's review copy goes with it when the document is deleted. */
+    public function testDeletingACopyDeletesItsReviewCopy(): void
+    {
+        self::requireGhostscript();
+        $booking = $this->booking();
+        $copy = $this->service->receiveCopy($booking, $this->asset(), $this->storedPdf(self::twoPagePdf()));
+        $review = $this->service->reviewFileOf($booking, $copy->id);
+        $reviewPath = $this->documents->absoluteFilePath($review);
+        $this->assertIsString($reviewPath);
+
+        $this->documents->delete($this->documentRepository->findById($copy->id) ?? $copy);
+
+        $this->assertFileDoesNotExist($reviewPath);
+        $this->assertNull($this->fileRepository->findById($review));
     }
 
     /**

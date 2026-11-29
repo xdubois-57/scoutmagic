@@ -38,8 +38,8 @@ use PHPUnit\Framework\TestCase;
  * `Class::CONSTANT` resolved through the class. A key held in a variable
  * would not be recognised — none of core's seeds is written that way, and
  * `testEverySeedKeyIsReadable()` fails the day one is, rather than letting
- * the scan quietly miss it. Module tasks are out of scope: they are
- * declared in their manifests and seeded by their own `bootstrap()`.
+ * the scan quietly miss it. Module tasks are declared in their manifests,
+ * and `ModuleRecurringTasksAreSeededTest` holds them to the same rule.
  */
 final class CoreRecurringTasksAreSeededTest extends TestCase
 {

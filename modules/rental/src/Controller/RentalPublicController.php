@@ -14,8 +14,10 @@ use Core\Http\Request;
 use Core\Http\Response;
 use Core\Security\AuthSession;
 use Core\Service\DateInput;
+use Core\Service\IntegerInput;
 use Core\View\MonthGrid\DayState;
 use Core\View\MonthGrid\DayStateGridBuilder;
+use Modules\Rental\Availability\BookingConstraints;
 use Modules\Rental\Document\ConditionsVersion;
 use Modules\Rental\Pricing\PricingRequest;
 use Modules\Rental\Repository\RentalAsset;
@@ -114,24 +116,11 @@ class RentalPublicController extends AbstractController
         }
 
         $today = new \DateTimeImmutable('today');
-        $pricing = $this->pricingService->loadSettings($asset->id);
         $constraints = $this->availabilityService->constraintsFor($asset->id);
 
-        [$year, $month] = $this->resolveMonth($request, $today);
-        $selection = $this->resolveSelection($request);
-
-        $states = $this->availabilityService->monthDayStates(
-            $asset,
-            $pricing->billingUnit,
-            $year,
-            $month,
-            $today,
-            $selection,
-            // Holds are read at this instant, never at midnight: one that
-            // lapsed this morning is free now (#927, chantier §4).
-            now: new \DateTimeImmutable()
-        );
-
+        // The calendar and the estimate come from fragmentContext() alone:
+        // this page used to compute the month's states a second time and
+        // throw them away.
         return $this->render(
             '@rental/public/show.html.twig',
             array_merge(
@@ -298,7 +287,11 @@ class RentalPublicController extends AbstractController
     ): array {
         $pricing = $this->pricingService->loadSettings($asset->id);
         [$year, $month] = $this->resolveMonth($request, $today);
-        $selection = $this->resolveSelection($request);
+        [$selection, $selectionError] = $this->resolveSelection(
+            $request,
+            $today,
+            $this->availabilityService->constraintsFor($asset->id)
+        );
 
         $states = $this->availabilityService->monthDayStates(
             $asset,
@@ -340,12 +333,13 @@ class RentalPublicController extends AbstractController
             'previous_month' => $this->previousMonth($year, $month, $today),
             'next_month' => $this->nextMonth($year, $month, $today),
             'selection' => $selection,
+            'selection_error' => $selectionError,
             'estimate' => $this->buildEstimate($asset, $request, $selection, $today),
             // Echoed back so the summary form keeps what the visitor typed
             // across a calendar tap — losing the head count on every tap
             // would make the two halves of the page fight each other.
-            'form_persons' => (int) $request->getQuery('persons', 0) ?: '',
-            'form_units' => max(1, (int) $request->getQuery('units', 1)),
+            'form_persons' => self::persons($request) ?: '',
+            'form_units' => self::units($request),
             'form_category' => (string) $request->getQuery('category', ''),
         ];
     }
@@ -415,28 +409,70 @@ class RentalPublicController extends AbstractController
     }
 
     /**
-     * The visitor's current selection, as `[arrival, departure|null]`.
+     * The visitor's current selection, as `[arrival, departure|null]`, and
+     * why the one they asked for was cut short, if it was.
      *
      * Two taps: the first sets the arrival, the second the departure. A
      * departure before the arrival is treated as the start of a **new**
      * selection rather than an error — tapping an earlier day is how a
      * visitor changes their mind, not a mistake to scold them for.
      *
-     * @return array{0: string, 1: string|null}|null
+     * **Bounded before anything is computed from it** (#1538): the dates
+     * are query parameters, and a stay is checked day by day — an arrival
+     * outside the months the calendar can show is dropped, a stay longer
+     * than the asset accepts keeps only its arrival, each with the reason
+     * the page shows.
+     *
+     * @return array{0: array{0: string, 1: string|null}|null, 1: string|null}
      */
-    private function resolveSelection(Request $request): ?array
-    {
+    private function resolveSelection(
+        Request $request,
+        \DateTimeImmutable $today,
+        BookingConstraints $constraints
+    ): array {
         $arrival = self::dateOrNull((string) $request->getQuery('arrival', ''));
         if ($arrival === null) {
-            return null;
+            return [null, null];
         }
 
         $departure = self::dateOrNull((string) $request->getQuery('departure', ''));
         if ($departure !== null && $departure < $arrival) {
-            return [$departure, null];
+            [$arrival, $departure] = [$departure, null];
         }
 
-        return [$arrival, $departure];
+        $firstShown = $today->modify('first day of this month');
+        if ($arrival < $firstShown->modify('-1 month')->format('Y-m-d')) {
+            return [null, 'Cette date est déjà passée.'];
+        }
+        if ($arrival >= $firstShown->modify('+' . (self::MAX_MONTHS_AHEAD + 1) . ' months')->format('Y-m-d')) {
+            return [null, 'Cette date est trop lointaine pour être réservée dès maintenant.'];
+        }
+
+        if ($departure !== null) {
+            $nights = (int) DateInput::requireFromStorage($arrival, 'the selected arrival date')
+                ->diff(DateInput::requireFromStorage($departure, 'the selected departure date'))
+                ->format('%a');
+            $longest = $constraints->longestStay();
+            if ($nights > $longest) {
+                return [
+                    [$arrival, null],
+                    sprintf('La durée maximum est de %d nuit%s.', $longest, $longest > 1 ? 's' : ''),
+                ];
+            }
+        }
+
+        return [[$arrival, $departure], null];
+    }
+
+    /** The head count asked about, 0 when none — or when it is no head count at all (#1538). */
+    private static function persons(Request $request): int
+    {
+        return IntegerInput::bounded($request->getQuery('persons', 0), 0, BookingConstraints::MAX_PERSONS) ?? 0;
+    }
+
+    private static function units(Request $request): int
+    {
+        return IntegerInput::bounded($request->getQuery('units', 1), 1, BookingConstraints::MAX_UNITS) ?? 1;
     }
 
     /**
@@ -461,8 +497,8 @@ class RentalPublicController extends AbstractController
             return null;
         }
 
-        $persons = max(0, (int) $request->getQuery('persons', 0));
-        $units = max(1, (int) $request->getQuery('units', 1));
+        $persons = self::persons($request);
+        $units = self::units($request);
         $categoryId = (string) $request->getQuery('category', '');
 
         $pricingRequest = new PricingRequest(

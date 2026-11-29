@@ -247,6 +247,14 @@ class DatabaseTestHelper
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )');
 
+        $pdo->exec('CREATE TABLE login_request_throttle_notices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            mechanism TEXT NOT NULL,
+            email_blind_index TEXT NOT NULL,
+            noticed_at TEXT NOT NULL,
+            UNIQUE (mechanism, email_blind_index)
+        )');
+
         $pdo->exec('CREATE TABLE password_reset_tokens (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             email_blind_index TEXT NOT NULL,
@@ -612,6 +620,13 @@ class DatabaseTestHelper
             FOREIGN KEY (member_id) REFERENCES members(id)
         )');
 
+        // Issue #1531: the secondary-address alert budget (schema/core.sql).
+        $pdo->exec('CREATE TABLE member_email_alert_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            member_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )');
+
         $pdo->exec('CREATE TABLE badges (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL UNIQUE,
@@ -702,6 +717,15 @@ class DatabaseTestHelper
             started_at TEXT
         )');
 
+        // Issue #1531: the security-alert slots (schema/core.sql).
+        $pdo->exec('CREATE TABLE security_alert_slots (
+            user_account_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            slot INTEGER NOT NULL,
+            claimed_at TEXT NOT NULL,
+            PRIMARY KEY (user_account_id, kind, slot)
+        )');
+
         $pdo->exec('CREATE TABLE push_subscriptions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_account_id INTEGER NOT NULL,
@@ -731,7 +755,8 @@ class DatabaseTestHelper
             url TEXT,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             read_at TEXT,
-            email_sent_at TEXT
+            email_sent_at TEXT,
+            shown_in_centre INTEGER NOT NULL DEFAULT 1
         )');
 
         $pdo->exec('CREATE TABLE notification_preferences (
@@ -880,7 +905,8 @@ class DatabaseTestHelper
             next_attempt_at TEXT NOT NULL,
             expires_at TEXT NOT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            settled_at TEXT
+            settled_at TEXT,
+            origin TEXT
         )');
 
         // The return round trip (roadmap IT-03). UNIQUE on the blind

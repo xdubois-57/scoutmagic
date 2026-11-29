@@ -102,9 +102,12 @@ class ReenrollmentController extends AbstractController
 
         // The window is enforced on the server, not by the absence of a
         // button: a form left open in a tab across the closing date must
-        // not still write.
+        // not still write. And it is the window of the year the answer is
+        // about: a switch left on for the year before the public year
+        // changed opens nothing, so no answer and no departure are written
+        // for a year whose campaign nobody opened (issue #1435).
         [$publicYear, $targetYear] = $this->resolveYears();
-        if (!$this->campaign->isOpen()) {
+        if (!$this->campaign->isOpenFor((string) $targetYear['label'])) {
             $state = $this->campaign->stateFor((string) $targetYear['label'], new \DateTimeImmutable());
             FlashMessage::set(
                 'error',

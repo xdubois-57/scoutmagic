@@ -71,13 +71,167 @@ class GroupRecipientResolver
     private ?MemberAccountResolver $memberAccounts = null;
 
     /**
-     * Everyone who can currently read $group, as dispatch() wants them.
+     * Everyone who can currently read $group, as dispatch() wants them —
+     * each account judged in ITS OWN authorization year (issue #1539).
+     *
+     * The membership read in one year only gives the CANDIDATES: during a
+     * year transition the author of a post is served the staff year while
+     * a family is still served the public one, and a year-less invitation
+     * group resolves its sections in whichever year its reader is in. So
+     * the candidates are gathered in every year a reader can be served
+     * (the actor's, the public one, the staff one), then each account is
+     * kept only if accountsThatCanRead() — the reply path's per-account
+     * question, Service\GroupAccessService::canRead() asked from the
+     * account's side — says its own session would open the group.
+     * Without that, a parent whose child is in the attached section only
+     * in the year being prepared received the post's excerpt for a group
+     * their session refuses, and one whose child is in it in the public
+     * year was never told.
+     *
+     * **Each candidate year brings the Desk account its members have in
+     * THAT year**, besides the account their mail goes to now
+     * (accountIdForMember(), the latest record's). Desk may give a member
+     * another address in the year being prepared than in the public one:
+     * the latest record's account is then the new parent's, served the
+     * public year in which it reaches nobody, and the parent whose address
+     * the public year still carries — whose session opens the group — was
+     * never even a candidate. Adding candidates never widens the audience:
+     * accountsThatCanRead() alone decides who is kept.
      *
      * @return array<int, array{userAccountId: int, memberId: ?int}>
      */
     public function forGroup(DiscussionGroup $group, int $effectiveScoutYearId): array
     {
-        return $this->toRecipients($this->memberIdsFor($group, $effectiveScoutYearId));
+        // Two different years per pass: the one membership is read in (a
+        // group with a year of its own always uses it) and the reader year
+        // a member's Desk account is looked up in. A fixed-year group still
+        // has readers in every year — a public-year group posted to by a
+        // chief served the staff year is opened by a family through the
+        // address their PUBLIC-year record carries.
+        $inGroupByMembershipYear = [];
+        $yearAccountIds = [];
+        foreach ($this->readerYearIds($effectiveScoutYearId) as $yearId) {
+            $membershipYearId = $group->scoutYearId ?? $yearId;
+            $inGroupByMembershipYear[$membershipYearId] ??= $this->memberIdsFor($group, $membershipYearId);
+            $yearAccountIds = array_merge(
+                $yearAccountIds,
+                array_values($this->deskAccountIdsInYear($inGroupByMembershipYear[$membershipYearId], $yearId))
+            );
+        }
+        $memberIds = array_merge(...array_values($inGroupByMembershipYear));
+
+        return $this->accountsThatCanRead(
+            $group,
+            $effectiveScoutYearId,
+            [
+                ...array_column($this->toRecipients(array_values(array_unique($memberIds))), 'userAccountId'),
+                ...$yearAccountIds,
+            ]
+        );
+    }
+
+    /**
+     * The account behind $memberId — the one their mail goes to — when
+     * that account can open $group in its own authorization year AND
+     * $memberId is still in the group in that year; null otherwise, or
+     * when the member has no account.
+     *
+     * The audience of a mention and of a reaction (Service\GroupNotificationService::
+     * recipientsForMember()). It used to ask
+     * isCurrentMember() in the ACTOR's year, which during a transition
+     * told a parent about a group their session refuses, and forgot one
+     * it would open (issue #1539).
+     *
+     * The account their mail goes to is asked first; when it fails, the
+     * Desk account the member has in each candidate year is asked next —
+     * the parent whose address the public year still carries, when Desk
+     * gave the year being prepared another one (see forGroup()).
+     */
+    public function readerAccountForMember(DiscussionGroup $group, int $memberId, int $effectiveScoutYearId): ?int
+    {
+        // The account their mail goes to first, then — as in forGroup() —
+        // the Desk account the member has in each year a reader can be
+        // served: the first of them that passes both tests is the one told.
+        $candidates = [$this->accountIdForMember($memberId)];
+        foreach ($this->readerYearIds($effectiveScoutYearId) as $yearId) {
+            $candidates[] = $this->deskAccountIdsInYear([$memberId], $yearId)[$memberId] ?? null;
+        }
+
+        foreach (array_unique(array_filter($candidates, static fn(?int $id): bool => $id !== null)) as $accountId) {
+            $yearId = $this->authorizationYearIdFor($accountId, $effectiveScoutYearId);
+            if (
+                in_array($memberId, $this->memberIdsFor($group, $yearId), true)
+                && $this->accountsThatCanRead($group, $effectiveScoutYearId, [$accountId]) !== []
+            ) {
+                return $accountId;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The account behind each of these members' Desk address IN THIS
+     * YEAR — their record of that year, not their latest one — for the
+     * members that have a record and an account. Two batched queries,
+     * whatever the number of members; no address is decrypted.
+     *
+     * @param int[] $memberIds
+     * @return array<int, int> member id => account id
+     */
+    private function deskAccountIdsInYear(array $memberIds, int $scoutYearId): array
+    {
+        if ($memberIds === []) {
+            return [];
+        }
+
+        $indexByMember = [];
+        foreach ($this->memberYearRepository->findAllByMemberIds($memberIds, $scoutYearId) as $row) {
+            $index = (string) ($row['email_blind_index'] ?? '');
+            if ($index !== '') {
+                $indexByMember[(int) $row['member_id']] = $index;
+            }
+        }
+        if ($indexByMember === []) {
+            return [];
+        }
+
+        $accountByIndex = $this->userAccountRepository->findIdsByBlindIndexes(array_values($indexByMember));
+        $accounts = [];
+        foreach ($indexByMember as $memberId => $index) {
+            if (isset($accountByIndex[$index])) {
+                $accounts[$memberId] = $accountByIndex[$index];
+            }
+        }
+
+        return $accounts;
+    }
+
+    /**
+     * Every year a reader can be served: the year handed in, plus — when
+     * the composition root wired a ScoutYearResolver — the public year and
+     * the staff year, the two answers authorizationYearIdFor() can give.
+     *
+     * These are the years a member's Desk account is looked up in, for
+     * EVERY group, a group with a year of its own included: its membership
+     * is read in its own year whoever reads, but the reader's account is
+     * linked to the member through the address of the reader's own
+     * authorization year (GroupSessionContextFactory, accountsThatCanRead()),
+     * and Desk may carry a different one in each.
+     *
+     * @return int[]
+     */
+    private function readerYearIds(int $effectiveScoutYearId): array
+    {
+        $years = [$effectiveScoutYearId];
+        if ($this->scoutYearResolver === null) {
+            return $years;
+        }
+
+        $years[] = $this->scoutYearResolver->getEffectiveYear(null, Role::PUBLIC, static fn(int $id): bool => false)->id;
+        $years[] = $this->scoutYearResolver->getEffectiveYear(null, Role::PUBLIC, static fn(int $id): bool => true)->id;
+
+        return array_values(array_unique($years));
     }
 
     /**

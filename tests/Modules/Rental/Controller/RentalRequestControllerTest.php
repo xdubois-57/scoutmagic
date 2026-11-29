@@ -690,6 +690,36 @@ class RentalRequestControllerTest extends TestCase
         $this->assertStringContainsString('40', (string) $response->getBody());
     }
 
+    /** #1538: a head count or a quantity beyond any bound is refused before the price is computed. */
+    public function testAnUnboundedHeadCountOrQuantityIsRefusedAndStoresNothing(): void
+    {
+        $this->createAsset();
+
+        $persons = $this->submit($this->validBody(['persons' => '99999999999999999999']));
+        $units = $this->submit($this->validBody(['units' => '0']));
+
+        $this->assertSame(0, $this->bookingCount());
+        $this->assertStringContainsString(
+            'Le nombre de participants doit être compris entre 0 et 9999.',
+            (string) $persons->getBody()
+        );
+        $this->assertStringContainsString(
+            'La quantité demandée doit être un nombre entier',
+            html_entity_decode((string) $units->getBody(), ENT_QUOTES)
+        );
+    }
+
+    /** #1538: a stay longer than the asset accepts is refused at submission too. */
+    public function testASubmittedStayOfCenturiesIsRefused(): void
+    {
+        $this->createAsset();
+
+        $response = $this->submit($this->validBody(['departure' => '9999-12-31']));
+
+        $this->assertSame(0, $this->bookingCount());
+        $this->assertStringContainsString('La durée maximum est de', (string) $response->getBody());
+    }
+
     public function testDatesAlreadyTakenAreRefusedOnTheSecondSubmission(): void
     {
         // The whole point of registering the booking service as an occupancy
@@ -1017,6 +1047,7 @@ class RentalRequestControllerTest extends TestCase
         $assetId = $this->createAsset();
         $this->addManager($assetId, 'contact@example.org', true);
         [$bookingId, $token] = $this->submitAndTrack();
+        $this->confirm($bookingId);
 
         $body = (string) $this->track($bookingId, $token)->getBody();
 
@@ -1030,6 +1061,7 @@ class RentalRequestControllerTest extends TestCase
     {
         $this->createAsset();
         [$bookingId, $token] = $this->submitAndTrack();
+        $this->confirm($bookingId);
 
         $body = (string) $this->track($bookingId, $token)->getBody();
 
@@ -1634,6 +1666,7 @@ class RentalRequestControllerTest extends TestCase
         $this->addManager($assetId, 'contact@test.be', isRenterContact: true);
         $this->addManager($assetId, 'interne@test.be', isRenterContact: false);
         [$bookingId, $token] = $this->submitAndTrack();
+        $this->confirm($bookingId);
 
         $body = (string) $this->track($bookingId, $token)->getBody();
 
@@ -1642,6 +1675,89 @@ class RentalRequestControllerTest extends TestCase
         $this->assertStringContainsString('+32 470 00 00 00', $body);
         $this->assertStringContainsString('contact@test.be', $body);
         $this->assertStringNotContainsString('interne@test.be', $body);
+    }
+
+    private function confirm(int $bookingId): void
+    {
+        $this->assertTrue($this->bookingRepository->compareAndSetStatus(
+            $bookingId,
+            BookingStatus::RECEIVED,
+            BookingStatus::CONFIRMED,
+            new \DateTimeImmutable()
+        ));
+    }
+
+    /** @return array<string, array{?BookingStatus}> */
+    public static function statusesWithoutContacts(): array
+    {
+        return [
+            'received' => [null],
+            'contract_sent' => [BookingStatus::CONTRACT_SENT],
+            'refused' => [BookingStatus::REFUSED],
+            'expired' => [BookingStatus::EXPIRED],
+        ];
+    }
+
+    /**
+     * #1538: anyone who fills in the form lands on the tracking page, so a
+     * request — or a booking that died — shows neither a manager's details
+     * nor the emergency number, on the page or in the feed. It says how to
+     * reach the unit instead.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('statusesWithoutContacts')]
+    public function testOnlyAConfirmedBookingShowsTheContacts(?BookingStatus $status): void
+    {
+        $assetId = $this->createAsset();
+        $this->addManager($assetId, 'contact@test.be', isRenterContact: true);
+        [$bookingId, $token] = $this->submitAndTrack();
+        if ($status !== null) {
+            $this->assertTrue($this->bookingRepository->compareAndSetStatus(
+                $bookingId,
+                BookingStatus::RECEIVED,
+                $status,
+                new \DateTimeImmutable()
+            ));
+        }
+
+        $page = (string) $this->track($bookingId, $token)->getBody();
+        $feed = (string) $this->feed($bookingId, $token)->getBody();
+
+        foreach (['page' => $page, 'feed' => $feed] as $where => $body) {
+            $this->assertStringNotContainsString('contact@test.be', $body, $where);
+            $this->assertStringNotContainsString('+32 470 00 00 00', $body, $where);
+            $this->assertStringNotContainsString('+32470000000', $body, $where);
+        }
+        $this->assertStringNotContainsString('Vos contacts', $page);
+        $this->assertStringContainsString("répondez simplement à l'un des e-mails", $page);
+    }
+
+    public function testAConfirmedBookingShowsTheContactsOnThePageAndInTheFeed(): void
+    {
+        $assetId = $this->createAsset();
+        $this->addManager($assetId, 'contact@test.be', isRenterContact: true);
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->confirm($bookingId);
+
+        $page = (string) $this->track($bookingId, $token)->getBody();
+        $feed = (string) $this->feed($bookingId, $token)->getBody();
+
+        $this->assertStringContainsString('Vos contacts', $page);
+        $this->assertStringContainsString('contact@test.be', $page);
+        $this->assertStringNotContainsString("répondez simplement à l'un des e-mails", $page);
+        $this->assertStringContainsString('contact@test.be', $feed);
+        $this->assertStringContainsString('Urgence', $feed);
+    }
+
+    /** #1538: the feed's address carries the token and its body the contacts. */
+    public function testTheFeedIsNeverKeptByASharedCache(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+
+        $this->assertSame(
+            'private, no-store',
+            $this->feed($bookingId, $token)->getHeaders()['Cache-Control'] ?? null
+        );
     }
 
     // ── The renter's own ICS feed (§6.32) ───────────────────────────────
@@ -2136,6 +2252,76 @@ class RentalRequestControllerTest extends TestCase
         $this->assertNotNull($pending);
         $this->assertSame(\Modules\Rental\Document\DocumentType::SIGNED_COPY, $pending->type);
         $this->assertStringContainsString('est bien reçue', (string) $this->track($bookingId, $token)->getBody());
+    }
+
+    /**
+     * #1538: two copies sent at the same instant both pass the check made
+     * before the file is stored, and the second is refused under the
+     * asset's lock. Its file — a signed contract listed nowhere — must not
+     * stay on the disk. The race is reproduced by letting the first check
+     * through, as the second request would have seen it.
+     */
+    public function testACopyRefusedUnderTheLockLeavesNoFileBehind(): void
+    {
+        $this->createAsset();
+        [$bookingId, $token] = $this->submitAndTrack();
+        $this->sendTheContract($bookingId);
+        $this->assertSame(302, $this->postSignedCopy($bookingId, $token, self::jpeg())->getStatusCode());
+        $filesBefore = $this->bookingFileCount($bookingId);
+        $diskBefore = $this->storedFileCount();
+
+        $original = $this->signedContractService;
+        $racing = new class extends \Modules\Rental\Service\RentalSignedContractService {
+            public function __construct()
+            {
+            }
+
+            public function whyNoCopy(
+                \Modules\Rental\Booking\RentalBooking $booking,
+                ?\Modules\Rental\Repository\RentalAsset $asset = null,
+                ?\DateTimeImmutable $now = null
+            ): ?string {
+                // The check made before the upload, without a clock, as a
+                // request that raced the first copy saw it.
+                return $now === null ? null : parent::whyNoCopy($booking, $asset, $now);
+            }
+        };
+        $properties = (new \ReflectionClass(\Modules\Rental\Service\RentalSignedContractService::class))
+            ->getProperties();
+        foreach ($properties as $property) {
+            if (!$property->isStatic()) {
+                $property->setValue($racing, $property->getValue($original));
+            }
+        }
+        (new \ReflectionProperty(RentalRequestController::class, 'signedContractService'))
+            ->setValue($this->controller, $racing);
+
+        $this->postSignedCopy($bookingId, $token, self::jpeg());
+
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+        $this->assertSame($filesBefore, $this->bookingFileCount($bookingId));
+        $this->assertSame($diskBefore, $this->storedFileCount());
+    }
+
+    private function bookingFileCount(int $bookingId): int
+    {
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM files WHERE owner_type = ? AND owner_id = ?');
+        $stmt->execute([\Modules\Rental\Service\RentalDocumentService::OWNER_TYPE, $bookingId]);
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    private function storedFileCount(): int
+    {
+        $count = 0;
+        $files = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($this->storagePath, \FilesystemIterator::SKIP_DOTS)
+        );
+        foreach ($files as $file) {
+            $count += $file->isFile() ? 1 : 0;
+        }
+
+        return $count;
     }
 
     /**

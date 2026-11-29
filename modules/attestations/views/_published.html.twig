@@ -64,6 +64,39 @@
             </form>
         </div>
     </div>
+{% elseif batch.isDistributing() and resume_remaining is not null %}
+    {#
+      The send stopped before the end and nothing is queued to finish it
+      (issue #1447): its slices failed too many times in a row. Said as a
+      state to act on, with the count, because « Envoi en cours » would be
+      a lie — nothing is going to arrive on its own.
+    #}
+    <div class="card border-warning mb-3">
+        <div class="card-header bg-warning-subtle text-warning-emphasis d-flex align-items-center gap-2">
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+            <span class="fw-semibold">Envoi interrompu</span>
+        </div>
+        <div class="card-body">
+            <p class="small text-body-secondary">
+                L'envoi lancé le {{ batch.distributionStartedAt|datetime_fr }} s'est arrêté avant la fin.
+                {% if resume_remaining > 0 %}
+                    <strong>{{ resume_remaining }} attestation{{ resume_remaining > 1 ? 's' : '' }}</strong>
+                    {{ resume_remaining > 1 ? 'restent' : 'reste' }} à envoyer.
+                {% else %}
+                    Toutes les attestations sont parties ; la notification aux familles, elle, n'est pas
+                    encore partie.
+                {% endif %}
+                Reprendre l'envoi n'écrit qu'aux familles qui n'ont encore rien reçu.
+            </p>
+            <form method="post" action="/admin/attestations/{{ batch.id }}/relancer-envoi"
+                  data-confirm="Reprendre l'envoi ? Seules les attestations qui ne sont pas encore parties seront envoyées.">
+                {{ csrf_field()|raw }}
+                <button type="submit" class="btn btn-primary w-100-below-sm">
+                    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Reprendre l'envoi
+                </button>
+            </form>
+        </div>
+    </div>
 {% elseif batch.isDistributing() %}
     <output class="alert alert-info d-block">
         <i class="bi bi-hourglass-split" aria-hidden="true"></i>

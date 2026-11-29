@@ -56,7 +56,12 @@ final class Batch
         return $this->isPublished() && $this->distributionStartedAt === null;
     }
 
-    /** The send is under way: asked for, not finished. */
+    /**
+     * The send is under way: asked for, not finished. `notifiedAt` is set
+     * the moment the final notification is claimed, before it is
+     * dispatched (BatchRepository::claimNotification()), so a send whose
+     * notification failed reads finished and is never offered for resume.
+     */
     public function isDistributing(): bool
     {
         return $this->distributionStartedAt !== null && $this->notifiedAt === null;

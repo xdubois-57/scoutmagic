@@ -144,6 +144,37 @@ class RequestDecisionControllerTest extends TestCase
         );
     }
 
+    /**
+     * Issue #1456: a decision taken from the dialog journals the account
+     * that took it — on the dialog's own line and on the status change —
+     * and records it as the request's last decision.
+     */
+    public function testTheDialogsDecisionCarriesTheAccountThatTookIt(): void
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $chief = (new \Core\Security\UserAccountRepository($this->pdo, $encryption))->create('akela@example.be');
+        \Core\Security\AuthSession::login($chief->id, 'akela@example.be', 'admin');
+        $accepted = $this->file();
+        $refused = $this->file();
+
+        $this->post($accepted, ['decision' => 'accept', 'internal_notes' => '']);
+        $this->post($refused, ['decision' => 'refuse', 'refusal_reason' => 'no_room', 'internal_notes' => '']);
+
+        foreach (['registration_request_decided', 'registration_request_status_changed'] as $eventType) {
+            $stmt = $this->pdo->prepare('SELECT user_account_id FROM event_log WHERE event_type = ? ORDER BY id');
+            $stmt->execute([$eventType]);
+            $this->assertSame(
+                [$chief->id, $chief->id],
+                array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN)),
+                $eventType
+            );
+        }
+        foreach ([$accepted, $refused] as $id) {
+            $this->assertSame($chief->id, $this->requests->findById($id)->decidedByUserAccountId);
+            $this->assertNotNull($this->requests->findById($id)->decidedAt);
+        }
+    }
+
     public function testRefusingWithItsReasonSaysNoEmailLeft(): void
     {
         $id = $this->file();

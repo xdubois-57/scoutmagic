@@ -132,6 +132,114 @@ class NotificationPreferenceControllerTest extends TestCase
         $this->assertStringNotContainsString('Chefs uniquement', $response->getBody());
     }
 
+    /**
+     * The class attribute of the warning row drawn for $typeId, or null
+     * when the page draws none for it.
+     */
+    private static function warningClass(string $html, string $typeId): ?string
+    {
+        $pattern = '/<tr class="([^"]*)" data-unreachable-warning="' . preg_quote($typeId, '/') . '">/';
+
+        return preg_match($pattern, $html, $m) === 1 ? $m[1] : null;
+    }
+
+    private function becomeSuperAdmin(): void
+    {
+        $this->pdo->prepare('UPDATE user_accounts SET is_super_admin = 1 WHERE id = ?')->execute([$this->userId]);
+    }
+
+    /**
+     * Issue #1579: a superadmin who turns off every channel of an
+     * operational alert is told, on the page, that it will reach them by
+     * no channel at all.
+     */
+    public function testTurningOffEveryChannelOfAnOperationalAlertShowsTheWarning(): void
+    {
+        $this->becomeSuperAdmin();
+        foreach (['in_app', 'push', 'email'] as $channel) {
+            $this->preferenceRepository->setChannel($this->userId, 'core.operational_alert', $channel, false);
+        }
+
+        $html = $this->controller->index(new Request('GET', '/notifications/preferences', [], [], [], []), [])->getBody();
+
+        $shown = self::warningClass($html, 'core.operational_alert');
+        $this->assertNotNull($shown, 'No warning row is drawn for the operational alert.');
+        $this->assertStringNotContainsString('d-none', $shown);
+        $this->assertStringContainsString('Tous les canaux de cette alerte sont coupés', $html);
+        // Its sibling still has its default channels on: drawn, hidden.
+        $this->assertStringContainsString('d-none', (string) self::warningClass($html, 'core.operational_alert_mail'));
+    }
+
+    /** One channel left on — here only the e-mail — and the warning stays hidden. */
+    public function testOneChannelLeftOnKeepsTheWarningHidden(): void
+    {
+        $this->becomeSuperAdmin();
+        $this->preferenceRepository->setChannel($this->userId, 'core.operational_alert', 'in_app', false);
+        $this->preferenceRepository->setChannel($this->userId, 'core.operational_alert', 'push', false);
+
+        $html = $this->controller->index(new Request('GET', '/notifications/preferences', [], [], [], []), [])->getBody();
+
+        $this->assertStringContainsString('d-none', (string) self::warningClass($html, 'core.operational_alert'));
+    }
+
+    private static function noDeviceWarningClass(string $html, string $typeId): ?string
+    {
+        $pattern = '/<tr class="([^"]*)" data-no-device-warning="' . preg_quote($typeId, '/') . '">/';
+
+        return preg_match($pattern, $html, $m) === 1 ? $m[1] : null;
+    }
+
+    /**
+     * Push is the only channel left on, and no device of this account is
+     * subscribed: the page says the alert would arrive nowhere.
+     */
+    public function testPushAloneWithoutADeviceShowsTheNoDeviceWarning(): void
+    {
+        $this->becomeSuperAdmin();
+        $this->preferenceRepository->setChannel($this->userId, 'core.operational_alert', 'in_app', false);
+        $this->preferenceRepository->setChannel($this->userId, 'core.operational_alert', 'email', false);
+
+        $html = $this->controller->index(new Request('GET', '/notifications/preferences', [], [], [], []), [])->getBody();
+
+        $class = self::noDeviceWarningClass($html, 'core.operational_alert');
+        $this->assertNotNull($class);
+        $this->assertStringNotContainsString('d-none', $class);
+        $this->assertStringContainsString('aucun de tes appareils', $html);
+        $this->assertStringContainsString('data-has-push-device="0"', $html);
+    }
+
+    public function testPushAloneWithADeviceKeepsTheNoDeviceWarningHidden(): void
+    {
+        $this->becomeSuperAdmin();
+        $this->preferenceRepository->setChannel($this->userId, 'core.operational_alert', 'in_app', false);
+        $this->preferenceRepository->setChannel($this->userId, 'core.operational_alert', 'email', false);
+        (new PushSubscriptionRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))->create(
+            $this->userId,
+            'https://93.184.216.34/send/' . uniqid(),
+            'auth-key',
+            'p256dh-key',
+            'Téléphone'
+        );
+
+        $html = $this->controller->index(new Request('GET', '/notifications/preferences', [], [], [], []), [])->getBody();
+
+        $this->assertStringContainsString('d-none', (string) self::noDeviceWarningClass($html, 'core.operational_alert'));
+        $this->assertStringContainsString('data-has-push-device="1"', $html);
+    }
+
+    /** An ordinary type with every channel off draws no such warning at all. */
+    public function testAnOrdinaryTypeNeverCarriesTheWarning(): void
+    {
+        foreach (['in_app', 'push', 'email'] as $channel) {
+            $this->preferenceRepository->setChannel($this->userId, 'test_module.for_everyone', $channel, false);
+        }
+
+        $html = $this->controller->index(new Request('GET', '/notifications/preferences', [], [], [], []), [])->getBody();
+
+        $this->assertNull(self::warningClass($html, 'test_module.for_everyone'));
+        $this->assertStringNotContainsString('Tous les canaux de cette alerte sont coupés', $html);
+    }
+
     public function testUpdateChannelSavesAnOverride(): void
     {
         $token = $this->issueCsrfToken();

@@ -3785,6 +3785,111 @@ class RentalManagementControllerTest extends TestCase
         $this->assertStringContainsString('<span class="visually-hidden">Fait :</span>', self::step($after, 'contract_countersigned'));
     }
 
+    private function refuse(RentalBooking $booking, int $copyId): void
+    {
+        $this->signedContractService->refuseCopy(
+            $booking,
+            $this->asset(),
+            $copyId,
+            'Illisible.',
+            null,
+            new \DateTimeImmutable()
+        );
+    }
+
+    private function openCopy(RentalBooking $booking, int $copyId): Response
+    {
+        return $this->get(
+            '/mes-locations/{slug}/reservations/{id}/copie-signee/{documentId}',
+            '/mes-locations/local-saint-georges/reservations/' . $booking->id . '/copie-signee/' . $copyId,
+            'signedCopyForReview'
+        );
+    }
+
+    /**
+     * « Ouvrir la copie reçue » (#1532) opens the copy as it will be
+     * countersigned, through the route that makes its review copy — never
+     * the file as it came. A photo opens as itself.
+     */
+    public function testOpeningTheReceivedCopyOpensItAsItWillBeCountersigned(): void
+    {
+        $this->loginAsManager();
+        [$booking, $copy] = $this->bookingWithASignedCopy();
+
+        $page = $this->bookingPage('local-saint-georges', $booking->id)->getBody();
+        $step = self::step($page, 'contract_countersigned');
+        $bookingUrl = '/mes-locations/local-saint-georges/reservations/' . $booking->id;
+        $this->assertStringContainsString('href="' . $bookingUrl . '/copie-signee/' . $copy->id . '"', $step);
+        $this->assertStringNotContainsString(\Core\File\FilePublicIds::urlFor($copy->fileId) . '"', $step);
+        $this->assertStringNotContainsString('data-signature-confirmation', $step, 'a photo asks for nothing more');
+
+        $photo = $this->openCopy($booking, $copy->id);
+        $this->assertSame(302, $photo->getStatusCode());
+        $this->assertSame(\Core\File\FilePublicIds::urlFor($copy->fileId), $photo->getHeaders()['Location'] ?? null);
+    }
+
+    public function testOpeningAPdfCopyOpensItsReviewCopy(): void
+    {
+        exec('which gs 2>/dev/null', $out, $exit);
+        if ($exit !== 0) {
+            $this->markTestSkipped('Ghostscript not available in this environment.');
+        }
+        $this->loginAsManager();
+        [$booking] = $this->bookingWithASignedCopy();
+        // The renter's PDF, signed on screen: the photo's copy refused first.
+        $photo = $this->signedContractService->pendingCopy($booking->id);
+        $this->assertNotNull($photo);
+        $this->refuse($booking, $photo->id);
+        $bytes = \Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve');
+        $relative = 'rental/documents/' . bin2hex(random_bytes(8)) . '.pdf';
+        file_put_contents($this->storagePath . '/' . $relative, $bytes);
+        $copy = $this->signedContractService->receiveCopy(
+            $this->bookingRepository->findById($booking->id) ?? $booking,
+            $this->asset(),
+            $this->fileRepository->create(
+                $relative,
+                'copie.pdf',
+                'application/pdf',
+                strlen($bytes),
+                'identified',
+                'rental',
+                null
+            )
+        );
+
+        $response = $this->openCopy($booking, $copy->id);
+
+        $review = $this->signedContractService->pendingCopy($booking->id)?->reviewFileId;
+        $this->assertNotNull($review);
+        $this->assertNotSame($copy->fileId, $review);
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame(\Core\File\FilePublicIds::urlFor($review), $response->getHeaders()['Location'] ?? null);
+    }
+
+    public function testSomeoneWhoManagesNothingCannotOpenTheCopy(): void
+    {
+        $this->loginAsManager();
+        [$booking, $copy] = $this->bookingWithASignedCopy();
+        AuthSession::login(9, 'nobody@test.be', 'identified');
+
+        $this->assertSame(404, $this->openCopy($booking, $copy->id)->getStatusCode());
+    }
+
+    /** A copy that no longer waits for an answer goes back to the booking, with the reason. */
+    public function testACopyAlreadyAnsweredIsNotOpenedForReview(): void
+    {
+        $this->loginAsManager();
+        [$booking, $copy] = $this->bookingWithASignedCopy();
+        $this->refuse($booking, $copy->id);
+
+        $response = $this->openCopy($booking, $copy->id);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $bookingUrl = '/mes-locations/local-saint-georges/reservations/' . $booking->id;
+        $this->assertSame($bookingUrl, $response->getHeaders()['Location'] ?? null);
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+    }
+
     /**
      * The session's account is told, and nobody else: not the asset's
      * other manager, and not whichever account a member's address would
@@ -9110,6 +9215,25 @@ class RentalManagementControllerTest extends TestCase
         $final = $this->signedContractService->finalContract($booking->id);
         $this->assertNotNull($final);
         $this->assertSame($project->id, $final->modificationId);
+        // The added page names the replacement contract, its version and
+        // the total it printed — not the contract it replaces (#1532).
+        $replacement = $this->documentService->find((int) $sent->contractDocumentId);
+        $this->assertNotNull($replacement);
+        $finalPath = $this->documentService->absolutePath($final);
+        $this->assertIsString($finalPath);
+        $page = (string) preg_replace('/\s+/', ' ', (new \Smalot\PdfParser\Parser())->parseFile($finalPath)->getText());
+        $this->assertStringContainsString(
+            'Contrat de remplacement contresigné : version ' . $replacement->version . ', envoyée le ',
+            $page
+        );
+        $this->assertNotSame($contract->version, $replacement->version);
+        $printed = (new \Modules\Rental\Repository\RentalDocumentRepository($this->pdo))
+            ->findSnapshot($replacement->id);
+        $this->assertIsString($printed['prix_total'] ?? null);
+        $this->assertStringContainsString('Prix total : ' . $printed['prix_total'] . '.', $page);
+        $replacementPath = $this->documentService->absolutePath($replacement);
+        $this->assertIsString($replacementPath);
+        $this->assertStringContainsString((string) hash_file('sha256', $replacementPath), $page);
 
         // A second press changes nothing.
         $countersign();

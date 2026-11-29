@@ -223,23 +223,29 @@ class AuthSession
      * method exists to shut out. When the reopened session no longer holds
      * the same account and generation, nothing is written and the id is not
      * rotated: nothing was proved.
+     *
+     * Answers whether the stamp was written, so a caller that records the
+     * reconfirmation (AuthController::admit(), issue #1458) records nothing
+     * when it was not. Callers that only stamp may ignore it.
      */
-    public static function markAuthenticatedNow(): void
+    public static function markAuthenticatedNow(): bool
     {
         $before = SessionStore::get(self::SESSION_KEY, []);
         if (!isset($before['user_account_id'])) {
-            return;
+            return false;
         }
 
         $auth = self::reopenedIdentity($before);
         if ($auth === null) {
-            return;
+            return false;
         }
 
         session_regenerate_id(true);
 
         $auth['authenticated_at'] = time();
         SessionStore::set(self::SESSION_KEY, $auth);
+
+        return true;
     }
 
     /**

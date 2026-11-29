@@ -611,33 +611,45 @@ class ResponseService
             $memberYearId = null;
         }
 
-        if ($this->hasAlreadyResponded($form, $userAccountId, $memberYearId)) {
-            throw new NewsException('Vous avez déjà répondu à ce formulaire.');
-        }
-
         $memberOptions = $form->access === NewsForm::ACCESS_IDENTIFIED
             ? $this->resolveMemberOptions($userEmail, $scoutYearId)
             : [];
         $normalizedAnswers = $this->validateAndNormalizeAnswers($fields, $answers, $memberOptions, null);
         $total = $this->computeTotalOrRefuse($fields, $normalizedAnswers);
 
-        // The double submission, which no rule above catches on a form
-        // that accepts any number of answers: a second click while the
-        // first request is in flight, a refresh, an application woken
-        // from the background. On a paying form that was a second
-        // response, a second receivable and a second ticket. An identical
-        // answer from the same address inside the window is the SAME
-        // submission, so it gets that submission's own response back
-        // rather than a new one — a family legitimately answering twice
-        // for two children types something different, and a minute later
-        // is a new submission whatever they type.
-        $duplicate = $this->findRecentIdenticalResponse($form, $contactEmail, $normalizedAnswers);
-        if ($duplicate !== null) {
-            return $duplicate;
-        }
-
         $this->responseRepository->beginTransaction();
         try {
+            // The form's row first, and before any plain read (#1507): two
+            // submissions of one form now pass the two checks below one
+            // after the other, the second seeing what the first wrote.
+            // Checked before the transaction, a double click or two tabs
+            // both passed them, and a paying form got two responses, two
+            // receivables and two tickets. Taken first, the lock also comes
+            // before the transaction's snapshot on MySQL/MariaDB, so the
+            // reads that follow see the competing response once it is
+            // committed.
+            $this->responseRepository->lockForm($form->id);
+
+            if ($this->hasAlreadyResponded($form, $userAccountId, $memberYearId)) {
+                throw new NewsException('Vous avez déjà répondu à ce formulaire.');
+            }
+
+            // The double submission, which no rule above catches on a form
+            // that accepts any number of answers: a second click while the
+            // first request is in flight, a refresh, an application woken
+            // from the background. An identical answer from the same
+            // address inside the window is the SAME submission, so it gets
+            // that submission's own response back rather than a new one —
+            // a family legitimately answering twice for two children types
+            // something different, and a minute later is a new submission
+            // whatever they type.
+            $duplicate = $this->findRecentIdenticalResponse($form, $contactEmail, $normalizedAnswers);
+            if ($duplicate !== null) {
+                $this->responseRepository->commit();
+
+                return $duplicate;
+            }
+
             $held = $this->lockNumberFields($fields);
             foreach ($fields as $field) {
                 if ($field->capacityMax === null) {
@@ -1111,6 +1123,7 @@ class ResponseService
             }
 
             $value = is_array($raw) ? implode(', ', $raw) : (string) ($raw ?? '');
+            self::assertAnswerLength($field, $value);
 
             // A required capped field whose capacity is exhausted is
             // rendered with no input at all ("Complet" — partials/
@@ -1152,6 +1165,55 @@ class ResponseService
         }
 
         return $normalized;
+    }
+
+    /**
+     * Refuses an answer longer than FormField::MAX_ANSWER_LENGTH, naming
+     * the field and the limit (issue #1486). Every answer that is not a
+     * choice among options comes through here — a « texte court » or
+     * « texte long » above all, but a date, an address or a number sent by
+     * a script is no shorter for being of another type — on a submission
+     * and on an edit alike. Without it a pasted document reached the
+     * INSERT, the engine refused the encrypted value as wider than its
+     * `BLOB`, and the respondent got the generic error page instead of a
+     * sentence next to the field. SECURITY.md §35: that net is a floor,
+     * not the validation.
+     *
+     * Refused, never truncated: storing the first ten thousand characters
+     * would record an answer nobody gave, and say nothing.
+     */
+    public static function assertAnswerLength(FormField $field, string $value): void
+    {
+        $length = self::answerLength($value);
+        if ($length <= FormField::MAX_ANSWER_LENGTH) {
+            return;
+        }
+
+        throw new FieldAnswerException(
+            'Le champ "' . $field->label . '" ne peut pas dépasser '
+                . self::frenchInteger(FormField::MAX_ANSWER_LENGTH) . ' caractères (votre réponse en compte '
+                . self::frenchInteger($length) . ') : raccourcissez-la.',
+            $field->id
+        );
+    }
+
+    /**
+     * An answer's length in characters as the page counted it: a textarea's
+     * `maxlength` reads a line break as ONE character and the browser then
+     * sends it as CRLF, so a CRLF counts once here, or an answer the page
+     * accepted would be refused for its line breaks. Bytes that are not
+     * valid UTF-8 count one each, which keeps every counted character at
+     * four bytes or fewer — the premise of FormField::MAX_ANSWER_LENGTH.
+     */
+    public static function answerLength(string $value): int
+    {
+        return mb_strlen(str_replace("\r\n", "\n", $value), 'UTF-8');
+    }
+
+    /** « 10 000 », the way a French reader groups digits. */
+    private static function frenchInteger(int $value): string
+    {
+        return number_format($value, 0, ',', ' ');
     }
 
     /**

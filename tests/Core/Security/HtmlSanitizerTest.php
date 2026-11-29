@@ -229,4 +229,24 @@ class HtmlSanitizerTest extends TestCase
             $this->sanitizer->sanitize('<a href="https://lesscouts.be/unite?x=1#ancre">x</a>')
         );
     }
+
+    /**
+     * A comment placed directly inside an element the sanitizer unwraps
+     * used to be hoisted into the parent untouched (issue #1540, point 5):
+     * replaceWithChildren() only looked at the element children it moved,
+     * while walkNode() keeps text nodes alone.
+     */
+    public function testACommentDirectlyInsideAnUnwrappedElementIsRemoved(): void
+    {
+        $this->assertSame('', $this->sanitizer->sanitize('<div><!-- x --></div>'));
+        $this->assertSame('', $this->sanitizer->sanitize('<div><section><!-- y --></section></div>'));
+        $this->assertSame('ab', $this->sanitizer->sanitize('<span>a<!-- x -->b</span>'));
+    }
+
+    public function testAProcessingInstructionInsideAnUnwrappedElementIsRemoved(): void
+    {
+        $result = $this->sanitizer->sanitize('<div><?php echo 1 ?>texte</div>');
+
+        $this->assertSame('texte', $result);
+    }
 }

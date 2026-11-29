@@ -12,6 +12,7 @@ use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Security\AuthSession;
+use Core\Security\RecentAuthentication;
 use Core\Security\SuperAdminException;
 use Core\Security\SuperAdminService;
 use Core\Security\UserAccountRepository;
@@ -29,6 +30,14 @@ use Twig\Environment;
  * The refusals live in SuperAdminService, on the server, and the page's
  * JavaScript only greys a button out. A POST that arrives anyway is
  * refused by the service and reported here as a flash message.
+ *
+ * **Granting, withdrawing and reactivating need a recent login** (issue
+ * #1531, SECURITY.md §2): a second operator is the most durable access
+ * there is — nothing in Desk takes it away — so a session that last
+ * proved who it is more than ten minutes ago, possibly a copied cookie,
+ * confirms first. Withdrawing is gated too, although it takes access
+ * away: it can take the real holder's colleague out. Deactivating is not
+ * — the account keeps its right, and a reactivation gives it back.
  */
 class SuperAdminAccountsController extends AbstractController
 {
@@ -84,6 +93,10 @@ class SuperAdminAccountsController extends AbstractController
             return $guard;
         }
 
+        if (!RecentAuthentication::isRecent()) {
+            return $this->redirect(RecentAuthentication::loginUrl(self::PAGE_PATH));
+        }
+
         $email = (string) $request->getBody('email', '');
 
         try {
@@ -120,6 +133,10 @@ class SuperAdminAccountsController extends AbstractController
     {
         if (($guard = $this->guardCsrf($request, self::PAGE_PATH)) !== null) {
             return $guard;
+        }
+
+        if (!RecentAuthentication::isRecent()) {
+            return $this->redirect(RecentAuthentication::loginUrl(self::PAGE_PATH));
         }
 
         $accountId = (int) $request->getBody('user_account_id', '0');
@@ -162,6 +179,12 @@ class SuperAdminAccountsController extends AbstractController
         $accountId = isset($data['user_account_id']) ? (int) $data['user_account_id'] : 0;
         $shouldBeActive = (bool) ($data['is_active'] ?? false);
         $actorId = AuthSession::getUserAccountId();
+
+        // Reactivating gives a super admin their access back: gated like a
+        // grant (issue #1531). Deactivating only takes it away.
+        if ($shouldBeActive && !RecentAuthentication::isRecent()) {
+            return $this->json(RecentAuthentication::jsonRefusal(self::PAGE_PATH), 403);
+        }
 
         try {
             if ($shouldBeActive) {

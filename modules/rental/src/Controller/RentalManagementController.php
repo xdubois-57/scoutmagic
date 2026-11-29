@@ -1806,6 +1806,7 @@ class RentalManagementController extends AbstractController
         }
 
         $account = AuthSession::getUserAccountId();
+        $pendingCopy = $this->signedContractService?->pendingCopy($booking->id);
 
         return [
             'latest' => $latest,
@@ -1817,7 +1818,12 @@ class RentalManagementController extends AbstractController
             'landlord' => $this->documentService->landlordFor($asset),
             // The countersignature (#708, IT-16): the copy waiting for an
             // answer, and whether THIS manager has a signature to sign with.
-            'pending_copy' => $this->signedContractService?->pendingCopy($booking->id),
+            'pending_copy' => $pendingCopy,
+            // Unflattened (no Ghostscript, or it failed on the file), the
+            // copy is countersigned without its annotations, once confirmed
+            // (#1532) — read from the stored review copy once it exists.
+            'needs_review_confirmation' => $pendingCopy !== null
+                && $this->signedContractService->reviewNeedsConfirmation($pendingCopy),
             'refused_copy' => $this->signedContractService?->lastRefusedCopy($booking->id),
             'has_signature' => $account !== null && ($this->personalSignatures?->has($account) ?? false),
             'max_refusal_length' => \Modules\Rental\Service\RentalSignedContractService::MAX_REFUSAL_LENGTH,
@@ -1893,7 +1899,10 @@ class RentalManagementController extends AbstractController
                 (int) $request->getBody('document_id', 0),
                 $signature,
                 $this->actorMemberId(),
-                new \DateTimeImmutable()
+                new \DateTimeImmutable(),
+                // The box the dialog shows for an unflattened review copy
+                // (#1532): the copy as opened, annotations left out, confirmed.
+                (string) $request->getBody('review_confirmed', '') === '1'
             );
 
             // Said as it happened: an e-mail that did not leave is not « il
@@ -1915,6 +1924,45 @@ class RentalManagementController extends AbstractController
         };
 
         return $this->bookingAction($request, $work);
+    }
+
+    /**
+     * GET /mes-locations/{slug}/reservations/{id}/copie-signee/{documentId}
+     * — « Ouvrir la copie reçue » (#1532): the copy waiting for an answer as
+     * it will be countersigned, never the file as it came. Its review copy
+     * is made on the first opening — the renter's pages with their
+     * annotations and filled fields drawn in, or, when Ghostscript is
+     * absent or fails on the file, as
+     * they stand — and the answer is a redirect to it through
+     * `/files/{id}`, where `FileAccessGuard` and the booking's ownership
+     * checker decide as for every document of the booking. A photo or a
+     * scan is its own file. A copy that can no longer be answered, or
+     * cannot be read, goes back to the booking with the reason.
+     *
+     * @param array<string, string> $params
+     */
+    public function signedCopyForReview(Request $request, array $params): Response
+    {
+        $asset = $this->manageableAsset($params);
+        if ($asset === null || $this->signedContractService === null) {
+            return $this->notFound();
+        }
+        $booking = $this->bookingOfAsset($asset, (int) ($params['id'] ?? 0));
+        if ($booking === null) {
+            return $this->notFound();
+        }
+
+        try {
+            $fileId = $this->signedContractService->reviewFileOf($booking, (int) ($params['documentId'] ?? 0));
+        } catch (RentalException $e) {
+            FlashMessage::set('error', $e->getMessage());
+
+            return $this->redirect($this->bookingUrl($asset, $booking));
+        }
+
+        $url = \Core\File\FilePublicIds::urlFor($fileId);
+
+        return $url !== '' ? $this->redirect($url) : $this->notFound();
     }
 
     /**
@@ -2713,7 +2761,8 @@ class RentalManagementController extends AbstractController
                 $booking,
                 $transactionId,
                 $this->lastSettlementValidatedAt($booking),
-                $this->actorMemberId()
+                $this->actorMemberId(),
+                AuthSession::getUserAccountId()
             );
 
             FlashMessage::set('success', 'Virement détaché.');
@@ -4626,6 +4675,7 @@ class RentalManagementController extends AbstractController
     private function contractsContext(RentalBooking $booking): array
     {
         $account = AuthSession::getUserAccountId();
+        $progress = $this->modificationService?->progress($booking->id);
 
         return [
             // Their documents read « Modification annulée » in the list.
@@ -4638,8 +4688,13 @@ class RentalManagementController extends AbstractController
             )),
             'contract_in_force' => $this->signedContractService?->sentContract($booking->id),
             'final_contract' => $this->signedContractService?->finalContract($booking->id),
-            'progress' => $this->modificationService?->progress($booking->id),
+            'progress' => $progress,
             'has_signature' => $account !== null && ($this->personalSignatures?->has($account) ?? false),
+            // Unflattened (no Ghostscript, or it failed on the file), the
+            // copy is countersigned without its annotations, once confirmed
+            // (#1532) — read from the stored review copy once it exists.
+            'needs_review_confirmation' => $progress?->pendingCopy !== null
+                && ($this->signedContractService?->reviewNeedsConfirmation($progress->pendingCopy) ?? false),
             'max_refusal_length' => \Modules\Rental\Service\RentalSignedContractService::MAX_REFUSAL_LENGTH,
         ];
     }
@@ -4984,7 +5039,10 @@ class RentalManagementController extends AbstractController
      * One row per reminder for the « Rappels » section of the settings
      * screen (§6.29).
      *
-     * @return list<array{key: string, label: string, days: int|null, default_days: int, active: bool, repeats: bool, internal: bool}>
+     * @return list<array{
+     *     key: string, label: string, days: int|null, default_days: int,
+     *     active: bool, repeats: bool, internal: bool
+     * }>
      */
     private function reminderRows(int $assetId): array
     {
