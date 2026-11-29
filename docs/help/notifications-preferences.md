@@ -9,7 +9,7 @@ question: Comment recevoir moins de notifications ?
 question: Comment recevoir les notifications par e-mail aussi ?
 question: Comment ne plus être dérangé le soir et la nuit ?
 paths: /notifications/preferences
-related: notifications, mon-compte
+related: notifications, mon-compte, alertes-operationnelles-destinataires
 ---
 
 Cette page décide, type par type, comment chaque notification vous
@@ -25,8 +25,10 @@ Chaque ligne du tableau propose trois interrupteurs :
 - **Push** : elle s'affiche aussi sur votre appareil, même site fermé.
 - **Mail** : elle vous est aussi envoyée par e-mail, à l'adresse avec
   laquelle vous vous connectez. Utile si vous n'avez pas installé le
-  site sur votre téléphone. Ce canal est éteint au départ pour tous les
-  types : activez-le pour ceux que vous ne voulez pas manquer.
+  site sur votre téléphone. Ce canal est éteint au départ pour la
+  plupart des types : activez-le pour ceux que vous ne voulez pas
+  manquer. Quelques-uns l'ont allumé d'office, comme les alertes
+  opérationnelles.
 
 Un interrupteur grisé est fixé par le site : les alertes de sécurité
 qui concernent votre compte, par exemple, ne peuvent pas être coupées
@@ -35,11 +37,9 @@ sur le site — vous devez toujours en être averti.
 La liste des types dépend de votre rôle et des fonctions activées sur
 votre site : un animateur voit des types qu'un parent ne voit pas.
 
-Certains types vous sont proposés sans être allumés au départ : ils
-concernent d'abord quelqu'un d'autre, mais vous pouvez les suivre si
-vous le souhaitez. Les mises à jour automatiques du site en sont
-l'exemple — actives d'office pour un super administrateur, éteintes et
-disponibles pour un administrateur du site.
+Les alertes opérationnelles, réservées aux super administrateurs,
+suivent une règle à part : un seul canal suffit à les recevoir (voir
+« Qui reçoit les alertes opérationnelles »).
 
 ## La colonne « Push »
 

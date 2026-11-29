@@ -202,7 +202,10 @@ final class EncryptedCoreColumnsAreAccountedForTest extends TestCase
         // legislates them, and it does so through section 3.1's retention
         // list: an unread notification is kept without limit, except the one
         // describing an Excel mailing, which dies with the data it quotes.
-        'notifications' => [10, 'rule 10bis(e), through the retention list of section 3.1'],
+        // `shown_in_centre` (issue #1579) changes none of that: a row hidden
+        // from the centre is written already read, so it is purged after the
+        // read-notification retention like any other read row.
+        'notifications' => [11, 'rule 10bis(e), through the retention list of section 3.1'],
 
         // A browser's push endpoint and the two keys that go with it —
         // encrypted like any other personal-data field, because an endpoint

@@ -3465,6 +3465,10 @@ $attentionProviders = [
         // superadmins only (issue #1358).
         \Core\Alert\AlertSurfaces::superadminOnlyKeys()
     ),
+    // A type that must leave the site — the operational alerts — that no
+    // active account receives by any channel any more (issue #1579): the
+    // alert would trip and reach nobody, and nothing else would say so.
+    new \Core\Notification\NotificationReachAttentionProvider($notificationService),
     new \Core\Member\Duplicate\DuplicateAttentionProvider(
         new \Core\Member\Duplicate\DuplicateMemberRepository($pdo, $encryptionService)
     ),
