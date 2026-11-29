@@ -119,6 +119,114 @@ class BannerServiceTest extends TestCase
         }
     }
 
+    /**
+     * A banner just created is active and empty until somebody writes it
+     * (issue #1485). The draw used to be made among the active ones and
+     * only THEN found the chosen one empty, so with an unwritten banner
+     * among three written ones the home page showed nothing on one visit in
+     * four. The draw is now among the banners that have something to show.
+     */
+    public function testAnUnwrittenBannerAmongWrittenOnesNeverHidesTheBanner(): void
+    {
+        $written = [];
+        foreach (['Un', 'Deux', 'Trois'] as $label) {
+            $banner = $this->service->create();
+            $this->setContent($banner->id, '<p>' . $label . '</p>');
+            $written[] = '<p>' . $label . '</p>';
+        }
+        // « Ajouter », then given up on without writing a word.
+        $this->service->create();
+
+        $seen = [];
+        for ($i = 0; $i < 400; $i++) {
+            $html = $this->service->getRandomBannerHtml('public');
+            $this->assertNotNull($html, 'a written banner is always rendered (draw ' . $i . ')');
+            $this->assertContains($html, $written);
+            $seen[$html] = true;
+        }
+        $this->assertCount(3, $seen, 'every written banner still comes up');
+    }
+
+    public function testABannerWhoseContentWasEmptiedIsNotDrawnEither(): void
+    {
+        $written = $this->service->create();
+        $this->setContent($written->id, '<p>Rédigée</p>');
+        $emptied = $this->service->create();
+        $this->setContent($emptied->id, '');
+
+        for ($i = 0; $i < 50; $i++) {
+            $this->assertSame('<p>Rédigée</p>', $this->service->getRandomBannerHtml('public'));
+        }
+    }
+
+    /**
+     * The editor saves an empty line as `<p><br></p>`, and a cleared text
+     * can leave exactly that: not an empty string, but nothing to show
+     * either (review of issue #1485). Such a banner is no more drawn than
+     * an unwritten one — while one made of an image alone, which has no
+     * text, is content.
+     *
+     * @dataProvider markupWithNothingToShow
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('markupWithNothingToShow')]
+    public function testAVisuallyEmptyBannerIsNotDrawn(string $markup): void
+    {
+        $written = $this->service->create();
+        $this->setContent($written->id, '<p>Rédigée</p>');
+        $blank = $this->service->create();
+        $this->setContent($blank->id, $markup);
+
+        for ($i = 0; $i < 100; $i++) {
+            $this->assertSame('<p>Rédigée</p>', $this->service->getRandomBannerHtml('public'));
+        }
+    }
+
+    /** @return array<string, array{string}> */
+    public static function markupWithNothingToShow(): array
+    {
+        return [
+            'an empty line' => ['<p><br></p>'],
+            'a lone line break' => ['<br>'],
+            'spaces in a paragraph' => ['<p>   </p>'],
+            'a non-breaking space' => ['<p>&nbsp;</p>'],
+            'several empty paragraphs' => ["<p><br></p>\n<p></p>"],
+        ];
+    }
+
+    public function testABannerMadeOfAnImageAloneIsStillDrawn(): void
+    {
+        $markup = '<p><img src="/files/12" alt="Camp d\'été"></p>';
+        $image = $this->service->create();
+        $this->setContent($image->id, $markup);
+
+        $this->assertSame($markup, $this->service->getRandomBannerHtml('public'));
+    }
+
+    public function testNothingIsShownWhenNoBannerHasAnyContent(): void
+    {
+        $this->service->create();
+        $emptied = $this->service->create();
+        $this->setContent($emptied->id, '');
+
+        $this->assertNull($this->service->getRandomBannerHtml('public'));
+    }
+
+    /** The two rules together: a written banner the visitor may not see does not stand in for the one they may. */
+    public function testTheDrawIsAmongTheBannersTheVisitorMaySeeAndThatHaveContent(): void
+    {
+        $visibleWritten = $this->service->create();
+        $this->setContent($visibleWritten->id, '<p>Pour tous</p>');
+        $visibleEmpty = $this->service->create();
+        $chiefWritten = $this->service->create();
+        $this->setContent($chiefWritten->id, '<p>Chefs</p>');
+        $this->service->setRoleMin($chiefWritten->id, 'chief');
+        unset($visibleEmpty);
+
+        for ($i = 0; $i < 50; $i++) {
+            $this->assertSame('<p>Pour tous</p>', $this->service->getRandomBannerHtml('identified'));
+        }
+    }
+
     public function testSetRoleMinRejectsUnknownBanner(): void
     {
         $this->expectException(BannerException::class);

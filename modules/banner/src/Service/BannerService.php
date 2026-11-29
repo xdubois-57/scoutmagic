@@ -100,20 +100,60 @@ class BannerService implements HomeBannerProvider
         $this->bannerRepository->reorder($orderedIds);
     }
 
+    /**
+     * The content of one banner drawn among those the viewer may see **and
+     * that have something to show**; null when there is none.
+     *
+     * A banner just created is active and empty until somebody writes it
+     * (issue #1485). The draw used to be made among the active ones and
+     * only then found the chosen one empty — so with an unwritten banner
+     * among three written ones the home page showed nothing on one visit
+     * in four, while others were ready. Creating a banner is unchanged:
+     * what is filtered is the draw, not what a chief may add.
+     */
     public function getRandomBannerHtml(string $viewerRole): ?string
     {
         $viewer = Role::fromString($viewerRole);
-        $visible = array_values(array_filter(
-            $this->bannerRepository->findActiveOrdered(),
-            fn(Banner $banner) => $viewer->hasAccess(Role::fromString($banner->roleMin))
-        ));
-        if ($visible === []) {
+
+        $candidates = [];
+        foreach ($this->bannerRepository->findActiveOrdered() as $banner) {
+            if (!$viewer->hasAccess(Role::fromString($banner->roleMin))) {
+                continue;
+            }
+            $html = $this->editableContentService->get($this->contentKeyFor($banner->id));
+            if ($html !== null && self::hasSomethingToShow($html)) {
+                $candidates[] = $html;
+            }
+        }
+        if ($candidates === []) {
             return null;
         }
 
-        $chosen = $visible[array_rand($visible)];
-        $html = $this->editableContentService->get($this->contentKeyFor($chosen->id));
-        return $html !== null && $html !== '' ? $html : null;
+        return $candidates[array_rand($candidates)];
+    }
+
+    /**
+     * Whether a stored banner shows anything: an image, or text.
+     *
+     * Not `$html !== ''`: the editor saves an empty line as `<p><br></p>`,
+     * and a text cleared in it can leave exactly that — markup, so not an
+     * empty string, with nothing to see. And not a bare `strip_tags()`
+     * either, which would erase a banner made of one image alone: an image
+     * is content (the same rule `Modules\Rental\Document\AssetConditions::
+     * isBlank()` follows for the same reason, kept here because a module
+     * does not call another's classes).
+     */
+    private static function hasSomethingToShow(string $html): bool
+    {
+        if (preg_match('/<img\b/i', $html) === 1) {
+            return true;
+        }
+
+        $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        // U+00A0 explicitly: trim() does not remove it, and it is exactly
+        // what `&nbsp;` just became.
+        return preg_replace('/[\s\x{00A0}]+/u', '', $text) !== '';
     }
 
     private function contentKeyFor(int $id): string
