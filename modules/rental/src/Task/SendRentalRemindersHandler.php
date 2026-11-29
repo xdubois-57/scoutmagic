@@ -216,7 +216,18 @@ class SendRentalRemindersHandler implements TaskHandlerInterface
                 )
             ),
             // Steps ticked by hand stop being chased (#708, IT-14).
-            new \Modules\Rental\Repository\RentalMilestoneMarkRepository($pdo)
+            new \Modules\Rental\Repository\RentalMilestoneMarkRepository($pdo),
+            // The renter's practical-info email names the managers flagged
+            // as their contact, as the tracking page does (issue #1597).
+            managerService: new \Modules\Rental\Service\RentalManagerService(
+                new RentalAssetManagerRepository($pdo),
+                new \Core\Member\MemberService(
+                    new MemberYearRepository($pdo),
+                    new \Core\Member\Repository\MemberProfileRepository($context->connection, $context->encryption)
+                ),
+                $context->journal
+            ),
+            scoutYearService: new \Core\Config\ScoutYearService($pdo)
         );
     }
 

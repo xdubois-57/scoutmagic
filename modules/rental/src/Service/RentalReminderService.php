@@ -90,7 +90,14 @@ class RentalReminderService
          * must not go on being chased as « acompte non reçu ». Null reads
          * as no tick at all.
          */
-        private ?\Modules\Rental\Repository\RentalMilestoneMarkRepository $markRepository = null
+        private ?\Modules\Rental\Repository\RentalMilestoneMarkRepository $markRepository = null,
+        /**
+         * Who the renter can call, for the practical-info email's « Vos
+         * contacts sur place » (issue #1597). Both of these or neither: with
+         * either missing the email goes without the block, as it always did.
+         */
+        private ?RentalManagerService $managerService = null,
+        private ?\Core\Config\ScoutYearService $scoutYearService = null
     ) {
     }
 
@@ -387,8 +394,28 @@ class RentalReminderService
                 $asset,
                 $this->bookingRepository->trackingTokenOf($booking->id)
             ),
-            default => $this->mailService->sendPracticalInfo($booking, $asset),
+            default => $this->mailService->sendPracticalInfo($booking, $asset, $this->renterContactsFor($asset)),
         };
+    }
+
+    /**
+     * The managers the asset's renters may call — the ones flagged « contact
+     * du locataire », named with their mobile first — for the current scout
+     * year, as the booking's tracking page lists them (issue #1597). Nobody
+     * when the lookup is not wired: the email then goes without the block.
+     *
+     * @return array<int, array{display_name: string, phone: ?string}>
+     */
+    private function renterContactsFor(RentalAsset $asset): array
+    {
+        if ($this->managerService === null || $this->scoutYearService === null) {
+            return [];
+        }
+
+        return $this->managerService->listRenterContactsForAsset(
+            $asset->id,
+            (int) $this->scoutYearService->getCurrentYear()['id']
+        );
     }
 
     private function recipients(): ManagerRecipientResolver
