@@ -100,20 +100,36 @@ class BannerService implements HomeBannerProvider
         $this->bannerRepository->reorder($orderedIds);
     }
 
+    /**
+     * The content of one banner drawn among those the viewer may see **and
+     * that have something to show**; null when there is none.
+     *
+     * A banner just created is active and empty until somebody writes it
+     * (issue #1485). The draw used to be made among the active ones and
+     * only then found the chosen one empty — so with an unwritten banner
+     * among three written ones the home page showed nothing on one visit
+     * in four, while others were ready. Creating a banner is unchanged:
+     * what is filtered is the draw, not what a chief may add.
+     */
     public function getRandomBannerHtml(string $viewerRole): ?string
     {
         $viewer = Role::fromString($viewerRole);
-        $visible = array_values(array_filter(
-            $this->bannerRepository->findActiveOrdered(),
-            fn(Banner $banner) => $viewer->hasAccess(Role::fromString($banner->roleMin))
-        ));
-        if ($visible === []) {
+
+        $candidates = [];
+        foreach ($this->bannerRepository->findActiveOrdered() as $banner) {
+            if (!$viewer->hasAccess(Role::fromString($banner->roleMin))) {
+                continue;
+            }
+            $html = $this->editableContentService->get($this->contentKeyFor($banner->id));
+            if ($html !== null && $html !== '') {
+                $candidates[] = $html;
+            }
+        }
+        if ($candidates === []) {
             return null;
         }
 
-        $chosen = $visible[array_rand($visible)];
-        $html = $this->editableContentService->get($this->contentKeyFor($chosen->id));
-        return $html !== null && $html !== '' ? $html : null;
+        return $candidates[array_rand($candidates)];
     }
 
     private function contentKeyFor(int $id): string
