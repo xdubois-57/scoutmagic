@@ -117,8 +117,11 @@ class GeocodingService
             return GeocodingResult::unavailable((string) $reply['status']);
         }
 
-        $decoded = json_decode($reply['body'], true);
-        if (!is_array($decoded) || !array_is_list($decoded)) {
+        // Decoded without turning objects into arrays: `{}` would otherwise
+        // become `[]`, the empty list that means UNKNOWN, and a body that is
+        // not the promised list would cost the address its retries.
+        $decoded = json_decode($reply['body']);
+        if (!is_array($decoded)) {
             return GeocodingResult::unavailable('200');
         }
         if ($decoded === []) {
@@ -126,8 +129,8 @@ class GeocodingService
         }
 
         $first = $decoded[0];
-        $lat = is_array($first) ? ($first['lat'] ?? null) : null;
-        $lon = is_array($first) ? ($first['lon'] ?? null) : null;
+        $lat = $first instanceof \stdClass ? ($first->lat ?? null) : null;
+        $lon = $first instanceof \stdClass ? ($first->lon ?? null) : null;
         if (!is_numeric($lat) || !is_numeric($lon)) {
             // A result without coordinates is not the format the service
             // promises — about the service, like a body that is not JSON,

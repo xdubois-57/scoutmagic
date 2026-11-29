@@ -58,6 +58,8 @@ final class GeocodingServiceTest extends TestCase
             'a 200 that is not JSON' => [['status' => 200, 'body' => '<html>portail captif</html>'], '200'],
             'a 200 with no body' => [['status' => 200, 'body' => ''], '200'],
             'a 200 that is a JSON object' => [['status' => 200, 'body' => '{"error":"x"}'], '200'],
+            'a 200 that is an empty JSON object' => [['status' => 200, 'body' => '{}'], '200'],
+            'a 200 whose first entry is a list' => [['status' => 200, 'body' => '[[1, 2]]'], '200'],
             'a 200 result without coordinates' => [['status' => 200, 'body' => '[{"display_name":"x"}]'], '200'],
         ];
     }
