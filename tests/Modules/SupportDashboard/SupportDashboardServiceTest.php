@@ -126,6 +126,36 @@ class SupportDashboardServiceTest extends TestCase
     }
 
     /**
+     * Its silence is a choice however long it lasts: a unit without
+     * telemetry that has not been heard from in a month is not « Obsolète »
+     * (issue #1480) — it would be on the dashboard's stale list otherwise,
+     * which sends a maintainer after an installation that is fine.
+     */
+    public function testAnInstallationWithoutTelemetrySilentForMoreThanTheThresholdIsNotStale(): void
+    {
+        $id = $this->installations->register(
+            'sans-telemetrie',
+            password_hash('secret', PASSWORD_DEFAULT),
+            '',
+            [],
+            false
+        );
+        $this->pdo->prepare('UPDATE support_installations SET last_received_at = ? WHERE id = ?')
+            ->execute([(new \DateTimeImmutable('-40 days'))->format('Y-m-d H:i:s'), $id]);
+
+        $stale = $this->view(['status' => SupportDashboardFilters::STATUS_STALE])['rows'];
+        $all = $this->view(['status' => SupportDashboardFilters::STATUS_ALL])['rows'];
+
+        $this->assertNotContains('sans-telemetrie', array_column($stale, 'installation_id'));
+        $row = array_values(array_filter(
+            $all,
+            static fn(array $r): bool => $r['installation_id'] === 'sans-telemetrie'
+        ))[0];
+        $this->assertNull($row['is_active']);
+        $this->assertFalse($row['telemetry_enabled']);
+    }
+
+    /**
      * The day a real report arrives the mark goes: the reason for it has
      * gone, and a row that kept saying « sans télémétrie » from the second
      * report onwards would be lying.
