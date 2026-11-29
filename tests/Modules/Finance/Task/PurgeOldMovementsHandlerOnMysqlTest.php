@@ -850,6 +850,40 @@ final class PurgeOldMovementsHandlerOnMysqlTest extends TestCase
     }
 
     /**
+     * Review of #1592, on the production engine: a receivable of 45 €
+     * paid 15 € by a transfer a person attached by hand and, before that,
+     * 35 € by an old credit carrying its communication — the pass gave
+     * the old credit the 30 € the person's row left, the other 5 € are a
+     * surplus. The old year is purged: the frozen money is absorbed around
+     * the person's row, never past it, so the receivable reads exactly as
+     * before — 45 € absorbed, 5 € of surplus, none of it transferable.
+     */
+    public function testThePurgeLeavesAReceivablePaidPartlyByHandAsItWas(): void
+    {
+        $oldYearId = $this->scoutYear('2014-2015', '2014-09-01', '2015-08-31');
+        $accountId = $this->account();
+        $receivableId = $this->receivable($accountId, $oldYearId, 'Lucie', 4500, 1);
+        $recentYearId = (int) (new ScoutYearService($this->pdo))->getCurrentYear()['id'];
+        $handed = (new TransactionRepository($this->pdo, $this->encryption))->create(
+            $accountId, $recentYearId, 'ref-hand', date('Y-m-d'), 'Virement Dupont', 15.0, null, null, 'import', null
+        );
+        $allocations = FinanceTestHelper::allocationService($this->pdo, $this->encryption);
+        $allocations->allocate($handed, $receivableId, 1500, \Core\Security\Role::INTENDANT, 7);
+        $this->credit($accountId, $oldYearId, $receivableId, 35.0);
+        $allocations->reconcileAccount($accountId);
+        $before = $this->picture($allocations->settlementFor($this->freshReceivable($receivableId)));
+        $this->assertSame([4500, 5000, 500], [$before['allocated'], $before['designated'], $before['overpaid']]);
+
+        (new PurgeOldMovementsHandler())->handle([], $this->taskContext());
+
+        $after = $allocations->refreshAndSettle([$this->freshReceivable($receivableId)])[$receivableId];
+        $this->assertSame($before, $this->picture($after));
+        $this->assertSame(0, $after->transferableSurplusCents());
+        $frozen = $this->freshReceivable($receivableId);
+        $this->assertSame([3000, 500], [$frozen->purgedAllocatedCents, $frozen->purgedSurplusCents]);
+    }
+
+    /**
      * Review of #1592: the purge holds every receivable of the account
      * before it reads what the movements paid. The premise, on the engine
      * that locks: while the purge's lock is held, a second connection can

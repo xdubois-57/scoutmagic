@@ -1681,10 +1681,25 @@ class ReceivableAllocationService
      */
     private function absorbFrozenSurplus(array $receivables): array
     {
-        $toRewrite = array_filter(
+        $frozen = array_filter(
             $receivables,
             static fn(ExpectedReceivable $receivable): bool
-                => self::frozenSplit($receivable) !== $receivable->purgedAllocatedCents
+                => $receivable->purgedAllocatedCents + $receivable->purgedSurplusCents > 0
+        );
+        if ($frozen === []) {
+            return $receivables;
+        }
+        // The people's rows, read for the whole set in one query: the
+        // frozen money is absorbed around them (frozenSplit()).
+        $allocationsByReceivable = $this->allocationRepository->findByReceivableIds(
+            array_map(static fn(ExpectedReceivable $receivable): int => $receivable->id, array_values($frozen))
+        );
+        $toRewrite = array_filter(
+            $frozen,
+            static fn(ExpectedReceivable $receivable): bool => self::frozenSplit(
+                $receivable,
+                self::manualCents($allocationsByReceivable[$receivable->id] ?? [])
+            ) !== $receivable->purgedAllocatedCents
         );
         // One lock at a time, in ascending id order like every other
         // gesture taking several (issue #1118).
@@ -1697,7 +1712,9 @@ class ReceivableAllocationService
                     if ($locked === null) {
                         return null;
                     }
-                    $absorbed = self::frozenSplit($locked);
+                    $absorbed = self::frozenSplit($locked, self::manualCents(
+                        $this->allocationRepository->findByReceivableId($locked->id, $this->currentReads())
+                    ));
                     if ($absorbed !== $locked->purgedAllocatedCents) {
                         $this->receivableRepository->setPurgedSplit(
                             $locked->id,
@@ -1723,20 +1740,45 @@ class ReceivableAllocationService
      * the payer pays nothing — and less the part held by a person's own
      * attachment (`purged_held_surplus_cents`: the pass never revises a
      * person's row, so it was never going to absorb that remainder), up to
-     * what is due. Stable under its own rewrite: once absorbed, the surplus
+     * what is due LESS what a person's live rows already settle — rows the
+     * pass never moves, so the frozen money fits around them, never past
+     * them; the automatic rows fit around the frozen money in turn, since
+     * reconcile() runs after and counts it as taken. Stable under its own rewrite: once absorbed, the surplus
      * left is the refunds plus the held part, so a second pass computes the
      * same split, and lowering the amount gives back exactly what raising
      * it absorbed.
      */
-    private static function frozenSplit(ExpectedReceivable $receivable): int
+    private static function frozenSplit(ExpectedReceivable $receivable, int $liveManualCents): int
     {
         return min(
             $receivable->purgedAllocatedCents + max(
                 0,
                 $receivable->purgedSurplusCents - $receivable->purgedHeldSurplusCents - $receivable->purgedRefundedCents
             ),
-            max(0, $receivable->amountDueCents)
+            max(0, $receivable->amountDueCents - $liveManualCents)
         );
+    }
+
+    /**
+     * What a person's live rows settle on a receivable: an attachment by
+     * hand, a split, a surplus transferred in. The pass never revises
+     * them, so the frozen money is absorbed around them; the automatic
+     * rows are the pass's own, and it fits them around the frozen money
+     * itself (reconcile() counts the frozen absorbed share as already
+     * taken).
+     *
+     * @param ReceivableAllocation[] $allocations
+     */
+    private static function manualCents(array $allocations): int
+    {
+        $total = 0;
+        foreach ($allocations as $allocation) {
+            if ($allocation->isManual() && $allocation->amountCents > 0) {
+                $total += $allocation->amountCents;
+            }
+        }
+
+        return $total;
     }
 
     /**

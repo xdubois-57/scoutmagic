@@ -768,6 +768,95 @@ class ReceivableAllocationServiceTest extends TestCase
     }
 
     /**
+     * Review of #1592: the frozen money is absorbed around what a person's
+     * live rows settle — rows the pass never revises. 30 € frozen as
+     * absorbed and 5 € of frozen surplus, 15 € attached by hand to a
+     * receivable of 45 €: it is paid exactly, the 5 € stay a frozen
+     * surplus, and none of it is transferable.
+     */
+    public function testTheFrozenMoneyIsAbsorbedAroundAPersonsLiveAttachment(): void
+    {
+        $id = $this->receivable(4500, '+++123/4567/89012+++');
+        $handed = $this->credit('Virement Dupont', 15.00);
+        $this->service->allocate($handed, $id, 1500, Role::INTENDANT, 7);
+        // Then a purge freezes what an old credit had given it: 30 €
+        // absorbed — all the room the person's row left — and 5 € beyond.
+        $this->receivables->addPurgedAllocations($id, 3000, 500, 0);
+
+        $this->assertAbsorbedAround($id, 3000, 500);
+    }
+
+    /**
+     * The same with the person's row written by a surplus moved over from
+     * another receivable of the household (transferOverpayment() writes
+     * manual rows).
+     */
+    public function testTheFrozenMoneyIsAbsorbedAroundASurplusTransferredIn(): void
+    {
+        $id = $this->receivable(4500, '+++123/4567/89012+++');
+        $sibling = $this->receivable(1000, '+++123/4567/89025+++');
+        $this->credit('Virement +++123/4567/89025+++', 25.00);
+        $this->service->reconcileAccount($this->accountId);
+        $this->assertSame(1500, $this->settlement($sibling)->amountOverpaidCents);
+        $this->service->transferOverpayment($sibling, $id, 1500, Role::INTENDANT, 7);
+        // Then a purge freezes what an old credit had given it: 30 €
+        // absorbed — all the room the transfer left — and 5 € beyond.
+        $this->receivables->addPurgedAllocations($id, 3000, 500, 0);
+
+        $this->assertAbsorbedAround($id, 3000, 500);
+    }
+
+    /**
+     * Raising the amount around the person's row absorbs the frozen
+     * surplus into the room it opens, and lowering it back gives exactly
+     * that back.
+     */
+    public function testRaisingAndLoweringAroundAPersonsAttachmentMovesOnlyTheFrozenSurplus(): void
+    {
+        $id = $this->receivable(4500, '+++123/4567/89012+++');
+        $handed = $this->credit('Virement Dupont', 15.00);
+        $this->service->allocate($handed, $id, 1500, Role::INTENDANT, 7);
+        // Then a purge freezes what an old credit had given it: 30 €
+        // absorbed — all the room the person's row left — and 5 € beyond.
+        $this->receivables->addPurgedAllocations($id, 3000, 500, 0);
+        $receivableService = FinanceTestHelper::receivableService($this->pdo, $this->encryption, $this->receivables);
+
+        $receivableService->updateReceivableAmount($id, 5000);
+
+        $raised = $this->receivables->findById($id);
+        $this->assertNotNull($raised);
+        $this->assertSame([3500, 0], [$raised->purgedAllocatedCents, $raised->purgedSurplusCents]);
+        $this->assertSame(5000, $this->settlement($id)->amountAllocatedCents);
+        $this->assertSame(ReceivableSettlement::STATUS_PAID, $this->settlement($id)->status);
+
+        $receivableService->updateReceivableAmount($id, 4500, true);
+
+        $this->assertAbsorbedAround($id, 3000, 500);
+    }
+
+    private function assertAbsorbedAround(int $id, int $frozenAbsorbed, int $frozenSurplus): void
+    {
+        $this->service->reconcileAccount($this->accountId);
+        $this->service->reconcileAccount($this->accountId); // a second pass computes the same split
+        $receivable = $this->receivables->findById($id);
+        $this->assertNotNull($receivable);
+        $this->assertSame(
+            [$frozenAbsorbed, $frozenSurplus],
+            [$receivable->purgedAllocatedCents, $receivable->purgedSurplusCents],
+            'the frozen surplus is intact'
+        );
+        $settlement = $this->service->refreshAndSettle([$receivable])[$id];
+        $this->assertSame(4500, $settlement->amountAllocatedCents, 'allocated is exactly what is due');
+        $this->assertSame(ReceivableSettlement::STATUS_PAID, $settlement->status);
+        $this->assertSame($frozenSurplus, $settlement->amountOverpaidCents);
+        $this->assertSame(0, $settlement->transferableSurplusCents(), 'frozen money is never transferable');
+        $this->assertSame(
+            $frozenSurplus,
+            $this->service->storedSettlementsFor([$receivable])[$id]->amountOverpaidCents
+        );
+    }
+
+    /**
      * What the purge freezes (issue #1442) is what settlementsFor() reads
      * from those movements: the settled and refunded shares, and the
      * surplus left on a credit naming the receivable — but not the rest
