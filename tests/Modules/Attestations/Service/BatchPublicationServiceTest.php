@@ -306,4 +306,184 @@ class BatchPublicationServiceTest extends TestCase
         $this->assertStringNotContainsString('Vandenbrande', (string) $row['context']);
         $this->assertStringNotContainsString('Margaux', (string) $row['description']);
     }
+
+    // --- resuming a stopped send (issue #1447) ---------------------------
+
+    /** Published, asked for, and the chain's only row failed. */
+    private function stopTheSend(): void
+    {
+        $this->service->publish($this->batchId, [$this->lineIds['margaux'], $this->lineIds['sacha']], null);
+        $this->service->startDistribution($this->batchId, null);
+        $this->pdo->exec("UPDATE scheduled_actions SET status = 'failed'");
+    }
+
+    private function batch(): \Modules\Attestations\Repository\Batch
+    {
+        $batch = $this->batches->findById($this->batchId);
+        $this->assertNotNull($batch);
+
+        return $batch;
+    }
+
+    public function testAStoppedSendIsResumableWithWhatIsStillPending(): void
+    {
+        $this->stopTheSend();
+        $this->lines->recordDelivery($this->lineIds['margaux'], \Modules\Attestations\Value\DeliveryState::Sent, null);
+
+        $this->assertSame(1, $this->service->resumableRemaining($this->batch()));
+    }
+
+    /** A queued or running slice is a send in progress, not a stopped one. */
+    public function testASendWithALiveRunIsNotResumable(): void
+    {
+        $this->service->publish($this->batchId, [$this->lineIds['margaux']], null);
+        $this->service->startDistribution($this->batchId, null);
+        $this->assertNull($this->service->resumableRemaining($this->batch()));
+
+        $this->pdo->exec("UPDATE scheduled_actions SET status = 'processing'");
+        $this->assertNull($this->service->resumableRemaining($this->batch()));
+
+        $this->expectException(AttestationsException::class);
+        $this->service->resumeDistribution($this->batchId, 7);
+    }
+
+    public function testABatchNeverSentOrAlreadyFinishedHasNothingToResume(): void
+    {
+        $this->assertNull($this->service->resumableRemaining($this->batch()));
+        try {
+            $this->service->resumeDistribution($this->batchId, 7);
+            $this->fail('A draft has no send to resume.');
+        } catch (AttestationsException $e) {
+            $this->assertStringContainsString('rien à reprendre', $e->getMessage());
+        }
+
+        $this->stopTheSend();
+        $this->batches->claimNotification($this->batchId);
+        $this->assertNull($this->service->resumableRemaining($this->batch()));
+        $this->expectException(AttestationsException::class);
+        $this->service->resumeDistribution($this->batchId, 7);
+    }
+
+    /**
+     * One fresh run carrying the batch and no failure count — a resume is
+     * somebody deciding the cause is fixed — and a journal line naming who
+     * asked, with counts only.
+     */
+    public function testResumingQueuesOneFreshRunAndJournalsWhoAsked(): void
+    {
+        $this->stopTheSend();
+
+        $this->assertSame(2, $this->service->resumeDistribution($this->batchId, 7));
+
+        $rows = $this->pdo->query(
+            "SELECT payload, reference FROM scheduled_actions WHERE status = 'pending'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $rows);
+        $this->assertSame((string) $this->batchId, (string) $rows[0]['reference']);
+        $this->assertSame(['batch_id' => $this->batchId], json_decode((string) $rows[0]['payload'], true));
+
+        $row = $this->pdo->query(
+            "SELECT * FROM event_log WHERE event_type = 'certificates_distribution_resumed'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+        $this->assertSame('attestations', $row['category']);
+        $this->assertSame('info', $row['level']);
+        $this->assertSame(7, (int) $row['user_account_id']);
+        $this->assertSame(
+            ['batch_id' => $this->batchId, 'pending' => 2],
+            json_decode((string) $row['context'], true)
+        );
+        $this->assertNull($this->service->resumableRemaining($this->batch()));
+    }
+
+    public function testResumingTwiceQueuesOneRun(): void
+    {
+        $this->stopTheSend();
+        $this->service->resumeDistribution($this->batchId, 7);
+
+        try {
+            $this->service->resumeDistribution($this->batchId, 7);
+            $this->fail('The second resume must be refused.');
+        } catch (AttestationsException $e) {
+            $this->assertStringContainsString('déjà en cours', $e->getMessage());
+        }
+
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM scheduled_actions WHERE status = 'pending'")->fetchColumn()
+        );
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM event_log WHERE event_type = 'certificates_distribution_resumed'"
+            )->fetchColumn()
+        );
+    }
+
+    /**
+     * Production's scheduler caches the live rows: `public/index.php`
+     * builds it with `cachePendingRearms`, and the snapshot is taken once
+     * per request, at bootstrap. Two overlapping « Reprendre l'envoi »
+     * each hold a snapshot taken before either inserted, and the second
+     * must still see the first one's run (#1605 review).
+     */
+    public function testTwoOverlappingResumesWithCachedSnapshotsQueueOneRun(): void
+    {
+        $this->stopTheSend();
+        $this->pdo->exec(
+            "INSERT INTO scheduled_actions (module_id, task_key, run_at, reference, status)
+             VALUES ('core', 'snapshot_probe', '2030-01-01 00:00:00', 'probe', 'pending')"
+        );
+
+        $first = $this->serviceWithCachingScheduler();
+        $second = $this->serviceWithCachingScheduler();
+
+        $first->resumeDistribution($this->batchId, 7);
+        try {
+            $second->resumeDistribution($this->batchId, 8);
+            $this->fail('The second resume must see the first one\'s run, whatever its snapshot says.');
+        } catch (AttestationsException $e) {
+            $this->assertStringContainsString('déjà en cours', $e->getMessage());
+        }
+
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM scheduled_actions WHERE task_key = 'send_batch' AND status = 'pending'"
+            )->fetchColumn()
+        );
+    }
+
+    /**
+     * A publication service over a scheduler built as the composition root
+     * builds it, whose snapshot of live rows is taken now — as at the
+     * bootstrap of a request — by a seed of a chain already queued.
+     */
+    private function serviceWithCachingScheduler(): BatchPublicationService
+    {
+        $scheduler = new SchedulerService(new \Core\Scheduler\SchedulerRepository($this->pdo), cachePendingRearms: true);
+        $this->assertFalse($scheduler->seed('core', 'snapshot_probe', 'probe', '+1 hour'));
+
+        $connection = Connection::withPdo($this->pdo);
+        $encryption = AttestationsTestHelper::encryption();
+        $files = new FileRepository($this->pdo);
+        $journal = new JournalService(new JournalRepository($this->pdo));
+
+        return new BatchPublicationService(
+            $connection,
+            $this->batches,
+            $this->lines,
+            new BatchVerificationService(
+                $connection,
+                $this->batches,
+                $this->lines,
+                $files,
+                new EncryptedFileStorageService($files, $encryption, $this->storageRoot),
+                $journal
+            ),
+            $this->documents,
+            $scheduler,
+            $journal
+        );
+    }
 }

@@ -412,7 +412,7 @@ class BatchDistributionServiceTest extends TestCase
      * The same service, wired to a real notification service — the dispatch
      * path is what these two tests are about, so it is not a double.
      */
-    private function serviceWithNotifications(): BatchDistributionService
+    private function serviceWithNotifications(?MemberAccountResolver $resolver = null): BatchDistributionService
     {
         $encryption = AttestationsTestHelper::encryption();
         $connection = Connection::withPdo($this->pdo);
@@ -444,13 +444,58 @@ class BatchDistributionServiceTest extends TestCase
             $this->lines,
             new MemberNameRepository($connection, $encryption),
             $this->mailer,
-            new MemberAccountResolver(
+            $resolver ?? new MemberAccountResolver(
                 new MemberYearRepository($this->pdo),
                 new MemberEmailRepository($this->pdo, $encryption),
                 $accounts
             ),
             $journal,
             $notifications
+        );
+    }
+
+    /**
+     * Two `finish()` at once — a resume's run and a re-armed slice — both
+     * past the « not notified yet » check at the top of the slice. The
+     * second is started from inside the first, at the last moment before
+     * the first claims the notification: while it resolves the accounts.
+     * Only one of them may dispatch (issue #1447).
+     */
+    public function testTwoFinishesAtOnceDispatchOneNotification(): void
+    {
+        $encryption = AttestationsTestHelper::encryption();
+        (new \Core\Security\UserAccountRepository($this->pdo, $encryption))
+            ->create('famille.vandenbrande@example.org');
+        $this->service->sendSlice($this->batchId, 'Unité de test');
+
+        $second = $this->serviceWithNotifications();
+        $resolver = new class (
+            new MemberYearRepository($this->pdo),
+            new MemberEmailRepository($this->pdo, $encryption),
+            new \Core\Security\UserAccountRepository($this->pdo, $encryption)
+        ) extends MemberAccountResolver {
+            public ?\Closure $beforeFirstLookup = null;
+
+            public function accountIdsForMember(int $memberId): array
+            {
+                $hook = $this->beforeFirstLookup;
+                $this->beforeFirstLookup = null;
+                if ($hook !== null) {
+                    $hook();
+                }
+
+                return parent::accountIdsForMember($memberId);
+            }
+        };
+        $resolver->beforeFirstLookup = function () use ($second): void {
+            $second->sendSlice($this->batchId, 'Unité de test');
+        };
+
+        $this->serviceWithNotifications($resolver)->sendSlice($this->batchId, 'Unité de test');
+
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn()
         );
     }
 

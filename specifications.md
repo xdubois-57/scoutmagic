@@ -2504,6 +2504,19 @@ cents attestations, ce sont deux cents allers-retours SMTP, et une rafale est ce
 réputation d'un domaine. Le déclenchement arme une tâche planifiée qui envoie une tranche puis se
 réarme tant qu'il reste du travail.
 
+**Une tranche en échec n'arrête pas l'envoi.** Une panne passagère (base de données indisponible,
+échec de la notification finale) est rattrapée seule : la tranche suivante est replanifiée cinq
+minutes plus tard, tant que le lot n'est pas terminé. Après cinq échecs d'affilée, l'envoi s'arrête
+et l'écran remplace « Envoi en cours » par **« Envoi interrompu »**, avec le nombre d'attestations
+qui restent à envoyer et le bouton **« Reprendre l'envoi »**. La reprise n'envoie que ce qui n'est
+pas encore parti : une famille déjà servie ne reçoit jamais un second exemplaire, et deux clics ou
+deux onglets ne lancent qu'un seul envoi. Chaque échec de tranche et chaque reprise sont consignés
+au journal, sans nom.
+
+**La notification finale part au plus une fois par lot**, même après une panne : le lot est marqué
+« prévenu » avant qu'elle parte. Si elle échoue alors, l'échec est consigné au journal et elle n'est
+pas renvoyée — les attestations elles-mêmes sont déjà parties par e-mail.
+
 **Un envoi n'est jamais réessayé.** Un échec de transport ne sait pas distinguer « jamais parti » de
 « parti, puis la connexion est tombée », et une attestation reçue deux fois est pire qu'une
 attestation reçue une fois : la famille ne peut pas savoir laquelle fait foi. La ligne est marquée,
