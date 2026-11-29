@@ -32,11 +32,18 @@ class PasswordResetService
     /** The journal event a failed send writes; what the attention points count (issue #1267). */
     public const EVENT_SEND_FAILED = 'password_reset_send_failed';
 
+    /** The reset e-mail left (issue #1458), as `magic_link_email_sent` says of a link. */
+    public const EVENT_EMAIL_SENT = 'password_reset_email_sent';
+
+    /** No account has the address (issue #1458), as `magic_link_no_account_found` says of a link. */
+    public const EVENT_NO_ACCOUNT_FOUND = 'password_reset_no_account_found';
+
     private UserAccountRepository $userRepo;
     private PasswordResetRepository $resetRepo;
     private ?JournalService $journalService = null;
     private ?AccountAccessRevoker $accessRevoker = null;
     private ?AfterResponse $afterResponse = null;
+    private LoginRequestThrottleJournal $throttleJournal;
 
     public function __construct(
         private Connection $connection,
@@ -52,6 +59,7 @@ class PasswordResetService
         // The parameter is a seam for the test that plays the loser of a race
         // for the same token; production never passes one.
         $this->resetRepo = $resetRepo ?? new PasswordResetRepository($pdo);
+        $this->throttleJournal = new LoginRequestThrottleJournal(new LoginRequestThrottleRepository($pdo));
     }
 
     public function setJournalService(JournalService $journalService): void
@@ -83,6 +91,13 @@ class PasswordResetService
      * Always completes silently, whether or not the email matches an
      * account — the caller must show the exact same message either way
      * (no enumeration).
+     *
+     * The journal tells the staff what the visitor is not told, in the same
+     * three outcomes as the magic link (issue #1458): `password_reset_email_sent`,
+     * `password_reset_no_account_found`, `password_reset_send_failed` — written
+     * after the answer, like the e-mail, and never with the address. A request
+     * past the hourly limit writes `login_request_throttled`, once per address
+     * and per hour.
      */
     public function requestReset(string $email): void
     {
@@ -90,6 +105,12 @@ class PasswordResetService
         $blindIndex = $this->encryption->blindIndex($normalizedEmail, 'email');
 
         if ($this->resetRepo->countRecentByEmail($blindIndex) >= self::MAX_REQUESTS_PER_HOUR) {
+            $this->throttleJournal->record(
+                $this->journalService,
+                LoginRequestThrottleJournal::MECHANISM_PASSWORD_RESET,
+                $blindIndex
+            );
+
             return;
         }
 
@@ -114,10 +135,20 @@ class PasswordResetService
         // account and one without, so it leaves AFTER the answer (issue #1267,
         // Core\Http\AfterResponse): sent inside the request, the SMTP
         // connection would make an address that has an account answer later.
-        // An address with no account hands over nothing to do, and the wait a
-        // host without early finish adds is the same for both.
+        // So does the journal line saying what became of the request (issue
+        // #1458): an address with no account hands over that line only, and
+        // the wait a host without early finish adds is the same for both.
         if ($user === null) {
-            $this->afterTheAnswer(null);
+            $this->afterTheAnswer(function (): void {
+                $this->journalService?->log(
+                    'core',
+                    self::EVENT_NO_ACCOUNT_FOUND,
+                    'info',
+                    'Demande de réinitialisation de mot de passe pour une adresse sans compte correspondant',
+                    [],
+                    null
+                );
+            });
 
             return;
         }
@@ -150,7 +181,18 @@ class PasswordResetService
                     ['error' => $reason],
                     $userId
                 );
+
+                return;
             }
+
+            $this->journalService?->log(
+                'core',
+                self::EVENT_EMAIL_SENT,
+                'info',
+                'Email de réinitialisation de mot de passe envoyé',
+                [],
+                $userId
+            );
         });
     }
 

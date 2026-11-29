@@ -25,6 +25,15 @@ class AuthService
     public const EVENT_SEND_FAILED = 'magic_link_send_failed';
 
     /**
+     * A login, by any of the three methods, written once access is granted
+     * (issue #1458), with the method as `method`.
+     */
+    public const EVENT_LOGIN_SUCCESS = 'login_success';
+
+    /** A login the active-member gate refused (issue #1458), with the method as `method`. */
+    public const EVENT_LOGIN_REFUSED = 'login_refused_no_active_member';
+
+    /**
      * Wrong match codes a link survives before it is spent (issue #1099).
      * With a six-digit code, three guesses give one chance in 333 333.
      */
@@ -35,6 +44,7 @@ class AuthService
     private MemberEmailRepository $memberEmailRepo;
     private ?JournalService $journalService = null;
     private ?AfterResponse $afterResponse = null;
+    private LoginRequestThrottleJournal $throttleJournal;
 
     public function __construct(
         private Connection $connection,
@@ -48,6 +58,7 @@ class AuthService
         $this->userRepo = new UserAccountRepository($pdo, $this->encryption);
         $this->magicLinkRepo = new MagicLinkRepository($pdo);
         $this->memberEmailRepo = new MemberEmailRepository($pdo, $this->encryption);
+        $this->throttleJournal = new LoginRequestThrottleJournal(new LoginRequestThrottleRepository($pdo));
     }
 
     public function setJournalService(JournalService $journalService): void
@@ -71,7 +82,9 @@ class AuthService
      * Generates a magic link token and sends it to the user's email if the account exists.
      * Returns success regardless of whether the email exists or whether the send worked
      * (no enumeration): a failed send is journaled as `magic_link_send_failed`, not answered.
-     * Only the per-address rate limit answers otherwise, and it counts unknown addresses too.
+     * Only the per-address rate limit answers otherwise, and it counts unknown addresses too;
+     * its refusal is journaled once per address and per hour (`login_request_throttled`,
+     * issue #1458), never with the address.
      *
      * The time the answer takes does not say either (issue #1267, SECURITY.md § 2): the e-mail is
      * sent after the answer has reached the browser (Core\Http\AfterResponse), and what is done
@@ -87,6 +100,12 @@ class AuthService
         // Rate limiting
         $recentCount = $this->magicLinkRepo->countRecentByEmail($blindIndex);
         if ($recentCount >= self::MAX_REQUESTS_PER_HOUR) {
+            $this->throttleJournal->record(
+                $this->journalService,
+                LoginRequestThrottleJournal::MECHANISM_MAGIC_LINK,
+                $blindIndex
+            );
+
             return new MagicLinkResult(
                 success: false,
                 magicLinkId: null,
@@ -412,21 +431,11 @@ class AuthService
             return null;
         }
 
-        // Update last login
-        $this->userRepo->updateLastLogin($user->id);
-
-        $this->journalService?->log(
-            'core',
-            'login_success',
-            'security',
-            'Connexion par lien magique',
-            // No `ip` here: JournalService::log() already writes the
-            // address into `event_log.ip_address`. A second copy in the
-            // JSON is the same personal datum stored twice in one row
-            // (ARCHITECTURE.md §8.49sexies).
-            [],
-            $user->id
-        );
+        // No `login_success` and no last-login stamp here (issue #1458):
+        // confirming a link is not logging in. The session is opened — or
+        // refused, when no active member is attached to the address — by
+        // the controller, which records the login where it grants it
+        // (recordLogin()).
         if ($matchCode !== null) {
             // Confirmed from a browser other than the one that asked,
             // proven by the code: the asking window is about to be
@@ -504,6 +513,50 @@ class AuthService
         }
 
         return $this->userRepo->findByBlindIndex($record->emailBlindIndex);
+    }
+
+    /**
+     * Record a login the caller has just GRANTED (issue #1458): the account's
+     * last-login stamp, which the usage statistics count, and one
+     * `login_success` line with its method. Called by AuthController once the
+     * active-member gate has passed and the session is open, for all three
+     * methods, and from nowhere else — a verified credential is not a login
+     * until then.
+     */
+    public function recordLogin(int $userAccountId, LoginMethod $method): void
+    {
+        $this->userRepo->updateLastLogin($userAccountId);
+
+        $this->journalService?->log(
+            'core',
+            self::EVENT_LOGIN_SUCCESS,
+            'security',
+            $method->successDescription(),
+            // No `ip` here: JournalService::log() already writes the
+            // address into `event_log.ip_address`. A second copy in the
+            // JSON is the same personal datum stored twice in one row
+            // (ARCHITECTURE.md §8.49sexies).
+            ['method' => $method->value],
+            $userAccountId
+        );
+    }
+
+    /**
+     * Record a login refused at the active-member gate (issue #1458): the
+     * credential was right, but no active member is attached to the account
+     * any more, or the account is deactivated. The visitor reads « Aucun
+     * membre actif… »; the journal used to read « Connexion réussie ».
+     */
+    public function recordLoginRefused(int $userAccountId, LoginMethod $method): void
+    {
+        $this->journalService?->log(
+            'core',
+            self::EVENT_LOGIN_REFUSED,
+            'security',
+            $method->refusalDescription(),
+            ['method' => $method->value],
+            $userAccountId
+        );
     }
 
     /**

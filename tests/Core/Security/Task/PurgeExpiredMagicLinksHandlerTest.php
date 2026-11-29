@@ -61,6 +61,23 @@ class PurgeExpiredMagicLinksHandlerTest extends TestCase
         $this->assertContains($live, $ids);
     }
 
+    /** Issue #1458: a throttle notice past its hour goes too; one inside it stays. */
+    public function testItDeletesTheThrottleNoticesWhoseHourIsOver(): void
+    {
+        $insert = $this->pdo->prepare(
+            'INSERT INTO login_request_throttle_notices (mechanism, email_blind_index, noticed_at) VALUES (?, ?, ?)'
+        );
+        $insert->execute(['magic_link', str_repeat('a', 64), (new \DateTimeImmutable('-2 hours'))->format('Y-m-d H:i:s')]);
+        $insert->execute(['magic_link', str_repeat('b', 64), (new \DateTimeImmutable('-10 minutes'))->format('Y-m-d H:i:s')]);
+
+        (new PurgeExpiredMagicLinksHandler())->handle([], $this->context);
+
+        $this->assertSame(
+            [str_repeat('b', 64)],
+            $this->pdo->query('SELECT email_blind_index FROM login_request_throttle_notices')->fetchAll(\PDO::FETCH_COLUMN)
+        );
+    }
+
     public function testItReschedulesItselfForTomorrow(): void
     {
         (new PurgeExpiredMagicLinksHandler())->handle([], $this->context);

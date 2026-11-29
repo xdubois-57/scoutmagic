@@ -516,6 +516,99 @@ class AuthServiceTest extends TestCase
         $this->assertSame(1, $verified->userAccountId);
     }
 
+    /**
+     * Issue #1458: confirming a link proves the mailbox, it does not open a
+     * session — the controller does that, after the active-member gate, and
+     * records the login there. A `login_success` written here was read as a
+     * login for a former member the controller then turned away.
+     */
+    public function testConfirmingALinkIsNotYetALogin(): void
+    {
+        $account = $this->userRepo->create('confirm@test.com');
+        $rawToken = bin2hex(random_bytes(32));
+        $this->pdo->prepare('INSERT INTO magic_links (email_blind_index, token_hash, expires_at) VALUES (?, ?, ?)')
+            ->execute([
+                $this->encryption->blindIndex('confirm@test.com', 'email'),
+                password_hash($rawToken, PASSWORD_DEFAULT),
+                (new \DateTimeImmutable('+15 minutes'))->format('Y-m-d H:i:s'),
+            ]);
+        $logged = [];
+        $journal = $this->createStub(JournalService::class);
+        $journal->method('log')->willReturnCallback(function (...$args) use (&$logged): void {
+            $logged[] = $args[1];
+        });
+        $this->authService->setJournalService($journal);
+
+        $this->assertNotNull($this->authService->verifyMagicLink((int) $this->pdo->lastInsertId(), $rawToken));
+
+        $this->assertNotContains('login_success', $logged);
+        $this->assertNull($this->lastLoginAt($account->id));
+    }
+
+    /** @return iterable<string, array{\Core\Security\LoginMethod, string}> */
+    public static function loginMethods(): iterable
+    {
+        yield 'magic link' => [\Core\Security\LoginMethod::MagicLink, 'magic_link'];
+        yield 'password' => [\Core\Security\LoginMethod::Password, 'password'];
+        yield 'passkey' => [\Core\Security\LoginMethod::Passkey, 'passkey'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('loginMethods')]
+    public function testRecordingALoginStampsTheLastLoginAndJournalsItsMethod(
+        \Core\Security\LoginMethod $method,
+        string $expected
+    ): void {
+        $account = $this->userRepo->create('login@test.com');
+        $logged = [];
+        $journal = $this->createStub(JournalService::class);
+        $journal->method('log')->willReturnCallback(function (...$args) use (&$logged): void {
+            $logged[] = $args;
+        });
+        $this->authService->setJournalService($journal);
+
+        $this->authService->recordLogin($account->id, $method);
+
+        $this->assertNotNull($this->lastLoginAt($account->id));
+        $this->assertCount(1, $logged);
+        [$category, $type, $level, , $context, $userId] = $logged[0];
+        $this->assertSame(['core', 'login_success', 'security'], [$category, $type, $level]);
+        $this->assertSame(['method' => $expected], $context);
+        $this->assertSame($account->id, $userId);
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('loginMethods')]
+    public function testRecordingARefusalJournalsItsMethodAndStampsNothing(
+        \Core\Security\LoginMethod $method,
+        string $expected
+    ): void {
+        $account = $this->userRepo->create('former@test.com');
+        $logged = [];
+        $journal = $this->createStub(JournalService::class);
+        $journal->method('log')->willReturnCallback(function (...$args) use (&$logged): void {
+            $logged[] = $args;
+        });
+        $this->authService->setJournalService($journal);
+
+        $this->authService->recordLoginRefused($account->id, $method);
+
+        $this->assertNull($this->lastLoginAt($account->id));
+        $this->assertCount(1, $logged);
+        [$category, $type, $level, $description, $context, $userId] = $logged[0];
+        $this->assertSame(['core', 'login_refused_no_active_member', 'security'], [$category, $type, $level]);
+        $this->assertSame(['method' => $expected], $context);
+        $this->assertSame($account->id, $userId);
+        $this->assertStringNotContainsString('@', $description);
+    }
+
+    private function lastLoginAt(int $accountId): ?string
+    {
+        $stmt = $this->pdo->prepare('SELECT last_login_at FROM user_accounts WHERE id = ?');
+        $stmt->execute([$accountId]);
+        $value = $stmt->fetchColumn();
+
+        return $value === false || $value === null ? null : (string) $value;
+    }
+
     public function testVerifyMagicLinkWithWrongToken(): void
     {
         $this->userRepo->create('user@test.com');

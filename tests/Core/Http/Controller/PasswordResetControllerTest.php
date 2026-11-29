@@ -71,6 +71,41 @@ class PasswordResetControllerTest extends TestCase
         $this->assertSame(403, $response->getStatusCode());
     }
 
+    /**
+     * Issue #1458: past the hourly limit the answer is the same generic one,
+     * for an address with an account and one without, and the refusal is
+     * journaled once per address without the address.
+     */
+    public function testPastTheLimitTheAnswerIsUnchangedAndTheRefusalIsJournaledOncePerAddress(): void
+    {
+        $this->service->setJournalService(new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo)));
+        $this->userRepo->create('known@test.com');
+
+        $answers = [];
+        foreach (['known@test.com', 'nobody@test.com'] as $email) {
+            for ($i = 0; $i < 8; $i++) {
+                $response = $this->controller->request(new Request('POST', '/password-reset/request', [], [
+                    'email' => $email,
+                    '_csrf_token' => CsrfGuard::generateToken(),
+                ], [], []), []);
+                $answers[$email][] = [$response->getStatusCode(), $response->getBody()];
+            }
+        }
+
+        $this->assertSame(array_fill(0, 8, [200, '{"success":true}']), $answers['known@test.com']);
+        $this->assertSame($answers['known@test.com'], $answers['nobody@test.com']);
+        $lines = $this->pdo->query(
+            "SELECT context, user_account_id FROM event_log WHERE event_type = 'login_request_throttled'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertSame(
+            [
+                ['context' => '{"mechanism":"password_reset"}', 'user_account_id' => null],
+                ['context' => '{"mechanism":"password_reset"}', 'user_account_id' => null],
+            ],
+            $lines
+        );
+    }
+
     private function withHumanCheck(int $minDelaySeconds = 0): \Core\Security\HumanCheck\HumanCheckService
     {
         $settings = new \Core\Config\SettingService(new \Core\Config\SettingRepository($this->pdo));

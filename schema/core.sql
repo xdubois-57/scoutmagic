@@ -157,6 +157,27 @@ CREATE TABLE password_reset_tokens (
     INDEX idx_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- login_request_throttle_notices: when the hourly per-address limit of a
+-- sign-in e-mail (a magic link, a password reset) last wrote its
+-- `login_request_throttled` journal line for an address (issue #1458). The
+-- limit refuses every request past the fifth in an hour; the journal says so
+-- once per address and per hour, not once per attempt, and keeps the address
+-- out of the line — so what is aggregated on is the address's blind index,
+-- kept here and never in the journal. Same HMAC as magic_links and
+-- password_reset_tokens, which already hold it for the same hour. Purged with
+-- the expired magic links once the hour is over
+-- (Core\Security\Task\PurgeExpiredMagicLinksHandler).
+CREATE TABLE login_request_throttle_notices (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    mechanism VARCHAR(20) NOT NULL,
+    email_blind_index CHAR(64) NOT NULL,
+    noticed_at DATETIME NOT NULL,
+    -- One row per address and mechanism: the second of two concurrent
+    -- first refusals fails here and writes no second line.
+    UNIQUE INDEX uq_login_request_throttle_address (mechanism, email_blind_index),
+    INDEX idx_login_request_throttle_noticed_at (noticed_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- One row per free-text page a superadmin has added to a menu (issue #368,
 -- ARCHITECTURE.md §8.116). A page is a menu name, a title and a place in a
 -- menu; its TEXT is not here. The text lives in `editable_contents` under
