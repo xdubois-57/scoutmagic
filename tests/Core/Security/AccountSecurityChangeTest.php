@@ -47,6 +47,10 @@ final class AccountSecurityChangeTest extends TestCase
                 AccountSecurityChange::SuperAdminRevoked,
                 'Le droit superadmin a été retiré à un compte',
             ],
+            'super-admin account reactivated' => [
+                AccountSecurityChange::SuperAdminReactivated,
+                'Un compte superadmin désactivé a été réactivé : il peut de nouveau administrer le site',
+            ],
         ];
     }
 
@@ -71,7 +75,11 @@ final class AccountSecurityChangeTest extends TestCase
         foreach (AccountSecurityChange::cases() as $change) {
             $aboutOperators = in_array(
                 $change,
-                [AccountSecurityChange::SuperAdminGranted, AccountSecurityChange::SuperAdminRevoked],
+                [
+                    AccountSecurityChange::SuperAdminGranted,
+                    AccountSecurityChange::SuperAdminRevoked,
+                    AccountSecurityChange::SuperAdminReactivated,
+                ],
                 true
             );
             $this->assertSame($aboutOperators, $change->concernsSuperAdmins(), $change->value);
@@ -103,6 +111,7 @@ final class AccountSecurityChangeTest extends TestCase
                 'push_device_added',
                 'super_admin_granted',
                 'super_admin_revoked',
+                'super_admin_reactivated',
             ],
             array_map(static fn(AccountSecurityChange $c): string => $c->value, AccountSecurityChange::cases())
         );

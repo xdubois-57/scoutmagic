@@ -407,7 +407,7 @@ class SuperAdminAccountsControllerTest extends TestCase
             'Unité Test',
             'https://unite.example',
             $journal
-        ));
+        ), new \Core\Security\SecurityAlertSlotRepository($this->pdo));
         $twig = $this->createStub(Environment::class);
         $twig->method('render')->willReturn('<html></html>');
 
@@ -540,6 +540,93 @@ class SuperAdminAccountsControllerTest extends TestCase
         $context = json_decode((string) $rows[0]['context'], true);
         $this->assertSame('super_admin_granted', $context['change']);
         $this->assertStringNotContainsString('@', (string) $rows[0]['context']);
+    }
+
+    /**
+     * Reactivating a dormant super admin restores the access a grant
+     * gives: every other active super admin is told, the one who acted
+     * included, and the journal line stays at `security`.
+     */
+    public function testReactivatingAlertsTheOtherSuperAdmins(): void
+    {
+        $controller = $this->controllerWithAlerts();
+        $this->loginAsExistingSuperAdmin();
+        $this->userRepo->create('collegue@example.com', true);
+        $dormant = $this->userRepo->create('endormi@example.com', true);
+        $this->userRepo->deactivate($dormant->id);
+
+        $controller->toggleActive($this->jsonRequest([
+            'user_account_id' => $dormant->id, 'is_active' => true, '_csrf_token' => $this->csrfToken,
+        ]), []);
+
+        $this->assertTrue($this->userRepo->findById($dormant->id)?->isActive);
+        $recipients = array_column($this->alertsSent, 'to');
+        sort($recipients);
+        $this->assertSame(['collegue@example.com', 'moi@example.com'], $recipients);
+        $body = html_entity_decode($this->alertsSent[0]['html'], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $this->assertStringContainsString('Un compte superadmin désactivé a été réactivé', $body);
+        $this->assertStringContainsString('endormi@example.com', $body);
+        $level = $this->pdo->query("SELECT level FROM event_log WHERE event_type = 'super_admin_reactivated'")
+            ->fetchColumn();
+        $this->assertSame('security', $level);
+    }
+
+    /**
+     * Deactivating is ungated and tells nobody else: a deactivate,
+     * reactivate loop is announced REACTIVATION_ALERTS_PER_WINDOW times a
+     * day at most; every reactivation still happens and is journaled.
+     */
+    public function testADeactivateReactivateLoopIsAnnouncedAtMostTheBudget(): void
+    {
+        $controller = $this->controllerWithAlerts();
+        $this->loginAsExistingSuperAdmin();
+        $dormant = $this->userRepo->create('endormi@example.com', true);
+        $limit = SuperAdminService::REACTIVATION_ALERTS_PER_WINDOW;
+
+        for ($i = 0; $i <= $limit; $i++) {
+            $this->userRepo->deactivate($dormant->id);
+            $controller->toggleActive($this->jsonRequest([
+                'user_account_id' => $dormant->id, 'is_active' => true, '_csrf_token' => $this->csrfToken,
+            ]), []);
+            $this->assertTrue($this->userRepo->findById($dormant->id)?->isActive);
+        }
+
+        $this->assertCount($limit, $this->alertsSent, 'one super admin to tell, told at most the budget');
+        $reactivated = $this->pdo
+            ->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'super_admin_reactivated'")
+            ->fetchColumn();
+        $this->assertSame($limit + 1, (int) $reactivated);
+        $suppressed = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'super_admin_alert_suppressed'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $suppressed);
+        $this->assertSame('warning', $suppressed[0]['level']);
+        $this->assertSame(
+            ['user_account_id' => $dormant->id, 'limit' => $limit, 'window_hours' => 24],
+            json_decode((string) $suppressed[0]['context'], true)
+        );
+    }
+
+    /**
+     * A reactivation whose alerts reached nobody — no other active super
+     * admin — gives its slot back: it never spends the budget.
+     */
+    public function testAReactivationThatReachedNobodyDoesNotSpendTheBudget(): void
+    {
+        $controller = $this->controllerWithAlerts();
+        $this->loginAsExistingSuperAdmin();
+        $me = $this->userRepo->findByEmail('moi@example.com');
+        $this->assertNotNull($me);
+        $dormant = $this->userRepo->create('endormi@example.com', true);
+        $this->userRepo->deactivate($dormant->id);
+        $this->userRepo->deactivate($me->id);
+
+        $controller->toggleActive($this->jsonRequest([
+            'user_account_id' => $dormant->id, 'is_active' => true, '_csrf_token' => $this->csrfToken,
+        ]), []);
+
+        $this->assertSame([], $this->alertsSent);
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM security_alert_slots')->fetchColumn());
     }
 
     public function testAnAddressAlreadySuperAdminAlertsNobody(): void

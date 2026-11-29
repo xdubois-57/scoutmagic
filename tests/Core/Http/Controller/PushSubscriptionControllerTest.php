@@ -220,7 +220,7 @@ class PushSubscriptionControllerTest extends TestCase
             $journal
         );
         // The production budget: atomic slots (issue #1531).
-        $alerts->setPushDeviceAlertSlots(new \Core\Security\PushDeviceAlertSlotRepository($this->pdo));
+        $alerts->setPushDeviceAlertSlots(new \Core\Security\SecurityAlertSlotRepository($this->pdo));
         $controller = new PushSubscriptionController(
             $this->twig,
             $notifications,
@@ -363,7 +363,7 @@ class PushSubscriptionControllerTest extends TestCase
 
         $old = (new \DateTimeImmutable('-25 hours'))->format('Y-m-d H:i:s');
         $this->pdo->prepare('UPDATE event_log SET logged_at = ?')->execute([$old]);
-        $this->pdo->prepare('UPDATE push_device_alert_slots SET claimed_at = ?')->execute([$old]);
+        $this->pdo->prepare('UPDATE security_alert_slots SET claimed_at = ?')->execute([$old]);
         $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/later')), []);
 
         $this->assertCount($limit + 1, $this->alertedAddresses);

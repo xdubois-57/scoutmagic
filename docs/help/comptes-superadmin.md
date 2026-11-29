@@ -60,10 +60,11 @@ le site lui-même qui les applique.
 
 Un e-mail part automatiquement quand un accès est accordé — il dit qui
 l'a accordé et comment se connecter —, quand il est retiré, et quand un
-compte est désactivé. La réactivation n'envoie rien : l'accès
-refonctionne, simplement. Quand le droit est accordé ou retiré, chaque
-superadmin actif reçoit aussi une alerte de sécurité — vous compris, si
-c'est vous qui l'avez fait.
+compte est désactivé. La réactivation n'écrit rien au compte réactivé :
+l'accès refonctionne, simplement. Quand le droit est accordé ou retiré,
+ou qu'un compte est réactivé, chaque superadmin actif reçoit aussi une
+alerte de sécurité — vous compris, si c'est vous qui l'avez fait (trois
+alertes de réactivation par jour au plus pour un même compte).
 
 Accorder, retirer ou réactiver un accès demande une connexion de moins de
 dix minutes : sinon, le site vous fait d'abord confirmer votre identité,

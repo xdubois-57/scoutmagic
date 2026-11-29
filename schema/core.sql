@@ -1274,20 +1274,24 @@ CREATE TABLE push_subscriptions (
     CONSTRAINT fk_ps_user FOREIGN KEY (user_account_id) REFERENCES user_accounts(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- push_device_alert_slots: the « nouvel appareil de notification » alert
--- budget of an account, as Core\Security\AccountSecurityAlertService::
--- PUSH_DEVICE_ALERTS_PER_WINDOW slots (issue #1531). An alert is sent only
--- by the registration that claims a slot — an INSERT the primary key
--- refuses to a second claimant, or an UPDATE of a slot whose last claim
--- left the 24-hour window — so registrations racing each other, even
--- without the per-account lock, can never send more alerts than there are
--- slots. A slot whose alert did not reach the holder is given back. An id,
--- a number and an instant, never an address; at most three rows an account.
-CREATE TABLE push_device_alert_slots (
+-- security_alert_slots: security-alert budgets as a fixed number of slots
+-- per account and kind (issue #1531, Core\Security\
+-- SecurityAlertSlotRepository): the « nouvel appareil de notification »
+-- alerts of an account (AccountSecurityAlertService::
+-- PUSH_DEVICE_ALERTS_PER_WINDOW) and the alerts every super admin receives
+-- when one account is reactivated (SuperAdminService::
+-- REACTIVATION_ALERTS_PER_WINDOW). An alert is sent only by the request
+-- that claims a slot — an INSERT the primary key refuses to a second
+-- claimant, or an UPDATE of a slot whose last claim left the 24-hour window
+-- — so requests racing each other can never send more alerts than there are
+-- slots. A slot whose alert reached nobody is given back. An id, a kind, a
+-- number and an instant, never an address; a few rows per account at most.
+CREATE TABLE security_alert_slots (
     user_account_id INT UNSIGNED NOT NULL,
+    kind VARCHAR(40) NOT NULL,
     slot TINYINT UNSIGNED NOT NULL,
     claimed_at DATETIME NOT NULL,
-    PRIMARY KEY (user_account_id, slot)
+    PRIMARY KEY (user_account_id, kind, slot)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- History of notifications dispatched via Core\Notification\

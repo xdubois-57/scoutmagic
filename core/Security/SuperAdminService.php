@@ -50,16 +50,34 @@ class SuperAdminService
     }
 
     /**
-     * Who tells every other super admin that the right was granted or
-     * withdrawn (issue #1531). Set after construction because the
-     * composition root builds the alert service much later; null means the
-     * change is journaled and only the account concerned is e-mailed.
+     * At most this many reactivation alerts about one account in any
+     * REACTIVATION_WINDOW_HOURS (issue #1531). Deactivating is ungated and
+     * silent towards the others, so a deactivate, reactivate loop would
+     * otherwise mail every super admin without bound. Past the budget the
+     * account is still reactivated and journaled at `security`; the alerts
+     * are withheld and `super_admin_alert_suppressed` is journaled.
+     */
+    public const REACTIVATION_ALERTS_PER_WINDOW = 3;
+    public const REACTIVATION_WINDOW_HOURS = 24;
+
+    /**
+     * Who tells every other super admin that the right was granted,
+     * withdrawn or given back by a reactivation (issue #1531). Set after
+     * construction because the composition root builds the alert service
+     * much later; null means the change is journaled and only the account
+     * concerned is e-mailed.
      */
     private ?AccountSecurityAlertService $securityAlerts = null;
 
-    public function setSecurityAlerts(AccountSecurityAlertService $securityAlerts): void
-    {
+    /** The reactivation alerts' atomic budget; null means no bound. */
+    private ?SecurityAlertSlotRepository $alertSlots = null;
+
+    public function setSecurityAlerts(
+        AccountSecurityAlertService $securityAlerts,
+        ?SecurityAlertSlotRepository $alertSlots = null
+    ): void {
         $this->securityAlerts = $securityAlerts;
+        $this->alertSlots = $alertSlots;
     }
 
     /**
@@ -206,6 +224,13 @@ class SuperAdminService
     /**
      * Give access back. Sessions revoked by the deactivation stay revoked
      * — see UserAccountRepository::reactivate().
+     *
+     * Every other active super admin is told (issue #1531): reactivating a
+     * dormant operator restores the same access a grant gives. Within
+     * REACTIVATION_ALERTS_PER_WINDOW per reactivated account, claimed
+     * atomically (SecurityAlertSlotRepository), so racing or repeated
+     * reactivations never send more; a claim whose alerts reached nobody
+     * is given back.
      */
     public function reactivate(int $userAccountId, ?int $actorId): void
     {
@@ -219,6 +244,63 @@ class SuperAdminService
             ['user_account_id' => $userAccountId],
             $actorId
         );
+
+        $target = $this->userAccountRepo->findById($userAccountId);
+        if ($target === null || $this->securityAlerts === null) {
+            return;
+        }
+
+        $now = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
+        $windowStart = (new \DateTimeImmutable('-' . self::REACTIVATION_WINDOW_HOURS . ' hours'))
+            ->format('Y-m-d H:i:s');
+        // 0: no budget to claim from (none wired, or unreadable) — sent.
+        $slot = 0;
+        $slots = $this->alertSlots;
+        if ($slots !== null) {
+            try {
+                $slot = $slots->claim(
+                    $userAccountId,
+                    SecurityAlertSlotRepository::KIND_SUPER_ADMIN_REACTIVATED,
+                    self::REACTIVATION_ALERTS_PER_WINDOW,
+                    $windowStart,
+                    $now
+                );
+            } catch (\Throwable) {
+                $slot = 0; // An unreadable budget never silences the alert.
+            }
+        }
+
+        if ($slot === null) {
+            $this->journalService->log(
+                'core',
+                'super_admin_alert_suppressed',
+                'warning',
+                'Alerte « compte superadmin réactivé » non envoyée : plafond atteint pour ce compte',
+                [
+                    'user_account_id' => $userAccountId,
+                    'limit' => self::REACTIVATION_ALERTS_PER_WINDOW,
+                    'window_hours' => self::REACTIVATION_WINDOW_HOURS,
+                ],
+                $actorId
+            );
+
+            return;
+        }
+
+        $reached = $this->alertTheOthers($target, AccountSecurityChange::SuperAdminReactivated);
+        // A slot above 0 was claimed from $slots, which is therefore set.
+        if (!$reached && $slot > 0) {
+            try {
+                $slots->release(
+                    $userAccountId,
+                    SecurityAlertSlotRepository::KIND_SUPER_ADMIN_REACTIVATED,
+                    $slot,
+                    $now
+                );
+            } catch (\Throwable) {
+                // The slot stays spent: one alert fewer, never one more.
+            }
+        }
     }
 
     /**
@@ -263,25 +345,29 @@ class SuperAdminService
      *
      * A deactivated super admin is left out: they cannot act on it.
      */
-    private function alertTheOthers(UserAccount $target, AccountSecurityChange $change): void
+    /** @return bool whether at least one super admin was reached */
+    private function alertTheOthers(UserAccount $target, AccountSecurityChange $change): bool
     {
         if ($this->securityAlerts === null) {
-            return;
+            return false;
         }
 
         try {
             $others = $this->userAccountRepo->findSuperAdmins();
         } catch (\Throwable) {
-            return;
+            return false;
         }
 
+        $reached = false;
         foreach ($others as $row) {
             $account = $row['account'];
             if ($account->id === $target->id || !$account->isActive) {
                 continue;
             }
-            $this->securityAlerts->report($account->id, $change, $target->id, $target->email);
+            $reached = $this->securityAlerts->report($account->id, $change, $target->id, $target->email) || $reached;
         }
+
+        return $reached;
     }
 
     /**

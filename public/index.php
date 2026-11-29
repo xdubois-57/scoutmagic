@@ -7112,13 +7112,14 @@ $accountSecondaryEmailService = new \Core\Member\AccountSecondaryEmailService(
 );
 $passwordResetService->setSecondaryEmails($accountSecondaryEmailService);
 // The new-device alert budget, claimed atomically per account (issue #1531).
-$accountSecurityAlertService->setPushDeviceAlertSlots(new \Core\Security\PushDeviceAlertSlotRepository($pdo));
+$accountSecurityAlertService->setPushDeviceAlertSlots(new \Core\Security\SecurityAlertSlotRepository($pdo));
 $memberEmailService->setSecurityAlerts(
     $accountSecurityAlertService,
     // At most a few alerts a day per member (issue #1531).
     new \Core\Member\MemberEmailAlertLogRepository($pdo)
 );
-$superAdminService->setSecurityAlerts($accountSecurityAlertService);
+$securityAlertSlots = new \Core\Security\SecurityAlertSlotRepository($pdo);
+$superAdminService->setSecurityAlerts($accountSecurityAlertService, $securityAlertSlots);
 $frontController->registerController(
     AccountController::class,
     new AccountController(

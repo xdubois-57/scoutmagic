@@ -69,9 +69,9 @@ class AccountSecurityAlertService
      * `push_device_alert_sent` journal lines, which is exact only under
      * PushDeviceRegistration's lock.
      */
-    private ?PushDeviceAlertSlotRepository $pushDeviceAlertSlots = null;
+    private ?SecurityAlertSlotRepository $pushDeviceAlertSlots = null;
 
-    public function setPushDeviceAlertSlots(PushDeviceAlertSlotRepository $slots): void
+    public function setPushDeviceAlertSlots(SecurityAlertSlotRepository $slots): void
     {
         $this->pushDeviceAlertSlots = $slots;
     }
@@ -210,7 +210,7 @@ class AccountSecurityAlertService
     }
 
     /**
-     * The budget as slots (PushDeviceAlertSlotRepository): the decision
+     * The budget as slots (SecurityAlertSlotRepository): the decision
      * is the claim itself, one statement, so registrations racing each
      * other — with or without the per-account lock — never send more than
      * PUSH_DEVICE_ALERTS_PER_WINDOW in a window, and the first claimant
@@ -227,6 +227,7 @@ class AccountSecurityAlertService
         try {
             $claimed = $this->pushDeviceAlertSlots?->claim(
                 $userAccountId,
+                SecurityAlertSlotRepository::KIND_PUSH_DEVICE,
                 self::PUSH_DEVICE_ALERTS_PER_WINDOW,
                 $windowStart,
                 $now
@@ -259,7 +260,12 @@ class AccountSecurityAlertService
         if (!$this->report($userAccountId, AccountSecurityChange::PushDeviceAdded, null, $deviceLabel)) {
             if ($claimed > 0) {
                 try {
-                    $this->pushDeviceAlertSlots?->release($userAccountId, $claimed, $now);
+                    $this->pushDeviceAlertSlots?->release(
+                        $userAccountId,
+                        SecurityAlertSlotRepository::KIND_PUSH_DEVICE,
+                        $claimed,
+                        $now
+                    );
                 } catch (\Throwable) {
                     // The slot stays spent: one alert fewer, never one more.
                 }

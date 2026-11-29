@@ -1197,7 +1197,7 @@ endpoint (`data-push-device-hashes`, never an endpoint) and the browser hashes i
 it again. `PushSubscriptionController::subscribe()` asks
 `isRegisteredDevice()` first: an endpoint new for the account is journaled at `security` and announced to the holder
 (`AccountSecurityChange::PushDeviceAdded`), at most three times per account in a rolling 24 hours
-(`AccountSecurityAlertService::reportNewPushDevice()`: three slots per account in `push_device_alert_slots`, each
+(`AccountSecurityAlertService::reportNewPushDevice()`: three slots per account in `security_alert_slots` (kind `push_device_added`), each
 claimed by one statement, so racing registrations never send more; registration itself runs under a per-account
 advisory lock taken by `Core\Notification\PushDeviceRegistration`; a slot whose alert did not reach the holder is
 given back; a withheld alert is journaled `push_device_alert_suppressed`); the same browser registering again stays `info` and silent. **No recent

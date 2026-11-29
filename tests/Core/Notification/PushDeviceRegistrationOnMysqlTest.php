@@ -93,32 +93,33 @@ final class PushDeviceRegistrationOnMysqlTest extends TestCase
     public function testTheSlotClaimPremisesHoldOnTheProductionEngine(): void
     {
         $pdo = $this->productionEngine();
-        $pdo->exec('DELETE FROM push_device_alert_slots WHERE user_account_id = 999999');
+        $pdo->exec('DELETE FROM security_alert_slots WHERE user_account_id = 999999');
         $insert = $pdo->prepare(
-            'INSERT INTO push_device_alert_slots (user_account_id, slot, claimed_at) VALUES (?, ?, ?)'
+            'INSERT INTO security_alert_slots (user_account_id, kind, slot, claimed_at) VALUES (?, ?, ?, ?)'
         );
-        $insert->execute([999999, 1, '2026-01-01 00:00:00']);
+        $insert->execute([999999, 'premise', 1, '2026-01-01 00:00:00']);
         try {
-            $insert->execute([999999, 1, '2026-01-01 00:00:00']);
+            $insert->execute([999999, 'premise', 1, '2026-01-01 00:00:00']);
             $this->fail('a second claim of the same slot must be refused');
         } catch (\PDOException $error) {
             $this->assertSame('23000', (string) $error->getCode());
         }
         $update = $pdo->prepare(
-            'UPDATE push_device_alert_slots SET claimed_at = ? '
-                . 'WHERE user_account_id = ? AND slot = ? AND claimed_at < ?'
+            'UPDATE security_alert_slots SET claimed_at = ? '
+                . 'WHERE user_account_id = ? AND kind = ? AND slot = ? AND claimed_at < ?'
         );
-        $update->execute(['2026-01-03 00:00:00', 999999, 1, '2026-01-02 00:00:00']);
+        $update->execute(['2026-01-03 00:00:00', 999999, 'premise', 1, '2026-01-02 00:00:00']);
         $this->assertSame(1, $update->rowCount());
-        $update->execute(['2026-01-03 00:00:01', 999999, 1, '2026-01-02 00:00:00']);
+        $update->execute(['2026-01-03 00:00:01', 999999, 'premise', 1, '2026-01-02 00:00:00']);
         $this->assertSame(0, $update->rowCount(), 'claimed within the window: not claimable again');
 
-        $slots = new \Core\Security\PushDeviceAlertSlotRepository($pdo);
-        $this->assertSame(2, $slots->claim(999999, 3, '2026-01-02 00:00:00', '2026-01-03 00:00:02'));
-        $this->assertSame(3, $slots->claim(999999, 3, '2026-01-02 00:00:00', '2026-01-03 00:00:02'));
-        $this->assertNull($slots->claim(999999, 3, '2026-01-02 00:00:00', '2026-01-03 00:00:02'));
-        $slots->release(999999, 3, '2026-01-03 00:00:02');
-        $this->assertSame(3, $slots->claim(999999, 3, '2026-01-02 00:00:00', '2026-01-03 00:00:03'));
+        $slots = new \Core\Security\SecurityAlertSlotRepository($pdo);
+        $this->assertSame(2, $slots->claim(999999, 'premise', 3, '2026-01-02 00:00:00', '2026-01-03 00:00:02'));
+        $this->assertSame(3, $slots->claim(999999, 'premise', 3, '2026-01-02 00:00:00', '2026-01-03 00:00:02'));
+        $this->assertNull($slots->claim(999999, 'premise', 3, '2026-01-02 00:00:00', '2026-01-03 00:00:02'));
+        $slots->release(999999, 'premise', 3, '2026-01-03 00:00:02');
+        $this->assertSame(3, $slots->claim(999999, 'premise', 3, '2026-01-02 00:00:00', '2026-01-03 00:00:03'));
+        $this->assertSame(1, $slots->claim(999999, 'another kind', 3, '2026-01-02 00:00:00', '2026-01-03 00:00:03'));
     }
 
     /**
@@ -197,7 +198,7 @@ final class PushDeviceRegistrationOnMysqlTest extends TestCase
                 $journal,
                 $notifications
             );
-            $alerts->setPushDeviceAlertSlots(new Core\Security\PushDeviceAlertSlotRepository($pdo));
+            $alerts->setPushDeviceAlertSlots(new Core\Security\SecurityAlertSlotRepository($pdo));
             (new Core\Notification\PushDeviceRegistration($notifications, $journal, $pdo, $alerts))
                 ->register((int) $accountId, $endpoint, 'k', 'p', null);
             fwrite(STDOUT, "REGISTERED\n");

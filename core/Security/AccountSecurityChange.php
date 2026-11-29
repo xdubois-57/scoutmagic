@@ -36,6 +36,7 @@ enum AccountSecurityChange: string
     case PushDeviceAdded = 'push_device_added';
     case SuperAdminGranted = 'super_admin_granted';
     case SuperAdminRevoked = 'super_admin_revoked';
+    case SuperAdminReactivated = 'super_admin_reactivated';
 
     /**
      * The sentence the holder reads, in the e-mail and in the
@@ -60,6 +61,8 @@ enum AccountSecurityChange: string
                 . 'de votre compte',
             self::SuperAdminGranted => 'Le droit superadmin a été accordé à un compte',
             self::SuperAdminRevoked => 'Le droit superadmin a été retiré à un compte',
+            self::SuperAdminReactivated => 'Un compte superadmin désactivé a été réactivé : il peut de nouveau '
+                . 'administrer le site',
         };
     }
 
@@ -70,7 +73,9 @@ enum AccountSecurityChange: string
      */
     public function concernsSuperAdmins(): bool
     {
-        return $this === self::SuperAdminGranted || $this === self::SuperAdminRevoked;
+        return $this === self::SuperAdminGranted
+            || $this === self::SuperAdminRevoked
+            || $this === self::SuperAdminReactivated;
     }
 
     /** The page where the reader checks what changed. */
@@ -101,9 +106,10 @@ enum AccountSecurityChange: string
      * `member_email_added` and `member_email_confirmed`,
      * Core\Member\EmailAddressReactivationService `member_email_reactivated`, Core\Http\
      * Controller\PushSubscriptionController `push_subscription_created`
-     * and Core\Security\SuperAdminService `super_admin_granted` and
-     * `super_admin_revoked`, each at level `security` — a second line for
-     * the same event would only make the journal harder to read, and an
+     * and Core\Security\SuperAdminService `super_admin_granted`,
+     * `super_admin_revoked` and `super_admin_reactivated`, each at level
+     * `security` — a second line for the same event would only make the
+     * journal harder to read, and an
      * alert sent to several people would write it once per recipient.
      *
      * @return array{action: string, description: string}|null
@@ -133,7 +139,8 @@ enum AccountSecurityChange: string
             self::SecondaryEmailReactivated,
             self::PushDeviceAdded,
             self::SuperAdminGranted,
-            self::SuperAdminRevoked => null,
+            self::SuperAdminRevoked,
+            self::SuperAdminReactivated => null,
         };
     }
 }

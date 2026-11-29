@@ -9,9 +9,12 @@ declare(strict_types=1);
 namespace Core\Security;
 
 /**
- * The « nouvel appareil de notification » alert budget as a fixed number of
- * slots per account, each claimed by one statement (issue #1531,
- * schema/core.sql: push_device_alert_slots).
+ * A security-alert budget as a fixed number of slots per account and kind
+ * of alert, each claimed by one statement (issue #1531, schema/core.sql:
+ * security_alert_slots). Two kinds today: KIND_PUSH_DEVICE, the
+ * « nouvel appareil de notification » alerts of an account, and
+ * KIND_SUPER_ADMIN_REACTIVATED, the alerts every super admin receives when
+ * one account is reactivated.
  *
  * Counting sent alerts and then sending is a read followed by a write, and
  * two registrations running side by side — the advisory lock of Core\
@@ -29,27 +32,30 @@ namespace Core\Security;
  * forward), where MySQL's « changed » and SQLite's « found » agree;
  * PushDeviceRegistrationOnMysqlTest holds it on the production engine.
  */
-class PushDeviceAlertSlotRepository
+class SecurityAlertSlotRepository
 {
+    public const KIND_PUSH_DEVICE = 'push_device_added';
+    public const KIND_SUPER_ADMIN_REACTIVATED = 'super_admin_reactivated';
+
     public function __construct(private \PDO $pdo)
     {
     }
 
     /**
-     * Claims one of $slots slots for $userAccountId, free or last claimed
-     * before $windowStart, at $now. Returns the slot number, or null when
+     * Claims one of $slots slots of $kind for $userAccountId, free or last
+     * claimed before $windowStart, at $now. Returns the slot number, or null when
      * every slot was claimed within the window.
      *
      * @param string $windowStart 'Y-m-d H:i:s'
      * @param string $now 'Y-m-d H:i:s'
      */
-    public function claim(int $userAccountId, int $slots, string $windowStart, string $now): ?int
+    public function claim(int $userAccountId, string $kind, int $slots, string $windowStart, string $now): ?int
     {
         for ($slot = 1; $slot <= $slots; $slot++) {
             try {
                 $this->pdo->prepare(
-                    'INSERT INTO push_device_alert_slots (user_account_id, slot, claimed_at) VALUES (?, ?, ?)'
-                )->execute([$userAccountId, $slot, $now]);
+                    'INSERT INTO security_alert_slots (user_account_id, kind, slot, claimed_at) VALUES (?, ?, ?, ?)'
+                )->execute([$userAccountId, $kind, $slot, $now]);
 
                 return $slot;
             } catch (\PDOException $error) {
@@ -59,10 +65,10 @@ class PushDeviceAlertSlotRepository
             }
 
             $stmt = $this->pdo->prepare(
-                'UPDATE push_device_alert_slots SET claimed_at = ? '
-                    . 'WHERE user_account_id = ? AND slot = ? AND claimed_at < ?'
+                'UPDATE security_alert_slots SET claimed_at = ? '
+                    . 'WHERE user_account_id = ? AND kind = ? AND slot = ? AND claimed_at < ?'
             );
-            $stmt->execute([$now, $userAccountId, $slot, $windowStart]);
+            $stmt->execute([$now, $userAccountId, $kind, $slot, $windowStart]);
             if ($stmt->rowCount() === 1) {
                 return $slot;
             }
@@ -76,10 +82,10 @@ class PushDeviceAlertSlotRepository
      * the holder, and must not spend the budget. Only the claim made at
      * $claimedAt is released, never a later one.
      */
-    public function release(int $userAccountId, int $slot, string $claimedAt): void
+    public function release(int $userAccountId, string $kind, int $slot, string $claimedAt): void
     {
         $this->pdo->prepare(
-            'DELETE FROM push_device_alert_slots WHERE user_account_id = ? AND slot = ? AND claimed_at = ?'
-        )->execute([$userAccountId, $slot, $claimedAt]);
+            'DELETE FROM security_alert_slots WHERE user_account_id = ? AND kind = ? AND slot = ? AND claimed_at = ?'
+        )->execute([$userAccountId, $kind, $slot, $claimedAt]);
     }
 }
