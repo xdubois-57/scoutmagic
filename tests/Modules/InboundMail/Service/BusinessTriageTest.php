@@ -582,13 +582,27 @@ class BusinessTriageTest extends TestCase
     public function testAJournalThatCannotWriteNeverUndoesTheFiling(): void
     {
         $id = $this->store('m@x', $this->dedicatedBox);
-        $service = $this->journalledService();
+        $camps = new FakeMessageConsumer('camps');
+        $registry = new MessageConsumerRegistry();
+        $registry->register($camps);
+        $service = new InboundMailService(
+            $this->messages,
+            $this->mailboxes,
+            new FileRepository($this->pdo),
+            $registry,
+            null,
+            null,
+            null,
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
+        );
         $this->pdo->exec('DROP TABLE event_log');
 
         $this->assertTrue($service->attach('camps', ['camp-1'], 'camp-1', $id, 7));
         $this->assertCount(1, $this->messages->findLinksForMessage($id));
+        $this->assertCount(1, $camps->linked, 'the consumer was told of the association');
         $this->assertTrue($service->detach('camps', 'camp-1', $id, userAccountId: 7));
         $this->assertSame([], $this->messages->findLinksForMessage($id));
+        $this->assertCount(1, $camps->unlinked, 'and of its removal');
     }
 
     public function testConfirmingAPropositionAndMovingAreJournalledToo(): void
