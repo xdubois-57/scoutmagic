@@ -434,7 +434,7 @@ final class ImmediateDeliveryTest extends TestCase
 
         // The database going away mid-request, which is one of the ways
         // the push half can throw: a malformed subscription is already
-        // isolated per device inside queuePushForAccount().
+        // isolated per device inside pushToAccount().
         $failing = new class ($this->pdo, $this->encryption) extends PushSubscriptionRepository {
             public function findByUserAccountId(int $userAccountId): array
             {

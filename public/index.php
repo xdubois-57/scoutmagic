@@ -7230,12 +7230,16 @@ $frontController->registerController(
 );
 $frontController->registerController(
     PushSubscriptionController::class,
-    // The alert service tells the holder about a new notification device
+    // The throttle budgets registrations per account (issue #1529); the
+    // alert service tells the holder about a new notification device
     // (issue #1531).
     new PushSubscriptionController(
         $twig,
         $notificationService,
         $journalService,
+        new \Core\Notification\PushSubscriptionThrottle(
+            new \Core\Notification\PushSubscriptionRequestLogRepository($pdo)
+        ),
         new \Core\Notification\PushDeviceRegistration(
             $notificationService,
             $journalService,

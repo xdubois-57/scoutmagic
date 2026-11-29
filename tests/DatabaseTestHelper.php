@@ -739,6 +739,12 @@ class DatabaseTestHelper
             failure_count INTEGER NOT NULL DEFAULT 0
         )');
 
+        $pdo->exec('CREATE TABLE push_subscription_request_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_account_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )');
+
         $pdo->exec('CREATE TABLE notifications (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_account_id INTEGER NOT NULL,

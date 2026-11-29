@@ -213,7 +213,7 @@ class SqlParserTest extends TestCase
         $schemaPath = dirname(__DIR__, 3) . '/schema/core.sql';
         $tables = $this->parser->parseFile($schemaPath);
 
-        $this->assertCount(77, $tables);
+        $this->assertCount(78, $tables);
 
         $tableNames = array_map(fn($t) => $t->name, $tables);
         $this->assertContains('sent_email_claims', $tableNames);
@@ -235,6 +235,8 @@ class SqlParserTest extends TestCase
         $this->assertContains('device_credentials', $tableNames);
         // An account's personal signature (ARCHITECTURE.md §8.125).
         $this->assertContains('user_account_signatures', $tableNames);
+        // The per-account budget of push registrations (issue #1529).
+        $this->assertContains('push_subscription_request_log', $tableNames);
         // The budget of secondary-address security alerts (issue #1531).
         $this->assertContains('member_email_alert_log', $tableNames);
         // The security-alert slots (issue #1531).

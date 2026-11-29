@@ -11,6 +11,7 @@ use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
 use Core\Notification\NotificationService;
+use Core\Notification\PushSendProgress;
 use Core\Notification\Task\SendNotificationEmailsHandler;
 use Core\Notification\Task\SendNotificationsHandler;
 use Core\Scheduler\TaskContext;
@@ -41,8 +42,9 @@ use Tests\DatabaseTestHelper;
  * - what the time budget did not reach is rescheduled IMMEDIATELY, and
  *   exactly it — never dropped, never re-attempted whole;
  * - the e-mail budget is deliberately SHORTER than push's, because each
- *   message there is its own connection to a possibly remote SMTP server
- *   while push flushes one batched round trip at the end.
+ *   message there is its own connection to a possibly remote SMTP server,
+ *   while push's budget is polled between devices too (issue #1529) and
+ *   its requests are short-lived calls to a push service.
  *
  * @group database
  */
@@ -184,10 +186,10 @@ class NotificationFanOutTest extends TestCase
     }
 
     /**
-     * The asymmetry is deliberate and easy to "harmonise" away: push
-     * flushes one batched curl_multi at the end, so its budget covers
-     * mostly queueing, while every e-mail is its own connection to a
-     * transport that may be a remote SMTP server.
+     * The asymmetry is deliberate and easy to "harmonise" away: every
+     * e-mail is its own connection to a transport that may be a remote
+     * SMTP server, while a push is a short request to a push service whose
+     * budget is polled between two devices (issue #1529).
      */
     public function testTheEmailBudgetIsShorterThanPushs(): void
     {
@@ -251,7 +253,7 @@ class NotificationFanOutTest extends TestCase
     {
         $service = $this->createStub(NotificationService::class);
         $service->method('sendEmailsForNotifications')->willReturn($attempted);
-        $service->method('sendPushForNotifications')->willReturn($attempted);
+        $service->method('sendPushForNotifications')->willReturn(new PushSendProgress($attempted));
 
         return $service;
     }

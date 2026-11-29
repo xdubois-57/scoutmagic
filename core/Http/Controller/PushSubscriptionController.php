@@ -13,6 +13,7 @@ use Core\Http\Response;
 use Core\Journal\JournalService;
 use Core\Notification\NotificationService;
 use Core\Notification\PushDeviceRegistration;
+use Core\Notification\PushSubscriptionThrottle;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Twig\Environment;
@@ -28,6 +29,7 @@ class PushSubscriptionController extends AbstractController
         protected Environment $twig,
         private NotificationService $notificationService,
         private JournalService $journalService,
+        private PushSubscriptionThrottle $throttle,
         // Optional: with none, a new device registers in silence and
         // unserialised, as it did before issue #1531.
         private ?PushDeviceRegistration $registration = null
@@ -36,6 +38,13 @@ class PushSubscriptionController extends AbstractController
 
     /**
      * POST /api/push-subscription — registers this device.
+     *
+     * Throttled per account (PushSubscriptionThrottle, issue #1529) before
+     * the endpoint is resolved: the resolution is the first thing this
+     * route costs the server, at an address the member chose. The ceiling
+     * of NotificationService::MAX_DEVICES_PER_ACCOUNT devices applies
+     * whichever path registers the device: PushDeviceRegistration goes
+     * through NotificationService::subscribe() too.
      *
      * **A new device is announced to its holder** (issue #1531): every
      * notification's title and excerpt goes to whatever endpoint is
@@ -73,17 +82,25 @@ class PushSubscriptionController extends AbstractController
             return $this->json(['success' => false, 'error' => 'Données de souscription incomplètes.'], 400);
         }
 
+        $userId = AuthSession::getUserAccountId();
+        if ($userId === null) {
+            return $this->json(['success' => false, 'error' => 'Non authentifié.'], 401);
+        }
+
+        if (!$this->throttle->allow($userId)) {
+            return $this->json([
+                'success' => false,
+                'error' => 'Trop de demandes d\'activation des notifications en peu de temps. '
+                    . 'Réessayez dans quelques minutes.',
+            ], 429);
+        }
+
         // The push endpoint is POSTed to server-side later (NotificationService::
-        // flushQueuedPush), so a member must not be able to store an internal
+        // pushToAccount), so a member must not be able to store an internal
         // URL and use the delete-on-404/410 behaviour as a port/path oracle
         // (audit M4). Only a genuine public https push endpoint is accepted.
         if (!\Core\Security\SsrfUrlValidator::isPublicHttpsUrl($endpoint)) {
             return $this->json(['success' => false, 'error' => 'Point de terminaison de notification invalide.'], 400);
-        }
-
-        $userId = AuthSession::getUserAccountId();
-        if ($userId === null) {
-            return $this->json(['success' => false, 'error' => 'Non authentifié.'], 401);
         }
 
         $deviceLabel = $this->deviceLabelFromUserAgent($request);
