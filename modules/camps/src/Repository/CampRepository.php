@@ -353,6 +353,28 @@ class CampRepository
         return (int) $stmt->fetchColumn();
     }
 
+    /**
+     * When the oldest of the stays counted by `countCreatedFromMailSince()`
+     * was created, or null when there is none — the moment the daily
+     * ceiling frees a place is that one plus 24 hours (issue #1519).
+     */
+    public function oldestCreatedFromMailSince(\DateTimeImmutable $since): ?\DateTimeImmutable
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT MIN(created_at) FROM entity_changes
+              WHERE entity_type = ? AND field_key = 'camp' AND source = ? AND from_value IS NULL
+                AND created_at >= ?"
+        );
+        $stmt->execute([
+            \Modules\Camps\Service\CampService::ENTITY_TYPE,
+            \Core\Audit\AuditSource::Email->value,
+            $since->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d H:i:s'),
+        ]);
+        $value = $stmt->fetchColumn();
+
+        return is_string($value) ? \Core\Service\DateInput::fromStorage($value) : null;
+    }
+
     public function countByPlace(int $placeId): int
     {
         $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM camp_camps WHERE place_id = ?');

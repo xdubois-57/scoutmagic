@@ -193,6 +193,23 @@ class AnalysisJournal
      * an OCR service that has been failing for three hours, which is a
      * problem with the installation and not with the mail.
      */
+    /** A message a consumer asked about again later, as many times as it may (issue #1519). */
+    public function deferralGivenUp(int $messageId, int $deferrals): void
+    {
+        $this->journal?->log(
+            self::CATEGORY,
+            'inbound_stored_analysis_deferral_given_up',
+            'warning',
+            sprintf(
+                'Message #%d : analyse reportée %d fois — plus aucun report automatique. '
+                . 'Utilisez « Relancer l\'analyse ».',
+                $messageId,
+                $deferrals
+            ),
+            ['message_id' => $messageId, 'deferrals' => $deferrals]
+        );
+    }
+
     public function readingGivenUp(int $messageId, int $attempts): void
     {
         $this->journal?->log(
@@ -278,6 +295,7 @@ class AnalysisJournal
                 // and reading the two as one word is the confusion #172
                 // was made of.
                 $result !== null && $result->readingFailed => 'lecture_impossible',
+                $result !== null && $result->retryAfter !== null => 'reporte',
                 $result === null || $result->isEmpty() => 'rien',
                 $result->links !== [] && $result->candidates !== [] => 'rattache_et_propose',
                 $result->links !== [] => 'rattache',

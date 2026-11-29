@@ -246,6 +246,14 @@ CREATE TABLE IF NOT EXISTS inbound_messages (
     -- is a loop. The manual « Réanalyser » resets it — a superadmin asking
     -- deliberately is a new question, not a continuation of this one.
     stored_analysis_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    -- « Pas maintenant » (issue #1519): a consumer read the message and
+    -- declined to act yet — the camps' daily ceiling on stays created from
+    -- mail — and asked for it again from this time. Not a failed reading,
+    -- so it has a budget of its own (`stored_analysis_deferrals`, bounded
+    -- by Task\AnalyzeStoredMessagesHandler::MAX_DEFERRALS); the manual
+    -- « Réanalyser » clears both.
+    stored_analysis_not_before DATETIME NULL,
+    stored_analysis_deferrals TINYINT UNSIGNED NOT NULL DEFAULT 0,
 
     -- A message exists **once per mailbox**, whatever UID it now carries
     -- after a renumbering and however many objects it ends up associated

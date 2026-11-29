@@ -384,8 +384,8 @@ class MessageConsumerRegistry
             // read on an OCR provider's bad minute, marked « aucune
             // période de séjour lisible » for ever. So does a count of
             // documents filed without a link: the pass's summary adds it up
-            // (#1406).
-            if (!$result->isEmpty() || $result->readingFailed || $result->filed > 0) {
+            // (#1406). And so does « redemande-moi plus tard » (#1519).
+            if (!$result->isEmpty() || $result->readingFailed || $result->filed > 0 || $result->retryAfter !== null) {
                 $results[$consumer->consumerId()] = $result;
             }
         }

@@ -62,7 +62,18 @@ class AnalysisResult
          * (#1406). The count only feeds that summary: it creates nothing
          * and leaves `isEmpty()` as it was.
          */
-        public readonly int $filed = 0
+        public readonly int $filed = 0,
+        /**
+         * « Pas maintenant : redemande-moi à partir de cette heure. »
+         *
+         * Not a failed reading and not an answer about the mail: the
+         * consumer declined to act yet, for a reason that lifts at a time
+         * it knows — the camps' daily ceiling on stays created from mail
+         * (issue #1519). The deferred pass puts the message back in its
+         * queue, not before that time, and a bounded number of times
+         * (`Repository\InboundMessageRepository::deferStoredAnalysis()`).
+         */
+        public readonly ?\DateTimeImmutable $retryAfter = null
     ) {
     }
 
@@ -97,6 +108,12 @@ class AnalysisResult
     public static function readingFailed(): self
     {
         return new self([], [], true);
+    }
+
+    /** « Pas maintenant : redemande-moi à partir de $when. » */
+    public static function retryAfter(\DateTimeImmutable $when): self
+    {
+        return new self([], [], false, 0, $when);
     }
 
     /**

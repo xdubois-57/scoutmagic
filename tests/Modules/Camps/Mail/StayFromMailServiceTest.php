@@ -577,7 +577,8 @@ class StayFromMailServiceTest extends TestCase
     /**
      * Anyone who learns the camps box's address could otherwise fill the
      * list of places and the animateurs' phones in a night. Past the
-     * ceiling the message waits in the triage, and the model is not asked.
+     * ceiling the message waits in the triage until a place frees, and the
+     * model is not asked.
      */
     public function testPastTheDailyCeilingTheMailCreatesNothingAndAsksNoModel(): void
     {
@@ -586,14 +587,20 @@ class StayFromMailServiceTest extends TestCase
         }
         $placesBefore = (int) $this->pdo->query('SELECT COUNT(*) FROM camp_places')->fetchColumn();
 
-        $campId = $this->service($this->llmAnswering('Domaine de Mozet'))->createFrom($this->message());
+        $service = $this->service($this->llmAnswering('Domaine de Mozet'));
+        $message = $this->message();
+        $campId = $service->createFrom($message);
 
         $this->assertNull($campId);
         $this->assertSame([], $this->asked);
+        // The oldest of the five was an hour ago: a place frees in 23 hours.
+        $lifts = $service->dailyCeilingLiftsFor($message);
+        $this->assertNotNull($lifts);
+        $this->assertEqualsWithDelta(time() + 23 * 3600 + 60, $lifts->getTimestamp(), 120);
         $this->assertSame($placesBefore, (int) $this->pdo->query('SELECT COUNT(*) FROM camp_places')->fetchColumn());
         $entry = $this->journalEntry('camps_stay_from_mail_skipped');
         $this->assertSame('daily_cap', json_decode((string) $entry['context'], true)['reason']);
-        $this->assertStringContainsString('reste au tri', $entry['description']);
+        $this->assertStringContainsString('réexaminé quand une place se libère', $entry['description']);
     }
 
     /** Only the last 24 hours count, and only the stays the mail created alone. */
@@ -607,9 +614,10 @@ class StayFromMailServiceTest extends TestCase
             $this->stayCreatedByTheMail(1);
         }
 
-        $this->assertNotNull(
-            $this->service($this->llmAnswering('Domaine de Mozet'))->createFrom($this->message())
-        );
+        $service = $this->service($this->llmAnswering('Domaine de Mozet'));
+        $message = $this->message();
+        $this->assertNotNull($service->createFrom($message));
+        $this->assertNull($service->dailyCeilingLiftsFor($message), 'no ceiling, nothing to come back for');
     }
 
     public function testTheJournalNeverNamesTheSenderOrTheSubject(): void

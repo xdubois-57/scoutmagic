@@ -659,6 +659,12 @@ class CampsMessageConsumer implements
         }
 
         $campId = $this->stayFromMail->createFrom($message);
+        // The daily ceiling is no answer about the message (issue #1519):
+        // the deferred pass comes back once it frees a place.
+        $ceilingLifts = $campId === null ? $this->stayFromMail->dailyCeilingLiftsFor($message) : null;
+        if ($ceilingLifts !== null) {
+            return AnalysisResult::retryAfter($ceilingLifts);
+        }
         if ($campId === null) {
             // « Rien » and « je n'ai pas pu lire » are different answers,
             // and until #172 they were the same one. A booking contract

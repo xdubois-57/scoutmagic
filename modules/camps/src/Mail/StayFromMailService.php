@@ -187,7 +187,8 @@ class StayFromMailService
             . 'le message reste au tri, où « Créer un camp depuis ce message » reste possible',
         self::SKIP_DAILY_CAP =>
             'le plafond de séjours créés automatiquement en 24 heures est atteint — '
-            . 'le message reste au tri, où « Créer un camp depuis ce message » reste possible',
+            . 'le message sera réexaminé quand une place se libère, et « Créer un camp depuis ce message » '
+            . 'reste possible en attendant',
         self::SKIP_UNREADABLE =>
             'la pièce jointe n\'a pas pu être lue cette fois-ci (service de lecture indisponible) — '
             . 'le message sera réexaminé automatiquement',
@@ -215,9 +216,23 @@ class StayFromMailService
      * How many stays the mail may create on its own in 24 hours (issue
      * #1519). A unit books a handful of stays a season; a box that would
      * produce more in a day is being written to by somebody else, and
-     * whatever is past the ceiling waits in the triage for a person.
+     * whatever is past the ceiling waits in the triage, and is asked about
+     * again once a place frees (`dailyCeilingLiftsFor()`).
      */
     public const MAX_AUTOMATIC_STAYS_PER_DAY = 5;
+
+    /** @var array<int, \DateTimeImmutable> message id => when the ceiling frees a place */
+    private array $cappedUntil = [];
+
+    /**
+     * When the daily ceiling that stopped `createFrom()` on this message
+     * frees a place, or null when it did not stop it (issue #1519): the
+     * consumer asks the deferred pass to come back then.
+     */
+    public function dailyCeilingLiftsFor(InboundMessage $message): ?\DateTimeImmutable
+    {
+        return $this->cappedUntil[$message->id] ?? null;
+    }
 
     /**
      * Not « rien à lire » but « je n'ai pas pu lire ».
@@ -362,9 +377,10 @@ class StayFromMailService
         }
 
         // Before anything that costs — a model call, a new place.
-        if ($this->camps->countCreatedFromMailSince(new \DateTimeImmutable('-24 hours'))
-            >= self::MAX_AUTOMATIC_STAYS_PER_DAY
-        ) {
+        $since = new \DateTimeImmutable('-24 hours');
+        if ($this->camps->countCreatedFromMailSince($since) >= self::MAX_AUTOMATIC_STAYS_PER_DAY) {
+            $oldest = $this->camps->oldestCreatedFromMailSince($since) ?? new \DateTimeImmutable();
+            $this->cappedUntil[$message->id] = $oldest->modify('+24 hours +1 minute');
             $this->journalSkip($message->id, self::SKIP_DAILY_CAP);
 
             return null;

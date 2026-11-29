@@ -806,6 +806,28 @@ class CampsMessageConsumerTest extends TestCase
         );
     }
 
+    /**
+     * Past the daily ceiling the message is asked about again once a place
+     * frees (issue #1519), not read as « nothing » for ever.
+     */
+    public function testAMessageStoppedByTheDailyCeilingIsAskedAboutAgainWhenItLifts(): void
+    {
+        $lifts = new \DateTimeImmutable('+5 hours');
+        $stayFromMail = $this->createStub(\Modules\Camps\Mail\StayFromMailService::class);
+        $stayFromMail->method('isAutomatic')->willReturn(true);
+        $stayFromMail->method('createFrom')->willReturn(null);
+        $stayFromMail->method('dailyCeilingLiftsFor')->willReturn($lifts);
+
+        $result = (new CampsMessageConsumer(
+            $this->camps, $this->pdo, $this->encryption,
+            $this->dedicatedTo(self::DEDICATED_MAILBOX), null, null, $stayFromMail
+        ))->analyzeStored($this->unattachedMessage(self::DEDICATED_MAILBOX));
+
+        $this->assertTrue($result->isEmpty());
+        $this->assertSame($lifts, $result->retryAfter);
+        $this->assertFalse($result->readingFailed);
+    }
+
     public function testTheChiefsAreToldOfAStayCreatedFromAMessage(): void
     {
         $stayFromMail = $this->createStub(\Modules\Camps\Mail\StayFromMailService::class);
