@@ -345,8 +345,11 @@ class CampsMailController extends AbstractController
         // move the message OFF any more, and a message that is already on
         // another stay is being corrected rather than relocated — which
         // the chief does by detaching it from that stay.
+        // Only a message of this module's own list (#1519): inbound_mail
+        // refuses any other number exactly as an unknown one.
         $moved = $this->inboundMail->attach(
             CampsMessageConsumer::CONSUMER_ID,
+            $this->stayReferences(),
             CampsMessageConsumer::referenceFor($campId),
             $messageId,
             AuthSession::getUserAccountId()
@@ -377,7 +380,8 @@ class CampsMailController extends AbstractController
             $this->inboundMail->detach(
                 CampsMessageConsumer::CONSUMER_ID,
                 (string) $request->getBody('business_reference', ''),
-                (int) ($params['id'] ?? 0)
+                (int) ($params['id'] ?? 0),
+                userAccountId: AuthSession::getUserAccountId()
             );
             FlashMessage::set('success', 'Message retiré de ce séjour.');
         }

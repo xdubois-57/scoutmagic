@@ -442,6 +442,11 @@ class MergeServiceTest extends TestCase
         $moved = $inboundMail->findForReference(CampsMessageConsumer::CONSUMER_ID, 'camp-' . $to);
         $this->assertCount(1, $moved);
         $this->assertSame($messageId, $moved[0]->id);
+        // Journalled with the chief who merged (#1625 review), both halves.
+        $authors = $this->pdo->query(
+            "SELECT json_extract(context, '$.user_account_id') FROM event_log WHERE category = 'inbound_mail'"
+        )->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertSame([42, 42], array_map('intval', $authors));
     }
 
     public function testAMergeWithoutTheInboundMailModuleStillWorks(): void
@@ -599,7 +604,12 @@ class MergeServiceTest extends TestCase
         $inboundMail = new InboundMailService(
             $messages,
             new InboundMailboxRepository($this->pdo, $this->encryption),
-            new FileRepository($this->pdo)
+            new FileRepository($this->pdo),
+            null,
+            null,
+            null,
+            null,
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
         );
 
         return [$this->serviceWith(inboundMail: $inboundMail), $inboundMail, $messages];

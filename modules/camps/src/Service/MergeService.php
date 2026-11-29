@@ -266,7 +266,7 @@ class MergeService
             $this->links->moveCamp($from->id, $to->id);
             $this->documents->moveCamp($from->id, $to->id);
             $this->moveReview($from, $to);
-            $this->moveMail($from, $to);
+            $this->moveMail($from, $to, $actorUserAccountId);
 
             $this->appendToNote($from, $to, $lost, $actorUserAccountId, $today);
             $this->camps->delete($from->id);
@@ -309,7 +309,7 @@ class MergeService
      * offers — and it is scoped to this consumer, so nothing else's mail
      * can move by accident.
      */
-    private function moveMail(Camp $from, Camp $to): void
+    private function moveMail(Camp $from, Camp $to, ?int $actorUserAccountId): void
     {
         if ($this->inboundMail === null) {
             return;
@@ -319,11 +319,14 @@ class MergeService
         $toReference = CampsMessageConsumer::referenceFor($to->id);
 
         foreach ($this->inboundMail->findForReference(CampsMessageConsumer::CONSUMER_ID, $fromReference) as $message) {
+            // The chief who merged: inbound_mail journals each move with
+            // its author (#1519).
             $this->inboundMail->move(
                 CampsMessageConsumer::CONSUMER_ID,
                 $fromReference,
                 $toReference,
-                $message->id
+                $message->id,
+                $actorUserAccountId
             );
         }
     }

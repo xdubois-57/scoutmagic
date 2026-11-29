@@ -85,16 +85,25 @@ interface InboundMailInterface
      * belong to a stay and to an invoice at once, and « rattacher ici » is
      * not « retirer de là ».
      *
-     * The caller is responsible for having checked that the user may reach
-     * the reference (§7.7) — this module cannot know a consumer's
-     * authorisation rules, which is exactly why the check stays in the
-     * consumer's controller.
+     * The caller passes the references the user may reach (§7.7) — this
+     * module cannot know a consumer's authorisation rules — and the target
+     * must be one of them. **The message is checked here** (#1519): only
+     * one this consumer's triage list shows for those references
+     * (`triageRows()` — the box reserved to it, or a message already filed
+     * or proposed under one of them) can be filed. Anything else — a
+     * message of the unit's general box, of a box reserved to another
+     * module, an unknown number — answers false, as an association that
+     * already exists does, and writes nothing. Every association made is
+     * journalled (`inbound_link_added`, ids only; `security` for a message
+     * of a general box), as every one removed by `detach()` is.
      *
+     * @param string[] $ownReferences references the requester may manage
      * @return bool whether an association was created (false when it
-     *   already existed)
+     *   already existed, or when the message is not this consumer's to file)
      */
     public function attach(
         string $consumerId,
+        array $ownReferences,
         string $businessReference,
         int $messageId,
         ?int $userAccountId = null

@@ -8504,7 +8504,9 @@ if ($isEnabled('inbound_mail')) {
         $inboundReplyAddresses,
         // Row AND bytes when a message, a box or a retention window takes
         // an attachment away (#242).
-        $encryptedFileStorageService
+        $encryptedFileStorageService,
+        // Every association a person makes or removes, ids only (#1519).
+        $journalService
     );
 
     // **And the seed mailboxes learn where to ask** (roadmap IT-07).

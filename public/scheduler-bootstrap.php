@@ -1112,7 +1112,10 @@ function scoutmagicBootstrapScheduler(
                     new \Core\File\FileRepository($pdo),
                     $encryptionService,
                     $storagePath
-                )
+                ),
+                // A person's associations are journalled on every path
+                // (#1519); a task makes none, but builds the same service.
+                $journalService
             );
         }
     );

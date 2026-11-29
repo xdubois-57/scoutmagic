@@ -1626,6 +1626,23 @@ class InboundMessageRepository
     }
 
     /**
+     * Whether this message is in this consumer's triage list for these
+     * references — what a person may file (`InboundMailService::attach()`,
+     * #1519), the same predicate as the list itself.
+     *
+     * @param string[] $ownReferences
+     * @param int[] $fullReadMailboxIds
+     */
+    public function isInTriageScopeFor(
+        string $consumerId,
+        array $ownReferences,
+        array $fullReadMailboxIds,
+        int $messageId
+    ): bool {
+        return $this->isInTriageScope($consumerId, $ownReferences, $fullReadMailboxIds, $messageId);
+    }
+
+    /**
      * @param string[] $ownReferences
      * @param int[] $fullReadMailboxIds
      */

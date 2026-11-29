@@ -190,20 +190,14 @@ class InboundMailboxController extends AbstractController
             return $this->redirect($back);
         }
 
-        $created = $this->inboundMail->attach($consumerId, $reference, $messageId, AuthSession::getUserAccountId());
-
-        if ($created) {
-            // Internal ids only — never the sender, the subject or the
-            // target's label (§8.6).
-            $this->journal->log(
-                'inbound_mail',
-                'inbound_link_added',
-                'info',
-                'Message rattaché depuis le courrier de l\'unité',
-                ['message_id' => $messageId, 'consumer_id' => $consumerId],
-                null
-            );
-        }
+        // The unit's own mail, sorted by its owner: any message, under a
+        // target this screen offered. The service journals it (#1519).
+        $created = $this->inboundMail->attachFromUnitMailbox(
+            $consumerId,
+            $reference,
+            $messageId,
+            AuthSession::getUserAccountId()
+        );
 
         FlashMessage::set(
             $created ? 'success' : 'info',
@@ -435,22 +429,13 @@ class InboundMailboxController extends AbstractController
             return $guard;
         }
 
+        // Journalled by the service, with who did it (#1519).
         $done = $this->inboundMail->detach(
             (string) $request->getBody('consumer_id', ''),
             (string) $request->getBody('business_reference', ''),
-            $messageId
+            $messageId,
+            userAccountId: AuthSession::getUserAccountId()
         );
-
-        if ($done) {
-            $this->journal->log(
-                'inbound_mail',
-                'inbound_link_removed',
-                'info',
-                'Association retirée depuis le courrier de l\'unité',
-                ['message_id' => $messageId],
-                null
-            );
-        }
 
         FlashMessage::set(
             $done ? 'success' : 'error',

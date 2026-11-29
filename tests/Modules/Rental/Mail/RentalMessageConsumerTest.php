@@ -333,7 +333,12 @@ class RentalMessageConsumerTest extends TestCase
         $this->sync();
         [$messageId] = $this->storedMessageIds();
 
-        $this->inboundMail->attach(RentalMessageConsumer::CONSUMER_ID, $booking->reference, $messageId, 7);
+        $this->inboundMail->attachFromUnitMailbox(
+            RentalMessageConsumer::CONSUMER_ID,
+            $booking->reference,
+            $messageId,
+            7
+        );
 
         $this->assertSame([], $this->bookingRepository->otherRenterEmails($booking->id));
         $this->assertTrue($this->communicationService->timeline($booking)[0]->senderUnverified());
@@ -711,7 +716,12 @@ class RentalMessageConsumerTest extends TestCase
 
         $stored = $this->storedMessageIds();
         $this->assertCount(1, $stored);
-        $this->assertTrue($this->inboundMail->attach(RentalMessageConsumer::CONSUMER_ID, $booking->reference, $stored[0], 7));
+        $this->assertTrue($this->inboundMail->attachFromUnitMailbox(
+            RentalMessageConsumer::CONSUMER_ID,
+            $booking->reference,
+            $stored[0],
+            7
+        ));
 
         $this->deliver(11, 'Encore une question', from: 'tresorier@groupe.example', messageId: 'two@groupe.example');
         $this->sync();
@@ -734,7 +744,12 @@ class RentalMessageConsumerTest extends TestCase
 
         $stored = $this->storedMessageIds();
         $this->assertCount(2, $stored);
-        $this->inboundMail->attach(RentalMessageConsumer::CONSUMER_ID, $booking->reference, $stored[0], 7);
+        $this->inboundMail->attachFromUnitMailbox(
+            RentalMessageConsumer::CONSUMER_ID,
+            $booking->reference,
+            $stored[0],
+            7
+        );
 
         $this->assertCount(2, $this->communicationService->timeline($booking));
     }
@@ -776,7 +791,7 @@ class RentalMessageConsumerTest extends TestCase
         $this->pdo->prepare('UPDATE inbound_mailboxes SET username_encrypted = ? WHERE id = ?')
             ->execute(['illisible', $this->mailboxId]);
 
-        $this->assertTrue($this->inboundMail->attach(
+        $this->assertTrue($this->inboundMail->attachFromUnitMailbox(
             RentalMessageConsumer::CONSUMER_ID,
             $booking->reference,
             $this->storedMessageIds()[0],
@@ -1342,7 +1357,12 @@ class RentalMessageConsumerTest extends TestCase
         $this->deliver(10, 'Question sur la caution', from: 'tresorier@groupe.example', messageId: 'one@groupe.example');
         $this->sync();
         $stored = $this->storedMessageIds();
-        $this->inboundMail->attach(RentalMessageConsumer::CONSUMER_ID, $booking->reference, $stored[0], 7);
+        $this->inboundMail->attachFromUnitMailbox(
+            RentalMessageConsumer::CONSUMER_ID,
+            $booking->reference,
+            $stored[0],
+            7
+        );
 
         $others = $this->bookingRepository->otherRenterEmails($booking->id);
         $this->assertCount(1, $others);
@@ -1558,7 +1578,12 @@ class RentalMessageConsumerTest extends TestCase
         $this->deliver(10, 'Question sur la caution', from: 'tresorier@groupe.example', messageId: 'one@groupe.example');
         $this->sync();
         $stored = $this->storedMessageIds();
-        $this->inboundMail->attach(RentalMessageConsumer::CONSUMER_ID, $booking->reference, $stored[0], 7);
+        $this->inboundMail->attachFromUnitMailbox(
+            RentalMessageConsumer::CONSUMER_ID,
+            $booking->reference,
+            $stored[0],
+            7
+        );
         $this->assertCount(2, $this->bookingRepository->otherRenterEmails($booking->id));
 
         $this->assertTrue($this->communicationService->detach($booking, $stored[0]));
@@ -1578,7 +1603,7 @@ class RentalMessageConsumerTest extends TestCase
         $this->deliver(11, 'Question sur les clés', from: 'tresorier@groupe.example', messageId: 'two@groupe.example');
         $this->sync();
         [$first, $second] = $this->storedMessageIds();
-        $this->inboundMail->attach(RentalMessageConsumer::CONSUMER_ID, $booking->reference, $first, 7);
+        $this->inboundMail->attachFromUnitMailbox(RentalMessageConsumer::CONSUMER_ID, $booking->reference, $first, 7);
         // The second followed on the rules; record it as the AI's decision
         // it would be when the rules could not tell bookings apart.
         $this->pdo->prepare("UPDATE inbound_message_links SET link_origin = 'ai' WHERE message_id = ?")->execute([$second]);
@@ -1618,7 +1643,7 @@ class RentalMessageConsumerTest extends TestCase
         );
         $this->sync();
         [$first, $second] = $this->storedMessageIds();
-        $this->inboundMail->attach(RentalMessageConsumer::CONSUMER_ID, $booking->reference, $first, 7);
+        $this->inboundMail->attachFromUnitMailbox(RentalMessageConsumer::CONSUMER_ID, $booking->reference, $first, 7);
         $this->pdo->prepare("UPDATE inbound_message_links SET link_origin = 'manual' WHERE message_id = ?")
             ->execute([$second]);
 
@@ -1713,7 +1738,7 @@ class RentalMessageConsumerTest extends TestCase
         $this->messageRepository->markStoredAnalysisDone($declined, $now);
         $this->messageRepository->markStoredAnalysisDone($filed, $now);
 
-        $this->inboundMail->attach(RentalMessageConsumer::CONSUMER_ID, $booking->reference, $filed, 7);
+        $this->inboundMail->attachFromUnitMailbox(RentalMessageConsumer::CONSUMER_ID, $booking->reference, $filed, 7);
 
         $this->assertSame([], $this->messageRepository->findMessagesAwaitingStoredAnalysis(10));
     }
@@ -1854,7 +1879,7 @@ class RentalMessageConsumerTest extends TestCase
         $this->deliver(10, 'Une question sans référence', from: 'jeanne@example.be');
         $this->sync();
         $id = $this->storedMessageIds()[0];
-        $this->inboundMail->attach(RentalMessageConsumer::CONSUMER_ID, $first->reference, $id, 7);
+        $this->inboundMail->attachFromUnitMailbox(RentalMessageConsumer::CONSUMER_ID, $first->reference, $id, 7);
         $this->assertTrue($this->communicationService->detach($first, $id));
         [$consumer, $llm] = $this->modelConsumer('LOC-K7Q2M5');
 
@@ -1875,7 +1900,7 @@ class RentalMessageConsumerTest extends TestCase
         $this->deliver(10, 'Une question sans référence', from: 'jeanne@example.be');
         $this->sync();
         $id = $this->storedMessageIds()[0];
-        $this->inboundMail->attach(RentalMessageConsumer::CONSUMER_ID, $first->reference, $id, 7);
+        $this->inboundMail->attachFromUnitMailbox(RentalMessageConsumer::CONSUMER_ID, $first->reference, $id, 7);
         $this->assertTrue($this->communicationService->detach($first, $id));
         [$consumer, $llm] = $this->modelConsumer('LOC-K7Q2M5');
 

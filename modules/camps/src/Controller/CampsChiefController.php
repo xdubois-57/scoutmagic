@@ -955,8 +955,12 @@ class CampsChiefController extends AbstractController
 
         // An association, not a move: the message was attached to nothing
         // of this module's, so there is nothing to move it off.
+        // Only a message of this module's own list (#1519): any other
+        // number is refused by inbound_mail as an unknown one, and the
+        // stay is simply created without it.
         $this->inboundMail->attach(
             CampsMessageConsumer::CONSUMER_ID,
+            $this->stayReferences(),
             CampsMessageConsumer::referenceFor($campId),
             $messageId,
             \Core\Security\AuthSession::getUserAccountId()
