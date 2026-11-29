@@ -171,7 +171,7 @@ class DetachForGoodTest extends TestCase
         $messageId = $this->linkedMessage('LOC-K7Q2MX');
         $this->service->detach('rental', 'LOC-K7Q2MX', $messageId, [], true);
 
-        $this->assertTrue($this->service->attach('rental', 'LOC-K7Q2MX', $messageId, 7));
+        $this->assertTrue($this->service->attachFromUnitMailbox('rental', 'LOC-K7Q2MX', $messageId, 7));
         $this->assertCount(1, $this->messages->findLinksForMessage($messageId));
     }
 

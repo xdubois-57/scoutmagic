@@ -451,8 +451,8 @@ class BusinessTriageTest extends TestCase
     {
         $id = $this->store('m@x', $this->sharedBox);
 
-        $this->assertTrue($this->service->attach('rental', 'LOC-1', $id, 7));
-        $this->assertFalse($this->service->attach('rental', 'LOC-1', $id, 7), 'twice is once');
+        $this->assertTrue($this->service->attachFromUnitMailbox('rental', 'LOC-1', $id, 7));
+        $this->assertFalse($this->service->attachFromUnitMailbox('rental', 'LOC-1', $id, 7), 'twice is once');
 
         $links = $this->messages->findLinksForMessage($id);
         $this->assertCount(1, $links);
@@ -466,9 +466,111 @@ class BusinessTriageTest extends TestCase
         $id = $this->store('m@x', $this->sharedBox);
         $this->messages->addLink($id, 'camps', 'camp-1', LinkOrigin::REFERENCE);
 
-        $this->assertTrue($this->service->attach('rental', 'LOC-1', $id));
+        $this->assertTrue($this->service->attachFromUnitMailbox('rental', 'LOC-1', $id));
 
         $this->assertCount(2, $this->messages->findLinksForMessage($id));
+    }
+
+    // ── attach() from a module: only what its list shows (#1519) ────────
+
+    /** @return array<int, array{type: string, level: string, context: array<string, mixed>}> */
+    private function journalLines(): array
+    {
+        return array_map(
+            static fn(array $row): array => [
+                'type' => (string) $row['event_type'],
+                'level' => (string) $row['level'],
+                'context' => (array) json_decode((string) $row['context'], true),
+            ],
+            $this->pdo
+                ->query("SELECT event_type, level, context FROM event_log WHERE category = 'inbound_mail' ORDER BY id")
+                ->fetchAll(\PDO::FETCH_ASSOC)
+        );
+    }
+
+    private function journalledService(): InboundMailService
+    {
+        return new InboundMailService(
+            $this->messages,
+            $this->mailboxes,
+            new FileRepository($this->pdo),
+            $this->registry,
+            null,
+            null,
+            null,
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
+        );
+    }
+
+    /**
+     * A message of the unit's general box, of a box reserved to another
+     * module, or a number that does not exist: refused alike, nothing
+     * written — a chief walking the ids reads nothing.
+     */
+    public function testAModuleCannotFileAMessageItsListDoesNotShow(): void
+    {
+        $general = $this->store('general@x', $this->sharedBox);
+        $rentals = $this->store('rental@x', $this->rentalBox);
+        $service = $this->journalledService();
+
+        foreach ([$general, $rentals, 999999] as $id) {
+            $this->assertFalse($service->attach('camps', ['camp-1', 'camp-2'], 'camp-1', $id, 7), (string) $id);
+        }
+
+        $this->assertSame([], $this->messages->findLinksForMessage($general));
+        $this->assertSame([], $this->messages->findLinksForMessage($rentals));
+        $this->assertSame([], $this->journalLines());
+    }
+
+    public function testAModuleFilesWhatItsOwnBoxHoldsAndMovesWhatItAlreadyFiled(): void
+    {
+        $own = $this->store('own@x', $this->dedicatedBox);
+        $filed = $this->store('filed@x', $this->sharedBox);
+        $this->messages->addLink($filed, 'camps', 'camp-1', LinkOrigin::MANUAL);
+        $service = $this->journalledService();
+
+        $this->assertTrue($service->attach('camps', ['camp-1', 'camp-2'], 'camp-2', $own, 7));
+        // Already on one of this chief's stays: in the list, so it may go
+        // under another one too.
+        $this->assertTrue($service->attach('camps', ['camp-1', 'camp-2'], 'camp-2', $filed, 7));
+
+        $this->assertSame(
+            [
+                ['type' => 'inbound_link_added', 'level' => 'info', 'context' => [
+                    'message_id' => $own, 'consumer_id' => 'camps', 'business_reference' => 'camp-2',
+                    'user_account_id' => 7,
+                ]],
+                ['type' => 'inbound_link_added', 'level' => 'security', 'context' => [
+                    'message_id' => $filed, 'consumer_id' => 'camps', 'business_reference' => 'camp-2',
+                    'user_account_id' => 7,
+                ]],
+            ],
+            $this->journalLines()
+        );
+    }
+
+    /** The target itself must be one the requester reaches. */
+    public function testATargetOutsideTheRequestersReferencesIsRefused(): void
+    {
+        $own = $this->store('own@x', $this->dedicatedBox);
+
+        $this->assertFalse($this->service->attach('camps', ['camp-1'], 'camp-9', $own, 7));
+        $this->assertSame([], $this->messages->findLinksForMessage($own));
+    }
+
+    public function testEveryManualAssociationAndRemovalIsJournalled(): void
+    {
+        $id = $this->store('m@x', $this->sharedBox);
+        $service = $this->journalledService();
+
+        $this->assertTrue($service->attachFromUnitMailbox('rental', 'LOC-1', $id, 3));
+        $this->assertTrue($service->detach('rental', 'LOC-1', $id, userAccountId: 3));
+
+        $lines = $this->journalLines();
+        $this->assertSame(['inbound_link_added', 'inbound_link_removed'], array_column($lines, 'type'));
+        $this->assertSame(['security', 'security'], array_column($lines, 'level'), 'a general box message');
+        $this->assertSame(3, $lines[1]['context']['user_account_id']);
+        $this->assertSame('LOC-1', $lines[1]['context']['business_reference']);
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────

@@ -205,9 +205,18 @@ final class InMemoryTriageMail implements InboundMailInterface
         return null;
     }
 
-    public function attach(string $consumerId, string $businessReference, int $messageId, ?int $userAccountId = null): bool
-    {
-        if (!isset($this->messages[$messageId]) || $this->findOneForReference($consumerId, $businessReference, $messageId) !== null) {
+    public function attach(
+        string $consumerId,
+        array $ownReferences,
+        string $businessReference,
+        int $messageId,
+        ?int $userAccountId = null
+    ): bool {
+        if (
+            !in_array($businessReference, $ownReferences, true)
+            || !isset($this->messages[$messageId])
+            || $this->findOneForReference($consumerId, $businessReference, $messageId) !== null
+        ) {
             return false;
         }
 

@@ -990,8 +990,9 @@ class CampsChiefControllerTest extends TestCase
         $inbound->method('findForReference')->willReturn([]);
         $inbound->method('findForTriage')->willReturn([$message]);
         $inbound->method('attach')->willReturnCallback(
-            function (string $c, string $reference, int $id, ?int $actor) use (&$moves): bool {
-                $moves[] = ['to' => $reference, 'message' => $id];
+            function (string $c, array $own, string $reference, int $id, ?int $actor) use (&$moves): bool {
+                // The new stay is among the references the chief reaches (#1519).
+                $moves[] = ['to' => $reference, 'message' => $id, 'own' => in_array($reference, $own, true)];
 
                 return true;
             }
@@ -1259,6 +1260,7 @@ class CampsChiefControllerTest extends TestCase
         // move the message OFF any more (IT-07).
         $this->assertStringStartsWith('camp-', $moves[0]['to']);
         $this->assertSame(42, $moves[0]['message']);
+        $this->assertTrue($moves[0]['own'], 'the new stay is among the references passed');
     }
 
     public function testTheStayPageSaysSoWhenNoMailWasFiledUnderIt(): void

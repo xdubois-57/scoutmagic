@@ -225,6 +225,7 @@ trait InertInboundMail
 
     public function attach(
         string $consumerId,
+        array $ownReferences,
         string $businessReference,
         int $messageId,
         ?int $userAccountId = null

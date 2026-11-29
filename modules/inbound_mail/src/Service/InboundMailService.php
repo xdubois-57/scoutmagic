@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\InboundMail\Service;
 
 use Core\File\EncryptedFileStorageService;
+use Core\Journal\JournalService;
 use Core\File\FileRepository;
 use Modules\InboundMail\Api\InboundMailInterface;
 use Modules\InboundMail\Api\CandidateAttachment;
@@ -18,6 +19,7 @@ use Modules\InboundMail\Api\InboundMessage;
 use Modules\InboundMail\Api\LinkOrigin;
 use Modules\InboundMail\Api\MessageLink;
 use Modules\InboundMail\Mailbox\Mailbox;
+use Modules\InboundMail\Api\MailboxPurpose;
 use Modules\InboundMail\Repository\InboundMailboxRepository;
 use Modules\InboundMail\Repository\InboundMessageRepository;
 
@@ -72,7 +74,13 @@ class InboundMailService implements InboundMailInterface
          * bytes, which is the safe direction and never the intended one
          * on a retention path.
          */
-        private ?EncryptedFileStorageService $fileStorage = null
+        private ?EncryptedFileStorageService $fileStorage = null,
+        /**
+         * Where every association a person makes or removes is recorded
+         * (#1519): ids only. Null records nothing — a caller that only
+         * reads, or a test.
+         */
+        private ?JournalService $journal = null
     ) {
         $this->consumerRegistry?->setAnalysisJournal($analysisJournal);
     }
@@ -111,17 +119,69 @@ class InboundMailService implements InboundMailInterface
     }
 
     /**
-     * Associate a message with a business object because a person said so.
+     * Associate a message with a business object because a person said so
+     * — see `Api\InboundMailInterface::attach()`.
      *
-     * `LinkOrigin::MANUAL`, always (D20), and idempotent: the repository's
-     * unique index is what makes it so, and `addLink()` returns false
-     * rather than throwing when the association already exists.
+     * **Only a message this consumer could see in its own triage list**
+     * (#1519): the box reserved to it, or a message already filed or
+     * proposed under one of the references the requester may reach. A
+     * message of the unit's general box, of a box reserved to another
+     * module, or a number nobody showed this requester answers exactly as
+     * an unknown one: false, nothing written. Checking only the target
+     * let any animateur file the whole archive under a stay by walking the
+     * ids, and read it there.
+     *
+     * @param string[] $ownReferences references the requester may manage
      */
     public function attach(
+        string $consumerId,
+        array $ownReferences,
+        string $businessReference,
+        int $messageId,
+        ?int $userAccountId = null
+    ): bool {
+        $ownReferences = array_values(array_unique($ownReferences));
+        if (
+            !in_array($businessReference, $ownReferences, true)
+            || !$this->messageRepository->isInTriageScopeFor(
+                $consumerId,
+                $ownReferences,
+                $this->mailboxRepository->mailboxIdsReadableInFull($consumerId),
+                $messageId
+            )
+        ) {
+            return false;
+        }
+
+        return $this->link($consumerId, $businessReference, $messageId, $userAccountId);
+    }
+
+    /**
+     * The unit's general mail, sorted by its owner (#1519): « Courrier
+     * reçu » (`Controller\InboundMailboxController`, `admin`), where the
+     * Staff d'U reads every message and files one under a target it was
+     * offered. Deliberately not on `Api\InboundMailInterface`: no module
+     * reaches it, so no module can file a message it was never shown.
+     */
+    public function attachFromUnitMailbox(
         string $consumerId,
         string $businessReference,
         int $messageId,
         ?int $userAccountId = null
+    ): bool {
+        return $this->link($consumerId, $businessReference, $messageId, $userAccountId);
+    }
+
+    /**
+     * `LinkOrigin::MANUAL`, always (D20), and idempotent: the repository's
+     * unique index is what makes it so, and `addLink()` returns false
+     * rather than throwing when the association already exists.
+     */
+    private function link(
+        string $consumerId,
+        string $businessReference,
+        int $messageId,
+        ?int $userAccountId
     ): bool {
         $created = $this->messageRepository->addLink(
             $messageId,
@@ -137,6 +197,15 @@ class InboundMailService implements InboundMailInterface
         }
 
         $stored = $this->messageRepository->findOneForReference($consumerId, $businessReference, $messageId);
+        $this->journalManualLink(
+            'inbound_link_added',
+            'Message rattaché à la main',
+            $stored,
+            $consumerId,
+            $businessReference,
+            $messageId,
+            $userAccountId
+        );
         if ($stored !== null) {
             $this->notifyLinked(
                 $stored,
@@ -416,6 +485,15 @@ class InboundMailService implements InboundMailInterface
         }
 
         $this->notifyUnlinked($stored, $consumerId, $businessReference);
+        $this->journalManualLink(
+            'inbound_link_removed',
+            'Message détaché à la main',
+            $stored,
+            $consumerId,
+            $businessReference,
+            $messageId,
+            $userAccountId
+        );
 
         foreach (array_unique($preserveFileIds) as $fileId) {
             // Whether or not other associations remain: the file has become
@@ -426,6 +504,43 @@ class InboundMailService implements InboundMailInterface
         }
 
         return true;
+    }
+
+    /**
+     * A person's association, made or removed, recorded with ids alone —
+     * never the sender, the subject or the target's label (§8.6). At
+     * `security` when the message came from a general box (#1519): that
+     * is the mail no module reads in full, the one a wrong association
+     * hands to a module's users.
+     */
+    private function journalManualLink(
+        string $eventType,
+        string $message,
+        ?InboundMessage $stored,
+        string $consumerId,
+        string $businessReference,
+        int $messageId,
+        ?int $userAccountId
+    ): void {
+        if ($this->journal === null) {
+            return;
+        }
+        $mailbox = $stored !== null ? $this->mailboxRepository->findById($stored->mailboxId) : null;
+        $fromGeneralBox = $mailbox === null || $mailbox->purpose === MailboxPurpose::SHARED;
+
+        $this->journal->log(
+            'inbound_mail',
+            $eventType,
+            $fromGeneralBox ? 'security' : 'info',
+            $message,
+            [
+                'message_id' => $messageId,
+                'consumer_id' => $consumerId,
+                'business_reference' => $businessReference,
+                'user_account_id' => $userAccountId,
+            ],
+            $userAccountId
+        );
     }
 
     public function move(

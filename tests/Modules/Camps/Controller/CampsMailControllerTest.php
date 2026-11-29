@@ -944,6 +944,7 @@ class RecordingInboundMail implements InboundMailInterface
 
     public function attach(
         string $consumerId,
+        array $ownReferences,
         string $businessReference,
         int $messageId,
         ?int $userAccountId = null
