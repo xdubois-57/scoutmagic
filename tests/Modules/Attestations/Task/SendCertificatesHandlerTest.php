@@ -496,6 +496,35 @@ class SendCertificatesHandlerTest extends TestCase
     }
 
     /**
+     * The pending count only feeds the journal line. When the batch's lines
+     * cannot even be counted — a lock wait on the very rows the slice was
+     * claiming — the next slice is still queued, and the journal says
+     * « unknown » rather than costing the batch its chain.
+     */
+    public function testALineCountThatFailsNeverCostsTheNextSlice(): void
+    {
+        $batchId = $this->seedPublishedBatch(2);
+        $this->pdo->exec('ALTER TABLE attestation_batch_lines RENAME TO attestation_batch_lines_unavailable');
+
+        try {
+            (new SendCertificatesHandler())->handle(['batch_id' => $batchId], $this->context());
+            $this->fail('The slice\'s own exception must still reach the scheduler.');
+        } catch (\PDOException) {
+        }
+
+        $tasks = $this->pendingTasks();
+        $this->assertCount(1, $tasks);
+        $this->assertSame((string) $batchId, (string) $tasks[0]['reference']);
+
+        $journal = $this->journalLines('certificates_slice_failed');
+        $this->assertCount(1, $journal);
+        $context = json_decode((string) $journal[0]['context'], true);
+        $this->assertIsArray($context);
+        $this->assertNull($context['pending']);
+        $this->assertNull($context['rearm_error_class']);
+    }
+
+    /**
      * A passing outage heals on its own: the slice after the failure picks
      * up exactly where the failed one stopped, and the families are each
      * written to once.
@@ -636,7 +665,9 @@ class SendCertificatesHandlerTest extends TestCase
         }
         $this->pdo->exec('ALTER TABLE attestation_batch_lines_unavailable RENAME TO attestation_batch_lines');
 
-        $this->publication()->resumeDistribution($batchId, 1);
+        // The re-arm does not depend on the lines table, so the chain is
+        // already queued: the re-armed slice is what must skip that line.
+        $this->assertCount(1, $this->pendingTasks());
         $this->drainTheChain();
 
         $addresses = $this->deliveredAddresses();

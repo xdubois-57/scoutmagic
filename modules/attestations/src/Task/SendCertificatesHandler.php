@@ -158,8 +158,6 @@ class SendCertificatesHandler implements TaskHandlerInterface
         $rearmFailure = null;
 
         try {
-            $pending = (new BatchLineRepository($context->connection, $context->encryption))
-                ->countPendingDelivery($batchId);
             $batch = (new BatchRepository($context->connection))->findById($batchId);
             $unfinished = $batch !== null && $batch->isPublished() && $batch->notifiedAt === null;
             $halted = $unfinished && $failures >= self::MAX_CONSECUTIVE_FAILURES;
@@ -174,6 +172,16 @@ class SendCertificatesHandler implements TaskHandlerInterface
             }
         } catch (\Throwable $e) {
             $rearmFailure = $e;
+        }
+
+        // Only for the journal line, so read after the re-arm and on its
+        // own: a lock wait on the very lines the slice was claiming must
+        // not cost the batch its next slice.
+        try {
+            $pending = (new BatchLineRepository($context->connection, $context->encryption))
+                ->countPendingDelivery($batchId);
+        } catch (\Throwable) {
+            $pending = null;
         }
 
         $description = match (true) {
