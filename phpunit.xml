@@ -117,6 +117,19 @@
                 BootstrapStepsTest.php walks the step functions themselves.
             -->
             <directory>bootstrap</directory>
+            <!--
+                And the scheduler's composition root, the one file of
+                public/ a test runs in-process: SchedulerBootstrapTest
+                `require`s it and calls scoutmagicBootstrapScheduler()
+                against a real module registry, test after test — the seeds
+                of the recurring chains included. It sat outside this list,
+                so SonarQube Cloud read every line of it as uncovered and a
+                change that only added a seed there failed the new-code
+                coverage gate on lines the suite does run (issue #1594).
+                Only this file: the other files of public/ are entry points
+                that answer a request, and no test runs them in process.
+            -->
+            <file>public/scheduler-bootstrap.php</file>
         </include>
     </source>
 </phpunit>
