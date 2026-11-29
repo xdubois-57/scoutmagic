@@ -265,8 +265,26 @@ class SuperAdminService
                     $windowStart,
                     $now
                 );
-            } catch (\Throwable) {
-                $slot = 0; // An unreadable budget never silences the alert.
+            } catch (\Throwable $error) {
+                // Fail open, deliberately, and say so: an unreadable budget
+                // never silences the alert, but the cap does not hold.
+                $slot = 0;
+                try {
+                    $this->journalService->log(
+                        'core',
+                        'security_alert_slot_failed',
+                        'warning',
+                        'Plafond des alertes de sécurité illisible : alerte envoyée sans réservation',
+                        [
+                            'kind' => SecurityAlertSlotRepository::KIND_SUPER_ADMIN_REACTIVATED,
+                            'user_account_id' => $userAccountId,
+                            'error_class' => $error::class,
+                        ],
+                        $actorId
+                    );
+                } catch (\Throwable) {
+                    // The reactivation and its alert still stand.
+                }
             }
         }
 

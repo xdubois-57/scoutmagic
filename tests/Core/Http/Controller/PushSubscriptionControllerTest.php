@@ -468,6 +468,31 @@ class PushSubscriptionControllerTest extends TestCase
     }
 
     /**
+     * A slot store that fails fails OPEN, deliberately: the holder's alert
+     * still leaves, unbudgeted — and the failure is journaled, so the
+     * missing cap is seen rather than silent.
+     */
+    public function testABrokenSlotStoreStillAlertsAndSaysSo(): void
+    {
+        [$controller, $holderId] = $this->controllerWithAlerts();
+        $this->pdo->exec('DROP TABLE security_alert_slots');
+
+        $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/a')), []);
+
+        $this->assertSame(['titulaire@example.com'], $this->alertedAddresses);
+        $row = $this->pdo->query(
+            "SELECT level, context, user_account_id FROM event_log WHERE event_type = 'security_alert_slot_failed'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+        $this->assertSame('warning', $row['level']);
+        $this->assertSame($holderId, (int) $row['user_account_id']);
+        $context = json_decode((string) $row['context'], true);
+        $this->assertSame('push_device_added', $context['kind']);
+        $this->assertSame($holderId, $context['user_account_id']);
+        $this->assertSame(\PDOException::class, $context['error_class']);
+    }
+
+    /**
      * A device another account held on the same browser — a shared phone —
      * is new for the account that registers it now.
      */

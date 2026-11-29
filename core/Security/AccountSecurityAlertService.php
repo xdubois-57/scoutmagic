@@ -232,8 +232,12 @@ class AccountSecurityAlertService
                 $windowStart,
                 $now
             );
-        } catch (\Throwable) {
+        } catch (\Throwable $error) {
+            // Fail open, deliberately, and say so: a broken slot table must
+            // never silence the holder's security alert, but the cap does
+            // not hold while it is broken, which somebody must hear about.
             $claimed = 0;
+            $this->journalSlotFailure(SecurityAlertSlotRepository::KIND_PUSH_DEVICE, $userAccountId, $error);
         }
 
         if ($claimed === null) {
@@ -276,6 +280,27 @@ class AccountSecurityAlertService
         $this->journalPushDeviceAlertSent($userAccountId);
 
         return true;
+    }
+
+    /**
+     * The slot store failed and the alert goes out unbudgeted: journaled
+     * (`security_alert_slot_failed`, `warning`), identifiers and the
+     * exception's class only.
+     */
+    private function journalSlotFailure(string $kind, int $userAccountId, \Throwable $error): void
+    {
+        try {
+            $this->journal?->log(
+                'core',
+                'security_alert_slot_failed',
+                'warning',
+                'Plafond des alertes de sécurité illisible : alerte envoyée sans réservation',
+                ['kind' => $kind, 'user_account_id' => $userAccountId, 'error_class' => $error::class],
+                $userAccountId
+            );
+        } catch (\Throwable) {
+            // Nothing left to report it to; the alert still goes out.
+        }
     }
 
     private function journalPushDeviceAlertSent(int $userAccountId): void

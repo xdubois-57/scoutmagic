@@ -608,6 +608,33 @@ class SuperAdminAccountsControllerTest extends TestCase
     }
 
     /**
+     * The slot store failing fails OPEN: the others are still told, and the
+     * missing cap is journaled.
+     */
+    public function testABrokenSlotStoreStillAlertsTheOthersAndSaysSo(): void
+    {
+        $controller = $this->controllerWithAlerts();
+        $this->loginAsExistingSuperAdmin();
+        $dormant = $this->userRepo->create('endormi@example.com', true);
+        $this->userRepo->deactivate($dormant->id);
+        $this->pdo->exec('DROP TABLE security_alert_slots');
+
+        $controller->toggleActive($this->jsonRequest([
+            'user_account_id' => $dormant->id, 'is_active' => true, '_csrf_token' => $this->csrfToken,
+        ]), []);
+
+        $this->assertSame(['moi@example.com'], array_column($this->alertsSent, 'to'));
+        $row = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'security_alert_slot_failed'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+        $this->assertSame('warning', $row['level']);
+        $context = json_decode((string) $row['context'], true);
+        $this->assertSame('super_admin_reactivated', $context['kind']);
+        $this->assertSame($dormant->id, $context['user_account_id']);
+    }
+
+    /**
      * A reactivation whose alerts reached nobody — no other active super
      * admin — gives its slot back: it never spends the budget.
      */

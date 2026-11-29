@@ -140,18 +140,29 @@ final class PushDeviceRegistrationOnMysqlTest extends TestCase
         $holder = $this->processHoldingTheLock($pdo, $accountId, $holdFor);
 
         $workers = [];
+        $reports = [];
         try {
             for ($i = 0; $i < 5; $i++) {
                 $workers[] = $this->worker($pdo, $accountId, 'https://push.example/burst-' . $i);
             }
             foreach ($workers as $worker) {
-                $output = stream_get_contents($worker['out']) . stream_get_contents($worker['err']);
-                proc_close($worker['process']);
-                $this->assertStringContainsString('REGISTERED', $output, $output);
+                $reports[] = $this->finish($worker);
             }
         } finally {
-            proc_terminate($holder['process']);
+            // The holder reports the instant it stops holding, then lets go.
+            $releasedAt = $this->releaseInstant(stream_get_contents($holder['out']));
             proc_close($holder['process']);
+        }
+
+        // The premise the counts rest on: every one of the five gave up
+        // waiting and ran its claim while the other process still held the
+        // lock — not a late starter that got the free lock afterwards.
+        foreach ($reports as $index => $report) {
+            $this->assertTrue(
+                $this->ranUnlockedWhileHeld($report, $releasedAt),
+                "worker {$index} did not race unlocked while the lock was held: " . json_encode($report)
+                    . ' released at ' . $releasedAt
+            );
         }
 
         $count = static fn(string $sql): int => (int) $pdo->query($sql)->fetchColumn();
@@ -168,11 +179,55 @@ final class PushDeviceRegistrationOnMysqlTest extends TestCase
             "SELECT COUNT(*) FROM event_log WHERE event_type = 'push_device_alert_suppressed' AND user_account_id = "
                 . $accountId
         ));
+
+        // And the premise check discriminates: a worker started once the lock
+        // is free gets it, and is told apart from the five.
+        $late = $this->finish($this->worker($pdo, $accountId, 'https://push.example/late'));
+        $this->assertFalse($this->ranUnlockedWhileHeld($late, $releasedAt), json_encode($late));
+        $this->assertTrue($late['serialised']);
+        $this->assertGreaterThan($releasedAt, $late['finished_at']);
+    }
+
+    /**
+     * Whether a worker's registration ran without the lock (it timed out
+     * waiting) and was over before the holder let the lock go — so its slot
+     * claim raced the others while the lock was held.
+     *
+     * @param array{serialised: bool, finished_at: float} $report
+     */
+    private function ranUnlockedWhileHeld(array $report, float $releasedAt): bool
+    {
+        return !$report['serialised'] && $report['finished_at'] < $releasedAt;
+    }
+
+    /**
+     * @param array{process: resource, out: resource, err: resource} $worker
+     * @return array{serialised: bool, finished_at: float}
+     */
+    private function finish(array $worker): array
+    {
+        $output = stream_get_contents($worker['out']) . stream_get_contents($worker['err']);
+        proc_close($worker['process']);
+        if (preg_match('/^REGISTERED serialised=([01]) finished_at=([0-9.]+)$/m', $output, $m) !== 1) {
+            $this->fail('the worker did not report its registration: ' . $output);
+        }
+
+        return ['serialised' => $m[1] === '1', 'finished_at' => (float) $m[2]];
+    }
+
+    private function releaseInstant(string|false $output): float
+    {
+        if (!is_string($output) || preg_match('/^RELEASING at=([0-9.]+)$/m', $output, $m) !== 1) {
+            $this->fail('the holder did not report when it let go: ' . var_export($output, true));
+        }
+
+        return (float) $m[1];
     }
 
     /**
      * One registration in its own process, started at once; it reports
-     * REGISTERED when done. The holder is reached in-app (the e-mail
+     * REGISTERED when done, with whether it held the account's lock and the
+     * instant it finished. The holder is reached in-app (the e-mail
      * transport is a bare object whose send() fails, which the alert
      * survives), so a delivered alert is a notification row.
      *
@@ -199,9 +254,13 @@ final class PushDeviceRegistrationOnMysqlTest extends TestCase
                 $notifications
             );
             $alerts->setPushDeviceAlertSlots(new Core\Security\SecurityAlertSlotRepository($pdo));
-            (new Core\Notification\PushDeviceRegistration($notifications, $journal, $pdo, $alerts))
-                ->register((int) $accountId, $endpoint, 'k', 'p', null);
-            fwrite(STDOUT, "REGISTERED\n");
+            $registration = new Core\Notification\PushDeviceRegistration($notifications, $journal, $pdo, $alerts);
+            $registration->register((int) $accountId, $endpoint, 'k', 'p', null);
+            fwrite(STDOUT, sprintf(
+                "REGISTERED serialised=%d finished_at=%.6F\n",
+                $registration->lastRegistrationWasSerialised() ? 1 : 0,
+                microtime(true)
+            ));
             PHP;
 
         $process = proc_open(
@@ -277,6 +336,8 @@ final class PushDeviceRegistrationOnMysqlTest extends TestCase
             fwrite(STDOUT, "LOCKED\n");
             fflush(STDOUT);
             sleep((int) $seconds);
+            fwrite(STDOUT, sprintf("RELEASING at=%.6F\n", microtime(true)));
+            fflush(STDOUT);
             Core\Database\AdvisoryLock::release($pdo, $name);
             fwrite(STDOUT, "RELEASED\n");
             PHP;

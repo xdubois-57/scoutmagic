@@ -43,6 +43,9 @@ final class PushDeviceRegistration
     public const LOCK_WAIT_MS = 3000;
     private const LOCK_RETRY_MS = 50;
 
+    /** Whether the last register() ran under the account's lock. */
+    private bool $lastSerialised = false;
+
     public function __construct(
         private NotificationService $notifications,
         private JournalService $journal,
@@ -63,6 +66,7 @@ final class PushDeviceRegistration
     ): bool {
         $lockName = 'push_device_registration:' . $userAccountId;
         $serialised = $this->acquire($lockName);
+        $this->lastSerialised = $serialised;
         try {
             $isNewDevice = !$this->notifications->isRegisteredDevice($userAccountId, $endpoint);
             $this->notifications->subscribe($userAccountId, $endpoint, $authKey, $p256dhKey, $deviceLabel);
@@ -90,6 +94,15 @@ final class PushDeviceRegistration
                 AdvisoryLock::release($this->pdo, $lockName);
             }
         }
+    }
+
+    /**
+     * Whether the last register() held the account's lock — what the
+     * concurrency test reads to prove its registrations raced unlocked.
+     */
+    public function lastRegistrationWasSerialised(): bool
+    {
+        return $this->lastSerialised;
     }
 
     private function acquire(string $name): bool
