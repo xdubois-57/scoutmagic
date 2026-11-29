@@ -30,6 +30,14 @@
                         <span class="text-body-secondary small">— visible par la famille comme « {{ visible_status == 'pending' ? 'en attente' : visible_status }} » tant que l'e-mail n'est pas envoyé</span>
                     {% endif %}
                 </div>
+                {# Who took the last decision, and when (issue #1456): a date
+                   with no account is one the site took itself. #}
+                {% if last_decision %}
+                    <p class="text-body-secondary small mb-3" data-last-decision>
+                        Dernière décision le {{ last_decision.at|datetime_fr }},
+                        {% if last_decision.author %}par {{ last_decision.author }}{% elseif last_decision.account_id %}par le compte n° {{ last_decision.account_id }}{% else %}automatique{% endif %}
+                    </p>
+                {% endif %}
 
                 <div class="d-flex flex-wrap gap-2">
                     {% if r.status == 'pending' %}

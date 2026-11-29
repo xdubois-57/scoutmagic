@@ -98,7 +98,8 @@ class ReconciliationService implements ReconciliationTrigger
             }
 
             try {
-                $this->migrationService->migrate($requestIds[0], $memberIds[0]);
+                // The automatic match: nobody linked it by hand (#1456).
+                $this->migrationService->migrate($requestIds[0], $memberIds[0], null);
             } catch (RegistrationException | \PDOException $e) {
                 // Linked by a concurrent request after the check above: the
                 // same case, the same treatment. Before migrate()'s own

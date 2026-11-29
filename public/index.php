@@ -12447,7 +12447,8 @@ if ($isEnabled('registration')) {
             $scoutYearResolver,
             $scoutYearService,
             $memberService,
-            $registrationDecisionService
+            $registrationDecisionService,
+            $userAccountRepo
         )
     );
     // The fiche's « E-mail de décision » buttons (issue #843, IT-08):

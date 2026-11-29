@@ -85,6 +85,44 @@ class RegistrationRequestRepositoryOnMysqlTest extends TestCase
     }
 
     /**
+     * Issue #1456, on the schema an installed site migrates to: the last
+     * decision's account and date are written with the status — the
+     * conditional write included — a later status written without an
+     * author (an import from an old site) leaves them alone, and the
+     * account is a real foreign key into user_accounts.
+     */
+    public function testTheLastDecisionIsWrittenWithTheStatusOnTheMigratedSchema(): void
+    {
+        $account = (new \Core\Security\UserAccountRepository($this->pdo, $this->encryption))->create('akela@example.be');
+        $id = $this->create($this->yearId, 'Léa');
+        $at = new \DateTimeImmutable('2026-11-29 14:05:00');
+
+        $this->assertSame(0, $this->repository->updateStatusFrom(
+            $id,
+            'pending',
+            'refused',
+            $at,
+            RegistrationRequest::REFUSAL_OTHER,
+            new \Modules\Registration\Repository\DecisionAuthor($account->id, $at)
+        ));
+        $refused = $this->repository->findById($id);
+        $this->assertSame($account->id, $refused?->decidedByUserAccountId);
+        $this->assertEquals($at, $refused?->decidedAt);
+
+        $this->repository->updateStatus($id, 'pending', null);
+        $this->assertSame($account->id, $this->repository->findById($id)?->decidedByUserAccountId);
+
+        $this->expectException(\PDOException::class);
+        $this->repository->updateStatus(
+            $id,
+            'accepted',
+            null,
+            null,
+            new \Modules\Registration\Repository\DecisionAuthor($account->id + 1000, $at)
+        );
+    }
+
+    /**
      * The premise of the conditional write (#1235): a statement whose WHERE
      * names a status the row no longer has touches NOTHING, and the engine
      * says so — `rowCount()` is what the repository decides on. MySQL counts

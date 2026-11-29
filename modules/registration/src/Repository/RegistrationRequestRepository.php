@@ -872,14 +872,21 @@ class RegistrationRequestRepository
      * one of RegistrationRequest::REFUSAL_*, cleared by every other
      * transition — a request put back in the pending list was not refused
      * for lack of room any more.
+     *
+     * The decision's author is written with it too (issue #1456): when
+     * $decision is given, decided_at and decided_by_user_account_id take
+     * its values — an account of null for a decision the site took itself.
+     * Without it they are left as they are, which is what an import from
+     * an old site wants: it knows a decision, never who took it here.
      */
     public function updateStatus(
         int $id,
         string $status,
         ?\DateTimeImmutable $finalAt,
-        ?string $refusalReason = null
+        ?string $refusalReason = null,
+        ?DecisionAuthor $decision = null
     ): int {
-        return $this->writeStatus($id, null, $status, $finalAt, $refusalReason) ?? 0;
+        return $this->writeStatus($id, null, $status, $finalAt, $refusalReason, $decision) ?? 0;
     }
 
     /**
@@ -905,9 +912,10 @@ class RegistrationRequestRepository
         string $expectedStatus,
         string $status,
         ?\DateTimeImmutable $finalAt,
-        ?string $refusalReason = null
+        ?string $refusalReason = null,
+        ?DecisionAuthor $decision = null
     ): ?int {
-        return $this->writeStatus($id, $expectedStatus, $status, $finalAt, $refusalReason);
+        return $this->writeStatus($id, $expectedStatus, $status, $finalAt, $refusalReason, $decision);
     }
 
     /**
@@ -919,20 +927,35 @@ class RegistrationRequestRepository
         ?string $expectedStatus,
         string $status,
         ?\DateTimeImmutable $finalAt,
-        ?string $refusalReason
+        ?string $refusalReason,
+        ?DecisionAuthor $decision
     ): ?int {
         $storedReason = $status === RegistrationRequest::STATUS_REFUSED
             ? self::normalizeRefusalReason($refusalReason)
             : null;
 
-        return $this->transactional(function () use ($id, $expectedStatus, $status, $finalAt, $storedReason): ?int {
+        return $this->transactional(function () use (
+            $id,
+            $expectedStatus,
+            $status,
+            $finalAt,
+            $storedReason,
+            $decision
+        ): ?int {
             // The request row first, then its e-mails — the order the send
             // path reads them in (DecisionEmailRepository::insert() selects
             // FROM this row), so a send racing this change either sees the
             // new status and creates nothing, or ran entirely before it and
             // is superseded below.
-            $sql = 'UPDATE registration_requests SET status = ?, final_at = ?, refusal_reason = ? WHERE id = ?';
-            $parameters = [$status, $finalAt?->format('Y-m-d H:i:s'), $storedReason, $id];
+            $sql = 'UPDATE registration_requests SET status = ?, final_at = ?, refusal_reason = ?';
+            $parameters = [$status, $finalAt?->format('Y-m-d H:i:s'), $storedReason];
+            if ($decision !== null) {
+                $sql .= ', decided_at = ?, decided_by_user_account_id = ?';
+                $parameters[] = $decision->at->format('Y-m-d H:i:s');
+                $parameters[] = $decision->userAccountId;
+            }
+            $sql .= ' WHERE id = ?';
+            $parameters[] = $id;
             if ($expectedStatus !== null) {
                 $sql .= ' AND status = ?';
                 $parameters[] = $expectedStatus;
@@ -1180,14 +1203,28 @@ class RegistrationRequestRepository
      * manual Desk-tiers-number link go through (module spec: "un seul
      * chemin de code, pas deux") — sets the migration target and moves
      * status to 'encoded' in one statement.
+     *
+     * $decision, when given, is recorded as the request's last decision
+     * (issue #1456) — Service\MigrationService passes one only when the
+     * link turns a request that was not accepted into an encoded one.
      */
-    public function linkToMemberAndEncode(int $id, int $memberId, \DateTimeImmutable $finalAt): void
-    {
-        $this->transactional(function () use ($id, $memberId, $finalAt): void {
-            $stmt = $this->pdo->prepare(
-                "UPDATE registration_requests SET linked_member_id = ?, status = 'encoded', final_at = ? WHERE id = ?"
-            );
-            $stmt->execute([$memberId, $finalAt->format('Y-m-d H:i:s'), $id]);
+    public function linkToMemberAndEncode(
+        int $id,
+        int $memberId,
+        \DateTimeImmutable $finalAt,
+        ?DecisionAuthor $decision = null
+    ): void {
+        $this->transactional(function () use ($id, $memberId, $finalAt, $decision): void {
+            $sql = "UPDATE registration_requests SET linked_member_id = ?, status = 'encoded', final_at = ?";
+            $parameters = [$memberId, $finalAt->format('Y-m-d H:i:s')];
+            if ($decision !== null) {
+                $sql .= ', decided_at = ?, decided_by_user_account_id = ?';
+                $parameters[] = $decision->at->format('Y-m-d H:i:s');
+                $parameters[] = $decision->userAccountId;
+            }
+            $stmt = $this->pdo->prepare($sql . ' WHERE id = ?');
+            $parameters[] = $id;
+            $stmt->execute($parameters);
 
             // Encoding keeps an acceptance what it was: its e-mails still
             // describe the decision. A request linked from any other state
@@ -1347,7 +1384,13 @@ class RegistrationRequestRepository
             refusalReason: self::normalizeRefusalReason(
                 isset($row['refusal_reason']) ? (string) $row['refusal_reason'] : null
             ),
-            decisionCommunicatedElsewhere: $decisionCommunicatedElsewhere
+            decisionCommunicatedElsewhere: $decisionCommunicatedElsewhere,
+            decidedAt: DateInput::fromStorage(
+                isset($row['decided_at']) ? (string) $row['decided_at'] : null
+            ),
+            decidedByUserAccountId: isset($row['decided_by_user_account_id'])
+                ? (int) $row['decided_by_user_account_id']
+                : null
         );
     }
 
