@@ -61,6 +61,18 @@ class StatementImportRepositoryTest extends TestCase
         $this->assertCount(2, $this->repository->findByAccountId($this->accountId));
     }
 
+    /** Two imports in the same second: the later one, by id, comes first. */
+    public function testFindByAccountIdBreaksASameSecondTieByTheNewerImport(): void
+    {
+        $first = $this->repository->create($this->accountId, 'bnp', 'a.csv', 1, 1, 0, null, '2026-10-02 09:00:00');
+        $second = $this->repository->create($this->accountId, 'bnp', 'b.csv', 2, 2, 0, null, '2026-10-02 09:00:00');
+
+        $this->assertSame(
+            [$second, $first],
+            array_map(static fn ($i): int => $i->id, $this->repository->findByAccountId($this->accountId))
+        );
+    }
+
     public function testFindMostRecentForAccountReturnsNullWhenNone(): void
     {
         $this->assertNull($this->repository->findMostRecentForAccount($this->accountId));

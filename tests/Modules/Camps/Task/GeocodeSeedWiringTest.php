@@ -77,4 +77,24 @@ class GeocodeSeedWiringTest extends TestCase
             'geocode_places is not periodic and must not be seeded unconditionally with the daily tasks.'
         );
     }
+
+    /**
+     * Issue #1491's one-off reprise requeues the places an outage stamped.
+     * It must run once (behind its setting) and BEFORE the pending-work
+     * guard, or the requeued places wait for some later page load to be
+     * seeded at all.
+     */
+    public function testTheOneOffRequeueRunsOnceAndBeforeTheSeed(): void
+    {
+        $source = self::indexSource();
+
+        $flag = strpos($source, "get('camps_unplaced_places_requeued') !== '1'");
+        $this->assertNotFalse($flag, 'the requeue must be gated by its one-time setting');
+        $requeue = strpos($source, '$campsPlaceRepo->requeuePlacesWithoutPoint()', $flag);
+        $this->assertNotFalse($requeue, 'the gated block must requeue the places');
+        $done = strpos($source, "updateValue(null, 'camps_unplaced_places_requeued', '1')", $requeue);
+        $this->assertNotFalse($done, 'the gated block must mark itself done');
+        $guard = strpos($source, 'countPendingGeocoding() > 0');
+        $this->assertGreaterThan($done, $guard, 'the requeue must come before the seed guard');
+    }
 }

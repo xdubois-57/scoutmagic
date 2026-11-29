@@ -1,0 +1,20 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+{# Issue #1497. One address the site has stopped writing to after
+   repeated bounces, as the Staff d'Unité reads it on the member's page:
+   since when, why in the category's own words (the same
+   Core\Member\MemberEmailBounceNotice the member's page reads), and what
+   lifts it. No button: lifting a block is the member's own gesture, or a
+   super-admin's — this page only says where it happens. #}
+<div class="small text-danger text-start mt-1" data-email-suspension>
+    <i class="bi bi-x-octagon" aria-hidden="true"></i>
+    Suspendue depuis le {{ suspension.since|french_date }} — le site n'écrit plus à cette adresse.
+    <span class="d-block text-body-secondary">Raison : {{ suspension.label }}.</span>
+    <span class="d-block text-body-secondary">
+        La suspension est levée quand le membre ou sa famille clique sur « Réessayer cette adresse »
+        dans son Espace membres, rubrique « Adresses email », ou quand un super-admin la réactive
+        depuis la page Rebonds du courrier sortant.
+    </span>
+</div>

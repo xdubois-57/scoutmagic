@@ -947,6 +947,37 @@ describe('setup.js: the restore mode (#719)', () => {
         expect(document.getElementById('deposited-restore-result').textContent).toContain('Site restauré');
     });
 
+    it('tells the operator when the restore could not delete token.php (#1582)', async () => {
+        await bootRestoreMode();
+        typePassphrase('quatre mots parfaitement ordinaires');
+        global.fetch = vi.fn(() => jsonResponse({ success: true, version: '1.4.2', installed_version: '1.4.2' }));
+        document.getElementById('btn-deposited-check').click();
+        await settle();
+
+        global.fetch = vi.fn(() => jsonResponse({ success: true, migrated: true, token_deleted: false }));
+        document.getElementById('btn-deposited-restore').click();
+        await settle();
+        await settle();
+
+        expect(document.getElementById('deposited-restore-result').textContent).toContain('Site restauré');
+        expect(document.getElementById('deposited-restore-progress').textContent).toContain('token.php');
+    });
+
+    it('says nothing about token.php when the restore deleted it', async () => {
+        await bootRestoreMode();
+        typePassphrase('quatre mots parfaitement ordinaires');
+        global.fetch = vi.fn(() => jsonResponse({ success: true, version: '1.4.2', installed_version: '1.4.2' }));
+        document.getElementById('btn-deposited-check').click();
+        await settle();
+
+        global.fetch = vi.fn(() => jsonResponse({ success: true, migrated: true, token_deleted: true }));
+        document.getElementById('btn-deposited-restore').click();
+        await settle();
+        await settle();
+
+        expect(document.getElementById('deposited-restore-progress').textContent).not.toContain('token.php');
+    });
+
     it('asks the shared confirmation before abandoning, and a refusal sends nothing', async () => {
         await bootRestoreMode();
         global.fetch = vi.fn(() => jsonResponse({ success: true }));

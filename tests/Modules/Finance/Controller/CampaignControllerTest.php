@@ -201,7 +201,10 @@ class CampaignControllerTest extends TestCase
                 new MemberYearRepository($this->pdo),
                 // The notification centre is exercised on its own, in
                 // Service\CampaignNotificationServiceTest.
-                null
+                null,
+                new \Modules\Finance\Service\FinanceJournal(
+                    new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
+                )
             ),
             $financeService,
             $allocations,
@@ -218,7 +221,10 @@ class CampaignControllerTest extends TestCase
                 new \Core\Pdf\DocumentPdfService(),
                 $this->twig()
             ),
-            $scoutYearService
+            $scoutYearService,
+            new \Modules\Finance\Service\FinanceJournal(
+                new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
+            )
         );
 
         $this->accountId = $accountRepository->create('Compte Unité', Account::TYPE_BANK, null, 'BE00000000000001', 'Titulaire', 'intendant');
@@ -441,6 +447,55 @@ class CampaignControllerTest extends TestCase
             ->getReceivableStatus($receivableId);
         $this->assertSame('waived', $status['status']);
         $this->assertSame(0, $status['amount_received']);
+    }
+
+    /**
+     * The waiver is an allocation gesture like the others of « Paiements à
+     * traiter », journaled once it has gone through (issue #1455); cancelling
+     * it is not one of them.
+     */
+    public function testWaivingIsJournaledAndAWaiverRefusedIsNot(): void
+    {
+        $campaignId = $this->createCampaign();
+        $rowId = $this->rows->findByCampaignId($campaignId)[0]->id;
+        $receivableId = $this->receivables->findBySource(CampaignService::SOURCE_MODULE, $rowId)[0]->id;
+
+        $this->controller->waive(
+            new Request('POST', '/x', [], ['_csrf_token' => $this->csrfToken(), 'waived' => '1', 'filter' => 'all'], [], []),
+            ['id' => (string) ($campaignId + 1000), 'receivableId' => (string) $receivableId]
+        );
+        $this->controller->waive(
+            new Request('POST', '/x', [], ['_csrf_token' => $this->csrfToken(), 'waived' => '1', 'filter' => 'all'], [], []),
+            ['id' => (string) $campaignId, 'receivableId' => (string) $receivableId]
+        );
+
+        $lines = $this->pdo->query(
+            "SELECT user_account_id, context FROM event_log WHERE event_type = 'allocation_changed'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $lines);
+        $this->assertSame(AuthSession::getUserAccountId(), (int) $lines[0]['user_account_id']);
+        $this->assertSame(
+            ['action' => 'waive', 'transaction_id' => null, 'receivable_id' => $receivableId, 'amount_cents' => null],
+            json_decode((string) $lines[0]['context'], true)
+        );
+    }
+
+    public function testMarkingTheFamiliesNotifiedIsJournaledWithTheCampaign(): void
+    {
+        $campaignId = $this->createCampaign();
+
+        $this->controller->notify(
+            new Request('POST', '/x', [], ['_csrf_token' => $this->csrfToken()], [], []),
+            ['id' => (string) $campaignId]
+        );
+
+        $context = $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'campaign_families_notified'"
+        )->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertSame([['campaign_id' => $campaignId, 'accounts' => 0]], array_map(
+            static fn (string $json): array => (array) json_decode($json, true),
+            $context
+        ));
     }
 
     public function testClosingACampaignKeepsItReadable(): void

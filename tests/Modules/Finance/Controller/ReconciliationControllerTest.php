@@ -31,7 +31,10 @@ use Modules\Finance\Repository\TransactionRepository;
 use Modules\Finance\Service\AccountTransferCategoryService;
 use Modules\Finance\Service\AccountVisibility;
 use Modules\Finance\Service\BalanceService;
+use Modules\Finance\Service\FinanceJournal;
 use Modules\Finance\Service\FinanceService;
+use Core\Journal\JournalRepository;
+use Core\Journal\JournalService;
 use Modules\Finance\Service\ReceivableAllocationService;
 use Modules\Finance\Service\ReceivableSettlement;
 use Modules\Finance\Service\ReconciliationService;
@@ -127,7 +130,8 @@ class ReconciliationControllerTest extends TestCase
                 $accountRepository,
                 $accountVisibility,
                 static fn (array $memberIds): array => $memberService->findNamesForMembers($memberIds)
-            )
+            ),
+            new FinanceJournal(new JournalService(new JournalRepository($this->pdo)))
         );
 
         $this->accountId = $accountRepository->create('Compte Unité', Account::TYPE_BANK, null, 'BE71096123456769', 'Unité SV025', 'intendant');
@@ -523,6 +527,158 @@ class ReconciliationControllerTest extends TestCase
         $requested = $this->pdo->prepare('SELECT refund_requested_at FROM finance_expected_receivables WHERE id = ?');
         $requested->execute([$lucie]);
         $this->assertNull($requested->fetchColumn());
+    }
+
+    // ── the journal (issue #1455) ───────────────────────────────────────
+
+    /**
+     * @return list<array{user_account_id: int, context: array<string, mixed>, raw: string}>
+     */
+    private function allocationLines(): array
+    {
+        $rows = $this->pdo->query(
+            "SELECT level, user_account_id, description, context FROM event_log "
+            . "WHERE category = 'finance' AND event_type = 'allocation_changed' ORDER BY id"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+
+        return array_map(function (array $row): array {
+            $this->assertSame('info', $row['level']);
+            $raw = $row['description'] . ' ' . $row['context'];
+            // Never a name, a label or a communication (ARCHITECTURE.md §8.6).
+            foreach (['Vandenbrande', 'Lucie', 'Antoine', 'DUPONT', 'VANDENBRANDE', '123/4567', 'cotisation'] as $forbidden) {
+                $this->assertStringNotContainsString($forbidden, $raw);
+            }
+
+            return [
+                'user_account_id' => (int) $row['user_account_id'],
+                'context' => (array) json_decode((string) $row['context'], true),
+                'raw' => $raw,
+            ];
+        }, $rows);
+    }
+
+    public function testAttachingIsJournaled(): void
+    {
+        $lucie = $this->receivable('Lucie', 4500, '+++123/4567/89012+++');
+        $transactionId = $this->credit('DUPONT J « cotisation »', 45.00);
+
+        $this->controller->attach(
+            $this->post(['receivable_id' => (string) $lucie, 'amount' => '45,00']),
+            ['transactionId' => (string) $transactionId]
+        );
+
+        $lines = $this->allocationLines();
+        $this->assertCount(1, $lines);
+        $this->assertSame(1, $lines[0]['user_account_id']);
+        $this->assertSame(
+            ['action' => 'allocate', 'transaction_id' => $transactionId, 'receivable_id' => $lucie, 'amount_cents' => 4500],
+            $lines[0]['context']
+        );
+    }
+
+    public function testASplitIsJournaledOneLinePerShare(): void
+    {
+        $lucie = $this->receivable('Lucie', 4500, '+++123/4567/89012+++');
+        $antoine = $this->receivable('Antoine', 4500, '+++123/4567/89025+++');
+        $transactionId = $this->credit('VANDENBRANDE M +++123/4567/89012+++', 90.00);
+
+        $this->controller->applySplit(
+            $this->post(['amount' => [(string) $lucie => '45,00', (string) $antoine => '45,00']]),
+            ['transactionId' => (string) $transactionId]
+        );
+
+        $this->assertSame(
+            [
+                ['action' => 'split', 'transaction_id' => $transactionId, 'receivable_id' => $lucie, 'amount_cents' => 4500],
+                ['action' => 'split', 'transaction_id' => $transactionId, 'receivable_id' => $antoine, 'amount_cents' => 4500],
+            ],
+            array_column($this->allocationLines(), 'context')
+        );
+    }
+
+    public function testDeclaringNoReceivableIsJournaled(): void
+    {
+        $transactionId = $this->credit('VIREMENT +++999/8888/77758+++', 45.00);
+
+        $this->controller->declareNotAReceivable($this->post([]), ['transactionId' => (string) $transactionId]);
+
+        $this->assertSame(
+            [['action' => 'not_a_receivable', 'transaction_id' => $transactionId, 'receivable_id' => null, 'amount_cents' => null]],
+            array_column($this->allocationLines(), 'context')
+        );
+    }
+
+    public function testRequestingARefundIsJournaled(): void
+    {
+        $lucie = $this->receivable('Lucie', 3825, '+++123/4567/89012+++');
+        $this->credit('Virement arrondi +++123/4567/89012+++', 45.00);
+        $this->allocations->reconcileAccount($this->accountId);
+
+        $this->controller->resolveOverpayment($this->post(['action' => 'refund']), ['receivableId' => (string) $lucie]);
+
+        $this->assertSame(
+            [['action' => 'refund', 'transaction_id' => null, 'receivable_id' => $lucie, 'amount_cents' => null]],
+            array_column($this->allocationLines(), 'context')
+        );
+    }
+
+    public function testMovingASurplusIsJournaledWithItsTarget(): void
+    {
+        $lucie = $this->receivable('Lucie', 3825, '+++123/4567/89012+++');
+        $antoine = $this->receivable('Antoine', 4500, '+++123/4567/89025+++');
+        $this->credit('Virement arrondi +++123/4567/89012+++', 45.00);
+        $this->allocations->reconcileAccount($this->accountId);
+
+        $this->controller->resolveOverpayment(
+            $this->post(['action' => 'transfer', 'target_receivable_id' => (string) $antoine, 'amount' => '6,75']),
+            ['receivableId' => (string) $lucie]
+        );
+
+        $this->assertSame(
+            [[
+                'action' => 'transfer',
+                'transaction_id' => null,
+                'receivable_id' => $lucie,
+                'amount_cents' => 675,
+                'target_receivable_id' => $antoine,
+            ]],
+            array_column($this->allocationLines(), 'context')
+        );
+    }
+
+    /**
+     * A refused gesture — and one rolled back half-way, the split whose
+     * second line overflows — leaves no line: nothing changed.
+     */
+    public function testARefusedOrRolledBackGestureIsNotJournaled(): void
+    {
+        $lucie = $this->receivable('Lucie', 4500, '+++123/4567/89012+++');
+        $antoine = $this->receivable('Antoine', 4500, '+++123/4567/89025+++');
+        $transactionId = $this->credit('DUPONT J « cotisation »', 90.00);
+        $debitId = $this->credit('Achat Colruyt', -45.00);
+
+        $this->controller->attach(
+            $this->post(['receivable_id' => (string) $lucie, 'amount' => '90,00']),
+            ['transactionId' => (string) $transactionId]
+        );
+        $this->controller->applySplit(
+            $this->post(['amount' => [(string) $lucie => '45,00', (string) $antoine => '60,00']]),
+            ['transactionId' => (string) $transactionId]
+        );
+        $this->controller->declareNotAReceivable($this->post([]), ['transactionId' => (string) $debitId]);
+        $this->controller->resolveOverpayment($this->post(['action' => 'refund']), ['receivableId' => (string) $lucie]);
+        $this->controller->attach(
+            new Request('POST', '/x', [], [
+                '_csrf_token' => 'wrong',
+                'account_id' => (string) $this->accountId,
+                'receivable_id' => (string) $lucie,
+                'amount' => '45,00',
+            ], [], []),
+            ['transactionId' => (string) $transactionId]
+        );
+
+        $this->assertSame(0, $this->allocationCount());
+        $this->assertSame([], $this->allocationLines());
     }
 
     // ── the QR ──────────────────────────────────────────────────────────

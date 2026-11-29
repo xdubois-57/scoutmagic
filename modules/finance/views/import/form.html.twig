@@ -19,6 +19,10 @@
         <div class="alert alert-warning">{{ unrecognized }}</div>
     {% endif %}
 
+    <p class="small mb-3">
+        <a href="/finance/import/history">Historique des imports</a> — les relevés déjà importés, compte par compte.
+    </p>
+
     <h2 class="h5 mb-3">Importer un relevé bancaire</h2>
 
     <form method="post" action="/finance/import" enctype="multipart/form-data" class="border rounded-3 p-3" id="import-form">

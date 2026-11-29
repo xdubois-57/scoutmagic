@@ -10,10 +10,8 @@ paths: /config/maintenance
 related: securite-hebergement, mises-a-jour, actions-planifiees, installation-serveur
 ---
 
-La maintenance du site est rangée en six pages, reliées par la rangée
-d'onglets en haut de l'écran : Santé de l'hébergement, Mise à jour,
-Sauvegarde manuelle, Sauvegarde automatique, Sauvegardes récentes et
-Réinitialisation. Cette page-ci est la première.
+La maintenance du site est rangée en six pages, reliées par les onglets
+en haut de l'écran. Celle-ci est la première.
 
 Au-dessus, une boîte contrôle chaque semaine les versions et les failles
 de sécurité connues : voir l'aide « Mises à jour et sécurité de
@@ -33,6 +31,9 @@ hébergeur.
   rubrique « Tâches planifiées » ou « Cron ». Le mot `php` au début de la
   ligne est obligatoire. En orange, elle se déclenche mais ses passages
   s'interrompent avant la fin : voyez le journal.
+- **Fichiers d'installation** — `bootstrap.php` et `token.php` ne
+  servent qu'à l'installation. La ligne nomme celui qui reste :
+  supprimez-le par FTP.
 - **Exécution de commandes**, deux lignes : le PHP qui répond aux
   visiteurs et celui du cron peuvent avoir des droits différents. La
   vidéo et la compression des PDF dépendent du cron, qui les vérifie

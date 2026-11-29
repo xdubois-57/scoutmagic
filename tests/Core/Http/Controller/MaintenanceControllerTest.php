@@ -949,8 +949,8 @@ class MaintenanceControllerTest extends TestCase
         $body = $controller->index(new Request('GET', '/config/maintenance', [], [], [], []), [])->getBody();
 
         $keys = [
-            'cron', 'secure_connection', 'shell_web', 'shell_cron', 'ffmpeg', 'pdf_compression',
-            'archive_encryption', 'sodium', 'gd', 'mail', 'php', 'database', 'storage',
+            'cron', 'secure_connection', 'installer_files', 'shell_web', 'shell_cron', 'ffmpeg',
+            'pdf_compression', 'archive_encryption', 'sodium', 'gd', 'mail', 'php', 'database', 'storage',
         ];
         foreach ($keys as $key) {
             $this->assertStringContainsString('id="host-check-' . $key . '"', $body);
