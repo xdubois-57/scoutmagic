@@ -233,6 +233,21 @@ class FileRepository
         return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
     }
 
+    /**
+     * Every file a module's owner row holds, by the generic owner_type /
+     * owner_id pair — for a purge that must also reach the files nothing
+     * else lists (Modules\Rental\Service\RentalRetentionService, #1538).
+     *
+     * @return int[]
+     */
+    public function findIdsByOwner(string $ownerType, int $ownerId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT id FROM files WHERE owner_type = ? AND owner_id = ? ORDER BY id');
+        $stmt->execute([$ownerType, $ownerId]);
+
+        return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
     public function delete(int $id): void
     {
         $stmt = $this->pdo->prepare('DELETE FROM files WHERE id = ?');

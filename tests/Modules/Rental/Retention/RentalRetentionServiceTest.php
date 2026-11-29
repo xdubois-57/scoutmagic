@@ -315,6 +315,48 @@ class RentalRetentionServiceTest extends TestCase
         $this->assertCount(2, $left, 'the recent booking\'s photo and its thumbnail, nothing else');
     }
 
+    /**
+     * #1538: a copy a renter sent at the same instant as the one kept was
+     * stored and then refused, and nothing lists it — no document row, no
+     * photo. The purge still finds it by its owner, and leaves another
+     * booking's alone.
+     */
+    public function testAFileFiledUnderTheBookingButListedNowhereGoesWithIt(): void
+    {
+        $booking = $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04');
+        $recent = $this->createBooking('LOC-3B4C5D', '2025-07-01', '2025-07-04');
+        $orphan = $this->storeOwnedFile($booking->id);
+        $kept = $this->storeOwnedFile($recent->id);
+        $record = $this->fileRepository->findById($orphan);
+        $this->assertNotNull($record);
+
+        $this->service->purge(new \DateTimeImmutable('2026-01-01'));
+
+        $this->assertNull($this->fileRepository->findById($orphan));
+        $this->assertFileDoesNotExist($this->storagePath . '/' . $record->relativePath);
+        $this->assertNotNull($this->fileRepository->findById($kept));
+    }
+
+    private function storeOwnedFile(int $bookingId): int
+    {
+        $relative = 'rental/documents/' . bin2hex(random_bytes(8)) . '.jpg';
+        file_put_contents($this->storagePath . '/' . $relative, 'jpeg');
+
+        return $this->fileRepository->create(
+            $relative,
+            'contrat-signe.jpg',
+            'image/jpeg',
+            4,
+            'identified',
+            'rental',
+            null,
+            false,
+            null,
+            \Modules\Rental\Service\RentalDocumentService::OWNER_TYPE,
+            $bookingId
+        );
+    }
+
     /** A photo, as the controller stores one: a JPEG and its thumbnail beside it. */
     private function storePhoto(): int
     {

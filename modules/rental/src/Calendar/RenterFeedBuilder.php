@@ -22,7 +22,9 @@ use Modules\Rental\Repository\RentalAsset;
  * verified the same way, and it grants exactly this one booking.
  *
  * Content is deliberately minimal: dates, the asset, the contacts they are
- * allowed to have, the emergency number and a link back to their page.
+ * allowed to have and the emergency number — both only for a confirmed
+ * booking ({@see RentalBooking::showsRenterContacts()}, #1538) — and a link
+ * back to their page.
  * Never a price, never an internal comment, never another booking.
  *
  * **A cancelled booking produces a cancelled event, not an error** — a
@@ -45,7 +47,8 @@ class RenterFeedBuilder
         RentalBooking $booking,
         RentalAsset $asset,
         string $trackingToken,
-        array $renterContacts = []
+        array $renterContacts = [],
+        bool $showsEmergencyPhone = false
     ): VirtualEvent {
         return new VirtualEvent(
             // The same UID the calendar provider would give this booking
@@ -65,7 +68,7 @@ class RenterFeedBuilder
             startTime: self::timeOrNull($asset->arrivalTime),
             endTime: self::timeOrNull($asset->departureTime),
             location: $asset->name,
-            description: $this->description($booking, $asset, $renterContacts),
+            description: $this->description($booking, $asset, $renterContacts, $showsEmergencyPhone),
             url: $this->trackingUrl($booking, $trackingToken),
             isCancelled: !$booking->status->occupiesTheAsset(),
             sequence: $booking->status->isFinal() ? 1 : 0,
@@ -87,8 +90,12 @@ class RenterFeedBuilder
     /**
      * @param array<int, array{manager: mixed, display_name: string, email: ?string, phone: ?string}> $renterContacts
      */
-    private function description(RentalBooking $booking, RentalAsset $asset, array $renterContacts): string
-    {
+    private function description(
+        RentalBooking $booking,
+        RentalAsset $asset,
+        array $renterContacts,
+        bool $showsEmergencyPhone
+    ): string {
         $lines = [$booking->reference, $booking->status->label()];
 
         foreach ($renterContacts as $contact) {
@@ -102,8 +109,9 @@ class RenterFeedBuilder
             $lines[] = $line;
         }
 
-        // Shown here and on their own page, nowhere else (§6.6).
-        if ($asset->emergencyPhone !== null && $asset->emergencyPhone !== '') {
+        // Shown here and on their own page, nowhere else (§6.6), and only
+        // once the booking is confirmed (#1538) — the caller decides.
+        if ($showsEmergencyPhone && $asset->emergencyPhone !== null && $asset->emergencyPhone !== '') {
             $lines[] = 'Urgence : ' . $asset->emergencyPhone;
         }
 
