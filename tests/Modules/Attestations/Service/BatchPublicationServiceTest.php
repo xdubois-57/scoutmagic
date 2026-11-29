@@ -419,4 +419,71 @@ class BatchPublicationServiceTest extends TestCase
             )->fetchColumn()
         );
     }
+
+    /**
+     * Production's scheduler caches the live rows: `public/index.php`
+     * builds it with `cachePendingRearms`, and the snapshot is taken once
+     * per request, at bootstrap. Two overlapping « Reprendre l'envoi »
+     * each hold a snapshot taken before either inserted, and the second
+     * must still see the first one's run (#1605 review).
+     */
+    public function testTwoOverlappingResumesWithCachedSnapshotsQueueOneRun(): void
+    {
+        $this->stopTheSend();
+        $this->pdo->exec(
+            "INSERT INTO scheduled_actions (module_id, task_key, run_at, reference, status)
+             VALUES ('core', 'snapshot_probe', '2030-01-01 00:00:00', 'probe', 'pending')"
+        );
+
+        $first = $this->serviceWithCachingScheduler();
+        $second = $this->serviceWithCachingScheduler();
+
+        $first->resumeDistribution($this->batchId, 7);
+        try {
+            $second->resumeDistribution($this->batchId, 8);
+            $this->fail('The second resume must see the first one\'s run, whatever its snapshot says.');
+        } catch (AttestationsException $e) {
+            $this->assertStringContainsString('déjà en cours', $e->getMessage());
+        }
+
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM scheduled_actions WHERE task_key = 'send_batch' AND status = 'pending'"
+            )->fetchColumn()
+        );
+    }
+
+    /**
+     * A publication service over a scheduler built as the composition root
+     * builds it, whose snapshot of live rows is taken now — as at the
+     * bootstrap of a request — by a seed of a chain already queued.
+     */
+    private function serviceWithCachingScheduler(): BatchPublicationService
+    {
+        $scheduler = new SchedulerService(new \Core\Scheduler\SchedulerRepository($this->pdo), cachePendingRearms: true);
+        $this->assertFalse($scheduler->seed('core', 'snapshot_probe', 'probe', '+1 hour'));
+
+        $connection = Connection::withPdo($this->pdo);
+        $encryption = AttestationsTestHelper::encryption();
+        $files = new FileRepository($this->pdo);
+        $journal = new JournalService(new JournalRepository($this->pdo));
+
+        return new BatchPublicationService(
+            $connection,
+            $this->batches,
+            $this->lines,
+            new BatchVerificationService(
+                $connection,
+                $this->batches,
+                $this->lines,
+                $files,
+                new EncryptedFileStorageService($files, $encryption, $this->storageRoot),
+                $journal
+            ),
+            $this->documents,
+            $scheduler,
+            $journal
+        );
+    }
 }

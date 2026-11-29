@@ -152,7 +152,14 @@ class BatchPublicationService
             );
         }
 
-        $this->batches->markDistributionStarted($batchId);
+        // The stamp is the claim: of two « Prévenir les familles » racing
+        // past the check above, only the one that moved it queues the
+        // chain — the other would start a second chain of the same batch.
+        if (!$this->batches->markDistributionStarted($batchId)) {
+            throw new AttestationsException(
+                'L\'envoi a déjà été lancé pour ce lot. Rechargez la page pour voir où il en est.'
+            );
+        }
 
         // Now, so the first slice goes out on the next scheduler tick
         // rather than at some future hour nobody chose.
@@ -210,10 +217,22 @@ class BatchPublicationService
      * of zero failures: a resume is a person deciding the cause is fixed.
      *
      * **Safe against a double click or two tabs.** The decision runs under
-     * an advisory lock of the batch's own, and the chain is queued through
-     * `seed()`, whose guard sees a queued or running row: the second
-     * request finds the first one's row and is refused, so there is never
-     * a second chain.
+     * an advisory lock of the batch's own, and inside it the liveness of
+     * the chain is read from the DATABASE (`findLive()`, `pending` or
+     * `processing`): the second request finds the first one's row and is
+     * refused, so there is never a second chain.
+     *
+     * Not through `seed()`, whose guard looked right and was not: the
+     * composition root builds its `SchedulerService` with
+     * `cachePendingRearms`, so `seed()` answers from a snapshot of live
+     * rows taken once per request, at bootstrap — before the other
+     * request's insert. Two overlapping resumes each held a snapshot
+     * without the other's row, and the one that took the lock second
+     * queued a second chain anyway (#1605 review). No atomic
+     * « create unless live » exists per reference
+     * (`SchedulerRepository::createUnlessLive()` is task-wide, and would
+     * refuse a resume while ANOTHER batch is sending), so the lock is what
+     * makes read-then-insert atomic, and the read must bypass the cache.
      *
      * @return int how many lines were left to send
      *
@@ -238,18 +257,20 @@ class BatchPublicationService
                 );
             }
 
-            $queued = $this->scheduler->seed(
-                'attestations',
-                self::TASK_KEY,
-                (string) $batchId,
-                AppClock::now(),
-                ['batch_id' => $batchId]
-            );
-            if (!$queued) {
+            if ($this->scheduler->findLive('attestations', self::TASK_KEY, (string) $batchId) !== null) {
                 throw new AttestationsException(
                     'L\'envoi de ce lot est déjà en cours. Rechargez la page pour voir où il en est.'
                 );
             }
+
+            $this->scheduler->schedule(
+                'attestations',
+                self::TASK_KEY,
+                AppClock::now(),
+                ['batch_id' => $batchId],
+                (string) $batchId,
+                $actorAccountId
+            );
 
             $pending = $this->lines->countPendingDelivery($batchId);
         } finally {

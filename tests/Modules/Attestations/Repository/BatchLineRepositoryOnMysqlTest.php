@@ -264,31 +264,85 @@ final class BatchLineRepositoryOnMysqlTest extends TestCase
         );
     }
 
-    private function service(): BatchPublicationService
+    public function testTheDistributionStampIsTakenOnce(): void
     {
-        $connection = Connection::withPdo($this->pdo);
-        $journal = new JournalService(new JournalRepository($this->pdo));
-        $files = new \Core\File\FileRepository($this->pdo);
+        $this->assertTrue($this->batches->markDistributionStarted($this->batchId));
+        $this->assertFalse($this->batches->markDistributionStarted($this->batchId));
+    }
+
+    /**
+     * Two overlapping « Reprendre l'envoi » on two connections, each with
+     * the composition root's caching scheduler and a snapshot taken before
+     * either inserted (#1605 review): one run, not two.
+     */
+    public function testTwoOverlappingResumesOnTwoConnectionsWithCachedSnapshotsQueueOneRun(): void
+    {
+        $this->pdo->prepare(
+            'UPDATE attestation_batches SET status = ?, published_at = NOW(), distribution_started_at = NOW() WHERE id = ?'
+        )->execute(['published', $this->batchId]);
+        $this->pdo->exec(
+            "INSERT INTO scheduled_actions (module_id, task_key, run_at, reference, status)
+             VALUES ('core', 'snapshot_probe', '2030-01-01 00:00:00', 'probe', 'pending')"
+        );
+
+        $database = (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn();
+        $other = self::productionEngineConnection($database)->getPdo();
+        $first = $this->service($this->pdo, self::cachingScheduler($this->pdo));
+        $second = $this->service($other, self::cachingScheduler($other));
+
+        $first->resumeDistribution($this->batchId, null);
+        try {
+            $second->resumeDistribution($this->batchId, null);
+            $this->fail('The second resume must see the first one\'s run.');
+        } catch (AttestationsException $e) {
+            $this->assertStringContainsString('déjà en cours', $e->getMessage());
+        }
+
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM scheduled_actions WHERE task_key = 'send_batch'")
+                ->fetchColumn()
+        );
+    }
+
+    /** As `public/index.php` builds it, its snapshot taken now. */
+    private static function cachingScheduler(\PDO $pdo): SchedulerService
+    {
+        $scheduler = new SchedulerService(new \Core\Scheduler\SchedulerRepository($pdo), cachePendingRearms: true);
+        self::assertFalse($scheduler->seed('core', 'snapshot_probe', 'probe', '+1 hour'));
+
+        return $scheduler;
+    }
+
+    private function service(?\PDO $pdo = null, ?SchedulerService $scheduler = null): BatchPublicationService
+    {
+        $pdo ??= $this->pdo;
+        $connection = Connection::withPdo($pdo);
+        $journal = new JournalService(new JournalRepository($pdo));
+        $files = new \Core\File\FileRepository($pdo);
         $storage = new \Core\File\EncryptedFileStorageService(
             $files,
             AttestationsTestHelper::encryption(),
             sys_get_temp_dir()
         );
 
+        $batches = new BatchRepository($connection);
+        $lines = new BatchLineRepository($connection, AttestationsTestHelper::encryption());
+
         return new BatchPublicationService(
             $connection,
-            $this->batches,
-            $this->lines,
+            $batches,
+            $lines,
             new \Modules\Attestations\Service\BatchVerificationService(
                 $connection,
-                $this->batches,
-                $this->lines,
+                $batches,
+                $lines,
                 $files,
                 $storage,
                 $journal
             ),
-            new MemberDocumentRepository($this->pdo),
-            SchedulerService::forPdo($this->pdo),
+            new MemberDocumentRepository($pdo),
+            $scheduler ?? SchedulerService::forPdo($pdo),
             $journal
         );
     }

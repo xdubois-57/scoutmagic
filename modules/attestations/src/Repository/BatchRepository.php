@@ -128,14 +128,21 @@ class BatchRepository
      * when the last message leaves: the screen has to stop saying
      * « familles non prévenues » the moment the gesture is made, or
      * somebody presses again.
+     *
+     * Returns whether THIS call set it: two presses racing past the
+     * caller's check must not both queue the send (issue #1447). Decided on
+     * `rowCount()`, which agrees on both engines because the statement
+     * changes the column it matches on — `BatchLineRepositoryOnMysqlTest`.
      */
-    public function markDistributionStarted(int $batchId): void
+    public function markDistributionStarted(int $batchId): bool
     {
         $stmt = $this->connection->getPdo()->prepare(
             'UPDATE attestation_batches SET distribution_started_at = ? WHERE id = ? AND distribution_started_at IS '
                 . 'NULL'
         );
         $stmt->execute([AppClock::now()->format('Y-m-d H:i:s'), $batchId]);
+
+        return $stmt->rowCount() === 1;
     }
 
     /**
