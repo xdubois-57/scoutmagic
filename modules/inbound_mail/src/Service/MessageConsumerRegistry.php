@@ -109,9 +109,14 @@ class MessageConsumerRegistry
     }
 
     /**
-     * Run the deferred builder, once. Cleared BEFORE it runs, so a builder
-     * that asks this registry something while it works sees what is
-     * already registered rather than starting itself again.
+     * Run the deferred builder, once it succeeds. Cleared BEFORE it runs,
+     * so a builder that asks this registry something while it works sees
+     * what is already registered rather than starting itself again.
+     *
+     * A builder that throws is put back, and nothing it yielded is kept:
+     * the registry lives for a whole scheduler pass, and one transient
+     * failure must not leave every later task in that pass reading « no
+     * consumer » — the silent emptiness issue #1475 is about.
      */
     private function settleDeferred(): void
     {
@@ -121,7 +126,16 @@ class MessageConsumerRegistry
 
         $build = $this->deferred;
         $this->deferred = null;
-        foreach ($build() as $consumer) {
+        try {
+            $built = [];
+            foreach ($build() as $consumer) {
+                $built[] = $consumer;
+            }
+        } catch (\Throwable $e) {
+            $this->deferred = $build;
+            throw $e;
+        }
+        foreach ($built as $consumer) {
             $this->consumers[] = $consumer;
         }
     }

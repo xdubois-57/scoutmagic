@@ -112,6 +112,30 @@ class MessageConsumerRegistryTest extends TestCase
         $this->assertSame(1, $built);
     }
 
+    public function testADeferredBuilderThatFailsIsTriedAgainOnTheNextLookup(): void
+    {
+        $registry = new MessageConsumerRegistry();
+        $attempts = 0;
+        $registry->deferTo(function () use (&$attempts): \Generator {
+            $attempts++;
+            yield $this->consumer('LOC-K7Q2M4');
+            if ($attempts === 1) {
+                throw new \RuntimeException('database briefly away');
+            }
+        });
+
+        try {
+            $registry->find('rental');
+            $this->fail('the first failure reaches the caller');
+        } catch (\RuntimeException) {
+        }
+
+        $this->assertTrue($registry->hasConsumers(), 'the builder is kept for the next lookup');
+        $this->assertNotNull($registry->find('rental'));
+        $this->assertCount(1, $registry->all(), 'nothing half-built is kept from the failed attempt');
+        $this->assertSame(2, $attempts);
+    }
+
     public function testEveryConsumerIsAskedAndEveryAnswerComesBack(): void
     {
         // This replaced first-claim-wins. Under that rule the second module
