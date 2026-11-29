@@ -54,6 +54,32 @@ class FileRepositoryTest extends TestCase
         $this->assertFalse($record->encrypted);
     }
 
+    /** #1538: the files one owner row holds, and nobody else's. */
+    public function testFindIdsByOwnerListsThatOwnersFilesOnly(): void
+    {
+        $create = fn(?string $type, ?int $id): int => $this->repo->create(
+            'a/' . bin2hex(random_bytes(4)),
+            'x.pdf',
+            'application/pdf',
+            1,
+            'identified',
+            'rental',
+            null,
+            false,
+            null,
+            $type,
+            $id
+        );
+        $first = $create('rental_document', 7);
+        $create('rental_document', 8);
+        $create('inbound_message', 7);
+        $create(null, null);
+        $second = $create('rental_document', 7);
+
+        $this->assertSame([$first, $second], $this->repo->findIdsByOwner('rental_document', 7));
+        $this->assertSame([], $this->repo->findIdsByOwner('rental_document', 9));
+    }
+
     public function testDeleteRemovesRecord(): void
     {
         $id = $this->repo->create('test/file.jpg', 'photo.jpg', 'image/jpeg', 1024, 'public', null, null);

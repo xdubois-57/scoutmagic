@@ -16,6 +16,8 @@ use Core\Mail\MailException;
 use Core\Mail\MailService;
 use Core\Mail\Template\EmailTemplateRenderer;
 use Core\ScoutYear\ScoutYearResolver;
+use Core\Security\AccountSecurityAlertService;
+use Core\Security\AccountSecurityChange;
 use Core\Service\TextNormalizerService;
 
 /**
@@ -35,6 +37,45 @@ class MemberEmailService
     // and fires one confirmation email, so a loop over unique addresses is a
     // mail-bomb primitive (audit M15).
     private const MAX_MANUAL_EMAILS = 5;
+
+    /**
+     * Who hears about a secondary address added or confirmed (issue
+     * #1531). Set after construction because the composition root builds
+     * the alert service much later than this one; null — a test, a CLI
+     * path — means the change is journaled but nobody is e-mailed.
+     */
+    private ?AccountSecurityAlertService $securityAlerts = null;
+
+    /**
+     * At most this many secondary-address alerts — added, confirmed and
+     * reactivated together — per member in any SECONDARY_EMAIL_WINDOW_HOURS
+     * (issue #1531). Removing an address is silent and ungated, so an add,
+     * remove, add loop would otherwise mail every current address of the
+     * member without bound; one legitimate addition is two alerts. Past
+     * the budget the change still happens and is journaled at `security`;
+     * the e-mail is withheld and `secondary_email_alert_suppressed` is
+     * journaled. Per MEMBER, because a confirmation is made from a link,
+     * with no session to count against. The same shape as
+     * AccountSecurityAlertService::PUSH_DEVICE_ALERTS_PER_WINDOW.
+     */
+    public const SECONDARY_EMAIL_ALERTS_PER_WINDOW = 4;
+    public const SECONDARY_EMAIL_WINDOW_HOURS = 24;
+
+    /** The budget's counter; null means no bound (fail open, never silent). */
+    private ?MemberEmailAlertLogRepository $alertLog = null;
+
+    /**
+     * Said when a Desk address that is no longer the member's is named by
+     * « rétablir les e-mails groupés » or « réessayer cette adresse »
+     * (issue #1539): nothing is changed, and the reader is sent to the
+     * record that shows the address the member has now. One sentence for
+     * both ways of naming it — id 0 posted from a past year's record
+     * (Core\Http\Controller\MemberEmailAddressController::deskEmailFor())
+     * and the id of a Desk-sourced row left over from a former address
+     * (requireCurrentProvenOwnRow()).
+     */
+    public const FORMER_DESK_ADDRESS_MESSAGE = 'Cette adresse importée depuis Desk n’est plus l’adresse actuelle '
+        . 'de ce membre : rien n’a été modifié. Ouvrez sa fiche actuelle pour gérer ses adresses.';
 
     public function __construct(
         private MemberEmailRepository $repository,
@@ -62,6 +103,14 @@ class MemberEmailService
         private ?EmailAddressReactivationService $reactivation = null,
         private ?ScoutYearResolver $scoutYearResolver = null
     ) {
+    }
+
+    public function setSecurityAlerts(
+        AccountSecurityAlertService $securityAlerts,
+        ?MemberEmailAlertLogRepository $alertLog = null
+    ): void {
+        $this->securityAlerts = $securityAlerts;
+        $this->alertLog = $alertLog;
     }
 
     /**
@@ -123,7 +172,7 @@ class MemberEmailService
         // on trust from the page would let a member name somebody else's.
         $email = $emailId === 0
             ? $this->requireOwnDeskEmail($memberId, $deskEmail)
-            : $this->requireProvenOwnRow($memberId, $emailId)->email;
+            : $this->requireCurrentProvenOwnRow($memberId, $emailId)->email;
 
         if ($this->bounces === null) {
             return false;
@@ -238,14 +287,24 @@ class MemberEmailService
         // failed send is rethrown below and the row is kept, so an audit
         // filtering on member_email_added used to miss precisely the
         // addresses added the day the mail server was down (issue #587).
+        //
+        // Level `security` (issue #1531): once confirmed, the address is a
+        // login identity of its own carrying the member's role, so adding
+        // one is adding a way in — the class of change #1115 journals there.
         $this->journalService->log(
             'core',
             'member_email_added',
-            'info',
+            'security',
             'Adresse email secondaire ajoutée',
             ['member_id' => $memberId, 'member_email_id' => $created->id],
             $actorId
         );
+
+        // Told to the people who can already sign in as the member, and to
+        // whoever acted, BEFORE the confirmation goes out: the only mail an
+        // added address used to cause went to the new address itself, so a
+        // stolen session could add its own and nobody else ever heard of it.
+        $this->alertCurrentAddresses([$memberId], $normalized, $actorId, AccountSecurityChange::SecondaryEmailAdded);
 
         $this->sendConfirmationEmail($created->id, $memberId, $normalized, $rawToken, $actorId);
 
@@ -318,8 +377,26 @@ class MemberEmailService
             throw new MemberEmailException("Cette adresse n'est pas inactive.");
         }
 
+        // Reactivation restores the address on EVERY member it is inactive
+        // on (existing behaviour), so every one of those members' current
+        // addresses is told (issue #1531) — read before, since afterwards
+        // the rows no longer say which were inactive.
+        $affectedMemberIds = [];
+        foreach ($this->repository->findAllByEmail($row->email) as $sameAddress) {
+            if ($sameAddress->isInactive() && !in_array($sameAddress->memberId, $affectedMemberIds, true)) {
+                $affectedMemberIds[] = $sameAddress->memberId;
+            }
+        }
+
         ($this->reactivation ?? new EmailAddressReactivationService($this->repository, $this->journalService))
             ->reactivateLogin($row->email, $actorId);
+
+        $this->alertCurrentAddresses(
+            $affectedMemberIds,
+            $row->email,
+            $actorId,
+            AccountSecurityChange::SecondaryEmailReactivated
+        );
 
         $updated = $this->repository->findById($emailId);
         \assert($updated !== null);
@@ -342,7 +419,7 @@ class MemberEmailService
     ): bool {
         $email = $emailId === 0
             ? $this->requireOwnDeskEmail($memberId, $deskEmail)
-            : $this->requireProvenOwnRow($memberId, $emailId)->email;
+            : $this->requireCurrentProvenOwnRow($memberId, $emailId)->email;
 
         return ($this->reactivation?->restoreGroupMail($email, $actorId) ?? 0) > 0;
     }
@@ -376,16 +453,126 @@ class MemberEmailService
 
         $this->repository->markValid($emailId);
 
+        // `security`, and told again, for the reason addEmail() gives: from
+        // this moment the address signs in with the member's role.
         $this->journalService->log(
             'core',
             'member_email_confirmed',
-            'info',
+            'security',
             'Adresse email secondaire confirmée',
             ['member_id' => $row->memberId, 'member_email_id' => $emailId],
             null
         );
 
+        // Nobody is signed in on this page: the link is the proof. The
+        // account that added the address heard about it then.
+        $this->alertCurrentAddresses(
+            [$row->memberId],
+            $row->email,
+            null,
+            AccountSecurityChange::SecondaryEmailConfirmed
+        );
+
         return true;
+    }
+
+    /**
+     * The current addresses (MemberService::currentAddressesOf()) of the
+     * members in $memberIds other than $newAddress, deduplicated, and the
+     * account that acted, are told that $newAddress was added, confirmed
+     * or reactivated. Never fails the change it reports:
+     * AccountSecurityAlertService swallows its own failures, and a failure
+     * to read the addresses is swallowed here.
+     *
+     * Only the members still within SECONDARY_EMAIL_ALERTS_PER_WINDOW are
+     * alerted about; the others are journaled as withheld. A counter that
+     * cannot be read counts nothing: the alert is sent.
+     *
+     * @param list<int> $memberIds
+     */
+    private function alertCurrentAddresses(
+        array $memberIds,
+        string $newAddress,
+        ?int $actorId,
+        AccountSecurityChange $change
+    ): void {
+        if ($this->securityAlerts === null) {
+            return;
+        }
+
+        $memberIds = $this->withinAlertBudget($memberIds, $change, $actorId);
+        if ($memberIds === []) {
+            return;
+        }
+
+        $newAddress = strtolower(trim($newAddress));
+        $recipients = [];
+        try {
+            foreach ($memberIds as $memberId) {
+                foreach ($this->memberService->currentAddressesOf($memberId) as $address) {
+                    if ($address !== $newAddress && !in_array($address, $recipients, true)) {
+                        $recipients[] = $address;
+                    }
+                }
+            }
+        } catch (\Throwable) {
+            // Whoever was read before the failure is still told.
+        }
+
+        $this->securityAlerts->reportToAddresses($recipients, $actorId, $change, $newAddress);
+    }
+
+    /**
+     * The members of $memberIds whose alert budget is not spent, each
+     * recorded as alerted once more; a withheld alert is journaled, with
+     * counts only.
+     *
+     * @param list<int> $memberIds
+     * @return list<int>
+     */
+    private function withinAlertBudget(array $memberIds, AccountSecurityChange $change, ?int $actorId): array
+    {
+        if ($this->alertLog === null) {
+            return $memberIds;
+        }
+
+        $since = (new \DateTimeImmutable('-' . self::SECONDARY_EMAIL_WINDOW_HOURS . ' hours'))->format('Y-m-d H:i:s');
+        $within = [];
+        $withheld = 0;
+        foreach ($memberIds as $memberId) {
+            try {
+                if ($this->alertLog->countSince($memberId, $since) >= self::SECONDARY_EMAIL_ALERTS_PER_WINDOW) {
+                    $withheld++;
+                    continue;
+                }
+                $this->alertLog->record($memberId, $since);
+            } catch (\Throwable) {
+                // An unreadable counter must never silence a warning.
+            }
+            $within[] = $memberId;
+        }
+
+        if ($withheld > 0) {
+            try {
+                $this->journalService->log(
+                    'core',
+                    'secondary_email_alert_suppressed',
+                    'warning',
+                    'Alerte « adresse e-mail secondaire » non envoyée : plafond atteint pour ce membre',
+                    [
+                        'change' => $change->value,
+                        'members' => $withheld,
+                        'limit' => self::SECONDARY_EMAIL_ALERTS_PER_WINDOW,
+                        'window_hours' => self::SECONDARY_EMAIL_WINDOW_HOURS,
+                    ],
+                    $actorId
+                );
+            } catch (\Throwable) {
+                // The change stands; nothing left to report it to.
+            }
+        }
+
+        return $within;
     }
 
     /**
@@ -777,6 +964,34 @@ class MemberEmailService
             // to whoever asked, that the address exists elsewhere on the
             // site and is currently suspended.
             throw new MemberEmailException('Adresse introuvable.');
+        }
+
+        return $row;
+    }
+
+    /**
+     * requireProvenOwnRow(), plus: a Desk-sourced row must carry the
+     * member's CURRENT Desk address (issue #1539).
+     *
+     * A Desk-sourced row proves control by being Desk's word — but only
+     * Desk's word of the year it was imported. Once Desk has replaced or
+     * removed the address, the row stays until the next import deletes it
+     * (StaleDeskEmailCleanup, issue #1100), and the mailbox it names is
+     * the former holder's: lifting its block or undoing its unsubscribe
+     * would act for somebody who is no longer this member's contact. The
+     * page never lists such a row (listForMember()), so only a crafted or
+     * stale request names its id; it is refused with the sentence id 0
+     * gets in the same situation. A manual row keeps its own test,
+     * confirmation, unchanged.
+     */
+    private function requireCurrentProvenOwnRow(int $memberId, int $emailId): MemberEmail
+    {
+        $row = $this->requireProvenOwnRow($memberId, $emailId);
+        if (
+            $row->isDeskSourced()
+            && !MemberService::isSameDeskAddress($row->email, $this->memberService->currentDeskEmailOf($memberId))
+        ) {
+            throw new MemberEmailException(self::FORMER_DESK_ADDRESS_MESSAGE);
         }
 
         return $row;

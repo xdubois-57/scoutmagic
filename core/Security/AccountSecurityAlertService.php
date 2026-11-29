@@ -18,7 +18,11 @@ use Core\Notification\NotificationService;
  * Tells an account's holder that a way into their account was just added,
  * changed or removed (issue #1115, audit SEC-018) — a first password, a
  * new password, a passkey added or removed, a contact-synchronisation
- * device credential created.
+ * device credential created, a device registered for push notifications —
+ * and, since issue #1531, tells the people concerned when a secondary
+ * address is added to a member's record or confirmed there
+ * (reportToAddresses()) and every super admin when the super-admin right
+ * is granted or withdrawn.
  *
  * Each of those used to happen in silence, so an attacker holding a
  * stolen session could give themselves a password or a passkey of their
@@ -46,6 +50,32 @@ class AccountSecurityAlertService
 {
     public const TEMPLATE_ID = 'account_security_change';
 
+    /**
+     * At most this many « nouvel appareil de notification » alerts per
+     * account in any PUSH_DEVICE_WINDOW_HOURS (issue #1531). Any public
+     * HTTPS address is accepted as an endpoint, so a stolen session could
+     * register hundreds and bury the one alert that mattered under them —
+     * the mail-bomb MemberEmailService::MAX_MANUAL_EMAILS closes for
+     * secondary addresses (audit M15). The holder is always told at least
+     * once; past the budget the device is still registered, listed in
+     * « Mon compte » and journaled, and the withheld alert is journaled.
+     */
+    public const PUSH_DEVICE_ALERTS_PER_WINDOW = 3;
+    public const PUSH_DEVICE_WINDOW_HOURS = 24;
+
+    /**
+     * The budget's atomic store (issue #1531). Without it — a test, a
+     * caller that wires none — the budget falls back to counting
+     * `push_device_alert_sent` journal lines, which is exact only under
+     * PushDeviceRegistration's lock.
+     */
+    private ?SecurityAlertSlotRepository $pushDeviceAlertSlots = null;
+
+    public function setPushDeviceAlertSlots(SecurityAlertSlotRepository $slots): void
+    {
+        $this->pushDeviceAlertSlots = $slots;
+    }
+
     public function __construct(
         private UserAccountRepository $userAccounts,
         private MailService $mailService,
@@ -67,13 +97,16 @@ class AccountSecurityAlertService
      * shown to that holder in the e-mail and nowhere else.
      *
      * Never throws, whatever fails inside: see the class docblock.
+     *
+     * @return bool whether the holder was actually reached — the e-mail
+     *         handed to the transport, or the in-app notification written
      */
     public function report(
         int $userAccountId,
         AccountSecurityChange $change,
         ?int $credentialId = null,
         ?string $credentialLabel = null
-    ): void {
+    ): bool {
         $entry = $change->journalEntry();
         if ($entry !== null) {
             try {
@@ -92,32 +125,295 @@ class AccountSecurityAlertService
             }
         }
 
+        $emailed = false;
         try {
-            $this->sendEmail($userAccountId, $change, $credentialLabel);
+            $emailed = $this->sendEmail($userAccountId, $change, $credentialLabel);
         } catch (\Throwable) {
             $this->journalFailure($userAccountId, $change, 'email');
         }
 
+        $notified = $this->notify($userAccountId, $change);
+
+        return $emailed || $notified;
+    }
+
+    /**
+     * Report a notification device new to the account — within the
+     * budget above (issue #1531). The budget counts alerts that actually
+     * REACHED the holder, each journaled `push_device_alert_sent`: a send
+     * that failed, or an account with neither an address nor a
+     * notification centre to reach, spends nothing, so the next new device
+     * tries again. Past the budget, `push_device_alert_suppressed` is
+     * journaled instead (counts only).
+     *
+     * $serialised says whether the caller holds the account's registration
+     * lock (Core\Notification\PushDeviceRegistration), so that the count
+     * read here includes every decision taken before. Without it, two
+     * registrations side by side could both read the same count: the alert
+     * is then sent only while none has been sent in the window — the
+     * holder is told at least once, and a burst that defeats the lock is
+     * not announced in full.
+     *
+     * Without a journal, or when it cannot be read, the alert is sent: a
+     * missing counter must never silence the first warning.
+     *
+     * @return bool whether the holder was reached
+     */
+    public function reportNewPushDevice(int $userAccountId, ?string $deviceLabel, bool $serialised = true): bool
+    {
+        if ($this->pushDeviceAlertSlots !== null) {
+            return $this->reportNewPushDeviceInASlot($userAccountId, $deviceLabel);
+        }
+
+        $alreadySent = 0;
+        $since = (new \DateTimeImmutable('-' . self::PUSH_DEVICE_WINDOW_HOURS . ' hours'))->format('Y-m-d H:i:s');
         try {
-            $this->notifications?->notify(
+            $alreadySent = $this->journal?->countForAccountSince(
+                'core',
+                'push_device_alert_sent',
                 $userAccountId,
-                'Alerte de sécurité',
-                $change->label() . '. Si ce n\'est pas vous, réinitialisez votre mot de passe et retirez ce que '
-                    . 'vous ne reconnaissez pas dans « Mon compte ».',
-                '/account'
+                $since
+            ) ?? 0;
+        } catch (\Throwable) {
+            $alreadySent = 0;
+        }
+
+        $limit = $serialised ? self::PUSH_DEVICE_ALERTS_PER_WINDOW : 1;
+        if ($alreadySent >= $limit) {
+            try {
+                $this->journal?->log(
+                    'core',
+                    'push_device_alert_suppressed',
+                    'warning',
+                    'Alerte « nouvel appareil de notification » non envoyée : plafond atteint pour ce compte',
+                    [
+                        'alerts_sent' => $alreadySent,
+                        'limit' => self::PUSH_DEVICE_ALERTS_PER_WINDOW,
+                        'window_hours' => self::PUSH_DEVICE_WINDOW_HOURS,
+                        'serialised' => $serialised,
+                    ],
+                    $userAccountId
+                );
+            } catch (\Throwable) {
+                // Nothing to report it to; the device stays registered.
+            }
+
+            return false;
+        }
+
+        if (!$this->report($userAccountId, AccountSecurityChange::PushDeviceAdded, null, $deviceLabel)) {
+            return false;
+        }
+        $this->journalPushDeviceAlertSent($userAccountId);
+
+        return true;
+    }
+
+    /**
+     * The budget as slots (SecurityAlertSlotRepository): the decision
+     * is the claim itself, one statement, so registrations racing each
+     * other — with or without the per-account lock — never send more than
+     * PUSH_DEVICE_ALERTS_PER_WINDOW in a window, and the first claimant
+     * always sends. A claim whose alert did not reach the holder is given
+     * back. A slot store that fails is answered like a missing counter:
+     * the alert is sent.
+     */
+    private function reportNewPushDeviceInASlot(int $userAccountId, ?string $deviceLabel): bool
+    {
+        $now = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
+        $windowStart = (new \DateTimeImmutable('-' . self::PUSH_DEVICE_WINDOW_HOURS . ' hours'))
+            ->format('Y-m-d H:i:s');
+        $claimed = 0;
+        try {
+            $claimed = $this->pushDeviceAlertSlots?->claim(
+                $userAccountId,
+                SecurityAlertSlotRepository::KIND_PUSH_DEVICE,
+                self::PUSH_DEVICE_ALERTS_PER_WINDOW,
+                $windowStart,
+                $now
+            );
+        } catch (\Throwable $error) {
+            // Fail open, deliberately, and say so: a broken slot table must
+            // never silence the holder's security alert, but the cap does
+            // not hold while it is broken, which somebody must hear about.
+            $claimed = 0;
+            $this->journalSlotFailure(SecurityAlertSlotRepository::KIND_PUSH_DEVICE, $userAccountId, $error);
+        }
+
+        if ($claimed === null) {
+            try {
+                $this->journal?->log(
+                    'core',
+                    'push_device_alert_suppressed',
+                    'warning',
+                    'Alerte « nouvel appareil de notification » non envoyée : plafond atteint pour ce compte',
+                    [
+                        'alerts_sent' => self::PUSH_DEVICE_ALERTS_PER_WINDOW,
+                        'limit' => self::PUSH_DEVICE_ALERTS_PER_WINDOW,
+                        'window_hours' => self::PUSH_DEVICE_WINDOW_HOURS,
+                    ],
+                    $userAccountId
+                );
+            } catch (\Throwable) {
+                // Nothing to report it to; the device stays registered.
+            }
+
+            return false;
+        }
+
+        if (!$this->report($userAccountId, AccountSecurityChange::PushDeviceAdded, null, $deviceLabel)) {
+            if ($claimed > 0) {
+                try {
+                    $this->pushDeviceAlertSlots?->release(
+                        $userAccountId,
+                        SecurityAlertSlotRepository::KIND_PUSH_DEVICE,
+                        $claimed,
+                        $now
+                    );
+                } catch (\Throwable) {
+                    // The slot stays spent: one alert fewer, never one more.
+                }
+            }
+
+            return false;
+        }
+        $this->journalPushDeviceAlertSent($userAccountId);
+
+        return true;
+    }
+
+    /**
+     * The slot store failed and the alert goes out unbudgeted: journaled
+     * (`security_alert_slot_failed`, `warning`), identifiers and the
+     * exception's class only.
+     */
+    private function journalSlotFailure(string $kind, int $userAccountId, \Throwable $error): void
+    {
+        try {
+            $this->journal?->log(
+                'core',
+                'security_alert_slot_failed',
+                'warning',
+                'Plafond des alertes de sécurité illisible : alerte envoyée sans réservation',
+                ['kind' => $kind, 'user_account_id' => $userAccountId, 'error_class' => $error::class],
+                $userAccountId
             );
         } catch (\Throwable) {
-            $this->journalFailure($userAccountId, $change, 'notification');
+            // Nothing left to report it to; the alert still goes out.
         }
     }
 
-    private function sendEmail(int $userAccountId, AccountSecurityChange $change, ?string $credentialLabel): void
+    private function journalPushDeviceAlertSent(int $userAccountId): void
+    {
+        try {
+            $this->journal?->log(
+                'core',
+                'push_device_alert_sent',
+                'info',
+                'Alerte « nouvel appareil de notification » envoyée au titulaire du compte',
+                [],
+                $userAccountId
+            );
+        } catch (\Throwable) {
+            // A record only: the budget is the slots, or, without them,
+            // uncounted — the next one is sent too, never the other way round.
+        }
+    }
+
+    /**
+     * Report $change to a list of ADDRESSES rather than to one account
+     * (issue #1531): a secondary address added to a member's record, or
+     * confirmed there, concerns everybody who can sign in as that member
+     * — the member's current addresses, whether or not each has ever
+     * signed in and so has an account — and the account that acted, which
+     * is not one of them under a temporary member addition (SECURITY.md
+     * §32).
+     *
+     * Each address gets the e-mail once, whatever its case or how many
+     * times it is listed. The account that acted, when there is one, gets
+     * the e-mail at its own address and the in-app notification; nobody
+     * else gets a notification, since an address is not an account.
+     * $detail is shown in the e-mail (the new address, for instance) and
+     * nowhere else. No journal entry: the action journals itself (see
+     * AccountSecurityChange::journalEntry()).
+     *
+     * Never throws, whatever fails inside: see the class docblock.
+     *
+     * @param list<string> $addresses
+     */
+    public function reportToAddresses(
+        array $addresses,
+        ?int $actorAccountId,
+        AccountSecurityChange $change,
+        ?string $detail = null
+    ): void {
+        $actorEmail = null;
+        if ($actorAccountId !== null) {
+            try {
+                $actorEmail = $this->userAccounts->findById($actorAccountId)?->email;
+            } catch (\Throwable) {
+                $actorEmail = null;
+            }
+        }
+
+        $recipients = [];
+        foreach ([...$addresses, $actorEmail ?? ''] as $address) {
+            $normalized = strtolower(trim($address));
+            if ($normalized !== '' && !in_array($normalized, $recipients, true)) {
+                $recipients[] = $normalized;
+            }
+        }
+
+        foreach ($recipients as $recipient) {
+            try {
+                $this->sendEmailTo($recipient, $change, $detail);
+            } catch (\Throwable) {
+                $this->journalFailure($actorAccountId, $change, 'email');
+            }
+        }
+
+        if ($actorAccountId !== null) {
+            $this->notify($actorAccountId, $change);
+        }
+    }
+
+    /** @return bool whether the notification was written */
+    private function notify(int $userAccountId, AccountSecurityChange $change): bool
+    {
+        if ($this->notifications === null) {
+            return false;
+        }
+        try {
+            $this->notifications->notify(
+                $userAccountId,
+                'Alerte de sécurité',
+                $change->label() . '. ' . $change->advice(),
+                $change->reviewPath()
+            );
+
+            return true;
+        } catch (\Throwable) {
+            $this->journalFailure($userAccountId, $change, 'notification');
+
+            return false;
+        }
+    }
+
+    /** @return bool whether an e-mail was handed to the transport */
+    private function sendEmail(int $userAccountId, AccountSecurityChange $change, ?string $credentialLabel): bool
     {
         $account = $this->userAccounts->findById($userAccountId);
         if ($account === null || $account->email === '') {
-            return;
+            return false;
         }
 
+        $this->sendEmailTo($account->email, $change, $credentialLabel);
+
+        return true;
+    }
+
+    private function sendEmailTo(string $to, AccountSecurityChange $change, ?string $credentialLabel): void
+    {
         $baseUrl = rtrim($this->baseUrl, '/');
         $email = $this->renderer->render(self::TEMPLATE_ID, [
             'site_name' => $this->siteName,
@@ -127,11 +423,12 @@ class AccountSecurityAlertService
             'changed_at' => AppClock::now()->format('d/m/Y à H:i'),
             'credential_label' => trim((string) $credentialLabel),
             'login_url' => $baseUrl . '/login',
-            'account_url' => $baseUrl . '/account',
+            'account_url' => $baseUrl . $change->reviewPath(),
+            'review_page' => $change->concernsSuperAdmins() ? 'la page « Comptes superadmin »' : '« Mon compte »',
         ]);
 
         $this->mailService->send(
-            to: $account->email,
+            to: $to,
             subject: $email->subject,
             bodyHtml: $email->bodyHtml,
             bodyText: $email->bodyText
@@ -142,7 +439,7 @@ class AccountSecurityAlertService
      * Never more than which alert and which channel: the reason is
      * MailService's to journal (it does), and the address is personal.
      */
-    private function journalFailure(int $userAccountId, AccountSecurityChange $change, string $channel): void
+    private function journalFailure(?int $userAccountId, AccountSecurityChange $change, string $channel): void
     {
         try {
             $this->journal?->log(

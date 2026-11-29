@@ -80,6 +80,7 @@ class RegistrationRequestControllerTest extends TestCase
     private EncryptionService $encryption;
     private SettingService $settingService;
     private RequestStatusService $statusService;
+    private \Core\Security\UserAccountRepository $accounts;
     private RequestEmailService $emailService;
     private RequestDecisionEmailController $emailController;
     private DecisionEmailService $decisionEmails;
@@ -228,7 +229,7 @@ class RegistrationRequestControllerTest extends TestCase
             $twig, $this->requestRepository, $ageBracketRepository, $sectionService, $feeCategoryRepository,
             $feeEstimationService, $statusService, $emailService, $migrationService, $memberRepository,
             $memberYearRepository, $scoutYearResolver, $scoutYearService, $memberService,
-            $decisionService
+            $decisionService, $this->accounts = new \Core\Security\UserAccountRepository($this->pdo, $encryption)
         );
         $this->emailController = new RequestDecisionEmailController(
             $twig,
@@ -516,6 +517,7 @@ class RegistrationRequestControllerTest extends TestCase
             $this->requestRepository->findById($id),
             'accept',
             'Fratrie confirmée par téléphone.',
+            null,
             null
         );
 
@@ -611,6 +613,176 @@ class RegistrationRequestControllerTest extends TestCase
             $this->assertStringNotContainsString('Famille difficile', (string) $row['description']);
             $this->assertStringNotContainsString('Famille difficile', (string) $row['context']);
         }
+    }
+
+    /**
+     * A chief signed in under a named account (issue #1456) — what the
+     * journal and « Dernière décision » must name.
+     */
+    private function signInAsChief(string $firstName = 'Akela', string $lastName = 'Martin'): int
+    {
+        $account = $this->accounts->create(strtolower($firstName) . '@example.be');
+        $this->accounts->updateProfile($account->id, $firstName, $lastName);
+        \Core\Security\AuthSession::login($account->id, strtolower($firstName) . '@example.be', 'admin');
+
+        return $account->id;
+    }
+
+    /**
+     * The account of every journal line of $eventType, oldest first.
+     *
+     * @return array<int, ?int>
+     */
+    private function journalAccounts(string $eventType): array
+    {
+        $stmt = $this->pdo->prepare('SELECT user_account_id FROM event_log WHERE event_type = ? ORDER BY id');
+        $stmt->execute([$eventType]);
+
+        return array_map(
+            static fn (mixed $id): ?int => $id !== null ? (int) $id : null,
+            $stmt->fetchAll(\PDO::FETCH_COLUMN)
+        );
+    }
+
+    /**
+     * Issue #1456: every status change taken from the fiche — accept, put
+     * back in the pending list, refuse, withdraw — journals the account
+     * that took it, and records it as the request's last decision.
+     */
+    public function testEveryStatusChangeOnTheFicheCarriesTheAccountThatTookIt(): void
+    {
+        $chiefId = $this->signInAsChief();
+        $id = $this->createRequest();
+        $params = ['id' => (string) $id];
+
+        $this->controller->accept(new Request('POST', "/config/inscriptions/demandes/{$id}/accept", [], $this->csrfBody(), [], []), $params);
+        $this->assertSame('accepted', $this->requestRepository->findById($id)->status);
+        $this->controller->revert(new Request('POST', "/config/inscriptions/demandes/{$id}/revert", [], $this->csrfBody(), [], []), $params);
+        $this->controller->refuse(new Request(
+            'POST', "/config/inscriptions/demandes/{$id}/refuse", [],
+            $this->csrfBody(['refusal_reason' => 'no_room']), [], []
+        ), $params);
+        $this->assertSame('refused', $this->requestRepository->findById($id)->status);
+        $this->controller->revert(new Request('POST', "/config/inscriptions/demandes/{$id}/revert", [], $this->csrfBody(), [], []), $params);
+        $this->controller->withdraw(new Request('POST', "/config/inscriptions/demandes/{$id}/withdraw", [], $this->csrfBody(), [], []), $params);
+
+        $this->assertSame(
+            array_fill(0, 5, $chiefId),
+            $this->journalAccounts('registration_request_status_changed')
+        );
+        $withdrawn = $this->requestRepository->findById($id);
+        $this->assertSame('withdrawn', $withdrawn->status);
+        $this->assertSame($chiefId, $withdrawn->decidedByUserAccountId);
+        $this->assertNotNull($withdrawn->decidedAt);
+        $this->assertFalse($withdrawn->lastDecisionIsAutomatic());
+    }
+
+    /**
+     * Issue #1456: the note saved on its own journals its author, and is
+     * no decision — the request's last decision stays what it was.
+     */
+    public function testSavingTheNoteJournalsItsAuthorAndIsNoDecision(): void
+    {
+        $chiefId = $this->signInAsChief();
+        $id = $this->createRequest();
+
+        $this->controller->saveNotes(new Request(
+            'POST', "/config/inscriptions/demandes/{$id}/notes", [],
+            $this->csrfBody(['internal_notes' => 'Rappeler lundi.']), [], []
+        ), ['id' => (string) $id]);
+
+        $this->assertSame([$chiefId], $this->journalAccounts('registration_request_note_saved'));
+        $saved = $this->requestRepository->findById($id);
+        $this->assertNull($saved->decidedAt);
+        $this->assertNull($saved->decidedByUserAccountId);
+    }
+
+    /**
+     * Issue #1456: the manual Desk link journals who linked. Linking a
+     * request that was not accepted makes it an acceptance, recorded as
+     * the last decision; linking an accepted one carries out the
+     * acceptance and leaves its author in place.
+     */
+    public function testTheManualLinkJournalsItsAuthorAndRecordsADecisionOnlyWhenItMakesOne(): void
+    {
+        $chiefId = $this->signInAsChief();
+        RegistrationTestHelper::insertMember($this->pdo, 'DESK7');
+        RegistrationTestHelper::insertMember($this->pdo, 'DESK8');
+        $pending = $this->createRequest();
+        $accepted = $this->createRequest('2020-07-01');
+        $acceptedAt = new \DateTimeImmutable('2026-10-01 09:15:00');
+        $this->requestRepository->updateStatus(
+            $accepted,
+            'accepted',
+            null,
+            null,
+            new \Modules\Registration\Repository\DecisionAuthor(null, $acceptedAt)
+        );
+
+        foreach ([$pending => 'DESK7', $accepted => 'DESK8'] as $id => $deskId) {
+            $this->controller->link(new Request(
+                'POST', "/config/inscriptions/demandes/{$id}/link", [],
+                $this->csrfBody(['desk_id' => $deskId]), [], []
+            ), ['id' => (string) $id]);
+        }
+
+        $this->assertSame([$chiefId, $chiefId], $this->journalAccounts('registration_request_migrated'));
+        $linkedPending = $this->requestRepository->findById($pending);
+        $this->assertSame('encoded', $linkedPending->status);
+        $this->assertSame($chiefId, $linkedPending->decidedByUserAccountId);
+        $this->assertNotNull($linkedPending->decidedAt);
+        $linkedAccepted = $this->requestRepository->findById($accepted);
+        $this->assertSame('encoded', $linkedAccepted->status);
+        $this->assertNull($linkedAccepted->decidedByUserAccountId);
+        $this->assertEquals($acceptedAt, $linkedAccepted->decidedAt);
+    }
+
+    /**
+     * Issue #1456: « Dernière décision » names the account by its first
+     * and last name, with the date and time of the decision.
+     */
+    public function testTheFicheShowsWhoTookTheLastDecisionAndWhen(): void
+    {
+        $this->signInAsChief('Akela', 'Martin');
+        $id = $this->createRequest();
+        $this->controller->refuse(new Request(
+            'POST', "/config/inscriptions/demandes/{$id}/refuse", [],
+            $this->csrfBody(['refusal_reason' => 'other']), [], []
+        ), ['id' => (string) $id]);
+        $decidedAt = $this->requestRepository->findById($id)->decidedAt;
+        $this->assertNotNull($decidedAt);
+
+        $this->assertMatchesRegularExpression(
+            '#Dernière décision le ' . preg_quote($decidedAt->format('d/m/Y à H:i'), '#') . ',\s*par Akela Martin\s*</p>#u',
+            $this->show($id)
+        );
+    }
+
+    /**
+     * Issue #1456: a decision the site took itself — a date, no account —
+     * reads « automatique ».
+     */
+    public function testAnAutomaticAcceptanceReadsAutomatiqueOnTheFiche(): void
+    {
+        $id = $this->createRequest();
+        $this->statusService->accept($this->requestRepository->findById($id), null, true);
+
+        $accepted = $this->requestRepository->findById($id);
+        $this->assertTrue($accepted->lastDecisionIsAutomatic());
+        $this->assertSame([null], $this->journalAccounts('registration_request_status_changed'));
+        $this->assertMatchesRegularExpression(
+            '#Dernière décision le ' . preg_quote($accepted->decidedAt->format('d/m/Y à H:i'), '#')
+                . ',\s*automatique\s*</p>#u',
+            $this->show($id)
+        );
+    }
+
+    /** Issue #1456: a request nobody decided shows no « Dernière décision ». */
+    public function testARequestNeverDecidedShowsNoLastDecision(): void
+    {
+        $id = $this->createRequest();
+
+        $this->assertStringNotContainsString('Dernière décision', $this->show($id));
     }
 
     private function show(int $id): string
@@ -854,7 +1026,7 @@ class RegistrationRequestControllerTest extends TestCase
             $this->requestRepository->findById($id),
             new \DateTimeImmutable('+1 day')
         );
-        $this->statusService->refuse($this->requestRepository->findById($id), 'other');
+        $this->statusService->refuse($this->requestRepository->findById($id), 'other', null);
 
         $block = $this->emailBlock($id);
 
@@ -1079,7 +1251,7 @@ class RegistrationRequestControllerTest extends TestCase
     {
         $id = $this->createRequest();
         $this->writeBodies();
-        $this->statusService->refuse($this->requestRepository->findById($id), 'no_room');
+        $this->statusService->refuse($this->requestRepository->findById($id), 'no_room', null);
 
         $this->assertStringContainsString('E-mail de refus', $this->emailBlock($id));
         $this->emailAction($id, 'sendNow');
@@ -1481,7 +1653,7 @@ class RegistrationRequestControllerTest extends TestCase
         $id = $this->acceptedRequest();
         $this->writeBodies();
         $this->decisionEmails->schedule($this->requestRepository->findById($id), new \DateTimeImmutable('+1 day'));
-        $this->statusService->refuse($this->requestRepository->findById($id), 'other');
+        $this->statusService->refuse($this->requestRepository->findById($id), 'other', null);
         RegistrationTestHelper::enableAutomaticDecisionEmails($this->settingService, 24);
 
         $block = $this->emailBlock($id);

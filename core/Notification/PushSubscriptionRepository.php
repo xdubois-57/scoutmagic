@@ -44,6 +44,35 @@ class PushSubscriptionRepository
         return array_map([$this, 'hydrate'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
     }
 
+    /**
+     * Every account that has at least one subscribed device, in one query
+     * and without decrypting anything — what a type that must leave the
+     * site asks to tell « push is on » from « push can actually arrive »
+     * (issue #1579), for every candidate at once rather than one lookup
+     * per account.
+     *
+     * @return array<int, true> user_account_id => true
+     */
+    public function findUserAccountIdsWithSubscription(): array
+    {
+        $stmt = $this->pdo->query('SELECT DISTINCT user_account_id FROM push_subscriptions');
+        $ids = [];
+        foreach ($stmt !== false ? $stmt->fetchAll(\PDO::FETCH_COLUMN) : [] as $id) {
+            $ids[(int) $id] = true;
+        }
+
+        return $ids;
+    }
+
+    /** Whether this one account has at least one subscribed device. */
+    public function hasAnyForUser(int $userAccountId): bool
+    {
+        $stmt = $this->pdo->prepare('SELECT 1 FROM push_subscriptions WHERE user_account_id = ? LIMIT 1');
+        $stmt->execute([$userAccountId]);
+
+        return $stmt->fetchColumn() !== false;
+    }
+
     public function findById(int $id): ?PushSubscription
     {
         $stmt = $this->pdo->prepare('SELECT * FROM push_subscriptions WHERE id = ?');
@@ -152,10 +181,15 @@ class PushSubscriptionRepository
         return $this->encryption->blindIndex($userAccountId . '|' . $stamp, self::RECIPIENT_TAG_PURPOSE);
     }
 
-    public function deleteAllForUser(int $userAccountId): void
+    /**
+     * @return int how many rows were removed
+     */
+    public function deleteAllForUser(int $userAccountId): int
     {
         $stmt = $this->pdo->prepare('DELETE FROM push_subscriptions WHERE user_account_id = ?');
         $stmt->execute([$userAccountId]);
+
+        return $stmt->rowCount();
     }
 
     /**

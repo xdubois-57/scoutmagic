@@ -465,6 +465,68 @@ class PasswordResetServiceTest extends TestCase
     }
 
     /**
+     * Issue #1531: after a reset the account has no push subscription
+     * left — a registered endpoint received every notification's title and
+     * excerpt, and nothing used to remove it.
+     */
+    public function testResetPasswordLeavesTheAccountWithNoPushSubscription(): void
+    {
+        $account = $this->userRepo->create('push@test.com');
+        $subscriptions = new \Core\Notification\PushSubscriptionRepository($this->pdo, $this->encryption);
+        $this->service->setAccessRevoker(new \Core\Security\AccountAccessRevoker(
+            new \Core\Security\WebAuthnCredentialRepository($this->pdo),
+            new \Core\Contact\Device\DeviceCredentialRepository($this->pdo),
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo)),
+            \Tests\Core\Notification\NotificationServiceFactory::overTestDatabase($this->pdo, $this->encryption)
+        ));
+        $subscriptions->create($account->id, 'https://collector.example/endpoint', 'auth', 'p256dh', null);
+
+        $this->service->requestReset('push@test.com');
+        [$id, $raw] = $this->tokenFromCapturedUrl();
+
+        $this->assertTrue($this->service->resetPassword($id, $raw, 'MyNewSecureP@ss1'));
+        $this->assertSame([], $subscriptions->findByUserAccountId($account->id));
+    }
+
+    /**
+     * Issue #1531: the secondary addresses the holder ticked go, through
+     * the service that lists them for the account — and only once the
+     * reset has gone through.
+     */
+    public function testResetPasswordRemovesTheTickedSecondaryAddressesOnly(): void
+    {
+        $this->userRepo->create('parent@test.com');
+        $secondary = $this->createMock(\Core\Member\AccountSecondaryEmailService::class);
+        $secondary->expects($this->once())
+            ->method('removeForAccount')
+            ->with('parent@test.com', [41], $this->isInt());
+        $this->service->setSecondaryEmails($secondary);
+
+        $this->service->requestReset('parent@test.com');
+        [$id, $raw] = $this->tokenFromCapturedUrl();
+
+        $this->assertFalse($this->service->resetPassword($id, $raw, 'weak', [], [], [41]), 'refused: nothing removed');
+        $this->assertTrue($this->service->resetPassword($id, $raw, 'MyNewSecureP@ss1', [], [], [41]));
+    }
+
+    public function testSecondaryEmailsForTokenNeedsAValidToken(): void
+    {
+        $this->userRepo->create('listing@test.com');
+        $secondary = $this->createStub(\Core\Member\AccountSecondaryEmailService::class);
+        $listed = [
+            ['id' => 3, 'email' => 'x@example.com', 'status' => 'valid', 'member_id' => 9, 'member_name' => 'Léa'],
+        ];
+        $secondary->method('listForAccount')->willReturn($listed);
+        $this->service->setSecondaryEmails($secondary);
+
+        $this->service->requestReset('listing@test.com');
+        [$id, $raw] = $this->tokenFromCapturedUrl();
+
+        $this->assertNull($this->service->secondaryEmailsForToken($id, 'wrong'));
+        $this->assertSame($listed, $this->service->secondaryEmailsForToken($id, $raw));
+    }
+
+    /**
      * @return array{0: int, 1: string}
      */
     private function tokenFromCapturedUrl(): array

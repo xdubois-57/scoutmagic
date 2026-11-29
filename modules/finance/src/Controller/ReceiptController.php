@@ -69,7 +69,14 @@ class ReceiptController extends AbstractController
          * filed there (#1342, decision 8). Null: no line is shown, which is
          * what the screen showed before.
          */
-        private ?\Modules\Finance\Repository\ReceiptMailSourceRepository $mailSources = null
+        private ?\Modules\Finance\Repository\ReceiptMailSourceRepository $mailSources = null,
+        /**
+         * The matches finance only proposed for a receipt nobody vouched
+         * for (#1526), answered in the same « Courrier à trier » block. Null:
+         * no such row is shown and none can be answered — the matcher then
+         * records none either, since it is built from the same repository.
+         */
+        private ?\Modules\Finance\Service\ReceiptMatchProposalService $matchProposals = null
     ) {
     }
 
@@ -217,6 +224,122 @@ class ReceiptController extends AbstractController
     }
 
     /**
+     * POST /finance/receipts/rapprochement/{id}/confirmation — a treasurer
+     * says this receipt from the mail is that movement's (#1526): filed on
+     * the movement's account if it had none, then associated, exactly as
+     * the automatic path would have.
+     *
+     * @param array<string, string> $params
+     */
+    public function confirmMatchProposal(Request $request, array $params): Response
+    {
+        return $this->decideMatchProposal($params, true, $request);
+    }
+
+    /**
+     * POST /finance/receipts/rapprochement/{id}/rejet — not that movement:
+     * never proposed to this receipt again.
+     *
+     * @param array<string, string> $params
+     */
+    public function refuseMatchProposal(Request $request, array $params): Response
+    {
+        return $this->decideMatchProposal($params, false, $request);
+    }
+
+    /**
+     * @param array<string, string> $params
+     */
+    private function decideMatchProposal(array $params, bool $confirm, Request $request): Response
+    {
+        if (($guard = $this->guardCsrf($request, '/finance/receipts')) !== null) {
+            return $guard;
+        }
+
+        if ($this->matchProposals === null) {
+            return $this->notFound();
+        }
+
+        $role = Role::fromString(AuthSession::getRole());
+        $visibleAccountIds = array_map(
+            static fn($account): int => $account->id,
+            $this->financeService->getAccountsForUser($role)
+        );
+        $maySortThePile = $this->financeService->isUnassignedReceiptVisibleTo($role);
+        $proposalId = (int) ($params['id'] ?? 0);
+
+        // Scoped to what this session reaches, both ends: an id outside it
+        // answers like one that does not exist (SECURITY.md §3).
+        $done = $confirm
+            ? $this->matchProposals->confirm(
+                $proposalId,
+                $visibleAccountIds,
+                $maySortThePile,
+                AuthSession::getUserAccountId()
+            )
+            : $this->matchProposals->refuse(
+                $proposalId,
+                $visibleAccountIds,
+                $maySortThePile,
+                AuthSession::getUserAccountId()
+            );
+
+        $said = $confirm ? 'Rapprochement confirmé : le reçu est associé au mouvement.' : 'Rapprochement refusé.';
+        FlashMessage::set($done ? 'success' : 'error', $done ? $said : 'Cette proposition n\'existe plus.');
+
+        return $this->redirect('/finance/receipts');
+    }
+
+    /**
+     * The proposed matches this session may answer, each with the movement
+     * described as the movements list describes it.
+     *
+     * The movement's description is computed from what is ASSOCIATED with
+     * it, and the proposed receipt is not: nothing the document says — its
+     * merchant, its description — reaches the movement until a treasurer
+     * confirms (#1526).
+     *
+     * @param \Modules\Finance\Repository\Account[] $accounts
+     * @return list<array{
+     *     id: int,
+     *     method: string,
+     *     receipt: Attachment,
+     *     movement: Transaction,
+     *     account_name: string,
+     *     description: string
+     * }>
+     */
+    private function matchProposalRows(array $accounts, bool $maySortThePile): array
+    {
+        if ($this->matchProposals === null || ($accounts === [] && !$maySortThePile)) {
+            return [];
+        }
+
+        $names = [];
+        foreach ($accounts as $account) {
+            $names[$account->id] = $account->name;
+        }
+
+        $pending = $this->matchProposals->pendingFor(array_keys($names), $maySortThePile);
+        if ($pending === []) {
+            return [];
+        }
+
+        $presented = $this->descriptions->present(
+            array_map(static fn(array $row): Transaction => $row['movement'], $pending),
+            $names
+        );
+
+        return array_map(
+            static fn(array $row): array => $row + [
+                'account_name' => $names[$row['movement']->accountId] ?? '',
+                'description' => $presented[$row['movement']->id]['description'] ?? $row['movement']->label,
+            ],
+            $pending
+        );
+    }
+
+    /**
      * @param array<string, string> $params
      */
     public function list(Request $request, array $params): Response
@@ -260,6 +383,7 @@ class ReceiptController extends AbstractController
             'selected_key' => $account === null ? self::UNASSIGNED_KEY : $account->id,
             'may_sort_the_pile' => $maySortThePile,
             'mail_propositions' => $this->mailPropositions(self::mailReferences($accounts, $maySortThePile)),
+            'match_proposals' => $this->matchProposalRows($accounts, $maySortThePile),
             'unassigned_count' => $unassignedCount,
             'rows' => $this->buildRows($accountId, $pendingOnly, $search, $page),
             'pending_only' => $pendingOnly,
@@ -361,7 +485,10 @@ class ReceiptController extends AbstractController
                     'suggested_label' => $row['attachment']->suggestedLabel,
                     'suggested_description' => $row['attachment']->suggestedDescription,
                     'suggested_source' => $row['attachment']->suggestedSource,
-                    'matching_ai_attempted' => $row['attachment']->matchingAiAttemptedAt !== null,
+                    // « IA : aucun mouvement trouvé » — not while a movement
+                    // the model or the rules found waits for a treasurer.
+                    'matching_ai_attempted' => $row['attachment']->matchingAiAttemptedAt !== null
+                        && !$row['has_proposal'],
                     'is_pending' => $row['is_pending'],
                     'movement_count' => $row['movement_count'],
                     // Where a receipt from the mail came from — the same line
@@ -418,7 +545,13 @@ class ReceiptController extends AbstractController
     }
 
     /**
-     * @return array<int, array{attachment: Attachment, movement_count: int, is_pending: bool, origin: ?string}>
+     * @return array<int, array{
+     *     attachment: Attachment,
+     *     movement_count: int,
+     *     is_pending: bool,
+     *     has_proposal: bool,
+     *     origin: ?string
+     * }>
      */
     private function buildRows(?int $accountId, bool $pendingOnly, string $search, int $page): array
     {
@@ -430,16 +563,18 @@ class ReceiptController extends AbstractController
             ($page - 1) * self::PER_PAGE
         );
 
-        $origins = $this->mailSources?->originsFor(array_map(
-            static fn(array $row): int => $row['attachment']->id,
-            $results
-        )) ?? [];
+        $ids = array_map(static fn(array $row): int => $row['attachment']->id, $results);
+        $origins = $this->mailSources?->originsFor($ids) ?? [];
+        // A proposal waiting is a movement found (#1526): « IA : aucun
+        // mouvement trouvé » would say the opposite about it.
+        $proposed = $this->matchProposals?->withLiveProposal($ids) ?? [];
 
         return array_map(
             fn(array $row) => [
                 'attachment' => $row['attachment'],
                 'movement_count' => $row['movement_count'],
                 'is_pending' => $row['movement_count'] === 0,
+                'has_proposal' => isset($proposed[$row['attachment']->id]),
                 'origin' => isset($origins[$row['attachment']->id])
                     ? (self::ORIGIN_LABELS[$origins[$row['attachment']->id]['reason']] ?? self::ORIGIN_FALLBACK)
                     : null,

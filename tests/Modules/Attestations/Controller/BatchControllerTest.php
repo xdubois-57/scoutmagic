@@ -673,6 +673,115 @@ class BatchControllerTest extends TestCase
         $this->assertStringContainsString('bien déposée sur la page du membre', $body);
     }
 
+    // --- resuming a stopped send (issue #1447) ---------------------------
+
+    private function resumeRequest(string $token): \Core\Http\Response
+    {
+        return $this->frontController()->handle(new Request(
+            'POST',
+            '/admin/attestations/' . $this->batchId . '/relancer-envoi',
+            [],
+            ['_csrf_token' => $token],
+            [],
+            []
+        ));
+    }
+
+    /** The chain past its cap: asked for, its only row failed, nothing queued. */
+    private function stopTheSend(): void
+    {
+        $this->publishMargaux();
+        $this->notifyRequest(CsrfGuard::generateToken());
+        $this->pdo->exec("UPDATE scheduled_actions SET status = 'failed'");
+    }
+
+    /** @return int how many rows of the chain are queued or running */
+    private function liveRuns(): int
+    {
+        return (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM scheduled_actions WHERE status IN ('pending', 'processing')"
+        )->fetchColumn();
+    }
+
+    /**
+     * « Envoi en cours » would be a lie once nothing is queued to finish
+     * the send: the screen says it stopped, how many are left, and offers
+     * the one gesture that picks it up.
+     */
+    public function testAStoppedSendOffersToResumeItAndSaysHowManyRemain(): void
+    {
+        $this->stopTheSend();
+
+        $body = $this->body();
+
+        $this->assertStringContainsString('Envoi interrompu', $body);
+        $this->assertStringContainsString('1 attestation</strong> reste à envoyer', $body);
+        $this->assertStringContainsString('/admin/attestations/' . $this->batchId . '/relancer-envoi', $body);
+        $this->assertStringContainsString("Reprendre l'envoi", $body);
+        $this->assertStringNotContainsString('Envoi en cours depuis', $body);
+    }
+
+    /** While a slice is queued or running, there is nothing to resume. */
+    public function testASendInProgressOffersNoResume(): void
+    {
+        $this->publishMargaux();
+        $this->notifyRequest(CsrfGuard::generateToken());
+
+        foreach (['pending', 'processing'] as $status) {
+            $this->pdo->prepare('UPDATE scheduled_actions SET status = ?')->execute([$status]);
+            $body = $this->body();
+            $this->assertStringContainsString('Envoi en cours depuis', $body, $status);
+            $this->assertStringNotContainsString('relancer-envoi', $body, $status);
+        }
+    }
+
+    public function testResumingThroughTheRouteQueuesOneRunAndStopsOffering(): void
+    {
+        $this->stopTheSend();
+
+        $response = $this->resumeRequest(CsrfGuard::generateToken());
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('/admin/attestations/' . $this->batchId, $response->getHeaders()['Location'] ?? null);
+        $this->assertSame(1, $this->liveRuns());
+        $flash = FlashMessage::get();
+        $this->assertSame('success', $flash['type'] ?? null);
+        $this->assertStringContainsString('Envoi repris', $flash['message'] ?? '');
+
+        $body = $this->body();
+        $this->assertStringContainsString('Envoi en cours depuis', $body);
+        $this->assertStringNotContainsString('Envoi interrompu', $body);
+    }
+
+    /** A double click, or a second tab: one chain, never two. */
+    public function testResumingTwiceThroughTheRouteQueuesOneRun(): void
+    {
+        $this->stopTheSend();
+
+        $this->resumeRequest(CsrfGuard::generateToken());
+        $this->resumeRequest(CsrfGuard::generateToken());
+
+        $this->assertSame(1, $this->liveRuns());
+        $flash = FlashMessage::get();
+        $this->assertSame('error', $flash['type'] ?? null);
+        $this->assertStringContainsString('déjà en cours', $flash['message'] ?? '');
+    }
+
+    public function testResumingWithoutAValidCsrfTokenQueuesNothing(): void
+    {
+        $this->stopTheSend();
+
+        $this->resumeRequest('invalide');
+
+        $this->assertSame(0, $this->liveRuns());
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM event_log WHERE event_type = 'certificates_distribution_resumed'"
+            )->fetchColumn()
+        );
+    }
+
     // --- taking the batch back -------------------------------------------
 
     private function resetRequest(string $token): \Core\Http\Response
@@ -837,6 +946,13 @@ class BatchControllerTest extends TestCase
         $router->addRoute('POST', '/admin/attestations/{id}/rattacher', BatchController::class, 'assign', 'admin');
         $router->addRoute('POST', '/admin/attestations/{id}/publier', BatchController::class, 'publish', 'admin');
         $router->addRoute('POST', '/admin/attestations/{id}/prevenir', BatchController::class, 'notify', 'admin');
+        $router->addRoute(
+            'POST',
+            '/admin/attestations/{id}/relancer-envoi',
+            BatchController::class,
+            'resumeDistribution',
+            'admin'
+        );
         $router->addRoute('POST', '/admin/attestations/{id}/reprendre', BatchController::class, 'resetBatch', 'admin');
 
         $configFile = sys_get_temp_dir() . '/test_attestations_batch_' . uniqid() . '.php';

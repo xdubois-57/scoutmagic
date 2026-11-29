@@ -41,10 +41,12 @@ use Modules\Finance\Repository\CampaignRowRepository;
  * unit's financial history, they were never temporary, and once the file
  * is gone they name nobody but by an internal identifier.
  *
- * Runs daily and reschedules itself in a `finally`, the same shape as
- * Core\Import\Task\PurgeImportsHandler: Core\Scheduler has no
- * first-class recurring task, so a run that fails must still put the next
- * one on the clock or the purge stops for good on its first bad day.
+ * Runs daily and reschedules itself whether the run succeeded or threw,
+ * through RecurringRun: Core\Scheduler has no first-class recurring task,
+ * so a run that fails must still put the next one on the clock or the
+ * purge stops for good on its first bad day — and the re-arm, which shares
+ * the run's connection, must not replace the run's own error with its own,
+ * which a re-arm in a bare `finally` does.
  */
 class PurgeCampaignFilesHandler implements TaskHandlerInterface
 {
@@ -53,65 +55,85 @@ class PurgeCampaignFilesHandler implements TaskHandlerInterface
     public const INTERVAL_SECONDS = 86400;
 
     /**
+     * Seed the chain — from the shared scheduler bootstrap, so on every
+     * request and every cron pass. An RGPD promise cannot hang off a
+     * superadmin opening « Configuration > Finances », which is where it
+     * used to be armed (issue #1445). seed() and not rearm(), see
+     * SchedulerService::seed().
+     */
+    public static function bootstrap(SchedulerService $scheduler): void
+    {
+        $scheduler->seedAfter('finance', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
+    }
+
+    /**
      * @param array<string, mixed> $payload
      */
     public function handle(array $payload, TaskContext $context): void
     {
         $pdo = $context->connection->getPdo();
 
-        try {
-            $retention = new ImportRetentionService(
-                $pdo,
-                new ImportJournalRepository($pdo),
-                new RosterSnapshotRepository($pdo),
-                new FileRepository($pdo),
-                new ScoutYearService($pdo),
-                $context->settings,
-                $context->journal,
-                $context->storagePath
-            );
-
-            $expiredYears = $retention->yearsBeyondRetention();
-            if ($expiredYears === []) {
-                return;
+        RecurringRun::run(
+            $context,
+            self::TASK_KEY,
+            fn() => $this->purge($context, $pdo),
+            static function () use ($pdo): void {
+                (new SchedulerService(new SchedulerRepository($pdo)))
+                    ->rearmAfter('finance', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
             }
+        );
+    }
 
-            $campaigns = new CampaignRepository($pdo);
-            $rows = new CampaignRowRepository($pdo, $context->encryption);
-            $storage = new EncryptedFileStorageService(
-                new FileRepository($pdo),
-                $context->encryption,
-                $context->storagePath
-            );
+    private function purge(TaskContext $context, \PDO $pdo): void
+    {
+        $retention = new ImportRetentionService(
+            $pdo,
+            new ImportJournalRepository($pdo),
+            new RosterSnapshotRepository($pdo),
+            new FileRepository($pdo),
+            new ScoutYearService($pdo),
+            $context->settings,
+            $context->journal,
+            $context->storagePath
+        );
 
-            $forgotten = 0;
-            foreach ($expiredYears as $scoutYearId) {
-                foreach ($campaigns->findByScoutYear($scoutYearId) as $campaign) {
-                    if ($campaign->sourceFileId === null && $campaign->mergeColumns === []) {
-                        continue; // already forgotten on an earlier run
-                    }
+        $expiredYears = $retention->yearsBeyondRetention();
+        if ($expiredYears === []) {
+            return;
+        }
 
-                    if ($campaign->sourceFileId !== null) {
-                        $storage->delete($campaign->sourceFileId);
-                    }
-                    $rows->forgetMergeDataForCampaign($campaign->id);
-                    $campaigns->forgetSourceFile($campaign->id);
-                    $forgotten++;
+        $campaigns = new CampaignRepository($pdo);
+        $rows = new CampaignRowRepository($pdo, $context->encryption);
+        $storage = new EncryptedFileStorageService(
+            new FileRepository($pdo),
+            $context->encryption,
+            $context->storagePath
+        );
+
+        $forgotten = 0;
+        foreach ($expiredYears as $scoutYearId) {
+            foreach ($campaigns->findByScoutYear($scoutYearId) as $campaign) {
+                if ($campaign->sourceFileId === null && $campaign->mergeColumns === []) {
+                    continue; // already forgotten on an earlier run
                 }
-            }
 
-            if ($forgotten > 0) {
-                $context->journal->log(
-                    'finance',
-                    'campaign_files_purged',
-                    'info',
-                    'Fichiers sources de campagnes supprimés au terme de leur durée de conservation',
-                    ['campaign_count' => $forgotten, 'scout_year_count' => count($expiredYears)]
-                );
+                if ($campaign->sourceFileId !== null) {
+                    $storage->delete($campaign->sourceFileId);
+                }
+                $rows->forgetMergeDataForCampaign($campaign->id);
+                $campaigns->forgetSourceFile($campaign->id);
+                $forgotten++;
             }
-        } finally {
-            $scheduler = new SchedulerService(new SchedulerRepository($pdo));
-            $scheduler->rearmAfter('finance', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
+        }
+
+        if ($forgotten > 0) {
+            $context->journal->log(
+                'finance',
+                'campaign_files_purged',
+                'info',
+                'Fichiers sources de campagnes supprimés au terme de leur durée de conservation',
+                ['campaign_count' => $forgotten, 'scout_year_count' => count($expiredYears)]
+            );
         }
     }
 }

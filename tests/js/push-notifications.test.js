@@ -86,4 +86,46 @@ describe('push-notifications.js — aria-checked stays in sync on programmatic .
         expect(toggle.checked).toBe(false);
         expect(toggle.getAttribute('aria-checked')).toBe('false');
     });
+    // Issue #1531: the switch says whether the server still sends to THIS
+    // browser — the page lists the SHA-256 of each registered endpoint and
+    // the browser looks for its own.
+    const sha256 = async (text) => {
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+        return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+    };
+    const listing = (hashes) => '<h3 id="push-devices-title" data-push-device-count="' + hashes.length
+        + '" data-push-device-hashes="' + hashes.join(' ') + '"></h3>';
+
+    it('reads as off when this browser was removed while another device stays registered', async () => {
+        getSubscription.mockResolvedValue({ endpoint: 'https://push.example/removed-here' });
+        document.body.insertAdjacentHTML('beforeend', listing([await sha256('https://push.example/other-phone')]));
+        await import('../../public/assets/js/push-notifications.js');
+        const toggle = document.getElementById('push-toggle');
+        await vi.waitFor(() => expect(getSubscription).toHaveBeenCalled());
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(toggle.checked).toBe(false);
+        expect(toggle.getAttribute('aria-checked')).toBe('false');
+    });
+
+    it('reads as off when the server holds no device for the account', async () => {
+        getSubscription.mockResolvedValue({ endpoint: 'https://push.example/stale' });
+        document.body.insertAdjacentHTML('beforeend', listing([]));
+        await import('../../public/assets/js/push-notifications.js');
+        const toggle = document.getElementById('push-toggle');
+        await vi.waitFor(() => expect(getSubscription).toHaveBeenCalled());
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(toggle.checked).toBe(false);
+    });
+
+    it('reads as on when this browser\'s own endpoint is among the registered ones', async () => {
+        getSubscription.mockResolvedValue({ endpoint: 'https://push.example/live' });
+        document.body.insertAdjacentHTML('beforeend', listing([
+            await sha256('https://push.example/other'),
+            await sha256('https://push.example/live'),
+        ]));
+        await import('../../public/assets/js/push-notifications.js');
+        const toggle = document.getElementById('push-toggle');
+        await vi.waitFor(() => expect(toggle.checked).toBe(true));
+        expect(toggle.getAttribute('aria-checked')).toBe('true');
+    });
 });

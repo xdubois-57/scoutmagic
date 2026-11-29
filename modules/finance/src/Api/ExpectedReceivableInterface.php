@@ -135,6 +135,10 @@ interface ExpectedReceivableInterface
      * receivable or of the rest of the account is ever handed out
      * (ReceivableMovement).
      *
+     * What movements since purged had paid and refunded comes first, as
+     * one entry each flagged `purged` (issue #1442), so the shares still
+     * add up to what getReceivableStanding() says arrived.
+     *
      * @return list<ReceivableMovement>
      */
     public function getReceivableMovements(string $sourceModule, int $receivableId): array;

@@ -123,7 +123,8 @@ class ExpenseReceiptService implements ExpenseReceiptInterface
         string $content,
         string $mimeType,
         string $originalFilename,
-        ?int $accountId
+        ?int $accountId,
+        bool $senderVouched = false
     ): int {
         // No actor to narrow against — see the interface for what stands
         // in their place. The account is still verified to EXIST and to be
@@ -137,7 +138,8 @@ class ExpenseReceiptService implements ExpenseReceiptInterface
                 $mimeType,
                 $originalFilename,
                 null,
-                true
+                true,
+                matchRequiresConfirmation: !$senderVouched
             )->fileId;
         }
 
@@ -155,7 +157,8 @@ class ExpenseReceiptService implements ExpenseReceiptInterface
             null,
             null,
             null,
-            true
+            true,
+            !$senderVouched
         )->fileId;
     }
 

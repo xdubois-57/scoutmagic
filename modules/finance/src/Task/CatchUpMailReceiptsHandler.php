@@ -12,6 +12,7 @@ use Core\Badge\BadgeRepository;
 use Core\Config\ScoutYearService;
 use Core\Config\SettingService;
 use Core\Database\Connection;
+use Core\Member\MemberEmailRepository;
 use Core\File\EncryptedFileStorageService;
 use Core\File\FileRepository;
 use Core\File\StoredFileReader;
@@ -20,9 +21,11 @@ use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
 use Modules\Finance\Mail\FinanceMessageConsumer;
 use Modules\Finance\Mail\MailReceiptFiler;
+use Modules\Finance\Mail\SenderTrust;
 use Modules\Finance\Mail\MailReceiptTrace;
 use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\AttachmentRepository;
+use Modules\Finance\Repository\SenderStaffRepository;
 use Modules\Finance\Repository\TransactionAttachmentRepository;
 use Modules\Finance\Repository\TransactionRepository;
 use Modules\Finance\Service\ExpenseReceiptService;
@@ -168,7 +171,19 @@ class CatchUpMailReceiptsHandler implements TaskHandlerInterface
             // ones that never said anything, and the row it records makes
             // every later pass skip them, so the line was never written at
             // all (#1406).
-            new MailReceiptTrace($context->journal)
+            new MailReceiptTrace($context->journal),
+            // Filed late, judged as on arrival (#1526): a receipt this walk
+            // files is matched to a movement on its own only for a verified
+            // From: of the staff of the year the message was received.
+            new SenderTrust(
+                new SenderStaffRepository(
+                    $pdo,
+                    $context->encryption,
+                    new MemberEmailRepository($pdo, $context->encryption),
+                    new BadgeRepository($pdo)
+                ),
+                new ScoutYearService($pdo)
+            )
         );
         // And says so when it cannot read, as both composition roots' readers
         // do: an attachment whose file is gone keeps this walk going, and a

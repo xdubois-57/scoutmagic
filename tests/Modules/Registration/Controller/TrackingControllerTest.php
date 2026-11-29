@@ -530,7 +530,7 @@ class TrackingControllerTest extends TestCase
         $this->assertNotNull($request);
         $journal = new JournalService(new JournalRepository($this->pdo));
 
-        (new RequestStatusService($this->requestRepository, $journal))->accept($request, automatic: true);
+        (new RequestStatusService($this->requestRepository, $journal))->accept($request, null, automatic: true);
         $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM event_log WHERE event_type = ? AND context LIKE ?');
         $stmt->execute(['registration_request_status_changed', '%"automatic":true%']);
         $marked = $stmt->fetchColumn();
@@ -586,7 +586,8 @@ class TrackingControllerTest extends TestCase
             $request,
             'refuse',
             $note,
-            \Modules\Registration\Repository\RegistrationRequest::REFUSAL_NO_ROOM
+            \Modules\Registration\Repository\RegistrationRequest::REFUSAL_NO_ROOM,
+            null
         );
         $this->assertSame($note, $this->requestRepository->findById($this->created['id'])?->internalNotes);
         $before = [$this->tokenView(), $this->linkedView()];

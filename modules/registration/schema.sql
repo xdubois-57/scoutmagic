@@ -153,11 +153,34 @@ CREATE TABLE registration_requests (
     -- FeeEstimationService so the household-size suggestion also counts
     -- accepted/encoded registration requests, not just existing members.
     address_normalized_blind_index CHAR(64) NULL,
+    -- Who took the request's last decision, and when (issue #1456) — what
+    -- the fiche shows under the status, so that « qui a refusé cette
+    -- demande ? » has an answer without reading the journal. Written in
+    -- the same statement as the status by every transition of Service\
+    -- RequestStatusService (accept, refuse, withdraw, revert to pending),
+    -- and by a manual Desk link that turns a request that was not
+    -- accepted into an encoded one (Service\MigrationService). Encoding an
+    -- ACCEPTED request — the automatic reconciliation, or a manual link —
+    -- leaves both alone: it carries out the acceptance, it is not a new
+    -- decision, and who accepted the child is what stays worth knowing.
+    --
+    -- decided_at set with no account is a decision the site took itself
+    -- (the automatic acceptance of the « Oui » requests, IT-10), shown as
+    -- « automatique ». Both NULL: no decision recorded — a pending request
+    -- never decided, a request decided before these columns existed, or
+    -- one imported from an old site (Service\RequestImportService), whose
+    -- author nobody knows. Accounts are deactivated, never deleted
+    -- (schema/core.sql, user_accounts.is_active), so ON DELETE SET NULL is
+    -- the integrity net of every other *_by column, not a path that runs.
+    decided_by_user_account_id INT UNSIGNED NULL,
+    decided_at DATETIME NULL,
     CONSTRAINT fk_rr_year FOREIGN KEY (scout_year_id) REFERENCES scout_years(id),
     CONSTRAINT fk_rr_section FOREIGN KEY (desired_section_id) REFERENCES sections(id),
     CONSTRAINT fk_rr_intended_section FOREIGN KEY (intended_section_id) REFERENCES sections(id),
     CONSTRAINT fk_rr_fee_category FOREIGN KEY (fee_category_id) REFERENCES fee_categories(id),
     CONSTRAINT fk_rr_linked_member FOREIGN KEY (linked_member_id) REFERENCES members(id),
+    CONSTRAINT fk_rr_decided_by FOREIGN KEY (decided_by_user_account_id)
+        REFERENCES user_accounts(id) ON DELETE SET NULL,
     INDEX idx_rr_email_blind (email_blind_index),
     INDEX idx_rr_name_dob_blind (name_dob_blind_index),
     INDEX idx_rr_year (scout_year_id),

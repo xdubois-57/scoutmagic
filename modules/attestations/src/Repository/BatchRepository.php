@@ -128,17 +128,23 @@ class BatchRepository
      * when the last message leaves: the screen has to stop saying
      * « familles non prévenues » the moment the gesture is made, or
      * somebody presses again.
+     *
+     * Returns whether THIS call set it: two presses racing past the
+     * caller's check must not both queue the send (issue #1447). Decided on
+     * `rowCount()`, which agrees on both engines because the statement
+     * changes the column it matches on — `BatchLineRepositoryOnMysqlTest`.
      */
-    public function markDistributionStarted(int $batchId): void
+    public function markDistributionStarted(int $batchId): bool
     {
         $stmt = $this->connection->getPdo()->prepare(
             'UPDATE attestation_batches SET distribution_started_at = ? WHERE id = ? AND distribution_started_at IS '
                 . 'NULL'
         );
         $stmt->execute([AppClock::now()->format('Y-m-d H:i:s'), $batchId]);
+
+        return $stmt->rowCount() === 1;
     }
 
-    /** Every line settled and the one notification sent. */
     /**
      * Take the batch off the list entirely.
      *
@@ -154,12 +160,36 @@ class BatchRepository
         $stmt->execute([$batchId]);
     }
 
-    public function markNotified(int $batchId): void
+    /**
+     * Close the send and take the final notification for this caller —
+     * BEFORE it is dispatched, never after (issue #1447).
+     *
+     * One conditional statement, and only the caller that moved
+     * `notified_at` off NULL may dispatch. Stamped afterwards, as it used
+     * to be, anything failing between a dispatch that went through and
+     * the stamp — the stamp itself during an outage, a dispatch that died
+     * halfway through its recipients — left the batch unfinished, and the
+     * re-armed slice or « Reprendre l'envoi » notified every account
+     * again. Claimed first, a second `finish()` (a resume racing a slice)
+     * finds it taken, and a dispatch that fails is journaled and not
+     * retried: the line-level rule (`BatchLineRepository::
+     * claimForDelivery()`), applied to the one notification.
+     *
+     * So `notified_at` reads « the send is closed and its notification
+     * was handed out », not « every account received it ».
+     *
+     * Decided on `rowCount()`: the statement changes the column it
+     * matches on, so MySQL's changed rows and SQLite's matched rows agree
+     * — `BatchLineRepositoryOnMysqlTest` holds it on the production engine.
+     */
+    public function claimNotification(int $batchId): bool
     {
         $stmt = $this->connection->getPdo()->prepare(
             'UPDATE attestation_batches SET notified_at = ? WHERE id = ? AND notified_at IS NULL'
         );
         $stmt->execute([AppClock::now()->format('Y-m-d H:i:s'), $batchId]);
+
+        return $stmt->rowCount() === 1;
     }
 
     /**

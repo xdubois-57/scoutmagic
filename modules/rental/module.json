@@ -744,6 +744,15 @@
       }
     },
     {
+      "path": "/mes-locations/{slug}/reservations/{id}/copie-signee/{documentId}",
+      "method": "GET",
+      "controller": "Modules\\Rental\\Controller\\RentalManagementController",
+      "action": "signedCopyForReview",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
       "path": "/mes-locations/{slug}/reservations/{id}/etat-des-lieux/liste.pdf",
       "method": "GET",
       "controller": "Modules\\Rental\\Controller\\RentalManagementController",

@@ -270,6 +270,8 @@ class RentalTestHelper
             source TEXT NOT NULL DEFAULT \'manual\',
             refused_at TEXT,
             refusal_reason TEXT,
+            review_file_id INTEGER,
+            review_flattened INTEGER,
             fingerprint TEXT,
             superseded_at TEXT,
             contract_document_id INTEGER,

@@ -42,12 +42,41 @@ use Modules\Finance\Service\TreasurerScope;
  */
 class ReconcileReceivablesHandler implements TaskHandlerInterface
 {
-    private const REFERENCE = 'nightly';
+    public const TASK_KEY = 'reconcile_receivables';
+    public const REFERENCE = 'nightly';
+
+    /** When the first run of a seeded chain is due: the next night, like every re-armed run. */
+    public const NEXT_RUN = 'tomorrow 04:00';
+
+    /**
+     * Seed the chain — from the shared scheduler bootstrap, so on every
+     * request and every cron pass, whether or not anybody ever opens
+     * « Configuration > Finances » (issue #1445). seed() and not rearm(),
+     * see SchedulerService::seed().
+     */
+    public static function bootstrap(SchedulerService $scheduler): void
+    {
+        $scheduler->seed('finance', self::TASK_KEY, self::REFERENCE, self::NEXT_RUN);
+    }
 
     /**
      * @param array<string, mixed> $payload
      */
     public function handle(array $payload, TaskContext $context): void
+    {
+        // Core\Scheduler has no first-class recurring task, so a run that
+        // throws must still put the next one on the clock, or the safety
+        // net is gone until somebody notices — without the re-arm hiding
+        // why the run failed (RecurringRun).
+        RecurringRun::run(
+            $context,
+            self::TASK_KEY,
+            fn() => $this->reconcileEveryAccount($context),
+            fn() => $this->scheduleNextRun($context)
+        );
+    }
+
+    private function reconcileEveryAccount(TaskContext $context): void
     {
         $pdo = $context->connection->getPdo();
 
@@ -63,7 +92,19 @@ class ReconcileReceivablesHandler implements TaskHandlerInterface
         $changed = 0;
         $accounts = 0;
         foreach ($accountRepository->findAllOrdered() as $account) {
-            $written = $service->reconcileAccount($account->id);
+            // One account at a time, each on its own: a receivable that
+            // cannot be read on one account must not leave every account
+            // after it unreconciled for the night — and, the night after,
+            // for the same reason.
+            try {
+                $written = $service->reconcileAccount($account->id);
+            } catch (\Throwable $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                self::journalAccountFailure($context, $account->id, $e);
+                continue;
+            }
             if ($written > 0) {
                 $changed += $written;
                 $accounts++;
@@ -89,24 +130,48 @@ class ReconcileReceivablesHandler implements TaskHandlerInterface
                 ['allocations' => $changed, 'accounts' => $accounts]
             );
         }
-
-        $this->scheduleNextRun($context);
     }
 
     private function scheduleNextRun(TaskContext $context): void
     {
         $schedulerService = new SchedulerService(new SchedulerRepository($context->connection->getPdo()));
 
-        $existing = $schedulerService->find('finance', 'reconcile_receivables', self::REFERENCE);
+        $existing = $schedulerService->find('finance', self::TASK_KEY, self::REFERENCE);
         if ($existing !== null && $existing['status'] === 'pending' && strtotime($existing['run_at']) > time()) {
             return;
         }
 
         $schedulerService->rearm(
             'finance',
-            'reconcile_receivables',
+            self::TASK_KEY,
             self::REFERENCE,
             new \DateTimeImmutable('tomorrow 04:00'),
         );
+    }
+
+    /**
+     * Said in the journal, and never at the price of the other accounts: a
+     * journal that cannot be written either — the same database trouble
+     * that failed this account, often — falls back to the PHP error log
+     * instead of ending the loop, as RecurringRun does for its own line.
+     */
+    private static function journalAccountFailure(TaskContext $context, int $accountId, \Throwable $failure): void
+    {
+        try {
+            $context->journal->log(
+                'finance',
+                'receivable_reconciliation_failed',
+                'error',
+                'Rapprochement nocturne des créances échoué pour un compte ; les autres comptes sont traités.',
+                ['account_id' => $accountId, 'error_class' => $failure::class]
+            );
+        } catch (\Throwable $journalFailure) {
+            error_log(sprintf(
+                'ScoutMagic finance: could not journal receivable_reconciliation_failed for account %d (%s; journal: %s)',
+                $accountId,
+                $failure::class,
+                $journalFailure::class
+            ));
+        }
     }
 }

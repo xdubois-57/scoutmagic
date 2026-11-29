@@ -210,7 +210,7 @@ class SendDecisionEmailsHandlerOnMysqlTest extends TestCase
             'postal_code' => '1000', 'city' => 'Ville', 'email' => strtolower($firstName) . '@example.com',
             'phone1' => '000', 'phone2' => null, 'remarks' => null,
         ], null, [])['id'];
-        (new RequestStatusService($this->requests, $journal))->accept($this->requests->findById($id));
+        (new RequestStatusService($this->requests, $journal))->accept($this->requests->findById($id), null);
 
         $decisionEmails = new DecisionEmailService($this->emails, $journal);
         $automation = new AutomaticDecisionEmailService(

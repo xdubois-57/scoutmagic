@@ -12,6 +12,7 @@ use Core\Http\Request;
 use Core\Http\Response;
 use Core\Journal\JournalService;
 use Core\Notification\NotificationService;
+use Core\Notification\PushDeviceRegistration;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Twig\Environment;
@@ -26,12 +27,34 @@ class PushSubscriptionController extends AbstractController
     public function __construct(
         protected Environment $twig,
         private NotificationService $notificationService,
-        private JournalService $journalService
+        private JournalService $journalService,
+        // Optional: with none, a new device registers in silence and
+        // unserialised, as it did before issue #1531.
+        private ?PushDeviceRegistration $registration = null
     ) {
     }
 
     /**
      * POST /api/push-subscription — registers this device.
+     *
+     * **A new device is announced to its holder** (issue #1531): every
+     * notification's title and excerpt goes to whatever endpoint is
+     * registered here, and an endpoint that is not a browser never runs
+     * the service worker's recipient check (SECURITY.md §19). An endpoint
+     * this account already holds — the same browser turning the switch
+     * on again — is not new, and says nothing. At most
+     * AccountSecurityAlertService::PUSH_DEVICE_ALERTS_PER_WINDOW alerts
+     * per account a day: past that the device is still registered and
+     * journaled, and the withheld alert is journaled instead.
+     *
+     * **Deliberately NOT gated on a recent login** (issue #1531, decision
+     * left to the maintainer): the server cannot tell a new device from a
+     * browser whose push service handed it a new endpoint. An endpoint is
+     * opaque and a renewal shares nothing with the old one; the browser's
+     * `pushsubscriptionchange` event, the one moment a renewal could carry
+     * its old endpoint as proof, is not fired by every browser, and this
+     * site does not handle it. Gating would therefore also gate the
+     * holder's own browser re-registering after a renewal.
      *
      * @param array<string, string> $params
      */
@@ -63,22 +86,24 @@ class PushSubscriptionController extends AbstractController
             return $this->json(['success' => false, 'error' => 'Non authentifié.'], 401);
         }
 
-        $this->notificationService->subscribe(
-            $userId,
-            $endpoint,
-            $authKey,
-            $p256dhKey,
-            $this->deviceLabelFromUserAgent($request)
-        );
+        $deviceLabel = $this->deviceLabelFromUserAgent($request);
 
-        $this->journalService->log(
-            'core',
-            'push_subscription_created',
-            'info',
-            'Souscription aux notifications push activée',
-            [],
-            $userId
-        );
+        // Registration, journal line (`security` for a device new to the
+        // account) and the bounded alert, serialised per account (issue
+        // #1531): see Core\Notification\PushDeviceRegistration.
+        if ($this->registration !== null) {
+            $this->registration->register($userId, $endpoint, $authKey, $p256dhKey, $deviceLabel);
+        } else {
+            $this->notificationService->subscribe($userId, $endpoint, $authKey, $p256dhKey, $deviceLabel);
+            $this->journalService->log(
+                'core',
+                'push_subscription_created',
+                'info',
+                'Souscription aux notifications push activée',
+                [],
+                $userId
+            );
+        }
 
         return $this->json(['success' => true]);
     }
@@ -122,7 +147,8 @@ class PushSubscriptionController extends AbstractController
     /**
      * Best-effort "browser sur OS" label from User-Agent (e.g. "Chrome sur
      * Android") — display-only, so a member can tell their devices apart
-     * in a future "Mes accès" list (push_subscriptions.device_label).
+     * in « Mon compte »'s list of notification devices
+     * (push_subscriptions.device_label, issue #1531).
      * Never parsed for anything security- or logic-relevant.
      */
     private function deviceLabelFromUserAgent(Request $request): ?string

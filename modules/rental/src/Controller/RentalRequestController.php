@@ -19,8 +19,10 @@ use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\Security\HumanCheck\HumanCheckService;
 use Core\Service\DateInput;
+use Core\Service\IntegerInput;
 use Core\View\EditableContentService;
 use Modules\Calendar\Api\IcsFeedBuilderInterface;
+use Modules\Rental\Availability\BookingConstraints;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Calendar\RenterFeedBuilder;
 use Modules\Rental\Pricing\PricingRequest;
@@ -194,7 +196,17 @@ class RentalRequestController extends AbstractController
                 throw new \Modules\Rental\Service\RentalException($e->getMessage(), 0, $e);
             }
 
-            $this->signedContractService->receiveCopy($booking, $asset, $fileId);
+            try {
+                $this->signedContractService->receiveCopy($booking, $asset, $fileId);
+            } catch (\Modules\Rental\Service\RentalException $e) {
+                // Refused under the lock — another copy sent at the same
+                // instant was filed first (#1538): the file just stored is
+                // listed nowhere and would stay on the disk for ever, a
+                // signed contract among them. The manager's path does the
+                // same.
+                $this->documentService?->discardUnusedUpload($fileId);
+                throw $e;
+            }
             FlashMessage::set(
                 'success',
                 'Votre copie signée est bien reçue. Nous la vérifions et vous renvoyons le contrat signé '
@@ -279,19 +291,26 @@ class RentalRequestController extends AbstractController
             return new Response('Not Found', 404);
         }
 
+        // The contacts and the emergency number on the same terms as the
+        // page (#1538): a confirmed booking's, never a mere request's.
+        $showsContacts = $booking->showsRenterContacts(new \DateTimeImmutable());
         $scoutYearId = (int) $this->scoutYearService->getCurrentYear()['id'];
         $event = $this->renterFeedBuilder->build(
             $booking,
             $asset,
             $token,
-            $this->managerService->listRenterContactsForAsset($asset->id, $scoutYearId)
+            $showsContacts ? $this->managerService->listRenterContactsForAsset($asset->id, $scoutYearId) : [],
+            $showsContacts
         );
 
         return (new Response(
             $this->icsBuilder->buildVirtualCalendar($this->renterFeedBuilder->calendarName($booking), [$event])
         ))
             ->setHeader('Content-Type', 'text/calendar; charset=utf-8')
-            ->setHeader('Content-Disposition', 'attachment; filename="location.ics"');
+            ->setHeader('Content-Disposition', 'attachment; filename="location.ics"')
+            // Its address carries the tracking token, its body the contacts:
+            // no shared cache keeps a copy.
+            ->setHeader('Cache-Control', 'private, no-store');
     }
 
     /**
@@ -349,12 +368,25 @@ class RentalRequestController extends AbstractController
 
         $arrival = (string) $request->getBody('arrival', '');
         $departure = (string) $request->getBody('departure', '');
-        $persons = max(0, (int) $request->getBody('persons', 0));
-        $units = max(1, (int) $request->getBody('units', 1));
+        // Bounded before they reach the price arithmetic (#1538): an
+        // unbounded product of nights, people and units overflowed it.
+        // A blank field is the default, as it always was.
+        $persons = self::boundedOr($request->getBody('persons', ''), 0, BookingConstraints::MAX_PERSONS);
+        $units = self::boundedOr($request->getBody('units', ''), 1, BookingConstraints::MAX_UNITS);
         $categoryId = (string) $request->getBody('category', '');
 
         if (!Support::isDate($arrival) || !Support::isDate($departure)) {
             return $this->renderForm($asset, $request, ['Les dates ne sont pas valides.']);
+        }
+        if ($persons === null || $units === null) {
+            return $this->renderForm($asset, $request, [
+                $persons === null
+                    ? sprintf(
+                        'Le nombre de participants doit être compris entre 0 et %d.',
+                        BookingConstraints::MAX_PERSONS
+                    )
+                    : 'La quantité demandée doit être un nombre entier d\'au moins 1.',
+            ]);
         }
 
         // Availability and the booking rules are re-checked SERVER-SIDE, on
@@ -514,6 +546,7 @@ class RentalRequestController extends AbstractController
         }
 
         $scoutYearId = (int) $this->scoutYearService->getCurrentYear()['id'];
+        $showsContacts = $booking->showsRenterContacts(new \DateTimeImmutable());
 
         return $this->render('@rental/public/tracking.html.twig', [
             'booking' => $booking,
@@ -532,10 +565,15 @@ class RentalRequestController extends AbstractController
             // Only the managers explicitly flagged as renter contacts, and
             // the filter is in SQL rather than in the template: a template
             // that forgot the condition would hand every manager's details
-            // to an external renter (§6.3, §6.6).
-            'renter_contacts' => $this->managerService->listRenterContactsForAsset($asset->id, $scoutYearId),
-            // Shown only here, never publicly (§6.6).
-            'emergency_phone' => $asset->emergencyPhone,
+            // to an external renter (§6.3, §6.6). And only to the renter of
+            // a confirmed booking (#1538): anyone who fills in the form
+            // lands here — not even loaded before that.
+            'renter_contacts' => $showsContacts
+                ? $this->managerService->listRenterContactsForAsset($asset->id, $scoutYearId)
+                : [],
+            // Shown only here, never publicly (§6.6), and on the same terms.
+            'emergency_phone' => $showsContacts ? $asset->emergencyPhone : null,
+            'shows_contacts' => $showsContacts,
             // Internal comments are deliberately absent — the tracking page
             // does not even load them, which is a stronger guarantee than a
             // template remembering to hide them. Nor does it offer the
@@ -915,5 +953,11 @@ class RentalRequestController extends AbstractController
     private function privacyVersion(): string
     {
         return substr(RentalBookingService::hashAcceptedText($this->privacyText()), 0, 12);
+    }
+
+    /** $min for a blank field, the whole number within [$min, $max] otherwise, null for anything else. */
+    private static function boundedOr(mixed $value, int $min, int $max): ?int
+    {
+        return trim((string) $value) === '' ? $min : IntegerInput::bounded($value, $min, $max);
     }
 }

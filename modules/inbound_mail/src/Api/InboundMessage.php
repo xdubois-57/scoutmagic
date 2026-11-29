@@ -85,7 +85,17 @@ class InboundMessage
          * false here as « se présente comme X ». Defaults to false: fail
          * closed. Always true for a message the box itself sent.
          */
-        public readonly bool $senderVerified = false
+        public readonly bool $senderVerified = false,
+        /**
+         * When this site stored the message — its reception, as against
+         * `$sentAt`, which is the sender's own `Date:` header and says
+         * whatever the sender wrote (#1526). A consumer that asks « who was
+         * this sender ON THE DAY » asks it of this date, or a back-dated
+         * message lands in a year of the sender's choosing. Null where the
+         * message was not read from storage (a test, a hand-built value):
+         * a caller then uses its own « now ».
+         */
+        public readonly ?\DateTimeImmutable $receivedAt = null
     ) {
     }
 

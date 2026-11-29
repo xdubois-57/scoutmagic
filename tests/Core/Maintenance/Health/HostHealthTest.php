@@ -30,7 +30,7 @@ final class HostHealthTest extends TestCase
         $this->assertSame(
             [
                 'cron', 'secure_connection', 'installer_files', 'shell_web', 'shell_cron', 'ffmpeg',
-                'pdf_compression', 'archive_encryption', 'sodium', 'gd', 'mail', 'php', 'database', 'storage',
+                'pdf_compression', 'site_ghostscript', 'archive_encryption', 'sodium', 'gd', 'mail', 'php', 'database', 'storage',
             ],
             array_map(static fn(HostCheck $c): string => $c->key, $checks)
         );
@@ -58,6 +58,7 @@ final class HostHealthTest extends TestCase
             storageWritable: false,
             lastInsecureAccessAt: self::NOW - 60,
             installerLeftovers: ['token.php'],
+            siteGhostscript: false,
         ));
 
         foreach ($checks as $check) {
@@ -162,7 +163,11 @@ final class HostHealthTest extends TestCase
         // neutral line, not « Dégradé » beside « Rien à demander ».
         $this->assertSame(HostCheck::STATE_OK, $web->state);
         $this->assertStringContainsString('aucune sortie, code 127', $web->status);
-        $this->assertStringContainsString('sans conséquence', $web->status);
+        $this->assertStringContainsString('le PHP du cron exécute les commandes', $web->status);
+        // Not « sans conséquence »: countersigning a rental contract runs
+        // here, and its own line says what it lacks (#1532).
+        $this->assertStringNotContainsString('sans conséquence', $web->status . $web->consequence);
+        $this->assertStringContainsString('Ghostscript (PHP du site)', $web->consequence);
         $this->assertSame('', $web->ask);
         $this->assertStringContainsString('compression des PDF', $web->consequence);
         $this->assertStringNotContainsString('Rien à demander', $web->consequence);
@@ -513,6 +518,7 @@ final class HostHealthTest extends TestCase
         bool $defaultCron = true,
         ?int $lastInsecureAccessAt = null,
         array $installerLeftovers = [],
+        ?bool $siteGhostscript = true,
     ): HostFacts {
         return new HostFacts(
             $cron ?? new CronStatus(CronStatus::STATE_ACTIVE, self::NOW - 30, self::NOW - 30, 60, self::NOW),
@@ -532,6 +538,33 @@ final class HostHealthTest extends TestCase
             $lastInsecureAccessAt,
             self::NOW,
             $installerLeftovers,
+            $siteGhostscript,
+        );
+    }
+
+    /**
+     * Ghostscript for the site's own PHP (#1532): what countersigns a
+     * rental contract runs in a request, so the cron's compression line
+     * cannot answer for it. Missing, it degrades and says what the manager
+     * then has to do; it never blocks.
+     */
+    public function testGhostscriptForTheSitesPhpIsItsOwnLine(): void
+    {
+        $present = $this->line('site_ghostscript', $this->facts());
+        $this->assertTrue($present->isOk());
+        $this->assertSame('Disponible pour le PHP du site', $present->status);
+
+        $absent = $this->line('site_ghostscript', $this->facts(siteGhostscript: false));
+        $this->assertSame(HostCheck::STATE_DEGRADED, $absent->state);
+        $this->assertStringContainsString('annotations', $absent->consequence);
+        $this->assertStringContainsString('confirmer', $absent->consequence);
+        $this->assertStringContainsString('ghostscript', $absent->ask);
+        // The cron having Ghostscript says nothing of the site's PHP.
+        $this->assertTrue($this->line('pdf_compression', $this->facts(siteGhostscript: false))->isOk());
+
+        $this->assertSame(
+            HostCheck::STATE_DEGRADED,
+            $this->line('site_ghostscript', $this->facts(siteGhostscript: null))->state
         );
     }
 }

@@ -186,6 +186,11 @@ class RentalRetentionService
         // is a broken link rather than a tidy leftover.
         foreach ($this->documentRepository->findForBooking($booking->id) as $document) {
             $this->deleteStoredFile($document->fileId);
+            // A signed copy's review copy (#1532), a file of the booking
+            // that no document row names as its own.
+            if ($document->reviewFileId !== null) {
+                $this->deleteStoredFile($document->reviewFileId);
+            }
             $this->documentRepository->delete($document->id);
         }
 
@@ -193,6 +198,17 @@ class RentalRetentionService
         // which are files without a document row. Their own rows cascade
         // with the booking below; the files and their thumbnails would not.
         foreach ($this->stayRepository?->photoFileIds($booking->id) ?? [] as $fileId) {
+            $this->deleteStoredFile($fileId);
+        }
+
+        // And whatever else is still filed under the booking: an upload
+        // stored, then refused before anything listed it — the copies a
+        // renter sent at the same instant as the one that was kept, before
+        // #1538 discarded them — is a signed contract nobody can see, and
+        // would otherwise outlive the booking it belonged to.
+        foreach (
+            $this->fileRepository?->findIdsByOwner(RentalDocumentService::OWNER_TYPE, $booking->id) ?? [] as $fileId
+        ) {
             $this->deleteStoredFile($fileId);
         }
 

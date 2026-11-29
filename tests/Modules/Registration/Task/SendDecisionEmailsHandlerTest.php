@@ -221,7 +221,7 @@ class SendDecisionEmailsHandlerTest extends TestCase
         $request = $this->decide('accepted');
 
         // Twenty hours later, the chief refuses instead.
-        $this->statusService->refuse($request, 'other');
+        $this->statusService->refuse($request, 'other', null);
         $this->automation->plan(
             $this->reload($request->id),
             DecisionEmail::DECISION_REFUSED,
@@ -613,7 +613,7 @@ class SendDecisionEmailsHandlerTest extends TestCase
         $request = $this->decide('accepted');
         $this->temporaryRefusals = 1;
         $this->runAt('2027-01-11 08:00:00');
-        $this->statusService->refuse($this->reload($request->id), 'other');
+        $this->statusService->refuse($this->reload($request->id), 'other', null);
         $this->runAt('2027-01-11 09:00:00');
         $this->assertSame(['failed', 'cancelled'], $this->states($request->id));
         $this->assertSame([], $this->sent);
@@ -813,9 +813,9 @@ class SendDecisionEmailsHandlerTest extends TestCase
         ], null, [])['id'];
         $request = $this->reload($id);
         if ($status === 'accepted') {
-            $this->statusService->accept($request);
+            $this->statusService->accept($request, null);
         } else {
-            $this->statusService->refuse($request, 'other');
+            $this->statusService->refuse($request, 'other', null);
         }
 
         $planned = $this->automation->plan(

@@ -146,6 +146,8 @@ final class HostHealth
             lastInsecureAccessAt: (new InsecureBrowserAccess($this->settingService))->lastObservedAt(),
             measuredAt: time(),
             installerLeftovers: self::installerLeftovers($this->publicDir),
+            // The web PHP's own: a countersignature runs in a request (#1532).
+            siteGhostscript: (new PdfCompressor($this->storagePath . '/temp'))->ghostscriptAvailable(),
         );
     }
 
@@ -160,6 +162,7 @@ final class HostHealth
             self::cronExecution($facts),
             self::video($facts),
             self::pdfCompression($facts),
+            self::siteGhostscript($facts->siteGhostscript),
             self::archiveEncryption($facts->zipEncryption),
             self::sodium($facts->sodium),
             self::gd($facts->gd),
@@ -319,9 +322,10 @@ final class HostHealth
                 'shell_web',
                 $title,
                 HostCheck::STATE_OK,
-                $status . ' — sans conséquence : le PHP du cron exécute les commandes',
-                'Ce PHP répond aux visiteurs et ne lance pas de commandes, sans conséquence : la vidéo, la '
-                    . 'compression des PDF et les tâches de fond tournent dans le PHP du cron.',
+                $status . ' — le PHP du cron exécute les commandes',
+                'Ce PHP répond aux visiteurs et ne lance pas de commandes : la vidéo, la compression des PDF '
+                    . 'et les tâches de fond tournent dans le PHP du cron. La contresignature d\'un contrat de '
+                    . 'location, elle, tourne dans ce PHP : voyez la ligne « Ghostscript (PHP du site) ».',
                 ''
             );
         }
@@ -486,6 +490,42 @@ final class HostHealth
             'Disponible pour le cron : ' . $tools[(string) $cron->pdfBackend] . $when,
             $consequence,
             'Installer Ghostscript (paquet « ghostscript », commande gs), exécutable par le PHP du cron.'
+        );
+    }
+
+    /**
+     * Ghostscript for the SITE's PHP (#1532), measured here, in the request
+     * that shows the page — the one kind of PHP that countersigns a rental
+     * contract. It draws the annotations and filled fields of a PDF the
+     * renter sent into its pages, so the contract signed by both parties
+     * shows what the manager reviewed. **Not blocking**: without it the
+     * manager countersigns the pages as they stand, after confirming them.
+     */
+    public static function siteGhostscript(?bool $available): HostCheck
+    {
+        $consequence = 'Sans Ghostscript pour le PHP du site, la copie signée d\'un contrat de location reçue en '
+            . 'PDF est relue et contresignée sans ses annotations ni ses champs remplis (une signature posée à '
+            . 'l\'écran, par exemple), et le gestionnaire doit le confirmer avant de contresigner.';
+        $ask = 'Installer Ghostscript (paquet « ghostscript », commande gs), exécutable par le PHP du site : '
+            . 'proc_open ne doit pas figurer dans disable_functions.';
+        if ($available === null) {
+            return new HostCheck(
+                'site_ghostscript',
+                'Ghostscript (PHP du site)',
+                HostCheck::STATE_DEGRADED,
+                'Pas vérifié',
+                $consequence,
+                $ask
+            );
+        }
+
+        return new HostCheck(
+            'site_ghostscript',
+            'Ghostscript (PHP du site)',
+            $available ? HostCheck::STATE_OK : HostCheck::STATE_DEGRADED,
+            $available ? 'Disponible pour le PHP du site' : 'Absent ou inutilisable pour le PHP du site',
+            $consequence,
+            $ask
         );
     }
 

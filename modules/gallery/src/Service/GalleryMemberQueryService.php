@@ -10,6 +10,7 @@ namespace Modules\Gallery\Service;
 
 use Core\Config\ScoutYearService;
 use Core\Member\SectionService;
+use Core\Security\Role;
 use Modules\Gallery\Api\GalleryAlbumProvider;
 use Modules\Gallery\Repository\Album;
 use Modules\Gallery\Repository\AlbumRepository;
@@ -21,7 +22,8 @@ use Modules\Gallery\Repository\MediaRepository;
  * AlbumRepository (or PDO) directly to other modules/core. Mirrors
  * Controller\GalleryController's own list-page resolution logic
  * (section codes -> ids, cover URL) but scoped to a single caller-supplied
- * scout year rather than "current or previous".
+ * scout year rather than "current or previous" — and only while that year
+ * is one the reader may open (AlbumVisibility, issue #1539).
  */
 class GalleryMemberQueryService implements GalleryAlbumProvider
 {
@@ -34,15 +36,29 @@ class GalleryMemberQueryService implements GalleryAlbumProvider
     ) {
     }
 
-    public function getAlbumsForMember(array $sectionCodes, string $scoutYearLabel, int $limit): array
+    public function getAlbumsForMember(array $sectionCodes, string $scoutYearLabel, int $limit, Role $viewerRole): array
     {
         $scoutYearId = $this->resolveScoutYearId($scoutYearLabel);
         if ($scoutYearId === null) {
             return [];
         }
 
+        // The year of the record being opened, crossed with the period the
+        // READER may open (issue #1539). The member page of a record two
+        // years old used to list that year's albums — title, cover and,
+        // for an external album, the link that is its whole access — to a
+        // parent the gallery itself refuses them to (AlbumVisibility,
+        // issue #1112). Same object as the gallery's own list and routes.
+        $sectionIds = $this->resolveSectionIds($sectionCodes);
+        $visibility = $viewerRole->hasAccess(Role::CHIEF)
+            ? AlbumVisibility::everything()
+            : AlbumVisibility::forMember($this->scoutYearService->currentAndPreviousYearIds(), $sectionIds);
+        if (!$visibility->seesEverything() && !in_array($scoutYearId, $visibility->scoutYearIds(), true)) {
+            return [];
+        }
+
         $albums = array_slice(
-            $this->albumRepository->findVisible($this->resolveSectionIds($sectionCodes), [$scoutYearId]),
+            $this->albumRepository->findVisible($sectionIds, [$scoutYearId]),
             0,
             $limit
         );

@@ -11,8 +11,7 @@ related: securite-hebergement, mises-a-jour, actions-planifiees, installation-se
 ---
 
 La maintenance du site est rangée en six pages, reliées par les onglets
-en haut de l'écran. Celle-ci est la première, celle qui s'ouvre depuis
-le menu Configuration.
+en haut de l'écran. Celle-ci est la première.
 
 Au-dessus, une boîte contrôle chaque semaine les versions et les failles
 de sécurité connues : voir l'aide « Mises à jour et sécurité de
@@ -22,7 +21,7 @@ l'hébergement ».
 
 Chaque ligne dit trois choses : si l'élément répond, ce qui cesse de
 marcher sans lui, et — quand il manque — ce qu'il faut demander à votre
-hébergeur. Un bandeau en haut compte les lignes à régler.
+hébergeur.
 
 - **Tâche cron** — le site a besoin que l'hébergeur le réveille
   régulièrement. Sans elle, rien ne se passe en dehors des visites : ni
@@ -33,8 +32,8 @@ hébergeur. Un bandeau en haut compte les lignes à régler.
   ligne est obligatoire. En orange, elle se déclenche mais ses passages
   s'interrompent avant la fin : voyez le journal.
 - **Fichiers d'installation** — `bootstrap.php` et `token.php` ne
-  servent qu'à la première installation. S'il en reste un sur le
-  serveur, la ligne le nomme : supprimez-le par FTP.
+  servent qu'à l'installation. La ligne nomme celui qui reste :
+  supprimez-le par FTP.
 - **Exécution de commandes**, deux lignes : le PHP qui répond aux
   visiteurs et celui du cron peuvent avoir des droits différents. La
   vidéo et la compression des PDF dépendent du cron, qui les vérifie
@@ -44,6 +43,8 @@ hébergeur. Un bandeau en haut compte les lignes à régler.
   les vidéos. La ligne recopie l'erreur exacte à transmettre.
 - **Compression des PDF** — vérifiée par le cron ; sans outil, les PDF ne
   sont pas compressés, sans rien refuser.
+- **Ghostscript (PHP du site)** — sans lui, la copie PDF d'un contrat
+  de location est contresignée sans ses annotations, après confirmation.
 - **Chiffrement des archives** — sans lui, la sauvegarde complète et la
   sauvegarde portable sont indisponibles.
 - **libsodium** — sans elle, les sauvegardes portables se chiffrent

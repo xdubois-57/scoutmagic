@@ -54,6 +54,13 @@ final class HostFacts
          * @var list<string>
          */
         public readonly array $installerLeftovers = [],
+        /**
+         * Whether Ghostscript answers to THIS (web) PHP (PdfCompressor::
+         * ghostscriptAvailable()) — the countersignature of a rental
+         * contract runs in a request, not in the cron (#1532). Null when
+         * not measured.
+         */
+        public readonly ?bool $siteGhostscript = null,
     ) {
     }
 }

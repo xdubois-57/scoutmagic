@@ -208,6 +208,56 @@ class ExpectedReceivableRepository
     }
 
     /**
+     * $work holding every receivable of one account, in ascending id order,
+     * in one statement (issue #1442) — what Task\PurgeOldMovementsHandler
+     * takes before reading what a fiscal year's movements paid, so that no
+     * gesture can change an allocation between that read and the freeze.
+     * The same order as withReceivablesLocked() — receivables before any
+     * movement, ascending — with one `SELECT … ORDER BY id FOR UPDATE`
+     * rather than one nested call per receivable, which an account of a
+     * few hundred campaign lines would turn into as many stack frames.
+     * Opens its own transaction at READ COMMITTED (or joins the one open),
+     * commits what $work wrote, rolls all of it back when it throws.
+     *
+     * $work receives the ids it holds: a receivable created after the lock
+     * is not among them, and nothing done under it may write one (issue
+     * #1442) — that receivable's own gesture may hold it while waiting on
+     * a movement the caller holds, and the two would wait on each other.
+     *
+     * @template T
+     * @param callable(list<int>): T $work
+     * @return T
+     */
+    public function withAccountReceivablesLocked(int $accountId, callable $work): mixed
+    {
+        $ownTransaction = !$this->pdo->inTransaction();
+        if ($ownTransaction) {
+            $this->beginReadCommitted();
+        }
+
+        try {
+            $lock = $this->pdo->prepare(
+                'SELECT id FROM finance_expected_receivables WHERE account_id = ? ORDER BY id ASC'
+                . ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR UPDATE' : '')
+            );
+            $lock->execute([$accountId]);
+            $locked = array_map('intval', $lock->fetchAll(\PDO::FETCH_COLUMN));
+
+            $result = $work($locked);
+            if ($ownTransaction) {
+                $this->endOwnTransaction(true);
+            }
+
+            return $result;
+        } catch (\Throwable $e) {
+            if ($ownTransaction) {
+                $this->endOwnTransaction(false);
+            }
+            throw $e;
+        }
+    }
+
+    /**
      * withReceivableLocked() over several receivables, taken in ascending
      * id order inside one transaction (issue #1118) — « Répartir » and a
      * surplus moved to another receivable hold every receivable they
@@ -459,6 +509,46 @@ class ExpectedReceivableRepository
     }
 
     /**
+     * Adds to a receivable what movements about to be purged contributed
+     * to it — settled, arrived without being absorbed, refunded (issue
+     * #1442, Service\ReceivableAllocationService::sharesToFreeze()) — called by
+     * Task\PurgeOldMovementsHandler inside the transaction that deletes
+     * the movements, before `fk_fra_transaction` cascades. An increment,
+     * never an assignment: a receivable paid in two instalments across two
+     * fiscal years is frozen twice, one year at a time.
+     */
+    public function addPurgedAllocations(
+        int $id,
+        int $allocatedCents,
+        int $surplusCents,
+        int $refundedCents,
+        int $heldSurplusCents = 0
+    ): void {
+        $stmt = $this->pdo->prepare(
+            'UPDATE finance_expected_receivables SET purged_allocated_cents = purged_allocated_cents + ?, '
+            . 'purged_surplus_cents = purged_surplus_cents + ?, '
+            . 'purged_refunded_cents = purged_refunded_cents + ?, '
+            . 'purged_held_surplus_cents = purged_held_surplus_cents + ? WHERE id = ?'
+        );
+        $stmt->execute([$allocatedCents, $surplusCents, $refundedCents, $heldSurplusCents, $id]);
+    }
+
+    /**
+     * Rewrites how a receivable's frozen money splits between absorbed and
+     * surplus (issue #1442) — Service\ReceivableAllocationService::
+     * absorbFrozenSurplus(), under the receivable's lock, when its amount
+     * moved after a purge. The two always add up to what they did before;
+     * the frozen refunds are not touched.
+     */
+    public function setPurgedSplit(int $id, int $allocatedCents, int $surplusCents): void
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE finance_expected_receivables SET purged_allocated_cents = ?, purged_surplus_cents = ? WHERE id = ?'
+        );
+        $stmt->execute([$allocatedCents, $surplusCents, $id]);
+    }
+
+    /**
      * @param array<string, mixed> $row
      */
     private function hydrate(array $row): ExpectedReceivable
@@ -479,7 +569,11 @@ class ExpectedReceivableRepository
             waivedBy: isset($row['waived_by']) ? (int) $row['waived_by'] : null,
             refundRequestedAt: isset($row['refund_requested_at']) ? (string) $row['refund_requested_at'] : null,
             refundRequestedBy: isset($row['refund_requested_by']) ? (int) $row['refund_requested_by'] : null,
-            categoryId: isset($row['category_id']) ? (int) $row['category_id'] : null
+            categoryId: isset($row['category_id']) ? (int) $row['category_id'] : null,
+            purgedAllocatedCents: (int) ($row['purged_allocated_cents'] ?? 0),
+            purgedRefundedCents: (int) ($row['purged_refunded_cents'] ?? 0),
+            purgedSurplusCents: (int) ($row['purged_surplus_cents'] ?? 0),
+            purgedHeldSurplusCents: (int) ($row['purged_held_surplus_cents'] ?? 0)
         );
     }
 }

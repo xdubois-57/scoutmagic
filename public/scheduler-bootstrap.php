@@ -765,7 +765,7 @@ function scoutmagicBootstrapScheduler(
 ),
                             $financeAccountRepository,
                             $financeScoutYearId,
-                            // The staff of the year the mail was sent (#1342).
+                            // Turns the reception date into its year (#1342, #1526).
                             new \Core\Config\ScoutYearService($pdo)
                         ),
                         new \Modules\Finance\Mail\ForwardedSenderExtractor(),
@@ -830,7 +830,20 @@ function scoutmagicBootstrapScheduler(
                         // each: filed, already in finance, not a receipt
                         // (#1406). Before it, all of those left the same
                         // journal — nothing.
-                        new \Modules\Finance\Mail\MailReceiptTrace($journalService)
+                        new \Modules\Finance\Mail\MailReceiptTrace($journalService),
+                        // Whether a receipt filed here may later be matched
+                        // to a movement without a treasurer (#1526): a
+                        // verified From: of the reception year's staff.
+                        // Absent, every match is only proposed.
+                        new \Modules\Finance\Mail\SenderTrust(
+                            new \Modules\Finance\Repository\SenderStaffRepository(
+                                $pdo,
+                                $encryptionService,
+                                new \Core\Member\MemberEmailRepository($pdo, $encryptionService),
+                                new \Core\Badge\BadgeRepository($pdo)
+                            ),
+                            new \Core\Config\ScoutYearService($pdo)
+                        )
                     ));
                 }
 
@@ -1101,6 +1114,15 @@ function scoutmagicBootstrapScheduler(
         // And the mail already associated whose receipt was never filed,
         // walked once, until a run finds nothing left.
         \Modules\Finance\Task\CatchUpMailReceiptsHandler::bootstrap($schedulerService, $settingService);
+        // The three chains that used to be armed by « Configuration >
+        // Finances » alone (issue #1445), a superadmin page a unit may
+        // never open: the nightly reconciliation FamilyPaymentService
+        // relies on, the monthly movement retention, and the daily
+        // campaign-file retention — an RGPD promise. Their first runs keep
+        // the moments that page gave them.
+        \Modules\Finance\Task\ReconcileReceivablesHandler::bootstrap($schedulerService);
+        $schedulerService->seed('finance', 'purge_old_movements', 'monthly', '+1 month');
+        \Modules\Finance\Task\PurgeCampaignFilesHandler::bootstrap($schedulerService);
     }
 
     // The mailing queue's chain, started again when messages wait and no

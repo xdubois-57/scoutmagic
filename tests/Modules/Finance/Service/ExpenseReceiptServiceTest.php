@@ -378,4 +378,27 @@ class ExpenseReceiptServiceTest extends TestCase
         $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_attachments')->fetchColumn());
     }
 
+    /**
+     * Nobody asked for an unattended receipt, so nobody vouches for it
+     * unless the caller says so (#1526): its match to a movement is then
+     * only proposed. The standing is written with the row, on an account
+     * and in the pile alike, and a receipt handed back for bytes already
+     * held keeps its own.
+     */
+    public function testAnUnattendedReceiptNeedsConfirmationUnlessItsSenderIsVouchedFor(): void
+    {
+        $accountId = $this->activeAccount('Unité', Account::TYPE_BANK, null);
+
+        $this->service->storeUnattendedReceipt(self::PDF, 'application/pdf', 'inconnu.pdf', $accountId);
+        $this->service->storeUnattendedReceipt(self::PDF . ' pile', 'application/pdf', 'pile.pdf', null);
+        $this->service->storeUnattendedReceipt(self::PDF . ' staff', 'application/pdf', 'staff.pdf', $accountId, true);
+        $this->service->storeUnattendedReceipt(self::PDF, 'application/pdf', 'encore.pdf', $accountId, true);
+
+        $this->assertSame(
+            ['inconnu.pdf' => 1, 'pile.pdf' => 1, 'staff.pdf' => 0],
+            array_map('intval', $this->pdo->query(
+                'SELECT original_filename, match_requires_confirmation FROM finance_attachments ORDER BY id'
+            )->fetchAll(\PDO::FETCH_KEY_PAIR))
+        );
+    }
 }

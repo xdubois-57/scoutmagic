@@ -89,7 +89,8 @@
                                             {# Opens the signature dialog, rendered below the table. #}
                                             <button type="button" class="btn btn-sm btn-primary"
                                                     data-bs-toggle="modal" data-bs-target="#countersign-{{ copy.id }}">Contresigner</button>
-                                            <a href="{{ file_url(copy.fileId) }}" target="_blank" rel="noopener"
+                                            {# As it will be countersigned (#1532). #}
+                                            <a href="{{ booking_url }}/copie-signee/{{ copy.id }}" target="_blank" rel="noopener"
                                                class="btn btn-sm btn-outline-secondary">Ouvrir la copie</a>
                                         {% elseif replacement %}
                                             <a href="{{ file_url(replacement.fileId) }}" target="_blank" rel="noopener"
@@ -124,6 +125,8 @@
                     has_stored_signature: has_signature,
                     manage_return: booking_url ~ '/documents',
                     form_attributes: { 'data-async': 'off' },
+                    confirmation: needs_review_confirmation|default(false) ? "J'ai ouvert la copie reçue et je la contresigne telle qu'elle s'affiche : ses annotations et ses champs remplis n'ont pas pu y être dessinés et n'y figurent pas." : '',
+                    confirmation_name: 'review_confirmed',
                 } only %}
                 <details class="mb-2">
                     <summary>Refuser la copie</summary>

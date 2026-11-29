@@ -99,6 +99,39 @@ class ReconciliationServiceTest extends TestCase
         $this->assertSame($memberId, $updated->linkedMemberId);
     }
 
+    /**
+     * Issue #1456: the automatic match is nobody's act — its migration
+     * line carries no account — and it carries out an acceptance rather
+     * than taking a decision: who accepted the child stays the request's
+     * last decision.
+     */
+    public function testTheAutomaticMigrationCarriesNoAccountAndKeepsTheAcceptancesAuthor(): void
+    {
+        $requestId = $this->createAcceptedRequest('Dupont', 'Léa', '2019-01-01');
+        $acceptedAt = new \DateTimeImmutable('2026-10-01 09:15:00');
+        $this->requestRepository->updateStatus(
+            $requestId,
+            'accepted',
+            null,
+            null,
+            new \Modules\Registration\Repository\DecisionAuthor(42, $acceptedAt)
+        );
+        $this->insertImportedMember('D1', 'Dupont', 'Léa', '2019-01-01');
+
+        $this->service->reconcileForYear($this->scoutYearId);
+
+        $this->assertSame(
+            [null],
+            $this->pdo->query(
+                "SELECT user_account_id FROM event_log WHERE event_type = 'registration_request_migrated'"
+            )->fetchAll(\PDO::FETCH_COLUMN)
+        );
+        $updated = $this->requestRepository->findById($requestId);
+        $this->assertSame('encoded', $updated->status);
+        $this->assertSame(42, $updated->decidedByUserAccountId);
+        $this->assertEquals($acceptedAt, $updated->decidedAt);
+    }
+
     public function testNoMatchLeavesRequestAccepted(): void
     {
         $requestId = $this->createAcceptedRequest('Dupont', 'Léa', '2019-01-01');
@@ -235,10 +268,10 @@ class ReconciliationServiceTest extends TestCase
                 parent::__construct($pdo, $requests, $secondary, $memberEmails, $journal);
             }
 
-            public function migrate(int $requestId, int $memberId): void
+            public function migrate(int $requestId, int $memberId, ?int $actorUserAccountId): void
             {
                 if ($memberId !== $this->contestedMemberId) {
-                    parent::migrate($requestId, $memberId);
+                    parent::migrate($requestId, $memberId, $actorUserAccountId);
 
                     return;
                 }
@@ -345,7 +378,7 @@ class ReconciliationServiceTest extends TestCase
                 $this->migrate = $migrate;
             }
 
-            public function migrate(int $requestId, int $memberId): void
+            public function migrate(int $requestId, int $memberId, ?int $actorUserAccountId): void
             {
                 ($this->migrate)($requestId, $memberId);
             }

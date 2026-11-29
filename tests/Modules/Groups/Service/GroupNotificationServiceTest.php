@@ -16,6 +16,7 @@ use Core\Notification\NotificationPreferenceRepository;
 use Core\Notification\NotificationRepository;
 use Core\Notification\NotificationService;
 use Core\Notification\PushSubscriptionRepository;
+use Core\ScoutYear\ScoutYearResolver;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Security\EncryptionService;
@@ -526,10 +527,10 @@ class GroupNotificationServiceTest extends TestCase
     {
         $post = $this->post('Merci @Akéla');
         // A stub of its own rather than resolverReturning(): that helper
-        // already answers isCurrentMember() with true, and a second
-        // willReturn() on the same method does not replace the first.
+        // already answers readerAccountForMember() with an account, and a
+        // second willReturn() on the same method does not replace the first.
         $resolver = $this->createStub(GroupRecipientResolver::class);
-        $resolver->method('isCurrentMember')->willReturn(false);
+        $resolver->method('readerAccountForMember')->willReturn(null);
 
         $this->serviceWith($resolver)
             ->mentioned($this->group(), $post->id, [9], $post->body, false, self::ACTOR_ACCOUNT, 1);
@@ -758,6 +759,307 @@ class GroupNotificationServiceTest extends TestCase
         $this->assertSame([], $this->rows());
     }
 
+    // ---- a year transition: each reader in their own year (issue #1539) ----
+
+    /**
+     * The staff year is being prepared: the chief is served it, the two
+     * families are served the public year. The group is an invitation
+     * group with no year of its own and one attached section, so who is
+     * in it depends on the year its reader is in.
+     *
+     * - parent « actuel »: their child is in the section THIS year (public)
+     *   and not in the next one — their session opens the group;
+     * - parent « futur »: their child joins the section only next year
+     *   (staff) — their session opens nothing yet.
+     *
+     * Asked in the author's year, the three audiences used to tell the
+     * second parent and forget the first.
+     *
+     * @return array{group: DiscussionGroup, staffYear: int, publicYear: int, section: int,
+     *     chief: array{account: int, member: int},
+     *     current: array{account: int, member: int}, future: array{account: int, member: int}}
+     */
+    private function transition(): array
+    {
+        $publicYearId = GroupsTestHelper::createScoutYear($this->pdo, '2025-2026', true);
+        $staffYearId = GroupsTestHelper::createScoutYear($this->pdo, '2026-2027', false);
+        $settings = new SettingService(new SettingRepository($this->pdo));
+        $settings->register(ScoutYearResolver::SETTING_PUBLIC_YEAR, '0', 'number', 'Public', 'Public year id', null, '^[0-9]+$', null, false);
+        $settings->register(ScoutYearResolver::SETTING_STAFF_YEAR, '0', 'number', 'Staff', 'Staff year id', null, '^[0-9]+$', null, false);
+        $settings->setInternal(ScoutYearResolver::SETTING_PUBLIC_YEAR, (string) $publicYearId);
+        $settings->setInternal(ScoutYearResolver::SETTING_STAFF_YEAR, (string) $staffYearId);
+
+        $sectionId = GroupsTestHelper::createSection($this->pdo, 'LOUP', 'Meute');
+        $groupId = $this->groupRepo->create('Camp de meute', null, null, 1);
+        (new GroupSectionRepository($this->pdo))->add($groupId, $sectionId);
+        $group = $this->groupRepo->findById($groupId);
+        \assert($group !== null);
+
+        $chief = GroupsTestHelper::createMemberWithPeriod($this->pdo, 'CHIEF', $sectionId, $staffYearId);
+        $this->recordIn($chief, 'chef@test.be', $staffYearId);
+
+        $currentChild = GroupsTestHelper::createMemberWithPeriod($this->pdo, 'NOW', $sectionId, $publicYearId);
+        $this->recordIn($currentChild, 'actuel@test.be', $publicYearId);
+        $this->recordIn($currentChild, 'actuel@test.be', $staffYearId);
+
+        $futureChild = GroupsTestHelper::createMemberWithPeriod($this->pdo, 'NEXT', $sectionId, $staffYearId);
+        $this->recordIn($futureChild, 'futur@test.be', $staffYearId);
+
+        $this->staffYearId = $staffYearId;
+        $this->transitionSettings = $settings;
+
+        return [
+            'group' => $group,
+            'staffYear' => $staffYearId,
+            'publicYear' => $publicYearId,
+            'section' => $sectionId,
+            'chief' => ['account' => $this->accountFor('chef@test.be'), 'member' => $chief],
+            'current' => ['account' => $this->accountFor('actuel@test.be'), 'member' => $currentChild],
+            'future' => ['account' => $this->accountFor('futur@test.be'), 'member' => $futureChild],
+        ];
+    }
+
+    public function testAPostDuringATransitionReachesTheFamiliesThatCanOpenTheGroupInTheirOwnYear(): void
+    {
+        $t = $this->transition();
+        $id = GroupsTestHelper::createPostAt(
+            $this->pdo, $t['group']->id, 'Départ samedi 9 h', '2026-08-20 10:00:00', $t['chief']['account'], $t['chief']['member']
+        );
+        $post = $this->postRepo->findById($id);
+        \assert($post !== null);
+
+        // The chief publishes in the year they are served: the staff year.
+        $this->transitionService()->postPublished($t['group'], $post, $t['staffYear']);
+
+        $this->assertSame([$t['current']['account']], $this->recipientsOf('groups.post_published'));
+    }
+
+    public function testAMentionDuringATransitionReachesOnlyTheFamilyThatCanOpenTheGroup(): void
+    {
+        $t = $this->transition();
+
+        $this->transitionService()->mentioned(
+            $t['group'],
+            1,
+            [$t['current']['member'], $t['future']['member']],
+            'Merci @Akéla et @Baloo',
+            false,
+            $t['chief']['account'],
+            $t['staffYear']
+        );
+
+        $this->assertSame([$t['current']['account']], $this->recipientsOf('groups.mentioned'));
+    }
+
+    public function testAReactionDuringATransitionReachesOnlyAnAuthorWhoCanOpenTheGroup(): void
+    {
+        $t = $this->transition();
+        $service = $this->transitionService();
+
+        foreach (['current', 'future'] as $who) {
+            $id = GroupsTestHelper::createPostAt(
+                $this->pdo, $t['group']->id, 'Question', '2026-08-20 10:00:00', $t[$who]['account'], $t[$who]['member']
+            );
+            $post = $this->postRepo->findById($id);
+            \assert($post !== null);
+            $service->reactionOnPost($t['group'], $post, $t['chief']['account'], $t['staffYear']);
+        }
+
+        $this->assertSame([$t['current']['account']], $this->recipientsOf('groups.reaction_received'));
+    }
+
+    /**
+     * Desk gave a member another address in the year being prepared:
+     * « ancien » on this year's record, « nouveau » on next year's. The
+     * child is in the section this year. The parent behind « ancien » is
+     * served the public year, in which their address reaches the child —
+     * their session opens the group. The latest record's account
+     * (« nouveau »), served the public year too, reaches nobody in it.
+     * Only « ancien » may be told, and used never to be a candidate at all.
+     *
+     * @return array{t: array{group: DiscussionGroup, staffYear: int, publicYear: int, section: int,
+     *     chief: array{account: int, member: int}, current: array{account: int, member: int},
+     *     future: array{account: int, member: int}}, member: int, former: int, latest: int}
+     */
+    private function transitionWithAReplacedDeskAddress(): array
+    {
+        $t = $this->transition();
+        $child = GroupsTestHelper::createMemberWithPeriod($this->pdo, 'MOVED', $t['section'], $t['publicYear']);
+        $this->recordIn($child, 'ancien@test.be', $t['publicYear']);
+        $this->recordIn($child, 'nouveau@test.be', $t['staffYear']);
+
+        return [
+            't' => $t,
+            'member' => $child,
+            'former' => $this->accountFor('ancien@test.be'),
+            'latest' => $this->accountFor('nouveau@test.be'),
+        ];
+    }
+
+    public function testAPostDuringATransitionReachesTheParentTheReadersYearStillCarries(): void
+    {
+        $r = $this->transitionWithAReplacedDeskAddress();
+        $t = $r['t'];
+        $id = GroupsTestHelper::createPostAt(
+            $this->pdo, $t['group']->id, 'Départ samedi 9 h', '2026-08-20 10:00:00', $t['chief']['account'], $t['chief']['member']
+        );
+        $post = $this->postRepo->findById($id);
+        \assert($post !== null);
+
+        $this->transitionService()->postPublished($t['group'], $post, $t['staffYear']);
+
+        $this->assertSame(
+            $this->sorted([$t['current']['account'], $r['former']]),
+            $this->recipientsOf('groups.post_published')
+        );
+    }
+
+    public function testAMentionDuringATransitionReachesTheParentTheReadersYearStillCarries(): void
+    {
+        $r = $this->transitionWithAReplacedDeskAddress();
+        $t = $r['t'];
+
+        $this->transitionService()->mentioned(
+            $t['group'], 1, [$r['member']], 'Merci @Mowgli', false, $t['chief']['account'], $t['staffYear']
+        );
+
+        $this->assertSame([$r['former']], $this->recipientsOf('groups.mentioned'));
+    }
+
+    /**
+     * The same replaced address, in a group with a year of its own — the
+     * public one — posted to by the chief served the staff year. The
+     * group's membership is read in its own year whoever reads, but the
+     * family opens it through the address of THEIR year (the public one),
+     * so that year's Desk account must be a candidate too.
+     *
+     * @return array{group: DiscussionGroup, staffYear: int, chief: array{account: int, member: int},
+     *     current: int, member: int, former: int}
+     */
+    private function publicYearGroupWithAReplacedDeskAddress(): array
+    {
+        $r = $this->transitionWithAReplacedDeskAddress();
+        $t = $r['t'];
+        $groupId = $this->groupRepo->create('Meute 2025-2026', $t['publicYear'], null, 1);
+        (new GroupSectionRepository($this->pdo))->add($groupId, $t['section']);
+        $group = $this->groupRepo->findById($groupId);
+        \assert($group !== null && $group->scoutYearId === $t['publicYear']);
+
+        return [
+            'group' => $group,
+            'staffYear' => $t['staffYear'],
+            'chief' => $t['chief'],
+            'current' => $t['current']['account'],
+            'member' => $r['member'],
+            'former' => $r['former'],
+        ];
+    }
+
+    public function testAPostInAPublicYearGroupByAStaffYearAuthorReachesThePublicYearParent(): void
+    {
+        $g = $this->publicYearGroupWithAReplacedDeskAddress();
+        $id = GroupsTestHelper::createPostAt(
+            $this->pdo, $g['group']->id, 'Souper samedi', '2026-08-20 10:00:00', $g['chief']['account'], $g['chief']['member']
+        );
+        $post = $this->postRepo->findById($id);
+        \assert($post !== null);
+
+        $this->transitionService()->postPublished($g['group'], $post, $g['staffYear']);
+
+        $this->assertSame(
+            $this->sorted([$g['current'], $g['former']]),
+            $this->recipientsOf('groups.post_published')
+        );
+    }
+
+    public function testAMentionInAPublicYearGroupByAStaffYearAuthorReachesThePublicYearParent(): void
+    {
+        $g = $this->publicYearGroupWithAReplacedDeskAddress();
+
+        $this->transitionService()->mentioned(
+            $g['group'], 1, [$g['member']], 'Merci @Mowgli', false, $g['chief']['account'], $g['staffYear']
+        );
+
+        $this->assertSame([$g['former']], $this->recipientsOf('groups.mentioned'));
+    }
+
+    private int $staffYearId = 0;
+
+    private ?SettingService $transitionSettings = null;
+
+    /** The real resolver, with the year resolver the composition root wires and a chief in the staff year. */
+    private function transitionService(): GroupNotificationService
+    {
+        \assert($this->transitionSettings !== null);
+        $staffYearId = $this->staffYearId;
+        $roleResolver = $this->createStub(RoleResolver::class);
+        $roleResolver->method('resolve')->willReturnCallback(
+            static fn(string $email, int $yearId): string =>
+                $email === 'chef@test.be' && $yearId === $staffYearId ? 'chief' : 'identified'
+        );
+
+        return new GroupNotificationService(
+            new GroupRecipientResolver(
+                new GroupMemberRepository($this->pdo),
+                new GroupSectionRepository($this->pdo),
+                new SectionMembershipRepository($this->pdo),
+                new MemberYearRepository($this->pdo),
+                new MemberEmailRepository($this->pdo, $this->encryption),
+                new UserAccountRepository($this->pdo, $this->encryption),
+                $roleResolver,
+                new ScoutYearService($this->pdo),
+                new ScoutYearResolver(new ScoutYearService($this->pdo), $this->transitionSettings, new MemberYearRepository($this->pdo))
+            ),
+            GroupsTestHelper::reactionNoticeThrottle($this->pdo, new SettingService(new SettingRepository($this->pdo))),
+            $this->notifications,
+            $this->replyRepo
+        );
+    }
+
+    private function recordIn(int $memberId, string $email, int $scoutYearId): void
+    {
+        $this->pdo->prepare(
+            'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, email_blind_index, created_at)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        )->execute([
+            $memberId,
+            $scoutYearId,
+            $this->encryption->encrypt('Prénom', 'member_years.first_name'),
+            $this->encryption->encrypt('Nom', 'member_years.last_name'),
+            $this->encryption->blindIndex($email, 'email'),
+            '2026-01-01 00:00:00',
+        ]);
+    }
+
+    private function accountFor(string $email): int
+    {
+        $find = $this->pdo->prepare('SELECT id FROM user_accounts WHERE email_blind_index = ?');
+        $find->execute([$this->encryption->blindIndex($email, 'email')]);
+        $existing = $find->fetchColumn();
+        if ($existing !== false) {
+            return (int) $existing;
+        }
+
+        $this->pdo->prepare(
+            'INSERT INTO user_accounts (email_encrypted, email_blind_index, created_at) VALUES (?, ?, ?)'
+        )->execute([
+            $this->encryption->encrypt($email, 'user_accounts.email'),
+            $this->encryption->blindIndex($email, 'email'),
+            '2026-01-01 00:00:00',
+        ]);
+
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    /** @return int[] the accounts a notification of $typeId was written for, sorted */
+    private function recipientsOf(string $typeId): array
+    {
+        return $this->sorted(array_map(
+            static fn(array $row): int => $row['user_account_id'],
+            array_values(array_filter($this->rows(), static fn(array $row): bool => $row['type_id'] === $typeId))
+        ));
+    }
+
     // ---- fixtures ----
 
     private int $yearId = 0;
@@ -928,8 +1230,7 @@ class GroupNotificationServiceTest extends TestCase
     private function resolverForAuthorOutsideTheGroup(bool $authorIsSiteAdmin): GroupRecipientResolver
     {
         $resolver = $this->createStub(GroupRecipientResolver::class);
-        $resolver->method('isCurrentMember')->willReturn(false);
-        $resolver->method('accountIdForMember')->willReturn(null);
+        $resolver->method('readerAccountForMember')->willReturn(null);
         $resolver->method('isSiteAdminAccount')->willReturn($authorIsSiteAdmin);
 
         return $resolver;
@@ -990,9 +1291,8 @@ class GroupNotificationServiceTest extends TestCase
                 ));
             }
         );
-        $resolver->method('isCurrentMember')->willReturn(true);
-        $resolver->method('accountIdForMember')->willReturnCallback(
-            static fn(int $memberId): ?int => $recipients[0]['userAccountId'] ?? null
+        $resolver->method('readerAccountForMember')->willReturnCallback(
+            static fn(DiscussionGroup $group, int $memberId, int $scoutYearId): ?int => $recipients[0]['userAccountId'] ?? null
         );
         $resolver->method('excluding')->willReturnCallback(
             static function (array $list, array $excluded): array {

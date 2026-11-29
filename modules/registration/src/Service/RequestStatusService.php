@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Registration\Service;
 
 use Core\Journal\JournalService;
+use Modules\Registration\Repository\DecisionAuthor;
 use Modules\Registration\Repository\DecisionEmail;
 use Modules\Registration\Repository\RegistrationRequest;
 use Modules\Registration\Repository\RegistrationRequestRepository;
@@ -30,6 +31,14 @@ use Modules\Registration\Repository\RegistrationRequestRepository;
  * D8): RegistrationRequestRepository::updateStatus() supersedes them in
  * the same transaction, cancelling any still scheduled, and this service
  * journals how many it cancelled.
+ *
+ * Every transition names who takes it (issue #1456): the acting account
+ * id, which the caller reads from the session — a service never does —
+ * or null for a decision the site takes itself. It is written with the
+ * status as the request's last decision (decided_at, decided_by_user_
+ * account_id), and passed to the journal line, which used to record the
+ * decision and never its author. It is a required parameter on purpose:
+ * a new caller cannot forget it without PHPStan saying so.
  */
 class RequestStatusService
 {
@@ -68,11 +77,16 @@ class RequestStatusService
      * $automatic marks an acceptance taken by the site itself — the
      * automatic acceptance of the « Oui » requests (issue #843, IT-10) —
      * rather than by a member of the staff: the journal entry says so, and
-     * nothing else differs.
+     * the decision is recorded with no account. An automatic acceptance
+     * by an account is a contradiction, refused as a programming error.
      */
-    public function accept(RegistrationRequest $request, bool $automatic = false): void
+    public function accept(RegistrationRequest $request, ?int $actorUserAccountId, bool $automatic = false): void
     {
-        $this->transition($request, RegistrationRequest::STATUS_ACCEPTED, null, $automatic);
+        if ($automatic && $actorUserAccountId !== null) {
+            throw new \LogicException('An automatic acceptance is taken by the site, never by an account.');
+        }
+
+        $this->transition($request, RegistrationRequest::STATUS_ACCEPTED, $actorUserAccountId, null, $automatic);
     }
 
     /**
@@ -87,13 +101,13 @@ class RequestStatusService
      * @throws RegistrationException on a missing or unknown reason, or a
      *         status that cannot be refused
      */
-    public function refuse(RegistrationRequest $request, string $reason): void
+    public function refuse(RegistrationRequest $request, string $reason, ?int $actorUserAccountId): void
     {
         if (!self::isRefusalReason($reason)) {
             throw new RegistrationException(self::MESSAGE_REFUSAL_REASON_REQUIRED);
         }
 
-        $this->transition($request, RegistrationRequest::STATUS_REFUSED, $reason);
+        $this->transition($request, RegistrationRequest::STATUS_REFUSED, $actorUserAccountId, $reason);
     }
 
     /**
@@ -105,14 +119,14 @@ class RequestStatusService
         return $reason !== null && isset(RegistrationRequest::REFUSAL_REASON_LABELS[$reason]);
     }
 
-    public function withdraw(RegistrationRequest $request): void
+    public function withdraw(RegistrationRequest $request, ?int $actorUserAccountId): void
     {
-        $this->transition($request, RegistrationRequest::STATUS_WITHDRAWN);
+        $this->transition($request, RegistrationRequest::STATUS_WITHDRAWN, $actorUserAccountId);
     }
 
-    public function revertToPending(RegistrationRequest $request): void
+    public function revertToPending(RegistrationRequest $request, ?int $actorUserAccountId): void
     {
-        $this->transition($request, RegistrationRequest::STATUS_PENDING);
+        $this->transition($request, RegistrationRequest::STATUS_PENDING, $actorUserAccountId);
     }
 
     /**
@@ -123,6 +137,7 @@ class RequestStatusService
     private function transition(
         RegistrationRequest $request,
         string $newStatus,
+        ?int $actorUserAccountId,
         ?string $refusalReason = null,
         bool $automatic = false
     ): void {
@@ -140,7 +155,8 @@ class RequestStatusService
             $request->status,
             $newStatus,
             $finalAt,
-            $refusalReason
+            $refusalReason,
+            DecisionAuthor::now($actorUserAccountId)
         );
         if ($cancelledEmails === null) {
             throw new RegistrationException(self::MESSAGE_CHANGED_MEANWHILE);
@@ -169,7 +185,8 @@ class RequestStatusService
             'info',
             "Statut de la demande d'inscription changé : « {$request->status} » vers « {$newStatus} »"
                 . ($automatic ? ' (acceptation automatique)' : ''),
-            $context
+            $context,
+            $actorUserAccountId
         );
     }
 

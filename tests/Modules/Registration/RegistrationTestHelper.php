@@ -156,6 +156,8 @@ class RegistrationTestHelper
             address_normalized_blind_index TEXT,
             previous_unit_answer TEXT,
             previous_unit_name_encrypted BLOB,
+            decided_by_user_account_id INTEGER,
+            decided_at TEXT,
             FOREIGN KEY (scout_year_id) REFERENCES scout_years(id),
             FOREIGN KEY (desired_section_id) REFERENCES sections(id),
             FOREIGN KEY (intended_section_id) REFERENCES sections(id),

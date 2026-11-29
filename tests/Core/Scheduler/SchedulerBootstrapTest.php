@@ -127,14 +127,16 @@ class SchedulerBootstrapTest extends TestCase
      * @param string[] $enabledModuleIds
      * @return array{runner: SchedulerRunner, context: TaskContext}
      */
-    private function bootstrap(array $enabledModuleIds): array
+    private function bootstrap(array $enabledModuleIds, ?\PDO $existing = null): array
     {
         if (!defined('SCOUTMAGIC_ENTRYPOINT')) {
             define('SCOUTMAGIC_ENTRYPOINT', true);
         }
         require_once dirname(__DIR__, 3) . '/public/scheduler-bootstrap.php';
 
-        $pdo = DatabaseTestHelper::createTestDatabase();
+        // A second pass over the same database is what every request after
+        // the first one is: $existing keeps the registry it already has.
+        $pdo = $existing ?? DatabaseTestHelper::createTestDatabase();
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $settingService = new SettingService(new SettingRepository($pdo));
         $journalService = new JournalService(new JournalRepository($pdo));
@@ -156,7 +158,7 @@ class SchedulerBootstrapTest extends TestCase
             $journalService,
             new Router()
         );
-        foreach ($enabledModuleIds as $moduleId) {
+        foreach ($existing === null ? $enabledModuleIds : [] as $moduleId) {
             // installed_version far ahead, so loadEnabledModules() never
             // tries to migrate a module schema into this SQLite database.
             $pdo->exec("INSERT INTO module_registry (module_id, enabled, installed_version) VALUES ('{$moduleId}', 1, '999.0.0')");
@@ -433,6 +435,45 @@ class SchedulerBootstrapTest extends TestCase
         // And the walk over the mail already associated, until it is done.
         $this->assertSame(1, self::pendingOf($with, \Modules\Finance\Task\CatchUpMailReceiptsHandler::TASK_KEY));
         $this->assertSame(0, self::pendingOf($without, \Modules\Finance\Task\CatchUpMailReceiptsHandler::TASK_KEY));
+    }
+
+    /**
+     * Finance's three recurring chains used to be armed by « Configuration >
+     * Finances » alone, a superadmin page a unit may never open (issue
+     * #1445). On an installation where nobody ever opened it, one seeding
+     * pass arms each of them once; a second pass arms nothing more; and a
+     * site without the module gets none.
+     */
+    public function testFinanceRecurringChainsAreSeededWithoutTheConfigurationPage(): void
+    {
+        $keys = [
+            \Modules\Finance\Task\ReconcileReceivablesHandler::TASK_KEY,
+            'purge_old_movements',
+            \Modules\Finance\Task\PurgeCampaignFilesHandler::TASK_KEY,
+        ];
+
+        ['context' => $with] = $this->bootstrap(['finance']);
+        $this->bootstrap(['finance'], $with->connection->getPdo());
+        ['context' => $without] = $this->bootstrap([]);
+
+        foreach ($keys as $key) {
+            $this->assertSame(1, self::pendingOf($with, $key), $key . ' is armed once, and only once');
+            $this->assertSame(0, self::pendingOf($without, $key), $key . ' is not armed without the module');
+        }
+
+        $references = $with->connection->getPdo()->query(
+            "SELECT task_key, reference FROM scheduled_actions WHERE module_id = 'finance' "
+            . "AND task_key IN ('reconcile_receivables', 'purge_old_movements', 'purge_campaign_files')"
+        )->fetchAll(\PDO::FETCH_KEY_PAIR);
+        $this->assertSame(
+            ['purge_campaign_files' => 'daily', 'purge_old_movements' => 'monthly', 'reconcile_receivables' => 'nightly'],
+            (static function (array $rows): array {
+                ksort($rows);
+
+                return $rows;
+            })($references),
+            'each chain under the reference its handler re-arms, or the two would never meet'
+        );
     }
 
     private static function pendingOf(\Core\Scheduler\TaskContext $context, string $taskKey): int

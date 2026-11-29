@@ -39,6 +39,9 @@ class ModuleManager
      */
     private array $enabledModuleNames = [];
 
+    /** @var array<string, array{name: string, stays: string}> see getEnabledMemberMergeStays() */
+    private array $enabledMemberMergeStays = [];
+
     public function __construct(
         private string $modulesDir,
         private SettingService $settingService,
@@ -130,7 +133,8 @@ class ModuleManager
                 if (!is_array($entry) || !isset(
                     $entry['stamp'],
                     $entry['manifest']
-                ) || !$entry['manifest'] instanceof ModuleManifest) {
+                ) || !$entry['manifest'] instanceof ModuleManifest
+                    || !self::isFullyInitialized($entry['manifest'])) {
                     return false;
                 }
             }
@@ -140,6 +144,25 @@ class ModuleManager
 
         /** @var array<string, array{stamp: string, manifest: ModuleManifest}> */
         return is_array($data) ? $data : [];
+    }
+
+    /**
+     * A manifest serialized by an older release lacks the properties added
+     * since: unserialize() leaves them uninitialized — a promoted
+     * parameter's default only applies to the constructor — and the first
+     * read of one is a fatal error at bootstrap. Such a cache is refused
+     * whole and rebuilt from the files, which an upgrade does not always
+     * touch (same mtime and size).
+     */
+    private static function isFullyInitialized(ModuleManifest $manifest): bool
+    {
+        foreach ((new \ReflectionObject($manifest))->getProperties() as $property) {
+            if (!$property->isInitialized($manifest)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -468,6 +491,12 @@ class ModuleManager
 
             $this->enabledModuleIds[] = $module->manifest->id;
             $this->enabledModuleNames[$module->manifest->id] = $module->manifest->name;
+            if ($module->manifest->memberMergeStays !== null) {
+                $this->enabledMemberMergeStays[$module->manifest->id] = [
+                    'name' => $module->manifest->name,
+                    'stays' => $module->manifest->memberMergeStays,
+                ];
+            }
             $this->loadModule($module->manifest);
         }
     }
@@ -605,6 +634,19 @@ class ModuleManager
     public function getEnabledModuleNames(): array
     {
         return $this->enabledModuleNames;
+    }
+
+    /**
+     * What each enabled module leaves on the absorbed identity when two
+     * member records are merged (module.json's `member_merge_stays`, issue
+     * #1462), keyed by module id — two modules may share a display name —
+     * with the name the merge screen shows beside the sentence.
+     *
+     * @return array<string, array{name: string, stays: string}>
+     */
+    public function getEnabledMemberMergeStays(): array
+    {
+        return $this->enabledMemberMergeStays;
     }
 
     /**

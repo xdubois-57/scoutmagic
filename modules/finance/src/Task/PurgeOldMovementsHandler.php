@@ -20,22 +20,35 @@ use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\AttachmentRepository;
 use Modules\Finance\Repository\BalanceCheckpoint;
 use Modules\Finance\Repository\BalanceCheckpointRepository;
+use Modules\Finance\Repository\ExpectedReceivableRepository;
 use Modules\Finance\Repository\FiscalYear;
 use Modules\Finance\Repository\FiscalYearRepository;
+use Modules\Finance\Repository\ReceivableAllocationRepository;
 use Modules\Finance\Repository\TransactionAttachmentRepository;
 use Modules\Finance\Repository\TransactionRepository;
+use Modules\Finance\Service\AccountVisibility;
 use Modules\Finance\Service\BalanceService;
+use Modules\Finance\Service\ReceivableAllocationService;
+use Modules\Finance\Service\TreasurerScope;
 
 /**
  * Runs monthly (module spec "itération 5"): purges one complete fiscal
  * year at a time — the oldest one whose end_date is already past the
- * finance_retention_years cutoff — rather than a day-by-day cutoff, per
- * account. For each account with movements in that fiscal year:
+ * finance_retention_years cutoff AND that still has movements (issue
+ * #1442: a scout year is never deleted, so "the oldest one" alone stood
+ * still on the same emptied year for ever) — rather than a day-by-day
+ * cutoff, per account. For each account with movements in that fiscal
+ * year:
  *
  * 1. Computes the balance as of the fiscal year's end date (before
  *    deleting anything) — this becomes a single consolidated checkpoint
  *    that preserves balance continuity after the purge.
- * 2. Deletes the finance_transaction_attachments joins, then the
+ * 2. Freezes, on each receivable those movements paid, overpaid or
+ *    refunded, what they contributed to its settlement (issue #1442) — `fk_fra_transaction`
+ *    cascades, and a receivable is financial history that stays
+ *    (ARCHITECTURE.md §8.82): without this, a fee paid five years ago
+ *    read « impayée » again the night its payment was purged. Then
+ *    deletes the finance_transaction_attachments joins, and the
  *    finance_transactions themselves.
  * 3. Deletes every balance checkpoint at or before the fiscal year's end
  *    date (now redundant) and inserts the consolidated one.
@@ -51,11 +64,23 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
 {
     private const SETTING_KEY = 'finance_retention_years';
     private const REFERENCE = 'monthly';
+    public const DEFAULT_RETENTION_YEARS = 5;
 
     /**
      * @param array<string, mixed> $payload
      */
     public function handle(array $payload, TaskContext $context): void
+    {
+        // A run that throws still puts the next one on the clock (#1445).
+        RecurringRun::run(
+            $context,
+            'purge_old_movements',
+            fn() => $this->purge($context),
+            fn() => $this->scheduleNextRun($context)
+        );
+    }
+
+    private function purge(TaskContext $context): void
     {
         $pdo = $context->connection->getPdo();
 
@@ -73,40 +98,93 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
             $context->storagePath
         );
 
-        $retentionYears = (int) $context->settings->get(self::SETTING_KEY, 'finance', '5');
+        $receivableRepository = new ExpectedReceivableRepository($pdo, $context->encryption);
+        $allocationRepository = new ReceivableAllocationRepository($pdo);
+        $allocationService = new ReceivableAllocationService(
+            $receivableRepository,
+            $allocationRepository,
+            $transactionRepository,
+            $accountRepository,
+            new AccountVisibility(TreasurerScope::systemCaller())
+        );
+
+        $retentionYears = $this->retentionYears($context);
         $cutoffDate = (new \DateTimeImmutable())->modify("-{$retentionYears} years")->format('Y-m-d');
 
-        $fiscalYear = $fiscalYearRepository->findOldestEndingBefore($cutoffDate);
+        $fiscalYear = $fiscalYearRepository->findOldestWithMovementsEndingBefore($cutoffDate);
         if ($fiscalYear !== null) {
             foreach ($accountRepository->findAllOrdered() as $account) {
                 $this->purgeAccountFiscalYear(
                     $account,
                     $fiscalYear,
+                    $retentionYears,
                     $pdo,
                     $transactionRepository,
                     $transactionAttachmentRepository,
                     $attachmentRepository,
                     $checkpointRepository,
                     $balanceService,
+                    $receivableRepository,
+                    $allocationRepository,
+                    $allocationService,
                     $fileRepository,
                     $fileStorage,
                     $context
                 );
             }
         }
+    }
 
-        $this->scheduleNextRun($context);
+    /**
+     * The retention in whole years, never below one (issue #1442).
+     *
+     * The setting is a free field on the installations that registered it
+     * before it became a number, and `(int)` reads an empty field, « 0 »
+     * or a word as 0 years — a cutoff of today, which purges every fiscal
+     * year already closed, one a month, the receipts with them. Whatever
+     * is not a whole number of at least one year is discarded for the
+     * default, and the journal says so: the purge that follows deletes
+     * what five years allows, and somebody should fix the field.
+     */
+    private function retentionYears(TaskContext $context): int
+    {
+        $configured = $context->settings->get(self::SETTING_KEY, 'finance');
+        if ($configured === null) {
+            return self::DEFAULT_RETENTION_YEARS;
+        }
+
+        $value = trim((string) $configured);
+        if (preg_match('/^\d+$/', $value) === 1 && (int) $value >= 1) {
+            return (int) $value;
+        }
+
+        $context->journal->log(
+            'finance',
+            'movements_purge_setting_invalid',
+            'warning',
+            'Purge automatique des mouvements : la durée de conservation réglée n\'est pas un nombre entier '
+            . 'd\'années supérieur ou égal à 1. La purge applique ' . self::DEFAULT_RETENTION_YEARS
+            . ' ans. Corrigez le réglage « Durée de conservation » du module Finances.',
+            ['fallback_years' => self::DEFAULT_RETENTION_YEARS],
+            null
+        );
+
+        return self::DEFAULT_RETENTION_YEARS;
     }
 
     private function purgeAccountFiscalYear(
         Account $account,
         FiscalYear $fiscalYear,
+        int $retentionYears,
         \PDO $pdo,
         TransactionRepository $transactionRepository,
         TransactionAttachmentRepository $transactionAttachmentRepository,
         AttachmentRepository $attachmentRepository,
         BalanceCheckpointRepository $checkpointRepository,
         BalanceService $balanceService,
+        ExpectedReceivableRepository $receivableRepository,
+        ReceivableAllocationRepository $allocationRepository,
+        ReceivableAllocationService $allocationService,
         FileRepository $fileRepository,
         EncryptedFileStorageService $fileStorage,
         TaskContext $context
@@ -116,43 +194,125 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
             return;
         }
 
-        $affectedAttachmentIds = [];
-
-        $pdo->beginTransaction();
-        try {
-            // Computed before any deletion — the ledger's own opinion of
-            // the balance at the fiscal year's end, seeding continuity.
-            $consolidatedBalance = $balanceService->getBalanceAt(
+        // Every receivable of the account, then every movement of the
+        // purged year, each locked in ascending id order before anything
+        // is read (issue #1442, review of #1592). Without the receivables,
+        // a person detaching a payment between the read of the shares and
+        // their freeze would see it frozen as settled, then its movement
+        // deleted. Without the movements, a receivable created after the
+        // first lock could be handed an old movement of the year (every
+        // allocation gesture locks its movement before writing) and lose
+        // that allocation to the delete, unfrozen; with them, the gesture
+        // waits for the purge to commit, finds the movement gone and
+        // writes nothing. Receivables, then movements, is the order every
+        // allocation path takes (ARCHITECTURE.md §8.81), so the purge
+        // cannot wait on a gesture in a circle. The lock opens the
+        // transaction itself, at READ COMMITTED, so every read under it
+        // sees what the lock's previous holder committed.
+        //
+        // Nothing is written to a receivable outside the set locked first.
+        // One created since may be held by its own gesture, waiting on a
+        // movement held here: writing it would close the circle. So a
+        // credit's remainder is frozen only on the receivables the lock
+        // found — when it was taken, the credit named no other, and its
+        // remainder counted for nobody else. And should such a receivable
+        // already hold an allocation on a movement of the year (written
+        // between the two locks), the account is left for next month
+        // rather than that payment lost: nothing has been written yet.
+        /** @var array{postponed: bool, attachments: array<int, true>, transactions: int, receivables: int} $purged */
+        $purged = $receivableRepository->withAccountReceivablesLocked(
+            $account->id,
+            function (array $lockedReceivableIds) use (
                 $account,
-                DateInput::requireFromStorage($fiscalYear->endDate, 'finance_fiscal_years.end_date')
+                $fiscalYear,
+                $transactionRepository,
+                $transactionAttachmentRepository,
+                $checkpointRepository,
+                $balanceService,
+                $receivableRepository,
+                $allocationRepository,
+                $allocationService
+            ): array {
+                $transactionRepository->lockAccountFiscalYear($account->id, $fiscalYear->id);
+                // Read again under the locks: what is purged is what is held.
+                $transactionIds = $transactionRepository->findIdsByAccountAndFiscalYear($account->id, $fiscalYear->id);
+
+                // Computed before any deletion — the ledger's own opinion of
+                // the balance at the fiscal year's end, seeding continuity.
+                $consolidatedBalance = $balanceService->getBalanceAt(
+                    $account,
+                    DateInput::requireFromStorage($fiscalYear->endDate, 'finance_fiscal_years.end_date')
+                );
+
+                // Before the movements go, and their allocations with them
+                // (`fk_fra_transaction` cascades; the delete below says it
+                // anyway): these shares are all that will be left of who
+                // paid what. Same transaction as the delete, so a purge
+                // rolled back freezes nothing — the allocations are still
+                // there to say it.
+                $shares = $allocationService->sharesToFreeze($account->id, $fiscalYear->id, $lockedReceivableIds);
+                if (array_diff_key($shares, array_flip($lockedReceivableIds)) !== []) {
+                    return ['postponed' => true, 'attachments' => [], 'transactions' => 0, 'receivables' => 0];
+                }
+                foreach ($shares as $receivableId => $share) {
+                    $receivableRepository->addPurgedAllocations(
+                        $receivableId,
+                        $share['allocated'],
+                        $share['surplus'],
+                        $share['refunded'],
+                        $share['held']
+                    );
+                }
+                $allocationRepository->deleteOnFiscalYear($account->id, $fiscalYear->id);
+
+                $affectedAttachmentIds = [];
+                foreach ($transactionIds as $transactionId) {
+                    foreach (
+                        $transactionAttachmentRepository->findAttachmentIdsForTransaction($transactionId)
+                        as $attachmentId
+                    ) {
+                        $affectedAttachmentIds[$attachmentId] = true;
+                    }
+                    $transactionAttachmentRepository->deleteAllForTransaction($transactionId);
+                }
+
+                $deleted = $transactionRepository->deleteByAccountAndFiscalYear($account->id, $fiscalYear->id);
+
+                $checkpointRepository->deleteBeforeOrAt($account->id, $fiscalYear->endDate);
+                if ($consolidatedBalance !== null) {
+                    $checkpointRepository->create(
+                        $account->id,
+                        $fiscalYear->endDate,
+                        $consolidatedBalance,
+                        BalanceCheckpoint::SOURCE_MANUAL
+                    );
+                }
+
+                return [
+                    'postponed' => false,
+                    'attachments' => $affectedAttachmentIds,
+                    'transactions' => $deleted,
+                    'receivables' => count($shares),
+                ];
+            }
+        );
+        if ($purged['postponed']) {
+            $context->journal->log(
+                'finance',
+                'movements_purge_postponed',
+                'warning',
+                "Purge automatique : exercice « {$fiscalYear->label} », compte « {$account->name} » reporté au mois "
+                . 'prochain — une créance créée pendant la purge venait de recevoir un de ses mouvements. Rien n\'a '
+                . 'été supprimé.',
+                ['fiscal_year_id' => $fiscalYear->id, 'account_id' => $account->id],
+                null
             );
 
-            foreach ($transactionIds as $transactionId) {
-                foreach (
-                    $transactionAttachmentRepository->findAttachmentIdsForTransaction($transactionId) as $attachmentId
-                ) {
-                    $affectedAttachmentIds[$attachmentId] = true;
-                }
-                $transactionAttachmentRepository->deleteAllForTransaction($transactionId);
-            }
-
-            $deletedTransactions = $transactionRepository->deleteByAccountAndFiscalYear($account->id, $fiscalYear->id);
-
-            $checkpointRepository->deleteBeforeOrAt($account->id, $fiscalYear->endDate);
-            if ($consolidatedBalance !== null) {
-                $checkpointRepository->create(
-                    $account->id,
-                    $fiscalYear->endDate,
-                    $consolidatedBalance,
-                    BalanceCheckpoint::SOURCE_MANUAL
-                );
-            }
-
-            $pdo->commit();
-        } catch (\Throwable $e) {
-            $pdo->rollBack();
-            throw $e;
+            return;
         }
+        $affectedAttachmentIds = $purged['attachments'];
+        $deletedTransactions = $purged['transactions'];
+        $settledReceivables = $purged['receivables'];
 
         // The service memoizes an account's movements; the rows above are
         // gone, and the next fiscal year of this same account computes its
@@ -208,11 +368,14 @@ class PurgeOldMovementsHandler implements TaskHandlerInterface
             'movements_purged',
             'info',
             "Purge automatique : exercice « {$fiscalYear->label} », compte « {$account->name} » — "
-            . "{$deletedTransactions} mouvement(s) et {$deletedAttachments} reçu(s) orphelin(s) supprimé(s)",
+            . "{$deletedTransactions} mouvement(s) et {$deletedAttachments} reçu(s) orphelin(s) supprimé(s), "
+            . "règlement figé sur {$settledReceivables} créance(s) (conservation : {$retentionYears} an(s))",
             [
                 'fiscal_year_id' => $fiscalYear->id,
                 'account_id' => $account->id,
-                'deleted_transactions' => $deletedTransactions,
+                'transactions' => $deletedTransactions,
+                'receivables_settled' => $settledReceivables,
+                'retention_years' => $retentionYears,
                 'deleted_attachments' => $deletedAttachments,
                 'date_range' => [$fiscalYear->startDate, $fiscalYear->endDate],
             ],
