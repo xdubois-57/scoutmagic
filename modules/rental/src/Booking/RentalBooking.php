@@ -315,7 +315,7 @@ final class RentalBooking
             return false;
         }
 
-        $until = (new \DateTimeImmutable($this->departureDate))
+        $until = \Core\Service\DateInput::requireFromStorage($this->departureDate, 'rental_bookings.departure_date')
             ->modify('+' . self::CONTACTS_AFTER_DEPARTURE_DAYS . ' days');
 
         return $now->format('Y-m-d') <= $until->format('Y-m-d');
