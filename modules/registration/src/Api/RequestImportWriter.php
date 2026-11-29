@@ -42,6 +42,9 @@ interface RequestImportWriter
      * Why $request cannot be filed as it is, as short French sentences
      * naming the field — never its value (D8): « Champ obligatoire
      * manquant : téléphone ». Empty when it can. Reads, never writes.
+     * A pending or accepted request whose child is already an active
+     * member is one of them (« Enfant déjà membre de l'unité », issue
+     * #1518): the public form refuses it too.
      *
      * @return list<string>
      */

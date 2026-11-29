@@ -25,7 +25,9 @@ namespace Core\View;
  * Every line is HTML-escaped before any Markdown markup is reintroduced,
  * so the output is safe to print unescaped regardless of what the source
  * (a GitHub release body, ultimately admin/maintainer-authored, or a
- * commit message from anyone with push access) contains.
+ * commit message from anyone with push access) contains — and no inline
+ * rule ever runs over the HTML another rule wrote (see inline()), so the
+ * guarantee holds by construction rather than by the CSP.
  *
  * The optional $options parameter exists for the contextual help pages
  * (ARCHITECTURE.md §8.64), whose topics are longer documents than release
@@ -243,44 +245,94 @@ final class MarkdownRenderer
     }
 
     /**
-     * Bold/italic/inline-code/links within a single block of text already
-     * split from structural Markdown (headings, list markers, horizontal
-     * rules) — escaped first, so the regexes below only ever reintroduce
-     * markup this method itself controls.
+     * Bold/italic/inline-code/links/images within a single block of text
+     * already split from structural Markdown (headings, list markers,
+     * horizontal rules).
+     *
+     * The text is HTML-escaped first, so nothing the source contains can
+     * reach the output as markup. The rules below then run one after the
+     * other — image, link, bold, italic, code — and every tag a rule
+     * produces is set aside and replaced in the text by a neutral marker
+     * (NUL, a number, NUL) that no later rule's pattern can match into. The
+     * real HTML is put back only once every rule has run. So no rule ever
+     * applies to HTML a previous rule generated: an image's alt text that
+     * spells a link stays text inside the alt attribute, and a `*` or a
+     * backtick inside a URL never becomes a <strong> or a <code> inside an
+     * href (issue #1540 — a link written in an image's alt text used to
+     * close the alt attribute and add attributes of its own to the <img>).
+     * NUL is removed from the source beforehand, so the source cannot spell
+     * a marker; and a URL may not contain one, so an earlier rule's markup
+     * can never land inside an attribute a later rule writes.
+     *
+     * What a rule may still match is the TEXT between markers, which is
+     * what keeps the historical behaviour: an image inside a link's text,
+     * bold inside a link's text or around a whole link, all render as they
+     * always did.
      */
     private static function inline(string $text, bool $allowAssetImages = false): string
     {
-        $escaped = htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
+        $escaped = htmlspecialchars(str_replace("\0", '', $text), ENT_QUOTES, 'UTF-8');
+
+        /** @var list<string> $markup */
+        $markup = [];
+        $hold = static function (string $html) use (&$markup): string {
+            $markup[] = $html;
+
+            return "\0" . (count($markup) - 1) . "\0";
+        };
 
         // ![alt](/assets/…) — opt-in (help topics only), and only for a
         // path under /assets/: never an external URL (CSP + privacy —
         // design.md §7.11) and never any other local path, so nothing
-        // rendered here can bypass /files/{id}'s FileAccessGuard. Runs
-        // before the link rule so the two bracket syntaxes never overlap.
+        // rendered here can bypass /files/{id}'s FileAccessGuard. The alt
+        // text is plain escaped text: the whole tag is held as one marker,
+        // so no later rule can reach into its attributes.
         if ($allowAssetImages) {
             $escaped = (string) preg_replace_callback(
                 '/!\[([^\]]*)\]\((\/assets\/[^\s)]+)\)/',
-                static fn (array $m): string => '<img src="'
+                static fn (array $m): string => $hold('<img src="'
                     . $m[2]
                     . '" alt="'
                     . $m[1]
-                    . '" class="img-fluid rounded my-2">',
+                    . '" class="img-fluid rounded my-2">'),
                 $escaped
             );
         }
 
         // [text](https://…) — http(s) only, so a stray "javascript:" or
         // similar in a commit message can never become a clickable link.
+        // The URL may not contain a marker (\x00), so an image held above
+        // can never end up inside the href; the link text may, which is
+        // how an image inside a link keeps rendering.
         $escaped = (string) preg_replace_callback(
-            '/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/i',
-            static fn (array $m): string => '<a href="' . $m[2] . '" target="_blank" rel="noopener">' . $m[1] . '</a>',
+            '/\[([^\]]+)\]\((https?:\/\/[^\s)\x00]+)\)/i',
+            static fn (array $m): string => $hold('<a href="' . $m[2] . '" target="_blank" rel="noopener">')
+                . $m[1]
+                . $hold('</a>'),
             $escaped
         );
 
-        $escaped = (string) preg_replace('/\*\*(.+?)\*\*/', '<strong>$1</strong>', $escaped);
-        $escaped = (string) preg_replace('/(?<!\*)\*([^*\s][^*]*?)\*(?!\*)/', '<em>$1</em>', $escaped);
-        $escaped = (string) preg_replace('/`([^`]+)`/', '<code>$1</code>', $escaped);
+        $escaped = (string) preg_replace_callback(
+            '/\*\*(.+?)\*\*/',
+            static fn (array $m): string => $hold('<strong>') . $m[1] . $hold('</strong>'),
+            $escaped
+        );
+        $escaped = (string) preg_replace_callback(
+            '/(?<!\*)\*([^*\s][^*]*?)\*(?!\*)/',
+            static fn (array $m): string => $hold('<em>') . $m[1] . $hold('</em>'),
+            $escaped
+        );
+        $escaped = (string) preg_replace_callback(
+            '/`([^`]+)`/',
+            static fn (array $m): string => $hold('<code>') . $m[1] . $hold('</code>'),
+            $escaped
+        );
 
-        return $escaped;
+        // One pass, left to right: what is put back is never scanned again.
+        return (string) preg_replace_callback(
+            '/\x00(\d+)\x00/',
+            static fn (array $m): string => $markup[(int) $m[1]] ?? '',
+            $escaped
+        );
     }
 }

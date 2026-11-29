@@ -886,7 +886,8 @@ class RentalVirtualEventProviderTest extends TestCase
             $booking,
             $asset,
             'the-token',
-            [['manager' => null, 'display_name' => 'Marc', 'email' => 'marc@test.be', 'phone' => '+32 470 1']]
+            [['manager' => null, 'display_name' => 'Marc', 'email' => 'marc@test.be', 'phone' => '+32 470 1']],
+            true
         );
 
         $this->assertSame('Local Saint-Georges', $event->title);
@@ -894,6 +895,19 @@ class RentalVirtualEventProviderTest extends TestCase
         $this->assertStringContainsString('Marc', (string) $event->description);
         $this->assertStringContainsString('+32 470 00 00 00', (string) $event->description);
         $this->assertStringContainsString('/locations/suivi/', (string) $event->url);
+    }
+
+    /** #1538: the caller decides, and by default the emergency number stays out. */
+    public function testTheRenterFeedLeavesTheEmergencyNumberOutUnlessTold(): void
+    {
+        $booking = $this->createBooking();
+        $asset = $this->assetRepository->findById($this->assetId);
+        $this->assertNotNull($asset);
+
+        $event = (new RenterFeedBuilder())->build($booking, $asset, 'the-token');
+
+        $this->assertStringNotContainsString('+32 470 00 00 00', (string) $event->description);
+        $this->assertStringNotContainsString('Urgence', (string) $event->description);
     }
 
     public function testTheRenterFeedSharesTheBookingsUidSoOneBookingIsOneEvent(): void

@@ -78,6 +78,15 @@ to contradict it. The run refuses any ref but `main`.
   Ready. They are not promoted: moving them to Ready is the maintainer's call;
 - `in_progress` — what is held, and by which agent.
 
+The Project's size is not a limit. Every JSON value that grows with the Project
+(the items, the dependency edges, the ranked queue, the two lists) reaches `jq`
+through a file (`--slurpfile`), never as an argument: Linux refuses a single
+command-line argument over 128 KiB, and once the Project passed that size the
+`queue` action failed with « Argument list too long » and printed no queue at
+all (issue #1568). `project_items()` accumulates its pages the same way, which
+`claim`, `status` and `done` read through. `scripts/backlog-ready-queue.test.sh`
+runs the whole script against a Project past 256 KiB.
+
 Order: P0 → P3, no Priority last; a prerequisite inherits the urgency of the
 best Ready issue that needs it, along the whole chain of native `blocked by`
 links; ties go to what unblocks the most Ready work, then to the oldest.

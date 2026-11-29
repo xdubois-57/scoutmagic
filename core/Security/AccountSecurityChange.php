@@ -13,6 +13,12 @@ namespace Core\Security;
  * (issue #1115, audit SEC-018): each one is a way an attacker holding a
  * stolen session could make that access outlive the session.
  *
+ * Issue #1531 added the three that #1115 had left out: a secondary
+ * address on a member's record (a login identity of its own, carrying the
+ * member's role), a device registered for push notifications (it receives
+ * the title and excerpt of every notification), and the super-admin
+ * right (an operator access nothing in Desk takes away).
+ *
  * What the holder reads, and what the journal records, is decided here
  * once, so the e-mail, the in-app notification and the journal entry can
  * never describe the same event in three different ways.
@@ -24,6 +30,13 @@ enum AccountSecurityChange: string
     case PasskeyAdded = 'passkey_added';
     case PasskeyRemoved = 'passkey_removed';
     case DeviceCredentialCreated = 'device_credential_created';
+    case SecondaryEmailAdded = 'secondary_email_added';
+    case SecondaryEmailConfirmed = 'secondary_email_confirmed';
+    case SecondaryEmailReactivated = 'secondary_email_reactivated';
+    case PushDeviceAdded = 'push_device_added';
+    case SuperAdminGranted = 'super_admin_granted';
+    case SuperAdminRevoked = 'super_admin_revoked';
+    case SuperAdminReactivated = 'super_admin_reactivated';
 
     /**
      * The sentence the holder reads, in the e-mail and in the
@@ -38,14 +51,66 @@ enum AccountSecurityChange: string
             self::PasskeyRemoved => 'Une clé d\'accès (passkey) a été retirée de votre compte',
             self::DeviceCredentialCreated => 'Un identifiant d\'appareil pour la synchronisation des contacts '
                 . 'a été créé pour votre compte',
+            self::SecondaryEmailAdded => 'Une adresse e-mail secondaire a été ajoutée à une fiche de membre '
+                . 'liée à votre adresse',
+            self::SecondaryEmailConfirmed => 'Une adresse e-mail secondaire a été confirmée sur une fiche de membre '
+                . 'liée à votre adresse : elle permet désormais de se connecter avec les accès de ce membre',
+            self::SecondaryEmailReactivated => 'Une adresse e-mail secondaire a été réactivée sur une fiche '
+                . 'de membre liée à votre adresse : elle permet de nouveau de se connecter avec les accès de ce membre',
+            self::PushDeviceAdded => 'Un nouvel appareil a été enregistré pour recevoir les notifications '
+                . 'de votre compte',
+            self::SuperAdminGranted => 'Le droit superadmin a été accordé à un compte',
+            self::SuperAdminRevoked => 'Le droit superadmin a été retiré à un compte',
+            self::SuperAdminReactivated => 'Un compte superadmin désactivé a été réactivé : il peut de nouveau '
+                . 'administrer le site',
         };
+    }
+
+    /**
+     * Whether the change is about the site's operators rather than about
+     * the reader's own account: what to check, and where, is then the
+     * « Comptes superadmin » page, not « Mon compte ».
+     */
+    public function concernsSuperAdmins(): bool
+    {
+        return $this === self::SuperAdminGranted
+            || $this === self::SuperAdminRevoked
+            || $this === self::SuperAdminReactivated;
+    }
+
+    /** The page where the reader checks what changed. */
+    public function reviewPath(): string
+    {
+        return $this->concernsSuperAdmins() ? '/config/superadmins' : '/account';
+    }
+
+    /**
+     * What the in-app notification tells the reader to do when it was not
+     * them — the e-mail says the same, at more length.
+     */
+    public function advice(): string
+    {
+        if ($this->concernsSuperAdmins()) {
+            return 'Si personne de confiance ne l\'a fait, vérifiez la liste des comptes superadmin '
+                . 'et réinitialisez votre mot de passe.';
+        }
+
+        return 'Si ce n\'est pas vous, réinitialisez votre mot de passe et retirez ce que '
+            . 'vous ne reconnaissez pas dans « Mon compte ».';
     }
 
     /**
      * The journal entry the alert writes, or null when the action already
      * writes its own: Core\Contact\Device\DeviceCredentialService journals
-     * `device_credential_created` itself, and a second line for the same
-     * event would only make the journal harder to read.
+     * `device_credential_created` itself, Core\Member\MemberEmailService
+     * `member_email_added` and `member_email_confirmed`,
+     * Core\Member\EmailAddressReactivationService `member_email_reactivated`, Core\Http\
+     * Controller\PushSubscriptionController `push_subscription_created`
+     * and Core\Security\SuperAdminService `super_admin_granted`,
+     * `super_admin_revoked` and `super_admin_reactivated`, each at level
+     * `security` — a second line for the same event would only make the
+     * journal harder to read, and an
+     * alert sent to several people would write it once per recipient.
      *
      * @return array{action: string, description: string}|null
      */
@@ -68,7 +133,14 @@ enum AccountSecurityChange: string
                 'action' => 'passkey_deleted',
                 'description' => 'Clé d\'accès (passkey) retirée depuis « Mon compte »',
             ],
-            self::DeviceCredentialCreated => null,
+            self::DeviceCredentialCreated,
+            self::SecondaryEmailAdded,
+            self::SecondaryEmailConfirmed,
+            self::SecondaryEmailReactivated,
+            self::PushDeviceAdded,
+            self::SuperAdminGranted,
+            self::SuperAdminRevoked,
+            self::SuperAdminReactivated => null,
         };
     }
 }

@@ -106,8 +106,24 @@ final class RegistrationRequest
         // `communicated_elsewhere` row of registration_decision_emails. No
         // e-mail of this site went out, and none is owed: the family sees
         // the decision as if one had.
-        public readonly bool $decisionCommunicatedElsewhere = false
+        public readonly bool $decisionCommunicatedElsewhere = false,
+        // Issue #1456: when the last decision on this request was taken,
+        // and by which account — null with a date for a decision the site
+        // took itself (the automatic acceptance). Both null when no
+        // decision was recorded (see schema.sql).
+        public readonly ?\DateTimeImmutable $decidedAt = null,
+        public readonly ?int $decidedByUserAccountId = null
     ) {
+    }
+
+    /**
+     * Whether the last recorded decision was taken by the site itself
+     * rather than by a member of the staff — a date with no account
+     * (issue #1456). False when no decision is recorded at all.
+     */
+    public function lastDecisionIsAutomatic(): bool
+    {
+        return $this->decidedAt !== null && $this->decidedByUserAccountId === null;
     }
 
     /**

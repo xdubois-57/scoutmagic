@@ -24,13 +24,21 @@ class NotificationRepository
     ) {
     }
 
+    /**
+     * $shownInCentre false writes a row that only carries a push or an
+     * e-mail (issue #1579, NotificationType::$mustLeaveSite): it never
+     * appears in the bell or the list, and it is written already read, so
+     * nothing counts it as waiting and the retention purge of read rows
+     * removes it in its turn.
+     */
     public function create(
         int $userAccountId,
         ?int $memberId,
         string $typeId,
         string $title,
         string $body,
-        ?string $url
+        ?string $url,
+        bool $shownInCentre = true
     ): int
     {
         // created_at from PHP rather than the column's DEFAULT
@@ -40,9 +48,11 @@ class NotificationRepository
         // and the retention purge cuts on it the same way — a notification
         // written on a different clock lands under the wrong heading for
         // the first hours of every day.
+        $now = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
         $stmt = $this->pdo->prepare(
-            'INSERT INTO notifications (user_account_id, member_id, type_id, title, body, url, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)'
+            'INSERT INTO notifications
+                (user_account_id, member_id, type_id, title, body, url, created_at, read_at, shown_in_centre)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $userAccountId,
@@ -51,7 +61,9 @@ class NotificationRepository
             $this->encryption->encrypt($title, 'notifications.title'),
             $this->encryption->encrypt($body, 'notifications.body'),
             $url,
-            (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
+            $now,
+            $shownInCentre ? null : $now,
+            $shownInCentre ? 1 : 0,
         ]);
 
         return (int) $this->pdo->lastInsertId();
@@ -68,14 +80,15 @@ class NotificationRepository
 
     /**
      * Most recent notifications for an account, newest first — the
-     * notification centre.
+     * notification centre. A row that only carried a push or an e-mail
+     * (`shown_in_centre = 0`, see create()) is not part of it.
      *
      * @return NotificationRecord[]
      */
     public function findByUserAccountId(int $userAccountId, int $limit = 50, int $offset = 0): array
     {
         $stmt = $this->pdo->prepare(
-            'SELECT * FROM notifications WHERE user_account_id = ?
+            'SELECT * FROM notifications WHERE user_account_id = ? AND shown_in_centre = 1
               ORDER BY created_at DESC, id DESC
               LIMIT ? OFFSET ?'
         );
@@ -98,7 +111,9 @@ class NotificationRepository
      */
     public function countByUserAccountId(int $userAccountId): int
     {
-        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM notifications WHERE user_account_id = ?');
+        $stmt = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM notifications WHERE user_account_id = ? AND shown_in_centre = 1'
+        );
         $stmt->execute([$userAccountId]);
 
         return (int) $stmt->fetchColumn();
@@ -315,7 +330,8 @@ class NotificationRepository
             url: $row['url'] !== null ? (string) $row['url'] : null,
             readAt: $row['read_at'] !== null ? (string) $row['read_at'] : null,
             createdAt: (string) $row['created_at'],
-            emailSentAt: isset($row['email_sent_at']) ? (string) $row['email_sent_at'] : null
+            emailSentAt: isset($row['email_sent_at']) ? (string) $row['email_sent_at'] : null,
+            shownInCentre: !isset($row['shown_in_centre']) || (bool) (int) $row['shown_in_centre']
         );
     }
 

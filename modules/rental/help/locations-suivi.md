@@ -13,16 +13,18 @@ paths: /locations/suivi/*/*
 related: locations
 ---
 
-Vous n'avez pas de compte sur ce site et vous n'en avez pas besoin : le
-lien reçu par e-mail est votre accès. Conservez-le — c'est le seul.
+Pas besoin de compte : le lien reçu par e-mail est votre accès.
+Conservez-le — c'est le seul.
 
 ## Ce que la page montre
 
 En haut, où en est votre demande et ce qui est attendu de vous. Puis
-votre contrat, votre paiement, vos dates, le prix ligne par ligne, et
-les personnes de l'unité à contacter, avec le numéro d'urgence pour la
-durée du séjour. Tant qu'aucun tarif n'est publié, la page écrit « Tarif
-sur demande ».
+votre contrat, votre paiement, vos dates et le prix ligne par ligne.
+Tant qu'aucun tarif n'est publié, la page écrit « Tarif sur demande ».
+
+Une fois la réservation **confirmée**, vos contacts dans l'unité et le
+numéro d'urgence s'y ajoutent, jusqu'à trente jours après le départ.
+Avant, répondez à l'un des e-mails reçus.
 
 ## Votre contrat
 
@@ -54,8 +56,8 @@ règlement.
 
 ## Changer vos dates ou annuler
 
-La page ne modifie rien : pour changer vos dates, votre nombre de
-participants, ou pour annuler, contactez l'unité. Une fois votre contrat
+La page ne modifie rien : pour changer vos dates ou vos participants,
+ou pour annuler, contactez l'unité. Une fois votre contrat
 envoyé, un changement passe par un **nouveau contrat**, à signer et
 déposer comme le premier. Votre réservation reste ce qu'elle était tant
 que l'unité ne l'a pas contresigné ; si elle abandonne le changement

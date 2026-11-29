@@ -158,6 +158,11 @@ class MailServiceCopyTest extends TestCase
         $this->assertStringContainsString('Invalid Cc address', $context);
         $this->assertStringNotContainsString('parent@exemple.test', $context);
         $this->assertStringNotContainsString('pas-une-adresse', $context);
+        // No relay refused anything: no reading of a refusal (#1571 review).
+        $decoded = json_decode($context, true);
+        $this->assertIsArray($decoded);
+        $this->assertNull($decoded['classification']);
+        $this->assertNull($decoded['enhanced_code']);
     }
 
     /**

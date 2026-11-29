@@ -87,6 +87,16 @@
                 control.checked = !wanted;
                 syncAriaChecked(control);
                 paintRow(control, !wanted);
+
+                // A reactivation from a session older than ten minutes
+                // (issue #1531): the login page, in « confirmez votre
+                // identité » mode, says why and brings the reader back.
+                var reauthUrl = res.data?.reauth_url;
+                if (typeof reauthUrl === 'string' && reauthUrl.startsWith('/') && !reauthUrl.startsWith('//')) {
+                    window.location.assign(reauthUrl);
+                    return;
+                }
+
                 window.ScoutMagicToast.show(
                     res.status === 0
                         ? 'Erreur réseau.'

@@ -195,7 +195,8 @@ class RegistrationRbacTest extends TestCase
     new MemberYearRepository($this->pdo),
     new MemberProfileRepository($connection, $encryption)
 ),
-            $decisionService
+            $decisionService,
+            new \Core\Security\UserAccountRepository($this->pdo, $encryption)
         );
 
         if (session_status() === PHP_SESSION_NONE) {

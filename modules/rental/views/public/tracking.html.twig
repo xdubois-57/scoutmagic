@@ -5,14 +5,16 @@
   account at all.
 
   What it shows: the asset, the dates, the status, the FULL live price
-  breakdown (every line, every change, immediately), the flagged managers'
-  contact details, and the emergency number.
+  breakdown (every line, every change, immediately), and — for a confirmed
+  booking only (#1538) — the flagged managers' contact details and the
+  emergency number.
 
   What it must NEVER show: internal comments, anything of a damage still
   being assessed beyond the fact that one is, or why a damage is not
   billed (_incidents.html.twig). Nor does it let the renter change anything of their
   booking — dates, participants, a cancellation (#927, chantier §2.2): for
-  that they contact the unit, whose contacts are at the bottom. The ONE file it offers is the contract signed by both
+  that they contact the unit, whose contacts are at the bottom once the
+  booking is confirmed (by replying to its e-mails before). The ONE file it offers is the contract signed by both
   parties (#708, IT-16), once there is one — served only for this booking,
   behind the same token. Everything else, the contract to sign and the
   invoice included, arrives by email only.
@@ -424,7 +426,18 @@
             </p>
         {% endif %}
 
-        {% if renter_contacts is not empty or emergency_phone %}
+        {#
+          The contacts and the emergency number are a confirmed booking's
+          only (#1538): the controller does not even load them before. Until
+          then the renter reaches the unit the way the page says.
+        #}
+        {% if not shows_contacts %}
+            <p class="text-body-secondary">
+                Pour toute question sur votre demande, répondez simplement à l'un des e-mails que vous avez reçus
+                à son sujet. Les coordonnées de vos contacts dans l'unité apparaîtront ici une fois la réservation
+                confirmée.
+            </p>
+        {% elseif renter_contacts is not empty or emergency_phone %}
             <div class="card">
                 <div class="card-body">
                     <h2 class="h5 mb-3">Vos contacts</h2>

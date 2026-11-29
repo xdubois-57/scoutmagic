@@ -844,10 +844,43 @@ class RentalMessageConsumer implements
             // attempts, so neither a manager's filing nor the model's own
             // sets off another model call on the rest of the mail.
             $this->inboundMail->reanalyzeUnlinked(self::CONSUMER_ID, self::REANALYSIS_AFTER_DECISION, false);
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
             // The association a person just made is already written; a
             // re-run that fails must not undo their click or show them an
-            // error about it.
+            // error about it. Said, though (#1475): swallowed whole, the
+            // rest of the sender's mail stayed unattributed with nothing
+            // anywhere to say why.
+            $this->noteReanalysisSkipped($e, $booking);
+        }
+    }
+
+    /**
+     * The journal line of a re-run that could not happen — and, should the
+     * journal fail too (or be absent), the server's log instead. The booking
+     * and the kind of failure, never an address (§8.6).
+     */
+    private function noteReanalysisSkipped(\Throwable $e, RentalBooking $booking): void
+    {
+        $reason = (new \ReflectionClass($e))->getShortName();
+        try {
+            if ($this->journalService === null) {
+                throw new \LogicException('no journal');
+            }
+            $this->journalService->log(
+                'rental',
+                'rental_mail_reanalysis_skipped',
+                'warning',
+                'Le courrier non attribué n\'a pas pu être réexaminé après un classement (' . $reason . ').',
+                ['booking_id' => $booking->id, 'reason' => $reason]
+            );
+        } catch (\Throwable $journalError) {
+            error_log(sprintf(
+                'ScoutMagic: the unattributed mail could not be re-examined (%s) and neither could the journal (%s):'
+                    . ' booking #%d',
+                $reason,
+                $journalError::class,
+                $booking->id
+            ));
         }
     }
 

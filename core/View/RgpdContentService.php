@@ -973,7 +973,9 @@ message —, ce qui fait de ce fournisseur un sous-traitant pour ce traitement (
 la création automatique d'un séjour) ; un reçu reconnu est classé sans compte et le message N'EST PAS rattaché
 aux finances, les trésoriers ne voyant que le reçu ; la référence interne du message et de la pièce jointe d'où vient
 un reçu est conservée avec lui, sans rien du contenu, pour qu'une relecture ne le recrée jamais. Sans connecteur IA,
-retire de ce paragraphe la phrase sur la transcription ; (i)
+retire de ce paragraphe la phrase sur la transcription ; et conserve, dans ces deux paragraphes, qu'un reçu venu
+du courrier n'est rapproché seul d'un mouvement bancaire que si son expéditeur réel est vérifié et fait partie du
+staff de l'année de réception, le rapprochement étant sinon proposé à un trésorier (règle 31quater) ; (i)
 conserve les paragraphes « Notifications internes » et « Adresse de réponse signée » : une notification ne cite que le
 dossier, jamais l'expéditeur ni l'objet ; l'adresse de réponse reprend une référence déjà présente dans l'e-mail et
 une signature, sans donnée personnelle, et une signature invalide fait une adresse ordinaire. **Le fournisseur de la
@@ -1132,6 +1134,19 @@ par une adresse portant un jeton dérivé de l'identifiant de la créance, ne do
 communication de cette seule créance — aucun nom, aucune autre créance — et que le code n'est jamais conservé mais
 régénéré à chaque affichage. Cette fonctionnalité n'introduit **aucun sous-traitant** et ne fait **aucun appel à une
 IA** : ne l'ajoute ni en section 4 ni en section 5.2.
+
+31quater. **Lecture et rapprochement des reçus par IA (module finance)** : Si "finance" ET "llm_connector" sont
+actifs, conserve dans la sous-section "Module Finances" de la section 2.4 les paragraphes « Extraction automatique
+par IA » et « Rapprochement d'un reçu avec un mouvement par IA », en traitant le fournisseur d'IA comme un
+sous-traitant à part entière (section 4, et 5.2 s'il traite hors UE/EEE). Conserve en particulier : (a) que la
+lecture d'un reçu vaut pour TOUT reçu, y compris celui arrivé par e-mail, qui peut être le document d'un tiers ; (b)
+que le rapprochement envoie au fournisseur le montant, la date et le commerçant lus sur le reçu, et la date, le
+montant et le libellé bancaire des mouvements candidats (environ trois semaines autour de la date du reçu), une fois
+par reçu au plus ; (c) qu'un reçu arrivé par e-mail n'est associé à un mouvement et classé sur son compte sans
+confirmation que si l'expéditeur réel est vérifié et fait partie du staff de l'année de réception — sinon le
+rapprochement est seulement proposé, et un trésorier le confirme ou le refuse. Sans "llm_connector", retire ces deux
+paragraphes mais conserve le paragraphe « Rapprochement d'un reçu arrivé par e-mail », qui vaut aussi pour le
+rapprochement par les règles, sans IA.
 
 32. **Module Cotisations (module fees)** : Si "fees" ne figure PAS dans la liste des modules actifs ({$modulesText}),
 retire entièrement la sous-section "Module Cotisations" de la section 2.4. Si "fees" est actif, conserve-la

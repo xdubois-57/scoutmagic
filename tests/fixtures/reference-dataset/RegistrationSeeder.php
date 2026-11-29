@@ -194,18 +194,21 @@ final class RegistrationSeeder
                 continue;
             }
 
+            // A build is no staff member: the decisions carry no account
+            // (issue #1456), and the fiche reads them as « automatique ».
             try {
                 match ($declared['status']) {
-                    RegistrationRequest::STATUS_ACCEPTED => $this->statusService->accept($request),
+                    RegistrationRequest::STATUS_ACCEPTED => $this->statusService->accept($request, null),
                     // « Autre »: the table says nothing about why, and
                     // « Pas de place » would rank a later request of the
                     // same child first (« Ancienne demande restée sans
                     // place »), which nothing here means to model.
                     RegistrationRequest::STATUS_REFUSED => $this->statusService->refuse(
                         $request,
-                        RegistrationRequest::REFUSAL_OTHER
+                        RegistrationRequest::REFUSAL_OTHER,
+                        null
                     ),
-                    RegistrationRequest::STATUS_WITHDRAWN => $this->statusService->withdraw($request),
+                    RegistrationRequest::STATUS_WITHDRAWN => $this->statusService->withdraw($request, null),
                 };
             } catch (RegistrationException) {
                 // An impossible transition is a mistake in the table, not a

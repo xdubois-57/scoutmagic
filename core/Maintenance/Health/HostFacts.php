@@ -47,6 +47,13 @@ final class HostFacts
         public readonly ?int $lastInsecureAccessAt = null,
         /** When these facts were measured — what « il y a » counts from. */
         public readonly int $measuredAt = 0,
+        /**
+         * Whether Ghostscript answers to THIS (web) PHP (PdfCompressor::
+         * ghostscriptAvailable()) — the countersignature of a rental
+         * contract runs in a request, not in the cron (#1532). Null when
+         * not measured.
+         */
+        public readonly ?bool $siteGhostscript = null,
     ) {
     }
 }

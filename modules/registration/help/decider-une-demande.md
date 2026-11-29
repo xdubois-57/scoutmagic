@@ -51,6 +51,11 @@ changer.
 et avec « Tout refuser ». Un refus « Pas de place » compte l'année
 suivante pour le critère « Ancienne demande restée sans place ».
 
+Sur la fiche, « Dernière décision » donne la date et le nom de qui a
+accepté, refusé, retiré ou remis en attente la demande, ou
+« automatique » pour l'acceptation automatique. Le journal garde chaque
+décision avec son auteur.
+
 ## Et l'e-mail ?
 
 Sans envoi automatique, aucun e-mail ne part tout seul. Le message

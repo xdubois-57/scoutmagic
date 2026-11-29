@@ -119,9 +119,10 @@ class ReenrollmentDepartureService
      * this at all. A unit that has never run a reenrollment campaign has
      * no answers and no question, and a column of empty cells with
      * « 24 sans réponse » above it would be an alarm about a feature they
-     * do not use. It is shown while a campaign is open — where "nobody
-     * has answered yet" is exactly the number a chief wants — and
-     * afterwards for as long as answers exist.
+     * do not use. It is shown while the target year's campaign is open —
+     * where "nobody has answered yet" is exactly the number a chief wants —
+     * and afterwards for as long as answers exist. A switch left on for an
+     * earlier target year does not count (issue #1435).
      *
      * @param array<int, array<string, mixed>> $rows each carrying at
      *        least `profile` (with a memberId) and `leaving`
@@ -166,17 +167,9 @@ class ReenrollmentDepartureService
             'rows' => $annotated,
             'divergences' => $divergences,
             'unanswered' => $unanswered,
-            'visible' => $answers !== [] || $this->campaignOpen(),
+            'visible' => $answers !== []
+                || ReenrollmentCampaignService::switchOpens($this->settingService, $targetLabel),
             'target_year_label' => $targetYear === null ? null : (string) $targetYear['label'],
         ];
-    }
-
-    private function campaignOpen(): bool
-    {
-        return (string) $this->settingService->get(
-            ReenrollmentCampaignService::SETTING_OPEN,
-            'registration',
-            '0'
-        ) === '1';
     }
 }

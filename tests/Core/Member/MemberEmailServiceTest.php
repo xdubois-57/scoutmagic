@@ -275,6 +275,8 @@ class MemberEmailServiceTest extends TestCase
             // The address itself must never end up in the journal.
             $this->assertStringNotContainsString('someone@example.com', $context['error']);
             $this->assertSame(7, (int) $rows[0]['user_account_id']);
+            // Nothing resends the confirmation: `error` (issue #1450).
+            $this->assertSame('error', $rows[0]['level']);
         }
     }
 
@@ -1126,6 +1128,381 @@ class MemberEmailServiceTest extends TestCase
         $this->service->unblockBounce($this->memberId, $this->lastRowId);
 
         $this->assertFalse($this->bounceStates->find('voisin@example.com')?->isBlocked());
+    }
+
+    // --- issue #1531: the people who can already sign in are told ---
+
+    /** @var list<string> */
+    private array $alertRecipients = [];
+
+    /**
+     * Alerts go out through their own mail double, so a test can tell the
+     * confirmation (to the new address) from the alerts (to everyone else).
+     */
+    private function withSecurityAlerts(bool $budgeted = false): \Core\Security\UserAccountRepository
+    {
+        $this->alertRecipients = [];
+        $alertMail = $this->createStub(MailService::class);
+        $alertMail->method('send')->willReturnCallback(function (string $to): void {
+            $this->alertRecipients[] = $to;
+        });
+        $users = new \Core\Security\UserAccountRepository($this->pdo, $this->encryption);
+        $this->service->setSecurityAlerts(new \Core\Security\AccountSecurityAlertService(
+            $users,
+            $alertMail,
+            EmailTemplateRendererFactory::overTestDatabase($this->pdo, \Tests\TestTwig::create()),
+            'Test Unité',
+            'https://example.test',
+            new JournalService(new JournalRepository($this->pdo))
+        ), $budgeted ? new \Core\Member\MemberEmailAlertLogRepository($this->pdo) : null);
+
+        return $users;
+    }
+
+    private function withDeskAddressAndASecondParent(): void
+    {
+        $this->pdo->exec(
+            "INSERT INTO scout_years (label, start_date, end_date, is_current) "
+                . "VALUES ('2025-2026', '2025-09-01', '2026-08-31', 1)"
+        );
+        $this->insertNotificationProfile($this->memberId, (int) $this->pdo->lastInsertId(), 'Léa', 'Desk@Example.com');
+        $secondParent = $this->repository->create(
+            $this->memberId, 'parent2@example.com', MemberEmail::SOURCE_MANUAL, MemberEmail::STATUS_PENDING,
+            null, null
+        );
+        $this->repository->markValid($secondParent);
+    }
+
+    public function testAddingAnAddressTellsTheMembersCurrentAddressesAndTheActor(): void
+    {
+        $users = $this->withSecurityAlerts();
+        $this->withDeskAddressAndASecondParent();
+        $actor = $users->create('desk@example.com');
+        $confirmations = [];
+        $this->recordRecipients($this->once(), $confirmations);
+
+        $this->service->addEmail($this->memberId, 'Nouvelle@Example.com', $actor->id);
+
+        $this->assertSame(['nouvelle@example.com'], $confirmations, 'the confirmation goes to the new address only');
+        $this->assertSame(['desk@example.com', 'parent2@example.com'], $this->alertRecipients);
+        $this->assertNotContains('nouvelle@example.com', $this->alertRecipients);
+    }
+
+    /**
+     * Under a temporary member addition (SECURITY.md §32) the admin who
+     * acts is not one of the member's addresses: they are told too.
+     */
+    public function testAnActorWhoIsNotOneOfTheMembersAddressesIsToldToo(): void
+    {
+        $users = $this->withSecurityAlerts();
+        $this->withDeskAddressAndASecondParent();
+        $admin = $users->create('chef-unite@example.com');
+        $this->mailService->method('send');
+
+        $this->service->addEmail($this->memberId, 'nouvelle@example.com', $admin->id);
+
+        $this->assertSame(
+            ['desk@example.com', 'parent2@example.com', 'chef-unite@example.com'],
+            $this->alertRecipients
+        );
+    }
+
+    public function testAddingAnAddressIsJournaledAtSecurityLevel(): void
+    {
+        $this->mailService->method('send');
+
+        $this->service->addEmail($this->memberId, 'someone@example.com', 7);
+
+        $level = $this->pdo->query("SELECT level FROM event_log WHERE event_type = 'member_email_added'")
+            ->fetchColumn();
+        $this->assertSame('security', $level);
+    }
+
+    /**
+     * Confirmed from the link, nobody signed in: the member's addresses
+     * hear that the new one now signs in with the member's access — not
+     * the new address itself, which is the one being reported.
+     */
+    public function testConfirmingAnAddressTellsTheOtherCurrentAddressesAndIsJournaledAtSecurityLevel(): void
+    {
+        $this->withSecurityAlerts();
+        $this->withDeskAddressAndASecondParent();
+        $rawToken = $this->addPendingRowAndCaptureToken('nouvelle@example.com');
+
+        $this->assertTrue($this->service->confirmEmail($this->lastRowId, $rawToken));
+
+        $this->assertSame(['desk@example.com', 'parent2@example.com'], $this->alertRecipients);
+        $level = $this->pdo->query("SELECT level FROM event_log WHERE event_type = 'member_email_confirmed'")
+            ->fetchColumn();
+        $this->assertSame('security', $level);
+    }
+
+    public function testAFailedConfirmationTellsNobody(): void
+    {
+        $this->withSecurityAlerts();
+        $this->withDeskAddressAndASecondParent();
+        $this->addPendingRowAndCaptureToken('nouvelle@example.com');
+
+        $this->assertFalse($this->service->confirmEmail($this->lastRowId, 'wrong'));
+
+        $this->assertSame([], $this->alertRecipients);
+    }
+
+    /**
+     * Reactivating gives the address its login back on EVERY member it was
+     * inactive on: the current addresses of each of them are told, each
+     * once, plus the account that acted — never the reactivated address,
+     * nor the members it was never inactive on — and the journal says it
+     * at `security`.
+     */
+    public function testReactivatingTellsEveryAffectedMembersCurrentAddressesOnce(): void
+    {
+        $users = $this->withSecurityAlerts();
+        $this->withDeskAddressAndASecondParent();
+        $year = (int) $this->pdo->query("SELECT id FROM scout_years WHERE label = '2025-2026'")->fetchColumn();
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK_SIBLING')");
+        $sibling = (int) $this->pdo->lastInsertId();
+        $this->insertNotificationProfile($sibling, $year, 'Tom', 'desk@example.com');
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK_COUSIN')");
+        $cousin = (int) $this->pdo->lastInsertId();
+        $this->insertNotificationProfile($cousin, $year, 'Zoé', 'cousin-desk@example.com');
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK_UNTOUCHED')");
+        $untouched = (int) $this->pdo->lastInsertId();
+        $this->insertNotificationProfile($untouched, $year, 'Max', 'untouched@example.com');
+
+        $first = $this->repository->create($this->memberId, 'back@example.com', 'manual', 'inactive', null, null);
+        $this->repository->create($sibling, 'back@example.com', 'manual', 'inactive', null, null);
+        $this->repository->create($cousin, 'back@example.com', 'manual', 'inactive', null, null);
+        $pendingElsewhere = $this->repository->create($untouched, 'back@example.com', 'manual', 'pending', null, null);
+        $actor = $users->create('desk@example.com');
+
+        $this->service->reactivateEmail($this->memberId, $first, $actor->id);
+
+        $this->assertSame(
+            ['desk@example.com', 'parent2@example.com', 'cousin-desk@example.com'],
+            $this->alertRecipients
+        );
+        $this->assertTrue($this->repository->findById($pendingElsewhere)->isPending());
+        $levels = $this->pdo
+            ->query("SELECT DISTINCT level FROM event_log WHERE event_type = 'member_email_reactivated'")
+            ->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertSame(['security'], $levels);
+    }
+
+    // --- issue #1531: the alerts are bounded per member ---
+
+    /**
+     * Removing an address is silent and ungated: an add, remove, add loop
+     * mails the member's addresses at most SECONDARY_EMAIL_ALERTS_PER_WINDOW
+     * times a day. Every addition still happens and is journaled at
+     * `security`; each withheld alert is journaled, counts only.
+     */
+    public function testAnAddRemoveLoopIsAnnouncedAtMostTheBudgetADay(): void
+    {
+        $this->withSecurityAlerts(true);
+        $this->withDeskAddressAndASecondParent();
+        $this->mailService->method('send');
+        $limit = MemberEmailService::SECONDARY_EMAIL_ALERTS_PER_WINDOW;
+
+        for ($i = 0; $i <= $limit + 1; $i++) {
+            $row = $this->service->addEmail($this->memberId, 'loop' . $i . '@attacker.example', 7);
+            $this->service->deleteEmail($this->memberId, $row->id, 7);
+        }
+
+        $this->assertCount($limit * 2, $this->alertRecipients, 'two current addresses, each told at most the budget');
+        $added = $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'member_email_added' AND level = 'security'"
+        )->fetchColumn();
+        $this->assertSame($limit + 2, (int) $added);
+        $suppressed = $this->pdo->query(
+            "SELECT level, context, user_account_id FROM event_log "
+                . "WHERE event_type = 'secondary_email_alert_suppressed'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(2, $suppressed);
+        $this->assertSame('warning', $suppressed[0]['level']);
+        $this->assertSame(7, (int) $suppressed[0]['user_account_id']);
+        $this->assertSame(
+            ['change' => 'secondary_email_added', 'members' => 1, 'limit' => $limit, 'window_hours' => 24],
+            json_decode((string) $suppressed[0]['context'], true)
+        );
+        $this->assertStringNotContainsString('@', (string) $suppressed[0]['context']);
+    }
+
+    /**
+     * A confirmation carries no session: it spends the MEMBER's budget,
+     * like the addition it follows; another member's budget is untouched,
+     * and once the window has passed the alerts resume.
+     */
+    public function testConfirmationsShareTheMembersBudgetWhichRefillsAfterTheWindow(): void
+    {
+        $this->withSecurityAlerts(true);
+        $this->withDeskAddressAndASecondParent();
+        $limit = MemberEmailService::SECONDARY_EMAIL_ALERTS_PER_WINDOW;
+        $alertLog = new \Core\Member\MemberEmailAlertLogRepository($this->pdo);
+        $since = (new \DateTimeImmutable('-1 day'))->format('Y-m-d H:i:s');
+        for ($i = 0; $i < $limit; $i++) {
+            $alertLog->record($this->memberId, $since);
+        }
+        $rawToken = $this->addPendingRowAndCaptureToken('nouvelle@example.com');
+
+        $this->assertTrue($this->service->confirmEmail($this->lastRowId, $rawToken));
+        $this->assertSame([], $this->alertRecipients, 'budget spent: withheld');
+
+        $this->pdo->prepare('UPDATE member_email_alert_log SET created_at = ?')
+            ->execute([(new \DateTimeImmutable('-25 hours'))->format('Y-m-d H:i:s')]);
+        $rawToken = $this->addPendingRowAndCaptureToken('encore@example.com');
+        $this->assertTrue($this->service->confirmEmail($this->lastRowId, $rawToken));
+        $this->assertSame(['desk@example.com', 'parent2@example.com', 'nouvelle@example.com'], $this->alertRecipients);
+    }
+
+    /**
+     * A counter that cannot be read counts nothing: the warning is sent
+     * rather than silenced.
+     */
+    public function testAnUnreadableBudgetNeverSilencesTheAlert(): void
+    {
+        $this->withSecurityAlerts(true);
+        $this->withDeskAddressAndASecondParent();
+        $this->mailService->method('send');
+        $this->pdo->exec('DROP TABLE member_email_alert_log');
+
+        $this->service->addEmail($this->memberId, 'nouvelle@example.com', null);
+
+        $this->assertSame(['desk@example.com', 'parent2@example.com'], $this->alertRecipients);
+    }
+
+    public function testARefusedReactivationTellsNobody(): void
+    {
+        $this->withSecurityAlerts();
+        $this->withDeskAddressAndASecondParent();
+        $valid = $this->repository->create($this->memberId, 'still@example.com', 'manual', 'pending', null, null);
+        $this->repository->markValid($valid);
+
+        try {
+            $this->service->reactivateEmail($this->memberId, $valid, null);
+            $this->fail('an address that is not inactive cannot be reactivated');
+        } catch (MemberEmailException) {
+            // Expected.
+        }
+
+        $this->assertSame([], $this->alertRecipients);
+    }
+
+    /**
+     * Re-adding an address still pending resends its confirmation; it was
+     * announced when it was first added.
+     */
+    public function testReAddingAPendingAddressIsNotAnnouncedAgain(): void
+    {
+        $this->withSecurityAlerts();
+        $this->withDeskAddressAndASecondParent();
+        $this->mailService->method('send');
+        $this->service->addEmail($this->memberId, 'nouvelle@example.com', null);
+        $this->alertRecipients = [];
+
+        $this->service->addEmail($this->memberId, 'nouvelle@example.com', null);
+
+        $this->assertSame([], $this->alertRecipients);
+    }
+
+    // ── a Desk-sourced row of a former address (issue #1539) ───────────
+
+    /**
+     * Last year Desk gave parent A's address, this year parent B's. The
+     * Desk-sourced row of A's address waits for the next import to delete
+     * it (issue #1100), and returns the member's id: so its own id would
+     * reach A's mailbox, which is not the member's any more.
+     */
+    private function giveTheMemberADeskAddressReplacedThisYear(): int
+    {
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES
+            ('2024-2025', '2024-09-01', '2025-08-31', 0), ('2025-2026', '2025-09-01', '2026-08-31', 1)");
+        $current = (int) $this->pdo->lastInsertId();
+        $previous = (int) $this->pdo->query("SELECT id FROM scout_years WHERE label = '2024-2025'")->fetchColumn();
+        $this->insertNotificationProfile($this->memberId, $previous, 'Jean', 'parent-a@example.com');
+        $this->insertNotificationProfile($this->memberId, $current, 'Jean', 'parent-b@example.com');
+
+        return $this->repository->create(
+            $this->memberId, 'parent-a@example.com', MemberEmail::SOURCE_DESK, MemberEmail::STATUS_VALID, null, null
+        );
+    }
+
+    public function testADeskRowOfAFormerAddressCannotLiftTheBlockOnThatMailbox(): void
+    {
+        $staleRowId = $this->giveTheMemberADeskAddressReplacedThisYear();
+        $this->blockAddress('parent-a@example.com');
+
+        try {
+            $this->service->unblockBounce($this->memberId, $staleRowId);
+            $this->fail('A Desk row of a former address must not reach that mailbox.');
+        } catch (MemberEmailException $e) {
+            $this->assertSame(MemberEmailService::FORMER_DESK_ADDRESS_MESSAGE, $e->getMessage());
+        }
+
+        $this->assertTrue($this->bounceStates->find('parent-a@example.com')?->isBlocked());
+    }
+
+    public function testADeskRowOfAFormerAddressCannotRestoreItsGroupMail(): void
+    {
+        $staleRowId = $this->giveTheMemberADeskAddressReplacedThisYear();
+
+        $this->expectException(MemberEmailException::class);
+        $this->expectExceptionMessage(MemberEmailService::FORMER_DESK_ADDRESS_MESSAGE);
+        $this->service->restoreGroupMail($this->memberId, $staleRowId, null, null);
+    }
+
+    /** Desk removed the address altogether: the row's is just as much a former one. */
+    public function testADeskRowIsRefusedWhenTheLatestRecordCarriesNoAddress(): void
+    {
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES
+            ('2025-2026', '2025-09-01', '2026-08-31', 1)");
+        $year = (int) $this->pdo->lastInsertId();
+        $this->pdo->prepare('INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted,
+            last_name_encrypted) VALUES (?, ?, ?, ?)')->execute([
+                $this->memberId, $year,
+                $this->encryption->encrypt('Jean', 'member_years.first_name'),
+                $this->encryption->encrypt('Dupont', 'member_years.last_name'),
+            ]);
+        $rowId = $this->repository->create(
+            $this->memberId, 'parent-a@example.com', MemberEmail::SOURCE_DESK, MemberEmail::STATUS_VALID, null, null
+        );
+        $this->blockAddress('parent-a@example.com');
+
+        $this->expectException(MemberEmailException::class);
+        $this->expectExceptionMessage(MemberEmailService::FORMER_DESK_ADDRESS_MESSAGE);
+        $this->service->unblockBounce($this->memberId, $rowId);
+    }
+
+    /**
+     * The other side: the Desk row of the CURRENT address — the override
+     * row the page lists with its own id — still works, whatever the case
+     * Desk exported it with.
+     */
+    public function testTheDeskRowOfTheCurrentAddressStillLiftsItsBlock(): void
+    {
+        $this->giveTheMemberADeskAddressReplacedThisYear();
+        $currentRowId = $this->repository->create(
+            $this->memberId, 'Parent-B@example.com', MemberEmail::SOURCE_DESK, MemberEmail::STATUS_VALID, null, null
+        );
+        $this->blockAddress('parent-b@example.com');
+
+        $this->assertTrue($this->service->unblockBounce($this->memberId, $currentRowId));
+        $this->assertFalse($this->service->restoreGroupMail($this->memberId, $currentRowId, null, null));
+    }
+
+    /**
+     * A manual row is not Desk's word, so it is never compared with the
+     * Desk address: a confirmed secondary address that happens to be the
+     * former Desk one stays the member's to manage.
+     */
+    public function testAConfirmedManualRowIsNotComparedWithTheDeskAddress(): void
+    {
+        $this->giveTheMemberADeskAddressReplacedThisYear();
+        $rawToken = $this->addPendingRowAndCaptureToken('secondaire@example.com');
+        $this->assertTrue($this->service->confirmEmail($this->lastRowId, $rawToken));
+        $this->blockAddress('secondaire@example.com');
+
+        $this->assertTrue($this->service->unblockBounce($this->memberId, $this->lastRowId));
     }
 
     /**

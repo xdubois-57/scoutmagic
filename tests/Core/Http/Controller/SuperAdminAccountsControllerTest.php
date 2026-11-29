@@ -371,6 +371,303 @@ class SuperAdminAccountsControllerTest extends TestCase
     }
 
     // ---------------------------------------------------------------
+    // Issue #1531: a recent login, and every other super admin told
+    // ---------------------------------------------------------------
+
+    /** @var list<array{to: string, html: string}> */
+    private array $alertsSent = [];
+
+    private function controllerWithAlerts(?\Core\Security\SuperAdminMailer $mailer = null): SuperAdminAccountsController
+    {
+        $this->alertsSent = [];
+        $mailService = $this->createStub(\Core\Mail\MailService::class);
+        $mailService->method('send')->willReturnCallback(
+            function (string $to, string $subject, string $bodyHtml): void {
+                $this->alertsSent[] = ['to' => $to, 'html' => $bodyHtml];
+            }
+        );
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        $service = new SuperAdminService(
+            $this->userRepo,
+            $journal,
+            new \Core\Signature\PersonalSignatureService(
+                new \Core\Signature\PersonalSignatureRepository($this->pdo, $encryption),
+                $journal
+            ),
+            $mailer
+        );
+        $service->setSecurityAlerts(new \Core\Security\AccountSecurityAlertService(
+            $this->userRepo,
+            $mailService,
+            \Tests\Core\Mail\Template\EmailTemplateRendererFactory::overTestDatabase(
+                $this->pdo,
+                \Tests\TestTwig::create()
+            ),
+            'Unité Test',
+            'https://unite.example',
+            $journal
+        ), new \Core\Security\SecurityAlertSlotRepository($this->pdo));
+        $twig = $this->createStub(Environment::class);
+        $twig->method('render')->willReturn('<html></html>');
+
+        return new SuperAdminAccountsController($twig, $this->userRepo, $service);
+    }
+
+    private function makeLastLoginStale(): void
+    {
+        $_SESSION['_auth']['authenticated_at'] = time() - \Core\Security\RecentAuthentication::WINDOW_SECONDS - 1;
+    }
+
+    public function testGrantingFromAnOldLoginAsksToConfirmFirstAndChangesNothing(): void
+    {
+        $this->loginAsExistingSuperAdmin();
+        $this->makeLastLoginStale();
+
+        $response = $this->controller->add($this->postRequest(['email' => 'nouveau@example.com']), []);
+
+        $location = $response->getHeaders()['Location'] ?? '';
+        $this->assertStringStartsWith('/login?', $location);
+        $this->assertStringContainsString('reauth=1', $location);
+        $this->assertStringContainsString(rawurlencode('/config/superadmins'), $location);
+        $this->assertNull($this->userRepo->findByEmail('nouveau@example.com'));
+    }
+
+    public function testWithdrawingFromAnOldLoginAsksToConfirmFirstAndChangesNothing(): void
+    {
+        $this->loginAsExistingSuperAdmin();
+        $other = $this->userRepo->create('autre@example.com', true);
+        $this->makeLastLoginStale();
+
+        $response = $this->controller->revoke($this->postRequest(['user_account_id' => (string) $other->id]), []);
+
+        $this->assertStringContainsString('reauth=1', $response->getHeaders()['Location'] ?? '');
+        $this->assertTrue($this->userRepo->findById($other->id)?->isSuperAdmin);
+    }
+
+    public function testReactivatingFromAnOldLoginIsRefusedButDeactivatingIsNot(): void
+    {
+        $this->loginAsExistingSuperAdmin();
+        $other = $this->userRepo->create('autre@example.com', true);
+        $this->makeLastLoginStale();
+
+        $this->controller->toggleActive($this->jsonRequest([
+            'user_account_id' => $other->id, 'is_active' => false, '_csrf_token' => $this->csrfToken,
+        ]), []);
+        $this->assertFalse($this->userRepo->findById($other->id)?->isActive, 'taking access away is not gated');
+
+        $response = $this->controller->toggleActive($this->jsonRequest([
+            'user_account_id' => $other->id, 'is_active' => true, '_csrf_token' => $this->csrfToken,
+        ]), []);
+        $this->assertSame(403, $response->getStatusCode());
+        $body = json_decode($response->getBody(), true);
+        $this->assertStringContainsString('reauth=1', (string) ($body['reauth_url'] ?? ''));
+        $this->assertFalse($this->userRepo->findById($other->id)?->isActive);
+    }
+
+    /**
+     * Every active super admin hears of a new one — the one who granted
+     * it included — and the journal line stays at `security`.
+     */
+    public function testGrantingAlertsEveryExistingSuperAdmin(): void
+    {
+        $controller = $this->controllerWithAlerts();
+        $this->loginAsExistingSuperAdmin();
+        $this->userRepo->create('collegue@example.com', true);
+        $asleep = $this->userRepo->create('endormi@example.com', true);
+        $this->userRepo->deactivate($asleep->id);
+
+        $controller->add($this->postRequest(['email' => 'nouveau@example.com']), []);
+
+        $recipients = array_column($this->alertsSent, 'to');
+        sort($recipients);
+        $this->assertSame(['collegue@example.com', 'moi@example.com'], $recipients);
+        $body = html_entity_decode($this->alertsSent[0]['html'], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $this->assertStringContainsString('Le droit superadmin a été accordé à un compte', $body);
+        $this->assertStringContainsString('nouveau@example.com', $body);
+        $level = $this->pdo->query("SELECT level FROM event_log WHERE event_type = 'super_admin_granted'")
+            ->fetchColumn();
+        $this->assertSame('security', $level);
+    }
+
+    public function testWithdrawingAlertsTheOtherSuperAdmins(): void
+    {
+        $controller = $this->controllerWithAlerts();
+        $this->loginAsExistingSuperAdmin();
+        $other = $this->userRepo->create('autre@example.com', true);
+        $this->userRepo->create('collegue@example.com', true);
+
+        $controller->revoke($this->postRequest(['user_account_id' => (string) $other->id]), []);
+
+        $recipients = array_column($this->alertsSent, 'to');
+        sort($recipients);
+        $this->assertSame(['collegue@example.com', 'moi@example.com'], $recipients);
+        $this->assertFalse($this->userRepo->findById($other->id)?->isSuperAdmin);
+    }
+
+    /**
+     * The e-mail to the account concerned failing — a template that does
+     * not render, an address the transport refuses — must not keep the
+     * others uninformed: the change is made, and a retry would only meet
+     * « déjà superadmin ».
+     */
+    public function testAFailingMailToTheAccountConcernedStillAlertsTheOthers(): void
+    {
+        $mailer = $this->createStub(\Core\Security\SuperAdminMailer::class);
+        $mailer->method('sendGranted')->willThrowException(new \RuntimeException('template broken'));
+        $mailer->method('sendRevoked')->willThrowException(new \RuntimeException('template broken'));
+        $controller = $this->controllerWithAlerts($mailer);
+        $this->loginAsExistingSuperAdmin();
+        $this->userRepo->create('collegue@example.com', true);
+
+        $controller->add($this->postRequest(['email' => 'nouveau@example.com']), []);
+        $added = $this->userRepo->findByEmail('nouveau@example.com');
+        $this->assertTrue($added?->isSuperAdmin);
+        $this->assertSame('success', FlashMessage::get()['type'] ?? null);
+        $recipients = array_column($this->alertsSent, 'to');
+        sort($recipients);
+        $this->assertSame(['collegue@example.com', 'moi@example.com'], $recipients);
+
+        $this->alertsSent = [];
+        $controller->revoke($this->postRequest(['user_account_id' => (string) $added->id]), []);
+        $this->assertCount(2, $this->alertsSent);
+
+        $rows = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'super_admin_mail_failed' ORDER BY id"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(2, $rows);
+        $this->assertSame('warning', $rows[0]['level']);
+        $context = json_decode((string) $rows[0]['context'], true);
+        $this->assertSame('super_admin_granted', $context['change']);
+        $this->assertStringNotContainsString('@', (string) $rows[0]['context']);
+    }
+
+    /**
+     * Reactivating a dormant super admin restores the access a grant
+     * gives: every other active super admin is told, the one who acted
+     * included, and the journal line stays at `security`.
+     */
+    public function testReactivatingAlertsTheOtherSuperAdmins(): void
+    {
+        $controller = $this->controllerWithAlerts();
+        $this->loginAsExistingSuperAdmin();
+        $this->userRepo->create('collegue@example.com', true);
+        $dormant = $this->userRepo->create('endormi@example.com', true);
+        $this->userRepo->deactivate($dormant->id);
+
+        $controller->toggleActive($this->jsonRequest([
+            'user_account_id' => $dormant->id, 'is_active' => true, '_csrf_token' => $this->csrfToken,
+        ]), []);
+
+        $this->assertTrue($this->userRepo->findById($dormant->id)?->isActive);
+        $recipients = array_column($this->alertsSent, 'to');
+        sort($recipients);
+        $this->assertSame(['collegue@example.com', 'moi@example.com'], $recipients);
+        $body = html_entity_decode($this->alertsSent[0]['html'], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $this->assertStringContainsString('Un compte superadmin désactivé a été réactivé', $body);
+        $this->assertStringContainsString('endormi@example.com', $body);
+        $level = $this->pdo->query("SELECT level FROM event_log WHERE event_type = 'super_admin_reactivated'")
+            ->fetchColumn();
+        $this->assertSame('security', $level);
+    }
+
+    /**
+     * Deactivating is ungated and tells nobody else: a deactivate,
+     * reactivate loop is announced REACTIVATION_ALERTS_PER_WINDOW times a
+     * day at most; every reactivation still happens and is journaled.
+     */
+    public function testADeactivateReactivateLoopIsAnnouncedAtMostTheBudget(): void
+    {
+        $controller = $this->controllerWithAlerts();
+        $this->loginAsExistingSuperAdmin();
+        $dormant = $this->userRepo->create('endormi@example.com', true);
+        $limit = SuperAdminService::REACTIVATION_ALERTS_PER_WINDOW;
+
+        for ($i = 0; $i <= $limit; $i++) {
+            $this->userRepo->deactivate($dormant->id);
+            $controller->toggleActive($this->jsonRequest([
+                'user_account_id' => $dormant->id, 'is_active' => true, '_csrf_token' => $this->csrfToken,
+            ]), []);
+            $this->assertTrue($this->userRepo->findById($dormant->id)?->isActive);
+        }
+
+        $this->assertCount($limit, $this->alertsSent, 'one super admin to tell, told at most the budget');
+        $reactivated = $this->pdo
+            ->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'super_admin_reactivated'")
+            ->fetchColumn();
+        $this->assertSame($limit + 1, (int) $reactivated);
+        $suppressed = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'super_admin_alert_suppressed'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $suppressed);
+        $this->assertSame('warning', $suppressed[0]['level']);
+        $this->assertSame(
+            ['user_account_id' => $dormant->id, 'limit' => $limit, 'window_hours' => 24],
+            json_decode((string) $suppressed[0]['context'], true)
+        );
+    }
+
+    /**
+     * The slot store failing fails OPEN: the others are still told, and the
+     * missing cap is journaled.
+     */
+    public function testABrokenSlotStoreStillAlertsTheOthersAndSaysSo(): void
+    {
+        $controller = $this->controllerWithAlerts();
+        $this->loginAsExistingSuperAdmin();
+        $dormant = $this->userRepo->create('endormi@example.com', true);
+        $this->userRepo->deactivate($dormant->id);
+        $this->pdo->exec('DROP TABLE security_alert_slots');
+
+        $controller->toggleActive($this->jsonRequest([
+            'user_account_id' => $dormant->id, 'is_active' => true, '_csrf_token' => $this->csrfToken,
+        ]), []);
+
+        $this->assertSame(['moi@example.com'], array_column($this->alertsSent, 'to'));
+        $row = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'security_alert_slot_failed'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+        $this->assertSame('warning', $row['level']);
+        $context = json_decode((string) $row['context'], true);
+        $this->assertSame('super_admin_reactivated', $context['kind']);
+        $this->assertSame($dormant->id, $context['user_account_id']);
+    }
+
+    /**
+     * A reactivation whose alerts reached nobody — no other active super
+     * admin — gives its slot back: it never spends the budget.
+     */
+    public function testAReactivationThatReachedNobodyDoesNotSpendTheBudget(): void
+    {
+        $controller = $this->controllerWithAlerts();
+        $this->loginAsExistingSuperAdmin();
+        $me = $this->userRepo->findByEmail('moi@example.com');
+        $this->assertNotNull($me);
+        $dormant = $this->userRepo->create('endormi@example.com', true);
+        $this->userRepo->deactivate($dormant->id);
+        $this->userRepo->deactivate($me->id);
+
+        $controller->toggleActive($this->jsonRequest([
+            'user_account_id' => $dormant->id, 'is_active' => true, '_csrf_token' => $this->csrfToken,
+        ]), []);
+
+        $this->assertSame([], $this->alertsSent);
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM security_alert_slots')->fetchColumn());
+    }
+
+    public function testAnAddressAlreadySuperAdminAlertsNobody(): void
+    {
+        $controller = $this->controllerWithAlerts();
+        $this->loginAsExistingSuperAdmin();
+        $this->userRepo->create('deja@example.com', true);
+
+        $controller->add($this->postRequest(['email' => 'deja@example.com']), []);
+
+        $this->assertSame([], $this->alertsSent);
+    }
+
+    // ---------------------------------------------------------------
 
     private function loginAsExistingSuperAdmin(): void
     {

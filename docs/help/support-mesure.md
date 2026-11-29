@@ -40,6 +40,9 @@ cinq cents pages ; le bouton « Arrêter la mesure » les arrête avant.
 4. Générez un **nouveau** paquet de support, puis joignez-le à un
    ticket. C'est l'archive qui emporte les mesures, sous la rubrique
    « chronologies de requêtes » ; celle générée la veille ne les a pas.
+   Si vous envoyez le ticket sans l'avoir fait, le site s'en aperçoit :
+   il génère une nouvelle archive, qui contient la mesure, et la joint
+   automatiquement.
 
 ## Ce que la mesure ne voit pas
 

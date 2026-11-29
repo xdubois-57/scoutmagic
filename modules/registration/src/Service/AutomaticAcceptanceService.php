@@ -239,7 +239,14 @@ class AutomaticAcceptanceService
                     return self::NOT_PENDING;
                 }
 
-                $dueAt = $this->decisionService->apply($request, RequestDecisionService::DECISION_ACCEPT, null, true);
+                // Taken by the site: no account (#1456).
+                $dueAt = $this->decisionService->apply(
+                    $request,
+                    RequestDecisionService::DECISION_ACCEPT,
+                    null,
+                    null,
+                    true
+                );
                 if ($dueAt === null) {
                     // Rolls the acceptance back: never a family accepted
                     // without its e-mail on its way.

@@ -516,7 +516,7 @@ class MailService
             // rather than lost — except on the authentication lane, where
             // a link delivered tomorrow is not a link (D9), and where the
             // person is in front of their screen and needs the truth now.
-            $reason = MailErrorRedaction::withoutAddresses($e->reason !== '' ? $e->reason : $e->getMessage());
+            $reason = Transport\MailFailure::boundedReason($e->reason !== '' ? $e->reason : $e->getMessage());
 
             // **Unless somebody DID say no to this message.** A lane runs
             // out when its last candidate fails, and on the ordinary
@@ -564,8 +564,10 @@ class MailService
 
             $this->journalFailure($reason);
 
+            // The code survives the cap (#1571 review): on a queue-less
+            // replay the drain classifies this very message.
             throw new MailException(
-                MailErrorRedaction::withoutAddresses($e->getMessage()),
+                Transport\MailFailure::boundedReason($e->getMessage()),
                 attemptFailures: $e->attemptFailures
             );
         } catch (MailSendingSuspendedException $e) {
@@ -574,7 +576,7 @@ class MailService
             // marker, and the person who tried to send would read a
             // generic failure instead of the page where the decision is
             // taken (review of #1549). Its message holds no address.
-            $this->journalFailure($e->getMessage());
+            $this->journalFailure($e->getMessage(), fromTransport: false);
 
             throw $e;
         } catch (\Exception $e) {
@@ -589,7 +591,9 @@ class MailService
             // support archive. There is one rule about addresses in a
             // message that reaches a screen or a log (SECURITY.md §11),
             // and it cannot hold in one branch of the same catch.
-            throw new MailException(MailErrorRedaction::withoutAddresses($reason));
+            // Bounded but keeping its enhanced code (#1571 review): the
+            // drain classifies this very message again on a replay.
+            throw new MailException(Transport\MailFailure::boundedReason($reason));
         }
     }
 
@@ -919,7 +923,7 @@ class MailService
         foreach ($candidates as $candidate) {
             if (!is_string($candidate) || !self::isValidAddress($candidate)) {
                 $reason = 'Invalid Cc address: the message was not sent.';
-                $this->journalFailure($reason);
+                $this->journalFailure($reason, fromTransport: false);
 
                 throw new MailException($reason);
             }
@@ -1027,9 +1031,22 @@ class MailService
         }
     }
 
-    private function journalFailure(string $reason): void
+    /**
+     * @param bool $fromTransport false for a failure the site decided itself
+     *        — a suspended send (#1469), a copy address refused before
+     *        anything left — which no relay refused: it then carries no
+     *        reading of a refusal (#1571 review), `classification` and
+     *        `enhanced_code` both null.
+     */
+    private function journalFailure(string $reason, bool $fromTransport = true): void
     {
         try {
+            // Read before the 400-character cap (#1571 review): PHPMailer
+            // appends the enhanced code at the very end of a long message.
+            // Only closed values leave this text, never the text itself.
+            $unbounded = MailErrorRedaction::addressesRemoved($reason);
+            $reason = MailErrorRedaction::withoutAddresses($reason);
+
             $this->journal?->log(
                 'core',
                 'mail_send_failed',
@@ -1043,7 +1060,17 @@ class MailService
                     'mode' => $this->getDeliveryMode(),
                     'configured' => $this->isDeliveryConfigured(),
                     'origin' => self::callerOutsideThisNamespace(),
-                    'reason' => MailErrorRedaction::withoutAddresses($reason),
+                    'reason' => $reason,
+                    // How the site read the refusal, as closed values
+                    // somebody can filter on (issue #1488): whose fault it
+                    // was — the reading that decided between failing now
+                    // and queueing, and whether the relay's breaker
+                    // counted it — and the enhanced status code it was
+                    // read from, null when the relay gave none. Neither
+                    // is the server's text: an enum case name and
+                    // `class.subject.detail`.
+                    'classification' => $fromTransport ? Transport\MailFailure::classify($unbounded)->name : null,
+                    'enhanced_code' => $fromTransport ? Transport\MailFailure::enhancedCode($unbounded) : null,
                 ]
             );
         } catch (\Throwable) {

@@ -186,7 +186,7 @@ class RequestDecisionServiceTest extends TestCase
     {
         $request = $this->file($this->targetYearId);
 
-        $this->service->decide($request, 'accept', "  Appeler les parents d'abord.  ", null);
+        $this->service->decide($request, 'accept', "  Appeler les parents d'abord.  ", null, null);
 
         $decided = $this->requests->findById($request->id);
         $this->assertSame('accepted', $decided->status);
@@ -218,7 +218,7 @@ class RequestDecisionServiceTest extends TestCase
     {
         $request = $this->file($this->targetYearId);
 
-        $this->service->decide($request, 'refuse', '', RegistrationRequest::REFUSAL_NO_ROOM);
+        $this->service->decide($request, 'refuse', '', RegistrationRequest::REFUSAL_NO_ROOM, null);
 
         $decided = $this->requests->findById($request->id);
         $this->assertSame('refused', $decided->status);
@@ -254,7 +254,7 @@ class RequestDecisionServiceTest extends TestCase
         $request = $this->requests->findById($request->id);
 
         try {
-            $this->service->decide($request, $decision, 'Note après', $reason);
+            $this->service->decide($request, $decision, 'Note après', $reason, null);
             $this->fail('the decision was taken');
         } catch (RegistrationException $e) {
             $this->assertSame($message, $e->getMessage());
@@ -276,7 +276,7 @@ class RequestDecisionServiceTest extends TestCase
         );
 
         try {
-            $this->service->decide($request, 'accept', 'Note', null);
+            $this->service->decide($request, 'accept', 'Note', null, null);
         } finally {
             $this->assertSame('pending', $this->requests->findById($request->id)->status);
             $this->assertNull($this->requests->findById($request->id)->internalNotes);
@@ -294,7 +294,7 @@ class RequestDecisionServiceTest extends TestCase
         $accepted = $this->requests->findById($request->id);
 
         try {
-            $this->service->decide($accepted, 'refuse', 'Note', RegistrationRequest::REFUSAL_OTHER);
+            $this->service->decide($accepted, 'refuse', 'Note', RegistrationRequest::REFUSAL_OTHER, null);
             $this->fail('a request no longer pending was decided');
         } catch (RegistrationException $e) {
             $this->assertStringStartsWith("Cette demande n'est plus en attente", $e->getMessage());
@@ -318,8 +318,8 @@ class RequestDecisionServiceTest extends TestCase
             $this->requests->updateInternalNotes($request->id, 'A + appel du papa');
         }
 
-        $this->service->decide($this->requests->findById($untouched->id), 'accept', 'A', null, 'A');
-        $this->service->decide($this->requests->findById($edited->id), 'accept', 'A, rappeler', null, 'A');
+        $this->service->decide($this->requests->findById($untouched->id), 'accept', 'A', null, null, 'A');
+        $this->service->decide($this->requests->findById($edited->id), 'accept', 'A, rappeler', null, null, 'A');
 
         $this->assertSame('A + appel du papa', $this->requests->findById($untouched->id)->internalNotes);
         $this->assertSame('A, rappeler', $this->requests->findById($edited->id)->internalNotes);
@@ -334,7 +334,7 @@ class RequestDecisionServiceTest extends TestCase
         $request = $this->file($this->targetYearId);
         $this->requests->updateInternalNotes($request->id, "ligne 1\nligne 2");
 
-        $this->service->decide($this->requests->findById($request->id), 'accept', "ligne 1\r\nligne 2", null);
+        $this->service->decide($this->requests->findById($request->id), 'accept', "ligne 1\r\nligne 2", null, null);
 
         $this->assertSame("ligne 1\nligne 2", $this->requests->findById($request->id)->internalNotes);
         $decided = array_values(array_filter(
@@ -368,7 +368,7 @@ class RequestDecisionServiceTest extends TestCase
         );
 
         try {
-            $service->decide($request, 'accept', 'Une note', null);
+            $service->decide($request, 'accept', 'Une note', null, null);
             $this->fail('the failed note write was swallowed');
         } catch (\RuntimeException $e) {
             $this->assertSame('the note could not be written', $e->getMessage());
@@ -389,8 +389,8 @@ class RequestDecisionServiceTest extends TestCase
         $cleared = $this->file($this->targetYearId, 'Noa', '2020-03-03');
         $this->requests->updateInternalNotes($cleared->id, 'Effacer');
 
-        $this->service->decide($this->requests->findById($kept->id), 'accept', 'Garder', null);
-        $this->service->decide($this->requests->findById($cleared->id), 'accept', '   ', null);
+        $this->service->decide($this->requests->findById($kept->id), 'accept', 'Garder', null, null);
+        $this->service->decide($this->requests->findById($cleared->id), 'accept', '   ', null, null);
 
         $this->assertSame('Garder', $this->requests->findById($kept->id)->internalNotes);
         $this->assertNull($this->requests->findById($cleared->id)->internalNotes);
@@ -412,10 +412,10 @@ class RequestDecisionServiceTest extends TestCase
     {
         $request = $this->file($this->targetYearId);
 
-        $this->service->apply($request, 'accept');
+        $this->service->apply($request, 'accept', null, null);
         $this->assertSame('accepted', $this->requests->findById($request->id)->status);
 
-        $this->service->apply($this->requests->findById($request->id), 'refuse', 'no_room');
+        $this->service->apply($this->requests->findById($request->id), 'refuse', 'no_room', null);
         $refused = $this->requests->findById($request->id);
         $this->assertSame('refused', $refused->status);
         $this->assertSame('no_room', $refused->refusalReason);
@@ -423,7 +423,7 @@ class RequestDecisionServiceTest extends TestCase
         $refusals = [['accept', null, 'Transition invalide'], ['withdraw', null, 'Décision inconnue']];
         foreach ($refusals as [$decision, $reason, $message]) {
             try {
-                $this->service->apply($this->requests->findById($request->id), $decision, $reason);
+                $this->service->apply($this->requests->findById($request->id), $decision, $reason, null);
                 $this->fail("« {$decision} » on a refused request must be refused");
             } catch (RegistrationException $e) {
                 $this->assertStringStartsWith($message, $e->getMessage());
@@ -438,7 +438,7 @@ class RequestDecisionServiceTest extends TestCase
 
         foreach ([null, '', 'full'] as $reason) {
             try {
-                $this->service->apply($request, 'refuse', $reason);
+                $this->service->apply($request, 'refuse', $reason, null);
                 $this->fail('a refusal without a valid reason must be refused');
             } catch (RegistrationException $e) {
                 $this->assertSame(self::REASON_REQUIRED, $e->getMessage());
@@ -498,7 +498,7 @@ class RequestDecisionServiceTest extends TestCase
     {
         $request = $this->file($this->targetYearId);
 
-        $this->service->saveNote($request, "  Appeler lundi.\r\nSans faute.  ");
+        $this->service->saveNote($request, "  Appeler lundi.\r\nSans faute.  ", null);
 
         $saved = $this->requests->findById($request->id);
         $this->assertSame("Appeler lundi.\nSans faute.", $saved->internalNotes);
@@ -508,7 +508,7 @@ class RequestDecisionServiceTest extends TestCase
         $this->assertSame(['request_id' => $request->id], json_decode($journal[0]['context'], true));
         $this->assertStringNotContainsString('Appeler', $journal[0]['description']);
 
-        $this->service->saveNote($saved, '   ');
+        $this->service->saveNote($saved, '   ', null);
         $this->assertNull($this->requests->findById($request->id)->internalNotes);
     }
 
@@ -523,7 +523,7 @@ class RequestDecisionServiceTest extends TestCase
         $this->writeDecisionTemplates();
         $request = $this->file($this->targetYearId);
 
-        $this->assertNull($this->service->apply($request, 'accept'));
+        $this->assertNull($this->service->apply($request, 'accept', null, null));
         $this->assertSame([], $this->emailRows());
         $context = $this->service->dialogContext($this->targetYearId);
         $this->assertNull($context['accepted_auto_send_at']);
@@ -542,7 +542,7 @@ class RequestDecisionServiceTest extends TestCase
         $request = $this->file($this->targetYearId);
 
         $before = new \DateTimeImmutable('+6 hours');
-        $planned = $this->service->apply($request, 'refuse', 'no_room');
+        $planned = $this->service->apply($request, 'refuse', 'no_room', null);
         $after = new \DateTimeImmutable('+6 hours');
 
         $this->assertNotNull($planned);
@@ -569,13 +569,13 @@ class RequestDecisionServiceTest extends TestCase
         $request = $this->file($this->targetYearId);
 
         try {
-            $this->service->decide($request, 'refuse', '', 'full');
+            $this->service->decide($request, 'refuse', '', 'full', null);
             $this->fail('A refusal without a known reason must be refused.');
         } catch (RegistrationException) {
         }
         $this->assertSame([], $this->emailRows());
 
-        $planned = $this->service->decide($request, 'accept', '', null);
+        $planned = $this->service->decide($request, 'accept', '', null, null);
         $this->assertNotNull($planned);
         $this->assertCount(1, $this->emailRows());
     }
@@ -589,7 +589,7 @@ class RequestDecisionServiceTest extends TestCase
     {
         RegistrationTestHelper::enableAutomaticDecisionEmails($this->settings, 24);
 
-        $planned = $this->service->apply($this->file($this->targetYearId), 'refuse', 'other');
+        $planned = $this->service->apply($this->file($this->targetYearId), 'refuse', 'other', null);
 
         $this->assertNotNull($planned);
         $this->assertCount(1, $this->emailRows());
@@ -607,11 +607,11 @@ class RequestDecisionServiceTest extends TestCase
     {
         $this->writeDecisionTemplates();
         $early = $this->file($this->targetYearId, 'Avant');
-        $this->service->apply($early, 'accept');
+        $this->service->apply($early, 'accept', null, null);
 
         RegistrationTestHelper::enableAutomaticDecisionEmails($this->settings, 24);
         $late = $this->file($this->targetYearId, 'Apres');
-        $this->service->apply($late, 'accept');
+        $this->service->apply($late, 'accept', null, null);
 
         $rows = $this->pdo->query('SELECT registration_request_id FROM registration_decision_emails')
             ->fetchAll(\PDO::FETCH_COLUMN);
@@ -628,11 +628,11 @@ class RequestDecisionServiceTest extends TestCase
         $this->writeDecisionTemplates();
         RegistrationTestHelper::enableAutomaticDecisionEmails($this->settings, 24);
 
-        $planned = $this->service->apply($this->file($this->pastYearId), 'refuse', 'other');
+        $planned = $this->service->apply($this->file($this->pastYearId), 'refuse', 'other', null);
 
         $this->assertNull($planned);
         $this->assertSame([], $this->emailRows());
-        $this->assertNotNull($this->service->apply($this->file($this->currentYearId, 'Courante'), 'accept'));
+        $this->assertNotNull($this->service->apply($this->file($this->currentYearId, 'Courante'), 'accept', null, null));
     }
 
     /**
@@ -734,7 +734,7 @@ class RequestDecisionServiceTest extends TestCase
         $request = $this->file($this->targetYearId);
         $other = $this->file($this->targetYearId, 'Noa', '2020-03-03');
 
-        $this->service->apply($request, RequestDecisionService::DECISION_ACCEPT, null, true);
+        $this->service->apply($request, RequestDecisionService::DECISION_ACCEPT, null, null, true);
 
         $this->assertSame('accepted', $this->requests->findById($request->id)?->status);
         $entry = array_values(array_filter(
@@ -745,7 +745,7 @@ class RequestDecisionServiceTest extends TestCase
         $this->assertTrue(json_decode($entry['context'], true)['automatic'] ?? false);
 
         try {
-            $this->service->apply($other, RequestDecisionService::DECISION_REFUSE, 'no_room', true);
+            $this->service->apply($other, RequestDecisionService::DECISION_REFUSE, 'no_room', null, true);
             $this->fail('A refusal is never automatic.');
         } catch (\LogicException) {
             $this->assertSame('pending', $this->requests->findById($other->id)?->status);

@@ -99,7 +99,7 @@ class GalleryMemberQueryServiceTest extends TestCase
     {
         $this->albumRepository->create(Album::TYPE_LOCAL, 'Camp', null, '2026-01-01', null, $this->scoutYearId, null, null, $this->authorId);
 
-        $result = $this->service->getAlbumsForMember([], 'unknown-year', 10);
+        $result = $this->service->getAlbumsForMember([], 'unknown-year', 10, Role::CHIEF);
 
         $this->assertSame([], $result);
     }
@@ -108,7 +108,7 @@ class GalleryMemberQueryServiceTest extends TestCase
     {
         $this->albumRepository->create(Album::TYPE_LOCAL, 'Camp', null, '2026-01-01', null, $this->scoutYearId, null, null, $this->authorId);
 
-        $result = $this->service->getAlbumsForMember([], '2025-2026', 10);
+        $result = $this->service->getAlbumsForMember([], '2025-2026', 10, Role::CHIEF);
 
         $this->assertCount(1, $result);
         $this->assertSame('Camp', $result[0]['title']);
@@ -119,7 +119,7 @@ class GalleryMemberQueryServiceTest extends TestCase
     {
         $this->albumRepository->create(Album::TYPE_LOCAL, 'Réunion Meute', null, '2026-01-01', $this->sectionId, $this->scoutYearId, null, null, $this->authorId);
 
-        $result = $this->service->getAlbumsForMember([], '2025-2026', 10);
+        $result = $this->service->getAlbumsForMember([], '2025-2026', 10, Role::CHIEF);
 
         $this->assertSame([], $result);
     }
@@ -128,7 +128,7 @@ class GalleryMemberQueryServiceTest extends TestCase
     {
         $this->albumRepository->create(Album::TYPE_LOCAL, 'Réunion Meute', null, '2026-01-01', $this->sectionId, $this->scoutYearId, null, null, $this->authorId);
 
-        $result = $this->service->getAlbumsForMember(['MEUTE_A'], '2025-2026', 10);
+        $result = $this->service->getAlbumsForMember(['MEUTE_A'], '2025-2026', 10, Role::CHIEF);
 
         $this->assertCount(1, $result);
         $this->assertSame('Réunion Meute', $result[0]['title']);
@@ -138,7 +138,7 @@ class GalleryMemberQueryServiceTest extends TestCase
     {
         $this->albumRepository->create(Album::TYPE_EXTERNAL, 'Album externe', null, '2026-01-01', null, $this->scoutYearId, 'https://example.com/x', null, $this->authorId);
 
-        $result = $this->service->getAlbumsForMember([], '2025-2026', 10);
+        $result = $this->service->getAlbumsForMember([], '2025-2026', 10, Role::CHIEF);
 
         $this->assertSame('https://example.com/x', $result[0]['url']);
     }
@@ -149,7 +149,7 @@ class GalleryMemberQueryServiceTest extends TestCase
             $this->albumRepository->create(Album::TYPE_LOCAL, "Album $i", null, '2026-01-0' . ($i + 1), null, $this->scoutYearId, null, null, $this->authorId);
         }
 
-        $result = $this->service->getAlbumsForMember([], '2025-2026', 2);
+        $result = $this->service->getAlbumsForMember([], '2025-2026', 2, Role::CHIEF);
 
         $this->assertCount(2, $result);
     }
@@ -164,8 +164,53 @@ class GalleryMemberQueryServiceTest extends TestCase
             $this->authorId, 'discussion_group', 42
         );
 
-        $result = $this->service->getAlbumsForMember([], '2025-2026', 10);
+        $result = $this->service->getAlbumsForMember([], '2025-2026', 10, Role::CHIEF);
 
         $this->assertSame([], $result);
+    }
+
+    /**
+     * Issue #1539. The member page of a record three years old used to
+     * list that year's albums to a parent — title, cover and, for an
+     * external album, the link that is its whole access — although the
+     * gallery refuses them (AlbumVisibility, issue #1112). Below `chief`
+     * the year must be one the reader may open; a chief keeps every year.
+     */
+    public function testAnOldYearsAlbumsAreListedToAChiefButToNobodyBelow(): void
+    {
+        [$oldLabel, $oldYearId] = $this->yearYearsAgo(3);
+        $this->albumRepository->create(Album::TYPE_EXTERNAL, 'Camp ancien', null, '2023-07-01', null, $oldYearId, 'https://example.com/old', null, $this->authorId);
+        $this->albumRepository->create(Album::TYPE_LOCAL, 'Réunion ancienne', null, '2023-07-02', $this->sectionId, $oldYearId, null, null, $this->authorId);
+
+        foreach ([Role::PUBLIC, Role::IDENTIFIED, Role::INTENDANT] as $role) {
+            $this->assertSame([], $this->service->getAlbumsForMember(['MEUTE_A'], $oldLabel, 10, $role), $role->value);
+        }
+        $this->assertCount(2, $this->service->getAlbumsForMember(['MEUTE_A'], $oldLabel, 10, Role::CHIEF));
+        $this->assertCount(2, $this->service->getAlbumsForMember(['MEUTE_A'], $oldLabel, 10, Role::ADMIN));
+    }
+
+    public function testTheCurrentAndThePreviousYearsAlbumsStillReachAParent(): void
+    {
+        foreach ([0, 1] as $yearsAgo) {
+            [$label, $yearId] = $this->yearYearsAgo($yearsAgo);
+            $this->albumRepository->create(Album::TYPE_LOCAL, 'Réunion ' . $label, null, '2026-01-01', $this->sectionId, $yearId, null, null, $this->authorId);
+
+            $result = $this->service->getAlbumsForMember(['MEUTE_A'], $label, 10, Role::IDENTIFIED);
+
+            $this->assertSame(['Réunion ' . $label], array_column($result, 'title'));
+        }
+    }
+
+    /**
+     * The scout year $yearsAgo years before today's — created when it is
+     * not there yet, as the setUp() year may already be one of them.
+     *
+     * @return array{0: string, 1: int}
+     */
+    private function yearYearsAgo(int $yearsAgo): array
+    {
+        $label = ScoutYearService::labelForDate(new \DateTimeImmutable('-' . $yearsAgo . ' years'));
+
+        return [$label, (new ScoutYearService($this->pdo))->ensureYear($label)];
     }
 }

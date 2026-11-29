@@ -153,11 +153,34 @@ CREATE TABLE registration_requests (
     -- FeeEstimationService so the household-size suggestion also counts
     -- accepted/encoded registration requests, not just existing members.
     address_normalized_blind_index CHAR(64) NULL,
+    -- Who took the request's last decision, and when (issue #1456) — what
+    -- the fiche shows under the status, so that « qui a refusé cette
+    -- demande ? » has an answer without reading the journal. Written in
+    -- the same statement as the status by every transition of Service\
+    -- RequestStatusService (accept, refuse, withdraw, revert to pending),
+    -- and by a manual Desk link that turns a request that was not
+    -- accepted into an encoded one (Service\MigrationService). Encoding an
+    -- ACCEPTED request — the automatic reconciliation, or a manual link —
+    -- leaves both alone: it carries out the acceptance, it is not a new
+    -- decision, and who accepted the child is what stays worth knowing.
+    --
+    -- decided_at set with no account is a decision the site took itself
+    -- (the automatic acceptance of the « Oui » requests, IT-10), shown as
+    -- « automatique ». Both NULL: no decision recorded — a pending request
+    -- never decided, a request decided before these columns existed, or
+    -- one imported from an old site (Service\RequestImportService), whose
+    -- author nobody knows. Accounts are deactivated, never deleted
+    -- (schema/core.sql, user_accounts.is_active), so ON DELETE SET NULL is
+    -- the integrity net of every other *_by column, not a path that runs.
+    decided_by_user_account_id INT UNSIGNED NULL,
+    decided_at DATETIME NULL,
     CONSTRAINT fk_rr_year FOREIGN KEY (scout_year_id) REFERENCES scout_years(id),
     CONSTRAINT fk_rr_section FOREIGN KEY (desired_section_id) REFERENCES sections(id),
     CONSTRAINT fk_rr_intended_section FOREIGN KEY (intended_section_id) REFERENCES sections(id),
     CONSTRAINT fk_rr_fee_category FOREIGN KEY (fee_category_id) REFERENCES fee_categories(id),
     CONSTRAINT fk_rr_linked_member FOREIGN KEY (linked_member_id) REFERENCES members(id),
+    CONSTRAINT fk_rr_decided_by FOREIGN KEY (decided_by_user_account_id)
+        REFERENCES user_accounts(id) ON DELETE SET NULL,
     INDEX idx_rr_email_blind (email_blind_index),
     INDEX idx_rr_name_dob_blind (name_dob_blind_index),
     INDEX idx_rr_year (scout_year_id),
@@ -236,6 +259,34 @@ CREATE TABLE registration_confirmation_sends (
     INDEX idx_rcs_created (created_at),
     CONSTRAINT fk_rcs_request FOREIGN KEY (registration_request_id)
         REFERENCES registration_requests(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- registration_existing_member_refusals: one row per « enfant déjà membre »
+-- refusal of the public form (issue #1518, #1575 review), kept only long
+-- enough to count them. Service\ExistingMemberProbeLimiter caps them per
+-- signed-in account and per address over a rolling hour, because the
+-- refusal tells whoever typed a name and a birth date whether that child is
+-- a member (SECURITY.md §16).
+--
+-- Same shape as registration_confirmation_sends and human_check_rate_limits:
+-- both ends of the window computed on the application clock in PHP, purged
+-- daily by Task\PurgeConfirmationSendsHandler. It holds an account id, the
+-- blind index of the address (Core\Security\RateLimitAddress::key(), HMAC —
+-- never the address itself, which is personal data) and an instant: never
+-- the name or the birth date that was tried. No foreign key to
+-- user_accounts: the row outlives nothing but its hour, and deleting an
+-- account must not wipe the address's count with it.
+CREATE TABLE registration_existing_member_refusals (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    -- NULL for an anonymous visitor: only the address is counted then.
+    user_account_id INT UNSIGNED NULL,
+    ip_hash CHAR(64) NOT NULL,
+    -- Written from PHP (Core\Config\AppClock), never left to the column:
+    -- the window's lower bound is computed on that same clock.
+    created_at DATETIME NOT NULL,
+    INDEX idx_remr_account (user_account_id, created_at),
+    INDEX idx_remr_ip (ip_hash, created_at),
+    INDEX idx_remr_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Per-branch age bracket (entry age + duration) no longer lives here as of

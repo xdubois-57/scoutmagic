@@ -50,7 +50,14 @@ class MailReceiptFiler
          * says nothing, which is what a test that does not read the journal
          * wants.
          */
-        private ?MailReceiptTrace $trace = null
+        private ?MailReceiptTrace $trace = null,
+        /**
+         * Whether the unit vouches for who sent a message (#1526), asked
+         * once per unattended filing and written with the receipt. Null
+         * vouches for nobody: every receipt this filer files is then only
+         * ever PROPOSED for a movement, which is the safe degradation.
+         */
+        private ?SenderTrust $senderTrust = null
     ) {
         $this->sources = new ReceiptMailSourceRepository($pdo);
         $this->known = new AttachmentRepository($pdo, $encryption);
@@ -176,6 +183,11 @@ class MailReceiptFiler
     /**
      * Files one attachment by the unattended door and remembers where it
      * came from. True when the receipt exists afterwards.
+     *
+     * Whatever the reason it was filed for — an IBAN, the sender's staff,
+     * the treasury's own box, its content — the receipt is matched to a
+     * movement on its own only when the unit vouches for the message's
+     * real sender (`SenderTrust`, #1526); otherwise a match is proposed.
      */
     public function fileUnattended(
         InboundMessage $message,
@@ -189,7 +201,8 @@ class MailReceiptFiler
                 $content,
                 $attachment->mimeType,
                 $attachment->filename,
-                $accountId
+                $accountId,
+                $this->vouchesFor($message)
             );
         } catch (\Throwable $e) {
             $this->sayNotFiled($e, $attachment);
@@ -200,6 +213,19 @@ class MailReceiptFiler
         $this->remember($message, $attachment, $fileId, $reason);
 
         return true;
+    }
+
+    /**
+     * A question that cannot be answered vouches for nobody: the receipt is
+     * still filed, and its match only proposed.
+     */
+    private function vouchesFor(InboundMessage $message): bool
+    {
+        try {
+            return $this->senderTrust?->vouchesFor($message) ?? false;
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /**

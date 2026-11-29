@@ -12,6 +12,8 @@ use Core\Help\Discovery\SeenTopicRepository;
 use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
+use Core\Member\AccountSecondaryEmailService;
+use Core\Notification\NotificationService;
 use Core\Photo\AccountPhotoService;
 use Core\Security\AccountAccessRevoker;
 use Core\Security\AccountSecurityAlertService;
@@ -57,7 +59,11 @@ class AccountController extends AbstractController
         // Same rule: with none, « Déconnecter partout » still ends every
         // session but leaves passkeys and devices in place. Production
         // always wires it (issue #1115).
-        private ?AccountAccessRevoker $accessRevoker = null
+        private ?AccountAccessRevoker $accessRevoker = null,
+        // Same rule: with none, « Déconnecter partout » lists no secondary
+        // address and the page no notification device (issue #1531).
+        private ?AccountSecondaryEmailService $secondaryEmails = null,
+        private ?NotificationService $notifications = null
     ) {
     }
 
@@ -97,7 +103,81 @@ class AccountController extends AbstractController
             // Null without the service, which hides the card.
             'has_personal_signature' => $this->personalSignatures?->has($userId),
             'personal_signature_saved_at' => $this->personalSignatures?->savedAt($userId),
+            // Issue #1531: the devices that receive this account's
+            // notifications, and the secondary addresses on the member
+            // records it reaches — two lasting accesses the holder could
+            // not see anywhere before, beside « Déconnecter partout ».
+            'push_devices' => $this->notifications?->devicesOf($userId) ?? [],
+            'secondary_emails' => $this->secondaryEmails?->listForAccount($account->email) ?? [],
         ]);
+    }
+
+    /**
+     * POST /account/push-devices/delete — stop sending notifications to
+     * one of the account's devices (issue #1531). The device is named by
+     * its id among the account's own; any other id removes nothing.
+     *
+     * Not gated on a recent login: it only takes access away.
+     *
+     * @param array<string, string> $params
+     */
+    public function removePushDevice(Request $request, array $params): Response
+    {
+        $userId = AuthSession::getUserAccountId();
+        if ($userId === null) {
+            return $this->redirect('/login');
+        }
+
+        if (($guard = $this->guardCsrf($request, '/account')) !== null) {
+            return $guard;
+        }
+
+        $removed = $this->notifications?->removeDevice($userId, (int) $request->getBody('id', '0')) ?? false;
+        FlashMessage::set(
+            $removed ? 'success' : 'error',
+            $removed
+                ? 'Cet appareil ne recevra plus vos notifications.'
+                : 'Cet appareil n\'est plus enregistré pour vos notifications.'
+        );
+
+        return $this->redirect('/account');
+    }
+
+    /**
+     * POST /account/secondary-emails/delete — remove a secondary address
+     * from one of the member records this account reaches (issue #1531),
+     * the same removal as on the member's own page. Only an address
+     * AccountSecondaryEmailService lists for this account can go.
+     *
+     * Not gated on a recent login: it only takes access away.
+     *
+     * @param array<string, string> $params
+     */
+    public function removeSecondaryEmail(Request $request, array $params): Response
+    {
+        $userId = AuthSession::getUserAccountId();
+        $email = AuthSession::getEmail();
+        if ($userId === null || $email === null) {
+            return $this->redirect('/login');
+        }
+
+        if (($guard = $this->guardCsrf($request, '/account')) !== null) {
+            return $guard;
+        }
+
+        $removed = $this->secondaryEmails?->removeForAccount(
+            $email,
+            [(int) $request->getBody('member_email_id', '0')],
+            $userId
+        ) ?? 0;
+        FlashMessage::set(
+            $removed > 0 ? 'success' : 'error',
+            $removed > 0
+                ? 'Adresse retirée : elle ne permet plus de se connecter pour ce membre.'
+                : 'Cette adresse n\'est plus sur vos fiches.'
+        );
+
+        return $this->redirect('/account');
     }
 
     /**
@@ -417,8 +497,15 @@ class AccountController extends AbstractController
     /**
      * POST /account/sign-out-everywhere — « Déconnecter partout » (issues
      * #1115 and #1257): every session of the account ends, this one
-     * included, every passkey is removed, every device credential revoked
-     * **and the password taken away**, in one gesture. What a holder does
+     * included, every passkey is removed, every device credential revoked,
+     * every notification device removed (issue #1531) **and the password
+     * taken away**, in one gesture.
+     *
+     * The secondary addresses on the account's member records are NOT
+     * removed (issue #1531): they are often the other parent's. The card
+     * lists them above the button, each with its own « Retirer »
+     * (removeSecondaryEmail()), so the holder removes what they do not
+     * recognise before signing out. What a holder does
      * on an alert about an access they did not add.
      *
      * The password goes because it is one of those accesses: the alert
@@ -475,7 +562,8 @@ class AccountController extends AbstractController
             'success',
             'Déconnexion partout effectuée : sessions fermées, clés numériques retirées'
                 . ($removePassword ? ', mot de passe retiré' : '')
-                . ' et appareils synchronisés déconnectés. Reconnectez-vous avec le lien envoyé par e-mail'
+                . ', appareils synchronisés et appareils de notification déconnectés. '
+                . 'Reconnectez-vous avec le lien envoyé par e-mail'
                 . ($removePassword ? ' (vous pourrez ensuite définir un nouveau mot de passe)' : '')
                 . '.'
         );
