@@ -39,8 +39,7 @@ Tapez la nouvelle adresse puis « Ajouter une adresse » : un e-mail de
 confirmation part aussitôt. Ouvrez-le et touchez « Confirmer mon
 adresse email ». Les autres adresses de l'animé sont prévenues à l'ajout,
 à la confirmation et à chaque réactivation (quatre alertes par jour au
-plus pour un même animé). Si vous vous êtes connecté
-il y a plus de dix minutes, le site vous demande d'abord de vous
+plus pour un même animé). Connecté depuis plus de dix minutes, vous devrez d'abord vous
 reconnecter : une adresse confirmée est un accès durable. Le lien vaut 48 heures ; passé ce délai, utilisez
 « Renvoyer » (disponible cinq minutes après chaque envoi). Vous pouvez
 ajouter au plus cinq adresses par animé.
@@ -59,10 +58,9 @@ e-mails groupés pour tous les animés qui partagent cette adresse. Elle
 reste valide pour vous connecter et recevoir les messages personnels.
 La carte indique alors « Désinscrite des e-mails groupés ».
 
-« Rétablir les e-mails groupés » réabonne cette adresse après confirmation,
-pour toutes les fiches et tous les groupes de contacts qui l'utilisent.
-Les autres adresses et les envois déjà lancés ne changent pas. Les adresses
-en attente de confirmation et les suspensions pour rebonds gardent leur état.
+« Rétablir les e-mails groupés » réabonne cette adresse, après confirmation,
+partout où elle sert. Les autres adresses, les envois déjà lancés, les
+confirmations en attente et les suspensions pour rebonds ne changent pas.
 
 « Réactiver » ne concerne qu'une adresse réellement inactive : cela rétablit
 sa validité pour la connexion, sans modifier son choix pour les e-mails groupés.
@@ -73,6 +71,5 @@ définitivement une adresse en attente ou inactive.
 ## En cas de souci
 
 Si l'e-mail de confirmation n'arrive pas, vérifiez le dossier
-indésirable et l'orthographe de l'adresse, puis « Renvoyer ». Le site
-refuse une adresse dont le nom de domaine semble erroné — c'est
-souvent une faute de frappe après le @.
+indésirable et l'orthographe de l'adresse, puis « Renvoyer ». Une adresse au
+nom de domaine douteux est refusée : souvent une faute de frappe après le @.
