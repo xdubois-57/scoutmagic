@@ -777,6 +777,35 @@ class CampsMessageConsumerTest extends TestCase
         );
     }
 
+    /**
+     * The sender's own `Date:` is theirs to write: dated 2099, a message
+     * received before the contact was added must still create nothing. The
+     * reception time decides, and a message without one creates nothing.
+     */
+    public function testAForgedDateOrNoReceptionTimeDoesNotUnlockCreation(): void
+    {
+        $this->contacts->create($this->campId, null, null, 'info@mozet.be', null, null);
+        $stmt = $this->pdo->prepare('UPDATE camp_contacts SET created_at = ?, updated_at = ?');
+        $stmt->execute(['2027-11-03 09:00:00', '2027-11-03 09:00:00']);
+        $stayFromMail = $this->createMock(\Modules\Camps\Mail\StayFromMailService::class);
+        $stayFromMail->method('isAutomatic')->willReturn(true);
+        $stayFromMail->expects($this->never())->method('createFrom');
+        $consumer = new CampsMessageConsumer(
+            $this->camps, $this->pdo, $this->encryption,
+            $this->dedicatedTo(self::DEDICATED_MAILBOX), null, null, $stayFromMail
+        );
+
+        $forged = $this->unattachedMessage(self::DEDICATED_MAILBOX, null, false, '2099-01-01 09:00:00');
+        $this->assertTrue($consumer->analyzeStored($forged)->isEmpty(), 'a forged Date: decides nothing');
+
+        $stmt->execute(['2025-01-01 00:00:00', '2025-01-01 00:00:00']);
+        $this->assertTrue(
+            $consumer->analyzeStored($this->unattachedMessage(self::DEDICATED_MAILBOX, null, false, null, null))
+                ->isEmpty(),
+            'no reception time, no creation'
+        );
+    }
+
     public function testTheChiefsAreToldOfAStayCreatedFromAMessage(): void
     {
         $stayFromMail = $this->createStub(\Modules\Camps\Mail\StayFromMailService::class);
@@ -1019,11 +1048,17 @@ class CampsMessageConsumerTest extends TestCase
         $this->assertSame(1, $this->documentCount());
     }
 
-    /** A stored message with no association at all — the deferred pass's subject. */
+    /**
+     * A stored message with no association at all — the deferred pass's
+     * subject. Received an hour after its `Date:` unless said otherwise;
+     * null builds one with no reception time, as a message made by hand.
+     */
     private function unattachedMessage(
         int $mailboxId,
         ?string $bodyText = null,
-        bool $senderVerified = true
+        bool $senderVerified = true,
+        ?string $sentAt = null,
+        ?string $receivedAt = '2027-11-02 10:00:00'
     ): \Modules\InboundMail\Api\InboundMessage {
         $message = $this->bookingMessage('', $senderVerified);
 
@@ -1038,10 +1073,11 @@ class CampsMessageConsumerTest extends TestCase
             fromName: $message->fromName,
             messageId: $message->messageId,
             inReplyTo: $message->inReplyTo,
-            sentAt: $message->sentAt,
+            sentAt: $sentAt === null ? $message->sentAt : new \DateTimeImmutable($sentAt),
             bodyText: $bodyText ?? $message->bodyText,
             bodyHtml: $message->bodyHtml,
-            senderVerified: $message->senderVerified
+            senderVerified: $message->senderVerified,
+            receivedAt: $receivedAt === null ? null : new \DateTimeImmutable($receivedAt)
         );
     }
 

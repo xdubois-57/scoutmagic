@@ -652,7 +652,7 @@ class CampsMessageConsumer implements
         // list of places, have the model read their text and notify the
         // animateurs; their message waits in the triage instead, where
         // « Créer un camp depuis ce message » is a person's decision.
-        if ($message->senderUnverified() && !$this->wasContactOfAStayWhenSent($message)) {
+        if ($message->senderUnverified() && !$this->wasContactOfAStayWhenReceived($message)) {
             $this->stayFromMail->journalSkip($message->id, StayFromMailService::SKIP_SENDER_UNVERIFIED);
 
             return AnalysisResult::nothing();
@@ -969,13 +969,18 @@ class CampsMessageConsumer implements
 
     /**
      * Whether the sender was already the contact of a stay when the message
-     * was sent — the same non-retroactive rule as `campIdsForSender()`
-     * (issue #1519): adding the address later, then « Relancer l'analyse »,
-     * must not turn an old message into a stay.
+     * arrived — the non-retroactive rule of `campIdsForSender()` (issue
+     * #1519): adding the address later, then « Relancer l'analyse », must
+     * not turn an old message into a stay.
+     *
+     * **Against the reception time, never `sentAt`.** This is only asked of
+     * a sender nobody vouched for, whose `Date:` says whatever they wrote:
+     * a message dated 2099 would pass under any contact. No reception time
+     * — a message built by hand — is no answer, and no creation.
      */
-    private function wasContactOfAStayWhenSent(InboundMessage $message): bool
+    private function wasContactOfAStayWhenReceived(InboundMessage $message): bool
     {
-        if (trim($message->fromEmail) === '') {
+        if (trim($message->fromEmail) === '' || $message->receivedAt === null) {
             return false;
         }
 
@@ -987,7 +992,7 @@ class CampsMessageConsumer implements
                 EncryptionService::normalizeEmailForIndex($message->fromEmail),
                 'camp_contacts.email'
             ),
-            $message->sentAt->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d H:i:s'),
+            $message->receivedAt->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d H:i:s'),
         ]);
 
         return $stmt->fetchColumn() !== false;
