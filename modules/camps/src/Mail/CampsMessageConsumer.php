@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Camps\Mail;
 
+use Core\Mail\UnitAddresses;
 use Core\Security\EncryptionService;
 use Core\Security\Role;
 use Core\Service\DateInput;
@@ -137,7 +138,12 @@ class CampsMessageConsumer implements
          * decision, or that a stay was just created from one
          * (`Mail\CampsMailNotifier`). Null: nobody is told.
          */
-        private ?CampsMailNotifier $notifier = null
+        private ?CampsMailNotifier $notifier = null,
+        /**
+         * The unit's own addresses (`Core\Mail\UnitAddresses`), never
+         * taught to a stay as a contact. Null: none known.
+         */
+        private ?UnitAddresses $unitAddresses = null
     ) {
     }
 
@@ -149,7 +155,11 @@ class CampsMessageConsumer implements
      */
     public function onProposed(InboundMessage $message, array $candidates): void
     {
-        if ($this->notifier === null) {
+        // A proposition on any other box waits for the Staff d'U, and the
+        // camps' screen does not show it (issue #1519): telling the
+        // animateurs of a decision they cannot see, let alone make, would
+        // only name a correspondent's mail to them.
+        if ($this->notifier === null || !$this->isDedicatedMailbox($message->mailboxId)) {
             return;
         }
 
@@ -346,9 +356,9 @@ class CampsMessageConsumer implements
      * The sender becomes a contact of the stay — the farmer's spouse, the
      * commune's clerk — so the next message from that address is
      * recognised on its own. And the unattributed mail is offered to this
-     * module again straight away: the rest of the thread, and every
-     * earlier message from that address, just became attributable.
-     * Bounded, and only ever inside a request — a manual association
+     * module again straight away: the rest of the thread just became
+     * attributable. An earlier message from that address did not — a
+     * contact counts only for the mail sent after it (issue #1519). Bounded, and only ever inside a request — a manual association
      * never happens during a synchronisation. The rules only: the deferred
      * pass keeps its marker and its attempts, because that marker is the
      * message's and not this module's — resetting it would hand every
@@ -363,6 +373,12 @@ class CampsMessageConsumer implements
         // unattended, so a forged `From:` would be taught to the stay by
         // the very decision it fooled.
         $email = $message->senderUnverified() ? '' : trim(mb_strtolower($message->fromEmail));
+        // Nor one of the unit's own addresses (issue #1519): the
+        // treasurer writing from the unit's domain is a colleague, and as
+        // a contact would file the unit's mail on the stay.
+        if ($this->unitAddresses?->contains($email) === true) {
+            $email = '';
+        }
         if ($campId !== null && $email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) !== false) {
             $contacts = new \Modules\Camps\Repository\ContactRepository($this->pdo, $this->encryption);
             $known = false;
@@ -393,7 +409,11 @@ class CampsMessageConsumer implements
      */
     private function campIdsForSender(CandidateMessage $message): array
     {
-        if ($message->fromEmail === '') {
+        // Never a sender nobody vouched for (issue #1519, after #1121): a
+        // forged `From:` naming the stay's farmer — or the federation, once
+        // somebody made it a contact — would otherwise pick the stay its
+        // message lands on, and every animateur would read it there.
+        if ($message->fromEmail === '' || $message->senderUnverified()) {
             return [];
         }
 
@@ -402,10 +422,17 @@ class CampsMessageConsumer implements
             'camp_contacts.email'
         );
 
+        // Only a contact the stay already had when the message was sent
+        // (issue #1519): adding — or retyping — an address must not reach
+        // back into the mail collected before, « Relancer l'analyse »
+        // included. `updated_at` and not `created_at`: an address typed
+        // into a contact that had only a phone number is as new as a new
+        // contact. Both columns are written by PHP in the site's zone.
+        $sentAt = $message->sentAt->setTimezone(new \DateTimeZone(date_default_timezone_get()));
         $stmt = $this->pdo->prepare(
-            'SELECT DISTINCT camp_id FROM camp_contacts WHERE email_blind_index = ?'
+            'SELECT DISTINCT camp_id FROM camp_contacts WHERE email_blind_index = ? AND updated_at <= ?'
         );
-        $stmt->execute([$index]);
+        $stmt->execute([$index, $sentAt->format('Y-m-d H:i:s')]);
 
         $inWindow = [];
         foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
@@ -443,7 +470,14 @@ class CampsMessageConsumer implements
             }
         }
 
-        if (count($inWindow) === 1) {
+        // An association only on the camps' own box, which every animateur
+        // reads whole anyway. Anywhere else — the unit's general box — the
+        // contact's address is a proposition the Staff d'U confirms
+        // (issue #1519): an animateur may type any address into a contact,
+        // and that alone must not open a correspondent's mail to all of
+        // them.
+        $ownBox = $message->mailboxIsDedicatedTo(self::CONSUMER_ID);
+        if (count($inWindow) === 1 && $ownBox) {
             return AnalysisResult::linkedTo(
                 self::CONSUMER_ID,
                 self::referenceFor($inWindow[0]),
@@ -478,8 +512,11 @@ class CampsMessageConsumer implements
                 evidenceType: $isPick ? 'ai' : 'sender_window',
                 explanation: ($isPick ? 'Le modèle suggère ce séjour d\'après le contenu du message. ' : '')
                     . 'L\'expéditeur est un contact de ce séjour, et le message est arrivé '
-                    . 'dans sa période. ' . count($inWindow) . ' séjours de ce contact correspondent : '
-                    . 'ScoutMagic n\'en choisit aucun.'
+                    . 'dans sa période. '
+                    . (count($inWindow) === 1
+                        ? 'Il est arrivé sur la boîte de l\'unité : le staff d\'unité confirme le classement.'
+                        : count($inWindow) . ' séjours de ce contact correspondent : '
+                            . 'ScoutMagic n\'en choisit aucun.')
             );
         }
 
@@ -730,7 +767,9 @@ class CampsMessageConsumer implements
     {
         return [
             'réponse dans une conversation déjà rattachée à un séjour',
-            'adresse d\'un contact connu du séjour, pendant la fenêtre du camp',
+            'adresse d\'un contact du séjour, expéditeur vérifié, pendant la fenêtre du camp et '
+                . 'après l\'ajout du contact : rattachement sur la boîte des camps, '
+                . 'proposition au staff d\'unité sur une autre boîte',
             'sur une boîte dédiée uniquement : période annoncée par le message, '
                 . 'quand un seul séjour couvre exactement ces dates',
             'sur une boîte dédiée uniquement : tout le courrier, non classé par défaut',
@@ -739,12 +778,15 @@ class CampsMessageConsumer implements
 
     public function triageAudienceLabel(): string
     {
-        return 'le staff d\'unité';
+        // Every animateur, whatever their section (issue #1519): the count
+        // below is theirs, and « le staff d'unité » named a narrower
+        // audience than the one that actually reads this mail.
+        return 'les animateurs';
     }
 
     /**
      * Every chief of the unit sees every stay — this module has no per-camp
-     * visibility — so the audience is the staff.
+     * visibility — so the audience is every animateur.
      *
      * Counted on the scout year actually in effect, never estimated and
      * never frozen: opening a mailbox to this module is opening it to these

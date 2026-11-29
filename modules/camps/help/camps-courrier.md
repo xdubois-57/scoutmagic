@@ -11,25 +11,24 @@ paths: /chefs/camps/courrier
 related: camps-courrier-ecran, camps, camps-propositions, config-camps
 ---
 
-Si votre unité relève ses e-mails depuis ScoutMagic, les messages qui
-concernent un séjour peuvent s'y rattacher tout seuls. Ce qui se passe
-dépend entièrement de la boîte dans laquelle ils arrivent.
+Si votre unité relève ses e-mails depuis ScoutMagic, les messages d'un
+séjour peuvent s'y rattacher seuls, selon la boîte où ils arrivent.
 
 ## Une boîte partagée
 
 L'adresse ordinaire de l'unité, que d'autres modules lisent aussi. Le
-module des camps y est **volontairement très prudent** : il ne reprend que
-deux choses :
+module des camps y est **volontairement très prudent** :
 
-- une réponse dans une conversation déjà rattachée à un séjour ;
-- un message venant d'un contact déjà enregistré, écrit dans une période
-  proche du séjour concerné.
+- une réponse dans une conversation déjà rattachée à un séjour y est
+  rattachée ;
+- le message d'un contact du séjour, écrit dans une période proche du
+  séjour, devient une **proposition** que le staff d'unité confirme ou
+  écarte.
 
-Rien d'autre. **Jamais** sur un mot dans l'objet, jamais sur un nom de
-lieu. Si deux séjours correspondent au même expéditeur, les dates que
-le message annonce départagent ; sinon le message n'est rattaché à
-aucun, et chacun devient une proposition à confirmer ou écarter sur
-l'écran du courrier. Un séjour annulé ne compte jamais.
+Rien d'autre : jamais un mot dans l'objet, jamais un nom de lieu. Un
+contact ne compte que pour un expéditeur vérifié, et pour le courrier
+reçu **après** son ajout. Une adresse de l'unité ne peut pas être celle
+d'un contact. Un séjour annulé ne compte jamais.
 
 ## Une boîte dédiée
 
@@ -38,6 +37,10 @@ camps@votre-unite.be. Un superadministrateur la déclare dédiée aux camps
 dans la configuration du courrier entrant ; à partir de là, aucun autre
 module ne la lit, et **tout** son contenu apparaît sur cet écran, rattaché
 ou non.
+
+Le message d'un contact y est rattaché à son séjour. Deux séjours du
+même contact : les dates annoncées départagent, sinon chacun devient une
+proposition.
 
 Sur une boîte dédiée, le site lit aussi **les dates que le message
 annonce** — *du 12 au 19 juillet 2026* dans l'objet, le corps ou une
@@ -70,5 +73,5 @@ habituel, dates, prix et lieu déjà remplis quand le site a su les lire.
 Vous corrigez, vous enregistrez, le message va se ranger sous le séjour.
 Le bouton reste là même en mode automatique.
 
-Ce que le site sait lire dans un message, et ce qu'il en fait sur la page
-du séjour : voir « Les informations lues dans un message ».
+Ce que le site lit dans un message : voir « Les informations lues dans
+un message ».

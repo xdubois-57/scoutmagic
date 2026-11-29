@@ -9,7 +9,7 @@ declare(strict_types=1);
 namespace Modules\Rental\Mail;
 
 use Core\Config\SettingService;
-use Core\Mail\MailIdentity;
+use Core\Mail\UnitAddresses;
 use Modules\InboundMail\Api\InboundMailInterface;
 use Modules\Rental\Booking\RentalBooking;
 use Modules\Rental\Repository\RentalBookingRepository;
@@ -57,33 +57,7 @@ use Modules\Rental\Repository\RentalBookingRepository;
  */
 final class OtherRenterEmailRule
 {
-    /**
-     * Domains shared by people who have nothing to do with each other — the
-     * public webmails and the Belgian and French access providers a unit's
-     * box or a renter is most likely on. A unit whose box is on one of them
-     * does not own the domain, and excluding it would refuse every renter
-     * who writes from it.
-     */
-    private const SHARED_DOMAINS = [
-        'gmail.com', 'googlemail.com',
-        'outlook.com', 'outlook.be', 'outlook.fr', 'hotmail.com', 'hotmail.be', 'hotmail.fr',
-        'live.com', 'live.be', 'live.fr', 'msn.com',
-        'yahoo.com', 'yahoo.be', 'yahoo.fr', 'ymail.com',
-        'icloud.com', 'me.com', 'mac.com',
-        'proton.me', 'protonmail.com', 'pm.me',
-        'gmx.com', 'gmx.net', 'gmx.fr', 'gmx.de', 'aol.com',
-        'mail.com', 'email.com', 'usa.com', 'post.com', 'europe.com', 'zoho.com', 'zohomail.eu',
-        'tutanota.com', 'tuta.io', 'yandex.com', 'mailo.com',
-        'ik.me', 'ikmail.com', 'etik.com',
-        'skynet.be', 'proximus.be', 'telenet.be', 'voo.be', 'scarlet.be', 'base.be', 'swing.be',
-        'orange.fr', 'wanadoo.fr', 'free.fr', 'laposte.net', 'sfr.fr',
-    ];
-
-    /** @var list<string>|null the unit's own addresses, read once */
-    private ?array $unitAddresses = null;
-
-    /** @var list<string>|null the unit's own domains, read once */
-    private ?array $unitDomains = null;
+    private ?UnitAddresses $unitAddresses = null;
 
     public function __construct(
         private RentalBookingRepository $bookingRepository,
@@ -129,7 +103,7 @@ final class OtherRenterEmailRule
                 $otherSide[RentalBookingRepository::normalizeEmail($address)] = true;
             }
             foreach ($ours as $address) {
-                $unitSide[self::withoutTag(RentalBookingRepository::normalizeEmail($address))] = true;
+                $unitSide[UnitAddresses::withoutTag(RentalBookingRepository::normalizeEmail($address))] = true;
             }
         }
 
@@ -138,7 +112,7 @@ final class OtherRenterEmailRule
             $address = (string) $address;
             if ($address === ''
                 || filter_var($address, FILTER_VALIDATE_EMAIL) === false
-                || isset($unitSide[self::withoutTag($address)])
+                || isset($unitSide[UnitAddresses::withoutTag($address)])
                 || $this->isUnitAddress($address)
                 || $this->bookingRepository->isAddressOfBooking($booking, $address)
             ) {
@@ -173,66 +147,15 @@ final class OtherRenterEmailRule
 
     /**
      * Whether $address is one of the unit's own, `+tag` ignored on both
-     * sides, or on one of the unit's own domains.
+     * sides, or on one of the unit's own domains (`Core\Mail\UnitAddresses`).
      */
     private function isUnitAddress(string $address): bool
     {
-        if ($this->unitAddresses === null || $this->unitDomains === null) {
-            $addresses = [];
-            $owned = [];
-            if ($this->settings !== null) {
-                $identity = MailIdentity::fromSettings($this->settings);
-                $addresses = [
-                    $identity->fromAddress,
-                    $identity->replyAddress(),
-                    (string) ($this->settings->get('contact_email') ?? ''),
-                ];
-                // The domain the site sends from is the one it signs for,
-                // and the only one taken as the unit's. Neither the contact
-                // address nor a box this module reads is: either is often
-                // on a webmail, or on a provider too small for the list
-                // above, and owning its domain would refuse every renter
-                // on it — Staff d'U included.
-                $owned[] = $identity->fromAddress;
-            }
-            foreach ($this->inboundMail?->probeAddressesFor(RentalMessageConsumer::CONSUMER_ID) ?? [] as $box) {
-                $addresses[] = $box;
-            }
-            $this->unitAddresses = array_values(array_filter(array_map(
-                static fn(string $unit): string => self::withoutTag(RentalBookingRepository::normalizeEmail($unit)),
-                $addresses
-            )));
-            $this->unitDomains = array_values(array_unique(array_filter(
-                array_map(
-                    static fn(string $unit): string => self::domainOf(RentalBookingRepository::normalizeEmail($unit)),
-                    $owned
-                ),
-                static fn(string $domain): bool => $domain !== '' && !in_array($domain, self::SHARED_DOMAINS, true)
-            )));
-        }
+        $this->unitAddresses ??= new UnitAddresses(
+            $this->settings,
+            fn(): array => $this->inboundMail?->probeAddressesFor(RentalMessageConsumer::CONSUMER_ID) ?? []
+        );
 
-        return in_array(self::withoutTag($address), $this->unitAddresses, true)
-            || in_array(self::domainOf($address), $this->unitDomains, true);
-    }
-
-    /** `tresorier@unite.be` → `unite.be`; '' when there is no `@`. */
-    private static function domainOf(string $address): string
-    {
-        $at = strrpos($address, '@');
-
-        return $at === false ? '' : substr($address, $at + 1);
-    }
-
-    /** `location+LOC-K7Q2M4@unite.be` → `location@unite.be`. */
-    private static function withoutTag(string $address): string
-    {
-        $at = strrpos($address, '@');
-        if ($at === false) {
-            return $address;
-        }
-        $local = substr($address, 0, $at);
-        $plus = strpos($local, '+');
-
-        return ($plus === false ? $local : substr($local, 0, $plus)) . substr($address, $at);
+        return $this->unitAddresses->contains($address);
     }
 }

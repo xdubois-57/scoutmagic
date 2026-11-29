@@ -66,7 +66,6 @@ annoncé par « Séjour créé depuis un message ». Si l'unité a activé le
 connecteur IA, le modèle suggère lequel afficher en premier, et la
 proposition le dit ; il ne rattache jamais rien lui-même.
 
-Rattacher vous-même un message venu d'une adresse que le séjour ne
-connaissait pas en fait un contact du séjour, noté « Correspondant » :
-les messages suivants de cette adresse s'y rattachent seuls, et ceux
-déjà en attente sont réexaminés aussitôt.
+Rattacher vous-même le message d'un expéditeur vérifié en fait un
+contact du séjour, noté « Correspondant ». Ses messages suivants suivent
+alors la règle des contacts (voir « Le courrier des camps »).

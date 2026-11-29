@@ -937,6 +937,14 @@ function scoutmagicBootstrapScheduler(
                                 $pdo,
                                 $notificationService
                             )
+                        ),
+                        // Never one of the unit's own addresses taught to a
+                        // stay as a contact (issue #1519).
+                        unitAddresses: new \Core\Mail\UnitAddresses(
+                            $settingService,
+                            static fn(): array => $inboundMail->probeAddressesFor(
+                                \Modules\Camps\Mail\CampsMessageConsumer::CONSUMER_ID
+                            )
                         )
                     ));
                 }
