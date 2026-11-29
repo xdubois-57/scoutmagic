@@ -57,3 +57,11 @@ prochain passage automatique remettait le point sur la place du village.
 
 Un lieu sans coordonnées n'apparaît simplement pas sur la carte, et le
 nombre de lieux dans ce cas est indiqué sous la carte.
+
+## Adresse non reconnue, ou service indisponible
+
+Le journal des évènements distingue les deux. **Adresse non reconnue** :
+Nominatim ne connaît pas l'adresse, le lieu n'est plus réessayé ; placez le
+point à la main. **Service indisponible** (« Géocodage des lieux
+interrompu ») : Nominatim n'a pas répondu ou a refusé ; aucun lieu n'est
+marqué, et le site réessaie seul une demi-heure plus tard.

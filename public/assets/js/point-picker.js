@@ -26,7 +26,8 @@
 //    there too, a hand-placed one stays where it is. A lookup that finds
 //    nothing changes nothing on the map, but says so under the field
 //    (`data-address-status`): « introuvable » when the map does not know
-//    the address, « pas pu chercher » when the lookup could not run. An
+//    the address, « indisponible » when the lookup could not run or the
+//    geocoding service did not answer (issue #1491). An
 //    answer older than the last question is ignored.
 //
 // Nothing here knows a module: ids, routes and words all come from the
@@ -418,7 +419,7 @@
             if (!data?.success || !data.found || !Number.isFinite(data.latitude) || !Number.isFinite(data.longitude)) {
                 sayAddress(data?.success && data.reason !== 'unavailable'
                     ? 'Adresse introuvable sur la carte : vérifiez-la, ou placez le point à la main.'
-                    : 'La carte n’a pas pu chercher cette adresse pour l’instant : placez le point à la main.');
+                    : 'Service de recherche d’adresse indisponible pour l’instant : placez le point à la main.');
                 // Nothing found, over quota, or off: an old address's ring
                 // would now be a lie, and so would its untouched pin. A pin
                 // for THIS address (the page just opened) stays.

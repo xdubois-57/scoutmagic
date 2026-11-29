@@ -710,9 +710,13 @@ final class CovoiturageRbacTest extends TestCase
                 parent::__construct('https://unit.test');
             }
 
-            public function geocodeLine(?string $line): ?array
+            public function geocodeLine(?string $line): \Core\Geo\GeocodingResult
             {
-                return $this->answer;
+                return $this->answer !== null
+                    ? \Core\Geo\GeocodingResult::found(
+                        new \Core\Geo\GeoPoint($this->answer['latitude'], $this->answer['longitude'])
+                    )
+                    : \Core\Geo\GeocodingResult::unknown();
             }
         };
 

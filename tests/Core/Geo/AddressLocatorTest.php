@@ -11,7 +11,9 @@ namespace Tests\Core\Geo;
 
 use Core\Geo\AddressLocator;
 use Core\Geo\AddressLookup;
+use Core\Geo\GeocodingResult;
 use Core\Geo\GeocodingService;
+use Core\Geo\GeoPoint;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 
@@ -34,6 +36,9 @@ final class AddressLocatorTest extends TestCase
 
     /** @var array{latitude: float, longitude: float}|null */
     private ?array $answer = ['latitude' => 50.1234, 'longitude' => 4.5678];
+
+    /** @var string|null set: the service answers « unavailable » with this status */
+    private ?string $unavailable = null;
 
     protected function setUp(): void
     {
@@ -91,6 +96,29 @@ final class AddressLocatorTest extends TestCase
 
         $this->assertSame(AddressLookup::FOUND, $this->locator()->locate('Le pré de Jules', 7)->status);
         $this->assertCount(2, $this->sent);
+    }
+
+    /**
+     * Issue #1491: a refusal or an outage used to come back as null, was
+     * cached as « not found » for six hours, and the form said
+     * « introuvable » about an address the service had never looked at.
+     */
+    public function testAnUnavailableServiceIsSaidSoAndNeverCached(): void
+    {
+        foreach (['429', '503', GeocodingResult::STATUS_NETWORK] as $status) {
+            $this->unavailable = $status;
+            $this->assertSame(
+                AddressLookup::UNAVAILABLE,
+                $this->locator()->locate('Rue des Grottes 12, Han', 7)->status,
+                "status {$status}"
+            );
+        }
+        $this->assertSame(0, $this->rows('geocoding_cache'), 'an outage says nothing about the address');
+
+        // The service is back: the very next lookup asks it again.
+        $this->unavailable = null;
+        $this->assertSame(AddressLookup::FOUND, $this->locator()->locate('Rue des Grottes 12, Han', 7)->status);
+        $this->assertCount(4, $this->sent);
     }
 
     public function testAFoundPointIsServedFromTheCacheForMonths(): void
@@ -171,7 +199,7 @@ final class AddressLocatorTest extends TestCase
                 parent::__construct('https://unit.test');
             }
 
-            public function geocodeLine(?string $line): ?array
+            public function geocodeLine(?string $line): GeocodingResult
             {
                 return $this->test->answer((string) $line);
             }
@@ -189,14 +217,17 @@ final class AddressLocatorTest extends TestCase
 
     /**
      * The fake geocoder's answer, recording what was sent.
-     *
-     * @return array{latitude: float, longitude: float}|null
      */
-    public function answer(string $line): ?array
+    public function answer(string $line): GeocodingResult
     {
         $this->sent[] = $line;
+        if ($this->unavailable !== null) {
+            return GeocodingResult::unavailable($this->unavailable);
+        }
 
-        return $this->answer;
+        return $this->answer !== null
+            ? GeocodingResult::found(new GeoPoint($this->answer['latitude'], $this->answer['longitude']))
+            : GeocodingResult::unknown();
     }
 
     private function rows(string $table): int

@@ -89,6 +89,31 @@ final class GeoPointStore
     }
 
     /**
+     * Puts back in the queue every automatic row whose last attempt found
+     * no point — a one-off reprise for issue #1491, and nothing else.
+     *
+     * Until then GeocodingService could not tell « this address is
+     * unknown » from « the service did not answer », and both were stamped:
+     * a ten-minute outage marked every row a task reached during it as
+     * tried, for good. The stamp cannot tell those rows from genuinely
+     * unknown ones (the journal line was the same too), so all of them go
+     * back, once: an unknown address costs one more request at the task's
+     * pace and is stamped again. A row with a point, or a manual row, is
+     * not touched.
+     */
+    public function requeuePointless(): void
+    {
+        $stmt = $this->pdo->prepare(
+            "UPDATE {$this->table}
+                SET geocoded_at = NULL
+              WHERE coordinates_are_manual = 0
+                AND geocoded_at IS NOT NULL
+                AND latitude IS NULL"
+        );
+        $stmt->execute();
+    }
+
+    /**
      * A point a human typed or dragged — or removed, with null. Locks the
      * row as manual, for ever.
      */
