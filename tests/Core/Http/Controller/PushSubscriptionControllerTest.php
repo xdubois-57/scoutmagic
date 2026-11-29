@@ -18,6 +18,8 @@ use Core\Notification\NotificationPreferenceRepository;
 use Core\Notification\NotificationRepository;
 use Core\Notification\NotificationService;
 use Core\Notification\PushSubscriptionRepository;
+use Core\Notification\PushSubscriptionRequestLogRepository;
+use Core\Notification\PushSubscriptionThrottle;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Security\AuthSession;
@@ -64,7 +66,12 @@ class PushSubscriptionControllerTest extends TestCase
 
         $this->twig = TestTwig::create();
 
-        $this->controller = new PushSubscriptionController($this->twig, $notificationService, $journalService);
+        $this->controller = new PushSubscriptionController(
+            $this->twig,
+            $notificationService,
+            $journalService,
+            new PushSubscriptionThrottle(new PushSubscriptionRequestLogRepository($this->pdo))
+        );
 
         $stmt = $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)');
         $stmt->execute(['enc', 'idx']);
@@ -163,6 +170,74 @@ class PushSubscriptionControllerTest extends TestCase
         ];
     }
 
+    /**
+     * Repeated registrations are limited per account (issue #1529): past
+     * PushSubscriptionThrottle::LIMIT in the window the route answers 429,
+     * and nothing is resolved, stored or replaced.
+     */
+    public function testRepeatedRegistrationsAreLimitedPerAccount(): void
+    {
+        for ($i = 0; $i < PushSubscriptionThrottle::LIMIT; $i++) {
+            $response = $this->subscribeDevice('https://93.184.216.34/device-' . $i);
+            $this->assertSame(200, $response->getStatusCode(), 'Registration ' . ($i + 1) . ' is within the budget.');
+        }
+
+        $refused = $this->subscribeDevice('https://93.184.216.34/one-too-many');
+
+        $this->assertSame(429, $refused->getStatusCode());
+        $decoded = json_decode($refused->getBody(), true);
+        $this->assertFalse($decoded['success']);
+        $this->assertStringContainsString('Réessayez dans quelques minutes', $decoded['error']);
+        $endpoints = array_map(
+            static fn ($subscription): string => $subscription->endpoint,
+            $this->subscriptionRepository->findByUserAccountId($this->userId)
+        );
+        $this->assertNotContains('https://93.184.216.34/one-too-many', $endpoints);
+    }
+
+    /**
+     * The budget is the account's own: another member is not refused
+     * because the first one leaned on the route.
+     */
+    public function testTheLimitOfOneAccountDoesNotRefuseAnother(): void
+    {
+        for ($i = 0; $i <= PushSubscriptionThrottle::LIMIT; $i++) {
+            $this->subscribeDevice('https://93.184.216.34/device-' . $i);
+        }
+
+        $stmt = $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)');
+        $stmt->execute(['enc2', 'idx2']);
+        $other = (int) $this->pdo->lastInsertId();
+        AuthSession::login($other, 'other@test.be', 'identified');
+
+        $this->assertSame(200, $this->subscribeDevice('https://93.184.216.34/other-device')->getStatusCode());
+    }
+
+    /**
+     * A window that has passed counts for nothing.
+     */
+    public function testRegistrationsOutsideTheWindowNoLongerCount(): void
+    {
+        for ($i = 0; $i < PushSubscriptionThrottle::LIMIT; $i++) {
+            $this->subscribeDevice('https://93.184.216.34/device-' . $i);
+        }
+        $this->pdo->exec("UPDATE push_subscription_request_log SET created_at = '"
+            . (new \DateTimeImmutable('-' . (PushSubscriptionThrottle::WINDOW_MINUTES + 1) . ' minutes'))
+                ->format('Y-m-d H:i:s') . "'");
+
+        $this->assertSame(200, $this->subscribeDevice('https://93.184.216.34/later')->getStatusCode());
+    }
+
+    private function subscribeDevice(string $endpoint): \Core\Http\Response
+    {
+        return $this->controller->subscribe($this->jsonRequest('POST', [
+            'endpoint' => $endpoint,
+            'auth_key' => 'auth',
+            'p256dh_key' => 'p256dh',
+            '_csrf_token' => $this->csrfToken(),
+        ]), []);
+    }
+
     public function testUnsubscribeValidatesCsrf(): void
     {
         $response = $this->controller->unsubscribe($this->jsonRequest('DELETE', [
@@ -225,6 +300,7 @@ class PushSubscriptionControllerTest extends TestCase
             $this->twig,
             $notifications,
             $journal,
+            new PushSubscriptionThrottle(new PushSubscriptionRequestLogRepository($this->pdo)),
             new \Core\Notification\PushDeviceRegistration($notifications, $journal, $this->pdo, $alerts)
         );
 

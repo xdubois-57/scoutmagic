@@ -59,7 +59,8 @@ class ExtensionsCollector implements SupportCollectorInterface
         'xml' => 'PhpSpreadsheet',
         'xmlreader' => 'PhpSpreadsheet — lecture XLSX',
         'xmlwriter' => 'PhpSpreadsheet — écriture XLSX',
-        'curl' => 'minishlink/web-push (notifications push) et le client OVH de Modules\SosStaff',
+        'curl' => 'minishlink/web-push (notifications push), Core\Http\UrlMetadataFetcher (aperçus de liens, '
+            . 'copie d\'un calendrier) et le client OVH de Modules\SosStaff',
     ];
 
     /** @var array<string, string> extension => which feature degrades */

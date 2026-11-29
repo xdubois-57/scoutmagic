@@ -25,7 +25,12 @@ class PushSubscription
         public readonly ?string $deviceLabel,
         public readonly string $createdAt,
         public readonly ?string $lastSuccessAt,
-        public readonly int $failureCount
+        public readonly int $failureCount,
+        /**
+         * The endpoint's blind index, as stored beside it: how a device is
+         * named outside this table without its endpoint (OwedDevices).
+         */
+        public readonly string $endpointBlindIndex
     ) {
     }
 }

@@ -152,6 +152,49 @@ class PushSubscriptionRepository
     }
 
     /**
+     * Keeps this account's $keep most recently registered devices and
+     * removes the others — NotificationService::subscribe()'s ceiling
+     * (issue #1529). Newest by id: a re-registration of the same endpoint
+     * is a new row, so a device in use counts as new again.
+     *
+     * Two statements and no lock, and still safe when two subscriptions of
+     * one account arrive together. Each request inserts first and trims
+     * after, so whichever trims last has seen both inserts and leaves
+     * exactly $keep rows. An earlier trim working from an older threshold
+     * only removes rows older than the $keep-th newest at that moment —
+     * rows a later threshold, only ever higher since ids only grow, removes
+     * anyway. A count-then-delete would race instead: two requests both
+     * reading « 10 » both evict, or both reading « 9 » neither does.
+     *
+     * The offset is bound as an integer, not through execute(): execute()
+     * binds every value as a string, which the site's native prepares
+     * accept after a LIMIT but which a connection with emulated prepares
+     * turns into a quoted literal that MySQL and MariaDB refuse.
+     * PushSubscriptionCapOnMysqlTest runs it on the production engine.
+     *
+     * @return int how many rows were removed
+     */
+    public function deleteAllButNewest(int $userAccountId, int $keep): int
+    {
+        $offset = max(1, $keep) - 1;
+        $stmt = $this->pdo->prepare(
+            'SELECT id FROM push_subscriptions WHERE user_account_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?'
+        );
+        $stmt->bindValue(1, $userAccountId, \PDO::PARAM_INT);
+        $stmt->bindValue(2, $offset, \PDO::PARAM_INT);
+        $stmt->execute();
+        $oldestKept = $stmt->fetchColumn();
+        if ($oldestKept === false) {
+            return 0;
+        }
+
+        $stmt = $this->pdo->prepare('DELETE FROM push_subscriptions WHERE user_account_id = ? AND id < ?');
+        $stmt->execute([$userAccountId, (int) $oldestKept]);
+
+        return $stmt->rowCount();
+    }
+
+    /**
      * The opaque tag naming the account a push payload is meant for, and
      * the same tag the page hands the service worker for the account
      * signed in on the device (base.html.twig, public/sw.js). The worker
@@ -236,7 +279,8 @@ class PushSubscriptionRepository
             deviceLabel: $row['device_label'] !== null ? (string) $row['device_label'] : null,
             createdAt: (string) $row['created_at'],
             lastSuccessAt: $row['last_success_at'] !== null ? (string) $row['last_success_at'] : null,
-            failureCount: (int) $row['failure_count']
+            failureCount: (int) $row['failure_count'],
+            endpointBlindIndex: (string) $row['endpoint_blind_index']
         );
     }
 

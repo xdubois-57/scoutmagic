@@ -381,7 +381,7 @@ $mailService = MailServiceFactory::create(
 // intermittently produce a key WebPush's own constructor rejects — see
 // VapidKeyPairFactory). `NotificationService` takes `?WebPush` precisely
 // so that degrades to "no push, everything else still runs":
-// queuePushForAccount() and flushQueuedPush() return early on null.
+// pushToAccount() returns early on null.
 //
 // **The SERVICE is built either way, and that distinction is issue #318.**
 // This block used to construct it INSIDE the VAPID guard, so an
