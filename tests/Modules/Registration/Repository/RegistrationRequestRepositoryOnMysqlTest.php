@@ -142,6 +142,73 @@ class RegistrationRequestRepositoryOnMysqlTest extends TestCase
         $this->assertSame(1, $current->rowCount(), 'the status the row has matches it, and it changed');
     }
 
+    /**
+     * The premise of the reset's count (#1499): on this engine an UPDATE
+     * reports the rows it CHANGED, so one that writes NULL over a NULL
+     * reports none — where SQLite would say it found the row. That is why
+     * `clearIntendedSectionsForYear()` only touches the rows that HAD a
+     * section: the count the reset journals is then the same on both.
+     */
+    public function testAnUpdateThatChangesNothingReportsNoRowOnThisEngine(): void
+    {
+        $id = $this->create($this->yearId, 'Alix');
+
+        $statement = $this->pdo->prepare('UPDATE registration_requests SET intended_section_id = NULL WHERE id = ?');
+        $statement->execute([$id]);
+
+        $this->assertSame(0, $statement->rowCount(), 'this engine counts the rows it changed, not the rows it found');
+    }
+
+    /**
+     * What the reset journals as « rows_cleared » (issue #1499): the accepted
+     * requests of the year that HAD a section — not the ones without one,
+     * not a request still pending, not another year's.
+     */
+    public function testClearingTheIntendedSectionsCountsOnlyTheAcceptedRequestsThatHadOne(): void
+    {
+        $sectionId = $this->insertSection();
+        $withSection = $this->accepted($this->yearId, 'Alix', $sectionId);
+        $withoutSection = $this->accepted($this->yearId, 'Bo', null);
+        $pending = $this->create($this->yearId, 'Cléo');
+        $this->repository->updateIntendedSection($pending, $sectionId);
+        $otherYear = $this->accepted($this->previousYearId, 'Dan', $sectionId);
+
+        $cleared = $this->repository->clearIntendedSectionsForYear($this->yearId);
+
+        $this->assertSame(1, $cleared);
+        $this->assertNull($this->repository->findById($withSection)?->intendedSectionId);
+        $this->assertNull($this->repository->findById($withoutSection)?->intendedSectionId);
+        $this->assertSame($sectionId, $this->repository->findById($pending)?->intendedSectionId);
+        $this->assertSame($sectionId, $this->repository->findById($otherYear)?->intendedSectionId);
+    }
+
+    public function testClearingTheIntendedSectionsOfAYearWithNoneCountsNothing(): void
+    {
+        $this->accepted($this->yearId, 'Alix', null);
+
+        $this->assertSame(0, $this->repository->clearIntendedSectionsForYear($this->yearId));
+    }
+
+    private function insertSection(): int
+    {
+        $branchId = RegistrationTestHelper::insertAgeBranch($this->pdo, 'ECLA', 'Éclaireurs', 30);
+        $this->pdo->prepare('INSERT INTO sections (desk_code, age_branch_id, name) VALUES (?, ?, ?)')
+            ->execute(['TROUPE-A', $branchId, 'Troupe A']);
+
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    private function accepted(int $yearId, string $firstName, ?int $intendedSectionId): int
+    {
+        $id = $this->create($yearId, $firstName);
+        $this->repository->updateStatus($id, 'accepted', new \DateTimeImmutable('2026-10-01 10:00:00'));
+        if ($intendedSectionId !== null) {
+            $this->repository->updateIntendedSection($id, $intendedSectionId);
+        }
+
+        return $id;
+    }
+
     public function testAStatusChangedFromAnotherStatusLeavesARequestThatMovedOnUntouched(): void
     {
         $id = $this->create($this->yearId, 'Alix');
