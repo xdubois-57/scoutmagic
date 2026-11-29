@@ -16,8 +16,9 @@ use PHPUnit\Framework\TestCase;
  *
  * Asserted on the tokens because no test executes a cron script (see
  * CronPassSingleFlightTest): every construct that writes to stdout — the
- * output statements, the printing functions, a stream opened on stdout,
- * inline HTML outside the PHP tags — is refused anywhere in the file. A
+ * output statements, the printing functions, an `exit`/`die` given
+ * anything but an integer status, a stream opened on stdout, inline HTML
+ * outside the PHP tags — is refused anywhere in the file. A
  * real error still reaches stderr, which PHP writes on its own.
  */
 final class CronEntryPointIsSilentTest extends TestCase
@@ -87,6 +88,24 @@ final class CronEntryPointIsSilentTest extends TestCase
     }
 
     /**
+     * `exit('…')` and `die('…')` print their argument before they stop; only
+     * a bare `exit`, `exit()` or an integer status prints nothing. The site
+     * that used to say « Site not initialized. » is one edit away from it.
+     */
+    public function testNoExitThatPrints(): void
+    {
+        foreach ($this->tokens as $index => $token) {
+            if (!is_array($token) || $token[0] !== T_EXIT) {
+                continue;
+            }
+            $this->assertFalse(
+                $this->exitPrints($index),
+                sprintf('public/cron.php line %d passes %s() something other than an integer status, which it prints', $token[2], $token[1])
+            );
+        }
+    }
+
+    /**
      * The guard itself: a file that prints is caught, so a passing run is
      * not a tokenizer that matched nothing.
      */
@@ -98,6 +117,60 @@ final class CronEntryPointIsSilentTest extends TestCase
         $this->assertContains(T_PRINT, $kinds);
         $names = array_map(static fn ($t) => is_array($t) && $t[0] === T_STRING ? $t[1] : null, $tokens);
         $this->assertContains('printf', $names);
+
+        $this->tokens = array_values(token_get_all("<?php\nexit;\nexit();\nexit(1);\nexit('Site not initialized.');\n"));
+        $exits = array_keys(array_filter($this->tokens, static fn ($t) => is_array($t) && $t[0] === T_EXIT));
+        $this->assertSame(
+            [false, false, false, true],
+            array_map(fn (int $i): bool => $this->exitPrints($i), $exits)
+        );
+    }
+
+    /**
+     * Whether the exit at $index has an argument other than an integer
+     * literal: a string, a variable, an expression — anything PHP would
+     * print rather than return as the status.
+     */
+    private function exitPrints(int $index): bool
+    {
+        if ($this->significant($index, 1) !== '(') {
+            return false;
+        }
+        $offset = $this->offsetOfNext($index, '(');
+        $argument = $this->significant($offset, 1);
+        if ($argument === ')') {
+            return false;
+        }
+        if (is_array($argument) && $argument[0] === T_LNUMBER) {
+            return $this->significant($this->offsetOfToken($offset, $argument), 1) !== ')';
+        }
+
+        return true;
+    }
+
+    private function offsetOfNext(int $index, string $char): int
+    {
+        for ($i = $index + 1; isset($this->tokens[$i]); $i++) {
+            if ($this->tokens[$i] === $char) {
+                return $i;
+            }
+        }
+
+        return $index;
+    }
+
+    /**
+     * @param array{0: int, 1: string, 2: int} $token
+     */
+    private function offsetOfToken(int $from, array $token): int
+    {
+        for ($i = $from + 1; isset($this->tokens[$i]); $i++) {
+            if ($this->tokens[$i] === $token) {
+                return $i;
+            }
+        }
+
+        return $from;
     }
 
     private function isCall(int $index): bool
