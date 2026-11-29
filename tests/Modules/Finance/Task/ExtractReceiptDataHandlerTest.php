@@ -554,6 +554,74 @@ class ExtractReceiptDataHandlerTest extends TestCase
         $this->assertNotNull($attachment->matchingAiAttemptedAt);
     }
 
+    /**
+     * The task is where a mailed receipt meets the movements (#1526): read,
+     * then matched. One nobody vouched for — a stranger's document from the
+     * general address — gets a proposal and stays in the pile; the same
+     * document vouched for is associated and filed on the movement's
+     * account, as before.
+     *
+     * @return iterable<string, array{bool}>
+     */
+    public static function vouchedOrNot(): iterable
+    {
+        yield 'nobody vouched for it' => [false];
+        yield 'a verified sender of this year\'s staff' => [true];
+    }
+
+    #[DataProvider('vouchedOrNot')]
+    public function testAReceiptNobodyVouchedForGetsAProposalNotAnAssociation(bool $vouched): void
+    {
+        $accountId = (new \Modules\Finance\Repository\AccountRepository($this->pdo, $this->encryption))
+            ->create('Compte de la section', 'bank', null, null, null, 'intendant');
+        $fiscalYearId = FinanceTestHelper::createScoutYear($this->pdo, '2026-2027', '2026-09-01', '2027-08-31');
+        $movementId = (new TransactionRepository($this->pdo, $this->encryption))->create(
+            $accountId, $fiscalYearId, 'r1', '2026-10-03', 'Paiement', -250.0, null, null, 'import', null
+        );
+        $fileId = $this->fileStorage->store('fake jpeg bytes', 'image/jpeg', 'facture.jpg', 'finance/receipts', 'intendant');
+        $attachmentId = $this->attachmentRepository->create(
+            null, $fileId, 'image/jpeg', 'facture.jpg', null, null, null, null,
+            matchRequiresConfirmation: !$vouched
+        );
+
+        $connector = $this->createStub(LlmConnectorInterface::class);
+        $connector->method('isAvailable')->willReturn(true);
+        $connector->method('isTierAvailable')->willReturn(true);
+        $connector->method('complete')->willReturn(new LlmResponse('{}', [
+            'amount' => 250.0,
+            'date' => '2026-10-01',
+            'merchant' => 'Fournisseur en litige',
+            'description' => 'Facture acquittée',
+        ], 10, 10));
+
+        (new ExtractReceiptDataHandler())->handle(
+            ['attachment_id' => $attachmentId],
+            $this->createTaskContext(connector: $connector)
+        );
+
+        $associated = (new \Modules\Finance\Repository\TransactionAttachmentRepository($this->pdo))
+            ->findTransactionIdsForAttachment($attachmentId);
+        $proposals = $this->pdo->query('SELECT transaction_id, status FROM finance_receipt_match_proposals')
+            ->fetchAll(\PDO::FETCH_ASSOC);
+        $receipt = $this->attachmentRepository->findById($attachmentId);
+        $this->assertNotNull($receipt);
+
+        if ($vouched) {
+            $this->assertSame([$movementId], $associated);
+            $this->assertSame([], $proposals);
+            $this->assertSame($accountId, $receipt->accountId);
+
+            return;
+        }
+
+        $this->assertSame([], $associated);
+        $this->assertSame([['transaction_id' => $movementId, 'status' => 'proposed']], array_map(
+            static fn(array $row): array => ['transaction_id' => (int) $row['transaction_id'], 'status' => $row['status']],
+            $proposals
+        ));
+        $this->assertNull($receipt->accountId, 'still in the sorting pile');
+    }
+
     private function stripMerchantName(string $description, string $merchant): string
     {
         $method = new \ReflectionMethod(ExtractReceiptDataHandler::class, 'stripMerchantName');

@@ -37,6 +37,9 @@ class FinanceMessageConsumerTest extends TestCase
     private const IBAN = 'BE92001511757023';
     private const OTHER_IBAN = 'BE71096123456769';
 
+    /** « Today » for every message read straight off the server, in the year the fixtures staff. */
+    private const TODAY = '2027-07-12 10:00:00';
+
     private \PDO $pdo;
     private EncryptionService $encryption;
     private AccountRepository $accounts;
@@ -361,13 +364,32 @@ class FinanceMessageConsumerTest extends TestCase
     }
 
     /**
-     * The sender's staff is looked up in the year the mail was sent
-     * (#1342): read late, a mail from a year the site has no record of
-     * goes to no account rather than to whoever the sender staffs today.
+     * The sender's staff is looked up in the year the site RECEIVED the
+     * mail (#1526), never the year its `Date:` header claims — the sender
+     * writes that header. Anna animated a staff in 2025-2026 and nothing
+     * since: a message dated back into that year, received today, files
+     * nothing on her old staff's account.
      */
-    public function testTheSendersStaffIsThatOfTheYearTheMailWasSent(): void
+    public function testABackDatedMessageIsNotFiledOnTheStaffOfTheYearItClaims(): void
     {
-        $this->animateurOfOneStaff('anna@example.be');
+        $this->pdo->exec("INSERT INTO scout_years (id, label, start_date, end_date, is_current) VALUES (2, '2025-2026', '2025-09-01', '2026-08-31', 0)");
+        $this->animateurOfOneStaff('anna@example.be', scoutYearId: 2);
+
+        $result = $this->consumerWithSenderStaff()->analyze($this->message(
+            'Reçu de mes dépenses',
+            '',
+            [$this->pdfAttachment()],
+            fromEmail: 'anna@example.be',
+            sentAt: '2026-03-02 10:00:00'
+        ));
+
+        $this->assertTrue($result->isEmpty());
+    }
+
+    /** The other way round: a staff of today whose message claims an old date is still today's staff. */
+    public function testTheSendersStaffIsThatOfTheYearTheMailWasReceived(): void
+    {
+        $accountId = $this->animateurOfOneStaff('anna@example.be');
 
         $result = $this->consumerWithSenderStaff()->analyze($this->message(
             'Reçu de mes dépenses',
@@ -377,10 +399,134 @@ class FinanceMessageConsumerTest extends TestCase
             sentAt: '2024-05-02 10:00:00'
         ));
 
-        $this->assertSame([], array_filter(
-            $result->links,
-            static fn($link): bool => $link->origin === LinkOrigin::SENDER
-        ));
+        $this->assertSame(FinanceMessageConsumer::referenceFor($accountId), $result->links[0]->businessReference);
+    }
+
+    /** On the deferred pass, the stored reception date answers: a year without a record files nothing. */
+    public function testTheDeferredPassAsksTheYearOfTheStoredReception(): void
+    {
+        $this->animateurOfOneStaff('chef@unite.be');
+        $message = $this->fromSender(
+            $this->generalMessage([$this->storedAttachment(88, 'photo.jpg', 'image/jpeg')]),
+            'chef@unite.be',
+            verified: true,
+            receivedAt: '2031-10-02 10:00:00'
+        );
+
+        $result = $this->consumerWithSenderStaff()->analyzeStored($message);
+
+        $this->assertSame([], $result->links);
+    }
+
+    // ── Whether the receipt may be matched on its own (#1526) ───────────
+
+    /**
+     * The ordinary case stays automatic: an animateur of this year forwards
+     * a supplier's receipt from their own, verified address. That standing
+     * is recorded when the receipt is FILED — the matching runs later,
+     * without the message.
+     */
+    public function testAVerifiedSenderOfThisYearsStaffFilesAReceiptVouchedFor(): void
+    {
+        $accountId = $this->animateurOfOneStaff('anna@example.be');
+        $ignored = [];
+        $receipts = new RecordingExpenseReceipts($ignored);
+
+        $this->consumer(receipts: $receipts, withSenderTrust: true)->onLinked(
+            $this->fromSender($this->generalMessage([$this->storedAttachment(88)]), 'anna@example.be', verified: true),
+            new MessageLink(FinanceMessageConsumer::CONSUMER_ID, FinanceMessageConsumer::referenceFor($accountId), LinkOrigin::SENDER)
+        );
+
+        $this->assertSame([true], $receipts->vouched);
+    }
+
+    /** The same message, its `From:` not vouched for by the receiving server: only ever proposed. */
+    public function testAnUnverifiedSenderFilesAReceiptNobodyVouchedFor(): void
+    {
+        $accountId = $this->animateurOfOneStaff('anna@example.be');
+        $ignored = [];
+        $receipts = new RecordingExpenseReceipts($ignored);
+
+        $this->consumer(receipts: $receipts, withSenderTrust: true)->onLinked(
+            $this->fromSender($this->generalMessage([$this->storedAttachment(88)]), 'anna@example.be', verified: false),
+            new MessageLink(FinanceMessageConsumer::CONSUMER_ID, FinanceMessageConsumer::referenceFor($accountId), LinkOrigin::SENDER)
+        );
+
+        $this->assertSame([false], $receipts->vouched);
+    }
+
+    /**
+     * « De : anna@… » in the body of a message a stranger forwarded places
+     * the document on Anna's staff account — and vouches for nothing: the
+     * line is the sender's own text.
+     */
+    public function testAForwardedBodysSenderNeverVouchesForTheReceipt(): void
+    {
+        $accountId = $this->animateurOfOneStaff('anna@example.be');
+        $message = $this->fromSender(
+            $this->generalMessage(
+                [$this->storedAttachment(88)],
+                body: "---------- Message transféré ----------\nDe : Anna <anna@example.be>\n\nLe reçu."
+            ),
+            'secretariat@example.be',
+            verified: true
+        );
+
+        $analysis = $this->consumerWithSenderStaff()->analyzeStored($message);
+        $this->assertSame(FinanceMessageConsumer::referenceFor($accountId), $analysis->links[0]->businessReference);
+
+        $ignored = [];
+        $receipts = new RecordingExpenseReceipts($ignored);
+        $this->consumer(receipts: $receipts, withSenderTrust: true)->onLinked($message, $analysis->links[0]);
+
+        $this->assertSame([false], $receipts->vouched);
+    }
+
+    /** A former animateur, writing from the same verified address: proposed, not applied. */
+    public function testAFormerAnimateurFilesAReceiptNobodyVouchedFor(): void
+    {
+        $this->pdo->exec("INSERT INTO scout_years (id, label, start_date, end_date, is_current) VALUES (2, '2025-2026', '2025-09-01', '2026-08-31', 0)");
+        $accountId = $this->animateurOfOneStaff('anna@example.be', scoutYearId: 2);
+        $ignored = [];
+        $receipts = new RecordingExpenseReceipts($ignored);
+
+        $this->consumer(receipts: $receipts, withSenderTrust: true)->onLinked(
+            $this->fromSender($this->generalMessage([$this->storedAttachment(88)]), 'anna@example.be', verified: true),
+            new MessageLink(FinanceMessageConsumer::CONSUMER_ID, FinanceMessageConsumer::referenceFor($accountId), LinkOrigin::SENDER)
+        );
+
+        $this->assertSame([false], $receipts->vouched);
+    }
+
+    /** What the issue was opened for: a stranger's document, read like a receipt on the general address. */
+    public function testAReceiptReadOffAStrangersMessageIsFiledNobodyVouchedFor(): void
+    {
+        $ignored = [];
+        $receipts = new RecordingExpenseReceipts($ignored);
+
+        $this->consumer(
+            receipts: $receipts,
+            attachmentText: $this->readerAnswering([88 => "FACTURE acquittée\nTotal: 250,00 EUR"]),
+            withSenderTrust: true
+        )->analyzeStored($this->fromSender($this->generalMessage([$this->storedAttachment(88)]), 'litige@example.be', verified: true));
+
+        $this->assertSame([false], $receipts->vouched);
+        $this->assertSame('content', $this->sourceReason(88));
+    }
+
+    /** Built without the trust, the consumer vouches for nobody: the safe degradation. */
+    public function testWithoutTheTrustWiredNothingIsVouchedFor(): void
+    {
+        $accountId = $this->animateurOfOneStaff('anna@example.be');
+        $ignored = [];
+        $receipts = new RecordingExpenseReceipts($ignored);
+
+        $this->consumer(receipts: $receipts)->onLinked(
+            $this->fromSender($this->generalMessage([$this->storedAttachment(88)]), 'anna@example.be', verified: true),
+            new MessageLink(FinanceMessageConsumer::CONSUMER_ID, FinanceMessageConsumer::referenceFor($accountId), LinkOrigin::SENDER)
+        );
+
+        $this->assertSame([false], $receipts->vouched);
     }
 
     public function testAnIbanInTheTextBeatsTheSendersStaff(): void
@@ -1437,7 +1583,8 @@ class FinanceMessageConsumerTest extends TestCase
         bool $withSenderStaff = false,
         ?\Modules\Finance\Mail\FinanceMailNotifier $notifier = null,
         ?\Core\Mail\AttachmentTextReader $attachmentText = null,
-        ?\Modules\InboundMail\Api\InboundMailInterface $inboundMail = null
+        ?\Modules\InboundMail\Api\InboundMailInterface $inboundMail = null,
+        bool $withSenderTrust = false
     ): FinanceMessageConsumer {
         $receipts ??= new RecordingExpenseReceipts($filed);
 
@@ -1461,7 +1608,57 @@ class FinanceMessageConsumerTest extends TestCase
             $withSenderStaff ? new \Modules\Finance\Mail\ForwardedSenderExtractor() : null,
             $notifier,
             attachmentText: $attachmentText,
-            inboundMail: $inboundMail
+            inboundMail: $inboundMail,
+            senderTrust: $withSenderTrust ? $this->senderTrust() : null,
+            // Every message read straight off the server is received on a
+            // fixed day of 2026-2027, the year these fixtures staff.
+            now: static fn(): \DateTimeImmutable => new \DateTimeImmutable(self::TODAY)
+        );
+    }
+
+    private function senderTrust(): \Modules\Finance\Mail\SenderTrust
+    {
+        return new \Modules\Finance\Mail\SenderTrust(
+            new \Modules\Finance\Repository\SenderStaffRepository(
+                $this->pdo,
+                $this->encryption,
+                new \Core\Member\MemberEmailRepository($this->pdo, $this->encryption),
+                new \Core\Badge\BadgeRepository($this->pdo)
+            ),
+            new \Core\Config\ScoutYearService($this->pdo),
+            static fn(): \DateTimeImmutable => new \DateTimeImmutable(self::TODAY)
+        );
+    }
+
+    /**
+     * $message as sent by $fromEmail, verified or not, received on
+     * $receivedAt — null for « not read from storage ».
+     */
+    private function fromSender(
+        InboundMessage $message,
+        string $fromEmail,
+        bool $verified,
+        ?string $receivedAt = self::TODAY
+    ): InboundMessage {
+        return new InboundMessage(
+            id: $message->id,
+            mailboxId: $message->mailboxId,
+            consumerId: $message->consumerId,
+            businessReference: $message->businessReference,
+            linkOrigin: $message->linkOrigin,
+            subject: $message->subject,
+            fromEmail: $fromEmail,
+            fromName: null,
+            messageId: $message->messageId,
+            inReplyTo: null,
+            sentAt: $message->sentAt,
+            bodyText: $message->bodyText,
+            bodyHtml: '',
+            toEmails: [],
+            attachments: $message->attachments,
+            links: $message->links,
+            senderVerified: $verified,
+            receivedAt: $receivedAt === null ? null : new \DateTimeImmutable($receivedAt)
         );
     }
 
@@ -1606,8 +1803,12 @@ class FinanceMessageConsumerTest extends TestCase
      *
      * @return int the id of that section's account
      */
-    private function animateurOfOneStaff(string $email, string $accountName = 'Louveteaux', ?string $iban = null): int
-    {
+    private function animateurOfOneStaff(
+        string $email,
+        string $accountName = 'Louveteaux',
+        ?string $iban = null,
+        int $scoutYearId = 1
+    ): int {
         static $nextId = 0;
         $nextId++;
 
@@ -1617,9 +1818,9 @@ class FinanceMessageConsumerTest extends TestCase
         $blindIndex = $this->encryption->blindIndex(strtolower($email), 'email');
         $stmt = $this->pdo->prepare(
             'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, email_blind_index, is_active)
-             VALUES (?, 1, ?, ?, ?, 1)'
+             VALUES (?, ?, ?, ?, ?, 1)'
         );
-        $stmt->execute([$nextId, 'x', 'y', $blindIndex]);
+        $stmt->execute([$nextId, $scoutYearId, 'x', 'y', $blindIndex]);
         $memberYearId = (int) $this->pdo->lastInsertId();
 
         $stmt = $this->pdo->prepare('INSERT INTO member_functions (member_year_id, function_id, section_id) VALUES (?, 1, ?)');
@@ -1709,6 +1910,14 @@ class RecordingExpenseReceipts implements \Modules\Finance\Api\ExpenseReceiptInt
     /** What the `role` slot holds for a receipt filed with no actor at all. */
     public const UNATTENDED = '(sans acteur)';
 
+    /**
+     * Whether each unattended filing came with the sender vouched for, in
+     * filing order (#1526).
+     *
+     * @var list<bool>
+     */
+    public array $vouched = [];
+
     /** @param array<int, array{filename: string, account_id: ?int, role: string}> $filed */
     public function __construct(private array &$filed)
     {
@@ -1718,13 +1927,15 @@ class RecordingExpenseReceipts implements \Modules\Finance\Api\ExpenseReceiptInt
         string $content,
         string $mimeType,
         string $originalFilename,
-        ?int $accountId
+        ?int $accountId,
+        bool $senderVouched = false
     ): int {
         $this->filed[] = [
             'filename' => $originalFilename,
             'account_id' => $accountId,
             'role' => self::UNATTENDED,
         ];
+        $this->vouched[] = $senderVouched;
 
         return 1;
     }

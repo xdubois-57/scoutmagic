@@ -9052,12 +9052,16 @@ if ($isEnabled('finance')) {
     // §7.5), same instance reused for RGPD content generation above —
     // the AI-assisted matching fallback degrades to rule-based-only
     // whenever it's null/unavailable.
+    // A match for a receipt nobody vouched for is proposed there, never
+    // applied (#1526); the receipts page answers it.
+    $financeMatchProposalRepo = new \Modules\Finance\Repository\ReceiptMatchProposalRepository($pdo);
     $financeReceiptMatchingService = new \Modules\Finance\Service\ReceiptMatchingService(
         $financeAttachmentRepo,
         $financeTransactionRepo,
         $financeTransactionAttachmentRepo,
         $journalService,
         $llmConnectorForOthers,
+        proposals: $financeMatchProposalRepo,
     );
 
     // Optional dependency on the llm_connector module (ARCHITECTURE.md
@@ -9242,7 +9246,7 @@ if ($isEnabled('finance')) {
                         $sectionStaffAuthorizationService,
                         $financeAccountRepo,
                         $authorizationScoutYear->id,
-                        // The staff of the year the mail was sent (#1342).
+                        // Turns the reception date into its year (#1342, #1526).
                         $scoutYearService
                     ),
                     new \Modules\Finance\Mail\ForwardedSenderExtractor(),
@@ -9293,7 +9297,20 @@ if ($isEnabled('finance')) {
                     // the deferred pass. It does file receipts, though — when
                     // a treasurer confirms a proposition — and says what
                     // became of each one, as the relève does (#1406).
-                    trace: new \Modules\Finance\Mail\MailReceiptTrace($journalService)
+                    trace: new \Modules\Finance\Mail\MailReceiptTrace($journalService),
+                    // Whether a receipt filed from here may be matched to a
+                    // movement without a treasurer (#1526). A treasurer's
+                    // confirmation files as a person and needs none; an
+                    // association nobody made on this path does.
+                    senderTrust: new \Modules\Finance\Mail\SenderTrust(
+                        new \Modules\Finance\Repository\SenderStaffRepository(
+                            $pdo,
+                            $encryptionService,
+                            $memberEmailRepository,
+                            $badgeRepository
+                        ),
+                        $scoutYearService
+                    )
                 )
         );
 
@@ -9527,7 +9544,16 @@ if ($isEnabled('finance')) {
             // (§7.5): null without `inbound_mail`, and no block then.
             $inboundMailForOthers,
             // Where a receipt that arrived by e-mail came from (#1342).
-            new \Modules\Finance\Repository\ReceiptMailSourceRepository($pdo)
+            new \Modules\Finance\Repository\ReceiptMailSourceRepository($pdo),
+            // The matches only proposed, answered in « Courrier à trier »
+            // (#1526).
+            new \Modules\Finance\Service\ReceiptMatchProposalService(
+                $financeMatchProposalRepo,
+                $financeAttachmentRepo,
+                $financeTransactionRepo,
+                $financeReceiptService,
+                $journalService
+            )
         )
     );
     $frontController->registerController(

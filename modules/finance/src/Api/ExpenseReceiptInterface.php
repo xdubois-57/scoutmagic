@@ -107,6 +107,16 @@ interface ExpenseReceiptInterface
      * path and takes no account it was not able to justify: null, or one
      * the consumer resolved from the unit's own data.
      *
+     * **Nor a door to the movements (#1526).** Finance later matches a
+     * receipt to a bank movement — and files one of the sorting pile onto
+     * that movement's account — on its own. For a receipt that came in
+     * here, it does so only when `$senderVouched` is true: the caller
+     * vouches that whoever sent the document is somebody the unit trusts
+     * (for the mail consumer, a verified `From:` of this year's staff).
+     * False, the default, makes every match finance finds a PROPOSAL a
+     * treasurer confirms or refuses. A receipt the store hands back
+     * because it already held the same bytes keeps its own standing.
+     *
      * @return int the id of the stored FILE, as {@see storeReceipt()}
      * @throws \Modules\Finance\Api\FinanceException when the account is
      *         unknown, or the type is refused
@@ -115,6 +125,7 @@ interface ExpenseReceiptInterface
         string $content,
         string $mimeType,
         string $originalFilename,
-        ?int $accountId
+        ?int $accountId,
+        bool $senderVouched = false
     ): int;
 }
