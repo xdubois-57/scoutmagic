@@ -40,7 +40,8 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
     public function __construct(
         private ExpectedReceivableRepository $repository,
         private ReceivableAllocationService $allocations,
-        private \Modules\Finance\Repository\CategoryRepository $categories
+        private \Modules\Finance\Repository\CategoryRepository $categories,
+        private FinanceJournal $journal = new FinanceJournal()
     ) {
     }
 
@@ -315,16 +316,39 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
             $since->format('Y-m-d'),
             $actorUserAccountId
         );
+        // A person attaching a credit by hand, from another module (rental's
+        // « Rapprocher ») — the gesture detachPayment() undoes (issue #1455).
+        $this->journal->allocationChanged(
+            FinanceJournal::ACTION_ALLOCATE,
+            $transactionId,
+            $receivable->id,
+            $amountCents,
+            $actorUserAccountId
+        );
     }
 
-    public function detachPayment(string $sourceModule, int $receivableId, int $transactionId): void
-    {
+    public function detachPayment(
+        string $sourceModule,
+        int $receivableId,
+        int $transactionId,
+        ?int $actorUserAccountId = null
+    ): void {
         $receivable = $this->ownedBy($sourceModule, $receivableId);
         if ($receivable === null) {
             throw new FinanceException("Cette créance n'existe pas.");
         }
 
-        $this->allocations->detachPayment($receivable, $transactionId);
+        // The one hand-made allocation change another module makes
+        // (rental's « Détacher »): journaled here, once the allocation
+        // service has committed it under its locks (issue #1455).
+        $detachedCents = $this->allocations->detachPayment($receivable, $transactionId);
+        $this->journal->allocationChanged(
+            FinanceJournal::ACTION_DETACH,
+            $transactionId,
+            $receivable->id,
+            $detachedCents,
+            $actorUserAccountId
+        );
     }
 
     /**

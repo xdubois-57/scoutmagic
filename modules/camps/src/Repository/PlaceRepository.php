@@ -232,6 +232,18 @@ class PlaceRepository
     }
 
     /**
+     * The one-off reprise of issue #1491 (public/index.php, gated by the
+     * `camps_unplaced_places_requeued` setting): every automatic place whose
+     * last geocoding found nothing goes back in the queue once, since an
+     * outage used to be stamped exactly like an unknown address — see
+     * Core\Geo\GeoPointStore::requeuePointless().
+     */
+    public function requeuePlacesWithoutPoint(): void
+    {
+        $this->points()->requeuePointless();
+    }
+
+    /**
      * Coordinates a human typed. Sets coordinates_are_manual, which is
      * never cleared — from here on, automatic geocoding leaves this place
      * alone.

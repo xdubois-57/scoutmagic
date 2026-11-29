@@ -20,6 +20,7 @@ use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\BalanceCheckpoint;
 use Modules\Finance\Repository\BalanceCheckpointRepository;
 use Modules\Finance\Repository\FiscalYearRepository;
+use Modules\Finance\Repository\StatementImport;
 use Modules\Finance\Repository\StatementImportRepository;
 use Modules\Finance\Repository\TransactionRepository;
 
@@ -48,9 +49,20 @@ use Modules\Finance\Repository\TransactionRepository;
  * the file whenever the format states it (CODA) — a file covering three
  * accounts could never ask a form for three — and is typed by hand only
  * for a format that does not (the BNP CSV), on an account's first import.
+ *
+ * What follows the commit — matching the new credits to receivables and to
+ * pending receipts, scheduling the categorization pass — is protected step
+ * by step (issue #1455): the statement is in, and a failure there is a
+ * warning on the result page and a journal line, never an error page that
+ * tells the treasurer the import failed when it did not.
  */
 class ImportService
 {
+    /** The steps after the commit, as the result page and the journal name them. */
+    public const STEP_RECONCILE = 'reconcile';
+    public const STEP_RECEIPT_MATCHING = 'receipt_matching';
+    public const STEP_CATEGORIZATION = 'categorization';
+
     public function __construct(
         private \PDO $pdo,
         private EncryptionService $encryption,
@@ -64,8 +76,21 @@ class ImportService
         private BalanceService $balanceService,
         private ReceiptMatchingService $receiptMatchingService,
         private BulkCategorizationService $bulkCategorizationService,
-        private ReceivableAllocationService $allocationService
+        private ReceivableAllocationService $allocationService,
+        private FinanceJournal $journal = new FinanceJournal()
     ) {
+    }
+
+    /**
+     * Every import of one account, newest first — the « Historique des
+     * imports » screen. The caller has settled that the account is one the
+     * session may see; this reads nothing else.
+     *
+     * @return StatementImport[]
+     */
+    public function historyForAccount(int $accountId): array
+    {
+        return $this->statementImportRepository->findByAccountId($accountId);
     }
 
     /**
@@ -79,6 +104,10 @@ class ImportService
      * $balance is a balance typed by hand. It is only ever needed, and only
      * accepted, for a format that states no balance, on the first import of
      * the single account the file covers.
+     *
+     * Every refusal is journaled (`statement_import_refused`, its reason
+     * code only), and so is every import that went through
+     * (`statement_imported`), by the uploader's account.
      *
      * @param \Closure(Account): bool $mayImportInto
      * @throws StatementFormatNotRecognized when detection finds no format
@@ -163,12 +192,32 @@ class ImportService
             }
 
             $outcomes = [];
-            $linesNew = 0;
             foreach ($written as [$account, $statementImportId, $balanceDiscrepancy]) {
                 $statementImport = $this->statementImportRepository->findById($statementImportId);
                 \assert($statementImport !== null);
                 $outcomes[] = new AccountImportOutcome($account, $statementImport, $balanceDiscrepancy);
-                $linesNew += $statementImport->linesNew;
+            }
+
+            $importId = $written !== [] ? $uploadId : null;
+            $summary = new ImportResult($outcomes, $skipped);
+            $this->journal->statementImported($importId, $summary, $importedBy);
+
+            $failedSteps = [];
+            $followUp = function (string $step, int $accountId, \Closure $work) use (
+                &$failedSteps,
+                $importId,
+                $importedBy
+            ): void {
+                try {
+                    $work();
+                } catch (\Throwable $e) {
+                    $failedSteps[$step] = true;
+                    $this->journal->statementImportFollowupFailed($importId, $accountId, $step, $e, $importedBy);
+                }
+            };
+
+            foreach ($outcomes as $outcome) {
+                $accountId = $outcome->account->id;
 
                 // The freshly-imported credits are matched against the
                 // receivables waiting for them, and the allocations written
@@ -178,13 +227,21 @@ class ImportService
                 // picks up whatever a failure left undone. Idempotent, so a
                 // re-imported statement — whose lines were all skipped one
                 // level down — writes nothing.
-                $this->allocationService->reconcileAccount($account->id);
+                $followUp(
+                    self::STEP_RECONCILE,
+                    $accountId,
+                    fn () => $this->allocationService->reconcileAccount($accountId)
+                );
 
                 // Newly-imported movements may complete a match for a
                 // receipt that was uploaded before this statement existed —
                 // re-attempt matching for every still-pending receipt on
                 // this account now that they do.
-                $this->receiptMatchingService->matchPendingReceiptsForAccount($account->id);
+                $followUp(
+                    self::STEP_RECEIPT_MATCHING,
+                    $accountId,
+                    fn () => $this->receiptMatchingService->matchPendingReceiptsForAccount($accountId)
+                );
             }
 
             // Regular rules already ran inline per line; this catches
@@ -196,11 +253,21 @@ class ImportService
             // re-imported, fully-duplicate statement) — and silently
             // skipped, not surfaced as an error, when a run is already in
             // progress; whichever run happens next will still pick these up.
-            if ($linesNew > 0) {
-                $this->bulkCategorizationService->scheduleBackgroundRun();
+            if ($summary->linesNew() > 0) {
+                $followUp(
+                    self::STEP_CATEGORIZATION,
+                    $outcomes[0]->account->id,
+                    fn () => $this->bulkCategorizationService->scheduleBackgroundRun()
+                );
             }
 
-            return new ImportResult($outcomes, $skipped);
+            return new ImportResult($outcomes, $skipped, array_keys($failedSteps));
+        } catch (FinanceException $e) {
+            // Every FinanceException reaching here was thrown before the
+            // commit — the steps after it are caught one by one above — so
+            // nothing of the file was written.
+            $this->journal->statementImportRefused(StatementImportRefused::reasonOf($e), $importedBy);
+            throw $e;
         } finally {
             // The uploaded file is a temporary file holding bank data —
             // never kept around beyond the request that processes it,
@@ -335,8 +402,9 @@ class ImportService
     {
         if ($fileBalances !== []) {
             if ($typed !== null) {
-                throw new FinanceException(
-                    'Ce fichier indique lui-même le solde de chaque compte : laissez le champ « Solde » vide.'
+                throw new StatementImportRefused(
+                    'Ce fichier indique lui-même le solde de chaque compte : laissez le champ « Solde » vide.',
+                    StatementImportRefused::REASON_UNEXPECTED_BALANCE
                 );
             }
 
@@ -352,9 +420,10 @@ class ImportService
         }
 
         if ($typed !== null && count($targets) > 1) {
-            throw new FinanceException(
+            throw new StatementImportRefused(
                 'Ce fichier couvre plusieurs comptes : un solde saisi à la main ne peut pas être attribué.'
-                . ' Laissez le champ vide.'
+                . ' Laissez le champ vide.',
+                StatementImportRefused::REASON_UNEXPECTED_BALANCE
             );
         }
 
@@ -362,16 +431,18 @@ class ImportService
         foreach ($targets as $iban => $account) {
             if (!$firstImports[$iban]) {
                 if ($typed !== null) {
-                    throw new FinanceException(
+                    throw new StatementImportRefused(
                         "Le compte « {$account->name} » a déjà un solde de référence :"
-                        . ' les suivants se recalculent depuis les mouvements. Laissez le champ « Solde » vide.'
+                        . ' les suivants se recalculent depuis les mouvements. Laissez le champ « Solde » vide.',
+                        StatementImportRefused::REASON_UNEXPECTED_BALANCE
                     );
                 }
                 continue;
             }
             if ($typed === null) {
-                throw new FinanceException(
-                    "Le solde de départ est obligatoire pour le premier import du compte « {$account->name} »."
+                throw new StatementImportRefused(
+                    "Le solde de départ est obligatoire pour le premier import du compte « {$account->name} ».",
+                    StatementImportRefused::REASON_MISSING_OPENING_BALANCE
                 );
             }
             $balances[$iban] = new ImportBalance($typed, null);
@@ -460,11 +531,12 @@ class ImportService
             $parts[] = self::describeDates($dates) . " (année scoute {$label})";
         }
 
-        throw new FinanceException(
+        throw new StatementImportRefused(
             'Aucune année scoute du site ne couvre ' . implode(', ', $parts) . '.'
             . ' Aucun mouvement n\'a été importé.'
             . ' L\'année manquante se prépare depuis la page « Année scoute » ;'
-            . ' si ces dates vous semblent fausses, vérifiez le fichier.'
+            . ' si ces dates vous semblent fausses, vérifiez le fichier.',
+            StatementImportRefused::REASON_DATE_OUTSIDE_SCOUT_YEAR
         );
     }
 

@@ -146,4 +146,31 @@ final class GeoPointStoreTest extends TestCase
 
         new GeoPointStore($this->pdo, 'pins; DROP TABLE pins');
     }
+
+    /**
+     * The one-off reprise of issue #1491: a row stamped without a point may
+     * have been an outage rather than an unknown address, and goes back in
+     * the queue — but a found point, a manual row and a row never tried are
+     * left exactly as they are. Run twice, it changes nothing more.
+     */
+    public function testRequeuePointlessPutsBackOnlyAutomaticRowsStampedWithoutAPoint(): void
+    {
+        $this->pdo->exec("INSERT INTO pins (id) VALUES (2), (3), (4)");
+        $at = new \DateTimeImmutable('2026-11-20 10:00');
+        $this->store->recordGeocoding(1, null, $at);                       // stamped, no point: requeued
+        $this->store->recordGeocoding(2, new GeoPoint(50.44, 5.0), $at);   // found: kept
+        $this->store->setManual(3, null, $at);                             // a human's « no point »: kept
+        $this->pdo->exec("UPDATE pins SET geocoded_at = '2026-11-20 10:00:00' WHERE id = 3");
+        // 4: never tried, stays pending.
+
+        $this->store->requeuePointless();
+        $this->store->requeuePointless();
+
+        $rows = $this->pdo->query('SELECT id, latitude, geocoded_at FROM pins ORDER BY id')->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertNull($rows[0]['geocoded_at']);
+        $this->assertSame('2026-11-20 10:00:00', $rows[1]['geocoded_at']);
+        $this->assertEqualsWithDelta(50.44, (float) $rows[1]['latitude'], 0.000001);
+        $this->assertSame('2026-11-20 10:00:00', $rows[2]['geocoded_at']);
+        $this->assertNull($rows[3]['geocoded_at']);
+    }
 }

@@ -304,6 +304,24 @@ class FormResponseRepository
         return (float) $sum;
     }
 
+    /**
+     * Locks the form's row until the transaction ends (#1507), so two
+     * submissions of one form check « already answered » and « the same
+     * submission twice » one after the other: Service\ResponseService::
+     * submit() calls it first in its transaction. `FOR UPDATE` on
+     * MySQL/MariaDB only; SQLite serialises writers and has no such clause.
+     */
+    public function lockForm(int $formId): void
+    {
+        $sql = 'SELECT id FROM news_forms WHERE id = ?';
+        if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $sql .= ' FOR UPDATE';
+        }
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute([$formId]);
+        $stmt->fetchAll();
+    }
+
     public function setReceivable(int $responseId, string $structuredCommunication, int $receivableId): void
     {
         $stmt = $this->pdo->prepare('UPDATE news_form_responses SET structured_communication = ?, receivable_id = ? '

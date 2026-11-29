@@ -123,6 +123,26 @@ class MemberSearchControllerTest extends TestCase
                 new \Core\Member\MemberEmailRepository($this->pdo, $this->enc),
                 $documentService = new \Core\Member\MemberDocumentService(
                     new \Core\Member\MemberDocumentRepository($this->pdo)
+                ),
+                null,
+                // Which shown address is suspended after repeated bounces
+                // (issue #1497), wired as public/index.php wires it.
+                new \Core\Member\MemberEmailService(
+                    new \Core\Member\MemberEmailRepository($this->pdo, $this->enc),
+                    $this->createStub(\Core\Mail\MailService::class),
+                    \Tests\Core\Mail\Template\EmailTemplateRendererFactory::overTestDatabase(
+                        $this->pdo,
+                        $this->createStub(\Twig\Environment::class)
+                    ),
+                    $this->createStub(JournalService::class),
+                    $sectionService,
+                    $memberService,
+                    $scoutYearService,
+                    'https://example.test',
+                    'Test Unité',
+                    bounces: new \Core\Mail\Feedback\Bounce\BounceService(
+                        new \Core\Mail\Feedback\Bounce\BounceStateRepository($this->pdo, $this->enc)
+                    )
                 )
             ),
             $memberYearRepo,
@@ -1043,6 +1063,107 @@ class MemberSearchControllerTest extends TestCase
             )->fetchColumn(),
             'nothing left, so nothing is journalled as having left.'
         );
+    }
+
+    // --- Addresses suspended after repeated bounces (issue #1497) ---
+
+    /**
+     * « Je n'ai pas reçu mon attestation » — the page answers it: the
+     * address is suspended, since when, why in plain words, and what
+     * lifts it. It offers no button: lifting a block is the member's
+     * gesture or a super-admin's, and the page only says where.
+     */
+    public function testASuspendedAddressIsSignalledWithItsDateAndReason(): void
+    {
+        $id = $this->seedMember();
+        $this->suspend('jean@ex.be');
+
+        $body = $this->showMember($id)->getBody();
+
+        $this->assertStringContainsString('data-email-suspension', $body);
+        $this->assertStringContainsString('Suspendue depuis le 1 mars 2026', $body);
+        $this->assertStringContainsString('Raison : Adresse inexistante.', $body);
+        $this->assertStringContainsString('« Réessayer cette adresse »', $body);
+        $this->assertStringContainsString('Rebonds', $body);
+        $this->assertStringNotContainsString('bounce-unblock', $body, 'no unblock control on this page.');
+        $this->assertStringNotContainsString('/reprise', $body, 'no unblock control on this page.');
+        // Never the code or the remote server's words (SECURITY.md §11).
+        $this->assertStringNotContainsString('5.1.1', $body);
+    }
+
+    /** An address the site still writes to carries no mention at all. */
+    public function testAnAddressThatIsNotSuspendedCarriesNoMention(): void
+    {
+        $body = $this->showMember($this->seedMember())->getBody();
+
+        $this->assertStringNotContainsString('data-email-suspension', $body);
+        $this->assertStringNotContainsString('Suspendue depuis', $body);
+    }
+
+    /** Once reactivated, the mention is gone. */
+    public function testAReactivatedAddressIsNoLongerSignalled(): void
+    {
+        $id = $this->seedMember();
+        $this->suspend('jean@ex.be');
+        $states = new \Core\Mail\Feedback\Bounce\BounceStateRepository($this->pdo, $this->enc);
+        $state = $states->find('jean@ex.be');
+        self::assertNotNull($state);
+        $this->assertTrue(
+            (new \Core\Mail\Feedback\Bounce\BounceService($states))->unblock($state->id, true),
+            'premise: the block is lifted'
+        );
+
+        $body = $this->showMember($id)->getBody();
+
+        $this->assertStringNotContainsString('data-email-suspension', $body);
+        $this->assertStringNotContainsString('Suspendue depuis', $body);
+    }
+
+    /**
+     * The mention rides on the page's own route and nothing else, so it
+     * takes exactly the page's floor: the real controller behind the real
+     * guard answers an admin with the mention and refuses a chef de
+     * section — and an identified member — before a byte of it is built.
+     */
+    public function testTheMentionIsBehindExactlyThePagesOwnFloor(): void
+    {
+        $id = $this->seedMember();
+        $this->suspend('jean@ex.be');
+
+        $router = new \Core\Http\Router();
+        $router->addRoute('GET', '/admin/members/{id}', MemberSearchController::class, 'show', 'admin');
+        $configFile = sys_get_temp_dir() . '/test_app_config_' . uniqid() . '.php';
+        file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");
+        $twig = TestTwig::create([], ['param' => fn(string $k) => 'Test']);
+        foreach (['site_name' => 'Test', 'is_authenticated' => true, 'current_user_email' => null,
+            'current_user_role' => 'chief', 'config_mode' => false, 'temporary_member_name' => null,
+            'cookie_consent_given' => true, 'menus' => null, 'csp_nonce' => 'n'] as $name => $value) {
+            $twig->addGlobal($name, $value);
+        }
+        $front = new \Core\Http\FrontController($router, $twig, new \Core\Config\AppConfig($configFile));
+        $front->registerController(MemberSearchController::class, $this->controller);
+        $request = new Request('GET', '/admin/members/' . $id, [], [], [], []);
+
+        try {
+            AuthSession::login(1, 'admin@test.be', 'admin');
+            $allowed = $front->handle($request);
+            $this->assertSame(200, $allowed->getStatusCode());
+            $this->assertStringContainsString('Suspendue depuis', $allowed->getBody());
+
+            AuthSession::login(1, 'superadmin@test.be', 'superadmin');
+            $this->assertStringContainsString('Suspendue depuis', $front->handle($request)->getBody());
+
+            foreach (['chief', 'identified'] as $role) {
+                AuthSession::login(1, $role . '@test.be', $role);
+                $refused = $front->handle($request);
+                $this->assertSame(403, $refused->getStatusCode(), $role . ' must not reach the page.');
+                $this->assertStringNotContainsString('Suspendue depuis', $refused->getBody());
+                $this->assertStringNotContainsString('jean@ex.be', $refused->getBody());
+            }
+        } finally {
+            @unlink($configFile);
+            AuthSession::login(1, 'admin@test.be', 'admin');
+        }
     }
 
     /** The address is on file, was written to, bounced twice, and is blocked. */

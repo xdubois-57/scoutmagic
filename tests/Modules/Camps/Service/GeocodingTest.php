@@ -161,6 +161,28 @@ class GeocodingTest extends TestCase
         $this->assertTrue($place->coordinatesAreManual);
     }
 
+    /**
+     * Issue #1491's one-off reprise: a place stamped without a point may
+     * have been stamped during an outage, so it goes back in the queue once;
+     * a found point and a human's point stay where they are.
+     */
+    public function testPlacesStampedWithoutAPointAreRequeued(): void
+    {
+        $marked = $this->places->create('Le pré de Jules', null, '5340', 'Mozet', null, null);
+        $found = $this->places->create('Domaine de Mozet', null, '5340', 'Mozet', null, null);
+        $manual = $this->places->create('La ferme', null, null, 'Durbuy', null, null);
+        $this->places->recordGeocoding($marked, null, null, new \DateTimeImmutable());
+        $this->places->recordGeocoding($found, 50.44, 5.00, new \DateTimeImmutable());
+        $this->places->setManualCoordinates($manual, null, null);
+        $this->assertSame(0, $this->places->countPendingGeocoding());
+
+        $this->places->requeuePlacesWithoutPoint();
+
+        $this->assertSame(1, $this->places->countPendingGeocoding());
+        $this->assertSame($marked, $this->places->findNextToGeocode()?->id);
+        $this->assertEqualsWithDelta(50.44, (float) $this->places->findById($found)?->latitude, 0.000001);
+    }
+
     public function testAnArchivedPlaceIsNotGeocoded(): void
     {
         $this->places->create('Prairie de Grandhan', null, null, 'Durbuy', null, null);
@@ -198,8 +220,10 @@ class GeocodingTest extends TestCase
     {
         // Sending "Le pré de Jules" to a gazetteer returns whatever it
         // feels like, and a confidently wrong pin is worse than no pin.
-        $this->assertNull(
-            (new GeocodingService())->geocode('Chez le voisin', $postalCode, $city, 'Belgique')
+        // Unknown, and decided before anything could be sent: an address
+        // that cannot be searched is not an outage to retry.
+        $this->assertTrue(
+            (new GeocodingService())->geocode('Chez le voisin', $postalCode, $city, 'Belgique')->isUnknown()
         );
     }
 

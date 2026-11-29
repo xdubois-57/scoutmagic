@@ -7408,7 +7408,14 @@ $frontController->registerController(
         $remoteBackupDestination,
         $storageLocationService,
         // What the site depends on at the host, for Santé de l'hébergement.
-        new \Core\Maintenance\Health\HostHealth($storagePath, $settingService, $backupService, $connection->getPdo())
+        // __DIR__ also says where the installer's leftovers would be (#1582).
+        new \Core\Maintenance\Health\HostHealth(
+            $storagePath,
+            $settingService,
+            $backupService,
+            $connection->getPdo(),
+            __DIR__
+        )
     )
 );
 $frontController->registerController(VersionController::class, new VersionController($twig, $storagePath));
@@ -9113,6 +9120,11 @@ if ($isEnabled('finance')) {
         $financeAccountVisibility
     );
 
+    // The journal lines of an import and of the hand-made allocation
+    // changes (issue #1455), one instance for every finance class that
+    // writes them.
+    $financeJournal = new \Modules\Finance\Service\FinanceJournal($journalService);
+
     $financeImportService = new \Modules\Finance\Service\ImportService(
         $pdo,
         $encryptionService,
@@ -9126,7 +9138,8 @@ if ($isEnabled('finance')) {
         $financeBalanceService,
         $financeReceiptMatchingService,
         $financeBulkCategorizationService,
-        $financeAllocationService
+        $financeAllocationService,
+        $financeJournal
     );
     $financeEncryptedFileStorage = new \Core\File\EncryptedFileStorageService(
         $fileRepository,
@@ -9450,7 +9463,8 @@ if ($isEnabled('finance')) {
     $financeExpectedReceivableForOthers = new \Modules\Finance\Service\ExpectedReceivableService(
         $financeExpectedReceivableRepo,
         $financeAllocationService,
-        $financeCategoryRepo
+        $financeCategoryRepo,
+        $financeJournal
     );
     $financeSepaQrCodeForOthers = new \Modules\Finance\Service\SepaQrCodeService();
     $financeAccountForOthers = new \Modules\Finance\Service\FinanceAccountService(
@@ -9644,7 +9658,8 @@ if ($isEnabled('finance')) {
                 $memberAccountResolver,
                 $memberService,
                 $memberYearRepo,
-                $notificationService
+                $notificationService,
+                $financeJournal
             ),
             $financeService,
             $financeAllocationService,
@@ -9658,7 +9673,8 @@ if ($isEnabled('finance')) {
                 new \Core\Pdf\DocumentPdfService(),
                 $twig
             ),
-            $scoutYearService
+            $scoutYearService,
+            $financeJournal
         );
 
     // The family side (ARCHITECTURE.md §8.85): the payment block on a
@@ -9727,7 +9743,8 @@ if ($isEnabled('finance')) {
                 $financeAccountRepo,
                 $financeAccountVisibility,
                 static fn(array $memberIds): array => $memberService->findNamesForMembers($memberIds)
-            )
+            ),
+            $financeJournal
         )
     );
 
@@ -11483,6 +11500,35 @@ if ($isEnabled('camps')) {
     // instead of restarting. The arming below is seed() and not rearm()
     // for the reason §8.5 gives: one place left to geocode and a pass
     // already `processing` it is a live chain, not an absent one.
+    //
+    // One-time reprise (issue #1491), BEFORE that guard so the requeued
+    // places are seeded on the same page load: until then a geocoding
+    // service that did not answer was stamped exactly like an address it
+    // does not know, so a place marked during an outage was never tried
+    // again. The two cannot be told apart afterwards, so every automatic
+    // place without a point is requeued once — an unknown address costs
+    // one more request at the task's pace. Same shape as
+    // member_section_periods_backfilled.
+    if ($settingService->get('camps_unplaced_places_requeued') !== '1') {
+        $settingService->register(
+            'camps_unplaced_places_requeued',
+            '0',
+            'boolean',
+            'Lieux de camp sans coordonnées remis en file',
+            'Indique si les lieux de camp marqués « adresse non reconnue » avant la distinction entre adresse '
+                . 'inconnue et service indisponible ont été remis une fois dans la file de géocodage.',
+            null,
+            null,
+            null,
+            false,
+            999
+        );
+
+        $campsPlaceRepo->requeuePlacesWithoutPoint();
+
+        $settingRepo->updateValue(null, 'camps_unplaced_places_requeued', '1');
+        $settingService->clearCache();
+    }
     if ($campsPlaceRepo->countPendingGeocoding() > 0) {
         $schedulerService->seed(
             'camps',
@@ -14167,7 +14213,11 @@ $frontController->registerController(
             $scoutYearService,
             $memberEmailRepository,
             $memberDocumentService,
-            $moduleHooks
+            $moduleHooks,
+            // Which shown address the site has suspended after repeated
+            // bounces (issue #1497) — the same service, and so the same
+            // proof-of-control rule, as the member's own page.
+            $memberEmailService
         ),
         $memberYearRepo,
         new \Core\Member\MemberNoteService(
