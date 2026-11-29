@@ -261,7 +261,7 @@ class CronExecutionFactsTest extends TestCase
         $record = strpos($cron, '\Core\System\CronExecutionFacts::recordIfDue($cronSettingRepository, time());');
         $this->assertNotFalse($record);
         // After the scheduled work: a stalled probe never delays a task.
-        $work = strpos($cron, '$processed = $runner->processOverdue();');
+        $work = strpos($cron, '$runner->processOverdue();');
         $this->assertNotFalse($work);
         $this->assertGreaterThan($work, $record);
     }
