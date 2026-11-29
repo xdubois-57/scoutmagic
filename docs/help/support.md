@@ -43,7 +43,7 @@ Pour un dysfonctionnement, le bloc « Envoyer des informations
 techniques » transmet ce qu'on ne peut pas coller dans un dépôt public :
 une catégorie, deux lignes de description, une adresse de contact.
 S'y ajoutent l'identifiant de cette installation, la version du site et
-la version de PHP. Envoyer **n'active pas** le rapport quotidien : s'il
+celle de PHP. Envoyer **n'active pas** le rapport quotidien : s'il
 est refusé, il le reste.
 
 La page affiche ensuite la **référence** de l'envoi : recopiez-la dans
@@ -58,7 +58,7 @@ support » produit en arrière-plan une archive de diagnostic :
 configuration du serveur, journal des sept derniers jours, état du
 système de fichiers, liste des sauvegardes — sans les archives
 elles-mêmes. Elle
-est conservée chiffrée, réservée aux administrateurs du site, et
+est conservée chiffrée, réservée aux super-administrateurs, et
 supprimée d'elle-même après sept jours ; en générer une nouvelle
 remplace la précédente.
 
@@ -66,9 +66,9 @@ remplace la précédente.
 courriel, ni envoi décidé par le site. Vous la transmettez vous-même :
 en la téléchargeant, ou depuis « Envoyer des informations techniques »,
 qui annonce sa taille et ses rubriques — « Voir le détail » les énumère —
-et vous demande de cocher que vous acceptez. Un envoi qui échoue ne fait
-pas perdre le reste : il reste marqué « archive non transmise », avec un
-bouton pour réessayer.
+et vous demande de cocher que vous acceptez. Une archive de **plus
+d'une heure** est régénérée, puis jointe. Un envoi qui échoue
+reste marqué « archive non transmise », avec un bouton pour réessayer.
 
 > Avant de l'envoyer, ouvrez l'archive : les journaux peuvent contenir
 > des adresses IP de visiteurs, et la configuration décrit votre

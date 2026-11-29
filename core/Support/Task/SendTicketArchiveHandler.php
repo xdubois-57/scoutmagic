@@ -16,7 +16,9 @@ use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
 use Core\Statistics\InstallationIdentityService;
 use Core\Statistics\StatisticsServiceFactory;
+use Core\Service\DateInput;
 use Core\Support\SupportPackageState;
+use Core\Support\Ticket\ArchiveTransportInterface;
 use Core\Support\Ticket\StreamArchiveTransport;
 use Core\Support\Ticket\SupportArchiveSender;
 use Core\Support\Ticket\TicketIdentityService;
@@ -37,6 +39,14 @@ use Core\Support\Ticket\TicketIdentityService;
  * appeared, up to a bounded number of attempts. A task that retried for
  * ever would be a task nobody notices has been failing since March.
  *
+ * **It waits for the RIGHT package.** When the ticket found an archive
+ * too old to describe it (Core\Support\SupportPackageFreshness, issue
+ * #1481), that old archive is still the current one until the new
+ * generation replaces it, and « a package exists » would have sent it at
+ * the first look. The payload then carries `generated_after`, the Unix
+ * time the ticket was opened at, and a package stamped before it counts
+ * as no package at all.
+ *
  * The archive itself is sent by `Ticket\SupportArchiveSender`, unchanged:
  * the consent was given on the form, and this handler carries it rather
  * than inventing one.
@@ -56,10 +66,20 @@ class SendTicketArchiveHandler implements TaskHandlerInterface
      */
     public const MAX_ATTEMPTS = 10;
 
+    /**
+     * @param ArchiveTransportInterface|null $transport how the archive
+     *        travels; null is the real one. A seam for the tests, which
+     *        must prove the archive is joined without reaching a network.
+     */
+    public function __construct(private ?ArchiveTransportInterface $transport = null)
+    {
+    }
+
     public function handle(array $payload, TaskContext $context): void
     {
         $reference = is_string($payload['reference'] ?? null) ? (string) $payload['reference'] : '';
         $attempt = is_int($payload['attempt'] ?? null) ? (int) $payload['attempt'] : 1;
+        $generatedAfter = is_int($payload['generated_after'] ?? null) ? (int) $payload['generated_after'] : null;
 
         if ($reference === '') {
             return;
@@ -68,8 +88,8 @@ class SendTicketArchiveHandler implements TaskHandlerInterface
         $settings = $context->settings;
         $fileId = (int) ($settings->get(SupportPackageState::FILE_ID) ?? '0');
 
-        if ($fileId <= 0) {
-            $this->retryOrGiveUp($reference, $attempt, $context);
+        if ($fileId <= 0 || !self::isRecentEnough($settings->get(SupportPackageState::GENERATED_AT), $generatedAfter)) {
+            $this->retryOrGiveUp($reference, $attempt, $context, $generatedAfter);
 
             return;
         }
@@ -86,7 +106,7 @@ class SendTicketArchiveHandler implements TaskHandlerInterface
                 $context->encryption,
                 $context->storagePath
             ),
-            new StreamArchiveTransport(),
+            $this->transport ?? new StreamArchiveTransport(),
             $context->journal,
             \Core\Maintenance\VersionFile::read(StatisticsServiceFactory::projectRoot($context))
         );
@@ -97,11 +117,27 @@ class SendTicketArchiveHandler implements TaskHandlerInterface
         $result = $sender->send($reference, true);
 
         if (!$result->sent) {
-            $this->retryOrGiveUp($reference, $attempt, $context);
+            $this->retryOrGiveUp($reference, $attempt, $context, $generatedAfter);
         }
     }
 
-    private function retryOrGiveUp(string $reference, int $attempt, TaskContext $context): void
+    /**
+     * Whether the current package was generated at or after
+     * $generatedAfter. Without that bound any package will do, as before.
+     * A stamp that cannot be read is never recent enough: it is also what
+     * the stamp briefly is while a generation replaces the package.
+     */
+    private static function isRecentEnough(mixed $generatedAt, ?int $generatedAfter): bool
+    {
+        if ($generatedAfter === null) {
+            return true;
+        }
+        $stamp = DateInput::fromStorage(is_string($generatedAt) ? $generatedAt : null);
+
+        return $stamp !== null && $stamp->getTimestamp() >= $generatedAfter;
+    }
+
+    private function retryOrGiveUp(string $reference, int $attempt, TaskContext $context, ?int $generatedAfter): void
     {
         if ($attempt >= self::MAX_ATTEMPTS) {
             $context->journal->log(
@@ -119,7 +155,10 @@ class SendTicketArchiveHandler implements TaskHandlerInterface
             'core',
             self::TASK_KEY,
             self::RETRY_SECONDS,
-            ['reference' => $reference, 'attempt' => $attempt + 1]
+            array_filter(
+                ['reference' => $reference, 'attempt' => $attempt + 1, 'generated_after' => $generatedAfter],
+                static fn (mixed $value): bool => $value !== null
+            )
         );
     }
 }
