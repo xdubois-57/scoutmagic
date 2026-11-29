@@ -31,19 +31,27 @@ final class WebPushIsBuiltByItsFactoryTest extends TestCase
 
     private const SAMPLE = <<<'PHP'
         <?php
+        use Minishlink\WebPush\WebPush as Pusher;
+        use Other\Library\Client as Unrelated;
         $a = new WebPush(['VAPID' => []]);
         $b = new \Minishlink\WebPush\WebPush(['VAPID' => []]);
         $c = new Minishlink\WebPush\WebPush(['VAPID' => []]);
         $d = new WebPushFactory();
         $e = new \Core\Notification\WebPushFactory();
         $f = WebPushFactory::create('s', 'p', 'k');
+        $h = new Pusher(['VAPID' => []]);
+        $i = new Unrelated(['VAPID' => []]);
         // new WebPush(['VAPID' => []]) in a comment is not a construction
         $g = 'new WebPush(' . 'in a string';
         PHP;
 
+    private const LIBRARY_CLASS = 'Minishlink\\WebPush\\WebPush';
+
     /**
      * How many times $source builds `WebPush` itself — whatever the way the
-     * class is named, and not a class that merely starts with its name.
+     * class is named (its short name, a qualified or fully qualified name, or
+     * an alias given by `use … as …`), and not a class that merely starts
+     * with its name or an alias of something else.
      */
     private static function constructionsOf(string $source): int
     {
@@ -53,13 +61,30 @@ final class WebPushIsBuiltByItsFactoryTest extends TestCase
                 || !in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)
         ));
 
+        // The names this file may call the library's class by: its own, and
+        // every alias an import of it gives. A closure's `use ($x)` has no
+        // name after it, so it never matches.
+        $names = ['WebPush'];
+        foreach ($tokens as $i => $token) {
+            if (!is_array($token) || $token[0] !== T_USE || !isset($tokens[$i + 1], $tokens[$i + 2], $tokens[$i + 3])) {
+                continue;
+            }
+            $imported = $tokens[$i + 1];
+            if (!is_array($imported) || ltrim($imported[1], '\\') !== self::LIBRARY_CLASS) {
+                continue;
+            }
+            if (is_array($tokens[$i + 2]) && $tokens[$i + 2][0] === T_AS && is_array($tokens[$i + 3])) {
+                $names[] = $tokens[$i + 3][1];
+            }
+        }
+
         $found = 0;
         foreach ($tokens as $i => $token) {
             if (!is_array($token) || $token[0] !== T_NEW || !isset($tokens[$i + 1]) || !is_array($tokens[$i + 1])) {
                 continue;
             }
             $segments = explode('\\', ltrim($tokens[$i + 1][1], '\\'));
-            if (end($segments) === 'WebPush') {
+            if (in_array(end($segments), $names, true)) {
                 $found++;
             }
         }
@@ -94,7 +119,10 @@ final class WebPushIsBuiltByItsFactoryTest extends TestCase
 
     public function testTheDetectorFindsEveryWayOfBuildingTheClient(): void
     {
-        $this->assertSame(3, self::constructionsOf(self::SAMPLE));
+        // Three spellings of the class, and the alias of an import of it —
+        // not the factory, not a comment, not a string, not an alias of
+        // some other class.
+        $this->assertSame(4, self::constructionsOf(self::SAMPLE));
     }
 
     public function testNothingBuildsTheClientOutsideItsFactory(): void
