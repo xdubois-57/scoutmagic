@@ -171,6 +171,69 @@ class MemberEmailAddressControllerTest extends TestCase
         $this->assertSame('/members/1', $response->getHeaders()['Location']);
     }
 
+    // --- a recent login (issue #1531) ---
+
+    /**
+     * A confirmed secondary address is a login of its own with the
+     * member's role, which « Déconnecter partout » does not touch: a
+     * session older than ten minutes confirms who it is first, and comes
+     * back to the member page.
+     */
+    public function testAddFromAnOldLoginAsksToConfirmFirstAndAddsNothing(): void
+    {
+        $token = $this->startSessionWithCsrfToken();
+        $_SESSION['_auth']['authenticated_at'] = time() - \Core\Security\RecentAuthentication::WINDOW_SECONDS - 1;
+        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('getMemberProfile')->willReturn($this->makeProfile(42));
+        $this->memberEmailService->expects($this->never())->method('addEmail');
+
+        $response = $this->controller->add(
+            new Request('POST', '/members/7/emails', [], ['email' => 'x@example.com', '_csrf_token' => $token], [], []),
+            ['id' => '7']
+        );
+
+        $this->assertSame(302, $response->getStatusCode());
+        $location = $response->getHeaders()['Location'];
+        $this->assertStringStartsWith('/login?', $location);
+        $this->assertStringContainsString('reauth=1', $location);
+        $this->assertStringContainsString(rawurlencode('/members/7'), $location);
+    }
+
+    public function testReactivateFromAnOldLoginAsksToConfirmFirstAndReactivatesNothing(): void
+    {
+        $token = $this->startSessionWithCsrfToken();
+        $_SESSION['_auth']['authenticated_at'] = time() - \Core\Security\RecentAuthentication::WINDOW_SECONDS - 1;
+        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('getMemberProfile')->willReturn($this->makeProfile(42));
+        $this->memberEmailService->expects($this->never())->method('reactivateEmail');
+
+        $response = $this->controller->reactivate(
+            new Request('POST', '/members/7/emails/5/reactivate', [], ['_csrf_token' => $token], [], []),
+            ['id' => '7', 'email_id' => '5']
+        );
+
+        $this->assertStringContainsString('reauth=1', $response->getHeaders()['Location']);
+    }
+
+    /**
+     * Removing an address only takes access away: never gated.
+     */
+    public function testDeleteFromAnOldLoginStillWorks(): void
+    {
+        $token = $this->startSessionWithCsrfToken();
+        $_SESSION['_auth']['authenticated_at'] = time() - \Core\Security\RecentAuthentication::WINDOW_SECONDS - 1;
+        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('getMemberProfile')->willReturn($this->makeProfile(42));
+        $this->memberEmailService->expects($this->once())->method('deleteEmail')->with(42, 5, 1);
+
+        $response = $this->controller->delete(
+            new Request('POST', '/members/7/emails/5/delete', [], ['_csrf_token' => $token], [], []),
+            ['id' => '7', 'email_id' => '5']
+        );
+
+        $this->assertSame('/members/7', $response->getHeaders()['Location']);
+    }
+
     public function testAddRejectsAnInvalidCsrfTokenWithoutCallingTheService(): void
     {
         $this->startSessionWithCsrfToken();

@@ -186,4 +186,33 @@ class JournalRepositoryTest extends TestCase
         $this->assertSame(2, $this->repo->count(eventType: 'scheduler_task_done'));
         $this->assertSame(3, $this->repo->count());
     }
+
+    /**
+     * Issue #1531: one account's occurrences of one event since a moment,
+     * optionally at one level — the counter behind the bounded
+     * « nouvel appareil de notification » alerts.
+     */
+    public function testCountAccountEventsSinceCountsOneAccountOneEventFromAMoment(): void
+    {
+        $this->pdo->exec(
+            "INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES ('a', 'ia'), ('b', 'ib')"
+        );
+        $ids = array_map('intval', $this->pdo->query('SELECT id FROM user_accounts ORDER BY id')
+            ->fetchAll(\PDO::FETCH_COLUMN));
+        [$mine, $theirs] = $ids;
+        $this->repo->insert('core', 'push_subscription_created', 'security', 'x', null, $mine);
+        $this->repo->insert('core', 'push_subscription_created', 'security', 'x', null, $mine);
+        $this->repo->insert('core', 'push_subscription_created', 'info', 'x', null, $mine);
+        $this->repo->insert('core', 'push_subscription_created', 'security', 'x', null, $theirs);
+        $this->repo->insert('core', 'other_event', 'security', 'x', null, $mine);
+        $this->pdo->prepare(
+            'UPDATE event_log SET logged_at = ? WHERE id = (SELECT MIN(id) FROM (SELECT id FROM event_log) t)'
+        )->execute([(new \DateTimeImmutable('-2 days'))->format('Y-m-d H:i:s')]);
+        $since = (new \DateTimeImmutable('-1 day'))->format('Y-m-d H:i:s');
+
+        $type = 'push_subscription_created';
+        $this->assertSame(1, $this->repo->countAccountEventsSince('core', $type, $mine, $since, 'security'));
+        $this->assertSame(2, $this->repo->countAccountEventsSince('core', $type, $mine, $since));
+        $this->assertSame(1, $this->repo->countAccountEventsSince('core', $type, $theirs, $since));
+    }
 }

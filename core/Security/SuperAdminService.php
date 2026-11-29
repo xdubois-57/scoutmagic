@@ -50,6 +50,37 @@ class SuperAdminService
     }
 
     /**
+     * At most this many reactivation alerts about one account in any
+     * REACTIVATION_WINDOW_HOURS (issue #1531). Deactivating is ungated and
+     * silent towards the others, so a deactivate, reactivate loop would
+     * otherwise mail every super admin without bound. Past the budget the
+     * account is still reactivated and journaled at `security`; the alerts
+     * are withheld and `super_admin_alert_suppressed` is journaled.
+     */
+    public const REACTIVATION_ALERTS_PER_WINDOW = 3;
+    public const REACTIVATION_WINDOW_HOURS = 24;
+
+    /**
+     * Who tells every other super admin that the right was granted,
+     * withdrawn or given back by a reactivation (issue #1531). Set after
+     * construction because the composition root builds the alert service
+     * much later; null means the change is journaled and only the account
+     * concerned is e-mailed.
+     */
+    private ?AccountSecurityAlertService $securityAlerts = null;
+
+    /** The reactivation alerts' atomic budget; null means no bound. */
+    private ?SecurityAlertSlotRepository $alertSlots = null;
+
+    public function setSecurityAlerts(
+        AccountSecurityAlertService $securityAlerts,
+        ?SecurityAlertSlotRepository $alertSlots = null
+    ): void {
+        $this->securityAlerts = $securityAlerts;
+        $this->alertSlots = $alertSlots;
+    }
+
+    /**
      * Give the super-admin right to an address.
      *
      * The account is created when it does not exist yet — an address is
@@ -98,7 +129,13 @@ class SuperAdminService
             $actorId
         );
 
-        $this->mailer?->sendGranted($account->email, $this->labelFor($actorId));
+        $this->mailTarget(
+            fn() => $this->mailer?->sendGranted($account->email, $this->labelFor($actorId)),
+            'super_admin_granted',
+            $account->id,
+            $actorId
+        );
+        $this->alertTheOthers($account, AccountSecurityChange::SuperAdminGranted);
 
         return ['account' => $account, 'created' => $created, 'already' => false];
     }
@@ -134,7 +171,13 @@ class SuperAdminService
         );
 
         if ($target !== null) {
-            $this->mailer?->sendRevoked($target->email);
+            $this->mailTarget(
+                fn() => $this->mailer?->sendRevoked($target->email),
+                'super_admin_revoked',
+                $target->id,
+                $actorId
+            );
+            $this->alertTheOthers($target, AccountSecurityChange::SuperAdminRevoked);
         }
     }
 
@@ -181,6 +224,13 @@ class SuperAdminService
     /**
      * Give access back. Sessions revoked by the deactivation stay revoked
      * — see UserAccountRepository::reactivate().
+     *
+     * Every other active super admin is told (issue #1531): reactivating a
+     * dormant operator restores the same access a grant gives. Within
+     * REACTIVATION_ALERTS_PER_WINDOW per reactivated account, claimed
+     * atomically (SecurityAlertSlotRepository), so racing or repeated
+     * reactivations never send more; a claim whose alerts reached nobody
+     * is given back.
      */
     public function reactivate(int $userAccountId, ?int $actorId): void
     {
@@ -194,6 +244,148 @@ class SuperAdminService
             ['user_account_id' => $userAccountId],
             $actorId
         );
+
+        $target = $this->userAccountRepo->findById($userAccountId);
+        if ($target === null || $this->securityAlerts === null) {
+            return;
+        }
+
+        $now = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
+        $windowStart = (new \DateTimeImmutable('-' . self::REACTIVATION_WINDOW_HOURS . ' hours'))
+            ->format('Y-m-d H:i:s');
+        // 0: no budget to claim from (none wired, or unreadable) — sent.
+        $slot = 0;
+        $slots = $this->alertSlots;
+        if ($slots !== null) {
+            try {
+                $slot = $slots->claim(
+                    $userAccountId,
+                    SecurityAlertSlotRepository::KIND_SUPER_ADMIN_REACTIVATED,
+                    self::REACTIVATION_ALERTS_PER_WINDOW,
+                    $windowStart,
+                    $now
+                );
+            } catch (\Throwable $error) {
+                // Fail open, deliberately, and say so: an unreadable budget
+                // never silences the alert, but the cap does not hold.
+                $slot = 0;
+                try {
+                    $this->journalService->log(
+                        'core',
+                        'security_alert_slot_failed',
+                        'warning',
+                        'Plafond des alertes de sécurité illisible : alerte envoyée sans réservation',
+                        [
+                            'kind' => SecurityAlertSlotRepository::KIND_SUPER_ADMIN_REACTIVATED,
+                            'user_account_id' => $userAccountId,
+                            'error_class' => $error::class,
+                        ],
+                        $actorId
+                    );
+                } catch (\Throwable) {
+                    // The reactivation and its alert still stand.
+                }
+            }
+        }
+
+        if ($slot === null) {
+            $this->journalService->log(
+                'core',
+                'super_admin_alert_suppressed',
+                'warning',
+                'Alerte « compte superadmin réactivé » non envoyée : plafond atteint pour ce compte',
+                [
+                    'user_account_id' => $userAccountId,
+                    'limit' => self::REACTIVATION_ALERTS_PER_WINDOW,
+                    'window_hours' => self::REACTIVATION_WINDOW_HOURS,
+                ],
+                $actorId
+            );
+
+            return;
+        }
+
+        $reached = $this->alertTheOthers($target, AccountSecurityChange::SuperAdminReactivated);
+        // A slot above 0 was claimed from $slots, which is therefore set.
+        if (!$reached && $slot > 0) {
+            try {
+                $slots->release(
+                    $userAccountId,
+                    SecurityAlertSlotRepository::KIND_SUPER_ADMIN_REACTIVATED,
+                    $slot,
+                    $now
+                );
+            } catch (\Throwable) {
+                // The slot stays spent: one alert fewer, never one more.
+            }
+        }
+    }
+
+    /**
+     * The e-mail to the account concerned, which must never stop the
+     * others from being told (issue #1531): the change is already made, so
+     * a template that fails to render, a required variable missing or an
+     * address the transport refuses would otherwise leave every other super
+     * admin uninformed — and a second attempt only meets « already
+     * superadmin ». SuperAdminMailer swallows a refused send itself; this
+     * catches the rest, and journals it without anything personal.
+     *
+     * @param \Closure(): void $send
+     */
+    private function mailTarget(\Closure $send, string $change, int $targetId, ?int $actorId): void
+    {
+        try {
+            $send();
+        } catch (\Throwable $error) {
+            try {
+                $this->journalService->log(
+                    'core',
+                    'super_admin_mail_failed',
+                    'warning',
+                    'E-mail au compte superadmin concerné non envoyé',
+                    ['change' => $change, 'user_account_id' => $targetId, 'error_class' => $error::class],
+                    $actorId
+                );
+            } catch (\Throwable) {
+                // The change and the alert to the others still stand.
+            }
+        }
+    }
+
+    /**
+     * Every active super admin other than $target hears about $change
+     * (issue #1531) — the one who acted included, so a session acting
+     * without its holder is noticed by that holder too. $target is
+     * e-mailed by SuperAdminMailer; before this, nobody else ever heard
+     * that a second operator had appeared. The e-mail names the account
+     * concerned by its address: every reader administers the site and
+     * sees the same address on the « Comptes superadmin » page.
+     *
+     * A deactivated super admin is left out: they cannot act on it.
+     */
+    /** @return bool whether at least one super admin was reached */
+    private function alertTheOthers(UserAccount $target, AccountSecurityChange $change): bool
+    {
+        if ($this->securityAlerts === null) {
+            return false;
+        }
+
+        try {
+            $others = $this->userAccountRepo->findSuperAdmins();
+        } catch (\Throwable) {
+            return false;
+        }
+
+        $reached = false;
+        foreach ($others as $row) {
+            $account = $row['account'];
+            if ($account->id === $target->id || !$account->isActive) {
+                continue;
+            }
+            $reached = $this->securityAlerts->report($account->id, $change, $target->id, $target->email) || $reached;
+        }
+
+        return $reached;
     }
 
     /**
