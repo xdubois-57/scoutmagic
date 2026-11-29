@@ -138,6 +138,42 @@ class AuthControllerMagicLinkEnumerationTest extends TestCase
         $this->assertSame([], $stmt->fetchAll(\PDO::FETCH_ASSOC));
     }
 
+    /**
+     * Issue #1458: past the hourly limit the refusal is now journaled — and
+     * the answer stays what it was, the same for an address with an account
+     * and one without. The line says which mechanism, once per address,
+     * however many times the form is sent, and names nobody.
+     */
+    public function testPastTheLimitTheAnswerIsUnchangedAndTheRefusalIsJournaledOncePerAddress(): void
+    {
+        $answers = [];
+        foreach ([self::KNOWN_DELIVERED, self::UNKNOWN] as $email) {
+            for ($i = 0; $i < 5; $i++) {
+                $this->request($email);
+            }
+            $answers[$email] = $this->describe($this->request($email));
+            $this->request($email);
+            $this->request($email);
+        }
+
+        $this->assertSame($answers[self::KNOWN_DELIVERED], $answers[self::UNKNOWN]);
+        $this->assertSame(
+            ['error' => 'Trop de demandes. Veuillez réessayer dans une heure.', 'success' => false],
+            $answers[self::UNKNOWN]['body']
+        );
+        $this->assertSame(200, $answers[self::UNKNOWN]['status']);
+
+        $stmt = $this->pdo->prepare('SELECT context, user_account_id, level FROM event_log WHERE event_type = ?');
+        $stmt->execute(['login_request_throttled']);
+        $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(2, $rows, 'one line per address, not one per refused attempt');
+        foreach ($rows as $row) {
+            $this->assertSame('{"mechanism":"magic_link"}', $row['context']);
+            $this->assertNull($row['user_account_id']);
+            $this->assertSame('security', $row['level']);
+        }
+    }
+
     private function request(string $email): Response
     {
         // Each request from a fresh visitor, as an enumerating one would be.

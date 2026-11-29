@@ -23,6 +23,7 @@ use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\Security\HumanCheck\HumanCheckService;
 use Core\Security\LastLoginMethodCookie;
+use Core\Security\LoginMethod;
 use Core\Security\LoginReturn;
 use Core\Security\LoginThrottler;
 use Core\Security\PasswordAuthMethod;
@@ -334,14 +335,10 @@ class AuthController extends AbstractController
             return $this->render('auth/verify.html.twig', ['valid' => false]);
         }
 
-        if (!$this->isMemberAuthorized($verified->email)) {
-            return $this->render('auth/verify.html.twig', ['valid' => false, 'not_a_member' => true]);
-        }
-
         if ($isRequestingSession) {
-            $role = $this->resolveRole($verified->email, $verified->userAccountId);
-            AuthSession::login($verified->userAccountId, $verified->email, $role, $this->installationGeneration);
-            $this->storeLinkedMembers($verified->email);
+            if (!$this->admit($verified->userAccountId, $verified->email, LoginMethod::MagicLink)) {
+                return $this->render('auth/verify.html.twig', ['valid' => false, 'not_a_member' => true]);
+            }
             // AND THE PENDING LINK IS LEFT ALONE, deliberately. On a phone
             // the mail's link opens in a new tab of the same browser, which
             // carries the same session cookie as the tab still showing
@@ -350,6 +347,11 @@ class AuthController extends AbstractController
             // for ever, over a session that was already authenticated
             // (issue #263). pollMagicLink() forgets it, once the window
             // that asked has been told.
+        } elseif (!$this->isMemberAuthorized($verified->email)) {
+            // The page only: nobody is signed in here. The window that asked
+            // is refused — and the refusal journaled, once — by the poll that
+            // collects the link (admit()).
+            return $this->render('auth/verify.html.twig', ['valid' => false, 'not_a_member' => true]);
         }
 
         return $this->render('auth/verify.html.twig', [
@@ -473,20 +475,26 @@ class AuthController extends AbstractController
             )) {
                 return $this->json(['confirmed' => false]);
             }
-            if ($this->isMemberAuthorized($user->email)) {
-                $role = $this->resolveRole($user->email, $user->id);
-                AuthSession::login($user->id, $user->email, $role, $this->installationGeneration);
-                $this->storeLinkedMembers($user->email);
-            }
+            $this->admit($user->id, $user->email, LoginMethod::MagicLink);
         } else {
             // A signed-in session that asked for a link for its OWN account
             // — « confirmez votre identité » (issue #1115) — has just proved
             // it again, from wherever the link was opened. A link for some
             // other account changes nothing here: the session stays who it
             // was, and no fresher than it was.
+            //
+            // The poll that collects the link is the one that records the
+            // reconfirmation (issue #1458). A link the session confirmed in
+            // this very browser was collected by that button, which signed it
+            // in through admit() and journaled it there: the stamp is renewed
+            // as before, and nothing is written twice.
             $user = $this->authService->getUserForConfirmedLink($id);
             if ($user !== null && $user->id === AuthSession::getUserAccountId()) {
-                AuthSession::markAuthenticatedNow();
+                if ($this->authService->collectConfirmedLink($id) !== null) {
+                    $this->admit($user->id, $user->email, LoginMethod::MagicLink, reconfirmation: true);
+                } else {
+                    AuthSession::markAuthenticatedNow();
+                }
             }
         }
 
@@ -552,15 +560,11 @@ class AuthController extends AbstractController
 
         $account = $result['account'];
 
-        if (!$this->isMemberAuthorized($account->email)) {
+        if (!$this->admit($account->id, $account->email, LoginMethod::Password)) {
             return $this->json(['success' => false, 'error' => 'Aucun membre actif n\'est associé à cette adresse '
                 . 'email. Contactez un(e) responsable de l\'unité.']);
         }
 
-        // Login successful
-        $role = $this->resolveRole($account->email, $account->id);
-        AuthSession::login($account->id, $account->email, $role, $this->installationGeneration);
-        $this->storeLinkedMembers($account->email);
         $this->rememberLoginMethod('password');
 
         return $this->json(['success' => true, 'redirect' => LoginReturn::consume()]);
@@ -595,6 +599,10 @@ class AuthController extends AbstractController
         // A body that cannot be read is a 400, never a 500 (issue #1131).
         $body = json_decode((string) $request->getRawBody(), true);
         if (!is_array($body)) {
+            // Journaled like any other unreadable assertion (issue #1458),
+            // without the body.
+            $this->webAuthnService->recordUnreadableAssertion();
+
             return $this->json(['success' => false, 'error' => WebAuthnMalformedRequest::USER_MESSAGE], 400);
         }
 
@@ -615,14 +623,11 @@ class AuthController extends AbstractController
             return $this->json(['success' => false, 'error' => 'L\'authentification a échoué.']);
         }
 
-        if (!$this->isMemberAuthorized($account->email)) {
+        if (!$this->admit($account->id, $account->email, LoginMethod::Passkey)) {
             return $this->json(['success' => false, 'error' => 'Aucun membre actif n\'est associé à cette adresse '
                 . 'email. Contactez un(e) responsable de l\'unité.']);
         }
 
-        $role = $this->resolveRole($account->email, $account->id);
-        AuthSession::login($account->id, $account->email, $role, $this->installationGeneration);
-        $this->storeLinkedMembers($account->email);
         $this->rememberLoginMethod('passkey');
 
         return $this->json(['success' => true, 'redirect' => LoginReturn::consume()]);
@@ -677,6 +682,72 @@ class AuthController extends AbstractController
         } catch (\Throwable) {
             // A database hiccup costs a stale row the next send prunes
             // (404/410), never the logout itself.
+        }
+    }
+
+    /**
+     * **The one door every login goes through** (issue #1458): the
+     * active-member gate, then the session, then the record of it — for the
+     * magic link (its confirming button and its poll), the password and the
+     * passkey alike. A credential proves who is asking; access is granted
+     * here, so the `login_success` line and the last-login stamp the usage
+     * statistics count (AuthService::recordLogin()) are written here and
+     * nowhere else. A refusal writes `login_refused_no_active_member`
+     * instead, and grants nothing. Each answers its visitor exactly as it
+     * did before.
+     *
+     * $reconfirmation is a signed-in session proving itself again with a
+     * magic link for its own account (« confirmez votre identité », issue
+     * #1115): its identity stays, only its proof is renewed
+     * (AuthSession::markAuthenticatedNow()). The password and the passkey
+     * re-open the session through login() as any login does. A
+     * reconfirmation whose session was signed out or renewed meanwhile
+     * stamps nothing (markAuthenticatedNow() says so), and is recorded as
+     * nothing.
+     *
+     * **The record is best-effort; the decision is not.** Once the session
+     * is open the login stands: a journal or last-login write that fails is
+     * reported to the PHP error log (the class only) and the visitor is
+     * answered as usual — a sign-in never fails on a journal hiccup, and an
+     * error page over a session that is in fact open would be worse than a
+     * missing line. The refusal's line is best-effort in the same way.
+     *
+     * @return bool whether access was granted
+     */
+    private function admit(int $accountId, string $email, LoginMethod $method, bool $reconfirmation = false): bool
+    {
+        if (!$this->isMemberAuthorized($email)) {
+            $this->bestEffort(fn() => $this->authService->recordLoginRefused($accountId, $method), 'login refusal');
+
+            return false;
+        }
+
+        if ($reconfirmation) {
+            if (!AuthSession::markAuthenticatedNow()) {
+                return false;
+            }
+        } else {
+            $role = $this->resolveRole($email, $accountId);
+            AuthSession::login($accountId, $email, $role, $this->installationGeneration);
+            $this->storeLinkedMembers($email);
+        }
+
+        $this->bestEffort(fn() => $this->authService->recordLogin($accountId, $method), 'login');
+
+        return true;
+    }
+
+    /**
+     * Run a write whose failure must not change the answer: report the
+     * failure to the PHP error log — a fixed sentence and the class, never
+     * the message, which can carry an address — and carry on.
+     */
+    private function bestEffort(\Closure $write, string $what): void
+    {
+        try {
+            $write();
+        } catch (\Throwable $e) {
+            error_log('ScoutMagic: the ' . $what . ' could not be recorded (' . $e::class . ').');
         }
     }
 

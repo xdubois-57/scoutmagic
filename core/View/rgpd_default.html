@@ -597,6 +597,7 @@ journal d'audit qui ne contient que l'identifiant de l'album et du compte</li>
 <ul>
 <li><strong>Journal d'audit (actions sensibles)</strong> : Conservé pendant une durée configurable, par défaut 2 ans, puis suppression automatique. Contient l'adresse IP, l'identifiant du compte (pas l'email), la date et l'action.</li>
 <li><strong>Tentatives de connexion échouées</strong> : Conservées 7 jours puis supprimées automatiquement. Ne contiennent jamais l'adresse email ni l'adresse IP en clair — uniquement leurs index de recherche chiffrés, utilisés pour la protection contre les attaques par force brute.</li>
+<li><strong>Demandes de lien de connexion ou de réinitialisation du mot de passe refusées par la limite horaire</strong> : pour n'inscrire au journal qu'une seule ligne par adresse et par heure, le site retient l'index de recherche chiffré de l'adresse (jamais l'adresse elle-même) et l'heure du dernier signalement. Supprimé automatiquement une fois l'heure écoulée, au plus tard le lendemain. La ligne du journal ne contient ni l'adresse ni l'identifiant du compte.</li>
 <li><strong>Logs serveur (erreurs, accès)</strong> : Conservés 30 jours maximum pour le débogage et la sécurité, puis supprimés automatiquement.</li>
 </ul>
 

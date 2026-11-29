@@ -12,6 +12,8 @@ use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
+use Core\Security\LoginRequestThrottleJournal;
+use Core\Security\LoginRequestThrottleRepository;
 use Core\Security\MagicLinkRepository;
 
 /**
@@ -20,6 +22,10 @@ use Core\Security\MagicLinkRepository;
  * (MagicLinkRepository::deleteExpired()). Before this task the purge
  * existed and nothing called it, so every link ever requested stayed in
  * the table.
+ *
+ * The throttle notices go with them (issue #1458): once its hour is over,
+ * a `login_request_throttle_notices` row decides nothing and is an
+ * address's blind index kept for no reason.
  *
  * Self-reschedules daily, like the other purges (Core\Security\HumanCheck\
  * Task\PurgeHumanCheckRateLimitsHandler); seeded by public/index.php.
@@ -34,6 +40,7 @@ class PurgeExpiredMagicLinksHandler implements TaskHandlerInterface
     {
         $pdo = $context->connection->getPdo();
         (new MagicLinkRepository($pdo))->deleteExpired();
+        (new LoginRequestThrottleRepository($pdo))->deleteOlderThan(LoginRequestThrottleJournal::WINDOW_SECONDS);
 
         (new SchedulerService(new SchedulerRepository($pdo)))
             ->rearmAfter('core', self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);

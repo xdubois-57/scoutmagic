@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Security;
 
 use Core\Config\AppClock;
+use Core\Journal\JournalService;
 
 class WebAuthnService
 {
@@ -48,6 +49,11 @@ class WebAuthnService
     /** Size of the opaque user handle, in bytes (the WebAuthn spec allows up to 64). */
     private const USER_HANDLE_BYTES = 32;
 
+    /** The journal line of an assertion turned down, with a PasskeyRejection as `reason` (issue #1458). */
+    public const EVENT_ASSERTION_REJECTED = 'passkey_assertion_rejected';
+
+    private ?JournalService $journalService = null;
+
     public function __construct(
         private WebAuthnCredentialRepository $credentialRepo,
         private UserAccountRepository $userAccountRepo,
@@ -55,6 +61,15 @@ class WebAuthnService
         private string $rpName,
         private string $rpOrigin
     ) {
+    }
+
+    /**
+     * Late, like every service's journal. Unset, a rejected assertion is
+     * answered as always and written nowhere.
+     */
+    public function setJournalService(JournalService $journalService): void
+    {
+        $this->journalService = $journalService;
     }
 
     /**
@@ -201,12 +216,52 @@ class WebAuthnService
      * single stored passkey: a key registered under the old handle still
      * signs in.
      *
+     * Every rejection — the two exceptions included — writes one
+     * `passkey_assertion_rejected` line with its PasskeyRejection (issue
+     * #1458). A success writes nothing here: the login is journaled where
+     * access is actually granted, after the active-member gate
+     * (AuthController::admit()).
+     *
      * @param array<string, mixed> $clientResponse The response from navigator.credentials.get()
      * @return UserAccount|null The authenticated user, or null if invalid
      * @throws WebAuthnMalformedRequest if the response cannot be read at all
      * @throws WebAuthnChallengeExpired if the challenge lapsed (or predates issue times)
      */
     public function verifyAuthentication(array $clientResponse): ?UserAccount
+    {
+        $credentialAccountId = null;
+        try {
+            $outcome = $this->checkAssertion($clientResponse, $credentialAccountId);
+        } catch (WebAuthnMalformedRequest $e) {
+            $this->journalRejection(PasskeyRejection::MalformedRequest, null);
+            throw $e;
+        } catch (WebAuthnChallengeExpired $e) {
+            $this->journalRejection(PasskeyRejection::ChallengeExpired, null);
+            throw $e;
+        }
+
+        if ($outcome instanceof PasskeyRejection) {
+            $this->journalRejection($outcome, $credentialAccountId);
+
+            return null;
+        }
+
+        return $outcome;
+    }
+
+    /**
+     * Every check of an assertion, in order, answering the account it
+     * authenticates or the first reason it does not (issue #1458).
+     * $credentialAccountId receives the account the presented credential
+     * belongs to as soon as the credential is found, so a rejection after
+     * that point — a bad signature, a counter that went backwards — names
+     * the account it was aimed at.
+     *
+     * @param array<string, mixed> $clientResponse
+     * @throws WebAuthnMalformedRequest
+     * @throws WebAuthnChallengeExpired
+     */
+    private function checkAssertion(array $clientResponse, ?int &$credentialAccountId): UserAccount|PasskeyRejection
     {
         $storedChallenge = SessionStore::get(self::SESSION_AUTHENTICATION_CHALLENGE);
         SessionStore::remove(self::SESSION_AUTHENTICATION_CHALLENGE);
@@ -221,32 +276,33 @@ class WebAuthnService
         }
 
         if ($storedChallenge === null) {
-            return null;
+            return PasskeyRejection::NoPendingChallenge;
         }
         $challenge = $this->freshChallenge($storedChallenge);
 
         $credential = $this->credentialRepo->findByCredentialId($credentialIdRaw);
         if ($credential === null) {
-            return null;
+            return PasskeyRejection::UnknownCredential;
         }
+        $credentialAccountId = (int) $credential['user_account_id'];
 
         if ($clientData['type'] !== 'webauthn.get') {
-            return null;
+            return PasskeyRejection::WrongCeremonyType;
         }
         if (!hash_equals($this->base64UrlEncode($challenge), $clientData['challenge'])) {
-            return null;
+            return PasskeyRejection::ChallengeMismatch;
         }
         if (!$this->isOriginValid($clientData['origin'])) {
-            return null;
+            return PasskeyRejection::OriginMismatch;
         }
 
         // The assertion must be for this relying party, and must carry
         // real user verification — never presence alone.
         if (!hash_equals(hash('sha256', $this->rpId, true), substr($authenticatorData, 0, 32))) {
-            return null;
+            return PasskeyRejection::RelyingPartyMismatch;
         }
         if (!$this->hasUserVerification($authenticatorData)) {
-            return null;
+            return PasskeyRejection::UserNotVerified;
         }
 
         $clientDataHash = hash('sha256', $clientData['json'], true);
@@ -256,7 +312,7 @@ class WebAuthnService
         $verified = $this->verifySignature($signedData, $response['signature'], $publicKey);
 
         if (!$verified) {
-            return null;
+            return PasskeyRejection::BadSignature;
         }
 
         // Check and update sign count
@@ -265,7 +321,7 @@ class WebAuthnService
 
         if ($newSignCount > 0 && $newSignCount <= $storedSignCount) {
             // Possible cloned key — reject
-            return null;
+            return PasskeyRejection::CounterRegression;
         }
 
         // Update credential
@@ -273,7 +329,43 @@ class WebAuthnService
         $this->credentialRepo->updateLastUsed((int) $credential['id']);
 
         // Return the associated user
-        return $this->userAccountRepo->findById((int) $credential['user_account_id']);
+        return $this->userAccountRepo->findById($credentialAccountId) ?? PasskeyRejection::AccountNotFound;
+    }
+
+    /**
+     * One `security` line per rejected assertion (issue #1458): the reason
+     * from a closed set, and the account the credential belongs to when the
+     * credential was found — never an address, and never the credential id,
+     * which is the authenticator's identifier for that person.
+     */
+    private function journalRejection(PasskeyRejection $reason, ?int $credentialAccountId): void
+    {
+        // Best-effort: an anonymous route, whose answer a journal that
+        // cannot be written must not turn into a 500.
+        try {
+            $this->journalService?->log(
+                'core',
+                self::EVENT_ASSERTION_REJECTED,
+                'security',
+                'Connexion par passkey rejetée',
+                ['reason' => $reason->value],
+                $credentialAccountId
+            );
+        } catch (\Throwable $e) {
+            error_log('ScoutMagic: a rejected passkey assertion could not be journaled (' . $e::class . ').');
+        }
+    }
+
+    /**
+     * A body that is not even JSON never reaches verifyAuthentication():
+     * the controller answers it a 400 itself, and records it here, as
+     * `malformed_request`, with nothing of what was sent. The challenge it
+     * may have answered is spent too, as verifyAuthentication() spends it.
+     */
+    public function recordUnreadableAssertion(): void
+    {
+        SessionStore::remove(self::SESSION_AUTHENTICATION_CHALLENGE);
+        $this->journalRejection(PasskeyRejection::MalformedRequest, null);
     }
 
     /**

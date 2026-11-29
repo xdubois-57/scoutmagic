@@ -7074,6 +7074,7 @@ $webAuthnService = new WebAuthnService(
     (string) ($settingService->get('site_name') ?: 'Unité scoute'),
     $webAuthnBaseUrl
 );
+$webAuthnService->setJournalService($journalService);
 
 $authController = new AuthController(
     $twig,

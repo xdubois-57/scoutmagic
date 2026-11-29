@@ -71,6 +71,61 @@ class PasswordResetControllerTest extends TestCase
         $this->assertSame(403, $response->getStatusCode());
     }
 
+    /**
+     * Issue #1458: past the hourly limit the answer is the same generic one,
+     * for an address with an account and one without, and the refusal is
+     * journaled once per address without the address.
+     */
+    public function testPastTheLimitTheAnswerIsUnchangedAndTheRefusalIsJournaledOncePerAddress(): void
+    {
+        $this->service->setJournalService(new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo)));
+        $this->userRepo->create('known@test.com');
+
+        $answers = [];
+        foreach (['known@test.com', 'nobody@test.com'] as $email) {
+            for ($i = 0; $i < 8; $i++) {
+                $response = $this->controller->request(new Request('POST', '/password-reset/request', [], [
+                    'email' => $email,
+                    '_csrf_token' => CsrfGuard::generateToken(),
+                ], [], []), []);
+                $answers[$email][] = [$response->getStatusCode(), $response->getBody()];
+            }
+        }
+
+        $this->assertSame(array_fill(0, 8, [200, '{"success":true}']), $answers['known@test.com']);
+        $this->assertSame($answers['known@test.com'], $answers['nobody@test.com']);
+        $lines = $this->pdo->query(
+            "SELECT context, user_account_id FROM event_log WHERE event_type = 'login_request_throttled'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertSame(
+            [
+                ['context' => '{"mechanism":"password_reset"}', 'user_account_id' => null],
+                ['context' => '{"mechanism":"password_reset"}', 'user_account_id' => null],
+            ],
+            $lines
+        );
+    }
+
+    /**
+     * CodeRabbit on #1609: a journal that cannot be written — past the limit
+     * or not — never turns the generic answer into a 500.
+     */
+    public function testAJournalThatCannotBeWrittenLeavesTheGenericAnswer(): void
+    {
+        $journal = $this->createStub(\Core\Journal\JournalService::class);
+        $journal->method('log')->willThrowException(new \RuntimeException('journal down'));
+        $this->service->setJournalService($journal);
+
+        for ($i = 0; $i < 7; $i++) {
+            $response = $this->controller->request(new Request('POST', '/password-reset/request', [], [
+                'email' => 'nobody@test.com',
+                '_csrf_token' => CsrfGuard::generateToken(),
+            ], [], []), []);
+
+            $this->assertSame([200, '{"success":true}'], [$response->getStatusCode(), $response->getBody()]);
+        }
+    }
+
     private function withHumanCheck(int $minDelaySeconds = 0): \Core\Security\HumanCheck\HumanCheckService
     {
         $settings = new \Core\Config\SettingService(new \Core\Config\SettingRepository($this->pdo));

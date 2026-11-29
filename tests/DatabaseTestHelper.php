@@ -247,6 +247,14 @@ class DatabaseTestHelper
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )');
 
+        $pdo->exec('CREATE TABLE login_request_throttle_notices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            mechanism TEXT NOT NULL,
+            email_blind_index TEXT NOT NULL,
+            noticed_at TEXT NOT NULL,
+            UNIQUE (mechanism, email_blind_index)
+        )');
+
         $pdo->exec('CREATE TABLE password_reset_tokens (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             email_blind_index TEXT NOT NULL,

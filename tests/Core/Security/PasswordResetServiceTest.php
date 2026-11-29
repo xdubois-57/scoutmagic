@@ -134,8 +134,14 @@ class PasswordResetServiceTest extends TestCase
         $this->assertSame(2, (int) $this->pdo->query('SELECT COUNT(*) FROM password_reset_tokens')->fetchColumn());
         // The failure is journaled for the staff (issue #1267), and only
         // for the address that has an account: the visitor sees none of it.
+        // The unknown address has its own line (issue #1458).
         $this->assertSame(
-            ['password_reset_requested', 'password_reset_send_failed', 'password_reset_requested'],
+            [
+                'password_reset_requested',
+                'password_reset_send_failed',
+                'password_reset_requested',
+                'password_reset_no_account_found',
+            ],
             $this->pdo->query('SELECT event_type FROM event_log ORDER BY id')->fetchAll(\PDO::FETCH_COLUMN)
         );
     }
@@ -625,6 +631,50 @@ class PasswordResetServiceTest extends TestCase
         $this->assertSame($account->id, (int) $row['user_account_id']);
         $this->assertStringNotContainsString('refused@test.com', (string) $row['context']);
         $this->assertStringContainsString('[adresse]', (string) $row['context']);
+    }
+
+    /**
+     * Issue #1458: « je n'ai jamais reçu l'e-mail » has the same three
+     * answers in the journal as for a magic link — sent, no account, send
+     * failed — each written after the answer, and none naming the address.
+     */
+    public function testEachOutcomeIsJournaledAfterTheAnswerLikeTheMagicLink(): void
+    {
+        $delivered = $this->userRepo->create('delivered@test.com');
+        $refused = $this->userRepo->create('refused@test.com');
+        $after = $this->finishingFirst();
+        $sentTo = [];
+        $service = $this->serviceAfterTheAnswer($after, $sentTo);
+        $failingAfter = $this->finishingFirst();
+        $failingSentTo = [];
+        $failing = $this->serviceAfterTheAnswer($failingAfter, $failingSentTo, failing: true);
+
+        $service->requestReset('delivered@test.com');
+        $service->requestReset('nobody@test.com');
+        $failing->requestReset('refused@test.com');
+
+        $outcomes = "SELECT event_type, user_account_id FROM event_log
+            WHERE event_type IN ('password_reset_email_sent', 'password_reset_no_account_found', 'password_reset_send_failed')
+            ORDER BY id";
+        $this->assertSame([], $this->pdo->query($outcomes)->fetchAll(\PDO::FETCH_ASSOC), 'nothing before the answer');
+
+        $after->flush();
+        $failingAfter->flush();
+
+        $this->assertSame(
+            [
+                ['event_type' => 'password_reset_email_sent', 'user_account_id' => $delivered->id],
+                ['event_type' => 'password_reset_no_account_found', 'user_account_id' => null],
+                ['event_type' => 'password_reset_send_failed', 'user_account_id' => $refused->id],
+            ],
+            array_map(static fn(array $row): array => [
+                'event_type' => $row['event_type'],
+                'user_account_id' => $row['user_account_id'] === null ? null : (int) $row['user_account_id'],
+            ], $this->pdo->query($outcomes)->fetchAll(\PDO::FETCH_ASSOC))
+        );
+        foreach ($this->pdo->query('SELECT description, context FROM event_log')->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $this->assertStringNotContainsString('@', $row['description'] . ' ' . $row['context']);
+        }
     }
 
     public function testWithoutAnEarlyFinishEveryAddressWaitsTheSameRandomTime(): void

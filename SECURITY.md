@@ -63,7 +63,19 @@ appliquées, mots de passe et clés gérés par l'unité déployante.
   (`magic_link_send_failed`, the address replaced by `[adresse]` in the error), never shown: answering it would make
   the form an account oracle whenever mail is failing, a state an outsider may be able to cause (relay refusals, an
   exhausted sending quota). `Core\Security\PasswordResetService::requestReset()` follows the same rule. Only the
-  per-address rate limit answers otherwise, and it counts unknown addresses exactly like known ones.
+  per-address rate limit answers otherwise, and it counts unknown addresses exactly like known ones. **What became of
+  each request is journaled, never answered** (issue #1458), with the same three outcomes for both mechanisms, after
+  the answer and without the address: `magic_link_email_sent` / `password_reset_email_sent`,
+  `magic_link_no_account_found` / `password_reset_no_account_found`, `magic_link_send_failed` /
+  `password_reset_send_failed`. A request the hourly limit refuses writes `login_request_throttled` (`security`,
+  context `mechanism`: `magic_link` or `password_reset`) **once per address and per hour**, not once per attempt: the
+  aggregation key is the address's blind index, kept in `login_request_throttle_notices` (one row per mechanism and
+  index, claimed by a conditional `UPDATE` or its unique index, so concurrent refusals write one line) and purged with
+  the expired magic links — never the address, and never in the line, which carries no account id either (looking the
+  account up would make a known address cost more than an unknown one). The refusal's answer is unchanged. Every
+  journal write on these two anonymous forms is best-effort: a write that fails is reported to the PHP error log (the
+  class only) and the answer stays the one every address gets; a throttle line that could not be written gives its
+  notice back (`LoginRequestThrottleRepository::release()`), so the next refusal reports instead.
   **The time says nothing either** (issue #1267): the e-mail, the only thing that differs, leaves **after** the answer
   (`Core\Http\AfterResponse`, run by `public/index.php` once the response is sent; `fastcgi_finish_request()` closes
   the connection first), and what is done before it — both address lookups, the hashes, the link row, the journal line
@@ -79,6 +91,31 @@ appliquées, mots de passe et clés gérés par l'unité déployante.
 - **Opening a magic link confirms nothing, and confirming one from another browser takes the requesting window's code** (issue #1099). `GET /auth/verify` only checks the token — nothing is spent or confirmed — and shows a page whose button POSTs the confirmation (§31). From any browser other than the session that asked (`PendingMagicLink::matches()`), that POST must carry the six-digit code shown only in the requesting window (`magic_links.match_code_hash`, hashed like the token; `AuthService::verifyMagicLink()`); a wrong code confirms nothing and the third spends the link (`AuthService::MAX_MATCH_ATTEMPTS`). The attempt is taken before the code is compared, by one guarded `UPDATE` (`MagicLinkRepository::reserveMatchAttempt()`), so parallel requests cannot each slip a guess in while the counter still reads low; and only the request whose `markUsed()` actually flips `used` logs anyone in. Before this, whoever typed somebody else's address at the login form was identified as them the moment the mailbox — or the mail scanner that follows every URL — opened the link: `PendingMagicLink` proved which window asked, never that it was the address's owner. A confirmation from another browser is journaled at `security` level (`magic_link_confirmed_elsewhere`), as are wrong codes. A confirmed link is collected within its fifteen minutes or not at all (`isMagicLinkConfirmed()` and `getUserForConfirmedLink()` re-check `expires_at`), and expired links are purged daily (`Core\Security\Task\PurgeExpiredMagicLinksHandler`) once the rate-limit hour that counts them is over.
 - **Confirming a magic link does not create a session in the browser that opened it.** The POST above proves possession of the emailed token, marks the link used and says so; the session is created in the window that REQUESTED the link, which collects it through the poll endpoint above. A link travels by email and an email is read wherever it is convenient — a shared tablet, a work laptop, somebody else's webmail, a corporate scanner that follows every URL before a human sees it — and each of those used to end up holding a live session for the address. The single exception is the requesting session opening the link itself (`PendingMagicLink::matches()`, the ordinary same-device flow), which grants nothing its own poll was not about to grant. Pinned by `Tests\Integration\MagicLinkWindowIdentityTest`.
 - **A magic link identifies the address it was sent to, and only that address.** A link is stored against the blind index of the address actually submitted; confirming it logs in as *that* address, with its own `user_accounts` row (created on first use, never `is_super_admin`) — a member's confirmed secondary address (`member_emails`) is an identity of its own, never an alias for the account behind that member's primary address. Attaching it to the primary account instead, as it once did, turned every secondary address into a full login for somebody else's account — its role, its credentials, and every member linked to it — and, because the rate limiter counts the submitted index, silently exempted those requests from the 5/hour magic-link limit. The address's access is exactly the members it is currently a `valid` address of; deactivating or deleting it ends the session on its next request through the same `SessionRevalidator` membership check. Pinned end to end by `Tests\Integration\SecondaryEmailLoginIdentityTest`. **One accepted exception to « confirmed here »:** the data migration carries over secondary addresses already confirmed on the old site without a new confirmation (§39). **A `'desk'` row of `member_emails` confers no identity at all** (issue #1100): it only records the status of a member's Desk address, which logs in through `member_years` for the year it is imported in. Reading it as a secondary address let a member's FORMER Desk address — changed in Desk precisely to cut its holder off — keep its login, its access to the member and the health record, and the member's role, once the member had received one mailing. Every lookup reads `'manual'` rows only, and the Desk import deletes the row of an address the member no longer has in any year login reads (`Core\Member\StaleDeskEmailCleanup`). Pinned by `Tests\Integration\FormerDeskAddressAccessTest`.
+- **A login is journaled where access is granted, once, and for all three methods alike** (issue #1458).
+  `AuthController::admit()` is the one door: the active-member gate (`isMemberAuthorized()`), then the session, then
+  `AuthService::recordLogin()` — which stamps `user_accounts.last_login_at` and writes `login_success` (`security`,
+  context `method`: `magic_link`, `password` or `passkey`, the account id, no address). A verified credential is not a
+  login: `PasswordAuthMethod::attempt()` and `AuthService::verifyMagicLink()` used to write `login_success` before the
+  gate, so a former member turned away read as a success, and only the magic link stamped the last login, so the usage
+  statistics counted a weekly password or passkey user as inactive. A credential the gate refuses writes
+  `login_refused_no_active_member` (same context) and grants nothing. The magic link reaches the door from its
+  confirming button (the session that asked) or from the poll that collects it (any other browser) — never both,
+  since the button collects the link — and a confirmed link nobody collects is no login. A signed-in session
+  reconfirming with a link for its own account (« confirmez votre identité ») goes through the same door, renewing
+  its proof rather than its identity, and is journaled by the poll that collects the link. **A rejected passkey
+  assertion writes `passkey_assertion_rejected`** (`Core\Security\WebAuthnService`), with a `reason` from the closed
+  set `Core\Security\PasskeyRejection` — `malformed_request`, `no_pending_challenge`, `challenge_expired`,
+  `unknown_credential`, `wrong_ceremony_type`, `challenge_mismatch`, `origin_mismatch`, `relying_party_mismatch`,
+  `user_not_verified`, `bad_signature`, `counter_regression`, `account_not_found` — and the account the credential
+  belongs to once it is found; never an address, nor the credential id. The visitor's answer is the one it always
+  was, whichever check failed. A body that is not even JSON, answered 400 by the controller before the service reads
+  it, is journaled as `malformed_request` too, without the body. **The record is best-effort; the login is not.**
+  `admit()` writes the line once the session is open, so a journal or `last_login_at` write that fails is reported to
+  the PHP error log (the exception's class, never its message) and the visitor is answered as usual: a sign-in never
+  fails on a journal hiccup, and an error page over a session that is in fact open would be worse than a missing
+  line. The same holds for a refusal's line, for a rejected assertion's, and for a reconfirmation whose session was
+  signed out or renewed meanwhile — `AuthSession::markAuthenticatedNow()` answers that nothing was stamped, and
+  nothing is recorded.
 - **A registration request never hands a login on a child who was already a member** (issue #1518, audit A3-01,
   High). A request's confirmed secondary addresses become `valid` `member_emails` rows — logins on the child's record
   and health record, and the child's role — when the request is linked to its member (`MigrationService::migrate()`).

@@ -100,15 +100,10 @@ class PasswordAuthMethod
         // Success — clear failures
         $this->throttler->clearFailures($blindIndex);
 
-        $this->journalService?->log(
-            'core',
-            'login_success',
-            'security',
-            'Connexion par mot de passe',
-            [],
-            $account->id
-        );
-
+        // No `login_success` here (issue #1458): a right password is not yet
+        // a login — the controller may still refuse an account no active
+        // member is attached to. The line is written where access is
+        // actually granted (AuthController::admit()).
         return ['account' => $account, 'locked_seconds' => 0];
     }
 }

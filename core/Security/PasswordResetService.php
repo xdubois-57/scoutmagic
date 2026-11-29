@@ -34,6 +34,12 @@ class PasswordResetService
     /** The journal event a failed send writes; what the attention points count (issue #1267). */
     public const EVENT_SEND_FAILED = 'password_reset_send_failed';
 
+    /** The reset e-mail left (issue #1458), as `magic_link_email_sent` says of a link. */
+    public const EVENT_EMAIL_SENT = 'password_reset_email_sent';
+
+    /** No account has the address (issue #1458), as `magic_link_no_account_found` says of a link. */
+    public const EVENT_NO_ACCOUNT_FOUND = 'password_reset_no_account_found';
+
     private UserAccountRepository $userRepo;
     private PasswordResetRepository $resetRepo;
     private ?JournalService $journalService = null;
@@ -42,6 +48,7 @@ class PasswordResetService
     /** Whether the last resetPassword() could not remove the addresses it was asked to. */
     private bool $secondaryEmailRemovalFailed = false;
     private ?AfterResponse $afterResponse = null;
+    private LoginRequestThrottleJournal $throttleJournal;
 
     public function __construct(
         private Connection $connection,
@@ -57,6 +64,7 @@ class PasswordResetService
         // The parameter is a seam for the test that plays the loser of a race
         // for the same token; production never passes one.
         $this->resetRepo = $resetRepo ?? new PasswordResetRepository($pdo);
+        $this->throttleJournal = new LoginRequestThrottleJournal(new LoginRequestThrottleRepository($pdo));
     }
 
     public function setJournalService(JournalService $journalService): void
@@ -98,6 +106,13 @@ class PasswordResetService
      * Always completes silently, whether or not the email matches an
      * account — the caller must show the exact same message either way
      * (no enumeration).
+     *
+     * The journal tells the staff what the visitor is not told, in the same
+     * three outcomes as the magic link (issue #1458): `password_reset_email_sent`,
+     * `password_reset_no_account_found`, `password_reset_send_failed` — written
+     * after the answer, like the e-mail, and never with the address. A request
+     * past the hourly limit writes `login_request_throttled`, once per address
+     * and per hour.
      */
     public function requestReset(string $email): void
     {
@@ -105,6 +120,12 @@ class PasswordResetService
         $blindIndex = $this->encryption->blindIndex($normalizedEmail, 'email');
 
         if ($this->resetRepo->countRecentByEmail($blindIndex) >= self::MAX_REQUESTS_PER_HOUR) {
+            $this->journalBestEffort(fn() => $this->throttleJournal->record(
+                $this->journalService,
+                LoginRequestThrottleJournal::MECHANISM_PASSWORD_RESET,
+                $blindIndex
+            ));
+
             return;
         }
 
@@ -115,7 +136,7 @@ class PasswordResetService
 
         $user = $this->userRepo->findByEmail($normalizedEmail);
 
-        $this->journalService?->log(
+        $this->journalBestEffort(fn() => $this->journalService?->log(
             'core',
             'password_reset_requested',
             'info',
@@ -123,16 +144,26 @@ class PasswordResetService
             // See AuthService: the address is already event_log.ip_address.
             [],
             null
-        );
+        ));
 
         // The e-mail is the only thing that differs between an address with an
         // account and one without, so it leaves AFTER the answer (issue #1267,
         // Core\Http\AfterResponse): sent inside the request, the SMTP
         // connection would make an address that has an account answer later.
-        // An address with no account hands over nothing to do, and the wait a
-        // host without early finish adds is the same for both.
+        // So does the journal line saying what became of the request (issue
+        // #1458): an address with no account hands over that line only, and
+        // the wait a host without early finish adds is the same for both.
         if ($user === null) {
-            $this->afterTheAnswer(null);
+            $this->afterTheAnswer(function (): void {
+                $this->journalService?->log(
+                    'core',
+                    self::EVENT_NO_ACCOUNT_FOUND,
+                    'info',
+                    'Demande de réinitialisation de mot de passe pour une adresse sans compte correspondant',
+                    [],
+                    null
+                );
+            });
 
             return;
         }
@@ -165,8 +196,34 @@ class PasswordResetService
                     ['error' => $reason],
                     $userId
                 );
+
+                return;
             }
+
+            $this->journalService?->log(
+                'core',
+                self::EVENT_EMAIL_SENT,
+                'info',
+                'Email de réinitialisation de mot de passe envoyé',
+                [],
+                $userId
+            );
         });
+    }
+
+    /**
+     * A journal write on an anonymous request form is best-effort (issue
+     * #1458): whatever becomes of it, the visitor gets the answer every
+     * address gets. A failure goes to the PHP error log — a fixed sentence
+     * and the class, never the message, which can carry an address.
+     */
+    private function journalBestEffort(\Closure $write): void
+    {
+        try {
+            $write();
+        } catch (\Throwable $e) {
+            error_log('ScoutMagic: ' . self::class . ' could not journal a request (' . $e::class . ').');
+        }
     }
 
     /** Run $work once the answer has been given — at once when nothing was wired. */
@@ -174,7 +231,9 @@ class PasswordResetService
     {
         if ($this->afterResponse === null) {
             if ($work !== null) {
-                $work();
+                // Inside the request, it is as best-effort as AfterResponse
+                // makes it after the answer: the answer stays the same.
+                $this->journalBestEffort($work);
             }
 
             return;
