@@ -49,6 +49,7 @@ use Modules\News\Service\FormService;
 use Modules\News\Service\ResponseService;
 use Modules\News\Service\SeoKeywordService;
 use Modules\News\Task\SendPendingTicketsHandler;
+use Modules\News\Task\SendResponseDigestHandler;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\News\NewsTestHelper;
@@ -241,6 +242,23 @@ class NewsIntegrationTest extends TestCase
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertStringContainsString('Article', $response->getBody());
+    }
+
+    /**
+     * Opening the management page arms nothing (issue #1594): the daily
+     * digest chain is started by the scheduler bootstrap, on every request
+     * and every cron pass, whether or not a chief ever comes here.
+     */
+    public function testTheManagementPageSchedulesNoDigest(): void
+    {
+        AuthSession::login($this->chiefAccountId, 'chief@test.com', 'chief');
+
+        $this->newsController->manage(new Request('GET', '/news/manage', [], [], [], []), []);
+
+        $this->assertNull(
+            $this->schedulerService->find('news', 'send_response_digest', SendResponseDigestHandler::REFERENCE),
+            'the page used to be the only thing that started the chain'
+        );
     }
 
     // --- #1359: the summary is read whole; the scheduling badge fits ---

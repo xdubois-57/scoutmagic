@@ -476,12 +476,49 @@ class SchedulerBootstrapTest extends TestCase
         );
     }
 
-    private static function pendingOf(\Core\Scheduler\TaskContext $context, string $taskKey): int
+    /**
+     * The news module's daily response digest was armed by the chiefs'
+     * management page alone (issue #1594), so a unit where nobody ever
+     * opened it never sent one. One seeding pass arms it once, under the
+     * reference its handler re-arms; a second pass arms nothing more; a
+     * site without the module gets none.
+     */
+    public function testTheNewsResponseDigestIsSeededWithoutTheManagementPage(): void
+    {
+        ['context' => $with] = $this->bootstrap(['news']);
+        $this->bootstrap(['news'], $with->connection->getPdo());
+
+        // News is enabled by default, so « without the module » has to be
+        // said in the registry: a row that switches it off.
+        $disabled = DatabaseTestHelper::createTestDatabase();
+        $disabled->exec(
+            "INSERT INTO module_registry (module_id, enabled, installed_version) VALUES ('news', 0, '999.0.0')"
+        );
+        ['context' => $without] = $this->bootstrap([], $disabled);
+
+        $this->assertSame(1, self::pendingOf($with, 'send_response_digest', 'news'), 'armed once, and only once');
+        $this->assertSame(0, self::pendingOf($without, 'send_response_digest', 'news'), 'not armed without the module');
+
+        $reference = $with->connection->getPdo()->query(
+            "SELECT reference FROM scheduled_actions WHERE module_id = 'news' AND task_key = 'send_response_digest'"
+        )->fetchColumn();
+        $this->assertSame(
+            \Modules\News\Task\SendResponseDigestHandler::REFERENCE,
+            $reference,
+            'the reference the handler re-arms under, or the two would never meet'
+        );
+    }
+
+    private static function pendingOf(
+        \Core\Scheduler\TaskContext $context,
+        string $taskKey,
+        string $moduleId = 'finance'
+    ): int
     {
         $stmt = $context->connection->getPdo()->prepare(
-            "SELECT COUNT(*) FROM scheduled_actions WHERE module_id = 'finance' AND task_key = ? AND status = 'pending'"
+            'SELECT COUNT(*) FROM scheduled_actions WHERE module_id = ? AND task_key = ? AND status = \'pending\''
         );
-        $stmt->execute([$taskKey]);
+        $stmt->execute([$moduleId, $taskKey]);
 
         return (int) $stmt->fetchColumn();
     }
