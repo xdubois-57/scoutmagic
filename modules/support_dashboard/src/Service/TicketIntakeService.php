@@ -280,10 +280,16 @@ class TicketIntakeService
             // the URL-scheme rule of §8.49 apply to it too — a payload
             // arriving through this route is no more trusted than one
             // arriving through the statistics route.
+            //
+            // **It does not lift the « sans télémétrie » mark** (issue
+            // #1480): a ticket always carries a report, even from a unit
+            // that switched its telemetry off, so its arrival says nothing
+            // about consent. Only a report on the statistics route does.
             $this->installations->recordReport(
                 $installationRowId,
                 (string) json_encode($statistics),
-                StatisticsIntakeService::denormalize($statistics)
+                StatisticsIntakeService::denormalize($statistics),
+                clearsNoTelemetryMark: false
             );
         }
 

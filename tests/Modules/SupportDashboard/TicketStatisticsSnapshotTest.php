@@ -123,8 +123,49 @@ class TicketStatisticsSnapshotTest extends TestCase
         $this->assertNotNull($installation);
         $this->assertSame('1.0.40', $installation['scoutmagic_version']);
         $this->assertSame(118, (int) $installation['active_members']);
-        // Trust-on-first-use created this row for a ticket; a report
-        // arriving on it clears the « sans télémétrie » mark.
+        // Trust-on-first-use created this row for a ticket, for an
+        // installation that never agreed to report: a report carried BY a
+        // ticket — the sender always attaches one — does not change that.
+        // Only a report on the statistics route does (issue #1480).
+        $this->assertSame(0, (int) $installation['telemetry_enabled']);
+    }
+
+    /**
+     * A unit that switched its telemetry off and opened a ticket stays
+     * marked « Sans télémétrie »: the ticket always carries a report, and
+     * reading that as consent to report would turn a choice into a silence
+     * the dashboard calls « Obsolète » fourteen days later (issue #1480).
+     * Every ticket after the first leaves it alone too.
+     */
+    public function testAReportCarriedByATicketNeverClearsTheNoTelemetryMark(): void
+    {
+        $this->sendTicket($this->report());
+        $this->sendTicket($this->report(['usage' => ['active_members' => 130]]));
+
+        $installation = $this->installations->findByInstallationId('unite-de-test');
+
+        $this->assertNotNull($installation);
+        $this->assertSame(0, (int) $installation['telemetry_enabled'], 'still « Sans télémétrie »');
+        // The ticket's report still brought the row up to date, which is
+        // the other half of the contract.
+        $this->assertSame(130, (int) $installation['active_members']);
+    }
+
+    /** The other direction: a unit that does report keeps reporting when it opens a ticket. */
+    public function testATicketFromAUnitThatReportsLeavesItReporting(): void
+    {
+        $id = $this->installations->register(
+            'unite-de-test',
+            password_hash(self::SECRET, PASSWORD_DEFAULT),
+            '',
+            [],
+            true
+        );
+
+        $this->sendTicket($this->report());
+
+        $installation = $this->installations->findById($id);
+        $this->assertNotNull($installation);
         $this->assertSame(1, (int) $installation['telemetry_enabled']);
     }
 

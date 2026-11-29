@@ -142,14 +142,26 @@ class SupportInstallationRepository
      * last value it happened to know.
      *
      * @param array<string, mixed> $denormalized
+     * @param bool $clearsNoTelemetryMark whether this report lifts the
+     *   « sans télémétrie » mark of a row a first ticket registered. True
+     *   for a report on the statistics route: the unit now reports for
+     *   itself, so a row that kept saying otherwise would be lying from
+     *   then on (roadmap IT-24). False for the report a ticket carries
+     *   (issue #1480): the sender attaches one to every ticket, even from a
+     *   unit that switched its telemetry off, so it says nothing about
+     *   consent — lifting the mark on it turned the unit's choice into a
+     *   silence the dashboard called « Obsolète » fourteen days later.
      */
-    public function recordReport(int $id, string $rawPayload, array $denormalized): void
-    {
-        // A report arriving on a row that was created for a ticket clears
-        // the « sans télémétrie » mark: the reason for it has gone, and a
-        // row that keeps saying so would be lying from the second report
-        // onwards (roadmap IT-24).
-        $assignments = ['payload = ?', 'last_received_at = ?', 'telemetry_enabled = 1'];
+    public function recordReport(
+        int $id,
+        string $rawPayload,
+        array $denormalized,
+        bool $clearsNoTelemetryMark = true
+    ): void {
+        $assignments = ['payload = ?', 'last_received_at = ?'];
+        if ($clearsNoTelemetryMark) {
+            $assignments[] = 'telemetry_enabled = 1';
+        }
         $values = [$rawPayload, (new \DateTimeImmutable())->format('Y-m-d H:i:s')];
 
         foreach ($denormalized as $column => $value) {

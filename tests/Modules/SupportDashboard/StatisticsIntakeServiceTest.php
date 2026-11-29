@@ -154,6 +154,33 @@ class StatisticsIntakeServiceTest extends TestCase
         $this->assertSame(142, (int) $row['active_members']);
     }
 
+    /**
+     * The statistics route is the one thing that lifts the « Sans
+     * télémétrie » mark a first ticket left on the row (issue #1480): the
+     * unit now reports for itself, which is what the mark said it did not.
+     */
+    public function testAReportOnTheStatisticsRouteLiftsTheNoTelemetryMarkAFirstTicketLeft(): void
+    {
+        $this->installations->register(
+            self::INSTALLATION_ID,
+            password_hash(self::SECRET, PASSWORD_DEFAULT),
+            '',
+            [],
+            false,
+            false
+        );
+        $before = $this->installations->findByInstallationId(self::INSTALLATION_ID);
+        $this->assertNotNull($before);
+        $this->assertSame(0, (int) $before['telemetry_enabled'], 'premise: the row is marked');
+
+        $this->assertTrue($this->receive($this->payload())->accepted);
+
+        $after = $this->installations->findByInstallationId(self::INSTALLATION_ID);
+        $this->assertNotNull($after);
+        $this->assertSame(1, (int) $after['telemetry_enabled'], 'the unit reports now');
+        $this->assertSame(1, (int) $after['established'], 'and, as before, it is established');
+    }
+
     public function testASecondReportWithTheSameSecretIsAcceptedAndOverwrites(): void
     {
         $this->receive($this->payload());
