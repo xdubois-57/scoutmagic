@@ -13,6 +13,30 @@
            (design.md §7.3) — no « Retour » button here. #}
         <div class="alert alert-danger">{{ error }}</div>
     {% else %}
+        {% if result.failedSteps is not empty %}
+            {# The statement committed; only what follows it failed (issue
+               #1455). Each step says what is missing and when it is done
+               again, so the treasurer does not import the file twice. #}
+            <div class="alert alert-warning">
+                <p class="mb-2">
+                    Les mouvements de ce relevé sont bien importés, mais une étape qui suit l'import n'a pas abouti :
+                </p>
+                <ul class="mb-0">
+                    {% for step in result.failedSteps %}
+                        <li>
+                            {% if step == 'reconcile' %}
+                                le rapprochement des paiements avec les créances — il est refait automatiquement cette nuit ;
+                            {% elseif step == 'receipt_matching' %}
+                                l'association des reçus en attente à ces mouvements — elle sera retentée au prochain import de ce compte ;
+                            {% else %}
+                                la catégorisation automatique des nouveaux mouvements — elle repart au prochain import qui apporte de nouveaux mouvements, ou avec « Exécuter les règles » dans la configuration des Finances.
+                            {% endif %}
+                        </li>
+                    {% endfor %}
+                </ul>
+            </div>
+        {% endif %}
+
         {% if result.accounts is empty %}
             <div class="alert alert-warning">
                 Aucun mouvement n'a été importé : aucun IBAN de ce fichier ne correspond à un compte que vous pouvez alimenter.
@@ -71,5 +95,6 @@
         {% endif %}
 
         <a href="/finance/import" class="btn btn-sm btn-outline-secondary">Nouvel import</a>
+        <a href="/finance/import/history" class="btn btn-sm btn-outline-secondary">Historique des imports</a>
     {% endif %}
 {% endblock %}

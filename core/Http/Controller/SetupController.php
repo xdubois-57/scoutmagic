@@ -559,6 +559,12 @@ class SetupController extends AbstractController
 
         // Restored: the copy of the unit's data has nothing left to do here.
         $deposit->discard();
+        // A restore finishes the wizard exactly as « Installer » does — the
+        // site is now initialized — so the token goes the same way (#1582).
+        // Left behind, it would be a live credential again the day a full
+        // reset removes secrets.enc and the gate reopens. A failure is
+        // journalled by the helper and shown on Santé de l'hébergement.
+        $result['token_deleted'] = $this->deleteTokenFileWithWarning();
 
         return $this->json($result);
     }
@@ -2379,6 +2385,11 @@ class SetupController extends AbstractController
      * token verification (which only unlocks the form), matching
      * bootstrap.php's own framing of token.php as gating the whole wizard,
      * not just its first screen.
+     *
+     * Every path that finishes the wizard calls it: handleFirstTimeSetup()
+     * and restorePortable() (#1582 — a restore used to leave the token
+     * behind, to become valid again once a full reset de-initialized the
+     * site).
      */
     private function deleteTokenFileWithWarning(): bool
     {

@@ -611,33 +611,45 @@ class ResponseService
             $memberYearId = null;
         }
 
-        if ($this->hasAlreadyResponded($form, $userAccountId, $memberYearId)) {
-            throw new NewsException('Vous avez déjà répondu à ce formulaire.');
-        }
-
         $memberOptions = $form->access === NewsForm::ACCESS_IDENTIFIED
             ? $this->resolveMemberOptions($userEmail, $scoutYearId)
             : [];
         $normalizedAnswers = $this->validateAndNormalizeAnswers($fields, $answers, $memberOptions, null);
         $total = $this->computeTotalOrRefuse($fields, $normalizedAnswers);
 
-        // The double submission, which no rule above catches on a form
-        // that accepts any number of answers: a second click while the
-        // first request is in flight, a refresh, an application woken
-        // from the background. On a paying form that was a second
-        // response, a second receivable and a second ticket. An identical
-        // answer from the same address inside the window is the SAME
-        // submission, so it gets that submission's own response back
-        // rather than a new one — a family legitimately answering twice
-        // for two children types something different, and a minute later
-        // is a new submission whatever they type.
-        $duplicate = $this->findRecentIdenticalResponse($form, $contactEmail, $normalizedAnswers);
-        if ($duplicate !== null) {
-            return $duplicate;
-        }
-
         $this->responseRepository->beginTransaction();
         try {
+            // The form's row first, and before any plain read (#1507): two
+            // submissions of one form now pass the two checks below one
+            // after the other, the second seeing what the first wrote.
+            // Checked before the transaction, a double click or two tabs
+            // both passed them, and a paying form got two responses, two
+            // receivables and two tickets. Taken first, the lock also comes
+            // before the transaction's snapshot on MySQL/MariaDB, so the
+            // reads that follow see the competing response once it is
+            // committed.
+            $this->responseRepository->lockForm($form->id);
+
+            if ($this->hasAlreadyResponded($form, $userAccountId, $memberYearId)) {
+                throw new NewsException('Vous avez déjà répondu à ce formulaire.');
+            }
+
+            // The double submission, which no rule above catches on a form
+            // that accepts any number of answers: a second click while the
+            // first request is in flight, a refresh, an application woken
+            // from the background. An identical answer from the same
+            // address inside the window is the SAME submission, so it gets
+            // that submission's own response back rather than a new one —
+            // a family legitimately answering twice for two children types
+            // something different, and a minute later is a new submission
+            // whatever they type.
+            $duplicate = $this->findRecentIdenticalResponse($form, $contactEmail, $normalizedAnswers);
+            if ($duplicate !== null) {
+                $this->responseRepository->commit();
+
+                return $duplicate;
+            }
+
             $held = $this->lockNumberFields($fields);
             foreach ($fields as $field) {
                 if ($field->capacityMax === null) {

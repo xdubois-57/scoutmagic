@@ -54,18 +54,32 @@ class CampaignNotificationService
         private MemberAccountResolver $memberAccounts,
         private MemberService $members,
         private MemberYearRepository $memberYears,
-        private ?NotificationService $notifications = null
+        private ?NotificationService $notifications = null,
+        private FinanceJournal $journal = new FinanceJournal()
     ) {
     }
 
     /**
      * Tells every family with something still owed on this campaign.
      *
+     * Journaled once, with the campaign and the count of accounts
+     * (`campaign_families_notified`, issue #1455) — zero included: the
+     * gesture was made, and nobody hearing of it is the answer support
+     * looks for. Core's own `notification_sent` lines name no campaign.
+     *
      * @return int the number of accounts notified — what the flash
      *         message says, because "les familles sont prévenues" without
      *         a count hides the case where nobody could be reached
      */
     public function notifyFamilies(Campaign $campaign, ?int $actorAccountId): int
+    {
+        $notified = $this->dispatchToFamilies($campaign, $actorAccountId);
+        $this->journal->campaignFamiliesNotified($campaign->id, $notified, $actorAccountId);
+
+        return $notified;
+    }
+
+    private function dispatchToFamilies(Campaign $campaign, ?int $actorAccountId): int
     {
         if ($this->notifications === null) {
             return 0;

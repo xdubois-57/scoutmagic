@@ -423,6 +423,42 @@ final class ReceivablePaymentTest extends TestCase
         );
     }
 
+    /**
+     * Rental's « Rapprocher » and « Détacher » are hand-made allocation
+     * changes: one `allocation_changed` line each, by the account that made
+     * it, with the cents it moved (issue #1455) — and none for a refused
+     * second try.
+     */
+    public function testDetachingIsJournaledByWhoeverDetachedIt(): void
+    {
+        $id = $this->receivable(62200, '0909337554');
+        $credit = $this->movement('2027-03-14', 300.00, 'Sinistre', 'ETHIAS SA');
+        $this->api->reconcilePayment('rental', $id, $credit, 30000, $this->since, 7);
+
+        $this->api->detachPayment('rental', $id, $credit, 7);
+        try {
+            $this->api->detachPayment('rental', $id, $credit, 7);
+        } catch (FinanceException) {
+            // Refused: nothing left to detach.
+        }
+
+        $lines = $this->pdo->query(
+            "SELECT level, user_account_id, description, context FROM event_log WHERE category = 'finance' "
+            . "AND event_type = 'allocation_changed' ORDER BY id"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(2, $lines);
+        foreach (['allocate', 'detach'] as $i => $action) {
+            $this->assertSame('info', $lines[$i]['level']);
+            $this->assertSame(7, (int) $lines[$i]['user_account_id']);
+            $this->assertSame(
+                ['action' => $action, 'transaction_id' => $credit, 'receivable_id' => $id, 'amount_cents' => 30000],
+                json_decode((string) $lines[$i]['context'], true)
+            );
+            $this->assertStringNotContainsString('ETHIAS', $lines[$i]['description'] . $lines[$i]['context']);
+            $this->assertStringNotContainsString('0909337554', $lines[$i]['description'] . $lines[$i]['context']);
+        }
+    }
+
     public function testDetachingTwiceRemovesItOnce(): void
     {
         $id = $this->receivable(62200, '0909337554');

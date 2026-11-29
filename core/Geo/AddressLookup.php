@@ -15,11 +15,12 @@ namespace Core\Geo;
  * nothing. The form now tells the chief which one it is:
  *
  * - FOUND: `$point` is set.
- * - NOT_FOUND: Nominatim does not know this line (or could not be reached
- *   — GeocodingService cannot tell the two apart), or the line is too short
- *   or too long to mean a place.
+ * - NOT_FOUND: Nominatim answered, validly, that it does not know this
+ *   line, or the line is too short or too long to mean a place.
  * - UNAVAILABLE: the site-wide slot stayed busy past the bounded wait, or
- *   the database failed; nothing was sent.
+ *   the database failed, and nothing was sent; or Nominatim was asked and
+ *   gave no valid answer — no response, a refusal, a server error (issue
+ *   #1491). Never cached.
  * - SUPERSEDED: the same account asked for another address while this one
  *   was waiting its turn; nothing was sent, and the newer request is the
  *   one that answers.

@@ -7,6 +7,7 @@ namespace Tests\Modules\Camps\Task;
 use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\Database\Connection;
+use Core\Geo\GeocodingService;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
@@ -23,12 +24,15 @@ use Tests\Modules\Camps\CampsTestHelper;
  * A place that never appears on the map used to have no explanation
  * anywhere.
  *
- * The refusal is stamped and deliberately never retried — otherwise an
+ * An « unknown » answer is stamped and deliberately never retried — otherwise an
  * address Nominatim cannot make sense of would be re-sent on every single
  * run, for ever, blocking the queue behind it. That design is right, and
  * it is exactly what made the silence permanent: one attempt, no result,
  * no trace, and « pourquoi mes lieux ne sont pas sur la carte » with
  * nothing to answer it.
+ *
+ * An UNAVAILABLE service is the opposite case (issue #1491): nothing is
+ * stamped, the pass stops, one warning says so, and the task retries later.
  *
  * @group database
  */
@@ -92,6 +96,152 @@ class GeocodePlacesHandlerTest extends TestCase
         (new GeocodePlacesHandler())->handle([], $this->taskContext());
 
         $this->assertSame([], (new JournalRepository($this->pdo))->search());
+    }
+
+    /**
+     * @return array<string, array{array{status: int, body: string}|null, string}>
+     */
+    public static function serviceUnavailable(): array
+    {
+        return [
+            'too many requests' => [['status' => 429, 'body' => '<html>Too Many Requests</html>'], '429'],
+            'service unavailable' => [['status' => 503, 'body' => ''], '503'],
+            'no response at all' => [null, 'network'],
+        ];
+    }
+
+    /**
+     * Issue #1491: an outage used to be stamped like an unknown address —
+     * never retried, and journalled as « adresse non reconnue ».
+     *
+     * @param array{status: int, body: string}|null $reply
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('serviceUnavailable')]
+    public function testAnUnavailableServiceMarksNothingAndIsRetriedLater(?array $reply, string $status): void
+    {
+        $places = new PlaceRepository($this->pdo);
+        $first = $places->create('Le pré du fond', 'Rue des Grottes 12', '5580', 'Han-sur-Lesse', 'Belgique', null);
+        $places->create('La ferme', 'Rue de la Ferme 1', '6900', 'Marche-en-Famenne', 'Belgique', null);
+
+        (new GeocodePlacesHandler($this->geocoder($reply), static function (int $us): void {
+        }))->handle([], $this->taskContext());
+
+        $this->assertSame(1, count($this->sent), 'the pass stops at the first unavailability');
+        $this->assertSame($first, $places->findNextToGeocode()?->id, 'not stamped: still first in the queue');
+        $this->assertSame(2, $places->countPendingGeocoding());
+
+        $entries = (new JournalRepository($this->pdo))->search();
+        $this->assertCount(1, $entries, 'one line per pass, never one per place');
+        $this->assertSame('place_geocoding_unavailable', $entries[0]['event_type']);
+        $this->assertSame('warning', $entries[0]['level']);
+        $this->assertSame('camps', $entries[0]['category']);
+        $this->assertSame(
+            ['status' => $status, 'pending' => 2],
+            json_decode((string) $entries[0]['context'], true)
+        );
+        $this->assertStringNotContainsString('Grottes', $entries[0]['description'] . (string) $entries[0]['context']);
+        $this->assertStringNotContainsString('non reconnue', $entries[0]['description']);
+
+        // Retried by the task itself, after the back-off — not five
+        // seconds later, and not on every page load.
+        $rows = $this->pendingRuns();
+        $this->assertCount(1, $rows);
+        $delay = strtotime((string) $rows[0]['run_at']) - time();
+        $this->assertGreaterThan(GeocodingService::RETRY_AFTER_UNAVAILABLE_SECONDS - 60, $delay);
+        $this->assertLessThanOrEqual(GeocodingService::RETRY_AFTER_UNAVAILABLE_SECONDS, $delay);
+    }
+
+    public function testTheNextPassAfterTheServiceIsBackPlacesThePlace(): void
+    {
+        $places = new PlaceRepository($this->pdo);
+        $id = $places->create('Le pré du fond', 'Rue des Grottes 12', '5580', 'Han-sur-Lesse', 'Belgique', null);
+        $quiet = static function (int $us): void {
+        };
+
+        (new GeocodePlacesHandler($this->geocoder(['status' => 503, 'body' => '']), $quiet))
+            ->handle([], $this->taskContext());
+        (new GeocodePlacesHandler($this->geocoder(['status' => 200, 'body' => '[{"lat":"50.12","lon":"5.19"}]']), $quiet))
+            ->handle([], $this->taskContext());
+
+        $this->assertSame(0, $places->countPendingGeocoding());
+        $this->assertSame(50.12, $places->findById($id)?->latitude);
+    }
+
+    public function testAValidEmptyAnswerMarksThePlaceUnknown(): void
+    {
+        $places = new PlaceRepository($this->pdo);
+        $id = $places->create('Le pré du fond', 'Rue des Grottes 12', '5580', 'Han-sur-Lesse', 'Belgique', null);
+
+        (new GeocodePlacesHandler($this->geocoder(['status' => 200, 'body' => '[]']), static function (int $us): void {
+        }))->handle([], $this->taskContext());
+
+        $this->assertSame(0, $places->countPendingGeocoding(), 'an answer is stamped, and not asked again');
+        $this->assertNull($places->findById($id)?->latitude);
+        $entries = (new JournalRepository($this->pdo))->search();
+        $this->assertCount(1, $entries);
+        $this->assertSame('camps_place_not_geocoded', $entries[0]['event_type']);
+        $this->assertSame([], $this->pendingRuns(), 'nothing left: the chain ends');
+    }
+
+    public function testAResultRecordsTheCoordinates(): void
+    {
+        $places = new PlaceRepository($this->pdo);
+        $id = $places->create('Le pré du fond', 'Rue des Grottes 12', '5580', 'Han-sur-Lesse', 'Belgique', null);
+
+        (new GeocodePlacesHandler(
+            $this->geocoder(['status' => 200, 'body' => '[{"lat":"50.123456","lon":"5.198765"}]']),
+            static function (int $us): void {
+            }
+        ))->handle([], $this->taskContext());
+
+        $place = $places->findById($id);
+        $this->assertSame(50.123456, $place?->latitude);
+        $this->assertSame(5.198765, $place?->longitude);
+        $this->assertFalse((bool) $place?->coordinatesAreManual);
+        $this->assertSame(0, $places->countPendingGeocoding());
+        $this->assertSame([], (new JournalRepository($this->pdo))->search());
+    }
+
+    /** @var list<string> */
+    private array $sent = [];
+
+    /**
+     * The real geocoder, minus the wire: every request answers $reply.
+     *
+     * @param array{status: int, body: string}|null $reply
+     */
+    private function geocoder(?array $reply): GeocodingService
+    {
+        $sent = &$this->sent;
+
+        return new class ($reply, $sent) extends GeocodingService {
+            /**
+             * @param array{status: int, body: string}|null $reply
+             * @param list<string> $sent
+             */
+            public function __construct(private ?array $reply, private array &$sent)
+            {
+                parent::__construct('https://unit.test');
+            }
+
+            protected function fetch(string $url): ?array
+            {
+                $this->sent[] = $url;
+
+                return $this->reply;
+            }
+        };
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function pendingRuns(): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT * FROM scheduled_actions WHERE module_id = 'camps' AND task_key = ? AND status = 'pending'"
+        );
+        $stmt->execute([GeocodePlacesHandler::TASK_KEY]);
+
+        return $stmt->fetchAll(\PDO::FETCH_ASSOC);
     }
 
     private function taskContext(): TaskContext

@@ -24,6 +24,7 @@ use Modules\Finance\Service\CampaignReminderService;
 use Modules\Finance\Service\CampaignOverviewService;
 use Modules\Finance\Service\CampaignService;
 use Modules\Finance\Api\FinanceException;
+use Modules\Finance\Service\FinanceJournal;
 use Modules\Finance\Service\FinanceService;
 use Modules\Finance\Service\PaymentLabelService;
 use Modules\Finance\Service\ReceivableAllocationService;
@@ -54,7 +55,8 @@ class CampaignController extends AbstractController
         private FinanceService $financeService,
         private ReceivableAllocationService $allocationService,
         private PaymentLabelService $paymentLabelService,
-        private ScoutYearService $scoutYears
+        private ScoutYearService $scoutYears,
+        private FinanceJournal $journal = new FinanceJournal()
     ) {
     }
 
@@ -411,7 +413,12 @@ class CampaignController extends AbstractController
                 $this->allocationService->cancelWaiver($receivableId, $role);
                 FlashMessage::set('success', "L'abandon a été annulé.");
             } else {
-                $this->allocationService->waive($receivableId, $role, AuthSession::getUserAccountId());
+                $actor = AuthSession::getUserAccountId();
+                $this->allocationService->waive($receivableId, $role, $actor);
+                // Journaled once it has returned, as on « Paiements à
+                // traiter » (ReconciliationController): a refusal above
+                // throws before anything is written.
+                $this->journal->allocationChanged(FinanceJournal::ACTION_WAIVE, null, $receivableId, null, $actor);
                 FlashMessage::set('success', 'La créance a été abandonnée.');
             }
         } catch (FinanceException $e) {

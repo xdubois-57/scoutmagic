@@ -139,11 +139,11 @@ final class AddressLocatorOnMysqlTest extends TestCase
                 parent::__construct('https://unit.test');
             }
 
-            public function geocodeLine(?string $line): ?array
+            public function geocodeLine(?string $line): \Core\Geo\GeocodingResult
             {
                 $this->sent[] = (string) $line;
 
-                return ['latitude' => 50.1234, 'longitude' => 4.5678];
+                return \Core\Geo\GeocodingResult::found(new \Core\Geo\GeoPoint(50.1234, 4.5678));
             }
         };
 

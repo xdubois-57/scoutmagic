@@ -7,6 +7,7 @@ namespace Tests\Modules\Covoiturage\Task;
 use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\Database\Connection;
+use Core\Geo\GeocodingService;
 use Core\Geo\GeoPoint;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
@@ -21,7 +22,8 @@ use Tests\Modules\Covoiturage\CovoiturageTestHelper as H;
 
 /**
  * The geocoding task's decisions — nothing here reaches Nominatim: every
- * case below either has nothing to send or is switched off.
+ * case below either has nothing to send, is switched off, or is answered
+ * by a geocoder whose fetch() is replaced.
  */
 #[\PHPUnit\Framework\Attributes\Group('database')]
 final class GeocodeCarpoolsHandlerTest extends TestCase
@@ -85,5 +87,92 @@ final class GeocodeCarpoolsHandlerTest extends TestCase
         $this->assertNull($carpools->findById($id)?->point);
         $journal = (string) json_encode($this->pdo->query('SELECT * FROM event_log')->fetchAll(\PDO::FETCH_ASSOC));
         $this->assertStringContainsString('carpool_not_geocoded', $journal);
+    }
+
+    /**
+     * Issue #1491: an outage is not an answer. Nothing is stamped, the pass
+     * stops at the first carpool, one warning names the status and the
+     * count, and the task comes back after the back-off.
+     */
+    public function testAnUnavailableServiceStampsNothingAndBacksOff(): void
+    {
+        $carpools = new CarpoolRepository($this->pdo);
+        $first = H::carpool($this->pdo);
+        H::carpool($this->pdo, 12);
+
+        (new GeocodeCarpoolsHandler($this->geocoder(['status' => 429, 'body' => '']), static function (int $us): void {
+        }))->handle([], $this->context());
+
+        $this->assertCount(1, $this->sent);
+        $this->assertSame($first, $carpools->findNextToGeocode()?->id);
+        $this->assertSame(2, $carpools->countPendingGeocoding());
+        $entries = (new JournalRepository($this->pdo))->search();
+        $this->assertCount(1, $entries);
+        $this->assertSame('carpool_geocoding_unavailable', $entries[0]['event_type']);
+        $this->assertSame('warning', $entries[0]['level']);
+        $this->assertSame(['status' => '429', 'pending' => 2], json_decode((string) $entries[0]['context'], true));
+        $this->assertStringNotContainsString('Grottes', $entries[0]['description'] . (string) $entries[0]['context']);
+
+        $stmt = $this->pdo->prepare(
+            "SELECT run_at FROM scheduled_actions WHERE task_key = ? AND status = 'pending'"
+        );
+        $stmt->execute([GeocodeCarpoolsHandler::TASK_KEY]);
+        $delay = strtotime((string) $stmt->fetchColumn()) - time();
+        $this->assertGreaterThan(GeocodingService::RETRY_AFTER_UNAVAILABLE_SECONDS - 60, $delay);
+    }
+
+    public function testAValidEmptyAnswerIsStampedAsUnknown(): void
+    {
+        $carpools = new CarpoolRepository($this->pdo);
+        $id = H::carpool($this->pdo);
+
+        (new GeocodeCarpoolsHandler($this->geocoder(['status' => 200, 'body' => '[]']), static function (int $us): void {
+        }))->handle([], $this->context());
+
+        $this->assertSame(0, $carpools->countPendingGeocoding());
+        $this->assertNull($carpools->findById($id)?->point);
+        $this->assertSame('carpool_not_geocoded', (new JournalRepository($this->pdo))->search()[0]['event_type']);
+    }
+
+    public function testAResultRecordsThePoint(): void
+    {
+        $carpools = new CarpoolRepository($this->pdo);
+        $id = H::carpool($this->pdo);
+
+        (new GeocodeCarpoolsHandler(
+            $this->geocoder(['status' => 200, 'body' => '[{"lat":"50.12","lon":"5.19"}]']),
+            static function (int $us): void {
+            }
+        ))->handle([], $this->context());
+
+        $this->assertSame('50.120000, 5.190000', $carpools->findById($id)?->point?->line());
+        $this->assertSame([], (new JournalRepository($this->pdo))->search());
+    }
+
+    /** @var list<string> */
+    private array $sent = [];
+
+    /** @param array{status: int, body: string}|null $reply */
+    private function geocoder(?array $reply): GeocodingService
+    {
+        $sent = &$this->sent;
+
+        return new class ($reply, $sent) extends GeocodingService {
+            /**
+             * @param array{status: int, body: string}|null $reply
+             * @param list<string> $sent
+             */
+            public function __construct(private ?array $reply, private array &$sent)
+            {
+                parent::__construct('https://unit.test');
+            }
+
+            protected function fetch(string $url): ?array
+            {
+                $this->sent[] = $url;
+
+                return $this->reply;
+            }
+        };
     }
 }
