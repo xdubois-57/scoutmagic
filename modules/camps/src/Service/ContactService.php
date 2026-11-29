@@ -11,6 +11,7 @@ namespace Modules\Camps\Service;
 use Core\Audit\AuditService;
 use Core\Audit\AuditSource;
 use Core\Journal\JournalService;
+use Core\Mail\UnitAddresses;
 use Modules\Camps\Repository\Contact;
 use Modules\Camps\Repository\ContactRepository;
 use Modules\Camps\Support;
@@ -36,7 +37,12 @@ class ContactService
     public function __construct(
         private ContactRepository $contacts,
         private AuditService $audit,
-        private ?JournalService $journal = null
+        private ?JournalService $journal = null,
+        /**
+         * The unit's own addresses, which no contact may carry (issue
+         * #1519). Null: none known.
+         */
+        private ?UnitAddresses $unitAddresses = null
     ) {
     }
 
@@ -273,6 +279,14 @@ class ContactService
         }
         if ($email !== null && filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
             throw new CampsException('Cette adresse e-mail n\'est pas une adresse valide.');
+        }
+        // A contact's address files its mail on the stay: one of the
+        // unit's own would file the unit's correspondence there (issue
+        // #1519, the rule `Modules\Rental` applies since #1106).
+        if ($email !== null && $this->unitAddresses?->contains($email) === true) {
+            throw new CampsException(
+                'Cette adresse est l\'une de celles de l\'unité : elle ne peut pas être celle d\'un contact.'
+            );
         }
 
         $roleKey = Support::clean($fields['role_label'] ?? null);

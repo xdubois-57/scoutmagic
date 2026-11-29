@@ -11385,10 +11385,19 @@ if ($isEnabled('camps')) {
     $campsSectionDescriber = new \Modules\Camps\Service\SectionDescriber($sectionService);
     $campsPlaceService = new \Modules\Camps\Service\PlaceService($campsPlaceRepo, $auditService);
     $campsCampService = new \Modules\Camps\Service\CampService($campsCampRepo, $auditService, $campsPlaceRepo);
+    // No contact may carry one of the unit's own addresses (issue #1519):
+    // the same rule, and the same class, as a renter's other addresses.
+    $campsUnitAddresses = new \Core\Mail\UnitAddresses(
+        $settingService,
+        static fn(): array => $inboundMailForOthers?->probeAddressesFor(
+            \Modules\Camps\Mail\CampsMessageConsumer::CONSUMER_ID
+        ) ?? []
+    );
     $campsContactService = new \Modules\Camps\Service\ContactService(
         $campsContactRepo,
         $auditService,
-        $journalService
+        $journalService,
+        $campsUnitAddresses
     );
     $campsDocumentService = new \Modules\Camps\Service\DocumentService(
         $campsDocumentRepo,
@@ -11667,7 +11676,8 @@ if ($isEnabled('camps')) {
                             $pdo,
                             $notificationService
                         )
-                    )
+                    ),
+                    $campsUnitAddresses
                 )
         );
     }

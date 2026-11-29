@@ -67,6 +67,40 @@ class ContactServiceTest extends TestCase
         $this->service->validate(['email' => 'pas-une-adresse']);
     }
 
+    /**
+     * Issue #1519: a contact's address files its mail on the stay, so one
+     * of the unit's own would file the unit's correspondence there — the
+     * rule a renter's other addresses follow (`Core\Mail\UnitAddresses`).
+     */
+    public function testOneOfTheUnitsOwnAddressesIsRefused(): void
+    {
+        $service = new ContactService(
+            $this->contacts,
+            $this->audit,
+            null,
+            new \Core\Mail\UnitAddresses(null, static fn(): array => ['camps@unite.example'])
+        );
+
+        foreach (['camps@unite.example', 'Camps+sejour@Unite.example'] as $address) {
+            try {
+                $service->create(1, ['email' => $address], 7);
+                $this->fail('A unit address became a contact: ' . $address);
+            } catch (CampsException $e) {
+                $this->assertSame(
+                    'Cette adresse est l\'une de celles de l\'unité : elle ne peut pas être celle d\'un contact.',
+                    $e->getMessage()
+                );
+            }
+        }
+        $this->assertSame([], $this->contacts->findByCamp(1));
+
+        $id = $service->create(1, ['email' => 'fermier@example.org'], 7);
+        $contact = $this->contacts->findById($id);
+        $this->assertNotNull($contact);
+        $this->expectException(CampsException::class);
+        $service->update($contact, ['email' => 'camps@unite.example'], 7);
+    }
+
     public function testAnUnknownRoleIsRefused(): void
     {
         $this->expectException(CampsException::class);
