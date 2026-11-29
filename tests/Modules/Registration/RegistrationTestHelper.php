@@ -469,7 +469,8 @@ class RegistrationTestHelper
     public static function passageOptimization(
         \PDO $pdo,
         \Core\Security\EncryptionService $encryption,
-        \Core\Config\SettingService $settingService
+        \Core\Config\SettingService $settingService,
+        ?\Core\Journal\JournalService $journal = null
     ): \Modules\Registration\Service\PassageOptimizationService {
         return new \Modules\Registration\Service\PassageOptimizationService(
             self::passageService($pdo, $encryption),
@@ -480,7 +481,8 @@ class RegistrationTestHelper
             new \Modules\Registration\Repository\SectionTransferRepository($pdo),
             new \Core\Import\MemberYearRepository($pdo),
             $settingService,
-            $pdo
+            $pdo,
+            $journal
         );
     }
 

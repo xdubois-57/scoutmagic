@@ -12898,7 +12898,9 @@ if ($isEnabled('registration')) {
                 $registrationSectionTransferRepo,
                 $memberYearRepo,
                 $settingService,
-                $pdo
+                $pdo,
+                // The two mass gestures say what they did (issue #1499).
+                $journalService
             )
         )
     );

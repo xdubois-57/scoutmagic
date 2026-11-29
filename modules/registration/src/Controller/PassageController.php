@@ -460,7 +460,7 @@ class PassageController extends AbstractController
             (int) $targetYear['id'],
             $method
         );
-        $this->optimizationService->apply($outcome, (int) $targetYear['id']);
+        $this->optimizationService->apply($outcome, (int) $targetYear['id'], AuthSession::getUserAccountId());
 
         return $this->json([
             'success' => true,
@@ -500,7 +500,11 @@ class PassageController extends AbstractController
         [$publicYear, $targetYear] = $this->resolveYears();
         [, $branchChanges] = $this->passagePopulation($publicYear, $targetYear);
 
-        $reassigned = $this->optimizationService->reset($branchChanges, (int) $targetYear['id']);
+        $reassigned = $this->optimizationService->reset(
+            $branchChanges,
+            (int) $targetYear['id'],
+            AuthSession::getUserAccountId()
+        );
 
         return $this->json([
             'success' => true,
