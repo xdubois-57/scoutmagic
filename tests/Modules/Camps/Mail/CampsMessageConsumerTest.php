@@ -67,22 +67,88 @@ class CampsMessageConsumerTest extends TestCase
         ));
     }
 
-    public function testAKnownContactWritingInTheWindowIsClaimed(): void
+    public function testAKnownContactWritingInTheWindowOnTheCampsBoxIsClaimed(): void
     {
         $this->contacts->create($this->campId, 'Mme Lambert', null, 'lambert@example.org', null, null);
 
-        $claim = $this->consumer()->claim($this->message('lambert@example.org'));
+        $claim = $this->consumer()->claim(
+            $this->message('lambert@example.org', 'Bonjour', null, [], self::DEDICATED_MAILBOX)
+        );
 
         $this->assertNotNull($claim);
         $this->assertSame('camp-' . $this->campId, $claim->businessReference);
         $this->assertSame(LinkOrigin::SENDER, $claim->origin);
     }
 
+    /**
+     * Issue #1519: an animateur may type any address into a contact — the
+     * federation, the commune, a parent. On the unit's general box that
+     * address alone must not open the correspondent's mail to every
+     * animateur: it is a proposition, which the camps' screen does not
+     * show and the Staff d'U decides.
+     */
+    public function testAKnownContactWritingOnTheGeneralBoxIsOnlyProposed(): void
+    {
+        $this->contacts->create($this->campId, 'Mme Lambert', null, 'lambert@example.org', null, null);
+
+        $result = $this->consumer()->analyze($this->message('lambert@example.org'));
+
+        $this->assertSame([], $result->links);
+        $this->assertCount(1, $result->candidates);
+        $this->assertSame('camp-' . $this->campId, $result->candidates[0]->businessReference);
+        $this->assertSame('sender_window', $result->candidates[0]->evidenceType);
+        $this->assertStringContainsString('le staff d\'unité confirme', $result->candidates[0]->explanation);
+    }
+
+    /** Issue #1519, after #1121: a forged `From:` naming a contact files nothing, and proposes nothing. */
+    public function testAnUnverifiedSenderIsNeverMatchedByAContactsAddress(): void
+    {
+        $this->contacts->create($this->campId, 'Mme Lambert', null, 'lambert@example.org', null, null);
+
+        foreach ([self::SHARED_MAILBOX, self::DEDICATED_MAILBOX] as $mailboxId) {
+            $result = $this->consumer()->analyze(
+                $this->message('lambert@example.org', 'Bonjour', null, [], $mailboxId, senderVerified: false)
+            );
+
+            $this->assertTrue($result->isEmpty(), (string) $mailboxId);
+        }
+    }
+
+    /**
+     * Issue #1519: adding a contact — or typing an address into one —
+     * never reaches back into the mail collected before, « Relancer
+     * l'analyse » included. Only what was sent after it counts.
+     */
+    public function testAContactAddedAfterAMessageDoesNotFileIt(): void
+    {
+        $before = $this->message('lambert@example.org', 'Bonjour', '2026-06-01', [], self::DEDICATED_MAILBOX);
+        $contactId = $this->contacts->create($this->campId, null, null, 'lambert@example.org', null, null);
+        $this->pdo->exec(
+            "UPDATE camp_contacts SET created_at = '2026-06-02 08:00:00', updated_at = '2026-06-02 08:00:00'"
+        );
+
+        $this->assertTrue($this->consumer()->analyze($before)->isEmpty(), 'the message predates the contact');
+
+        $after = new CandidateMessage(
+            self::DEDICATED_MAILBOX, 'Bonjour', 'lambert@example.org', null, '<later@mail>', null, [],
+            ['camps@unite.be'], new \DateTimeImmutable('2026-06-03'), 'Corps', '',
+            mailboxDedicatedTo: CampsMessageConsumer::CONSUMER_ID,
+            senderVerified: true
+        );
+        $this->assertCount(1, $this->consumer()->analyze($after)->links, 'the message follows the contact');
+
+        // An address typed into a contact that had none is as new as a new contact.
+        $this->pdo->exec("UPDATE camp_contacts SET updated_at = '2026-06-04 08:00:00' WHERE id = " . $contactId);
+        $this->assertTrue($this->consumer()->analyze($after)->isEmpty(), 'the message predates the edit');
+    }
+
     public function testTheSenderMatchIsCaseInsensitive(): void
     {
         $this->contacts->create($this->campId, null, null, 'lambert@example.org', null, null);
 
-        $this->assertNotNull($this->consumer()->claim($this->message('Lambert@Example.ORG')));
+        $this->assertNotNull($this->consumer()->claim(
+            $this->message('Lambert@Example.ORG', 'Bonjour', null, [], self::DEDICATED_MAILBOX)
+        ));
     }
 
     public function testAKnownContactWritingYearsLaterIsNotClaimed(): void
@@ -123,7 +189,9 @@ class CampsMessageConsumerTest extends TestCase
         $this->contacts->create($this->campId, null, null, 'lambert@example.org', null, null);
         $this->contacts->create($cancelled, null, null, 'lambert@example.org', null, null);
 
-        $result = $this->consumer()->analyze($this->message('lambert@example.org'));
+        $result = $this->consumer()->analyze(
+            $this->message('lambert@example.org', 'Bonjour', null, [], self::DEDICATED_MAILBOX)
+        );
 
         $this->assertSame([], $result->candidates);
         $this->assertSame('camp-' . $this->campId, $result->links[0]->businessReference);
@@ -682,15 +750,35 @@ class CampsMessageConsumerTest extends TestCase
         );
 
         $consumer = new CampsMessageConsumer(
-            $this->camps, $this->pdo, $this->encryption, null, notifier: $notifier
+            $this->camps, $this->pdo, $this->encryption, $this->dedicatedTo(self::DEDICATED_MAILBOX),
+            notifier: $notifier
         );
         $consumer->onProposed(
-            $this->unattachedMessage(self::SHARED_MAILBOX),
+            $this->unattachedMessage(self::DEDICATED_MAILBOX),
             [
                 new \Modules\InboundMail\Api\MessageCandidate('camp-' . $this->campId, 'a', 'sender_window', 'x'),
                 new \Modules\InboundMail\Api\MessageCandidate('camp-' . $second, 'b', 'sender_window', 'x'),
                 new \Modules\InboundMail\Api\MessageCandidate('camp-99999', 'c', 'sender_window', 'x'),
             ]
+        );
+    }
+
+    /**
+     * Issue #1519: a proposition on the general box waits for the Staff
+     * d'U, and the camps' screen does not show it. The animateurs are not
+     * told of a decision they can neither see nor make.
+     */
+    public function testAPropositionOnTheGeneralBoxTellsNobody(): void
+    {
+        $notifier = $this->createMock(\Modules\Camps\Mail\CampsMailNotifier::class);
+        $notifier->expects($this->never())->method('proposed');
+
+        (new CampsMessageConsumer(
+            $this->camps, $this->pdo, $this->encryption, $this->dedicatedTo(self::DEDICATED_MAILBOX),
+            notifier: $notifier
+        ))->onProposed(
+            $this->unattachedMessage(self::SHARED_MAILBOX),
+            [new \Modules\InboundMail\Api\MessageCandidate('camp-' . $this->campId, 'a', 'sender_window', 'x')]
         );
     }
 
@@ -1096,7 +1184,13 @@ class CampsMessageConsumerTest extends TestCase
         $this->contacts->create($second, null, null, 'lambert@example.org', null, null);
 
         $result = $this->consumerWithMatcher()->analyze(
-            $this->message('lambert@example.org', 'Confirmation du 20 au 27 juillet 2026')
+            $this->message(
+                'lambert@example.org',
+                'Confirmation du 20 au 27 juillet 2026',
+                null,
+                [],
+                self::DEDICATED_MAILBOX
+            )
         );
 
         $this->assertSame([], $result->candidates);
@@ -1187,7 +1281,13 @@ class CampsMessageConsumerTest extends TestCase
         $llm = new \Tests\Modules\InboundMail\ScriptedLlm('camp-' . $this->campId);
 
         $result = $this->consumerWithMatcher(new \Modules\Camps\Mail\StayChoiceByModel($llm))->analyze(
-            $this->message('lambert@example.org', 'Confirmation du 20 au 27 juillet 2026')
+            $this->message(
+                'lambert@example.org',
+                'Confirmation du 20 au 27 juillet 2026',
+                null,
+                [],
+                self::DEDICATED_MAILBOX
+            )
         );
 
         $this->assertCount(1, $result->links);
@@ -1248,7 +1348,9 @@ class CampsMessageConsumerTest extends TestCase
         $this->assertSame('Marie Lambert', $contacts[0]->name);
         $this->assertSame('Correspondant', $contacts[0]->roleLabel);
 
-        $this->assertCount(1, $consumer->analyze($this->message('epouse@example.org'))->links);
+        $this->assertCount(1, $consumer->analyze(
+            $this->message('epouse@example.org', 'Bonjour', null, [], self::DEDICATED_MAILBOX)
+        )->links);
     }
 
     public function testAManualAssociationRereadsTheRulesWithoutRequeueingTheDeferredPass(): void
@@ -1348,6 +1450,26 @@ class CampsMessageConsumerTest extends TestCase
         $this->assertSame([], $this->contacts->findByCamp($this->campId));
     }
 
+    /**
+     * Issue #1519: the treasurer filed by hand, writing from the unit's own
+     * domain, is a colleague. As a contact, every later message of theirs
+     * would be filed on the stay.
+     */
+    public function testAManualAssociationOfOneOfTheUnitsAddressesTeachesNothing(): void
+    {
+        $consumer = new CampsMessageConsumer(
+            $this->camps, $this->pdo, $this->encryption, null,
+            unitAddresses: new \Core\Mail\UnitAddresses(null, static fn(): array => ['tresorier@unite.be'])
+        );
+
+        $consumer->onLinked(
+            $this->messageFrom('Tresorier+camps@unite.be', null, LinkOrigin::MANUAL),
+            new MessageLink(CampsMessageConsumer::CONSUMER_ID, 'camp-' . $this->campId, LinkOrigin::MANUAL)
+        );
+
+        $this->assertSame([], $this->contacts->findByCamp($this->campId));
+    }
+
     private function messageFrom(
         string $from,
         ?string $name,
@@ -1380,6 +1502,8 @@ class CampsMessageConsumerTest extends TestCase
         int $mailboxId,
         string $from = 'staff@unite.be'
     ): CandidateMessage {
+        $this->contactsPredateTheMail();
+
         return new CandidateMessage(
             mailboxId: $mailboxId,
             subject: $subject,
@@ -1394,17 +1518,30 @@ class CampsMessageConsumerTest extends TestCase
             bodyHtml: '',
             mailboxDedicatedTo: $mailboxId === self::DEDICATED_MAILBOX
                 ? CampsMessageConsumer::CONSUMER_ID
-                : null
+                : null,
+            senderVerified: true
         );
     }
 
+    /**
+     * A received message, its sender vouched for unless said otherwise.
+     *
+     * The contacts this test class creates are written « now », long after
+     * the messages it builds were sent; a contact only counts for the mail
+     * that followed it (issue #1519), so the contacts already there are
+     * dated back first. `testAContactAddedAfterAMessageDoesNotFileIt`
+     * creates its contact after the message, and that one stays recent.
+     */
     private function message(
         string $from,
         string $subject = 'Bonjour',
         ?string $sentAt = null,
         array $references = [],
-        int $mailboxId = self::SHARED_MAILBOX
+        int $mailboxId = self::SHARED_MAILBOX,
+        bool $senderVerified = true
     ): CandidateMessage {
+        $this->contactsPredateTheMail();
+
         return new CandidateMessage(
             $mailboxId,
             $subject,
@@ -1416,7 +1553,16 @@ class CampsMessageConsumerTest extends TestCase
             ['camps@unite.be'],
             new \DateTimeImmutable($sentAt ?? '2026-06-01'),
             'Corps du message',
-            ''
+            '',
+            mailboxDedicatedTo: $mailboxId === self::DEDICATED_MAILBOX ? CampsMessageConsumer::CONSUMER_ID : null,
+            senderVerified: $senderVerified
+        );
+    }
+
+    private function contactsPredateTheMail(): void
+    {
+        $this->pdo->exec(
+            "UPDATE camp_contacts SET created_at = '2025-01-01 00:00:00', updated_at = '2025-01-01 00:00:00'"
         );
     }
 }
