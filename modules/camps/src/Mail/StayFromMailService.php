@@ -182,6 +182,12 @@ class StayFromMailService
         self::SKIP_NO_PLACE =>
             'aucun terrain connu ne correspond, et aucun nom de lieu n\'a pu être lu dans le message',
         self::SKIP_REFUSED => 'la création du séjour a été refusée',
+        self::SKIP_SENDER_UNVERIFIED =>
+            'l\'expéditeur n\'a pas été vérifié par le serveur de réception et n\'est le contact d\'aucun séjour — '
+            . 'le message reste au tri, où « Créer un camp depuis ce message » reste possible',
+        self::SKIP_DAILY_CAP =>
+            'le plafond de séjours créés automatiquement en 24 heures est atteint — '
+            . 'le message reste au tri, où « Créer un camp depuis ce message » reste possible',
         self::SKIP_UNREADABLE =>
             'la pièce jointe n\'a pas pu être lue cette fois-ci (service de lecture indisponible) — '
             . 'le message sera réexaminé automatiquement',
@@ -192,6 +198,26 @@ class StayFromMailService
     public const SKIP_NO_DATES = 'no_dates';
     public const SKIP_NO_PLACE = 'no_place';
     public const SKIP_REFUSED = 'refused';
+
+    /**
+     * A sender nobody vouched for, and no contact of any stay (issue
+     * #1519): anyone who learns the camps box's address would otherwise
+     * fill the list of places, have a model read their text, and send the
+     * animateurs a notification. Decided by the consumer, which knows the
+     * contacts; journalled here with the others.
+     */
+    public const SKIP_SENDER_UNVERIFIED = 'sender_unverified';
+
+    /** The daily ceiling below is reached (issue #1519). */
+    public const SKIP_DAILY_CAP = 'daily_cap';
+
+    /**
+     * How many stays the mail may create on its own in 24 hours (issue
+     * #1519). A unit books a handful of stays a season; a box that would
+     * produce more in a day is being written to by somebody else, and
+     * whatever is past the ceiling waits in the triage for a person.
+     */
+    public const MAX_AUTOMATIC_STAYS_PER_DAY = 5;
 
     /**
      * Not « rien à lire » but « je n'ai pas pu lire ».
@@ -331,6 +357,15 @@ class StayFromMailService
     {
         if (!$this->isAutomatic()) {
             $this->journalSkip($message->id, self::SKIP_NOT_AUTOMATIC);
+
+            return null;
+        }
+
+        // Before anything that costs — a model call, a new place.
+        if ($this->camps->countCreatedFromMailSince(new \DateTimeImmutable('-24 hours'))
+            >= self::MAX_AUTOMATIC_STAYS_PER_DAY
+        ) {
+            $this->journalSkip($message->id, self::SKIP_DAILY_CAP);
 
             return null;
         }

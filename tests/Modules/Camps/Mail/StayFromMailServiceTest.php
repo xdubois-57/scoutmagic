@@ -559,6 +559,59 @@ class StayFromMailServiceTest extends TestCase
         $this->assertSame($campId, json_decode((string) $entry['context'], true)['camp_id']);
     }
 
+    // ── A ceiling on what the mail creates alone (issue #1519) ────────
+
+    /** One stay the mail created on its own, $hoursAgo hours ago. */
+    private function stayCreatedByTheMail(int $hoursAgo, AuditSource $source = AuditSource::Email): void
+    {
+        $placeId = $this->places->create('Lieu ' . $hoursAgo . $source->value, null, null, null, null, null);
+        $campId = $this->camps->create(
+            $placeId, Camp::STAY_SHORT_CAMP, '2028-03-01', '2028-03-02', null,
+            Camp::STATUS_TO_CONFIRM, null, null, null, null, []
+        );
+        $this->audit->record(CampService::ENTITY_TYPE, $campId, 'camp', null, 'x', $source, 'Séjour créé');
+        $stmt = $this->pdo->prepare('UPDATE entity_changes SET created_at = ? WHERE entity_id = ?');
+        $stmt->execute([date('Y-m-d H:i:s', time() - $hoursAgo * 3600), $campId]);
+    }
+
+    /**
+     * Anyone who learns the camps box's address could otherwise fill the
+     * list of places and the animateurs' phones in a night. Past the
+     * ceiling the message waits in the triage, and the model is not asked.
+     */
+    public function testPastTheDailyCeilingTheMailCreatesNothingAndAsksNoModel(): void
+    {
+        for ($i = 0; $i < StayFromMailService::MAX_AUTOMATIC_STAYS_PER_DAY; $i++) {
+            $this->stayCreatedByTheMail(1);
+        }
+        $placesBefore = (int) $this->pdo->query('SELECT COUNT(*) FROM camp_places')->fetchColumn();
+
+        $campId = $this->service($this->llmAnswering('Domaine de Mozet'))->createFrom($this->message());
+
+        $this->assertNull($campId);
+        $this->assertSame([], $this->asked);
+        $this->assertSame($placesBefore, (int) $this->pdo->query('SELECT COUNT(*) FROM camp_places')->fetchColumn());
+        $entry = $this->journalEntry('camps_stay_from_mail_skipped');
+        $this->assertSame('daily_cap', json_decode((string) $entry['context'], true)['reason']);
+        $this->assertStringContainsString('reste au tri', $entry['description']);
+    }
+
+    /** Only the last 24 hours count, and only the stays the mail created alone. */
+    public function testTheCeilingCountsTheMailsOwnCreationsOfTheLastDay(): void
+    {
+        for ($i = 0; $i < StayFromMailService::MAX_AUTOMATIC_STAYS_PER_DAY; $i++) {
+            $this->stayCreatedByTheMail(30);
+            $this->stayCreatedByTheMail(1, AuditSource::Human);
+        }
+        for ($i = 1; $i < StayFromMailService::MAX_AUTOMATIC_STAYS_PER_DAY; $i++) {
+            $this->stayCreatedByTheMail(1);
+        }
+
+        $this->assertNotNull(
+            $this->service($this->llmAnswering('Domaine de Mozet'))->createFrom($this->message())
+        );
+    }
+
     public function testTheJournalNeverNamesTheSenderOrTheSubject(): void
     {
         // A journal entry travels in the diagnostic archive (§8.6): an

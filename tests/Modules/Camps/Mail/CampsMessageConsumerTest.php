@@ -645,8 +645,14 @@ class CampsMessageConsumerTest extends TestCase
 
     // ── The unsorted pile can become a stay (§ camps_auto_create_from_mail)
 
-    private function bookingMessage(string $reference): \Modules\InboundMail\Api\InboundMessage
-    {
+    /**
+     * The farm confirming a booking, its sender vouched for unless said
+     * otherwise: only such a sender may create a stay (issue #1519).
+     */
+    private function bookingMessage(
+        string $reference,
+        bool $senderVerified = true
+    ): \Modules\InboundMail\Api\InboundMessage {
         return new \Modules\InboundMail\Api\InboundMessage(
             id: 55,
             mailboxId: self::DEDICATED_MAILBOX,
@@ -670,7 +676,8 @@ class CampsMessageConsumerTest extends TestCase
                     CampsMessageConsumer::CONSUMER_ID,
                     $reference,
                     LinkOrigin::SENDER
-                )]
+                )],
+            senderVerified: $senderVerified
         );
     }
 
@@ -698,6 +705,53 @@ class CampsMessageConsumerTest extends TestCase
         $this->assertSame(LinkOrigin::PERIOD, $result->links[0]->origin);
     }
 
+    /**
+     * Issue #1519: anybody who learns the camps box's address could fill
+     * the list of places, have the model read their text and notify the
+     * animateurs. A sender nobody vouched for creates nothing; the message
+     * waits in the triage, and the journal says why.
+     */
+    public function testAnUnverifiedSenderNeverCreatesAStay(): void
+    {
+        $stayFromMail = $this->createMock(\Modules\Camps\Mail\StayFromMailService::class);
+        $stayFromMail->method('isAutomatic')->willReturn(true);
+        $stayFromMail->expects($this->never())->method('createFrom');
+        $stayFromMail->expects($this->once())->method('journalSkip')
+            ->with(55, \Modules\Camps\Mail\StayFromMailService::SKIP_SENDER_UNVERIFIED);
+        $notifier = $this->createMock(\Modules\Camps\Mail\CampsMailNotifier::class);
+        $notifier->expects($this->never())->method('stayCreated');
+
+        $consumer = new CampsMessageConsumer(
+            $this->camps, $this->pdo, $this->encryption,
+            $this->dedicatedTo(self::DEDICATED_MAILBOX), null, null, $stayFromMail,
+            notifier: $notifier
+        );
+
+        $this->assertTrue(
+            $consumer->analyzeStored($this->unattachedMessage(self::DEDICATED_MAILBOX, null, false))->isEmpty()
+        );
+    }
+
+    /** A sender the unit already deals with — a contact of one of its stays — still may (issue #1519). */
+    public function testAnUnverifiedSenderWhoIsAContactOfAStayStillCreatesOne(): void
+    {
+        $this->contacts->create($this->campId, null, null, 'Info@Mozet.be', null, null);
+        $stayFromMail = $this->createMock(\Modules\Camps\Mail\StayFromMailService::class);
+        $stayFromMail->method('isAutomatic')->willReturn(true);
+        $stayFromMail->expects($this->once())->method('createFrom')->willReturn($this->campId);
+
+        $consumer = new CampsMessageConsumer(
+            $this->camps, $this->pdo, $this->encryption,
+            $this->dedicatedTo(self::DEDICATED_MAILBOX), null, null, $stayFromMail
+        );
+
+        $this->assertSame(
+            'camp-' . $this->campId,
+            $consumer->analyzeStored($this->unattachedMessage(self::DEDICATED_MAILBOX, null, false))
+                ->links[0]->businessReference
+        );
+    }
+
     public function testTheChiefsAreToldOfAStayCreatedFromAMessage(): void
     {
         $stayFromMail = $this->createStub(\Modules\Camps\Mail\StayFromMailService::class);
@@ -706,7 +760,11 @@ class CampsMessageConsumerTest extends TestCase
         $notifier = $this->createMock(\Modules\Camps\Mail\CampsMailNotifier::class);
         $notifier->expects($this->once())->method('stayCreated')->with(
             $this->callback(fn(Camp $camp): bool => $camp->id === $this->campId),
-            $this->callback(static fn(string $label): bool => str_contains($label, 'juillet 2026'))
+            // The type and the dates the regex read, never the place the
+            // model named from the message (issue #1519): its text is
+            // whatever the sender wrote.
+            $this->callback(static fn(string $label): bool => str_contains($label, 'juillet 2026')
+                && !str_contains($label, 'Mozet'))
         );
 
         $consumer = new CampsMessageConsumer(
@@ -937,9 +995,12 @@ class CampsMessageConsumerTest extends TestCase
     }
 
     /** A stored message with no association at all — the deferred pass's subject. */
-    private function unattachedMessage(int $mailboxId, ?string $bodyText = null): \Modules\InboundMail\Api\InboundMessage
-    {
-        $message = $this->bookingMessage('');
+    private function unattachedMessage(
+        int $mailboxId,
+        ?string $bodyText = null,
+        bool $senderVerified = true
+    ): \Modules\InboundMail\Api\InboundMessage {
+        $message = $this->bookingMessage('', $senderVerified);
 
         return new \Modules\InboundMail\Api\InboundMessage(
             id: $message->id,
@@ -954,7 +1015,8 @@ class CampsMessageConsumerTest extends TestCase
             inReplyTo: $message->inReplyTo,
             sentAt: $message->sentAt,
             bodyText: $bodyText ?? $message->bodyText,
-            bodyHtml: $message->bodyHtml
+            bodyHtml: $message->bodyHtml,
+            senderVerified: $message->senderVerified
         );
     }
 
