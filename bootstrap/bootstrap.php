@@ -212,9 +212,16 @@ function bootstrapLooksLikeSystemRoot(string $dir): bool
 }
 
 /**
- * Decides Layout A ("Natural" — install into the parent, merge public/'s
- * contents into the document root itself) vs Layout B ("Single-tree" —
- * everything goes into the document root, protected by one root .htaccess).
+ * Decides Layout A ("Natural" — install the whole artifact into the parent,
+ * `public/` included, so the document root IS `<parent>/public`) vs Layout B
+ * ("Single-tree" — everything goes into the document root, protected by one
+ * root .htaccess).
+ *
+ * Layout A never merged `public/` into a document root of another name: it
+ * copies the tree into the parent as it is, so a root called `www` or
+ * `public_html` would receive no `index.php`, fail the entry-point check at
+ * the end of the install and cancel it (issue #1599). Such a root takes
+ * layout B, which works for any name, and the reason says why.
  *
  * $docRoot must already be a resolved, real path (realpath()'d by the
  * caller) — this function only reasons about the string, never touches the
@@ -253,6 +260,17 @@ function bootstrapSelectLayout(string $docRoot, callable $writableProbe): array
             'parent' => null,
             'reason' => "Le dossier parent du document root n'est pas accessible en écriture — installation en une "
                 . "seule arborescence dans le document root.",
+        ];
+    }
+
+    if (basename($docRoot) !== 'public') {
+        return [
+            'layout' => 'B',
+            'parent' => null,
+            'reason' => 'La racine web ne s\'appelle pas « public » : l\'installation naturelle y placerait le point '
+                . "d'entrée à côté, dans un dossier « public » qu'elle ne sert pas — installation en une seule "
+                . 'arborescence dans la racine web. Pour l\'installation naturelle, renommez la racine web en '
+                . '« public » dans le dossier d\'installation.',
         ];
     }
 
