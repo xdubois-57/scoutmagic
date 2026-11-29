@@ -486,6 +486,11 @@ class BootstrapStepsTest extends TestCase
         $this->assertFileDoesNotExist($this->tempDir . '/' . \BOOTSTRAP_STATE_FILE);
         $this->assertFalse($state['self_deleted']);
         $this->assertStringContainsString('supprimez-le manuellement', $state['cleanup_warning']);
+        // #1582: it used to say a leftover reinstalls nothing « tant que le
+        // fichier VERSION existe » — untrue in layout A, where VERSION is
+        // in the parent. It names what the file refuses, in either layout.
+        $this->assertStringNotContainsString('VERSION', $state['cleanup_warning']);
+        $this->assertStringContainsString('ne recrée pas token.php', $state['cleanup_warning']);
         $this->assertTrue($state['done']);
     }
 
@@ -504,6 +509,72 @@ class BootstrapStepsTest extends TestCase
         $this->expectExceptionMessageMatches('/token\.php/');
 
         \bootstrapStepToken($this->tempDir, ['gate_passed' => true]);
+    }
+
+    // -------------------------------------------------------------------
+    // Recognising an installation (#1582)
+    // -------------------------------------------------------------------
+
+    public function testAnInstallationIsSeenInALayoutBDocumentRoot(): void
+    {
+        $this->assertFalse(\bootstrapAlreadyInstalled($this->tempDir));
+
+        $this->installedLayoutB();
+
+        $this->assertTrue(\bootstrapAlreadyInstalled($this->tempDir));
+    }
+
+    /**
+     * Layout A, installed by the real steps: the document root is the
+     * parent's public/, and VERSION, core/ and schema/ are one level up.
+     * Checking the document root alone answered « not installed » here,
+     * and a leftover bootstrap.php was an installer again.
+     */
+    public function testAnInstallationIsSeenFromTheDocumentRootOfALayoutAInstall(): void
+    {
+        $source = $this->artifactRoot($this->tempDir . '/source');
+        mkdir($source . '/core', 0755, true);
+        $parent = $this->tempDir . '/parent';
+        $docRoot = $parent . '/public';
+        mkdir($docRoot, 0755, true);
+        $tempDir = $this->tempDir . '/.tmp-fixture';
+        mkdir($tempDir, 0755, true);
+
+        $state = \bootstrapStepInstall($docRoot, [
+            'layout' => 'A',
+            'layout_parent' => $parent,
+            'source_root' => $source,
+            'temp_dir' => $tempDir,
+            'version' => '9.9.9',
+        ]);
+        $state = \bootstrapStepStorage($docRoot, $state);
+        $this->assertFalse(\bootstrapAlreadyInstalled($docRoot), 'no VERSION yet: an install under way');
+        \bootstrapStepFinalize($docRoot, $state);
+
+        $this->assertFileDoesNotExist($docRoot . '/VERSION');
+        $this->assertDirectoryDoesNotExist($docRoot . '/core');
+        $this->assertTrue(\bootstrapAlreadyInstalled($docRoot));
+    }
+
+    /**
+     * On a shared host the parent is the account's home: a VERSION file
+     * there, or a core/ folder, may belong to anything. Only the tree
+     * ScoutMagic installs — the three together — counts.
+     */
+    public function testAForeignVersionFileInTheParentIsNoInstallation(): void
+    {
+        $parent = $this->tempDir . '/home';
+        $docRoot = $parent . '/www';
+        mkdir($docRoot, 0755, true);
+        file_put_contents($parent . '/VERSION', "1.0\n");
+        mkdir($parent . '/core', 0755, true);
+
+        $this->assertFalse(\bootstrapAlreadyInstalled($docRoot));
+
+        mkdir($parent . '/schema', 0755, true);
+        file_put_contents($parent . '/schema/core.sql', "-- core schema\n");
+
+        $this->assertTrue(\bootstrapAlreadyInstalled($docRoot));
     }
 
     // -------------------------------------------------------------------

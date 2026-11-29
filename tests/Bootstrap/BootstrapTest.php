@@ -6,6 +6,7 @@ namespace Tests\Bootstrap;
 
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use ZipArchive;
 
 if (!defined('BOOTSTRAP_TEST')) {
     define('BOOTSTRAP_TEST', true);
@@ -135,6 +136,50 @@ class BootstrapTest extends TestCase
     public function testIsZipSlipRejectsWindowsDriveLetter(): void
     {
         $this->assertTrue(\bootstrapIsZipSlip('C:\\Windows\\System32'));
+    }
+
+    /**
+     * #1582: the refusal read `external_attr` from statIndex(), which never
+     * returns it — so a symbolic link was extracted like any file. Built
+     * here the way an archive made on Unix records one.
+     */
+    public function testExtractionRefusesAnArchiveHoldingASymbolicLink(): void
+    {
+        $zipPath = $this->tempDir . '/link.zip';
+        $zip = new ZipArchive();
+        $zip->open($zipPath, ZipArchive::CREATE);
+        $zip->addFromString('public/index.php', "<?php\n");
+        $zip->addFromString('public/escape', '/etc/passwd');
+        $zip->setExternalAttributesName('public/escape', ZipArchive::OPSYS_UNIX, (0120777 << 16));
+        $zip->close();
+
+        $dest = $this->tempDir . '/out';
+        mkdir($dest);
+        try {
+            \bootstrapExtractZipSafely($zipPath, $dest);
+            $this->fail('a symbolic link was extracted');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('lien symbolique', $e->getMessage());
+        }
+        $this->assertFileDoesNotExist($dest . '/public/index.php', 'refused before anything is written');
+    }
+
+    public function testExtractionKeepsOrdinaryUnixFilesAndDirectories(): void
+    {
+        $zipPath = $this->tempDir . '/plain.zip';
+        $zip = new ZipArchive();
+        $zip->open($zipPath, ZipArchive::CREATE);
+        $zip->addEmptyDir('core');
+        $zip->setExternalAttributesName('core/', ZipArchive::OPSYS_UNIX, (040755 << 16));
+        $zip->addFromString('core/a.php', "<?php\n");
+        $zip->setExternalAttributesName('core/a.php', ZipArchive::OPSYS_UNIX, (0100644 << 16));
+        $zip->close();
+
+        $dest = $this->tempDir . '/out';
+        mkdir($dest);
+        \bootstrapExtractZipSafely($zipPath, $dest);
+
+        $this->assertFileExists($dest . '/core/a.php');
     }
 
     public function testIsZipSlipAcceptsOrdinaryRelativeEntries(): void

@@ -675,7 +675,7 @@
      * What a restore answered, said on the page — the same words for an
      * uploaded and a deposited archive.
      *
-     * @param {{success?: boolean, migrated?: boolean, message?: string}|null} json
+     * @param {{success?: boolean, migrated?: boolean, message?: string, token_deleted?: boolean}|null} json
      * @param {HTMLElement} result
      * @param {HTMLElement} progress
      * @returns {boolean} whether the site was restored
@@ -691,6 +691,13 @@
             progress.textContent = json.migrated === false
                 ? 'La restauration est faite, la mise à jour du schéma se termine en arrière-plan : les premières pages peuvent afficher un écran de mise à jour. Vous pourrez ensuite vous connecter avec vos identifiants habituels.'
                 : 'Vous pouvez maintenant vous connecter avec vos identifiants habituels.';
+            // The wizard's token could not be deleted (#1582): the session
+            // generation was rotated by the restore, so a flash message
+            // would never be seen — say it here, where the operator is.
+            if (json.token_deleted === false) {
+                progress.textContent += ' Attention : token.php n’a pas pu être supprimé automatiquement — '
+                    + 'retirez-le du serveur via FTP pour des raisons de sécurité.';
+            }
             progress.classList.remove('d-none');
             return true;
         }
