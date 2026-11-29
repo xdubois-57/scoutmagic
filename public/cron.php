@@ -4,6 +4,16 @@
  * Cron entry point for scheduled tasks.
  * Usage: php public/cron.php
  * Cron: * * * * * /usr/bin/php /path/to/public/cron.php
+ *
+ * Silent on stdout in normal operation, from the first line to the last
+ * (#1508): most hosts mail whatever a cron job prints to the account
+ * holder, and the documented crontab line redirects nothing, so one line
+ * here is one email per pass — hundreds a day, until the operator learns
+ * to ignore that mailbox or switches the cron off. What a pass did is
+ * already where people look for it: the journal, Santé du cron (the
+ * heartbeat and 'cron_last_run' stamps) and the Actions planifiées screen.
+ * A real error still reaches stderr, which PHP itself writes to.
+ * Tests\Architecture\CronEntryPointIsSilentTest keeps it that way.
  */
 
 declare(strict_types=1);
@@ -103,7 +113,9 @@ $secretManager = new SecretManager(
 );
 
 if (!$secretManager->isInitialized()) {
-    echo "Site not initialized.\n";
+    // Normal before « Installer »: the installation guide has the crontab
+    // configured first, so this runs every minute until then. Silent — the
+    // setup page's cron gate reads the heartbeat written above instead.
     exit(1);
 }
 
@@ -526,7 +538,7 @@ scoutmagicBootstrapScheduler(
 // it. The reasoning about the budget, and the pass itself, live in
 // Database\DeploymentMigration — a seam a test can reach, which an inline
 // block in a cron script is not.
-$migrationResult = DeploymentMigration::run($connection, dirname(__DIR__));
+DeploymentMigration::run($connection, dirname(__DIR__));
 
 // Housekeeping: close update_history rows left at 'pending' that no
 // scheduled action is ever going to start. 'pending' is the one
@@ -536,15 +548,12 @@ AbandonedInstallSweeper::sweep(
     new SchedulerRepository($pdo)
 );
 
-if (!$migrationResult->complete) {
-    // Not an error: the next cron pass resumes from the checkpoint. Said
-    // out loud because a silent partial migration is exactly what made
-    // the original incident hard to see.
-    echo "Schema migration incomplete, resuming on the next pass.\n";
-}
+// Its result goes unsaid on purpose (#1508): an incomplete migration is
+// not an error, the next pass resumes from the checkpoint and the schema
+// hash stays unsaved until it finishes. See the header of this file.
 
 // Process overdue tasks
-$processed = $runner->processOverdue();
+$runner->processOverdue();
 
 // What THIS PHP can execute (#700): the web PHP of a shared host is often
 // sandboxed without a shell while the CLI running this crontab is not, and
@@ -556,7 +565,7 @@ $processed = $runner->processOverdue();
 
 // Cleanup old journal entries
 $retentionDays = (int) ($settingService->get('journal_retention_days') ?: '730');
-$deleted = $journalService->cleanup($retentionDays);
+$journalService->cleanup($retentionDays);
 
 // Same rhythm, same reason: bots probing /login and PDF previews both
 // leave artifacts nothing else ever deletes (see
@@ -566,10 +575,6 @@ $deleted = $journalService->cleanup($retentionDays);
 // A portable archive deposited for a restore that never happened (#719):
 // a full copy of a unit's data, gone after a week untouched.
 (new \Core\Maintenance\Portable\DepositedArchive(dirname(__DIR__)))->purgeAbandoned(time());
-
-if ($processed > 0 || $deleted > 0) {
-    echo "Processed {$processed} task(s), deleted {$deleted} old journal entry/entries.\n";
-}
 
 // The pass got to the end: the one stamp written AFTER the work. Last on
 // purpose — everything above, the tasks, the probes and the purges, is

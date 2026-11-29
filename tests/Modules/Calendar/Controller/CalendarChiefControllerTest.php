@@ -222,6 +222,21 @@ class CalendarChiefControllerTest extends TestCase
         $this->assertStringContainsString('Calendrier', $response->getBody());
     }
 
+    /** #1511: the dialog's fields say their limit, the columns' own. */
+    public function testTheEventDialogCarriesTheColumnsLengths(): void
+    {
+        $body = (string) $this->controller->index(new Request('GET', '/chefs/calendar', [], [], [], []), [])->getBody();
+
+        $this->assertMatchesRegularExpression(
+            '/id="event-title"[^>]*maxlength="200"|maxlength="200"[^>]*id="event-title"/',
+            $body
+        );
+        $this->assertMatchesRegularExpression(
+            '/id="event-location"[^>]*maxlength="255"|maxlength="255"[^>]*id="event-location"/',
+            $body
+        );
+    }
+
     // ── The default location (issue #497) ───────────────────────────────
 
     private function defaultLocationOnThePage(): string

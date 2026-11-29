@@ -70,6 +70,7 @@
                                 {% include 'partials/form_field.html.twig' with {
                                     field_id: 'event-title', label: 'Titre',
                                     size: 'sm', wrapper_class: '',
+                                    maxlength: constant('Modules\\Calendar\\Service\\CalendarEventService::MAX_TITLE_LENGTH'),
                                 } only %}
                             </div>
                             <div class="col-12 col-md-6">
@@ -104,6 +105,7 @@
                         {% include 'partials/form_field.html.twig' with {
                             field_id: 'event-location', label: 'Localisation',
                             size: 'sm', wrapper_class: 'mb-2',
+                            maxlength: constant('Modules\\Calendar\\Service\\CalendarEventService::MAX_LOCATION_LENGTH'),
                         } only %}
                         {% include 'partials/form_field.html.twig' with {
                             field_id: 'event-description', label: 'Description',
