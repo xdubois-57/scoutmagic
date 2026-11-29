@@ -121,7 +121,7 @@ class BannerService implements HomeBannerProvider
                 continue;
             }
             $html = $this->editableContentService->get($this->contentKeyFor($banner->id));
-            if ($html !== null && $html !== '') {
+            if ($html !== null && self::hasSomethingToShow($html)) {
                 $candidates[] = $html;
             }
         }
@@ -130,6 +130,30 @@ class BannerService implements HomeBannerProvider
         }
 
         return $candidates[array_rand($candidates)];
+    }
+
+    /**
+     * Whether a stored banner shows anything: an image, or text.
+     *
+     * Not `$html !== ''`: the editor saves an empty line as `<p><br></p>`,
+     * and a text cleared in it can leave exactly that — markup, so not an
+     * empty string, with nothing to see. And not a bare `strip_tags()`
+     * either, which would erase a banner made of one image alone: an image
+     * is content (the same rule `Modules\Rental\Document\AssetConditions::
+     * isBlank()` follows for the same reason, kept here because a module
+     * does not call another's classes).
+     */
+    private static function hasSomethingToShow(string $html): bool
+    {
+        if (preg_match('/<img\b/i', $html) === 1) {
+            return true;
+        }
+
+        $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        // U+00A0 explicitly: trim() does not remove it, and it is exactly
+        // what `&nbsp;` just became.
+        return preg_replace('/[\s\x{00A0}]+/u', '', $text) !== '';
     }
 
     private function contentKeyFor(int $id): string

@@ -159,6 +159,49 @@ class BannerServiceTest extends TestCase
         }
     }
 
+    /**
+     * The editor saves an empty line as `<p><br></p>`, and a cleared text
+     * can leave exactly that: not an empty string, but nothing to show
+     * either (review of issue #1485). Such a banner is no more drawn than
+     * an unwritten one — while one made of an image alone, which has no
+     * text, is content.
+     *
+     * @dataProvider markupWithNothingToShow
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('markupWithNothingToShow')]
+    public function testAVisuallyEmptyBannerIsNotDrawn(string $markup): void
+    {
+        $written = $this->service->create();
+        $this->setContent($written->id, '<p>Rédigée</p>');
+        $blank = $this->service->create();
+        $this->setContent($blank->id, $markup);
+
+        for ($i = 0; $i < 100; $i++) {
+            $this->assertSame('<p>Rédigée</p>', $this->service->getRandomBannerHtml('public'));
+        }
+    }
+
+    /** @return array<string, array{string}> */
+    public static function markupWithNothingToShow(): array
+    {
+        return [
+            'an empty line' => ['<p><br></p>'],
+            'a lone line break' => ['<br>'],
+            'spaces in a paragraph' => ['<p>   </p>'],
+            'a non-breaking space' => ['<p>&nbsp;</p>'],
+            'several empty paragraphs' => ["<p><br></p>\n<p></p>"],
+        ];
+    }
+
+    public function testABannerMadeOfAnImageAloneIsStillDrawn(): void
+    {
+        $markup = '<p><img src="/files/12" alt="Camp d\'été"></p>';
+        $image = $this->service->create();
+        $this->setContent($image->id, $markup);
+
+        $this->assertSame($markup, $this->service->getRandomBannerHtml('public'));
+    }
+
     public function testNothingIsShownWhenNoBannerHasAnyContent(): void
     {
         $this->service->create();
