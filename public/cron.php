@@ -104,7 +104,7 @@ use Core\Security\RoleResolver;
 use Core\Security\SecretManager;
 use Core\Security\UserAccountRepository;
 use Core\View\MenuBuilder;
-use Minishlink\WebPush\WebPush;
+use Core\Notification\WebPushFactory;
 
 // Check initialization
 $secretManager = new SecretManager(
@@ -420,11 +420,11 @@ if (VapidKeyPairFactory::isValid(
     // validates again and throws on anything else. A pass that cannot
     // push must still run every task it was started for.
     try {
-        $webPush = new WebPush(['VAPID' => [
-            'subject' => $vapidSubject,
-            'publicKey' => (string) $secrets['vapid_public_key'],
-            'privateKey' => (string) $secrets['vapid_private_key'],
-        ]]);
+        // Through the factory, so the outbound push request is bounded as
+        // the web entry point's is (#1490): the CLI has no maximum execution
+        // time, and a push service that accepted the connection and went
+        // silent would hold this pass, its lock and every task it claimed.
+        $webPush = WebPushFactory::fromSecrets($vapidSubject, $secrets);
     } catch (\Throwable $e) {
         $webPush = null;
         $journalService->log(
