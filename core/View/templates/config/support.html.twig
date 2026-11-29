@@ -372,7 +372,12 @@
                 {% set _entries = archive_contents|length %}
                 <p class="small text-body-secondary mb-2">
                     L'archive de diagnostic
-                    {%- if archive_size_bytes %}
+                    {# An archive too old for a ticket opened now is
+                       regenerated at sending (issue #1481): its size is
+                       not the size of what will travel. #}
+                    {%- if archive_stale %}
+                        (celle qui existe est trop ancienne pour cet envoi : une nouvelle sera générée à l'envoi, puis jointe automatiquement)
+                    {%- elseif archive_size_bytes %}
                         (<strong>{{ (archive_size_bytes / 1048576)|number_format(1, ',', ' ') }} Mo</strong>)
                     {%- else %}
                         (elle sera générée à l'envoi, puis jointe automatiquement)
@@ -501,7 +506,7 @@
                                            donc que dans ce cas. #}
                                         <p class="small text-body-secondary mb-1">
                                             {% include 'partials/status_badge.html.twig' with { status: 'pending', label: 'Archive non transmise' } only %}
-                                            {% if archive_size_bytes is null %}
+                                            {% if archive_size_bytes is null or archive_stale %}
                                                 Elle est peut-être encore en cours de génération : revenez dans quelques minutes.
                                             {% endif %}
                                         </p>

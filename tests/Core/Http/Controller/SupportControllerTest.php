@@ -36,6 +36,7 @@ use Core\Statistics\StatisticsTransportInterface;
 use Core\Statistics\StatisticsTransportResponse;
 use Core\Support\SupportPackageState;
 use Core\Support\Task\GenerateSupportPackageHandler;
+use Core\Support\Task\SendTicketArchiveHandler;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Core\View\TwigFactory;
@@ -839,6 +840,227 @@ class SupportControllerTest extends TestCase
 
         $this->assertSame(302, $response->getStatusCode());
         $this->assertSame('', (string) $this->settings->get(SupportArchiveSender::ARCHIVE_REFERENCE_SETTING));
+    }
+
+    // ── The archive's age when a ticket leaves (issue #1481) ───────────
+
+    /**
+     * The controller of these tests, with a receiver that accepts the
+     * ticket and the archive alike, the archive sender wired and no probe
+     * sender — what is under test is which archive goes, and when.
+     */
+    private function controllerThatAcceptsTickets(): void
+    {
+        $journalService = new JournalService(new JournalRepository($this->pdo));
+        $ticketIdentity = new TicketIdentityService($this->settings, $this->identityService, $journalService);
+        $payloadBuilder = new StatisticsPayloadBuilder($this->settings, $this->pdo, $this->identityService, $this->projectRoot);
+        $this->ticketTransport = new SupportRecordingTransport(StatisticsTransportResponse::response(200, (string) json_encode([
+            'status' => 'accepted',
+            'ticket_reference' => 'SUP-7KQ4F2',
+        ])));
+
+        $this->controller = new SupportController(
+            $this->twig,
+            $this->settings,
+            $journalService,
+            $payloadBuilder,
+            new SchedulerService(new SchedulerRepository($this->pdo)),
+            new StatisticsSender($this->settings, $payloadBuilder, $this->identityService, $this->transport, $journalService, $this->pdo, '1.0.33'),
+            new SupportTicketSender($this->settings, $ticketIdentity, $this->ticketTransport, $journalService, '1.0.33'),
+            $ticketIdentity,
+            new SupportArchiveSender(
+                $this->settings,
+                $ticketIdentity,
+                $this->archiveStorage(),
+                $this->archiveTransport,
+                $journalService,
+                '1.0.33'
+            ),
+            measurementWindow: $this->measurementWindow
+        );
+    }
+
+    private function archiveStorage(): EncryptedFileStorageService
+    {
+        return new EncryptedFileStorageService(
+            new FileRepository($this->pdo),
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)),
+            $this->projectRoot . '/storage'
+        );
+    }
+
+    /** A stored, readable archive, stamped as SupportPackageService stamps one. */
+    private function archiveGeneratedAt(\DateTimeImmutable $generatedAt): void
+    {
+        $fileId = $this->archiveStorage()->store('PK-archive', 'application/zip', 'support.zip', 'core/support', 'superadmin');
+        $this->settings->setInternal(SupportPackageState::FILE_ID, (string) $fileId);
+        $this->settings->setInternal(
+            SupportPackageState::GENERATED_AT,
+            $generatedAt->setTimezone(new \DateTimeZone('UTC'))->format(\DateTimeInterface::ATOM)
+        );
+    }
+
+    private function flashMessage(): string
+    {
+        return (string) ((\Core\Http\FlashMessage::get() ?? [])['message'] ?? '');
+    }
+
+    /**
+     * @return array<string, array<string, mixed>> task key => payload
+     */
+    private function scheduledTasks(): array
+    {
+        $stmt = $this->pdo->query('SELECT task_key, payload FROM scheduled_actions ORDER BY id');
+        $tasks = [];
+        foreach ($stmt !== false ? $stmt->fetchAll(\PDO::FETCH_ASSOC) : [] as $row) {
+            $decoded = json_decode((string) ($row['payload'] ?? ''), true);
+            $tasks[(string) $row['task_key']] = is_array($decoded) ? $decoded : [];
+        }
+
+        return $tasks;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function regenerationLines(): array
+    {
+        $stmt = $this->pdo->query(
+            "SELECT category, level, description, context, user_account_id FROM event_log"
+            . " WHERE event_type = 'support_package_regenerated_for_ticket'"
+        );
+
+        return $stmt !== false ? array_values($stmt->fetchAll(\PDO::FETCH_ASSOC)) : [];
+    }
+
+    /**
+     * The scenario of the issue: an archive generated on Monday, a ticket
+     * on Saturday. Monday's archive must not go — its journal stops
+     * before the incident — and the confirmation must not say it went.
+     */
+    public function testAFiveDayOldArchiveIsRegeneratedRatherThanSentAndTheScreenSaysSo(): void
+    {
+        $this->controllerThatAcceptsTickets();
+        $this->archiveGeneratedAt(new \DateTimeImmutable('-5 days'));
+        $this->issueCsrfToken();
+        $before = time();
+
+        $this->sendTicket();
+
+        $this->assertSame([], $this->archiveTransport->calls, 'the five-day-old archive must not be the one that goes');
+
+        $tasks = $this->scheduledTasks();
+        $this->assertArrayHasKey(GenerateSupportPackageHandler::TASK_KEY, $tasks, 'a fresh archive is generated');
+        $this->assertArrayHasKey(SendTicketArchiveHandler::TASK_KEY, $tasks, 'and joined by the deferred task');
+        $this->assertSame('SUP-7KQ4F2', $tasks[SendTicketArchiveHandler::TASK_KEY]['reference'] ?? null);
+        $this->assertGreaterThanOrEqual(
+            $before,
+            $tasks[SendTicketArchiveHandler::TASK_KEY]['generated_after'] ?? 0,
+            'the deferred task must wait for an archive built after the ticket, not take the old one'
+        );
+
+        $flash = $this->flashMessage();
+        $this->assertStringContainsString('Référence : SUP-7KQ4F2', $flash);
+        $this->assertStringContainsString('en cours de génération et partira ensuite', $flash);
+        $this->assertStringNotContainsString('est partie avec lui', $flash);
+
+        $lines = $this->regenerationLines();
+        $this->assertCount(1, $lines);
+        $this->assertSame('core', $lines[0]['category']);
+        $this->assertSame('info', $lines[0]['level']);
+        $this->assertSame($this->userId, (int) $lines[0]['user_account_id']);
+        $context = json_decode((string) $lines[0]['context'], true);
+        $this->assertIsArray($context);
+        $this->assertSame(['ticket_reference', 'previous_age_hours'], array_keys($context), 'nothing else, and no personal data');
+        $this->assertSame('SUP-7KQ4F2', $context['ticket_reference']);
+        $this->assertEqualsWithDelta(120.0, $context['previous_age_hours'], 0.2);
+        $this->assertStringNotContainsString('chef@unite.be', (string) $lines[0]['description'] . $lines[0]['context']);
+        $this->assertStringNotContainsString('Desk', (string) $lines[0]['description'] . $lines[0]['context']);
+    }
+
+    /**
+     * Twenty minutes old is recent — but a measurement window recorded
+     * after it, and the measurements are what the window was opened for.
+     */
+    public function testAnArchiveOlderThanTheLastMeasurementWindowIsRegenerated(): void
+    {
+        $this->controllerThatAcceptsTickets();
+        $this->archiveGeneratedAt(new \DateTimeImmutable('-20 minutes'));
+        $this->measurementWindow->open(5, new \DateTimeImmutable('-15 minutes'));
+        $this->issueCsrfToken();
+
+        $this->sendTicket();
+
+        $this->assertSame([], $this->archiveTransport->calls);
+        $this->assertArrayHasKey(SendTicketArchiveHandler::TASK_KEY, $this->scheduledTasks());
+        $flash = $this->flashMessage();
+        $this->assertStringContainsString('précédait votre dernière mesure', $flash);
+        $this->assertStringNotContainsString('est partie avec lui', $flash);
+        $this->assertCount(1, $this->regenerationLines());
+    }
+
+    /** Stopping the window early still records where it ended. */
+    public function testAWindowStoppedEarlyStillCountsAsTheLastMeasurement(): void
+    {
+        $this->controllerThatAcceptsTickets();
+        $this->archiveGeneratedAt(new \DateTimeImmutable('-20 minutes'));
+        $this->measurementWindow->open(5);
+        $this->measurementWindow->close();
+        $this->issueCsrfToken();
+
+        $this->sendTicket();
+
+        $this->assertSame([], $this->archiveTransport->calls, 'the archive predates the measurements just taken');
+        $this->assertCount(1, $this->regenerationLines());
+    }
+
+    /**
+     * What the page itself asks for — measure, then generate, then send —
+     * must not be second-guessed: that archive carries the measurements.
+     */
+    public function testAnArchiveGeneratedAfterTheLastMeasurementWindowGoesAtOnce(): void
+    {
+        $this->controllerThatAcceptsTickets();
+        $this->measurementWindow->open(5, new \DateTimeImmutable('-30 minutes'));
+        $this->archiveGeneratedAt(new \DateTimeImmutable('-10 minutes'));
+        $this->issueCsrfToken();
+
+        $this->sendTicket();
+
+        $this->assertCount(1, $this->archiveTransport->calls);
+        $this->assertStringContainsString("L'archive de diagnostic est partie avec lui.", $this->flashMessage());
+    }
+
+    public function testATenMinuteOldArchiveIsSentAtOnceWithTheUsualMessage(): void
+    {
+        $this->controllerThatAcceptsTickets();
+        $this->archiveGeneratedAt(new \DateTimeImmutable('-10 minutes'));
+        $this->issueCsrfToken();
+
+        $this->sendTicket();
+
+        $this->assertCount(1, $this->archiveTransport->calls, 'a recent archive goes with the ticket, as it always did');
+        $this->assertStringContainsString('/SUP-7KQ4F2/archive', $this->archiveTransport->calls[0]['url']);
+        $this->assertStringContainsString("L'archive de diagnostic est partie avec lui.", $this->flashMessage());
+        $this->assertSame([], $this->scheduledTasks(), 'nothing to generate, nothing to wait for');
+        $this->assertSame([], $this->regenerationLines());
+    }
+
+    /**
+     * The consent screen announces the size of the archive that will
+     * travel; an archive about to be replaced is not that archive.
+     */
+    public function testTheFormSaysAnArchiveTooOldWillBeRegeneratedAtSending(): void
+    {
+        $this->controllerThatAcceptsTickets();
+        $this->archiveGeneratedAt(new \DateTimeImmutable('-5 days'));
+
+        $stale = $this->controller->index(new Request('GET', '/config/support', [], [], [], []), [])->getBody();
+        $this->assertStringContainsString('trop ancienne pour cet envoi', $stale);
+
+        $this->archiveGeneratedAt(new \DateTimeImmutable('-10 minutes'));
+        $recent = $this->controller->index(new Request('GET', '/config/support', [], [], [], []), [])->getBody();
+        $this->assertStringNotContainsString('trop ancienne pour cet envoi', $recent);
     }
 
     public function testIndexRendersTheThreeBlocksAndTheWarning(): void
