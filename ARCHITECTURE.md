@@ -1197,9 +1197,10 @@ endpoint (`data-push-device-hashes`, never an endpoint) and the browser hashes i
 it again. `PushSubscriptionController::subscribe()` asks
 `isRegisteredDevice()` first: an endpoint new for the account is journaled at `security` and announced to the holder
 (`AccountSecurityChange::PushDeviceAdded`), at most three times per account in a rolling 24 hours
-(`AccountSecurityAlertService::reportNewPushDevice()`, counting the `push_device_alert_sent` lines of alerts that
-reached the holder, under a per-account advisory lock taken by `Core\Notification\PushDeviceRegistration`; a withheld
-alert is journaled `push_device_alert_suppressed`); the same browser registering again stays `info` and silent. **No recent
+(`AccountSecurityAlertService::reportNewPushDevice()`: three slots per account in `push_device_alert_slots`, each
+claimed by one statement, so racing registrations never send more; registration itself runs under a per-account
+advisory lock taken by `Core\Notification\PushDeviceRegistration`; a slot whose alert did not reach the holder is
+given back; a withheld alert is journaled `push_device_alert_suppressed`); the same browser registering again stays `info` and silent. **No recent
 login is required to register**, by default and pending the maintainer's decision: a renewed endpoint shares nothing
 with the old one, so the server cannot tell it from a new device, and the only moment a browser could present its old
 endpoint as proof — the `pushsubscriptionchange` event — is not fired by every browser and has no handler in

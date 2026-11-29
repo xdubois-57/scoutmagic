@@ -709,6 +709,14 @@ class DatabaseTestHelper
             started_at TEXT
         )');
 
+        // Issue #1531: the new-device alert slots (schema/core.sql).
+        $pdo->exec('CREATE TABLE push_device_alert_slots (
+            user_account_id INTEGER NOT NULL,
+            slot INTEGER NOT NULL,
+            claimed_at TEXT NOT NULL,
+            PRIMARY KEY (user_account_id, slot)
+        )');
+
         $pdo->exec('CREATE TABLE push_subscriptions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_account_id INTEGER NOT NULL,

@@ -211,23 +211,21 @@ class PushSubscriptionControllerTest extends TestCase
         });
         $journal ??= new JournalService(new JournalRepository($this->pdo));
         $notifications = \Tests\Core\Notification\NotificationServiceFactory::overTestDatabase($this->pdo, $encryption);
+        $alerts = new \Core\Security\AccountSecurityAlertService(
+            $users,
+            $mailService,
+            \Tests\Core\Mail\Template\EmailTemplateRendererFactory::overTestDatabase($this->pdo, $this->twig),
+            'Unité Test',
+            'https://unite.example',
+            $journal
+        );
+        // The production budget: atomic slots (issue #1531).
+        $alerts->setPushDeviceAlertSlots(new \Core\Security\PushDeviceAlertSlotRepository($this->pdo));
         $controller = new PushSubscriptionController(
             $this->twig,
             $notifications,
             $journal,
-            new \Core\Notification\PushDeviceRegistration(
-                $notifications,
-                $journal,
-                $this->pdo,
-                new \Core\Security\AccountSecurityAlertService(
-                    $users,
-                    $mailService,
-                    \Tests\Core\Mail\Template\EmailTemplateRendererFactory::overTestDatabase($this->pdo, $this->twig),
-                    'Unité Test',
-                    'https://unite.example',
-                    $journal
-                )
-            )
+            new \Core\Notification\PushDeviceRegistration($notifications, $journal, $this->pdo, $alerts)
         );
 
         return [$controller, $holder->id];
@@ -345,7 +343,7 @@ class PushSubscriptionControllerTest extends TestCase
         $this->assertSame('warning', $suppressed[0]['level']);
         $this->assertSame($holderId, (int) $suppressed[0]['user_account_id']);
         $this->assertSame(
-            ['alerts_sent' => $limit, 'limit' => $limit, 'window_hours' => 24, 'serialised' => true],
+            ['alerts_sent' => $limit, 'limit' => $limit, 'window_hours' => 24],
             json_decode((string) $suppressed[0]['context'], true)
         );
         $this->assertStringNotContainsString('93.184', (string) $suppressed[0]['context']);
@@ -365,6 +363,7 @@ class PushSubscriptionControllerTest extends TestCase
 
         $old = (new \DateTimeImmutable('-25 hours'))->format('Y-m-d H:i:s');
         $this->pdo->prepare('UPDATE event_log SET logged_at = ?')->execute([$old]);
+        $this->pdo->prepare('UPDATE push_device_alert_slots SET claimed_at = ?')->execute([$old]);
         $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/later')), []);
 
         $this->assertCount($limit + 1, $this->alertedAddresses);

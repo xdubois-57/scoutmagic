@@ -7111,6 +7111,8 @@ $accountSecondaryEmailService = new \Core\Member\AccountSecondaryEmailService(
     $memberEmailService
 );
 $passwordResetService->setSecondaryEmails($accountSecondaryEmailService);
+// The new-device alert budget, claimed atomically per account (issue #1531).
+$accountSecurityAlertService->setPushDeviceAlertSlots(new \Core\Security\PushDeviceAlertSlotRepository($pdo));
 $memberEmailService->setSecurityAlerts(
     $accountSecurityAlertService,
     // At most a few alerts a day per member (issue #1531).

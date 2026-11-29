@@ -85,6 +85,141 @@ final class PushDeviceRegistrationOnMysqlTest extends TestCase
     }
 
     /**
+     * The premises the slot claim rests on, on this engine: a second INSERT
+     * of a slot is refused with SQLSTATE 23000, and an UPDATE whose
+     * matching row always changes reports one row — and none once the
+     * row no longer matches.
+     */
+    public function testTheSlotClaimPremisesHoldOnTheProductionEngine(): void
+    {
+        $pdo = $this->productionEngine();
+        $pdo->exec('DELETE FROM push_device_alert_slots WHERE user_account_id = 999999');
+        $insert = $pdo->prepare(
+            'INSERT INTO push_device_alert_slots (user_account_id, slot, claimed_at) VALUES (?, ?, ?)'
+        );
+        $insert->execute([999999, 1, '2026-01-01 00:00:00']);
+        try {
+            $insert->execute([999999, 1, '2026-01-01 00:00:00']);
+            $this->fail('a second claim of the same slot must be refused');
+        } catch (\PDOException $error) {
+            $this->assertSame('23000', (string) $error->getCode());
+        }
+        $update = $pdo->prepare(
+            'UPDATE push_device_alert_slots SET claimed_at = ? '
+                . 'WHERE user_account_id = ? AND slot = ? AND claimed_at < ?'
+        );
+        $update->execute(['2026-01-03 00:00:00', 999999, 1, '2026-01-02 00:00:00']);
+        $this->assertSame(1, $update->rowCount());
+        $update->execute(['2026-01-03 00:00:01', 999999, 1, '2026-01-02 00:00:00']);
+        $this->assertSame(0, $update->rowCount(), 'claimed within the window: not claimable again');
+
+        $slots = new \Core\Security\PushDeviceAlertSlotRepository($pdo);
+        $this->assertSame(2, $slots->claim(999999, 3, '2026-01-02 00:00:00', '2026-01-03 00:00:02'));
+        $this->assertSame(3, $slots->claim(999999, 3, '2026-01-02 00:00:00', '2026-01-03 00:00:02'));
+        $this->assertNull($slots->claim(999999, 3, '2026-01-02 00:00:00', '2026-01-03 00:00:02'));
+        $slots->release(999999, 3, '2026-01-03 00:00:02');
+        $this->assertSame(3, $slots->claim(999999, 3, '2026-01-02 00:00:00', '2026-01-03 00:00:03'));
+    }
+
+    /**
+     * The hole the slots close: five registrations of one account at once,
+     * none able to get the account's lock (another process holds it past
+     * the wait), and no alert yet in the window. Each used to read « none
+     * sent » before any wrote its own: five alerts. Now each claims a slot
+     * — exactly three are sent, the first claimant among them, and all
+     * five devices are registered.
+     */
+    public function testFiveRegistrationsWithoutTheLockSendExactlyTheBudget(): void
+    {
+        $pdo = $this->productionEngine();
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $accountId = (new UserAccountRepository($pdo, $encryption))
+            ->create('burst-' . bin2hex(random_bytes(4)) . '@example.com')->id;
+        $holdFor = intdiv(PushDeviceRegistration::LOCK_WAIT_MS, 1000) + 3;
+        $holder = $this->processHoldingTheLock($pdo, $accountId, $holdFor);
+
+        $workers = [];
+        try {
+            for ($i = 0; $i < 5; $i++) {
+                $workers[] = $this->worker($pdo, $accountId, 'https://push.example/burst-' . $i);
+            }
+            foreach ($workers as $worker) {
+                $output = stream_get_contents($worker['out']) . stream_get_contents($worker['err']);
+                proc_close($worker['process']);
+                $this->assertStringContainsString('REGISTERED', $output, $output);
+            }
+        } finally {
+            proc_terminate($holder['process']);
+            proc_close($holder['process']);
+        }
+
+        $count = static fn(string $sql): int => (int) $pdo->query($sql)->fetchColumn();
+        $this->assertSame(
+            5,
+            $count('SELECT COUNT(*) FROM push_subscriptions WHERE user_account_id = ' . $accountId)
+        );
+        $this->assertSame(3, $count(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'push_device_alert_sent' AND user_account_id = "
+                . $accountId
+        ), 'exactly the budget, not one per racing registration');
+        $this->assertSame(3, $count('SELECT COUNT(*) FROM notifications WHERE user_account_id = ' . $accountId));
+        $this->assertSame(2, $count(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'push_device_alert_suppressed' AND user_account_id = "
+                . $accountId
+        ));
+    }
+
+    /**
+     * One registration in its own process, started at once; it reports
+     * REGISTERED when done. The holder is reached in-app (the e-mail
+     * transport is a bare object whose send() fails, which the alert
+     * survives), so a delivered alert is a notification row.
+     *
+     * @return array{process: resource, out: resource, err: resource}
+     */
+    private function worker(\PDO $pdo, int $accountId, string $endpoint): array
+    {
+        $credentials = self::productionEngineCredentials();
+        $code = <<<'PHP'
+            require 'vendor/autoload.php';
+            [, $host, $port, $database, $user, $password, $accountId, $endpoint] = $argv;
+            $pdo = (new Core\Database\Connection($host, (int) $port, $database, $user, $password))->getPdo();
+            $encryption = new Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+            $journal = new Core\Journal\JournalService(new Core\Journal\JournalRepository($pdo));
+            $notifications = Tests\Core\Notification\NotificationServiceFactory::overTestDatabase($pdo, $encryption);
+            $mail = (new ReflectionClass(Core\Mail\MailService::class))->newInstanceWithoutConstructor();
+            $alerts = new Core\Security\AccountSecurityAlertService(
+                new Core\Security\UserAccountRepository($pdo, $encryption),
+                $mail,
+                Tests\Core\Mail\Template\EmailTemplateRendererFactory::overTestDatabase($pdo, Tests\TestTwig::create()),
+                'Unité Test',
+                'https://unite.example',
+                $journal,
+                $notifications
+            );
+            $alerts->setPushDeviceAlertSlots(new Core\Security\PushDeviceAlertSlotRepository($pdo));
+            (new Core\Notification\PushDeviceRegistration($notifications, $journal, $pdo, $alerts))
+                ->register((int) $accountId, $endpoint, 'k', 'p', null);
+            fwrite(STDOUT, "REGISTERED\n");
+            PHP;
+
+        $process = proc_open(
+            [
+                PHP_BINARY, '-r', $code, '--',
+                $credentials['host'], (string) $credentials['port'],
+                (string) $pdo->query('SELECT DATABASE()')->fetchColumn(),
+                $credentials['user'], $credentials['password'], (string) $accountId, $endpoint,
+            ],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            dirname(__DIR__, 3)
+        );
+        $this->assertIsResource($process);
+
+        return ['process' => $process, 'out' => $pipes[1], 'err' => $pipes[2]];
+    }
+
+    /**
      * @return array{PushDeviceRegistration, int}
      */
     private function registration(\PDO $pdo): array

@@ -63,6 +63,19 @@ class AccountSecurityAlertService
     public const PUSH_DEVICE_ALERTS_PER_WINDOW = 3;
     public const PUSH_DEVICE_WINDOW_HOURS = 24;
 
+    /**
+     * The budget's atomic store (issue #1531). Without it — a test, a
+     * caller that wires none — the budget falls back to counting
+     * `push_device_alert_sent` journal lines, which is exact only under
+     * PushDeviceRegistration's lock.
+     */
+    private ?PushDeviceAlertSlotRepository $pushDeviceAlertSlots = null;
+
+    public function setPushDeviceAlertSlots(PushDeviceAlertSlotRepository $slots): void
+    {
+        $this->pushDeviceAlertSlots = $slots;
+    }
+
     public function __construct(
         private UserAccountRepository $userAccounts,
         private MailService $mailService,
@@ -148,6 +161,10 @@ class AccountSecurityAlertService
      */
     public function reportNewPushDevice(int $userAccountId, ?string $deviceLabel, bool $serialised = true): bool
     {
+        if ($this->pushDeviceAlertSlots !== null) {
+            return $this->reportNewPushDeviceInASlot($userAccountId, $deviceLabel);
+        }
+
         $alreadySent = 0;
         $since = (new \DateTimeImmutable('-' . self::PUSH_DEVICE_WINDOW_HOURS . ' hours'))->format('Y-m-d H:i:s');
         try {
@@ -187,7 +204,76 @@ class AccountSecurityAlertService
         if (!$this->report($userAccountId, AccountSecurityChange::PushDeviceAdded, null, $deviceLabel)) {
             return false;
         }
+        $this->journalPushDeviceAlertSent($userAccountId);
 
+        return true;
+    }
+
+    /**
+     * The budget as slots (PushDeviceAlertSlotRepository): the decision
+     * is the claim itself, one statement, so registrations racing each
+     * other — with or without the per-account lock — never send more than
+     * PUSH_DEVICE_ALERTS_PER_WINDOW in a window, and the first claimant
+     * always sends. A claim whose alert did not reach the holder is given
+     * back. A slot store that fails is answered like a missing counter:
+     * the alert is sent.
+     */
+    private function reportNewPushDeviceInASlot(int $userAccountId, ?string $deviceLabel): bool
+    {
+        $now = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
+        $windowStart = (new \DateTimeImmutable('-' . self::PUSH_DEVICE_WINDOW_HOURS . ' hours'))
+            ->format('Y-m-d H:i:s');
+        $claimed = 0;
+        try {
+            $claimed = $this->pushDeviceAlertSlots?->claim(
+                $userAccountId,
+                self::PUSH_DEVICE_ALERTS_PER_WINDOW,
+                $windowStart,
+                $now
+            );
+        } catch (\Throwable) {
+            $claimed = 0;
+        }
+
+        if ($claimed === null) {
+            try {
+                $this->journal?->log(
+                    'core',
+                    'push_device_alert_suppressed',
+                    'warning',
+                    'Alerte « nouvel appareil de notification » non envoyée : plafond atteint pour ce compte',
+                    [
+                        'alerts_sent' => self::PUSH_DEVICE_ALERTS_PER_WINDOW,
+                        'limit' => self::PUSH_DEVICE_ALERTS_PER_WINDOW,
+                        'window_hours' => self::PUSH_DEVICE_WINDOW_HOURS,
+                    ],
+                    $userAccountId
+                );
+            } catch (\Throwable) {
+                // Nothing to report it to; the device stays registered.
+            }
+
+            return false;
+        }
+
+        if (!$this->report($userAccountId, AccountSecurityChange::PushDeviceAdded, null, $deviceLabel)) {
+            if ($claimed > 0) {
+                try {
+                    $this->pushDeviceAlertSlots?->release($userAccountId, $claimed, $now);
+                } catch (\Throwable) {
+                    // The slot stays spent: one alert fewer, never one more.
+                }
+            }
+
+            return false;
+        }
+        $this->journalPushDeviceAlertSent($userAccountId);
+
+        return true;
+    }
+
+    private function journalPushDeviceAlertSent(int $userAccountId): void
+    {
         try {
             $this->journal?->log(
                 'core',
@@ -198,10 +284,9 @@ class AccountSecurityAlertService
                 $userAccountId
             );
         } catch (\Throwable) {
-            // Uncounted: the next one is sent too, never the other way round.
+            // A record only: the budget is the slots, or, without them,
+            // uncounted — the next one is sent too, never the other way round.
         }
-
-        return true;
     }
 
     /**
