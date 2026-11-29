@@ -83,7 +83,7 @@ d'elle-même s'il réapparaît. Il apparaît barré d'un « Désactivé » dans 
 liste ; le décocher, lui, le retire définitivement.
 
 Vous pouvez aussi marquer certains d'entre eux comme **contact du
-locataire** : ce sont eux dont le nom, l'adresse et le téléphone
+locataire** : ce sont eux dont le nom, l'adresse e-mail et le téléphone
 apparaissent sur la page de suivi et dans l'agenda du locataire — avec le
 numéro d'urgence du bien —, **seulement une fois la réservation
 confirmée**, et jusqu'à trente jours après le départ. N'importe qui peut
