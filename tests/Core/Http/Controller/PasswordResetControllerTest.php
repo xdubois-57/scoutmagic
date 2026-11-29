@@ -106,6 +106,26 @@ class PasswordResetControllerTest extends TestCase
         );
     }
 
+    /**
+     * CodeRabbit on #1609: a journal that cannot be written — past the limit
+     * or not — never turns the generic answer into a 500.
+     */
+    public function testAJournalThatCannotBeWrittenLeavesTheGenericAnswer(): void
+    {
+        $journal = $this->createStub(\Core\Journal\JournalService::class);
+        $journal->method('log')->willThrowException(new \RuntimeException('journal down'));
+        $this->service->setJournalService($journal);
+
+        for ($i = 0; $i < 7; $i++) {
+            $response = $this->controller->request(new Request('POST', '/password-reset/request', [], [
+                'email' => 'nobody@test.com',
+                '_csrf_token' => CsrfGuard::generateToken(),
+            ], [], []), []);
+
+            $this->assertSame([200, '{"success":true}'], [$response->getStatusCode(), $response->getBody()]);
+        }
+    }
+
     private function withHumanCheck(int $minDelaySeconds = 0): \Core\Security\HumanCheck\HumanCheckService
     {
         $settings = new \Core\Config\SettingService(new \Core\Config\SettingRepository($this->pdo));

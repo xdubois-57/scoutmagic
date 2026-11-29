@@ -72,7 +72,10 @@ appliquées, mots de passe et clés gérés par l'unité déployante.
   aggregation key is the address's blind index, kept in `login_request_throttle_notices` (one row per mechanism and
   index, claimed by a conditional `UPDATE` or its unique index, so concurrent refusals write one line) and purged with
   the expired magic links — never the address, and never in the line, which carries no account id either (looking the
-  account up would make a known address cost more than an unknown one). The refusal's answer is unchanged.
+  account up would make a known address cost more than an unknown one). The refusal's answer is unchanged. Every
+  journal write on these two anonymous forms is best-effort: a write that fails is reported to the PHP error log (the
+  class only) and the answer stays the one every address gets; a throttle line that could not be written gives its
+  notice back (`LoginRequestThrottleRepository::release()`), so the next refusal reports instead.
   **The time says nothing either** (issue #1267): the e-mail, the only thing that differs, leaves **after** the answer
   (`Core\Http\AfterResponse`, run by `public/index.php` once the response is sent; `fastcgi_finish_request()` closes
   the connection first), and what is done before it — both address lookups, the hashes, the link row, the journal line
@@ -105,7 +108,14 @@ appliquées, mots de passe et clés gérés par l'unité déployante.
   `unknown_credential`, `wrong_ceremony_type`, `challenge_mismatch`, `origin_mismatch`, `relying_party_mismatch`,
   `user_not_verified`, `bad_signature`, `counter_regression`, `account_not_found` — and the account the credential
   belongs to once it is found; never an address, nor the credential id. The visitor's answer is the one it always
-  was, whichever check failed.
+  was, whichever check failed. A body that is not even JSON, answered 400 by the controller before the service reads
+  it, is journaled as `malformed_request` too, without the body. **The record is best-effort; the login is not.**
+  `admit()` writes the line once the session is open, so a journal or `last_login_at` write that fails is reported to
+  the PHP error log (the exception's class, never its message) and the visitor is answered as usual: a sign-in never
+  fails on a journal hiccup, and an error page over a session that is in fact open would be worse than a missing
+  line. The same holds for a refusal's line, for a rejected assertion's, and for a reconfirmation whose session was
+  signed out or renewed meanwhile — `AuthSession::markAuthenticatedNow()` answers that nothing was stamped, and
+  nothing is recorded.
 - Progressive lockout on failed password attempts, along two axes (`Core\Security\LoginThrottler`): per email (5/10/20 failures per hour) and per source IP, at much higher thresholds (30/60/100). The IP axis catches the spray of one password across many accounts that per-email counting is structurally blind to; the raw address is never stored, only its blind index. A successful login clears the email axis only — one attacker succeeding on an account they control must not erase the evidence of the spray they are running from the same address. (The magic-link *request* form has its own per-IP ceiling too, 30 an hour — § 16 and `ARCHITECTURE.md` §8.31, issue #1267 — counted in `human_check_rate_limits`, not by this throttler.)
 - Sessions are revalidated against current data on every request (`Core\Security\SessionRevalidator`), never trusted for the lifetime of the 30-day cookie:
   - **Installation and identity.** Authenticated sessions and pending magic-link requests carry the installation's random authentication generation (`Core\Security\SessionGeneration`). First-time setup and completed restores renew it; sessions from an earlier generation, including those predating this field, are signed out. This disconnects existing sessions once when the change is deployed. Revalidation also rejects a normalized e-mail that differs from the account now holding the cached numeric ID; it never silently changes the session's identity. The generation is an internal, non-editable `secret` setting, separate from the statistics identity, and is never journaled.

@@ -100,11 +100,11 @@ class AuthService
         // Rate limiting
         $recentCount = $this->magicLinkRepo->countRecentByEmail($blindIndex);
         if ($recentCount >= self::MAX_REQUESTS_PER_HOUR) {
-            $this->throttleJournal->record(
+            $this->journalBestEffort(fn() => $this->throttleJournal->record(
                 $this->journalService,
                 LoginRequestThrottleJournal::MECHANISM_MAGIC_LINK,
                 $blindIndex
-            );
+            ));
 
             return new MagicLinkResult(
                 success: false,
@@ -156,7 +156,7 @@ class AuthService
             password_hash($matchCode, PASSWORD_DEFAULT)
         );
 
-        $this->journalService?->log(
+        $this->journalBestEffort(fn() => $this->journalService?->log(
             'core',
             'magic_link_requested',
             'info',
@@ -167,7 +167,7 @@ class AuthService
             // (ARCHITECTURE.md §8.49sexies).
             [],
             null
-        );
+        ));
 
         // Everything that differs between an address with an account and one
         // without happens AFTER the answer (issue #1267): the e-mail, which
@@ -252,11 +252,28 @@ class AuthService
         );
     }
 
+    /**
+     * A journal write on an anonymous request form is best-effort (issue
+     * #1458): whatever becomes of it, the visitor gets the answer every
+     * address gets. A failure goes to the PHP error log — a fixed sentence
+     * and the class, never the message, which can carry an address.
+     */
+    private function journalBestEffort(\Closure $write): void
+    {
+        try {
+            $write();
+        } catch (\Throwable $e) {
+            error_log('ScoutMagic: ' . self::class . ' could not journal a request (' . $e::class . ').');
+        }
+    }
+
     /** Run $work once the answer has been given — at once when nothing was wired. */
     private function afterTheAnswer(\Closure $work): void
     {
         if ($this->afterResponse === null) {
-            $work();
+            // Inside the request, it is as best-effort as AfterResponse
+            // makes it after the answer: the answer stays the same.
+            $this->journalBestEffort($work);
 
             return;
         }

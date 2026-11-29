@@ -120,11 +120,11 @@ class PasswordResetService
         $blindIndex = $this->encryption->blindIndex($normalizedEmail, 'email');
 
         if ($this->resetRepo->countRecentByEmail($blindIndex) >= self::MAX_REQUESTS_PER_HOUR) {
-            $this->throttleJournal->record(
+            $this->journalBestEffort(fn() => $this->throttleJournal->record(
                 $this->journalService,
                 LoginRequestThrottleJournal::MECHANISM_PASSWORD_RESET,
                 $blindIndex
-            );
+            ));
 
             return;
         }
@@ -136,7 +136,7 @@ class PasswordResetService
 
         $user = $this->userRepo->findByEmail($normalizedEmail);
 
-        $this->journalService?->log(
+        $this->journalBestEffort(fn() => $this->journalService?->log(
             'core',
             'password_reset_requested',
             'info',
@@ -144,7 +144,7 @@ class PasswordResetService
             // See AuthService: the address is already event_log.ip_address.
             [],
             null
-        );
+        ));
 
         // The e-mail is the only thing that differs between an address with an
         // account and one without, so it leaves AFTER the answer (issue #1267,
@@ -211,12 +211,29 @@ class PasswordResetService
         });
     }
 
+    /**
+     * A journal write on an anonymous request form is best-effort (issue
+     * #1458): whatever becomes of it, the visitor gets the answer every
+     * address gets. A failure goes to the PHP error log — a fixed sentence
+     * and the class, never the message, which can carry an address.
+     */
+    private function journalBestEffort(\Closure $write): void
+    {
+        try {
+            $write();
+        } catch (\Throwable $e) {
+            error_log('ScoutMagic: ' . self::class . ' could not journal a request (' . $e::class . ').');
+        }
+    }
+
     /** Run $work once the answer has been given — at once when nothing was wired. */
     private function afterTheAnswer(?\Closure $work): void
     {
         if ($this->afterResponse === null) {
             if ($work !== null) {
-                $work();
+                // Inside the request, it is as best-effort as AfterResponse
+                // makes it after the answer: the answer stays the same.
+                $this->journalBestEffort($work);
             }
 
             return;

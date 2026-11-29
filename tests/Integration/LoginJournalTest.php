@@ -277,6 +277,38 @@ class LoginJournalTest extends TestCase
         $this->assertNoAddressInTheJournal();
     }
 
+    /**
+     * The race: the session that asked is signed out — another tab, « Déconnecter
+     * partout » — between the confirmation and its poll. The stamp is not written
+     * (markAuthenticatedNow() answers false), so neither is a login.
+     */
+    public function testAReconfirmationWhoseSessionWasSignedOutMeanwhileIsNoLogin(): void
+    {
+        AuthSession::login($this->memberAccountId, self::MEMBER, 'identified');
+        $id = $this->requestLink(self::MEMBER);
+        $requestingSession = $_SESSION;
+
+        $_SESSION = [];
+        $this->confirm($id, $this->matchCode);
+
+        // The poll's request read the session while it was still signed in;
+        // another request then signed it out in the store.
+        $_SESSION = $requestingSession;
+        $sessionId = (string) session_id();
+        session_write_close();
+        session_id($sessionId);
+        session_start();
+        $_SESSION = [];
+        session_write_close();
+        $_SESSION = $requestingSession;
+
+        $this->poll($id);
+
+        $this->assertFalse(AuthSession::isAuthenticated());
+        $this->assertSame([], $this->lines('login_success'));
+        $this->assertNull($this->lastLoginAt($this->memberAccountId));
+    }
+
     /** The same, confirmed in this very browser with the code: the button is the login, the poll adds nothing. */
     public function testASignedInSessionReconfirmingInTheSameBrowserIsOneLogin(): void
     {
@@ -430,6 +462,74 @@ class LoginJournalTest extends TestCase
         );
         $this->assertSame([], $this->lines('login_success'));
         $this->assertNoAddressInTheJournal();
+    }
+
+    /**
+     * A body that is not even JSON is answered 400 by the controller before
+     * the service reads it — and journaled all the same, without the body.
+     */
+    public function testAnUnreadablePasskeyBodyIsJournaledAsMalformed(): void
+    {
+        $_SESSION['webauthn_auth_challenge'] = ['challenge' => base64_encode(random_bytes(32)), 'issued_at' => time()];
+
+        $response = $this->controller->passkeyVerify(
+            new RequestWithInput('POST', '/login/passkey/verify', [], [], [], [], '{"rawId":'),
+            []
+        );
+
+        $this->assertSame(400, $response->getStatusCode());
+        $this->assertSame(['success' => false, 'error' => 'Requête invalide.'], $this->json($response));
+        $this->assertSame([['malformed_request', null]], $this->lines('passkey_assertion_rejected', 'reason'));
+        $context = $this->pdo->query("SELECT context FROM event_log WHERE event_type = 'passkey_assertion_rejected'")
+            ->fetchColumn();
+        $this->assertSame('{"reason":"malformed_request"}', $context, 'nothing of the body is kept');
+        $this->assertArrayNotHasKey('webauthn_auth_challenge', $_SESSION, 'the challenge is spent');
+    }
+
+    /**
+     * A sign-in never fails on a journal hiccup (CodeRabbit on #1609): the
+     * session is open by the time the line is written, so a journal that
+     * cannot be written leaves the login standing and the answer normal.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function methodsWithAnAnswer(): iterable
+    {
+        yield 'password' => ['password'];
+        yield 'passkey' => ['passkey'];
+        yield 'magic link' => ['magic_link'];
+    }
+
+    #[DataProvider('methodsWithAnAnswer')]
+    public function testALoginStandsWhenItsJournalLineCannotBeWritten(string $method): void
+    {
+        $key = $method === 'passkey' ? $this->registerPasskey($this->memberAccountId) : null;
+        $linkId = $method === 'magic_link' ? $this->requestLink(self::MEMBER) : 0;
+        $this->pdo->exec('DROP TABLE event_log');
+
+        if ($method === 'magic_link') {
+            $this->assertStringContainsString('continuer sur ce navigateur', $this->confirm($linkId, null)->getBody());
+        } else {
+            $answer = $this->json($key !== null
+                ? $this->passkeyLogin($this->assertion($key, signCount: 1))
+                : $this->passwordLogin(self::MEMBER));
+            $this->assertSame(['success' => true, 'redirect' => '/'], $answer);
+        }
+
+        $this->assertTrue(AuthSession::isAuthenticated());
+        $this->assertSame($this->memberAccountId, AuthSession::getUserAccountId());
+        $this->assertNotNull($this->lastLoginAt($this->memberAccountId), 'the stamp is written before the line');
+    }
+
+    public function testARefusalIsAnsweredAsUsualWhenItsJournalLineCannotBeWritten(): void
+    {
+        $this->pdo->exec('DROP TABLE event_log');
+
+        $this->assertSame(
+            ['success' => false, 'error' => self::NO_ACTIVE_MEMBER],
+            $this->json($this->passwordLogin(self::FORMER))
+        );
+        $this->assertFalse(AuthSession::isAuthenticated());
     }
 
     // ---------------------------------------------------------------

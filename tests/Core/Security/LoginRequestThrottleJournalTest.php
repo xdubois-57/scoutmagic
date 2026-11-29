@@ -10,6 +10,7 @@ use Core\Journal\JournalService;
 use Core\Mail\MailService;
 use Core\Security\AuthService;
 use Core\Security\EncryptionService;
+use Core\Security\LoginRequestThrottleJournal;
 use Core\Security\LoginRequestThrottleRepository;
 use Core\Security\PasswordResetService;
 use Core\Security\UserAccountRepository;
@@ -162,6 +163,61 @@ class LoginRequestThrottleJournalTest extends TestCase
             . (new \DateTimeImmutable('-2 hours'))->format('Y-m-d H:i:s') . "' WHERE mechanism = 'magic_link'");
         $this->assertTrue($repo->claimNotice('magic_link', $index));
         $this->assertFalse($repo->claimNotice('magic_link', $index));
+    }
+
+    /**
+     * The request forms answer what they always answered when the journal
+     * cannot be written (CodeRabbit on #1609): past the limit, and on the
+     * ordinary path whose `*_requested` line is written before the answer.
+     */
+    public function testAJournalThatCannotBeWrittenChangesNoAnswer(): void
+    {
+        $journal = $this->createStub(JournalService::class);
+        $journal->method('log')->willThrowException(new \RuntimeException('journal down'));
+        $this->authService->setJournalService($journal);
+        $this->resetService->setJournalService($journal);
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->assertTrue($this->authService->requestMagicLink(self::KNOWN)->success);
+            $this->resetService->requestReset(self::KNOWN);
+        }
+        $refused = $this->authService->requestMagicLink(self::KNOWN);
+        $this->resetService->requestReset(self::KNOWN);
+
+        $this->assertFalse($refused->success);
+        $this->assertSame('Trop de demandes. Veuillez réessayer dans une heure.', $refused->error);
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM login_request_throttle_notices')->fetchColumn(),
+            'a line that was not written does not spend the hour'
+        );
+    }
+
+    /**
+     * A notice whose line could not be written is given back: the next
+     * refusal reports, instead of the hour passing in silence.
+     */
+    public function testANoticeWhoseLineFailedIsGivenBackForTheNextRefusal(): void
+    {
+        $failing = $this->createStub(JournalService::class);
+        $failing->method('log')->willThrowException(new \RuntimeException('journal down'));
+        $throttle = new LoginRequestThrottleJournal(new LoginRequestThrottleRepository($this->pdo));
+        $index = str_repeat('e', 64);
+
+        try {
+            $throttle->record($failing, LoginRequestThrottleJournal::MECHANISM_MAGIC_LINK, $index);
+            $this->fail('the failure reaches the caller, which decides what it costs');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('journal down', $e->getMessage());
+        }
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM login_request_throttle_notices')->fetchColumn());
+
+        $throttle->record(
+            new JournalService(new JournalRepository($this->pdo)),
+            LoginRequestThrottleJournal::MECHANISM_MAGIC_LINK,
+            $index
+        );
+        $this->assertSame([['magic_link', null]], $this->throttleLines());
     }
 
     /** @return list<array{mixed, int|null}> [mechanism, account id] per line */

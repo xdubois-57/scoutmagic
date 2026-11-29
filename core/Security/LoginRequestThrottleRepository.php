@@ -64,6 +64,17 @@ class LoginRequestThrottleRepository
     }
 
     /**
+     * Give back a notice just claimed whose line could not be written, so
+     * the next refusal reports instead of the hour passing in silence.
+     */
+    public function release(string $mechanism, string $emailBlindIndex): void
+    {
+        $this->pdo->prepare(
+            'DELETE FROM login_request_throttle_notices WHERE mechanism = ? AND email_blind_index = ?'
+        )->execute([$mechanism, $emailBlindIndex]);
+    }
+
+    /**
      * Delete the notices whose window is over: they decide nothing any
      * more, and each is an address's blind index. Returns the number
      * deleted.

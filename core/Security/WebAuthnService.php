@@ -340,14 +340,32 @@ class WebAuthnService
      */
     private function journalRejection(PasskeyRejection $reason, ?int $credentialAccountId): void
     {
-        $this->journalService?->log(
-            'core',
-            self::EVENT_ASSERTION_REJECTED,
-            'security',
-            'Connexion par passkey rejetée',
-            ['reason' => $reason->value],
-            $credentialAccountId
-        );
+        // Best-effort: an anonymous route, whose answer a journal that
+        // cannot be written must not turn into a 500.
+        try {
+            $this->journalService?->log(
+                'core',
+                self::EVENT_ASSERTION_REJECTED,
+                'security',
+                'Connexion par passkey rejetée',
+                ['reason' => $reason->value],
+                $credentialAccountId
+            );
+        } catch (\Throwable $e) {
+            error_log('ScoutMagic: a rejected passkey assertion could not be journaled (' . $e::class . ').');
+        }
+    }
+
+    /**
+     * A body that is not even JSON never reaches verifyAuthentication():
+     * the controller answers it a 400 itself, and records it here, as
+     * `malformed_request`, with nothing of what was sent. The challenge it
+     * may have answered is spent too, as verifyAuthentication() spends it.
+     */
+    public function recordUnreadableAssertion(): void
+    {
+        SessionStore::remove(self::SESSION_AUTHENTICATION_CHALLENGE);
+        $this->journalRejection(PasskeyRejection::MalformedRequest, null);
     }
 
     /**

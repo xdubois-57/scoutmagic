@@ -599,6 +599,10 @@ class AuthController extends AbstractController
         // A body that cannot be read is a 400, never a 500 (issue #1131).
         $body = json_decode((string) $request->getRawBody(), true);
         if (!is_array($body)) {
+            // Journaled like any other unreadable assertion (issue #1458),
+            // without the body.
+            $this->webAuthnService->recordUnreadableAssertion();
+
             return $this->json(['success' => false, 'error' => WebAuthnMalformedRequest::USER_MESSAGE], 400);
         }
 
@@ -696,29 +700,55 @@ class AuthController extends AbstractController
      * magic link for its own account (« confirmez votre identité », issue
      * #1115): its identity stays, only its proof is renewed
      * (AuthSession::markAuthenticatedNow()). The password and the passkey
-     * re-open the session through login() as any login does.
+     * re-open the session through login() as any login does. A
+     * reconfirmation whose session was signed out or renewed meanwhile
+     * stamps nothing (markAuthenticatedNow() says so), and is recorded as
+     * nothing.
+     *
+     * **The record is best-effort; the decision is not.** Once the session
+     * is open the login stands: a journal or last-login write that fails is
+     * reported to the PHP error log (the class only) and the visitor is
+     * answered as usual — a sign-in never fails on a journal hiccup, and an
+     * error page over a session that is in fact open would be worse than a
+     * missing line. The refusal's line is best-effort in the same way.
      *
      * @return bool whether access was granted
      */
     private function admit(int $accountId, string $email, LoginMethod $method, bool $reconfirmation = false): bool
     {
         if (!$this->isMemberAuthorized($email)) {
-            $this->authService->recordLoginRefused($accountId, $method);
+            $this->bestEffort(fn() => $this->authService->recordLoginRefused($accountId, $method), 'login refusal');
 
             return false;
         }
 
         if ($reconfirmation) {
-            AuthSession::markAuthenticatedNow();
+            if (!AuthSession::markAuthenticatedNow()) {
+                return false;
+            }
         } else {
             $role = $this->resolveRole($email, $accountId);
             AuthSession::login($accountId, $email, $role, $this->installationGeneration);
             $this->storeLinkedMembers($email);
         }
 
-        $this->authService->recordLogin($accountId, $method);
+        $this->bestEffort(fn() => $this->authService->recordLogin($accountId, $method), 'login');
 
         return true;
+    }
+
+    /**
+     * Run a write whose failure must not change the answer: report the
+     * failure to the PHP error log — a fixed sentence and the class, never
+     * the message, which can carry an address — and carry on.
+     */
+    private function bestEffort(\Closure $write, string $what): void
+    {
+        try {
+            $write();
+        } catch (\Throwable $e) {
+            error_log('ScoutMagic: the ' . $what . ' could not be recorded (' . $e::class . ').');
+        }
     }
 
     /**

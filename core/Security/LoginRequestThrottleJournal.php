@@ -43,7 +43,8 @@ final class LoginRequestThrottleJournal
     /**
      * Report a refused request, unless this address was already reported
      * for this mechanism within the hour. With no journal there is nothing
-     * to write, and nothing is claimed either.
+     * to write, and nothing is claimed either. A line that cannot be written
+     * gives its notice back and throws; the request forms swallow it.
      *
      * @param self::MECHANISM_* $mechanism
      */
@@ -57,15 +58,24 @@ final class LoginRequestThrottleJournal
             return;
         }
 
-        $journal->log(
-            'core',
-            self::EVENT,
-            'security',
-            $mechanism === self::MECHANISM_MAGIC_LINK
-                ? 'Demandes de lien magique refusées pour une adresse : limite horaire atteinte'
-                : 'Demandes de réinitialisation de mot de passe refusées pour une adresse : limite horaire atteinte',
-            ['mechanism' => $mechanism],
-            null
-        );
+        try {
+            $journal->log(
+                'core',
+                self::EVENT,
+                'security',
+                $mechanism === self::MECHANISM_MAGIC_LINK
+                    ? 'Demandes de lien magique refusées pour une adresse : limite horaire atteinte'
+                    : 'Demandes de réinitialisation de mot de passe refusées pour une adresse : limite horaire atteinte',
+                ['mechanism' => $mechanism],
+                null
+            );
+        } catch (\Throwable $e) {
+            // The line was not written, so the hour is not spent: the next
+            // refusal tries again. The caller decides what the failure costs
+            // the answer (nothing, on the request forms).
+            $this->notices->release($mechanism, $emailBlindIndex);
+
+            throw $e;
+        }
     }
 }
