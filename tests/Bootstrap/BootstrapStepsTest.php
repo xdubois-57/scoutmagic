@@ -215,14 +215,15 @@ class BootstrapStepsTest extends TestCase
 
     public function testStepInstallWritesNoHtaccessNorStubInLayoutA(): void
     {
-        // Layout A merges public/ into the document root, so the server
-        // already serves the front controller and the application tree
-        // sits one level up, outside the web root.
+        // Layout A copies the whole artifact into the parent, `public/`
+        // included: the document root IS that `public/` (issue #1599), so
+        // the server already serves the front controller and the
+        // application tree sits one level up, outside the web root.
         $source = $this->artifactRoot($this->tempDir . '/source');
         $parent = $this->tempDir . '/parent';
-        mkdir($parent . '/docroot', 0755, true);
+        mkdir($parent . '/public', 0755, true);
 
-        $state = \bootstrapStepInstall($parent . '/docroot', [
+        $state = \bootstrapStepInstall($parent . '/public', [
             'layout' => 'A',
             'layout_parent' => $parent,
             'source_root' => $source,
@@ -230,8 +231,56 @@ class BootstrapStepsTest extends TestCase
 
         $this->assertSame($parent, $state['install_target']);
         $this->assertFileExists($parent . '/vendor/autoload.php');
-        $this->assertFileDoesNotExist($parent . '/docroot/.htaccess');
-        $this->assertFileDoesNotExist($parent . '/docroot/index.php');
+        $this->assertFileDoesNotExist($parent . '/public/.htaccess');
+        $this->assertFileExists($parent . '/public/index.php', 'the front controller the document root serves');
+    }
+
+    /**
+     * The failure of issue #1599, end to end without the network: a host
+     * whose document root is `<parent>/www`. The layout is chosen the way
+     * step 1 chooses it, the files are installed the way step 6 installs
+     * them, and the entry-point check is made where the gate makes it
+     * (bootstrapStepGatePrepare()). It used to fail on layout A — `index.php`
+     * landed in `<parent>/public/`, not in `www` — and cancel the install.
+     */
+    public function testADocumentRootNamedWwwStillEndsWithAnEntryPointTheGateFinds(): void
+    {
+        $source = $this->artifactRoot($this->tempDir . '/source');
+        $docRoot = $this->tempDir . '/home/www';
+        mkdir($docRoot, 0755, true);
+
+        $layout = \bootstrapSelectLayout($docRoot, static fn (string $dir): bool => true);
+        \bootstrapStepInstall($docRoot, [
+            'layout' => $layout['layout'],
+            'layout_parent' => $layout['parent'],
+            'source_root' => $source,
+        ]);
+        $publicDir = $layout['layout'] === 'A' ? $docRoot : $docRoot . '/public';
+
+        $check = \bootstrapCheckS3($publicDir);
+
+        $this->assertTrue(
+            $check['ok'],
+            'layout ' . $layout['layout'] . ' installed a document root named www with no index.php the gate can see'
+        );
+    }
+
+    public function testADocumentRootNamedPublicStillGoesThroughLayoutAAndPassesTheGate(): void
+    {
+        $source = $this->artifactRoot($this->tempDir . '/source');
+        $docRoot = $this->tempDir . '/home/public';
+        mkdir($docRoot, 0755, true);
+
+        $layout = \bootstrapSelectLayout($docRoot, static fn (string $dir): bool => true);
+        \bootstrapStepInstall($docRoot, [
+            'layout' => $layout['layout'],
+            'layout_parent' => $layout['parent'],
+            'source_root' => $source,
+        ]);
+        $publicDir = $layout['layout'] === 'A' ? $docRoot : $docRoot . '/public';
+
+        $this->assertSame('A', $layout['layout']);
+        $this->assertTrue(\bootstrapCheckS3($publicDir)['ok']);
     }
 
     public function testStepInstallNeverOverwritesAnExistingAppConfig(): void
