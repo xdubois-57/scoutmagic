@@ -293,7 +293,11 @@
                         </p>
                         <ul class="small text-body-secondary">
                             {% for instalment in item.instalments %}
-                                <li>{{ instalment.amount_cents|money_cents }} le {{ instalment.date|date_fr }}{{ instalment.is_refund ? ' (remboursement)' : '' }}</li>
+                                {% if instalment.is_purged %}
+                                    <li>{{ instalment.amount_cents|money_cents }} sur des mouvements d'exercices purgés{{ instalment.is_refund ? ' (remboursement)' : '' }}</li>
+                                {% else %}
+                                    <li>{{ instalment.amount_cents|money_cents }} le {{ instalment.date|date_fr }}{{ instalment.is_refund ? ' (remboursement)' : '' }}</li>
+                                {% endif %}
                             {% endfor %}
                         </ul>
 

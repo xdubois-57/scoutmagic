@@ -2097,6 +2097,14 @@ class ReceivableAllocationService
      * getReceivableMovements()). A zero-amount allocation is a person
      * saying the movement pays nothing here, so it is not one of them.
      *
+     * What movements since purged had absorbed and refunded (issue #1442)
+     * comes first — the oldest money there is — as one entry each, flagged
+     * `purged`: the purge deleted exactly the rows this list would show,
+     * while amountAllocated and amountDesignated still count them, and a
+     * consumer adding up the shares against what arrived (rental's
+     * « Reçu au-delà du montant attendu ») must come to the same figures
+     * as before the purge.
+     *
      * Reads what is written and writes nothing.
      *
      * @return list<ReceivableMovement>
@@ -2120,6 +2128,12 @@ class ReceivableAllocationService
         );
 
         $movements = [];
+        if ($receivable->purgedAllocatedCents > 0) {
+            $movements[] = self::purgedEntry($receivable->purgedAllocatedCents);
+        }
+        if ($receivable->purgedRefundedCents > 0) {
+            $movements[] = self::purgedEntry(-$receivable->purgedRefundedCents);
+        }
         foreach ($transactions as $transaction) {
             // Never across two accounts (an allocation cannot be written
             // so), and checked rather than assumed: this list is handed to
@@ -2143,6 +2157,19 @@ class ReceivableAllocationService
         }
 
         return $movements;
+    }
+
+    /** What purged movements paid (positive) or refunded (negative), as one entry. */
+    private static function purgedEntry(int $amountCents): ReceivableMovement
+    {
+        return new ReceivableMovement(
+            date: '',
+            label: '',
+            counterpartyName: null,
+            amountCents: $amountCents,
+            automatic: true,
+            purged: true
+        );
     }
 
     /**

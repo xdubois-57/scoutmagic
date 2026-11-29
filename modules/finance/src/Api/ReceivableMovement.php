@@ -29,6 +29,15 @@ namespace Modules\Finance\Api;
  * transfers (issue #980), at the end and with defaults so that every
  * existing construction keeps its meaning: which movement it is, when and
  * by whom a person reconciled it, and whether it can be detached again.
+ *
+ * **One entry is no bank movement at all** (`purged`, issue #1442): what
+ * movements since deleted by the monthly purge of old fiscal years had
+ * paid — and, as a second entry, refunded — this receivable, frozen when
+ * they went. It carries no date, no label, no counterparty and no
+ * movement id, and is never detachable: it is there so that the shares a
+ * consuming module adds up still come to what the standing says arrived,
+ * exactly as they did before the purge. It comes first, being the
+ * oldest.
  */
 final class ReceivableMovement
 {
@@ -53,7 +62,12 @@ final class ReceivableMovement
          * receivable's communication. Whatever else the consuming module's
          * own rules say about undoing it is theirs to add.
          */
-        public readonly bool $detachable = false
+        public readonly bool $detachable = false,
+        /**
+         * True for the entry standing for movements the purge deleted
+         * (issue #1442): no date, no label, no id — render it as such.
+         */
+        public readonly bool $purged = false
     ) {
     }
 

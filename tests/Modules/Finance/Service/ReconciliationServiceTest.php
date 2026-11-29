@@ -575,6 +575,11 @@ class ReconciliationServiceTest extends TestCase
         $this->assertCount(1, $view['overpaid']);
         $this->assertSame(675, $view['overpaid'][0]['amount_overpaid']);
         $this->assertSame(0, $view['overpaid'][0]['amount_transferable']);
+        $this->assertSame(
+            [['transaction_id' => null, 'date' => null, 'amount_cents' => 4500, 'is_refund' => false, 'is_purged' => true]],
+            $view['overpaid'][0]['instalments'],
+            'the instalments still account for the 45 € received'
+        );
     }
 
     private function build(): array

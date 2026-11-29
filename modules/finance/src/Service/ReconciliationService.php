@@ -490,7 +490,20 @@ class ReconciliationService
         array $receivables,
         array $settlements
     ): array {
+        // What arrived and went back on movements since purged (issue
+        // #1442) heads the list as one line each: the purge deleted those
+        // rows, and the instalments would no longer account for the
+        // « reçus » printed above them.
         $instalments = [];
+        $arrivedOnPurged = $receivable->purgedAllocatedCents + $receivable->purgedSurplusCents;
+        if ($arrivedOnPurged > 0) {
+            $instalments[] = ['transaction_id' => null, 'date' => null, 'amount_cents' => $arrivedOnPurged,
+                'is_refund' => false, 'is_purged' => true];
+        }
+        if ($receivable->purgedRefundedCents > 0) {
+            $instalments[] = ['transaction_id' => null, 'date' => null,
+                'amount_cents' => $receivable->purgedRefundedCents, 'is_refund' => true, 'is_purged' => true];
+        }
         foreach ($this->allocations->findByReceivableId($receivable->id) as $allocation) {
             if ($allocation->amountCents === 0) {
                 continue;
@@ -504,6 +517,7 @@ class ReconciliationService
                 'date' => $transaction->transactionDate,
                 'amount_cents' => self::toCents(abs($transaction->amount)),
                 'is_refund' => $allocation->amountCents < 0,
+                'is_purged' => false,
             ];
         }
 

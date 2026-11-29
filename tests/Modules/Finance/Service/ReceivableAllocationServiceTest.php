@@ -738,6 +738,36 @@ class ReceivableAllocationServiceTest extends TestCase
     }
 
     /**
+     * Review of #1592: the movements a consuming module adds up against
+     * what arrived. What purged movements paid and refunded comes first,
+     * as one entry each, flagged and carrying nothing of a bank movement;
+     * the live ones follow, unchanged.
+     */
+    public function testTheMovementsOfAReceivableBeginWithWhatPurgedMovementsPaidAndRefunded(): void
+    {
+        $id = $this->receivable(9000, '+++123/4567/89012+++');
+        $this->receivables->addPurgedAllocations($id, 4500, 800, 300);
+        $this->credit('Virement +++123/4567/89012+++', 20.00);
+        $this->service->reconcileAccount($this->accountId);
+        $receivable = $this->receivables->findById($id);
+        $this->assertNotNull($receivable);
+
+        $movements = $this->service->movementsFor($receivable);
+
+        $this->assertSame(
+            // 50 € absorbed: 45 € frozen as absorbed, plus the 5 € of frozen
+            // surplus the 90 € due let the pass absorb (8 € less 3 € refunded).
+            [[5000, true, null, ''], [-300, true, null, ''], [2000, false, true, 'Virement +++123/4567/89012+++']],
+            array_map(
+                static fn($m): array => [$m->amountCents, $m->purged, $m->purged ? null : $m->transactionId !== null, $m->label],
+                $movements
+            )
+        );
+        $this->assertFalse($movements[0]->detachable);
+        $this->assertTrue($movements[1]->isRefund());
+    }
+
+    /**
      * What the purge freezes (issue #1442) is what settlementsFor() reads
      * from those movements: the settled and refunded shares, and the
      * surplus left on a credit naming the receivable — but not the rest
