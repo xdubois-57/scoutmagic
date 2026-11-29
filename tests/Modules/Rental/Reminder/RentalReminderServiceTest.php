@@ -496,6 +496,44 @@ class RentalReminderServiceTest extends TestCase
         $this->assertSame([[]], $this->contactsSent);
     }
 
+    /**
+     * A manager whose stored data cannot be read must not cost the renter
+     * their reminder: the lookup throwing used to leave the claim recorded,
+     * and a practical-info email is said once — so it was suppressed for
+     * good, and the rest of the pass with it. The email goes without the
+     * block, as it did before the contacts existed, and the failure is
+     * journaled without a name.
+     */
+    public function testAFailingContactLookupStillSendsThePracticalInfoWithoutContacts(): void
+    {
+        $managers = $this->createStub(\Modules\Rental\Service\RentalManagerService::class);
+        $managers->method('listRenterContactsForAsset')->willThrowException(new \RuntimeException('cannot decrypt'));
+        $booking = $this->createBooking(arrival: '2027-07-05', departure: '2027-07-08');
+
+        $service = new RentalReminderService(
+            $this->bookingRepository,
+            $this->assetRepository,
+            $this->managerRepository,
+            $this->complianceService,
+            $this->reminderRepository,
+            new ReminderPlanner(),
+            new MemberYearRepository($this->pdo),
+            new UserAccountRepository($this->pdo, $this->encryption),
+            new JournalService(new JournalRepository($this->pdo)),
+            mailService: $this->mailService(),
+            managerService: $managers,
+            scoutYearService: new \Core\Config\ScoutYearService($this->pdo)
+        );
+        $service->run(new \DateTimeImmutable('2027-07-01'));
+
+        $this->assertSame([$booking->reference], $this->emailed);
+        $this->assertSame([[]], $this->contactsSent);
+        $logged = $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'rental_reminder_contacts_unreadable'"
+        )->fetchColumn();
+        $this->assertSame(1, (int) $logged, 'the unit can see that the block was left out');
+    }
+
     public function testEveryInternalReminderTypeIsDeclaredInTheManifest(): void
     {
         // NotificationService throws on an undeclared type — a runtime
