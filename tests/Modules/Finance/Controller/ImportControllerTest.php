@@ -30,7 +30,10 @@ use Modules\Finance\Service\BalanceService;
 use Modules\Finance\Service\BulkCategorizationService;
 use Modules\Finance\Service\CategoryRuleEngine;
 use Modules\Finance\Repository\CategoryRuleRepository;
+use Modules\Finance\Service\FinanceJournal;
 use Modules\Finance\Service\FinanceService;
+use Modules\Finance\Service\ReceivableAllocationService;
+use Tests\Modules\Finance\Service\FailingAllocationService;
 use Modules\Finance\Service\ImportService;
 use Modules\Finance\Service\ReceiptMatchingService;
 use Core\Scheduler\SchedulerRepository;
@@ -54,6 +57,8 @@ class ImportControllerTest extends TestCase
     private BalanceCheckpointRepository $checkpointRepository;
     private int $accountId;
     private string $fixturePath;
+    /** @var \Closure(): ImportController */
+    private \Closure $controllerWithFailingReconcile;
 
     protected function setUp(): void
     {
@@ -102,12 +107,13 @@ class ImportControllerTest extends TestCase
         $bulkCategorizationService = new BulkCategorizationService(
             $transactionRepository, $ruleEngine, $aiService, $settingService, new SchedulerService(new SchedulerRepository($this->pdo))
         );
-        $importService = new ImportService(
+        $importServiceWith = fn (ReceivableAllocationService $allocations): ImportService => new ImportService(
             $this->pdo, $encryption, $parserFactory, $this->accountRepository, $transactionRepository,
             $this->checkpointRepository, $statementImportRepository, $fiscalYearRepository, $ruleEngine, $balanceService,
-            $receiptMatchingService, $bulkCategorizationService,
-            FinanceTestHelper::allocationService($this->pdo, $encryption)
+            $receiptMatchingService, $bulkCategorizationService, $allocations,
+            new FinanceJournal(new JournalService(new JournalRepository($this->pdo)))
         );
+        $importService = $importServiceWith(FinanceTestHelper::allocationService($this->pdo, $encryption));
 
         $moduleViews = dirname(__DIR__, 4) . '/modules/finance/views';
         $twig = TestTwig::create(['finance' => $moduleViews]);
@@ -121,6 +127,18 @@ class ImportControllerTest extends TestCase
         $twig->addGlobal('csp_nonce', 'test-nonce');
 
         $this->controller = new ImportController($twig, $financeService, $importService, $parserFactory);
+        $this->controllerWithFailingReconcile = fn (): ImportController => new ImportController(
+            $twig,
+            $financeService,
+            $importServiceWith(new FailingAllocationService(
+                new \Modules\Finance\Repository\ExpectedReceivableRepository($this->pdo, $encryption),
+                new \Modules\Finance\Repository\ReceivableAllocationRepository($this->pdo),
+                $transactionRepository,
+                $this->accountRepository,
+                new \Modules\Finance\Service\AccountVisibility(\Modules\Finance\Service\TreasurerScope::systemCaller())
+            )),
+            $parserFactory
+        );
 
         $accountId = $this->accountRepository->create('Compte', Account::TYPE_BANK, null, 'BE00000000000001', 'Titulaire', 'intendant');
         $this->pdo->prepare("UPDATE finance_accounts SET status = 'active' WHERE id = ?")->execute([$accountId]);
@@ -236,6 +254,83 @@ class ImportControllerTest extends TestCase
         $this->assertStringContainsString('aucun compte du site ne porte cet IBAN', $response->getBody());
         $this->assertStringContainsString("Aucun mouvement n'a été importé", $response->getBody());
         $this->assertSame(0, $this->countTransactions());
+    }
+
+    /**
+     * The statement committed and the reconcile pass after it broke (issue
+     * #1455): the result page renders, with its counts and a warning that
+     * names the step — never an error page claiming the import failed —
+     * and the journal says so at `error`.
+     */
+    public function testAFailureAfterTheCommitStillRendersTheResultWithAWarning(): void
+    {
+        $response = ($this->controllerWithFailingReconcile)()->upload(
+            $this->uploadRequest(1000.0, $this->tmpCopyOfFixture()),
+            []
+        );
+
+        $body = $response->getBody();
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('Les mouvements de ce relevé sont bien importés', $body);
+        $this->assertStringContainsString('le rapprochement des paiements avec les créances', $body);
+        $this->assertStringContainsString('/finance/movements?account_id=' . $this->accountId, $body);
+        $this->assertGreaterThan(0, $this->countTransactions());
+
+        $step = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'statement_import_followup_failed'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $step);
+        $this->assertSame('error', $step[0]['level']);
+        $this->assertSame('reconcile', json_decode((string) $step[0]['context'], true)['step']);
+    }
+
+    public function testASuccessfulUploadIsJournaledWithoutTheFilesName(): void
+    {
+        $this->controller->upload($this->uploadRequest(1000.0, $this->tmpCopyOfFixture()), []);
+
+        $line = $this->pdo->query(
+            "SELECT level, user_account_id, description, context FROM event_log WHERE event_type = 'statement_imported'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $line);
+        $this->assertSame(1, (int) $line[0]['user_account_id']);
+        $this->assertStringNotContainsString('releve.csv', $line[0]['description'] . $line[0]['context']);
+        $this->assertStringNotContainsString('BE00000000000001', $line[0]['description'] . $line[0]['context']);
+    }
+
+    public function testTheFormAndTheResultLeadToTheImportHistory(): void
+    {
+        $form = $this->controller->form(new Request('GET', '/finance/import', [], [], [], []), [])->getBody();
+        $result = $this->controller->upload($this->uploadRequest(1000.0, $this->tmpCopyOfFixture()), [])->getBody();
+
+        $this->assertStringContainsString('href="/finance/import/history"', $form);
+        $this->assertStringContainsString('href="/finance/import/history"', $result);
+    }
+
+    /**
+     * The history lists what an upload wrote, on the account it wrote to.
+     */
+    public function testTheHistoryListsTheAccountsImports(): void
+    {
+        $this->controller->upload($this->uploadRequest(1000.0, $this->tmpCopyOfFixture()), []);
+
+        $response = $this->controller->history(
+            new Request('GET', '/finance/import/history', ['account_id' => (string) $this->accountId], [], [], []),
+            []
+        );
+
+        $body = $response->getBody();
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('Historique des imports', $body);
+        $this->assertStringContainsString('releve.csv', $body);
+        $this->assertStringContainsString('BNP Paribas Fortis', $body);
+        $this->assertStringNotContainsString('Aucun relevé importé', $body);
+    }
+
+    public function testTheHistoryOfAnAccountWithNoImportSaysSo(): void
+    {
+        $body = $this->controller->history(new Request('GET', '/finance/import/history', [], [], [], []), [])->getBody();
+
+        $this->assertStringContainsString('Aucun relevé importé sur ce compte pour le moment.', $body);
     }
 
     public function testUploadRejectsMissingBalanceOnFirstImport(): void

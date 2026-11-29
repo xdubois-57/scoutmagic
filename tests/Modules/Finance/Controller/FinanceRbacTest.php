@@ -227,6 +227,7 @@ class FinanceRbacTest extends TestCase
             'dashboard' => ['/finance', 'DashboardController', 'index', 'intendant', 'identified'],
             'movements' => ['/finance/movements', 'MovementController', 'list', 'intendant', 'identified'],
             'import form' => ['/finance/import', 'ImportController', 'form', 'intendant', 'identified'],
+            'import history' => ['/finance/import/history', 'ImportController', 'history', 'intendant', 'identified'],
             'receipts' => ['/finance/receipts', 'ReceiptController', 'list', 'intendant', 'identified'],
             'receivables' => ['/finance/receivables', 'ReceivablesController', 'index', 'intendant', 'identified'],
             'campaigns' => ['/finance/campaigns', 'CampaignController', 'index', 'intendant', 'identified'],
@@ -777,6 +778,78 @@ class FinanceRbacTest extends TestCase
      * instantiateController() hands out — with the rule ON and this
      * session holding the badge for $sectionId.
      */
+    /**
+     * « Historique des imports » (issue #1455) under the treasurer rule:
+     * the other section's account is neither offered nor shown, even when
+     * its id is in the URL — the page falls back to an account this
+     * treasurer holds, like the dashboard.
+     */
+    public function testTheImportHistoryShowsNothingOfAnAccountThisTreasurerDoesNotHold(): void
+    {
+        [$mineAccount, $theirsAccount] = $this->twoSectionAccounts();
+        $this->statementImportRepository->create($mineAccount, 'coda', 'extrait-louveteaux.cod', 4, 3, 1, 1, '2026-10-02 09:00:00');
+        $this->statementImportRepository->create($theirsAccount, 'bnp', 'extrait-eclaireurs.csv', 9, 9, 0, 1);
+        $this->scopeToTreasurerOf(self::SECTION_MINE);
+        AuthSession::login(1, 'tresorier@test.be', 'intendant');
+        $controller = $this->instantiateController('ImportController');
+        \assert($controller instanceof ImportController);
+
+        $asked = $controller->history(
+            new Request('GET', '/finance/import/history', ['account_id' => (string) $theirsAccount], [], [], []),
+            []
+        )->getBody();
+
+        $this->assertStringNotContainsString('extrait-eclaireurs.csv', $asked);
+        $this->assertStringNotContainsString('Éclaireurs', $asked);
+        $this->assertStringContainsString('extrait-louveteaux.cod', $asked);
+        $this->assertStringContainsString('02/10/2026', $asked);
+        $this->assertStringContainsString('CODA', $asked);
+    }
+
+    /**
+     * A crafted `?account_id[]=` arrives as an array: the page falls back
+     * to the default account instead of failing on a typed parameter.
+     */
+    public function testAnArrayAccountIdFallsBackToTheDefaultAccount(): void
+    {
+        [$mineAccount] = $this->twoSectionAccounts();
+        $this->statementImportRepository->create($mineAccount, 'coda', 'extrait-louveteaux.cod', 4, 3, 1, 1, '2026-10-02 09:00:00');
+        $this->scopeToTreasurerOf(self::SECTION_MINE);
+        AuthSession::login(1, 'tresorier@test.be', 'intendant');
+        $controller = $this->instantiateController('ImportController');
+        \assert($controller instanceof ImportController);
+
+        $page = $controller->history(
+            new Request('GET', '/finance/import/history', ['account_id' => ['1']], [], [], []),
+            []
+        )->getBody();
+
+        $this->assertStringContainsString('extrait-louveteaux.cod', $page);
+    }
+
+    /**
+     * A treasurer whose only section has no account of its own sees no
+     * import at all — and certainly not another section's.
+     */
+    public function testATreasurerWithNoAccountOfTheirOwnSeesNoImportHistory(): void
+    {
+        [, $theirsAccount] = $this->twoSectionAccounts();
+        $this->pdo->prepare("UPDATE finance_accounts SET status = 'archived' WHERE section_id = ?")->execute([self::SECTION_MINE]);
+        $this->statementImportRepository->create($theirsAccount, 'bnp', 'extrait-eclaireurs.csv', 9, 9, 0, 1);
+        $this->scopeToTreasurerOf(self::SECTION_MINE);
+        AuthSession::login(1, 'tresorier@test.be', 'intendant');
+        $controller = $this->instantiateController('ImportController');
+        \assert($controller instanceof ImportController);
+
+        $body = $controller->history(
+            new Request('GET', '/finance/import/history', ['account_id' => (string) $theirsAccount], [], [], []),
+            []
+        )->getBody();
+
+        $this->assertStringNotContainsString('extrait-eclaireurs.csv', $body);
+        $this->assertStringContainsString('Aucun compte disponible.', $body);
+    }
+
     private function scopeToTreasurerOf(int $sectionId): void
     {
         $memberId = $this->createTreasurer($sectionId);
