@@ -1932,6 +1932,45 @@ class RegistrationConfigControllerTest extends TestCase
     }
 
     /**
+     * Issue #1456: « Tout refuser » and « Tout retirer » name the account
+     * acting — on the bulk line, on every status change of the batch, and
+     * as each request's last decision.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function bulkActionProvider(): array
+    {
+        return ['refuse' => ['refuse'], 'withdraw' => ['withdraw']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('bulkActionProvider')]
+    public function testABulkActionCarriesTheAccountThatTookIt(string $action): void
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $chief = (new \Core\Security\UserAccountRepository($this->pdo, $encryption))->create('akela@example.be');
+        \Core\Security\AuthSession::login($chief->id, 'akela@example.be', 'admin');
+        $ids = [$this->createRequest($this->targetYearId, 'A'), $this->createRequest($this->targetYearId, 'B')];
+
+        $body = ['_csrf_token' => CsrfGuard::generateToken(), 'scout_year_id' => (string) $this->targetYearId];
+        $request = new Request('POST', '/config/inscriptions/bulk/' . $action, [], $body + ['refusal_reason' => 'other'], [], []);
+        $action === 'refuse' ? $this->controller->bulkRefuse($request, []) : $this->controller->bulkWithdraw($request, []);
+
+        foreach (['registration_bulk_action' => 1, 'registration_request_status_changed' => 2] as $eventType => $count) {
+            $stmt = $this->pdo->prepare('SELECT user_account_id FROM event_log WHERE event_type = ? ORDER BY id');
+            $stmt->execute([$eventType]);
+            $this->assertSame(
+                array_fill(0, $count, $chief->id),
+                array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN)),
+                $eventType
+            );
+        }
+        foreach ($ids as $id) {
+            $this->assertSame($chief->id, $this->requestRepository->findById($id)->decidedByUserAccountId);
+            $this->assertNotNull($this->requestRepository->findById($id)->decidedAt);
+        }
+    }
+
+    /**
      * Plays the other person: when the first request leaves its status, a
      * trigger encodes the second one and links it to a member — the
      * statement that decides each transition runs on its own row, so this is

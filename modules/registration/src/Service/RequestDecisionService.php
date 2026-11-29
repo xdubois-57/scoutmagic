@@ -210,7 +210,8 @@ class RequestDecisionService
      * Journaled without any personal data: the request id, the decision,
      * and whether the note changed — never the note itself, which the fiche
      * never journals either. The status change journals itself, reason
-     * code included (RequestStatusService).
+     * code included (RequestStatusService). Both lines carry
+     * $actorUserAccountId, the account deciding (issue #1456).
      *
      * @return \DateTimeImmutable|null when the decision's e-mail is planned
      *         to leave (apply()), null when it is not
@@ -222,6 +223,7 @@ class RequestDecisionService
         string $decision,
         string $note,
         ?string $refusalReason,
+        ?int $actorUserAccountId,
         ?string $noteAsShown = null
     ): ?\DateTimeImmutable {
         if ($decision !== self::DECISION_ACCEPT && $decision !== self::DECISION_REFUSE) {
@@ -241,8 +243,15 @@ class RequestDecisionService
         $note = self::normalizeNote($note);
         $noteChanged = $note !== self::normalizeNote($noteAsShown ?? (string) $request->internalNotes);
 
-        $write = function () use ($request, $decision, $note, $noteChanged, $refusalReason): ?\DateTimeImmutable {
-            $plannedFor = $this->apply($request, $decision, $refusalReason);
+        $write = function () use (
+            $request,
+            $decision,
+            $note,
+            $noteChanged,
+            $refusalReason,
+            $actorUserAccountId
+        ): ?\DateTimeImmutable {
+            $plannedFor = $this->apply($request, $decision, $refusalReason, $actorUserAccountId);
 
             if ($noteChanged) {
                 $this->requestRepository->updateInternalNotes($request->id, $note !== '' ? $note : null);
@@ -255,7 +264,8 @@ class RequestDecisionService
                 $decision === self::DECISION_ACCEPT
                     ? "Demande d'inscription acceptée depuis le dialogue de décision"
                     : "Demande d'inscription refusée depuis le dialogue de décision",
-                ['request_id' => $request->id, 'decision' => $decision, 'note_changed' => $noteChanged]
+                ['request_id' => $request->id, 'decision' => $decision, 'note_changed' => $noteChanged],
+                $actorUserAccountId
             );
 
             return $plannedFor;
@@ -290,9 +300,12 @@ class RequestDecisionService
      * request left open a year ago is not a decision to announce on its
      * own — its e-mail, if any, is sent by hand.
      *
-     * $automatic marks an acceptance taken by the site itself (IT-10,
-     * Service\AutomaticAcceptanceService) — the journal says so. A refusal
-     * is never automatic.
+     * $actorUserAccountId is the account taking the decision (issue
+     * #1456), recorded on the request and in the journal; null only for a
+     * decision nobody took by hand. $automatic marks an acceptance taken
+     * by the site itself (IT-10, Service\AutomaticAcceptanceService) — the
+     * journal says so, and it carries no account. A refusal is never
+     * automatic.
      *
      * @return \DateTimeImmutable|null when the e-mail is planned to leave,
      *         null when nothing was planned
@@ -302,7 +315,8 @@ class RequestDecisionService
     public function apply(
         RegistrationRequest $request,
         string $decision,
-        ?string $refusalReason = null,
+        ?string $refusalReason,
+        ?int $actorUserAccountId,
         bool $automatic = false
     ): ?\DateTimeImmutable {
         if ($decision !== self::DECISION_ACCEPT && $decision !== self::DECISION_REFUSE) {
@@ -312,11 +326,17 @@ class RequestDecisionService
             throw new \LogicException('Only an acceptance can be automatic: the site never refuses a request.');
         }
 
-        $write = function () use ($request, $decision, $refusalReason, $automatic): ?\DateTimeImmutable {
+        $write = function () use (
+            $request,
+            $decision,
+            $refusalReason,
+            $actorUserAccountId,
+            $automatic
+        ): ?\DateTimeImmutable {
             if ($decision === self::DECISION_ACCEPT) {
-                $this->statusService->accept($request, $automatic);
+                $this->statusService->accept($request, $actorUserAccountId, $automatic);
             } else {
-                $this->statusService->refuse($request, (string) $refusalReason);
+                $this->statusService->refuse($request, (string) $refusalReason, $actorUserAccountId);
             }
 
             // The switch first: it is a cached setting, the year two
@@ -455,9 +475,10 @@ class RequestDecisionService
      * and nothing else — no status, no decision, no e-mail. Stored the way
      * the dialog stores it (normalizeNote(), empty clears it), so the two
      * compare equal afterwards. The journal says that a note was saved,
-     * never what it says.
+     * and by which account (issue #1456), never what it says. Saving a
+     * note is not a decision: the request's last decision is untouched.
      */
-    public function saveNote(RegistrationRequest $request, string $note): void
+    public function saveNote(RegistrationRequest $request, string $note, ?int $actorUserAccountId): void
     {
         $note = self::normalizeNote($note);
         $this->requestRepository->updateInternalNotes($request->id, $note !== '' ? $note : null);
@@ -467,7 +488,8 @@ class RequestDecisionService
             'registration_request_note_saved',
             'info',
             "Note interne d'une demande d'inscription enregistrée",
-            ['request_id' => $request->id]
+            ['request_id' => $request->id],
+            $actorUserAccountId
         );
     }
 

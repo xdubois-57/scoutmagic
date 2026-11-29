@@ -251,7 +251,7 @@ class AutomaticAcceptanceServiceOnMysqlTest extends TestCase
             $request = $chiefRequests->findById($byHand);
             $this->assertNotNull($request);
             try {
-                $chief->apply($request, RequestDecisionService::DECISION_ACCEPT);
+                $chief->apply($request, RequestDecisionService::DECISION_ACCEPT, null, null);
             } catch (RegistrationException $e) {
                 $refusal = $e->getMessage();
             }
@@ -305,7 +305,7 @@ class AutomaticAcceptanceServiceOnMysqlTest extends TestCase
         $this->assertNotNull($request);
 
         $this->decisions($this->otherSession, $chiefRequests)
-            ->decide($request, RequestDecisionService::DECISION_ACCEPT, 'Acceptée à la main', null);
+            ->decide($request, RequestDecisionService::DECISION_ACCEPT, 'Acceptée à la main', null, null);
 
         $this->assertTrue($heldBeforeTheCommit);
         $this->assertSame(RegistrationRequest::STATUS_ACCEPTED, $this->statusOf($id));

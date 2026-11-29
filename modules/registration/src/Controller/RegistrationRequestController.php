@@ -21,7 +21,9 @@ use Core\Member\MemberService;
 use Core\Member\MemberYearService;
 use Core\Member\SectionService;
 use Core\ScoutYear\ScoutYearResolver;
+use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
+use Core\Security\UserAccountRepository;
 use Modules\Registration\Repository\AgeBracketRepository;
 use Modules\Registration\Repository\RegistrationRequestRepository;
 use Modules\Registration\Service\MigrationService;
@@ -47,6 +49,10 @@ use Twig\Environment;
  * the one door the list's dialog and the bulk refusal use as well (issue
  * #843, IT-08); the « E-mail de décision » block's three buttons post to
  * Controller\RequestDecisionEmailController.
+ *
+ * Every act here names the account taking it (issue #1456), read from the
+ * session and handed to the service — the journal line and the request's
+ * « Dernière décision » both carry it.
  */
 class RegistrationRequestController extends AbstractController
 {
@@ -67,7 +73,8 @@ class RegistrationRequestController extends AbstractController
         private ScoutYearResolver $scoutYearResolver,
         private ScoutYearService $scoutYearService,
         private MemberService $memberService,
-        private RequestDecisionService $decisionService
+        private RequestDecisionService $decisionService,
+        private UserAccountRepository $userAccountRepository
     ) {
     }
 
@@ -126,7 +133,7 @@ class RegistrationRequestController extends AbstractController
     public function withdraw(Request $request, array $params): Response
     {
         return $this->applyTransition($request, $params, function ($r): string {
-            $this->statusService->withdraw($r);
+            $this->statusService->withdraw($r, AuthSession::getUserAccountId());
 
             return self::MESSAGE_STATUS_UPDATED;
         });
@@ -140,7 +147,7 @@ class RegistrationRequestController extends AbstractController
     public function revert(Request $request, array $params): Response
     {
         return $this->applyTransition($request, $params, function ($r): string {
-            $this->statusService->revertToPending($r);
+            $this->statusService->revertToPending($r, AuthSession::getUserAccountId());
 
             return self::MESSAGE_STATUS_UPDATED;
         });
@@ -235,7 +242,11 @@ class RegistrationRequestController extends AbstractController
             return $guard;
         }
 
-        $this->decisionService->saveNote($registrationRequest, (string) $request->getBody('internal_notes', ''));
+        $this->decisionService->saveNote(
+            $registrationRequest,
+            (string) $request->getBody('internal_notes', ''),
+            AuthSession::getUserAccountId()
+        );
         FlashMessage::set('success', 'Note enregistrée.');
 
         return $this->redirectToFiche($registrationRequest->id);
@@ -272,7 +283,11 @@ class RegistrationRequestController extends AbstractController
         }
 
         try {
-            $this->migrationService->migrate($registrationRequest->id, $member['id']);
+            $this->migrationService->migrate(
+                $registrationRequest->id,
+                $member['id'],
+                AuthSession::getUserAccountId()
+            );
             FlashMessage::set('success', 'Demande liée au membre Desk et encodée.');
         } catch (RegistrationException $e) {
             FlashMessage::set('error', $e->getMessage());
@@ -322,7 +337,12 @@ class RegistrationRequestController extends AbstractController
         string $decision,
         ?string $reason
     ): string {
-        $plannedFor = $this->decisionService->apply($registrationRequest, $decision, $reason);
+        $plannedFor = $this->decisionService->apply(
+            $registrationRequest,
+            $decision,
+            $reason,
+            AuthSession::getUserAccountId()
+        );
 
         return $this->decisionService->confirmation(
             $decision,
@@ -413,8 +433,43 @@ class RegistrationRequestController extends AbstractController
             // « Annulé … » depends on it.
             'auto_send_enabled' => $this->decisionService->automaticSending()->isEnabled(),
             'linked_member_year_id' => $linkedMemberYearId,
+            'last_decision' => $this->lastDecision($registrationRequest),
             'csrf_token' => CsrfGuard::generateToken(),
         ];
+    }
+
+    /**
+     * « Dernière décision » under the status (issue #1456): when, and by
+     * whom — the account's first and last name, as the member notes and
+     * the audit timeline name an author (UserAccountRepository::
+     * findNamesByIds()). Null when no decision is recorded, and the line
+     * is then absent. `author` is null for a decision the site took
+     * itself (« automatique »), and `account_id` lets the page still say
+     * something for an account that has no name on record.
+     *
+     * Nothing here widens who sees what: this page is already reserved to
+     * the route's role, and a staff member's name is what the journal
+     * shows that same role.
+     *
+     * @return array{at: \DateTimeImmutable, author: ?string, account_id: ?int}|null
+     */
+    private function lastDecision(\Modules\Registration\Repository\RegistrationRequest $registrationRequest): ?array
+    {
+        if ($registrationRequest->decidedAt === null) {
+            return null;
+        }
+
+        $accountId = $registrationRequest->decidedByUserAccountId;
+        $author = null;
+        if ($accountId !== null) {
+            $name = $this->userAccountRepository->findNamesByIds([$accountId])[$accountId] ?? null;
+            $full = $name !== null
+                ? trim(trim((string) $name['first_name']) . ' ' . trim((string) $name['last_name']))
+                : '';
+            $author = $full !== '' ? $full : null;
+        }
+
+        return ['at' => $registrationRequest->decidedAt, 'author' => $author, 'account_id' => $accountId];
     }
 
     /**

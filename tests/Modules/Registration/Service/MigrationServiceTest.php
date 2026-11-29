@@ -70,7 +70,7 @@ class MigrationServiceTest extends TestCase
         $requestId = $this->createAcceptedRequest();
         $memberId = RegistrationTestHelper::insertMember($this->pdo, 'M1');
 
-        $this->service->migrate($requestId, $memberId);
+        $this->service->migrate($requestId, $memberId, null);
 
         $updated = $this->requestRepository->findById($requestId);
         $this->assertSame('encoded', $updated->status);
@@ -90,7 +90,7 @@ class MigrationServiceTest extends TestCase
         $this->createConfirmedSecondaryEmail($requestId, 'secondary@example.com');
         $memberId = RegistrationTestHelper::insertMember($this->pdo, 'M2');
 
-        $this->service->migrate($requestId, $memberId);
+        $this->service->migrate($requestId, $memberId, null);
 
         $memberEmail = $this->memberEmailRepository->findByMemberAndEmail($memberId, 'secondary@example.com');
         $this->assertNotNull($memberEmail);
@@ -103,7 +103,7 @@ class MigrationServiceTest extends TestCase
         $this->secondaryEmailRepository->create($requestId, 'pending@example.com', 'hash', new \DateTimeImmutable('+1 day'));
         $memberId = RegistrationTestHelper::insertMember($this->pdo, 'M3');
 
-        $this->service->migrate($requestId, $memberId);
+        $this->service->migrate($requestId, $memberId, null);
 
         $this->assertNull($this->memberEmailRepository->findByMemberAndEmail($memberId, 'pending@example.com'));
     }
@@ -112,10 +112,10 @@ class MigrationServiceTest extends TestCase
     {
         $requestId = $this->createAcceptedRequest();
         $memberId = RegistrationTestHelper::insertMember($this->pdo, 'M4');
-        $this->service->migrate($requestId, $memberId);
+        $this->service->migrate($requestId, $memberId, null);
         $firstFinalAt = $this->requestRepository->findById($requestId)->finalAt;
 
-        $this->service->migrate($requestId, $memberId);
+        $this->service->migrate($requestId, $memberId, null);
 
         $updated = $this->requestRepository->findById($requestId);
         $this->assertSame('encoded', $updated->status);
@@ -126,12 +126,12 @@ class MigrationServiceTest extends TestCase
     {
         $requestId1 = $this->createAcceptedRequest();
         $memberId = RegistrationTestHelper::insertMember($this->pdo, 'M5');
-        $this->service->migrate($requestId1, $memberId);
+        $this->service->migrate($requestId1, $memberId, null);
 
         $requestId2 = $this->createAcceptedRequest();
 
         $this->expectException(RegistrationException::class);
-        $this->service->migrate($requestId2, $memberId);
+        $this->service->migrate($requestId2, $memberId, null);
     }
 
     /**
@@ -155,7 +155,7 @@ class MigrationServiceTest extends TestCase
         );
 
         try {
-            $this->service->migrate($requestId, $memberId);
+            $this->service->migrate($requestId, $memberId, null);
             $this->fail('the refused encoding did not reach the caller');
         } catch (\PDOException $e) {
             $this->assertStringContainsString('encoding refused', $e->getMessage());
@@ -179,7 +179,7 @@ class MigrationServiceTest extends TestCase
         $requestId = $this->createAcceptedRequest();
         $memberId = RegistrationTestHelper::insertMember($this->pdo, 'M7');
 
-        $this->service->migrate($requestId, $memberId);
+        $this->service->migrate($requestId, $memberId, null);
 
         $stmt = $this->pdo->query('SELECT description, context FROM event_log');
         foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
