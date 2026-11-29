@@ -328,6 +328,7 @@
     },
     "/mes-locations/{slug}": {
       "document": "conditions",
+      "documentId": "1",
       "id": "1",
       "modificationId": "1",
       "slug": "salle-des-fetes",

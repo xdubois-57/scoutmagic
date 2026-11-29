@@ -986,6 +986,22 @@ CREATE TABLE IF NOT EXISTS rental_documents (
     refused_at DATETIME NULL,
     refusal_reason VARCHAR(300) NULL,
 
+    -- A signed copy as the manager reviews it and as it is countersigned
+    -- (#1532): the renter's pages re-written with their annotations and
+    -- form fields drawn in, made once — when a manager first opens it, or
+    -- at the countersignature — and kept, so the bytes the manager opened
+    -- are the bytes the contract signed by both parties is assembled
+    -- from. `file_id` keeps the file the renter sent, untouched. The file
+    -- is stored like any document of the booking (owner_type
+    -- 'rental_document', the booking's managers only). NULL for a photo
+    -- or scan, which is shown and assembled as it came.
+    review_file_id INT UNSIGNED NULL,
+    -- 1 when Ghostscript drew that review copy, annotations and fields
+    -- included; 0 when this host has no Ghostscript and the pages were
+    -- imported as they are, annotations and fields left out — then the
+    -- manager confirms, before countersigning, the copy so shown.
+    review_flattened TINYINT(1) NULL,
+
     -- A contract stops being valid the moment the booking no longer says
     -- what it says (#708, IT-20). `fingerprint` is the hash of the values a
     -- contract took — dates, people, price and its lines, the renter, the

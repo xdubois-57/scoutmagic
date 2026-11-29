@@ -284,6 +284,27 @@ class RentalRetentionServiceTest extends TestCase
     }
 
     /**
+     * A signed copy's review copy (#1532) is a file of the booking no
+     * document row names as its own: the purge finds it through its copy.
+     */
+    public function testASignedCopysReviewCopyGoesWithTheBooking(): void
+    {
+        $booking = $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04');
+        $copyFile = $this->attachDocument($booking);
+        $relative = 'rental/documents/' . bin2hex(random_bytes(8)) . '.pdf';
+        file_put_contents($this->storagePath . '/' . $relative, '%PDF-1.4');
+        $review = $this->fileRepository->create($relative, 'r.pdf', 'application/pdf', 8, 'identified', 'rental', null);
+        $copy = $this->documentRepository->findForBooking($booking->id)[0];
+        $this->assertSame($copyFile, $copy->fileId);
+        $this->documentRepository->setReview($copy->id, $review, true);
+
+        $this->service->purge(new \DateTimeImmutable('2026-01-01'));
+
+        $this->assertFileDoesNotExist($this->storagePath . '/' . $relative);
+        $this->assertNull($this->fileRepository->findById($review));
+    }
+
+    /**
      * The photos of the incidents and of the meter readings are files with
      * no document row: the purge finds them all the same, thumbnails
      * included (#989) — the RGPD page says « fichiers compris ».
