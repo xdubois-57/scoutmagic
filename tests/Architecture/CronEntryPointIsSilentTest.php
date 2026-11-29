@@ -30,7 +30,7 @@ final class CronEntryPointIsSilentTest extends TestCase
 {
     private const PRINTING_FUNCTIONS = [
         'print_r', 'printf', 'vprintf', 'var_dump', 'var_export', 'debug_zval_dump',
-        'readfile', 'fpassthru', 'passthru', 'flush', 'ob_end_flush', 'ob_flush',
+        'readfile', 'fpassthru', 'passthru', 'system', 'flush', 'ob_end_flush', 'ob_flush',
     ];
 
     private const SAMPLE = <<<'PHP'
@@ -41,6 +41,9 @@ final class CronEntryPointIsSilentTest extends TestCase
         $logger->printf('not a print');
         fwrite(STDOUT, 'd');
         $out = fopen('php://output', 'w');
+        \var_dump($out);
+        fwrite(\STDOUT, 'e');
+        system('ls');
         exit;
         exit();
         exit(1);
@@ -84,10 +87,10 @@ final class CronEntryPointIsSilentTest extends TestCase
     {
         $tokens = array_values(token_get_all(self::SAMPLE));
 
-        $this->assertSame(['line 2: T_ECHO', 'line 3: T_PRINT', 'line 13: T_INLINE_HTML'], self::outputStatements($tokens));
-        $this->assertSame(['line 4: printf()'], self::printingCalls($tokens));
-        $this->assertSame(['line 6: STDOUT', "line 7: 'php://output'"], self::stdoutStreams($tokens));
-        $this->assertSame(['line 11: exit()'], self::printingExits($tokens));
+        $this->assertSame(['line 2: T_ECHO', 'line 3: T_PRINT', 'line 16: T_INLINE_HTML'], self::outputStatements($tokens));
+        $this->assertSame(['line 4: printf()', 'line 8: var_dump()', 'line 10: system()'], self::printingCalls($tokens));
+        $this->assertSame(['line 6: STDOUT', "line 7: 'php://output'", 'line 9: STDOUT'], self::stdoutStreams($tokens));
+        $this->assertSame(['line 14: exit()'], self::printingExits($tokens));
     }
 
     /**
@@ -125,17 +128,15 @@ final class CronEntryPointIsSilentTest extends TestCase
     {
         $found = [];
         foreach ($tokens as $index => $token) {
-            if (!is_array($token) || $token[0] !== T_STRING) {
-                continue;
-            }
-            if (!in_array(strtolower($token[1]), self::PRINTING_FUNCTIONS, true)) {
+            $name = self::globalName($token);
+            if ($name === null || !in_array(strtolower($name), self::PRINTING_FUNCTIONS, true)) {
                 continue;
             }
             $previous = self::significant($tokens, $index, -1);
             $isMember = is_array($previous)
                 && in_array($previous[0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON, T_FUNCTION], true);
             if (!$isMember && self::significant($tokens, $index, 1) === '(') {
-                $found[] = sprintf('line %d: %s()', $token[2], $token[1]);
+                $found[] = sprintf('line %d: %s()', $token[2], $name);
             }
         }
 
@@ -153,7 +154,8 @@ final class CronEntryPointIsSilentTest extends TestCase
             if (!is_array($token)) {
                 continue;
             }
-            if ($token[0] === T_STRING && strtoupper($token[1]) === 'STDOUT') {
+            $name = self::globalName($token);
+            if ($name !== null && strtoupper($name) === 'STDOUT') {
                 $found[] = sprintf('line %d: STDOUT', $token[2]);
             }
             if ($token[0] === T_CONSTANT_ENCAPSED_STRING && preg_match('#php://(stdout|output)#i', $token[1]) === 1) {
@@ -162,6 +164,29 @@ final class CronEntryPointIsSilentTest extends TestCase
         }
 
         return $found;
+    }
+
+    /**
+     * The global name a token spells, with or without its leading
+     * backslash: since PHP 8.0 `\printf` and `\STDOUT` are one
+     * T_NAME_FULLY_QUALIFIED token, not a T_STRING. Null for any other
+     * token, a namespaced name included (`\Core\printf` is not PHP's).
+     *
+     * @param array{0: int, 1: string, 2: int}|string $token
+     */
+    private static function globalName(array|string $token): ?string
+    {
+        if (!is_array($token)) {
+            return null;
+        }
+        if ($token[0] === T_STRING) {
+            return $token[1];
+        }
+        if ($token[0] === T_NAME_FULLY_QUALIFIED && substr_count($token[1], '\\') === 1) {
+            return ltrim($token[1], '\\');
+        }
+
+        return null;
     }
 
     /**
