@@ -199,7 +199,8 @@ final class OperationalAlertService
     }
 
     /**
-     * Announces to every super-admin.
+     * Announces to every super-admin — every ACTIVE one with at least one
+     * channel of the type on (issue #1579).
      *
      * `recipientsForType()` resolves the audience from the type's own
      * `role_min` and re-checks each recipient's CURRENT role, so the
@@ -216,6 +217,19 @@ final class OperationalAlertService
         $typeId = in_array($check->key(), self::MAIL_KEYS, true) ? self::TYPE_MAIL : self::TYPE_DEFAULT;
         $recipients = $this->notifications->recipientsForType($typeId);
         if ($recipients === []) {
+            // Nobody to tell (issue #1579): every active superadmin has
+            // switched every channel of this type off. The transition is
+            // still recorded — the attention point reads it — but an alert
+            // that reached nobody must not look like one that was given.
+            // The attention-points page says the same thing for as long
+            // as it stays true (Core\Notification\
+            // NotificationReachAttentionProvider); this is the dated fact.
+            $this->journalBestEffort(
+                'operational_alert_unreached',
+                'Alerte opérationnelle envoyée à personne : aucun superadmin actif ne la reçoit par un canal',
+                ['check' => $check->key(), 'type_id' => $typeId]
+            );
+
             return;
         }
 

@@ -188,6 +188,40 @@ describe('config-super-admins.js', () => {
         });
     });
 
+    // Issue #1531: a reactivation from a session older than ten minutes is
+    // refused with where to confirm; the switch goes back, and the reader
+    // is taken to the login page in « confirmez votre identité » mode.
+    describe('a reactivation that needs a recent login', () => {
+        it('puts the switch back and goes to the login page it was given', async () => {
+            const assign = vi.fn();
+            Object.defineProperty(window, 'location', { configurable: true, value: { assign } });
+            global.fetch = vi.fn(() => jsonResponse(
+                { success: false, error: 'Pour votre sécurité…', reauth_url: '/login?return=%2Fconfig%2Fsuperadmins&reauth=1' },
+                403
+            ));
+            await boot();
+            flip(9, true);
+
+            await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/login?return=%2Fconfig%2Fsuperadmins&reauth=1'));
+            expect(control(9).checked).toBe(false);
+            expect(control(9).getAttribute('aria-checked')).toBe('false');
+        });
+
+        it('never follows an address that leaves the site', async () => {
+            const assign = vi.fn();
+            Object.defineProperty(window, 'location', { configurable: true, value: { assign } });
+            global.fetch = vi.fn(() => jsonResponse(
+                { success: false, error: 'Non.', reauth_url: 'https://evil.example/login' },
+                403
+            ));
+            await boot();
+            flip(9, true);
+
+            await vi.waitFor(() => expect(window.ScoutMagicToast.show).toHaveBeenCalled());
+            expect(assign).not.toHaveBeenCalled();
+        });
+    });
+
     describe('your own account', () => {
         // Issue #744: the same switch, disabled — and nothing ever leaves
         // it, even if the browser is talked into changing it.

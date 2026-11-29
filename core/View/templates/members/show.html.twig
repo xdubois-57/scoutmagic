@@ -367,6 +367,23 @@
                     <div class="card-body">
                         <h2 class="h5 mb-3">Adresses email</h2>
                         <p class="small text-body-secondary">Chaque adresse valide peut être utilisée pour vous connecter et recevoir les messages qui vous concernent.</p>
+                        {# A past year's record whose Desk address has since been
+                           replaced (issue #1539): that address is not the member's
+                           any more, so neither its state nor a button is shown —
+                           only where the current one is managed. #}
+                        {% if member_email_former_desk %}
+                            <div class="border-bottom py-2">
+                                {% if member_email_former_desk.email %}
+                                    <div>{{ member_email_former_desk.email }}</div>
+                                {% endif %}
+                                <div class="small text-body-secondary">
+                                    L'adresse importée depuis Desk pour cette année-là n'est plus l'adresse actuelle de ce membre. Elle se gère depuis sa fiche actuelle.
+                                </div>
+                                {% if member_email_former_desk.current_member_year_id %}
+                                    <a href="/members/{{ member_email_former_desk.current_member_year_id }}" class="small">Ouvrir la fiche actuelle</a>
+                                {% endif %}
+                            </div>
+                        {% endif %}
                         {% for row in member_emails %}
                             {% set group_mail_unsubscribed = member_email_group_mail_unsubscribed[row.id] ?? false %}
                             <div class="d-flex justify-content-between align-items-start border-bottom py-2 flex-wrap gap-2">

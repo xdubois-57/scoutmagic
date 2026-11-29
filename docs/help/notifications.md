@@ -38,7 +38,9 @@ anciennes s'effacent d'elles-mêmes.
 En plus de la cloche, votre téléphone ou votre ordinateur peut afficher
 les notifications même quand le site est fermé. Cela s'active appareil
 par appareil, depuis « Mon compte », interrupteur « Notifications
-push » — votre navigateur demandera son accord. Le choix de ce qui
+push » — votre navigateur demandera son accord. La liste en dessous
+montre tous les appareils qui reçoivent vos notifications : retirez
+celui que vous ne reconnaissez pas. Le choix de ce qui
 vous est envoyé, canal par canal, se règle dans « Préférences de
 notification », en haut de cette page.
 

@@ -198,6 +198,26 @@ class GroupRecipientResolverTest extends TestCase
         $this->assertFalse($resolver->isCurrentMember($this->group(), $outside, $this->currentYearId));
     }
 
+    /**
+     * The audience of a mention or a reaction (issue #1539): the member's
+     * account while the member is in the group and that account can open
+     * it; nobody for a member outside it, or one without an account.
+     */
+    public function testReaderAccountForMemberIsTheAccountOfAMemberStillInTheGroup(): void
+    {
+        $inside = $this->memberInSection('INSIDE', 'inside@test.be');
+        $outside = $this->memberWithAccount('OUTSIDE', 'outside@test.be');
+        $noAccount = GroupsTestHelper::createMemberWithPeriod($this->pdo, 'NOACC', $this->sectionId, $this->currentYearId);
+
+        $resolver = $this->resolver();
+        $this->assertSame(
+            $this->accountIdFor('inside@test.be'),
+            $resolver->readerAccountForMember($this->group(), $inside, $this->currentYearId)
+        );
+        $this->assertNull($resolver->readerAccountForMember($this->group(), $outside, $this->currentYearId));
+        $this->assertNull($resolver->readerAccountForMember($this->group(), $noAccount, $this->currentYearId));
+    }
+
     // ---- accounts that can still read (issue #1349) ----
 
     /**

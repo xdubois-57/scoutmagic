@@ -21,6 +21,9 @@ const PAGE = `
                 <input type="checkbox" id="reset-revoke-all" checked>
                 <ul id="reset-access-list"></ul>
             </fieldset>
+            <fieldset class="d-none" id="reset-secondary-emails">
+                <ul id="reset-secondary-email-list"></ul>
+            </fieldset>
         </form>
     </div>`;
 
@@ -270,6 +273,52 @@ describe('password-reset.js', () => {
             await boot();
 
             await vi.waitFor(() => expect(shown('reset-panel')).toBe(true));
+        });
+    });
+    // Issue #1531: the secondary addresses of the account's records — the
+    // opposite rule to the list above. Unticked, and only a ticked one is
+    // sent, so a list that fails to draw removes nothing.
+    describe('the secondary addresses', () => {
+        const fields = () => new FormData(/** @type {HTMLFormElement} */ (document.getElementById('reset-form')));
+        const ADDRESSES = {
+            valid: true,
+            passkeys: [],
+            devices: [],
+            secondary_emails: [
+                { id: 3, email: 'parent2@example.com', member_name: 'Léa Dupont' },
+                { id: 8, email: '<b>x</b>@attacker.example', member_name: 'Léa Dupont' },
+            ],
+        };
+
+        it('lists each one unticked, naming the address and the record as text', async () => {
+            fetch.mockImplementation(() => jsonResponse(ADDRESSES));
+            await boot();
+            await vi.waitFor(() => expect(shown('reset-panel')).toBe(true));
+
+            expect(shown('reset-secondary-emails')).toBe(true);
+            const labels = [...document.querySelectorAll('#reset-secondary-email-list label')].map((l) => l.textContent);
+            expect(labels).toEqual([
+                'Retirer parent2@example.com (fiche de Léa Dupont)',
+                'Retirer <b>x</b>@attacker.example (fiche de Léa Dupont)',
+            ]);
+            expect(document.querySelector('#reset-secondary-email-list b')).toBeNull();
+            expect(fields().getAll('remove_secondary_emails[]')).toEqual([]);
+        });
+
+        it('sends only the ones the holder ticked', async () => {
+            fetch.mockImplementation(() => jsonResponse(ADDRESSES));
+            await boot();
+            await vi.waitFor(() => expect(shown('reset-panel')).toBe(true));
+
+            /** @type {HTMLInputElement} */ (document.getElementById('reset-remove-secondary-email-8')).click();
+            expect(fields().getAll('remove_secondary_emails[]')).toEqual(['8']);
+        });
+
+        it('stays hidden when there is none', async () => {
+            await boot();
+            await vi.waitFor(() => expect(shown('reset-panel')).toBe(true));
+
+            expect(shown('reset-secondary-emails')).toBe(false);
         });
     });
 });

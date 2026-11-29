@@ -78,10 +78,13 @@ final class EmailAddressReactivationService
             $mailingChanges = $restoreMailing ? ($this->mailing?->reactivateAddress($email, $actorId) ?? 0) : 0;
             $rows = $restoreInactive ? $this->members->reactivateInactiveByEmail($email) : [];
             foreach ($rows as $row) {
+                // `security` (issue #1531): a reactivated row signs in
+                // again with the member's role, the same new way in an
+                // added and confirmed address is.
                 $this->journal->log(
                     'core',
                     'member_email_reactivated',
-                    'info',
+                    'security',
                     'Adresse email réactivée',
                     ['member_id' => $row['member_id'], 'member_email_id' => $row['id']],
                     $actorId

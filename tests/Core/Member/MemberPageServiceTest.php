@@ -647,13 +647,44 @@ class MemberPageServiceTest extends TestCase
         $provider = $this->createMock(GalleryAlbumProvider::class);
         $provider->expects($this->once())
             ->method('getAlbumsForMember')
-            ->with(['LOU01'], '2025-2026', 6)
+            ->with(['LOU01'], '2025-2026', 6, Role::IDENTIFIED)
             ->willReturn([['id' => 1, 'title' => 'Camp', 'album_date' => '2026-01-01', 'cover_url' => null, 'url' => '/gallery/1']]);
 
         $profile = $this->createMemberInSection();
         $data = $this->buildService(null, null, $provider)->buildPageData($profile, $this->scoutYearId, true, false, Role::IDENTIFIED);
 
         $this->assertCount(1, $data['gallery_albums']);
+    }
+
+    /**
+     * Issue #1539. A family opens every year's record of its member
+     * (#1101), and the record of a year three seasons back used to list
+     * that year's albums to a parent the gallery refuses them to. The page
+     * hands the gallery the READER's role with the record's year, and the
+     * gallery's own period rule decides (Tests\Modules\Gallery\Service\
+     * GalleryMemberQueryServiceTest holds that half): nothing for the
+     * parent, the usual display for an animateur of the family.
+     */
+    public function testAnOldRecordsAlbumsAreAskedForWithTheReadersRole(): void
+    {
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2022-2023', '2022-09-01', '2023-08-31', 0)");
+        $oldYearId = (int) $this->pdo->lastInsertId();
+        $profile = $this->createMemberInSection();
+        $this->pdo->prepare('UPDATE member_years SET scout_year_id = ? WHERE id = ?')->execute([$oldYearId, $profile->memberYearId]);
+        $profile = $this->memberService->getMemberProfile($profile->memberYearId);
+
+        $album = ['id' => 1, 'title' => 'Camp 2023', 'album_date' => '2023-07-01', 'cover_url' => null, 'url' => 'https://example.com/a'];
+        $provider = $this->createStub(GalleryAlbumProvider::class);
+        $provider->method('getAlbumsForMember')->willReturnCallback(
+            static fn(array $codes, string $label, int $limit, Role $viewer): array =>
+                $label === '2022-2023' && $viewer->hasAccess(Role::CHIEF) ? [$album] : []
+        );
+
+        $parent = $this->buildService(null, null, $provider)->buildPageData($profile, $oldYearId, true, false, Role::IDENTIFIED);
+        $this->assertSame([], $parent['gallery_albums']);
+
+        $animateur = $this->buildService(null, null, $provider)->buildPageData($profile, $oldYearId, true, true, Role::CHIEF);
+        $this->assertSame([$album], $animateur['gallery_albums']);
     }
 
     /**
@@ -827,6 +858,93 @@ class MemberPageServiceTest extends TestCase
             $data['member_email_bounces'][$emailId]['since']->format('Y-m-d'),
             'the date shown must be the block, not the newest refusal.'
         );
+    }
+
+    /**
+     * Issue #1539, the read side. Desk replaced parent A's address with
+     * B's this year; B opens last year's record, which still prints A's.
+     * The card used to list A as the member's Desk address, with A's
+     * suspension — and its buttons. It now lists neither A's state nor a
+     * row the actions could name, and says where the current address is
+     * managed. The current record is unchanged: B, with B's own state.
+     */
+    public function testAPastRecordBearingAFormerAddressShowsNoneOfThatAddresssState(): void
+    {
+        $profile = $this->createMemberInSection();
+        $setEmail = $this->pdo->prepare('UPDATE member_years SET email_encrypted = ?, email_blind_index = ? WHERE id = ?');
+        $setEmail->execute([
+            $this->encryption->encrypt('parent-a@example.org', 'member_years.email'),
+            $this->encryption->blindIndex('parent-a@example.org', 'email'),
+            $profile->memberYearId,
+        ]);
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2026-2027', '2026-09-01', '2027-08-31', 0)");
+        $newYearId = (int) $this->pdo->lastInsertId();
+        $this->pdo->prepare(
+            'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, email_encrypted, email_blind_index)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        )->execute([
+            $profile->memberId,
+            $newYearId,
+            $this->encryption->encrypt('Jean', 'member_years.first_name'),
+            $this->encryption->encrypt('Dupont', 'member_years.last_name'),
+            $this->encryption->encrypt('parent-b@example.org', 'member_years.email'),
+            $this->encryption->blindIndex('parent-b@example.org', 'email'),
+        ]);
+        $currentMemberYearId = (int) $this->pdo->lastInsertId();
+        $this->blockedMemberAddress('parent-a@example.org');
+        $oldRecord = $this->memberService->getMemberProfile($profile->memberYearId);
+        $this->assertSame('parent-a@example.org', $oldRecord->email, 'premise: the old record prints A');
+
+        $old = $this->buildService()->buildPageData($oldRecord, $this->scoutYearId, true, false, Role::IDENTIFIED);
+
+        $this->assertSame([], array_map(static fn($row) => $row->email, $old['member_emails']));
+        $this->assertSame([], $old['member_email_bounces']);
+        $this->assertSame([], $old['member_email_group_mail_unsubscribed']);
+        $this->assertSame(
+            ['email' => 'parent-a@example.org', 'current_member_year_id' => $currentMemberYearId],
+            $old['member_email_former_desk']
+        );
+
+        $current = $this->buildService()->buildPageData(
+            $this->memberService->getMemberProfile($currentMemberYearId), $newYearId, true, false, Role::IDENTIFIED
+        );
+        $this->assertSame(['parent-b@example.org'], array_map(static fn($row) => $row->email, $current['member_emails']));
+        $this->assertNull($current['member_email_former_desk']);
+    }
+
+    /**
+     * A past record whose address is still the member's is the card it
+     * always was — the address listed, with its own state.
+     */
+    public function testAPastRecordBearingTheCurrentAddressIsUnchanged(): void
+    {
+        $profile = $this->createMemberInSection();
+        $this->pdo->prepare('UPDATE member_years SET email_encrypted = ?, email_blind_index = ? WHERE id = ?')->execute([
+            $this->encryption->encrypt('parent@example.org', 'member_years.email'),
+            $this->encryption->blindIndex('parent@example.org', 'email'),
+            $profile->memberYearId,
+        ]);
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2026-2027', '2026-09-01', '2027-08-31', 0)");
+        $this->pdo->prepare(
+            'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, email_encrypted, email_blind_index)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        )->execute([
+            $profile->memberId,
+            (int) $this->pdo->lastInsertId(),
+            $this->encryption->encrypt('Jean', 'member_years.first_name'),
+            $this->encryption->encrypt('Dupont', 'member_years.last_name'),
+            $this->encryption->encrypt('Parent@Example.org', 'member_years.email'),
+            $this->encryption->blindIndex('parent@example.org', 'email'),
+        ]);
+        $this->blockedMemberAddress('parent@example.org');
+
+        $data = $this->buildService()->buildPageData(
+            $this->memberService->getMemberProfile($profile->memberYearId), $this->scoutYearId, true, false, Role::IDENTIFIED
+        );
+
+        $this->assertNull($data['member_email_former_desk']);
+        $this->assertSame(['parent@example.org'], array_map(static fn($row) => $row->email, $data['member_emails']));
+        $this->assertTrue($data['member_email_bounces'][0]['blocked'] ?? null);
     }
 
     // --- Documents officiels (module official_documents, §44) ---

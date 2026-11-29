@@ -12,7 +12,22 @@ use Core\Alert\OperationalCheck;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Maintenance\Health\Security\HostSecurityAlertCheck;
+use Core\Config\ScoutYearService;
+use Core\Config\SettingRepository;
+use Core\Config\SettingService;
+use Core\Import\MemberYearRepository;
+use Core\Mail\MailService;
+use Core\Notification\NotificationMailerFactory;
+use Core\Notification\NotificationPreferenceRepository;
+use Core\Notification\NotificationRepository;
 use Core\Notification\NotificationService;
+use Core\Notification\PushSubscriptionRepository;
+use Core\Scheduler\SchedulerRepository;
+use Core\Scheduler\SchedulerService;
+use Core\Security\EncryptionService;
+use Core\Security\RoleResolver;
+use Core\Security\UserAccountRepository;
+use Minishlink\WebPush\WebPush;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 
@@ -369,6 +384,135 @@ class OperationalAlertServiceTest extends TestCase
     private static function withSubjects(array $subjects): OperationalCheck
     {
         return new StubCheck(new AlertReading(true, false, 'v', 'Titre', 'Pourquoi', null, null, $subjects));
+    }
+
+    // ————— Who is told (issue #1579) —————
+
+    /**
+     * The real notification pipeline over this test's database: real role
+     * resolution (so only a superadmin is a recipient), a real mailer
+     * factory over a transport that records every address it is handed.
+     *
+     * @param \ArrayObject<int, string> $mailed
+     */
+    private function realNotifications(\ArrayObject $mailed): NotificationService
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2025-2026', '2025-09-01', '2026-08-31', 1)");
+        $settings = new SettingService(new SettingRepository($this->pdo));
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        $mailService = $this->createStub(MailService::class);
+        $mailService->method('send')->willReturnCallback(static function (string $to) use ($mailed): void {
+            $mailed[] = $to;
+        });
+
+        return new NotificationService(
+            new NotificationRepository($this->pdo, $encryption),
+            new PushSubscriptionRepository($this->pdo, $encryption),
+            new NotificationPreferenceRepository($this->pdo),
+            $this->createStub(WebPush::class),
+            $settings,
+            $journal,
+            new SchedulerService(new SchedulerRepository($this->pdo)),
+            new UserAccountRepository($this->pdo, $encryption),
+            new RoleResolver(new MemberYearRepository($this->pdo), $encryption, $this->pdo),
+            new ScoutYearService($this->pdo),
+            null,
+            new NotificationMailerFactory($mailService, $this->pdo, $settings, $journal)
+        );
+    }
+
+    private function superAdmin(string $email): int
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $stmt = $this->pdo->prepare(
+            'INSERT INTO user_accounts (email_encrypted, email_blind_index, is_super_admin) VALUES (?, ?, 1)'
+        );
+        $stmt->execute([$encryption->encrypt($email, 'user_accounts.email'), $encryption->blindIndex($email, 'email')]);
+
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    /**
+     * The defect the ticket describes: a superadmin who switched « Site »
+     * off to keep only the e-mail received the alert by no channel at all.
+     * The e-mail leaves now, and nothing lands in the centre they turned off.
+     */
+    public function testASuperadminWithSiteOffStillGetsTheAlertByEmailAndNothingInTheCentre(): void
+    {
+        $mailed = new \ArrayObject();
+        $notifications = $this->realNotifications($mailed);
+        $superadmin = $this->superAdmin('seul.superadmin@test.example');
+        $preferences = new NotificationPreferenceRepository($this->pdo);
+        $preferences->setChannel($superadmin, OperationalAlertService::TYPE_DEFAULT, 'in_app', false);
+        $preferences->setChannel($superadmin, OperationalAlertService::TYPE_DEFAULT, 'push', false);
+
+        $service = new OperationalAlertService($this->repository, $notifications);
+        $this->assertTrue($service->evaluate(self::check(over: true, under: false, value: '92 %')));
+
+        $this->assertSame(['seul.superadmin@test.example'], $mailed->getArrayCopy());
+        $centre = new NotificationRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
+        $this->assertSame([], $centre->findByUserAccountId($superadmin));
+        $this->assertSame(0, $centre->countUnread($superadmin));
+    }
+
+    /**
+     * Nobody receives the alert by any channel: it is not dispatched, and
+     * the absence is written down rather than looking like an alert given.
+     */
+    public function testAnAlertNobodyReceivesIsJournaledAsUnreached(): void
+    {
+        $mailed = new \ArrayObject();
+        $notifications = $this->realNotifications($mailed);
+        $superadmin = $this->superAdmin('muet@test.example');
+        $preferences = new NotificationPreferenceRepository($this->pdo);
+        foreach (['in_app', 'push', 'email'] as $channel) {
+            $preferences->setChannel($superadmin, OperationalAlertService::TYPE_DEFAULT, $channel, false);
+        }
+
+        $service = new OperationalAlertService(
+            $this->repository,
+            $notifications,
+            new JournalService(new JournalRepository($this->pdo))
+        );
+        $this->assertTrue($service->evaluate(self::check(over: true, under: false, value: '92 %')));
+
+        $this->assertCount(0, $mailed);
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn());
+        $rows = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'operational_alert_unreached'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $rows);
+        $this->assertSame('warning', $rows[0]['level']);
+        $this->assertStringContainsString('probe', (string) $rows[0]['context']);
+    }
+
+    /**
+     * Push left on alone, and no device subscribed: nothing can arrive, so
+     * the alert reaches nobody and says so (review of #1579).
+     */
+    public function testPushAloneWithoutADeviceIsJournaledAsUnreached(): void
+    {
+        $mailed = new \ArrayObject();
+        $notifications = $this->realNotifications($mailed);
+        $superadmin = $this->superAdmin('sans.appareil@test.example');
+        $preferences = new NotificationPreferenceRepository($this->pdo);
+        $preferences->setChannel($superadmin, OperationalAlertService::TYPE_DEFAULT, 'in_app', false);
+        $preferences->setChannel($superadmin, OperationalAlertService::TYPE_DEFAULT, 'email', false);
+
+        $service = new OperationalAlertService(
+            $this->repository,
+            $notifications,
+            new JournalService(new JournalRepository($this->pdo))
+        );
+        $this->assertTrue($service->evaluate(self::check(over: true, under: false, value: '92 %')));
+
+        $this->assertCount(0, $mailed);
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn());
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'operational_alert_unreached'")->fetchColumn()
+        );
     }
 
     private static function check(bool $over, bool $under, string $value): OperationalCheck

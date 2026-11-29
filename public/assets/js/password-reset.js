@@ -124,6 +124,52 @@
         fieldset.classList.remove('d-none');
     }
 
+    /**
+     * The secondary addresses on the account's member records (issue
+     * #1531), each UNticked: the opposite of the list above, on purpose.
+     * An address is very often the other parent's, so the server removes
+     * only the ones that come back ticked (`remove_secondary_emails[]`),
+     * and a list that fails to draw removes nothing.
+     *
+     * @param {{secondary_emails?: Array<{id: number, email: string, member_name: string}>}} data
+     */
+    function listSecondaryEmails(data) {
+        var fieldset = document.getElementById('reset-secondary-emails');
+        var list = document.getElementById('reset-secondary-email-list');
+        if (!fieldset || !list) {
+            return;
+        }
+
+        var items = Array.isArray(data.secondary_emails) ? data.secondary_emails : [];
+        list.replaceChildren();
+        items.forEach(function (item) {
+            var id = String(item.id);
+            var li = document.createElement('li');
+            li.className = 'form-check';
+
+            var box = document.createElement('input');
+            box.type = 'checkbox';
+            box.className = 'form-check-input';
+            box.name = 'remove_secondary_emails[]';
+            box.value = id;
+            box.id = 'reset-remove-secondary-email-' + id;
+            box.checked = false;
+
+            var label = document.createElement('label');
+            label.className = 'form-check-label';
+            label.htmlFor = box.id;
+            // textContent: an address and a name are data, never markup.
+            label.textContent = 'Retirer ' + item.email + ' (fiche de ' + (item.member_name || 'membre') + ')';
+
+            li.append(box, label);
+            list.appendChild(li);
+        });
+
+        if (items.length > 0) {
+            fieldset.classList.remove('d-none');
+        }
+    }
+
     // The fragment never left the browser — read it, then strip it from
     // the address bar so it doesn't linger in history or get shared by
     // accident (someone sending « look at this page » sends the token).
@@ -160,6 +206,7 @@
             }
             tokenField.value = token;
             listAccesses(data);
+            listSecondaryEmails(data);
             show(panel);
         })
         .catch(function () {

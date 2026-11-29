@@ -1347,6 +1347,220 @@ class AccountControllerTest extends TestCase
         );
     }
 
+    // ── Issue #1531: notification devices and secondary addresses ──────
+
+    /**
+     * @param list<array<string, mixed>> $contexts written to by the twig double
+     */
+    private function controllerWithPush(
+        array &$contexts,
+        ?\Core\Member\AccountSecondaryEmailService $secondaryEmails = null
+    ): AccountController {
+        $twig = $this->createStub(Environment::class);
+        $twig->method('render')->willReturnCallback(function (string $name, array $context) use (&$contexts): string {
+            $contexts[] = $context;
+
+            return '<html></html>';
+        });
+        $notifications = \Tests\Core\Notification\NotificationServiceFactory::overTestDatabase(
+            $this->pdo,
+            $this->encryption
+        );
+
+        return new AccountController(
+            $twig,
+            $this->userRepo,
+            $this->webAuthnRepo,
+            new WebAuthnService($this->webAuthnRepo, $this->userRepo, 'localhost', 'Test Scout', 'https://localhost'),
+            null,
+            null,
+            null,
+            null,
+            new \Core\Security\AccountAccessRevoker(
+                $this->webAuthnRepo,
+                new \Core\Contact\Device\DeviceCredentialRepository($this->pdo),
+                new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo)),
+                $notifications
+            ),
+            $secondaryEmails,
+            $notifications
+        );
+    }
+
+    private function pushSubscriptions(): \Core\Notification\PushSubscriptionRepository
+    {
+        return new \Core\Notification\PushSubscriptionRepository($this->pdo, $this->encryption);
+    }
+
+    /**
+     * « Déconnecter partout » leaves the account with no push subscription:
+     * an endpoint that is not a browser never checks whose session it is.
+     */
+    public function testSignOutEverywhereLeavesTheAccountWithNoPushSubscription(): void
+    {
+        $other = $this->userRepo->create('other@example.com');
+        $this->pushSubscriptions()->create($this->userId, 'https://collector.example/a', 'k', 'p', null);
+        $this->pushSubscriptions()->create($this->userId, 'https://push.example/b', 'k', 'p', 'Firefox sur Linux');
+        $this->pushSubscriptions()->create($other->id, 'https://push.example/c', 'k', 'p', null);
+        $contexts = [];
+
+        $this->controllerWithPush($contexts)->signOutEverywhere($this->signOutRequest(), []);
+
+        $this->assertSame([], $this->pushSubscriptions()->findByUserAccountId($this->userId));
+        $this->assertCount(1, $this->pushSubscriptions()->findByUserAccountId($other->id));
+        $this->assertStringContainsString('appareils de notification', $this->flashedMessage());
+    }
+
+    public function testTheAccountPageListsTheNotificationDevicesWithoutTheirEndpoint(): void
+    {
+        $this->pushSubscriptions()
+            ->create($this->userId, 'https://push.example/secret', 'k', 'p', 'Chrome sur Android');
+        $contexts = [];
+
+        $this->controllerWithPush($contexts)->index(new Request('GET', '/account', [], [], [], []), []);
+
+        $devices = $contexts[0]['push_devices'];
+        $this->assertCount(1, $devices);
+        $this->assertSame('Chrome sur Android', $devices[0]['label']);
+        $this->assertNotSame('', $devices[0]['created_at']);
+        $this->assertStringNotContainsString('push.example', (string) json_encode($contexts[0]['push_devices']));
+    }
+
+    public function testRemovingANotificationDeviceTakesOnlyTheAccountsOwn(): void
+    {
+        $other = $this->userRepo->create('other@example.com');
+        $mine = $this->pushSubscriptions()->create($this->userId, 'https://push.example/mine', 'k', 'p', null);
+        $theirs = $this->pushSubscriptions()->create($other->id, 'https://push.example/theirs', 'k', 'p', null);
+        $contexts = [];
+        $controller = $this->controllerWithPush($contexts);
+
+        $controller->removePushDevice(
+            $this->postRequest('/account/push-devices/delete', ['id' => (string) $theirs]),
+            []
+        );
+        $this->assertNotNull($this->pushSubscriptions()->findById($theirs), 'another account\'s device stays');
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+
+        $response = $controller->removePushDevice(
+            $this->postRequest('/account/push-devices/delete', ['id' => (string) $mine]),
+            []
+        );
+        $this->assertNull($this->pushSubscriptions()->findById($mine));
+        $this->assertSame('/account', $response->getHeaders()['Location'] ?? null);
+
+        // Journaled like the browser's own unsubscribe, ids only.
+        $rows = $this->pdo->query(
+            "SELECT level, context, user_account_id FROM event_log WHERE event_type = 'push_subscription_deleted'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $rows, 'only the removal that happened is journaled');
+        $this->assertSame('info', $rows[0]['level']);
+        $this->assertSame($this->userId, (int) $rows[0]['user_account_id']);
+        $this->assertSame(
+            ['source' => 'account_page', 'push_subscription_id' => $mine],
+            json_decode((string) $rows[0]['context'], true)
+        );
+    }
+
+    public function testRemovingANotificationDeviceNeedsTheCsrfToken(): void
+    {
+        $mine = $this->pushSubscriptions()->create($this->userId, 'https://push.example/mine', 'k', 'p', null);
+        $contexts = [];
+
+        $this->controllerWithPush($contexts)->removePushDevice(
+            new Request(
+                'POST',
+                '/account/push-devices/delete',
+                [],
+                ['id' => (string) $mine, '_csrf_token' => 'x'],
+                [],
+                []
+            ),
+            []
+        );
+
+        $this->assertNotNull($this->pushSubscriptions()->findById($mine));
+    }
+
+    public function testTheAccountPageListsTheSecondaryAddressesOfItsRecords(): void
+    {
+        $listed = [
+            ['id' => 5, 'email' => 'x@example.com', 'status' => 'valid', 'member_id' => 9, 'member_name' => 'Léa'],
+        ];
+        $secondary = $this->createStub(\Core\Member\AccountSecondaryEmailService::class);
+        $secondary->method('listForAccount')->willReturn($listed);
+        $contexts = [];
+
+        $this->controllerWithPush($contexts, $secondary)->index(new Request('GET', '/account', [], [], [], []), []);
+
+        $this->assertSame($listed, $contexts[0]['secondary_emails']);
+    }
+
+    /**
+     * Removed through the account's own list, by the session's address —
+     * never by an address or a member the request names.
+     */
+    public function testRemovingASecondaryAddressGoesThroughTheAccountsOwnList(): void
+    {
+        $secondary = $this->createMock(\Core\Member\AccountSecondaryEmailService::class);
+        $secondary->expects($this->once())
+            ->method('removeForAccount')
+            ->with('test@example.com', [5], $this->userId)
+            ->willReturn(1);
+        $contexts = [];
+
+        $response = $this->controllerWithPush($contexts, $secondary)->removeSecondaryEmail(
+            $this->postRequest('/account/secondary-emails/delete', ['member_email_id' => '5', 'email' => 'x@y.z']),
+            []
+        );
+
+        $this->assertSame('/account', $response->getHeaders()['Location'] ?? null);
+        $this->assertSame('success', \Core\Http\FlashMessage::get()['type'] ?? null);
+    }
+
+    /** RBAC boundary (`role_min: identified`): a visitor with no session removes nothing. */
+    public function testRemovingANotificationDeviceSendsAVisitorWithNoSessionToTheLoginPage(): void
+    {
+        $mine = $this->pushSubscriptions()->create($this->userId, 'https://push.example/mine', 'k', 'p', null);
+        $contexts = [];
+        $controller = $this->controllerWithPush($contexts);
+        AuthSession::logout();
+
+        $response = $controller->removePushDevice(
+            $this->postRequest('/account/push-devices/delete', ['id' => (string) $mine]),
+            []
+        );
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('/login', $response->getHeaders()['Location'] ?? null);
+        $this->assertNotNull($this->pushSubscriptions()->findById($mine));
+    }
+
+    /** RBAC boundary (`role_min: identified`): a visitor with no session removes nothing. */
+    public function testRemovingASecondaryAddressSendsAVisitorWithNoSessionToTheLoginPage(): void
+    {
+        $secondary = $this->createMock(\Core\Member\AccountSecondaryEmailService::class);
+        $secondary->expects($this->never())->method('removeForAccount');
+        $contexts = [];
+        $controller = $this->controllerWithPush($contexts, $secondary);
+        AuthSession::logout();
+
+        $response = $controller->removeSecondaryEmail(
+            $this->postRequest('/account/secondary-emails/delete', ['member_email_id' => '5']),
+            []
+        );
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('/login', $response->getHeaders()['Location'] ?? null);
+    }
+
+    /**
+     * @param array<string, string> $body
+     */
+    private function postRequest(string $path, array $body): Request
+    {
+        return new Request('POST', $path, [], ['_csrf_token' => CsrfGuard::generateToken()] + $body, [], []);
+    }
+
     private function makeLastLoginStale(): void
     {
         $_SESSION['_auth']['authenticated_at'] = time() - RecentAuthentication::WINDOW_SECONDS - 1;

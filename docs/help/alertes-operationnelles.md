@@ -9,14 +9,14 @@ question: Pourquoi ai-je reçu un e-mail disant que le disque est presque plein 
 question: Le site peut-il me prévenir si les sauvegardes ne se font plus ?
 question: Pourquoi l'alerte ne revient-elle pas alors que le problème dure ?
 paths: /admin/points-attention
-related: sauvegardes, mises-a-jour, connexion-securisee, securite-hebergement
+related: alertes-operationnelles-destinataires, sauvegardes, mises-a-jour, connexion-securisee, securite-hebergement
 ---
 
 Le site surveille quelques points qui, s'ils lâchent, ne se voient nulle
 part avant qu'il soit trop tard : le disque se remplit, les sauvegardes
 s'arrêtent, la tâche planifiée ne tourne plus, les e-mails ne partent
-plus. Quand l'un d'eux bascule, les administrateurs sont prévenus — par
-la cloche, par notification et **par e-mail**.
+plus. Quand l'un d'eux bascule, les super administrateurs sont prévenus —
+par la cloche, par notification et **par e-mail**.
 
 ## Pourquoi l'e-mail compte ici
 
