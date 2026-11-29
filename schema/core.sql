@@ -1086,6 +1086,25 @@ CREATE TABLE member_emails (
     CONSTRAINT fk_me_member FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- member_email_alert_log: one row per security alert sent about a secondary
+-- address of a member — added, confirmed or reactivated (Core\Member\
+-- MemberEmailService, issue #1531). Each alert e-mails every current
+-- address of the member, and removing an address is silent, so an add,
+-- remove, add loop would mail a co-parent without bound: past Core\Member\
+-- MemberEmailService::SECONDARY_EMAIL_ALERTS_PER_WINDOW alerts in a rolling
+-- day, the change still happens and is journaled, the e-mail is withheld.
+-- Counted per MEMBER, not per account, because a confirmation is made by a
+-- link and carries no session. The journal cannot count it: the member is
+-- only in its JSON context. An id and an instant, never an address, and no
+-- foreign key — a stale row of a deleted or merged member only ever counts
+-- for nobody. Purged opportunistically on every write.
+CREATE TABLE member_email_alert_log (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    member_id INT UNSIGNED NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_member_email_alert_log_lookup (member_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Transversal roles assignable to chiefs/chief-d'unité (e.g. Infirmier,
 -- Trésorier), configured once in Configuration générale and displayed on the
 -- trombinoscope. See Core\Badge.

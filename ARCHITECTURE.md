@@ -1339,13 +1339,18 @@ journals `member_email_added` and `member_email_confirmed` at `security` and, th
 the add, and again at the confirmation (no actor then: the link is the proof). A reactivation is the same new way in:
 `EmailAddressReactivationService` journals `member_email_reactivated` at `security`, and `reactivateEmail()` tells the
 current addresses of **every** member the address was inactive on (it is restored on all of them), deduplicated,
-never the reactivated address itself (`AccountSecurityChange::SecondaryEmailReactivated`). The new address gets only its
+never the reactivated address itself (`AccountSecurityChange::SecondaryEmailReactivated`). The three share one budget
+per member, `SECONDARY_EMAIL_ALERTS_PER_WINDOW` (4) in a rolling day, counted in `member_email_alert_log`
+(`MemberEmailAlertLogRepository`): past it the change stands, the e-mail is withheld and
+`secondary_email_alert_suppressed` is journaled. The new address gets only its
 confirmation link. Under a temporary member override (§8.42) the gate is the admin's own session's and the admin is
 told as the acting account (SECURITY.md §32). **The two gestures that take an account back list these addresses
 rather than remove them** (`Core\Member\AccountSecondaryEmailService`): « Mon compte » under « Déconnecter partout »,
 each with its own « Retirer » (`POST /account/secondary-emails/delete`), and the reset page, unticked — an address on a
 child's record is very often the other parent's. Only an id that service lists for the account is removed, through
-`MemberEmailService::deleteEmail()`.
+`MemberEmailService::deleteEmail()`. Its members are found as `canAccess()` decides access, by construction
+(`MemberService::memberIdsReachedBy()`): every member with a record carrying the address in any year, active or not,
+or with it as a confirmed secondary address, filtered by `isCurrentAddressOf()` alone.
 
 **A `'desk'` row is a status, never an identity (issue #1100).** `member_emails` also holds `source = 'desk'` rows: the status override of a member's Desk address, written lazily the first time a mailing resolves it (`MemberEmailRepository::findOrCreateDeskOverride()`) or an unsubscribe needs it. Every lookup that turns an address into members — `findMemberIdsByValidBlindIndex()` and its plaintext twin `findValidByBlindIndex()`, hence `RoleResolver`, `MemberService`, `StaffedSectionRepository` and `AuthService` — reads `'manual'` rows only. The Desk address needs no row to log in: it is matched on `member_years`, per scout year, which is the only place that says which address Desk gives a member that year; its `'desk'` row can only take that away (an `'inactive'` one, `RoleResolver::isBlindIndexInactiveForMember()`). They used to be read like confirmed secondary addresses, and the row outlived a change of the address in Desk — which is how a unit cuts somebody off from a child's record — so the former address went on logging in, reached the member and its health record, and inherited its role, with nothing on any page to show it. The row of a former address is deleted at the end of every Desk import, inside its transaction (`Core\Member\StaleDeskEmailCleanup`, over `MemberEmailRepository::deleteStaleDeskOverrides()`): a row whose address is the member's Desk address in none of the years login reads (`AuthorizationYearService`: public, date-computed, staff — a public year past its end date included), in no year not yet ended, and not in the year being imported. Never by `scout_years.is_current`, which `ScoutYearService::ensureYear()` writes as 1 on every row and nothing clears: it would keep every past year's address alive. Deleted rather than made `'inactive'`, which would refuse that address its login the day it becomes the member's Desk address again; group-mail consent and bounces are recorded per address elsewhere, so nothing else is lost. `public/index.php` ran the same deletion once on every installation (`stale_desk_email_rows_deleted`). `Tests\Integration\FormerDeskAddressAccessTest` walks it end to end.
 

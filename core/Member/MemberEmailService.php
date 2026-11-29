@@ -46,6 +46,24 @@ class MemberEmailService
      */
     private ?AccountSecurityAlertService $securityAlerts = null;
 
+    /**
+     * At most this many secondary-address alerts — added, confirmed and
+     * reactivated together — per member in any SECONDARY_EMAIL_WINDOW_HOURS
+     * (issue #1531). Removing an address is silent and ungated, so an add,
+     * remove, add loop would otherwise mail every current address of the
+     * member without bound; one legitimate addition is two alerts. Past
+     * the budget the change still happens and is journaled at `security`;
+     * the e-mail is withheld and `secondary_email_alert_suppressed` is
+     * journaled. Per MEMBER, because a confirmation is made from a link,
+     * with no session to count against. The same shape as
+     * AccountSecurityAlertService::PUSH_DEVICE_ALERTS_PER_WINDOW.
+     */
+    public const SECONDARY_EMAIL_ALERTS_PER_WINDOW = 4;
+    public const SECONDARY_EMAIL_WINDOW_HOURS = 24;
+
+    /** The budget's counter; null means no bound (fail open, never silent). */
+    private ?MemberEmailAlertLogRepository $alertLog = null;
+
     public function __construct(
         private MemberEmailRepository $repository,
         private MailService $mailService,
@@ -74,9 +92,12 @@ class MemberEmailService
     ) {
     }
 
-    public function setSecurityAlerts(AccountSecurityAlertService $securityAlerts): void
-    {
+    public function setSecurityAlerts(
+        AccountSecurityAlertService $securityAlerts,
+        ?MemberEmailAlertLogRepository $alertLog = null
+    ): void {
         $this->securityAlerts = $securityAlerts;
+        $this->alertLog = $alertLog;
     }
 
     /**
@@ -450,6 +471,10 @@ class MemberEmailService
      * AccountSecurityAlertService swallows its own failures, and a failure
      * to read the addresses is swallowed here.
      *
+     * Only the members still within SECONDARY_EMAIL_ALERTS_PER_WINDOW are
+     * alerted about; the others are journaled as withheld. A counter that
+     * cannot be read counts nothing: the alert is sent.
+     *
      * @param list<int> $memberIds
      */
     private function alertCurrentAddresses(
@@ -459,6 +484,11 @@ class MemberEmailService
         AccountSecurityChange $change
     ): void {
         if ($this->securityAlerts === null) {
+            return;
+        }
+
+        $memberIds = $this->withinAlertBudget($memberIds, $change, $actorId);
+        if ($memberIds === []) {
             return;
         }
 
@@ -477,6 +507,59 @@ class MemberEmailService
         }
 
         $this->securityAlerts->reportToAddresses($recipients, $actorId, $change, $newAddress);
+    }
+
+    /**
+     * The members of $memberIds whose alert budget is not spent, each
+     * recorded as alerted once more; a withheld alert is journaled, with
+     * counts only.
+     *
+     * @param list<int> $memberIds
+     * @return list<int>
+     */
+    private function withinAlertBudget(array $memberIds, AccountSecurityChange $change, ?int $actorId): array
+    {
+        if ($this->alertLog === null) {
+            return $memberIds;
+        }
+
+        $since = (new \DateTimeImmutable('-' . self::SECONDARY_EMAIL_WINDOW_HOURS . ' hours'))->format('Y-m-d H:i:s');
+        $within = [];
+        $withheld = 0;
+        foreach ($memberIds as $memberId) {
+            try {
+                if ($this->alertLog->countSince($memberId, $since) >= self::SECONDARY_EMAIL_ALERTS_PER_WINDOW) {
+                    $withheld++;
+                    continue;
+                }
+                $this->alertLog->record($memberId, $since);
+            } catch (\Throwable) {
+                // An unreadable counter must never silence a warning.
+            }
+            $within[] = $memberId;
+        }
+
+        if ($withheld > 0) {
+            try {
+                $this->journalService->log(
+                    'core',
+                    'secondary_email_alert_suppressed',
+                    'warning',
+                    'Alerte « adresse e-mail secondaire » non envoyée : plafond atteint pour ce membre',
+                    [
+                        'change' => $change->value,
+                        'members' => $withheld,
+                        'limit' => self::SECONDARY_EMAIL_ALERTS_PER_WINDOW,
+                        'window_hours' => self::SECONDARY_EMAIL_WINDOW_HOURS,
+                    ],
+                    $actorId
+                );
+            } catch (\Throwable) {
+                // The change stands; nothing left to report it to.
+            }
+        }
+
+        return $within;
     }
 
     /**

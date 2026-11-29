@@ -1139,7 +1139,7 @@ class MemberEmailServiceTest extends TestCase
      * Alerts go out through their own mail double, so a test can tell the
      * confirmation (to the new address) from the alerts (to everyone else).
      */
-    private function withSecurityAlerts(): \Core\Security\UserAccountRepository
+    private function withSecurityAlerts(bool $budgeted = false): \Core\Security\UserAccountRepository
     {
         $this->alertRecipients = [];
         $alertMail = $this->createStub(MailService::class);
@@ -1154,7 +1154,7 @@ class MemberEmailServiceTest extends TestCase
             'Test Unité',
             'https://example.test',
             new JournalService(new JournalRepository($this->pdo))
-        ));
+        ), $budgeted ? new \Core\Member\MemberEmailAlertLogRepository($this->pdo) : null);
 
         return $users;
     }
@@ -1287,6 +1287,88 @@ class MemberEmailServiceTest extends TestCase
             ->query("SELECT DISTINCT level FROM event_log WHERE event_type = 'member_email_reactivated'")
             ->fetchAll(\PDO::FETCH_COLUMN);
         $this->assertSame(['security'], $levels);
+    }
+
+    // --- issue #1531: the alerts are bounded per member ---
+
+    /**
+     * Removing an address is silent and ungated: an add, remove, add loop
+     * mails the member's addresses at most SECONDARY_EMAIL_ALERTS_PER_WINDOW
+     * times a day. Every addition still happens and is journaled at
+     * `security`; each withheld alert is journaled, counts only.
+     */
+    public function testAnAddRemoveLoopIsAnnouncedAtMostTheBudgetADay(): void
+    {
+        $this->withSecurityAlerts(true);
+        $this->withDeskAddressAndASecondParent();
+        $this->mailService->method('send');
+        $limit = MemberEmailService::SECONDARY_EMAIL_ALERTS_PER_WINDOW;
+
+        for ($i = 0; $i <= $limit + 1; $i++) {
+            $row = $this->service->addEmail($this->memberId, 'loop' . $i . '@attacker.example', 7);
+            $this->service->deleteEmail($this->memberId, $row->id, 7);
+        }
+
+        $this->assertCount($limit * 2, $this->alertRecipients, 'two current addresses, each told at most the budget');
+        $added = $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'member_email_added' AND level = 'security'"
+        )->fetchColumn();
+        $this->assertSame($limit + 2, (int) $added);
+        $suppressed = $this->pdo->query(
+            "SELECT level, context, user_account_id FROM event_log "
+                . "WHERE event_type = 'secondary_email_alert_suppressed'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(2, $suppressed);
+        $this->assertSame('warning', $suppressed[0]['level']);
+        $this->assertSame(7, (int) $suppressed[0]['user_account_id']);
+        $this->assertSame(
+            ['change' => 'secondary_email_added', 'members' => 1, 'limit' => $limit, 'window_hours' => 24],
+            json_decode((string) $suppressed[0]['context'], true)
+        );
+        $this->assertStringNotContainsString('@', (string) $suppressed[0]['context']);
+    }
+
+    /**
+     * A confirmation carries no session: it spends the MEMBER's budget,
+     * like the addition it follows; another member's budget is untouched,
+     * and once the window has passed the alerts resume.
+     */
+    public function testConfirmationsShareTheMembersBudgetWhichRefillsAfterTheWindow(): void
+    {
+        $this->withSecurityAlerts(true);
+        $this->withDeskAddressAndASecondParent();
+        $limit = MemberEmailService::SECONDARY_EMAIL_ALERTS_PER_WINDOW;
+        $alertLog = new \Core\Member\MemberEmailAlertLogRepository($this->pdo);
+        $since = (new \DateTimeImmutable('-1 day'))->format('Y-m-d H:i:s');
+        for ($i = 0; $i < $limit; $i++) {
+            $alertLog->record($this->memberId, $since);
+        }
+        $rawToken = $this->addPendingRowAndCaptureToken('nouvelle@example.com');
+
+        $this->assertTrue($this->service->confirmEmail($this->lastRowId, $rawToken));
+        $this->assertSame([], $this->alertRecipients, 'budget spent: withheld');
+
+        $this->pdo->prepare('UPDATE member_email_alert_log SET created_at = ?')
+            ->execute([(new \DateTimeImmutable('-25 hours'))->format('Y-m-d H:i:s')]);
+        $rawToken = $this->addPendingRowAndCaptureToken('encore@example.com');
+        $this->assertTrue($this->service->confirmEmail($this->lastRowId, $rawToken));
+        $this->assertSame(['desk@example.com', 'parent2@example.com', 'nouvelle@example.com'], $this->alertRecipients);
+    }
+
+    /**
+     * A counter that cannot be read counts nothing: the warning is sent
+     * rather than silenced.
+     */
+    public function testAnUnreadableBudgetNeverSilencesTheAlert(): void
+    {
+        $this->withSecurityAlerts(true);
+        $this->withDeskAddressAndASecondParent();
+        $this->mailService->method('send');
+        $this->pdo->exec('DROP TABLE member_email_alert_log');
+
+        $this->service->addEmail($this->memberId, 'nouvelle@example.com', null);
+
+        $this->assertSame(['desk@example.com', 'parent2@example.com'], $this->alertRecipients);
     }
 
     public function testARefusedReactivationTellsNobody(): void

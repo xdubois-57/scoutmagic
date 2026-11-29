@@ -7108,11 +7108,14 @@ $passwordResetService->setAccessRevoker($accountAccessRevoker);
 $accountSecondaryEmailService = new \Core\Member\AccountSecondaryEmailService(
     $memberService,
     $memberEmailRepository,
-    $memberEmailService,
-    $scoutYearService
+    $memberEmailService
 );
 $passwordResetService->setSecondaryEmails($accountSecondaryEmailService);
-$memberEmailService->setSecurityAlerts($accountSecurityAlertService);
+$memberEmailService->setSecurityAlerts(
+    $accountSecurityAlertService,
+    // At most a few alerts a day per member (issue #1531).
+    new \Core\Member\MemberEmailAlertLogRepository($pdo)
+);
 $superAdminService->setSecurityAlerts($accountSecurityAlertService);
 $frontController->registerController(
     AccountController::class,

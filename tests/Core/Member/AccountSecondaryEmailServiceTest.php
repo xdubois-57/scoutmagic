@@ -67,12 +67,7 @@ final class AccountSecondaryEmailServiceTest extends TestCase
             'https://example.test',
             'Test Unité'
         );
-        $this->service = new AccountSecondaryEmailService(
-            $memberService,
-            $this->emails,
-            $memberEmailService,
-            new ScoutYearService($this->pdo)
-        );
+        $this->service = new AccountSecondaryEmailService($memberService, $this->emails, $memberEmailService);
 
         $this->pdo->exec(
             "INSERT INTO scout_years (label, start_date, end_date, is_current) "
@@ -176,6 +171,53 @@ final class AccountSecondaryEmailServiceTest extends TestCase
         $this->secondary($nephew, 'aunt@example.com');
 
         $this->assertSame([], $this->service->listForAccount(self::ACCOUNT));
+    }
+
+    /**
+     * The access rule (canAccess() → isCurrentAddressOf()) has no year and
+     * no is_active filter: a member whose latest record is years old, or
+     * inactive, is still managed by the address on it — so its secondary
+     * addresses are listed, and removable, too.
+     */
+    public function testAMemberWhoseLatestRecordIsOldOrInactiveIsStillListed(): void
+    {
+        $this->pdo->exec(
+            "INSERT INTO scout_years (label, start_date, end_date, is_current) "
+                . "VALUES ('2021-2022', '2021-09-01', '2022-08-31', 0)"
+        );
+        $longAgo = (int) $this->pdo->lastInsertId();
+        $former = $this->member('D4', 'Ana', self::ACCOUNT, $longAgo);
+        $oldOnes = $this->secondary($former, 'old-family@example.com');
+        $inactive = $this->member('D5', 'Paul', self::ACCOUNT);
+        $this->pdo->prepare('UPDATE member_years SET is_active = 0 WHERE member_id = ?')->execute([$inactive]);
+        $inactiveOnes = $this->secondary($inactive, 'x@attacker.example');
+
+        $listed = array_column($this->service->listForAccount(self::ACCOUNT), 'id');
+        sort($listed);
+
+        $this->assertSame([$oldOnes, $inactiveOnes], $listed);
+        $this->assertSame(2, $this->service->removeForAccount(self::ACCOUNT, [$oldOnes, $inactiveOnes], 1));
+        $this->assertNull($this->emails->findById($inactiveOnes));
+    }
+
+    /**
+     * An old record of the member still carrying the account's address is
+     * a candidate, never an answer: the latest record carries another one,
+     * so the address is not the member's now and lists nothing.
+     */
+    public function testAnOldRecordWhoseAddressIsNoLongerCurrentListsNothing(): void
+    {
+        $this->pdo->exec(
+            "INSERT INTO scout_years (label, start_date, end_date, is_current) "
+                . "VALUES ('2021-2022', '2021-09-01', '2022-08-31', 0)"
+        );
+        $member = $this->member('D6', 'Eva', self::ACCOUNT, (int) $this->pdo->lastInsertId());
+        $this->record($member, 'Eva', 'someone-else@example.com', $this->previousYear);
+        $notMine = $this->secondary($member, 'their-family@example.com');
+
+        $this->assertSame([], $this->service->listForAccount(self::ACCOUNT));
+        $this->assertSame(0, $this->service->removeForAccount(self::ACCOUNT, [$notMine], 1));
+        $this->assertNotNull($this->emails->findById($notMine));
     }
 
     public function testRemovalTakesOnlyTheNamedAddressesAmongThoseListed(): void

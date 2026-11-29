@@ -36,7 +36,8 @@ l'ancienne adresse perd aussitôt tout accès à cet animé.
 Tapez la nouvelle adresse puis « Ajouter une adresse » : un e-mail de
 confirmation part aussitôt. Ouvrez-le et touchez « Confirmer mon
 adresse email ». Les autres adresses de l'animé sont prévenues à l'ajout,
-à la confirmation et à chaque réactivation. Si vous vous êtes connecté
+à la confirmation et à chaque réactivation (quatre alertes par jour au
+plus pour un même animé). Si vous vous êtes connecté
 il y a plus de dix minutes, le site vous demande d'abord de vous
 reconnecter : une adresse confirmée est un accès durable. Le lien vaut 48 heures ; passé ce délai, utilisez
 « Renvoyer » (disponible cinq minutes après chaque envoi). Vous pouvez

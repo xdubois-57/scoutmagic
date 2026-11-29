@@ -189,24 +189,27 @@ class MemberService
 
     /**
      * The persistent ids of the members $email is a current address of
-     * (isCurrentAddressOf()), found through the records of $scoutYearIds
-     * and through confirmed secondary addresses. Never a temporary member
-     * addition: this is what the ADDRESS reaches, whoever is signed in
-     * with it (issue #1531 — « Déconnecter partout » and the password
-     * reset list the secondary addresses of these members).
+     * (isCurrentAddressOf()). Never a temporary member addition: this is
+     * what the ADDRESS reaches, whoever is signed in with it (issue #1531
+     * — « Déconnecter partout » and the password reset list the secondary
+     * addresses of these members).
      *
-     * @param list<int> $scoutYearIds
+     * The candidates are every member with a record carrying the address,
+     * in any year and active or not, and every member it is a confirmed
+     * secondary address of; isCurrentAddressOf() is the only filter. The
+     * same rule as canAccess(), by construction: an address that can
+     * manage a member's addresses is an address that lists them, even on a
+     * member whose latest record is years old.
+     *
      * @return list<int>
      */
-    public function memberIdsReachedBy(string $email, array $scoutYearIds): array
+    public function memberIdsReachedBy(string $email): array
     {
         $blindIndex = $this->profiles->emailBlindIndex($email);
-        $candidates = $this->memberEmailRepo?->findMemberIdsByValidBlindIndex($blindIndex) ?? [];
-        foreach ($scoutYearIds as $scoutYearId) {
-            foreach ($this->memberYearRepo->findAllByEmail($blindIndex, $scoutYearId) as $row) {
-                $candidates[] = (int) $row['member_id'];
-            }
-        }
+        $candidates = [
+            ...($this->memberEmailRepo?->findMemberIdsByValidBlindIndex($blindIndex) ?? []),
+            ...$this->memberYearRepo->findMemberIdsByEmailBlindIndex($blindIndex),
+        ];
 
         $memberIds = [];
         foreach (array_unique(array_map('intval', $candidates)) as $memberId) {

@@ -392,6 +392,23 @@ class MemberYearRepository
     }
 
     /**
+     * The persistent ids of every member with a record carrying this email
+     * blind index, in ANY year, active or not — the candidates of
+     * Core\Member\MemberService::memberIdsReachedBy() (issue #1531). Never
+     * an answer on its own: an old record's address is not the member's
+     * address now, and isCurrentAddressOf() is what decides.
+     *
+     * @return list<int>
+     */
+    public function findMemberIdsByEmailBlindIndex(string $emailBlindIndex): array
+    {
+        $stmt = $this->pdo->prepare('SELECT DISTINCT member_id FROM member_years WHERE email_blind_index = ?');
+        $stmt->execute([$emailBlindIndex]);
+
+        return array_values(array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN)));
+    }
+
+    /**
      * Find all member_year rows for a given email blind index and scout year.
      *
      * @return array<int, array<string, mixed>>

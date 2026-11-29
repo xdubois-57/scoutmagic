@@ -8,8 +8,6 @@ declare(strict_types=1);
 
 namespace Core\Member;
 
-use Core\Config\ScoutYearService;
-
 /**
  * The secondary addresses on the member records an account's address
  * reaches — what « Déconnecter partout » and the password-reset page list,
@@ -42,8 +40,7 @@ class AccountSecondaryEmailService
     public function __construct(
         private MemberService $memberService,
         private MemberEmailRepository $memberEmails,
-        private MemberEmailService $memberEmailService,
-        private ScoutYearService $scoutYearService
+        private MemberEmailService $memberEmailService
     ) {
     }
 
@@ -62,7 +59,7 @@ class AccountSecondaryEmailService
             return [];
         }
 
-        $memberIds = $this->memberService->memberIdsReachedBy($own, $this->yearIds());
+        $memberIds = $this->memberService->memberIdsReachedBy($own);
         if ($memberIds === []) {
             return [];
         }
@@ -117,20 +114,5 @@ class AccountSecondaryEmailService
         }
 
         return $removed;
-    }
-
-    /**
-     * The current scout year and the one before: the records an address
-     * signs in through during the transition between two years too.
-     *
-     * @return list<int>
-     */
-    private function yearIds(): array
-    {
-        try {
-            return array_values(array_map('intval', $this->scoutYearService->currentAndPreviousYearIds()));
-        } catch (\Throwable) {
-            return [];
-        }
     }
 }

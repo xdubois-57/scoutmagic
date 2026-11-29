@@ -612,6 +612,13 @@ class DatabaseTestHelper
             FOREIGN KEY (member_id) REFERENCES members(id)
         )');
 
+        // Issue #1531: the secondary-address alert budget (schema/core.sql).
+        $pdo->exec('CREATE TABLE member_email_alert_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            member_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )');
+
         $pdo->exec('CREATE TABLE badges (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL UNIQUE,
