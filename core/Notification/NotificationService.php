@@ -768,9 +768,16 @@ class NotificationService
      * The account's notification devices as « Mon compte » lists them
      * (issue #1531), newest first: an id, the label derived from the
      * browser when it registered, and when. Never the endpoint or the
-     * keys — the endpoint is a capability, and nothing on the page needs it.
+     * keys — the endpoint is a capability. Only its SHA-256, so the page can
+     * tell whether THIS browser's subscription is one of them
+     * (push-notifications.js hashes its own endpoint and compares) without
+     * the server holding a second lookup key or the page holding anybody's
+     * address: an endpoint carries far too much randomness for its hash to
+     * be reversed.
      *
-     * @return list<array{id: int, label: string, created_at: string, last_success_at: ?string}>
+     * @return list<array{
+     *     id: int, label: string, created_at: string, last_success_at: ?string, endpoint_sha256: string
+     * }>
      */
     public function devicesOf(int $userAccountId): array
     {
@@ -781,6 +788,7 @@ class NotificationService
                 'label' => $subscription->deviceLabel ?? '',
                 'created_at' => $subscription->createdAt,
                 'last_success_at' => $subscription->lastSuccessAt,
+                'endpoint_sha256' => hash('sha256', $subscription->endpoint),
             ];
         }
         usort($devices, static fn(array $a, array $b): int => $b['id'] <=> $a['id']);

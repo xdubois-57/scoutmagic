@@ -12,7 +12,7 @@ use Core\Http\Request;
 use Core\Http\Response;
 use Core\Journal\JournalService;
 use Core\Notification\NotificationService;
-use Core\Security\AccountSecurityAlertService;
+use Core\Notification\PushDeviceRegistration;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Twig\Environment;
@@ -28,9 +28,9 @@ class PushSubscriptionController extends AbstractController
         protected Environment $twig,
         private NotificationService $notificationService,
         private JournalService $journalService,
-        // Optional: with none, a new device registers in silence, as it
-        // did before issue #1531.
-        private ?AccountSecurityAlertService $securityAlerts = null
+        // Optional: with none, a new device registers in silence and
+        // unserialised, as it did before issue #1531.
+        private ?PushDeviceRegistration $registration = null
     ) {
     }
 
@@ -86,31 +86,23 @@ class PushSubscriptionController extends AbstractController
             return $this->json(['success' => false, 'error' => 'Non authentifié.'], 401);
         }
 
-        $isNewDevice = !$this->notificationService->isRegisteredDevice($userId, $endpoint);
         $deviceLabel = $this->deviceLabelFromUserAgent($request);
 
-        $this->notificationService->subscribe(
-            $userId,
-            $endpoint,
-            $authKey,
-            $p256dhKey,
-            $deviceLabel
-        );
-
-        // `security` for a device this account did not have, like every
-        // other new way in (issue #1531); a re-registration stays `info`.
-        $this->journalService->log(
-            'core',
-            'push_subscription_created',
-            $isNewDevice ? 'security' : 'info',
-            'Souscription aux notifications push activée',
-            ['new_device' => $isNewDevice],
-            $userId
-        );
-
-        if ($isNewDevice) {
-            // Bounded per account (issue #1531): see reportNewPushDevice().
-            $this->securityAlerts?->reportNewPushDevice($userId, $deviceLabel);
+        // Registration, journal line (`security` for a device new to the
+        // account) and the bounded alert, serialised per account (issue
+        // #1531): see Core\Notification\PushDeviceRegistration.
+        if ($this->registration !== null) {
+            $this->registration->register($userId, $endpoint, $authKey, $p256dhKey, $deviceLabel);
+        } else {
+            $this->notificationService->subscribe($userId, $endpoint, $authKey, $p256dhKey, $deviceLabel);
+            $this->journalService->log(
+                'core',
+                'push_subscription_created',
+                'info',
+                'Souscription aux notifications push activée',
+                [],
+                $userId
+            );
         }
 
         return $this->json(['success' => true]);

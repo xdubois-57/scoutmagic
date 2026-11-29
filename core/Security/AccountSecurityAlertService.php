@@ -84,13 +84,16 @@ class AccountSecurityAlertService
      * shown to that holder in the e-mail and nowhere else.
      *
      * Never throws, whatever fails inside: see the class docblock.
+     *
+     * @return bool whether the holder was actually reached — the e-mail
+     *         handed to the transport, or the in-app notification written
      */
     public function report(
         int $userAccountId,
         AccountSecurityChange $change,
         ?int $credentialId = null,
         ?string $credentialLabel = null
-    ): void {
+    ): bool {
         $entry = $change->journalEntry();
         if ($entry !== null) {
             try {
@@ -109,54 +112,57 @@ class AccountSecurityAlertService
             }
         }
 
+        $emailed = false;
         try {
-            $this->sendEmail($userAccountId, $change, $credentialLabel);
+            $emailed = $this->sendEmail($userAccountId, $change, $credentialLabel);
         } catch (\Throwable) {
             $this->journalFailure($userAccountId, $change, 'email');
         }
 
-        $this->notify($userAccountId, $change);
+        $notified = $this->notify($userAccountId, $change);
+
+        return $emailed || $notified;
     }
 
     /**
      * Report a notification device new to the account — within the
-     * budget above. Called AFTER the registration has been journaled
-     * (`push_subscription_created` at level `security`, which only a new
-     * device gets — Core\Http\Controller\PushSubscriptionController): the
-     * journal is the counter. Alerts sent in the window are the new
-     * devices journaled in it, this one excepted, minus those whose alert
-     * was withheld (`push_device_alert_suppressed`). Without a journal, or
-     * when it cannot be read, the alert is sent: a missing counter must
-     * never silence the first warning.
+     * budget above (issue #1531). The budget counts alerts that actually
+     * REACHED the holder, each journaled `push_device_alert_sent`: a send
+     * that failed, or an account with neither an address nor a
+     * notification centre to reach, spends nothing, so the next new device
+     * tries again. Past the budget, `push_device_alert_suppressed` is
+     * journaled instead (counts only).
      *
-     * @return bool whether the alert was sent
+     * $serialised says whether the caller holds the account's registration
+     * lock (Core\Notification\PushDeviceRegistration), so that the count
+     * read here includes every decision taken before. Without it, two
+     * registrations side by side could both read the same count: the alert
+     * is then sent only while none has been sent in the window — the
+     * holder is told at least once, and a burst that defeats the lock is
+     * not announced in full.
+     *
+     * Without a journal, or when it cannot be read, the alert is sent: a
+     * missing counter must never silence the first warning.
+     *
+     * @return bool whether the holder was reached
      */
-    public function reportNewPushDevice(int $userAccountId, ?string $deviceLabel): bool
+    public function reportNewPushDevice(int $userAccountId, ?string $deviceLabel, bool $serialised = true): bool
     {
         $alreadySent = 0;
         $since = (new \DateTimeImmutable('-' . self::PUSH_DEVICE_WINDOW_HOURS . ' hours'))->format('Y-m-d H:i:s');
         try {
-            if ($this->journal !== null) {
-                $newDevices = $this->journal->countForAccountSince(
-                    'core',
-                    'push_subscription_created',
-                    $userAccountId,
-                    $since,
-                    'security'
-                );
-                $suppressed = $this->journal->countForAccountSince(
-                    'core',
-                    'push_device_alert_suppressed',
-                    $userAccountId,
-                    $since
-                );
-                $alreadySent = max(0, $newDevices - 1 - $suppressed);
-            }
+            $alreadySent = $this->journal?->countForAccountSince(
+                'core',
+                'push_device_alert_sent',
+                $userAccountId,
+                $since
+            ) ?? 0;
         } catch (\Throwable) {
             $alreadySent = 0;
         }
 
-        if ($alreadySent >= self::PUSH_DEVICE_ALERTS_PER_WINDOW) {
+        $limit = $serialised ? self::PUSH_DEVICE_ALERTS_PER_WINDOW : 1;
+        if ($alreadySent >= $limit) {
             try {
                 $this->journal?->log(
                     'core',
@@ -167,6 +173,7 @@ class AccountSecurityAlertService
                         'alerts_sent' => $alreadySent,
                         'limit' => self::PUSH_DEVICE_ALERTS_PER_WINDOW,
                         'window_hours' => self::PUSH_DEVICE_WINDOW_HOURS,
+                        'serialised' => $serialised,
                     ],
                     $userAccountId
                 );
@@ -177,7 +184,22 @@ class AccountSecurityAlertService
             return false;
         }
 
-        $this->report($userAccountId, AccountSecurityChange::PushDeviceAdded, null, $deviceLabel);
+        if (!$this->report($userAccountId, AccountSecurityChange::PushDeviceAdded, null, $deviceLabel)) {
+            return false;
+        }
+
+        try {
+            $this->journal?->log(
+                'core',
+                'push_device_alert_sent',
+                'info',
+                'Alerte « nouvel appareil de notification » envoyée au titulaire du compte',
+                [],
+                $userAccountId
+            );
+        } catch (\Throwable) {
+            // Uncounted: the next one is sent too, never the other way round.
+        }
 
         return true;
     }
@@ -239,28 +261,39 @@ class AccountSecurityAlertService
         }
     }
 
-    private function notify(int $userAccountId, AccountSecurityChange $change): void
+    /** @return bool whether the notification was written */
+    private function notify(int $userAccountId, AccountSecurityChange $change): bool
     {
+        if ($this->notifications === null) {
+            return false;
+        }
         try {
-            $this->notifications?->notify(
+            $this->notifications->notify(
                 $userAccountId,
                 'Alerte de sécurité',
                 $change->label() . '. ' . $change->advice(),
                 $change->reviewPath()
             );
+
+            return true;
         } catch (\Throwable) {
             $this->journalFailure($userAccountId, $change, 'notification');
+
+            return false;
         }
     }
 
-    private function sendEmail(int $userAccountId, AccountSecurityChange $change, ?string $credentialLabel): void
+    /** @return bool whether an e-mail was handed to the transport */
+    private function sendEmail(int $userAccountId, AccountSecurityChange $change, ?string $credentialLabel): bool
     {
         $account = $this->userAccounts->findById($userAccountId);
         if ($account === null || $account->email === '') {
-            return;
+            return false;
         }
 
         $this->sendEmailTo($account->email, $change, $credentialLabel);
+
+        return true;
     }
 
     private function sendEmailTo(string $to, AccountSecurityChange $change, ?string $credentialLabel): void

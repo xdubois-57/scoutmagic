@@ -205,10 +205,18 @@ class PasswordResetController extends AbstractController
 
         AuthSession::logout();
         $message = $this->successMessage($before, $keepPasskeyIds, $keepDeviceIds);
-        if ($removeSecondaryEmailIds !== []) {
+        if ($removeSecondaryEmailIds !== [] && $this->passwordResetService->secondaryEmailRemovalFailed()) {
+            $message .= ' Les adresses secondaires que vous avez cochées n\'ont toutefois pas pu être retirées : '
+                . 'reconnectez-vous et retirez-les depuis « Mon compte », carte « Déconnecter partout ».';
+        } elseif ($removeSecondaryEmailIds !== []) {
             $message .= ' Les adresses secondaires que vous avez cochées ont été retirées de vos fiches.';
         }
-        FlashMessage::set('success', $message);
+        FlashMessage::set(
+            $removeSecondaryEmailIds !== [] && $this->passwordResetService->secondaryEmailRemovalFailed()
+                ? 'warning'
+                : 'success',
+            $message
+        );
         return $this->redirect('/login');
     }
 

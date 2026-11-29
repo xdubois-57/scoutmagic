@@ -39,6 +39,8 @@ class PasswordResetService
     private ?JournalService $journalService = null;
     private ?AccountAccessRevoker $accessRevoker = null;
     private ?AccountSecondaryEmailService $secondaryEmails = null;
+    /** Whether the last resetPassword() could not remove the addresses it was asked to. */
+    private bool $secondaryEmailRemovalFailed = false;
     private ?AfterResponse $afterResponse = null;
 
     public function __construct(
@@ -314,9 +316,38 @@ class PasswordResetService
             $user->id
         );
 
-        $this->secondaryEmails?->removeForAccount($user->email, $removeSecondaryEmailIds, $user->id);
+        // After the commit: the password is set and the link spent, so a
+        // failure here must not read as a failed reset the holder could
+        // not retry (issue #1531). Journaled, and said on the page.
+        $this->secondaryEmailRemovalFailed = false;
+        try {
+            $this->secondaryEmails?->removeForAccount($user->email, $removeSecondaryEmailIds, $user->id);
+        } catch (\Throwable $error) {
+            $this->secondaryEmailRemovalFailed = true;
+            try {
+                $this->journalService?->log(
+                    'core',
+                    'password_reset_secondary_email_removal_failed',
+                    'warning',
+                    'Réinitialisation effectuée, mais les adresses secondaires cochées n\'ont pas pu être retirées',
+                    ['requested' => count($removeSecondaryEmailIds), 'error_class' => $error::class],
+                    $user->id
+                );
+            } catch (\Throwable) {
+                // The reset stands; the page says what was not done.
+            }
+        }
 
         return true;
+    }
+
+    /**
+     * Whether the last successful resetPassword() failed to remove the
+     * secondary addresses the holder ticked — the reset itself stands.
+     */
+    public function secondaryEmailRemovalFailed(): bool
+    {
+        return $this->secondaryEmailRemovalFailed;
     }
 
     private function userForToken(int $id, string $rawToken): ?UserAccount

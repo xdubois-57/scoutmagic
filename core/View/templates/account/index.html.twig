@@ -230,12 +230,14 @@
                notifications to, not only this one. The switch above
                describes THIS browser; this list is what the server holds,
                and the only place a device the holder does not recognise can
-               be seen and removed. data-push-device-count lets
-               push-notifications.js tell a browser subscription the server
-               no longer holds (removed here, or by « Déconnecter partout »)
-               from a live one. #}
+               be seen and removed. data-push-device-hashes (the SHA-256 of
+               each registered endpoint, never the endpoint) lets
+               push-notifications.js tell whether THIS browser's subscription
+               is still one the server sends to, rather than one removed here
+               or by « Déconnecter partout ». #}
             {% set devices = push_devices is defined ? push_devices : [] %}
-            <h3 class="h6 mt-3 mb-2" id="push-devices-title" data-push-device-count="{{ devices|length }}">
+            <h3 class="h6 mt-3 mb-2" id="push-devices-title" data-push-device-count="{{ devices|length }}"
+                data-push-device-hashes="{{ devices|map(d => d.endpoint_sha256 ?? '')|join(' ') }}">
                 Appareils qui reçoivent vos notifications
             </h3>
             {% for device in devices %}

@@ -53,19 +53,53 @@
         return;
     }
 
-    // How many devices the SERVER sends this account's notifications to
-    // (the list under the switch, issue #1531). A browser can still hold a
-    // subscription the server has dropped — « Déconnecter partout », a
-    // password reset, or « Retirer » in that list — and nothing reaches it
-    // any more. With no device at all on record, that subscription is
-    // stale, so the switch says off and turning it on registers it again.
+    // Whether the SERVER still sends this account's notifications to THIS
+    // browser (the list under the switch, issue #1531). A browser can hold
+    // a subscription the server has dropped — « Déconnecter partout », a
+    // password reset, or « Retirer » in that list, perhaps for this very
+    // browser while another stays registered — and nothing reaches it any
+    // more. The page lists the SHA-256 of each registered endpoint, never
+    // an endpoint: this browser hashes its own and looks for it. A stale
+    // subscription reads as off, and turning the switch on registers it
+    // again.
     var title = document.getElementById('push-devices-title');
+    var registeredHashes = title
+        ? (title.dataset.pushDeviceHashes || '').split(' ').filter(function (h) { return h !== ''; })
+        : null;
     var serverDeviceCount = title ? Number(title.dataset.pushDeviceCount || '0') : -1;
+
+    /**
+     * @param {string} text
+     * @returns {Promise<string>} lower-case hex SHA-256
+     */
+    async function sha256Hex(text) {
+        var digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+        return Array.from(new Uint8Array(digest), function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+    }
+
+    /**
+     * @param {PushSubscription | null} subscription
+     * @returns {Promise<boolean>}
+     */
+    async function isRegisteredHere(subscription) {
+        if (subscription === null) {
+            return false;
+        }
+        if (registeredHashes === null) {
+            return true;
+        }
+        if (typeof crypto === 'undefined' || !crypto.subtle) {
+            // No way to hash here: the coarser rule, any device on record.
+            return serverDeviceCount !== 0;
+        }
+        return registeredHashes.includes(await sha256Hex(subscription.endpoint));
+    }
 
     // Reflect this device's real subscription state on load.
     push.currentSubscription()
-        .then(function (subscription) {
-            toggle.checked = subscription !== null && serverDeviceCount !== 0;
+        .then(isRegisteredHere)
+        .then(function (registered) {
+            toggle.checked = registered;
             syncAriaChecked();
         })
         .catch(function () {

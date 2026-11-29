@@ -111,7 +111,12 @@ class SuperAdminService
             $actorId
         );
 
-        $this->mailer?->sendGranted($account->email, $this->labelFor($actorId));
+        $this->mailTarget(
+            fn() => $this->mailer?->sendGranted($account->email, $this->labelFor($actorId)),
+            'super_admin_granted',
+            $account->id,
+            $actorId
+        );
         $this->alertTheOthers($account, AccountSecurityChange::SuperAdminGranted);
 
         return ['account' => $account, 'created' => $created, 'already' => false];
@@ -148,7 +153,12 @@ class SuperAdminService
         );
 
         if ($target !== null) {
-            $this->mailer?->sendRevoked($target->email);
+            $this->mailTarget(
+                fn() => $this->mailer?->sendRevoked($target->email),
+                'super_admin_revoked',
+                $target->id,
+                $actorId
+            );
             $this->alertTheOthers($target, AccountSecurityChange::SuperAdminRevoked);
         }
     }
@@ -209,6 +219,37 @@ class SuperAdminService
             ['user_account_id' => $userAccountId],
             $actorId
         );
+    }
+
+    /**
+     * The e-mail to the account concerned, which must never stop the
+     * others from being told (issue #1531): the change is already made, so
+     * a template that fails to render, a required variable missing or an
+     * address the transport refuses would otherwise leave every other super
+     * admin uninformed — and a second attempt only meets « already
+     * superadmin ». SuperAdminMailer swallows a refused send itself; this
+     * catches the rest, and journals it without anything personal.
+     *
+     * @param \Closure(): void $send
+     */
+    private function mailTarget(\Closure $send, string $change, int $targetId, ?int $actorId): void
+    {
+        try {
+            $send();
+        } catch (\Throwable $error) {
+            try {
+                $this->journalService->log(
+                    'core',
+                    'super_admin_mail_failed',
+                    'warning',
+                    'E-mail au compte superadmin concerné non envoyé',
+                    ['change' => $change, 'user_account_id' => $targetId, 'error_class' => $error::class],
+                    $actorId
+                );
+            } catch (\Throwable) {
+                // The change and the alert to the others still stand.
+            }
+        }
     }
 
     /**

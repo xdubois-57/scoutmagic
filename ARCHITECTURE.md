@@ -1192,12 +1192,14 @@ reset therefore delete every `push_subscriptions` row of the account (`AccountAc
 `NotificationService::unsubscribeAll()`, which had no caller). « Mon compte » lists them all
 (`NotificationService::devicesOf()`: id, User-Agent label, date — never the endpoint) with a « Retirer » each
 (`POST /account/push-devices/delete` → `removeDevice()`, the account's own ids only), and its switch reads as off
-when the browser holds a subscription while the server holds no device for the account
-(`data-push-device-count`), so turning it on registers it again. `PushSubscriptionController::subscribe()` asks
+when this browser's subscription is not among the account's devices — the page lists the SHA-256 of each registered
+endpoint (`data-push-device-hashes`, never an endpoint) and the browser hashes its own — so turning it on registers
+it again. `PushSubscriptionController::subscribe()` asks
 `isRegisteredDevice()` first: an endpoint new for the account is journaled at `security` and announced to the holder
 (`AccountSecurityChange::PushDeviceAdded`), at most three times per account in a rolling 24 hours
-(`AccountSecurityAlertService::reportNewPushDevice()`, counted on the journal; a withheld alert is journaled
-`push_device_alert_suppressed`); the same browser registering again stays `info` and silent. **No recent
+(`AccountSecurityAlertService::reportNewPushDevice()`, counting the `push_device_alert_sent` lines of alerts that
+reached the holder, under a per-account advisory lock taken by `Core\Notification\PushDeviceRegistration`; a withheld
+alert is journaled `push_device_alert_suppressed`); the same browser registering again stays `info` and silent. **No recent
 login is required to register**, by default and pending the maintainer's decision: a renewed endpoint shares nothing
 with the old one, so the server cannot tell it from a new device, and the only moment a browser could present its old
 endpoint as proof — the `pushsubscriptionchange` event — is not fired by every browser and has no handler in

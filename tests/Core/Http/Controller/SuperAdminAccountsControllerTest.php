@@ -377,7 +377,7 @@ class SuperAdminAccountsControllerTest extends TestCase
     /** @var list<array{to: string, html: string}> */
     private array $alertsSent = [];
 
-    private function controllerWithAlerts(): SuperAdminAccountsController
+    private function controllerWithAlerts(?\Core\Security\SuperAdminMailer $mailer = null): SuperAdminAccountsController
     {
         $this->alertsSent = [];
         $mailService = $this->createStub(\Core\Mail\MailService::class);
@@ -394,7 +394,8 @@ class SuperAdminAccountsControllerTest extends TestCase
             new \Core\Signature\PersonalSignatureService(
                 new \Core\Signature\PersonalSignatureRepository($this->pdo, $encryption),
                 $journal
-            )
+            ),
+            $mailer
         );
         $service->setSecurityAlerts(new \Core\Security\AccountSecurityAlertService(
             $this->userRepo,
@@ -502,6 +503,43 @@ class SuperAdminAccountsControllerTest extends TestCase
         sort($recipients);
         $this->assertSame(['collegue@example.com', 'moi@example.com'], $recipients);
         $this->assertFalse($this->userRepo->findById($other->id)?->isSuperAdmin);
+    }
+
+    /**
+     * The e-mail to the account concerned failing — a template that does
+     * not render, an address the transport refuses — must not keep the
+     * others uninformed: the change is made, and a retry would only meet
+     * « déjà superadmin ».
+     */
+    public function testAFailingMailToTheAccountConcernedStillAlertsTheOthers(): void
+    {
+        $mailer = $this->createStub(\Core\Security\SuperAdminMailer::class);
+        $mailer->method('sendGranted')->willThrowException(new \RuntimeException('template broken'));
+        $mailer->method('sendRevoked')->willThrowException(new \RuntimeException('template broken'));
+        $controller = $this->controllerWithAlerts($mailer);
+        $this->loginAsExistingSuperAdmin();
+        $this->userRepo->create('collegue@example.com', true);
+
+        $controller->add($this->postRequest(['email' => 'nouveau@example.com']), []);
+        $added = $this->userRepo->findByEmail('nouveau@example.com');
+        $this->assertTrue($added?->isSuperAdmin);
+        $this->assertSame('success', FlashMessage::get()['type'] ?? null);
+        $recipients = array_column($this->alertsSent, 'to');
+        sort($recipients);
+        $this->assertSame(['collegue@example.com', 'moi@example.com'], $recipients);
+
+        $this->alertsSent = [];
+        $controller->revoke($this->postRequest(['user_account_id' => (string) $added->id]), []);
+        $this->assertCount(2, $this->alertsSent);
+
+        $rows = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'super_admin_mail_failed' ORDER BY id"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(2, $rows);
+        $this->assertSame('warning', $rows[0]['level']);
+        $context = json_decode((string) $rows[0]['context'], true);
+        $this->assertSame('super_admin_granted', $context['change']);
+        $this->assertStringNotContainsString('@', (string) $rows[0]['context']);
     }
 
     public function testAnAddressAlreadySuperAdminAlertsNobody(): void

@@ -465,6 +465,41 @@ class PasswordResetControllerTest extends TestCase
         $this->assertStringContainsString('adresses secondaires', \Core\Http\FlashMessage::get()['message'] ?? '');
     }
 
+    /**
+     * The addresses are removed after the password and the link are
+     * committed: a failure there must not read as a failed reset the holder
+     * could not retry. The reset succeeds, the page says what was not done
+     * and where to do it, and the journal records it.
+     */
+    public function testAFailedRemovalOfTheTickedAddressesStillReportsTheResetAndSaysWhatWasNotDone(): void
+    {
+        $this->userRepo->create('parent@test.com');
+        $this->service->setJournalService(
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
+        );
+        $secondary = $this->createStub(\Core\Member\AccountSecondaryEmailService::class);
+        $secondary->method('removeForAccount')->willThrowException(new \PDOException('deadlock'));
+        $this->service->setSecondaryEmails($secondary);
+        [$id, $rawToken] = $this->createRawToken('parent@test.com');
+
+        $response = $this->controller->submit(
+            $this->submitRequest($id, $rawToken, ['remove_secondary_emails' => ['4']]),
+            ['id' => (string) $id]
+        );
+
+        $this->assertSame('/login', $response->getHeaders()['Location'] ?? null);
+        $this->assertFalse($this->service->checkToken($id, $rawToken), 'the link is spent: the reset happened');
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('warning', $flash['type'] ?? null);
+        $this->assertStringContainsString('réinitialisé', $flash['message'] ?? '');
+        $this->assertStringContainsString('n\'ont toutefois pas pu être retirées', $flash['message'] ?? '');
+        $this->assertStringContainsString('« Mon compte »', $flash['message'] ?? '');
+        $logged = $this->pdo->query(
+            "SELECT level FROM event_log WHERE event_type = 'password_reset_secondary_email_removal_failed'"
+        )->fetchColumn();
+        $this->assertSame('warning', $logged);
+    }
+
     private \Core\Security\WebAuthnCredentialRepository $passkeys;
     private \Core\Contact\Device\DeviceCredentialRepository $devices;
 

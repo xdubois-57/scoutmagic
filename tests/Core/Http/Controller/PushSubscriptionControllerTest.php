@@ -197,7 +197,7 @@ class PushSubscriptionControllerTest extends TestCase
      *
      * @return array{PushSubscriptionController, int}
      */
-    private function controllerWithAlerts(): array
+    private function controllerWithAlerts(?JournalService $journal = null, ?\Closure $send = null): array
     {
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $users = new UserAccountRepository($this->pdo, $encryption);
@@ -206,21 +206,27 @@ class PushSubscriptionControllerTest extends TestCase
 
         $this->alertedAddresses = [];
         $mailService = $this->createStub(\Core\Mail\MailService::class);
-        $mailService->method('send')->willReturnCallback(function (string $to): void {
+        $mailService->method('send')->willReturnCallback($send ?? function (string $to): void {
             $this->alertedAddresses[] = $to;
         });
-        $journal = new JournalService(new JournalRepository($this->pdo));
+        $journal ??= new JournalService(new JournalRepository($this->pdo));
+        $notifications = \Tests\Core\Notification\NotificationServiceFactory::overTestDatabase($this->pdo, $encryption);
         $controller = new PushSubscriptionController(
             $this->twig,
-            \Tests\Core\Notification\NotificationServiceFactory::overTestDatabase($this->pdo, $encryption),
+            $notifications,
             $journal,
-            new \Core\Security\AccountSecurityAlertService(
-                $users,
-                $mailService,
-                \Tests\Core\Mail\Template\EmailTemplateRendererFactory::overTestDatabase($this->pdo, $this->twig),
-                'Unité Test',
-                'https://unite.example',
-                $journal
+            new \Core\Notification\PushDeviceRegistration(
+                $notifications,
+                $journal,
+                $this->pdo,
+                new \Core\Security\AccountSecurityAlertService(
+                    $users,
+                    $mailService,
+                    \Tests\Core\Mail\Template\EmailTemplateRendererFactory::overTestDatabase($this->pdo, $this->twig),
+                    'Unité Test',
+                    'https://unite.example',
+                    $journal
+                )
             )
         );
 
@@ -339,7 +345,7 @@ class PushSubscriptionControllerTest extends TestCase
         $this->assertSame('warning', $suppressed[0]['level']);
         $this->assertSame($holderId, (int) $suppressed[0]['user_account_id']);
         $this->assertSame(
-            ['alerts_sent' => $limit, 'limit' => $limit, 'window_hours' => 24],
+            ['alerts_sent' => $limit, 'limit' => $limit, 'window_hours' => 24, 'serialised' => true],
             json_decode((string) $suppressed[0]['context'], true)
         );
         $this->assertStringNotContainsString('93.184', (string) $suppressed[0]['context']);
@@ -388,6 +394,78 @@ class PushSubscriptionControllerTest extends TestCase
         }
 
         $this->assertCount($limit, $this->alertedAddresses);
+    }
+
+    /**
+     * The budget counts alerts that reached the holder: a send that failed
+     * spends nothing, and the next new device is announced again.
+     */
+    public function testAFailedAlertDoesNotSpendTheBudget(): void
+    {
+        $failing = true;
+        [$controller] = $this->controllerWithAlerts(null, function (string $to) use (&$failing): void {
+            if ($failing) {
+                throw new \Core\Mail\MailException('relay down');
+            }
+            $this->alertedAddresses[] = $to;
+        });
+        $limit = \Core\Security\AccountSecurityAlertService::PUSH_DEVICE_ALERTS_PER_WINDOW;
+        for ($i = 0; $i < $limit + 2; $i++) {
+            $controller->subscribe(
+                $this->jsonRequest('POST', $this->subscription('https://93.184.216.34/down-' . $i)),
+                []
+            );
+        }
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'push_device_alert_sent'")
+                ->fetchColumn()
+        );
+
+        $failing = false;
+        $controller->subscribe($this->jsonRequest('POST', $this->subscription('https://93.184.216.34/up')), []);
+
+        $this->assertSame(['titulaire@example.com'], $this->alertedAddresses);
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'push_device_alert_suppressed'")
+                ->fetchColumn()
+        );
+    }
+
+    /**
+     * A journal that refuses the registration's own line must not cost the
+     * holder their alert: the device is registered by then, and its next
+     * registration would no longer be « new ».
+     */
+    public function testAJournalThatRefusesTheRegistrationLineStillLetsTheAlertLeave(): void
+    {
+        $repository = new class ($this->pdo) extends JournalRepository {
+            public function insert(
+                string $category,
+                string $type,
+                string $level,
+                string $description,
+                ?string $contextJson,
+                ?int $userId,
+                ?string $ipAddress = null
+            ): void {
+                if ($type === 'push_subscription_created') {
+                    throw new \PDOException('journal down');
+                }
+                parent::insert($category, $type, $level, $description, $contextJson, $userId, $ipAddress);
+            }
+        };
+        [$controller, $holderId] = $this->controllerWithAlerts(new JournalService($repository));
+
+        $response = $controller->subscribe(
+            $this->jsonRequest('POST', $this->subscription('https://93.184.216.34/a')),
+            []
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(['titulaire@example.com'], $this->alertedAddresses);
+        $this->assertCount(1, $this->subscriptionRepository->findByUserAccountId($holderId));
     }
 
     /**

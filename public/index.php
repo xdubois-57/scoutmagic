@@ -7217,7 +7217,17 @@ $frontController->registerController(
     PushSubscriptionController::class,
     // The alert service tells the holder about a new notification device
     // (issue #1531).
-    new PushSubscriptionController($twig, $notificationService, $journalService, $accountSecurityAlertService)
+    new PushSubscriptionController(
+        $twig,
+        $notificationService,
+        $journalService,
+        new \Core\Notification\PushDeviceRegistration(
+            $notificationService,
+            $journalService,
+            $pdo,
+            $accountSecurityAlertService
+        )
+    )
 );
 $frontController->registerController(
     \Core\Http\Controller\SecureContextController::class,
