@@ -62,6 +62,11 @@ class BatchDistributionService
     /**
      * Send one slice.
      *
+     * Only a single send is caught here. Anything else — the database, the
+     * final notification — escapes, and the handler re-arms the chain in
+     * its `finally` (issue #1447); every line this slice already settled
+     * stays settled, so the next one starts where this one stopped.
+     *
      * @return bool whether work remains — the caller re-arms itself on true
      */
     public function sendSlice(int $batchId, string $unitName): bool
@@ -109,6 +114,14 @@ class BatchDistributionService
                 continue;
             }
 
+            // Claimed before anything leaves: a line another run already
+            // took is skipped, and one whose outcome cannot be written
+            // below stays `failed` rather than going out a second time
+            // from the re-armed slice or a resume (issue #1447).
+            if (!$this->lines->claimForDelivery($line->id)) {
+                continue;
+            }
+
             try {
                 $this->mailer->send(
                     $batch->label,
@@ -117,8 +130,6 @@ class BatchDistributionService
                     $unitName,
                     $summaries[$line->memberId]->fullName ?? null
                 );
-                $this->lines->recordDelivery($line->id, DeliveryState::Sent, AppClock::now()->format('Y-m-d H:i:s'));
-                $sent++;
             } catch (SuppressedRecipientException) {
                 // The site declined to write, because this address is
                 // suspended after repeated bounces. Recorded apart from
@@ -127,13 +138,18 @@ class BatchDistributionService
                 // what is needed is the « Rebonds » page.
                 $this->lines->recordDelivery($line->id, DeliveryState::Suppressed, null);
                 $suppressed++;
-            } catch (\Throwable $e) {
-                // Never retried, and the reason is above. The exception's
-                // own text is a library's and may name the recipient, so
-                // only the line id is recorded (SECURITY.md §11).
-                $this->lines->recordDelivery($line->id, DeliveryState::Failed, null);
+                continue;
+            } catch (\Throwable) {
+                // Never retried, and the reason is above. The claim already
+                // left the line `failed`. The exception's own text is a
+                // library's and may name the recipient, so only the count
+                // is recorded (SECURITY.md §11).
                 $failed++;
+                continue;
             }
+
+            $this->lines->recordDelivery($line->id, DeliveryState::Sent, AppClock::now()->format('Y-m-d H:i:s'));
+            $sent++;
         }
 
         $this->journal->log(

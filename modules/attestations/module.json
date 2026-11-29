@@ -101,6 +101,15 @@
       "label": ""
     },
     {
+      "path": "/admin/attestations/{id}/relancer-envoi",
+      "method": "POST",
+      "controller": "Modules\\Attestations\\Controller\\BatchController",
+      "action": "resumeDistribution",
+      "menu": "espace_admin",
+      "role_min": "admin",
+      "label": ""
+    },
+    {
       "path": "/admin/attestations/{id}/reprendre",
       "method": "POST",
       "controller": "Modules\\Attestations\\Controller\\BatchController",

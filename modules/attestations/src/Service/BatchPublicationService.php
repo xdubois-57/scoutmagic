@@ -9,10 +9,12 @@ declare(strict_types=1);
 namespace Modules\Attestations\Service;
 
 use Core\Config\AppClock;
+use Core\Database\AdvisoryLock;
 use Core\Database\Connection;
 use Core\Journal\JournalService;
 use Core\Member\MemberDocumentRepository;
 use Core\Scheduler\SchedulerService;
+use Modules\Attestations\Repository\Batch;
 use Modules\Attestations\Repository\BatchLineRepository;
 use Modules\Attestations\Repository\BatchRepository;
 use Modules\Attestations\Value\BatchStatus;
@@ -39,6 +41,9 @@ use Modules\Attestations\Value\BatchStatus;
 class BatchPublicationService
 {
     public const TASK_KEY = 'send_batch';
+
+    /** The advisory lock a resume holds while it decides, one per batch. */
+    private const RESUME_LOCK_PREFIX = 'attestations_resume_distribution:';
 
     public function __construct(
         private Connection $connection,
@@ -168,5 +173,98 @@ class BatchPublicationService
             ['batch_id' => $batchId],
             $actorAccountId
         );
+    }
+
+    /**
+     * How many lines are left to send when the batch's send stopped before
+     * the end — null when there is nothing to resume.
+     *
+     * Stopped means: asked for, the final notification not gone out, and
+     * no run of the batch's chain queued or running (`findLive()`, which
+     * sees `processing` too — a slice under way is a send in progress, not
+     * a stopped one). That is the state a chain reaches past its cap of
+     * failures (issue #1447), and the one a batch sent before that fix was
+     * left in by its first failed slice. Zero is a real answer: every line
+     * went out and the notification is what failed.
+     */
+    public function resumableRemaining(Batch $batch): ?int
+    {
+        if (!$batch->isPublished() || !$batch->isDistributing()) {
+            return null;
+        }
+
+        if ($this->scheduler->findLive('attestations', self::TASK_KEY, (string) $batch->id) !== null) {
+            return null;
+        }
+
+        return $this->lines->countPendingDelivery($batch->id);
+    }
+
+    /**
+     * Start a stopped send again (« Reprendre l'envoi », issue #1447).
+     *
+     * Only the lines still pending go out — the slice reads nothing else,
+     * and a line is claimed before it is sent
+     * (`BatchLineRepository::claimForDelivery()`), so a family already
+     * served never receives a second copy. The chain starts from a count
+     * of zero failures: a resume is a person deciding the cause is fixed.
+     *
+     * **Safe against a double click or two tabs.** The decision runs under
+     * an advisory lock of the batch's own, and the chain is queued through
+     * `seed()`, whose guard sees a queued or running row: the second
+     * request finds the first one's row and is refused, so there is never
+     * a second chain.
+     *
+     * @return int how many lines were left to send
+     *
+     * @throws AttestationsException when there is nothing to resume
+     */
+    public function resumeDistribution(int $batchId, ?int $actorAccountId): int
+    {
+        $pdo = $this->connection->getPdo();
+        $lock = self::RESUME_LOCK_PREFIX . $batchId;
+        if (!AdvisoryLock::acquire($pdo, $lock)) {
+            throw new AttestationsException(
+                'L\'envoi de ce lot est déjà en train de reprendre. Rechargez la page pour voir où il en est.'
+            );
+        }
+
+        try {
+            $batch = $this->batches->findById($batchId);
+            if ($batch === null || !$batch->isPublished() || !$batch->isDistributing()) {
+                throw new AttestationsException(
+                    'Cet envoi n\'est pas interrompu : il n\'y a rien à reprendre. '
+                        . 'Rechargez la page pour voir où il en est.'
+                );
+            }
+
+            $queued = $this->scheduler->seed(
+                'attestations',
+                self::TASK_KEY,
+                (string) $batchId,
+                AppClock::now(),
+                ['batch_id' => $batchId]
+            );
+            if (!$queued) {
+                throw new AttestationsException(
+                    'L\'envoi de ce lot est déjà en cours. Rechargez la page pour voir où il en est.'
+                );
+            }
+
+            $pending = $this->lines->countPendingDelivery($batchId);
+        } finally {
+            AdvisoryLock::release($pdo, $lock);
+        }
+
+        $this->journal->log(
+            'attestations',
+            'certificates_distribution_resumed',
+            'info',
+            sprintf('Lot %d : envoi repris, %d attestation(s) restaient à envoyer.', $batchId, $pending),
+            ['batch_id' => $batchId, 'pending' => $pending],
+            $actorAccountId
+        );
+
+        return $pending;
     }
 }

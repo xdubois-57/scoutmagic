@@ -8,7 +8,7 @@ discovery: 3
 question: Comment envoyer les attestations fiscales aux familles ?
 question: Comment savoir si une famille a bien reçu son attestation ?
 paths: /admin/attestations/*
-related: attestations, attestations-verifier, attestations-couverture
+related: attestations, attestations-verifier, attestations-couverture, attestations-envoi-interrompu
 ---
 
 Publier et prévenir sont deux gestes, et c'est voulu.
@@ -45,6 +45,9 @@ enfant.
 
 > Le bouton disparaît dès que l'envoi est lancé : un envoi ne se rattrape
 > pas, et deux exemplaires du même document valent moins qu'un.
+
+Si l'écran affiche « Envoi interrompu », voyez la rubrique sur la reprise
+d'un envoi interrompu.
 
 ## Reprendre un lot
 
