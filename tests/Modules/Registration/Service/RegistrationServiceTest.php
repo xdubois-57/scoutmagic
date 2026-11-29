@@ -19,6 +19,8 @@ use Modules\Registration\Repository\RegistrationRequestRepository;
 use Modules\Registration\Repository\RegistrationYearCodeRepository;
 use Modules\Registration\Service\FamilyEmailCopyService;
 use Modules\Registration\Service\RegistrationException;
+use Modules\Registration\Repository\ImportedMemberRepository;
+use Modules\Registration\Service\ExistingMemberGuard;
 use Modules\Registration\Service\RegistrationService;
 use Modules\Registration\Service\TrackingLinkValidity;
 use PHPUnit\Framework\TestCase;
@@ -46,6 +48,7 @@ class RegistrationServiceTest extends TestCase
     private MailService&\PHPUnit\Framework\MockObject\MockObject $mailService;
     private JournalService&\PHPUnit\Framework\MockObject\Stub $journalService;
     private int $publicYearId;
+    private EncryptionService $encryption;
 
     protected function setUp(): void
     {
@@ -70,8 +73,10 @@ class RegistrationServiceTest extends TestCase
         $this->mailService = $this->createMock(MailService::class);
         $this->journalService = $this->createStub(JournalService::class);
 
+        $this->encryption = $encryption;
         $this->service = new RegistrationService(
             $this->requestRepository,
+            $this->existingMemberGuard(),
             $this->yearCodeRepository,
             $this->scoutYearResolver,
             $this->scoutYearService,
@@ -81,6 +86,14 @@ class RegistrationServiceTest extends TestCase
             $this->journalService,
             'https://example.com',
             'Unité Test'
+        );
+    }
+
+    private function existingMemberGuard(): ExistingMemberGuard
+    {
+        return new ExistingMemberGuard(
+            new ImportedMemberRepository($this->pdo, $this->encryption),
+            $this->scoutYearResolver
         );
     }
 
@@ -188,6 +201,96 @@ class RegistrationServiceTest extends TestCase
 
         $row = $this->pdo->query('SELECT child_first_name_encrypted FROM registration_requests WHERE id = ' . $requestId)->fetch(\PDO::FETCH_ASSOC);
         $this->assertStringNotContainsString('Léa', (string) $row['child_first_name_encrypted']);
+    }
+
+    /**
+     * Issue #1518 — a request in the name of a child who is already an
+     * active member is refused by the service itself, before anything is
+     * written, journaled or sent: the form filed for NEXT year is compared
+     * with the CURRENT public year, where the child is a member now.
+     */
+    public function testSubmitRefusesAChildWhoIsAnActiveMemberOfTheCurrentPublicYear(): void
+    {
+        $memberId = RegistrationTestHelper::insertMember($this->pdo, 'D1');
+        RegistrationTestHelper::insertMemberYearRow(
+            $this->pdo, $this->encryption, $memberId, $this->publicYearId, 'DUPONT', 'LÉA', '2019-05-12'
+        );
+        $this->assertRefusedWithoutAnyEffect();
+    }
+
+    /** The request's own year counts too: Desk may already hold next year's roster. */
+    public function testSubmitRefusesAChildWhoIsAnActiveMemberOfTheRequestsYear(): void
+    {
+        $nextYearId = (int) $this->service->resolveTargetYear(null)['id'];
+        $memberId = RegistrationTestHelper::insertMember($this->pdo, 'D1');
+        RegistrationTestHelper::insertMemberYearRow(
+            $this->pdo, $this->encryption, $memberId, $nextYearId, 'Dupont', 'Léa', '2019-05-12'
+        );
+        $this->assertRefusedWithoutAnyEffect();
+    }
+
+    /**
+     * Name AND birth date, never the name alone; an active row, never a
+     * child who left; and only the two years that can hold the child now.
+     */
+    public function testSubmitAcceptsAHomonymAFormerMemberAndAMemberOfAnOlderYear(): void
+    {
+        $olderYearId = $this->scoutYearService->ensureYear('2025-2026');
+        $homonym = RegistrationTestHelper::insertMember($this->pdo, 'D1');
+        RegistrationTestHelper::insertMemberYearRow(
+            $this->pdo, $this->encryption, $homonym, $this->publicYearId, 'Dupont', 'Léa', '2019-05-13'
+        );
+        $leaver = RegistrationTestHelper::insertMember($this->pdo, 'D2');
+        RegistrationTestHelper::insertMemberYearRow(
+            $this->pdo, $this->encryption, $leaver, $this->publicYearId, 'Martin', 'Tom', '2018-01-01', active: false
+        );
+        $former = RegistrationTestHelper::insertMember($this->pdo, 'D3');
+        RegistrationTestHelper::insertMemberYearRow(
+            $this->pdo, $this->encryption, $former, $olderYearId, 'Petit', 'Zoé', '2017-03-04'
+        );
+        $this->mailService->expects($this->exactly(3))->method('send')
+            ->with($this->identicalTo('marie.dupont@example.com'));
+        $target = $this->service->resolveTargetYear(null);
+
+        $children = [['Dupont', 'Léa', '2019-05-12'], ['Martin', 'Tom', '2018-01-01'], ['Petit', 'Zoé', '2017-03-04']];
+        foreach ($children as $child) {
+            $this->service->submit((int) $target['id'], (string) $target['label'], $this->sampleFields([
+                'child_last_name' => $child[0], 'child_first_name' => $child[1], 'birth_date' => $child[2],
+            ]), null, [], 'Baladins — 1ère année');
+        }
+
+        $this->assertSame(3, (int) $this->pdo->query('SELECT COUNT(*) FROM registration_requests')->fetchColumn());
+    }
+
+    private function assertRefusedWithoutAnyEffect(): void
+    {
+        $target = $this->service->resolveTargetYear(null);
+        $journal = $this->createMock(JournalService::class);
+        $journal->expects($this->never())->method('log');
+        $this->mailService->expects($this->never())->method('send');
+        $service = new RegistrationService(
+            $this->requestRepository,
+            $this->existingMemberGuard(),
+            $this->yearCodeRepository,
+            $this->scoutYearResolver,
+            $this->scoutYearService,
+            $this->settingService,
+            $this->mailService,
+            RegistrationTestHelper::emailRenderer($this->pdo),
+            $journal,
+            'https://example.com',
+            'Unité Test'
+        );
+        $before = DatabaseTestHelper::snapshot($this->pdo);
+
+        try {
+            $service->submit((int) $target['id'], (string) $target['label'], $this->sampleFields(), null, [], 'B');
+            $this->fail('A request for a child who is already a member was filed.');
+        } catch (RegistrationException $e) {
+            $this->assertSame(ExistingMemberGuard::MESSAGE, $e->getMessage());
+        }
+
+        $this->assertSame($before, DatabaseTestHelper::snapshot($this->pdo));
     }
 
     /**
@@ -623,6 +726,7 @@ class RegistrationServiceTest extends TestCase
 
         return new RegistrationService(
             $this->requestRepository,
+            $this->existingMemberGuard(),
             $this->yearCodeRepository,
             $this->scoutYearResolver,
             $this->scoutYearService,

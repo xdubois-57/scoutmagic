@@ -2358,7 +2358,10 @@ class InboundMessageRepository
                 : null,
             isBulk: (bool) ($row['is_bulk'] ?? false),
             direction: MessageDirection::tryFrom((string) ($row['direction'] ?? '')) ?? MessageDirection::RECEIVED,
-            senderVerified: (bool) ($row['sender_verified'] ?? false)
+            senderVerified: (bool) ($row['sender_verified'] ?? false),
+            receivedAt: isset($row['created_at'])
+                ? DateInput::fromStorage((string) $row['created_at'])
+                : null
         );
     }
 

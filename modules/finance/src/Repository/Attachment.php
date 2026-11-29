@@ -31,7 +31,13 @@ final class Attachment
         public readonly ?int $uploadedBy,
         public readonly string $uploadedAt,
         public readonly ?string $matchingAiAttemptedAt = null,
-        public readonly ?string $suggestedDescription = null
+        public readonly ?string $suggestedDescription = null,
+        /**
+         * Nobody vouched for where this receipt came from (#1526): its match
+         * to a movement is proposed to a treasurer, never applied
+         * (Service\ReceiptMatchingService).
+         */
+        public readonly bool $matchRequiresConfirmation = false
     ) {
     }
 }

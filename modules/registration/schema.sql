@@ -261,6 +261,34 @@ CREATE TABLE registration_confirmation_sends (
         REFERENCES registration_requests(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- registration_existing_member_refusals: one row per « enfant déjà membre »
+-- refusal of the public form (issue #1518, #1575 review), kept only long
+-- enough to count them. Service\ExistingMemberProbeLimiter caps them per
+-- signed-in account and per address over a rolling hour, because the
+-- refusal tells whoever typed a name and a birth date whether that child is
+-- a member (SECURITY.md §16).
+--
+-- Same shape as registration_confirmation_sends and human_check_rate_limits:
+-- both ends of the window computed on the application clock in PHP, purged
+-- daily by Task\PurgeConfirmationSendsHandler. It holds an account id, the
+-- blind index of the address (Core\Security\RateLimitAddress::key(), HMAC —
+-- never the address itself, which is personal data) and an instant: never
+-- the name or the birth date that was tried. No foreign key to
+-- user_accounts: the row outlives nothing but its hour, and deleting an
+-- account must not wipe the address's count with it.
+CREATE TABLE registration_existing_member_refusals (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    -- NULL for an anonymous visitor: only the address is counted then.
+    user_account_id INT UNSIGNED NULL,
+    ip_hash CHAR(64) NOT NULL,
+    -- Written from PHP (Core\Config\AppClock), never left to the column:
+    -- the window's lower bound is computed on that same clock.
+    created_at DATETIME NOT NULL,
+    INDEX idx_remr_account (user_account_id, created_at),
+    INDEX idx_remr_ip (ip_hash, created_at),
+    INDEX idx_remr_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Per-branch age bracket (entry age + duration) no longer lives here as of
 -- this module version — it's resolved directly from Core\Member\
 -- MemberYearService::BRANCHES (Repository\AgeBracketRepository), the same

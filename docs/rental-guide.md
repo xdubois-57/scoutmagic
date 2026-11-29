@@ -278,6 +278,40 @@ quel dans un contrat signé.
 locataire » veut dire *à lui envoyer par email*. En cas d'email perdu, vous
 le renvoyez.
 
+### La copie signée et la contresignature
+
+Le locataire renvoie sa copie signée depuis sa page de suivi : un PDF, un
+scan ou une photo. **« Ouvrir la copie reçue » montre la copie telle
+qu'elle sera contresignée**, jamais le fichier brut : les pages du
+locataire avec ce qu'un écran y affiche par-dessus — une signature posée
+avec un outil « remplir et signer », une zone de texte, un champ de
+formulaire rempli. Ghostscript dessine ces éléments dans les pages, une
+fois, à la première ouverture ; c'est ce même fichier qui est ensuite
+assemblé avec la page de contresignature. Une signature posée à l'écran
+figure donc dans le contrat signé par les deux parties, et un prix masqué
+par une zone qui en affiche un autre est contresigné tel que vous l'avez
+vu. Le fichier d'origine du locataire reste conservé tel quel. Une photo
+ou un scan s'ouvre tel quel.
+
+**La page de contresignature dit ce que l'unité contresigne** : qui a
+contresigné et quand ; le contrat envoyé — sa version (celle du contrat de
+remplacement s'il s'agit d'une modification) et sa date d'envoi — avec le
+prix total, l'acompte et la caution qu'il imprimait ; l'empreinte SHA-256
+de ce contrat et celle du fichier reçu du locataire. L'empreinte du PDF
+final est inscrite au journal de la signature.
+
+**Sans Ghostscript pour le PHP du site** (ligne « Ghostscript (PHP du
+site) » de Santé de l'hébergement), ou quand il échoue sur ce fichier
+(l'échec est noté au journal), la copie s'ouvre sans ses annotations
+ni ses champs remplis, et c'est ainsi qu'elle est contresignée : il faut
+l'avoir ouverte, puis cocher dans la fenêtre de signature que vous la
+contresignez telle qu'elle s'affiche. Une signature manquante se voit
+alors avant de signer — refusez la copie en demandant un scan ou une
+photo du contrat signé.
+
+Une copie qui donnerait un contrat de plus de 20 Mo est refusée : il ne
+passerait pas par e-mail.
+
 ## 9. Le séjour
 
 - **Compteurs** : relevés à l'entrée et à la sortie. Un compteur qui

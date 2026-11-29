@@ -555,6 +555,65 @@ class PurgeOldMovementsHandlerTest extends TestCase
     }
 
     /**
+     * A run that throws still arms next month's: re-arming was the last
+     * statement of handle(), so one failed run ended the retention until
+     * somebody opened « Configuration > Finances » (issue #1445).
+     */
+    public function testARunThatThrowsStillArmsTheNextOne(): void
+    {
+        // A fiscal year is a scout year: with no table to read them from,
+        // the run fails before it reaches any account.
+        $this->pdo->exec('DROP TABLE scout_years');
+
+        try {
+            (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+            $this->fail('the failure is not swallowed: the runner records it');
+        } catch (\PDOException) {
+            // expected
+        }
+
+        $scheduled = (new SchedulerService(new SchedulerRepository($this->pdo)))
+            ->find('finance', 'purge_old_movements', 'monthly');
+        $this->assertNotNull($scheduled);
+        $this->assertSame('pending', $scheduled['status']);
+    }
+
+    /**
+     * A failed run whose re-arm fails too still reports its own error, and
+     * the lost re-arm is journaled on its own line (RecurringRun).
+     */
+    public function testARunThatThrowsKeepsItsOwnErrorWhenTheRearmFailsToo(): void
+    {
+        $this->pdo->exec('DROP TABLE scout_years');
+        $this->pdo->exec('DROP TABLE scheduled_actions');
+
+        try {
+            (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+            $this->fail('the run\'s failure propagates');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('scout_years', $e->getMessage(), 'the run\'s error, not the re-arm\'s');
+        }
+
+        $count = (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE category = 'finance' AND event_type = 'task_rearm_failed'"
+            . " AND level = 'error'"
+        )->fetchColumn();
+        $this->assertSame(1, $count);
+    }
+
+    public function testASuccessfulRunWhoseRearmFailsReportsTheRearmFailure(): void
+    {
+        $this->pdo->exec('DROP TABLE scheduled_actions');
+
+        try {
+            (new PurgeOldMovementsHandler())->handle([], $this->createTaskContext());
+            $this->fail('the re-arm\'s failure propagates');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('scheduled_actions', $e->getMessage());
+        }
+    }
+
+    /**
      * End-to-end: several years of data older than the retention period,
      * across two accounts, purged in one run (module spec §4 test list).
      */

@@ -115,7 +115,27 @@ class PdfCompressor
 
     /**
      * The same document rewritten as a classic PDF 1.4 — cross-reference
-     * table, no object streams — which is what FPDI's free parser reads.
+     * table, no object streams — which is what FPDI's free parser reads,
+     * **with what a screen shows drawn into its pages** (#1532).
+     *
+     * FPDI imports a page's content and resources, and nothing else: an
+     * annotation (a signature placed by a « fill and sign » tool, a text
+     * box, a stamp) and a filled form field are not content, and vanished
+     * from the contract « signed by both parties » while the manager's
+     * browser had shown them — a signature gone, or a price covered by a
+     * box that said another. So Ghostscript draws them in:
+     * `-dPreserveAnnots=false` makes pdfwrite render every annotation's
+     * appearance into the page instead of copying the annotation over,
+     * `-dShowAnnots` and `-dShowAcroForm` draw the annotations and the
+     * form fields (an appearance is synthesised for a field that has none),
+     * and `-dPrinted=false` picks what a SCREEN shows rather than what a
+     * printer would: pdfwrite, writing to a file, otherwise behaves as a
+     * printer and drops an annotation not flagged for printing — which a
+     * browser does show — and takes optional content's print state. With
+     * it, a hidden annotation stays hidden and optional content follows
+     * the document's default view. What comes out has no annotation, no
+     * form and no optional content left: every reader shows it the same
+     * way. Measured on Ghostscript 10.02.1.
      *
      * A phone's scanner or a word processor writes PDF 1.5+ with compressed
      * cross-references more often than not, and FPDI refuses those. Only
@@ -134,7 +154,7 @@ class PdfCompressor
      */
     public function rewriteForImport(string $content): ?string
     {
-        if (!$this->canUseProcOpen() || !$this->binaryAnswers('gs', ['-version'])) {
+        if (!$this->ghostscriptAvailable()) {
             return null;
         }
 
@@ -155,6 +175,7 @@ class PdfCompressor
             // it until the timeout.
             $ran = $this->runWithTimeout(sprintf(
                 'gs -dSAFER -dBATCH -dNOPAUSE -dQUIET -sDEVICE=pdfwrite -dCompatibilityLevel=1.4 '
+                    . '-dPreserveAnnots=false -dShowAnnots=true -dShowAcroForm=true -dPrinted=false '
                     . '-sOutputFile=%s %s > %s 2>&1',
                 escapeshellarg($outputPath),
                 escapeshellarg($inputPath),
@@ -249,6 +270,18 @@ class PdfCompressor
         $cmd = sprintf('pdftocairo -pdf %s %s', escapeshellarg($input), escapeshellarg($output));
 
         return $this->runWithTimeout($cmd);
+    }
+
+    /**
+     * Whether Ghostscript answers to THIS PHP — `proc_open` allowed and
+     * `gs -version` run. The precondition of `rewriteForImport()`, public
+     * so a caller can tell a file Ghostscript could not read from a host
+     * without it (#1532), and Santé de l'hébergement can say so of the
+     * site's own PHP, which may differ from the cron's.
+     */
+    public function ghostscriptAvailable(): bool
+    {
+        return $this->canUseProcOpen() && $this->binaryAnswers('gs', ['-version']);
     }
 
     /**

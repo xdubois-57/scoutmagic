@@ -230,6 +230,102 @@ class PdfCompressorTest extends TestCase
         @unlink($path);
     }
 
+    /**
+     * The same two preconditions the method checks: this PHP may start a
+     * process, and `gs -version` answers — never merely a `gs` on PATH.
+     */
+    public function testGhostscriptAvailableSaysWhatThisMachineHas(): void
+    {
+        $compressor = new PdfCompressor($this->tempDirectory);
+        $answers = false;
+        if ($compressor->canUseProcOpen()) {
+            exec('gs -version 2>/dev/null', $out, $exit);
+            $answers = $exit === 0;
+        }
+
+        $this->assertSame($answers, $compressor->ghostscriptAvailable());
+    }
+
+    /**
+     * The text a rewritten PDF carries, read by the parser the suite uses.
+     */
+    private function rewrittenText(string $content): string
+    {
+        $rewritten = (new PdfCompressor($this->tempDirectory))->rewriteForImport($content);
+        $this->assertIsString($rewritten);
+        $this->assertStringNotContainsString('/Annots', $rewritten, 'no annotation is left to a reader');
+        $this->assertStringNotContainsString('/AcroForm', $rewritten, 'no form is left to a reader');
+
+        return (new \Smalot\PdfParser\Parser())->parseContent($rewritten)->getText();
+    }
+
+    /**
+     * #1532: FPDI keeps a page's content and drops its annotations, so the
+     * rewrite draws them in — here the signature a « fill and sign » tool
+     * placed, not even flagged for printing, which a screen shows all the
+     * same.
+     */
+    public function testRewriteForImportDrawsAnAnnotationIntoThePage(): void
+    {
+        $this->requireGhostscript();
+
+        $text = $this->rewrittenText(\Tests\AnnotatedPdf::signatureAsAnnotation('Lu et approuve, Jeanne Martin'));
+
+        $this->assertStringContainsString('Signature du locataire', $text);
+        $this->assertStringContainsString('Lu et approuve, Jeanne Martin', $text);
+    }
+
+    public function testRewriteForImportDrawsTheValueOfAFilledFormField(): void
+    {
+        $this->requireGhostscript();
+
+        $text = $this->rewrittenText(\Tests\AnnotatedPdf::filledFormField('Jeanne Formulaire'));
+
+        $this->assertStringContainsString('Jeanne Formulaire', $text);
+    }
+
+    /**
+     * What a SCREEN shows, never more: an annotation flagged never to be
+     * shown stays away, and optional content follows the default view.
+     */
+    public function testRewriteForImportShowsWhatAScreenShowsAndNothingElse(): void
+    {
+        $this->requireGhostscript();
+
+        $hidden = $this->rewrittenText(\Tests\AnnotatedPdf::hiddenAnnotation('Jamais a l ecran'));
+        $this->assertStringContainsString('Page visible', $hidden);
+        $this->assertStringNotContainsString('Jamais a l ecran', $hidden);
+
+        $layers = $this->rewrittenText(\Tests\AnnotatedPdf::layers('Calque masque', 'Calque affiche'));
+        $this->assertStringContainsString('Calque affiche', $layers);
+        $this->assertStringNotContainsString('Calque masque', $layers);
+    }
+
+    /**
+     * The audit's « 50 under 500 »: rewritten, the page shows what a
+     * screen showed of the original — the box and its 500 on top.
+     */
+    public function testRewriteForImportShowsTheBoxOverThePriceAsAScreenDid(): void
+    {
+        $this->requireGhostscript();
+        @mkdir($this->tempDirectory, 0755, true);
+        $original = $this->tempDirectory . '/original.pdf';
+        $flattened = $this->tempDirectory . '/flattened.pdf';
+        file_put_contents($original, \Tests\AnnotatedPdf::priceUnderABox());
+
+        $rewritten = (new PdfCompressor($this->tempDirectory))->rewriteForImport((string) file_get_contents($original));
+        $this->assertIsString($rewritten);
+        file_put_contents($flattened, $rewritten);
+
+        $text = (new \Smalot\PdfParser\Parser())->parseContent($rewritten)->getText();
+        $this->assertStringContainsString('500,00 EUR', $text);
+        $shown = \Tests\AnnotatedPdf::pixelsOf($original);
+        $this->assertNotNull($shown);
+        $this->assertSame($shown, \Tests\AnnotatedPdf::pixelsOf($flattened));
+        @unlink($original);
+        @unlink($flattened);
+    }
+
     public function testRewriteForImportAnswersNullForSomethingThatIsNotAPdf(): void
     {
         exec('which gs 2>/dev/null', $out, $exit);

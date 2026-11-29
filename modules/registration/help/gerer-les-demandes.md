@@ -50,7 +50,8 @@ interne**, jamais visible par la famille ni journalisée.
 
 À chaque import Desk, une demande acceptée qui correspond à un seul
 membre importé (nom, prénom, date de naissance) est encodée toute
-seule. En cas d'ambiguïté — jumeaux, homonymes — rien n'est deviné :
+seule. En cas d'ambiguïté — jumeaux, homonymes — ou si ce membre
+existait déjà avant la demande, rien n'est deviné :
 utilisez « Lier à un membre Desk » sur la fiche, avec le numéro de
 tiers.
 

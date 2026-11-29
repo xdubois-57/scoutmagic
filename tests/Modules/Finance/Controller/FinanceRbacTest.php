@@ -316,7 +316,7 @@ class FinanceRbacTest extends TestCase
                 $this->twig, $this->attachmentRepository, $this->transactionAttachmentRepository, $this->transactionRepository, $this->financeService,
                 $this->receiptService, $this->movementDescriptions(), $this->journalService
             ),
-            'ConfigController' => new ConfigController($this->twig, $this->financeService, $this->schedulerService),
+            'ConfigController' => new ConfigController($this->twig, $this->financeService),
             'ConfigAccountController' => new ConfigAccountController(
                 $this->twig, $this->financeService, $this->sectionService, $this->attachmentRepository, $this->fileRepository, $this->journalService,
                 new \Modules\Finance\Repository\CampaignRepository($this->pdo)
@@ -425,6 +425,64 @@ class FinanceRbacTest extends TestCase
      * controller runs, while the allowed one reaches it and is told the
      * campaign does not exist. A 404 on both sides would prove nothing.
      */
+    /**
+     * The two answers to a proposed receipt match (#1526) are POSTs, so they
+     * cannot join routeProvider either. Denied one role below `intendant` by
+     * the guard; let through at `intendant`, where the controller — built
+     * here without the proposals — answers that there is nothing to answer.
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function matchProposalRoutes(): iterable
+    {
+        yield 'confirmer' => ['/finance/receipts/rapprochement/{id}/confirmation', 'confirmMatchProposal'];
+        yield 'refuser' => ['/finance/receipts/rapprochement/{id}/rejet', 'refuseMatchProposal'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('matchProposalRoutes')]
+    public function testAnsweringAProposedMatchIsRefusedOneRoleBelowIntendant(string $path, string $action): void
+    {
+        AuthSession::login(1, 'denied@test.be', 'identified');
+
+        $this->assertSame(403, $this->postMatchProposal($path, $action)->getStatusCode());
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('matchProposalRoutes')]
+    public function testAnsweringAProposedMatchLetsAnIntendantThrough(string $path, string $action): void
+    {
+        AuthSession::login(1, 'allowed@test.be', 'intendant');
+
+        $this->assertSame(404, $this->postMatchProposal($path, $action)->getStatusCode(), 'a 403 here would mean the guard stopped the intendant');
+    }
+
+    /**
+     * The route as module.json declares it — the floor is read from there,
+     * not restated here.
+     */
+    private function postMatchProposal(string $path, string $action): \Core\Http\Response
+    {
+        $manifest = json_decode((string) file_get_contents(dirname(__DIR__, 4) . '/modules/finance/module.json'), true);
+        $declared = array_values(array_filter(
+            $manifest['routes'],
+            static fn(array $route): bool => $route['path'] === $path && $route['method'] === 'POST'
+        ));
+        $this->assertCount(1, $declared);
+        $this->assertSame($action, $declared[0]['action']);
+
+        $router = new Router();
+        $router->addRoute('POST', $path, ReceiptController::class, $action, $declared[0]['role_min']);
+        $configFile = sys_get_temp_dir() . '/test_finance_config_' . uniqid() . '.php';
+        file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");
+        $frontController = new FrontController($router, $this->twig, new AppConfig($configFile));
+        $frontController->registerController(ReceiptController::class, $this->instantiateController('ReceiptController'));
+
+        $token = bin2hex(random_bytes(32));
+        $_SESSION['_csrf_token'] = $token;
+        $concrete = str_replace('{id}', '9999', $path);
+
+        return $frontController->handle(new Request('POST', $concrete, [], ['_csrf_token' => $token], [], []));
+    }
+
     public function testThePaymentLabelSheetIsRefusedOneRoleBelowIntendant(): void
     {
         AuthSession::login(1, 'denied@test.be', 'identified');

@@ -115,7 +115,14 @@ class ReceiptControllerTest extends TestCase
             FinanceTestHelper::movementDescriptions($this->pdo, $encryption),
             $journalService,
             $this->triageMail,
-            new \Modules\Finance\Repository\ReceiptMailSourceRepository($this->pdo)
+            new \Modules\Finance\Repository\ReceiptMailSourceRepository($this->pdo),
+            new \Modules\Finance\Service\ReceiptMatchProposalService(
+                new \Modules\Finance\Repository\ReceiptMatchProposalRepository($this->pdo),
+                $this->attachmentRepository,
+                $this->transactionRepository,
+                $receiptService,
+                $journalService
+            )
         );
 
         $this->accountId = $this->accountRepository->create('Compte', Account::TYPE_BANK, null, null, null, 'intendant');
@@ -1010,6 +1017,104 @@ class ReceiptControllerTest extends TestCase
         $html = $this->controller->list(new Request('GET', '/finance/receipts', ['account_id' => (string) $this->accountId], [], [], []), [])->getBody();
 
         $this->assertStringNotContainsString('Courrier à trier', $html);
+    }
+
+    // ── Rapprochements proposés (#1526) ─────────────────────────────────
+
+    /**
+     * A receipt from the mail nobody vouched for, and the movement finance
+     * found for it: offered in « Courrier à trier » with the movement, to
+     * confirm or refuse. The movement is described without the receipt.
+     */
+    public function testAProposedMatchIsOfferedWithItsMovement(): void
+    {
+        $proposalId = $this->givenAProposedMatch();
+
+        $html = $this->controller->list(new Request('GET', '/finance/receipts', ['account_id' => (string) $this->accountId], [], [], []), [])->getBody();
+
+        $this->assertStringContainsString('Courrier à trier (1)', $html);
+        $this->assertStringContainsString('/finance/receipts/rapprochement/' . $proposalId . '/confirmation', $html);
+        $this->assertStringContainsString('/finance/receipts/rapprochement/' . $proposalId . '/rejet', $html);
+        $this->assertStringContainsString('Mouvement proposé', $html);
+        $this->assertStringContainsString('02/10/2026', $html);
+        $this->assertStringContainsString('Trouvé par le montant et la date', $html);
+    }
+
+    public function testConfirmingAProposedMatchAssociatesTheReceiptAndFilesIt(): void
+    {
+        $proposalId = $this->givenAProposedMatch();
+        $receiptId = (int) $this->pdo->query('SELECT attachment_id FROM finance_receipt_match_proposals')->fetchColumn();
+
+        $response = $this->controller->confirmMatchProposal(
+            new Request('POST', '/finance/receipts/rapprochement/' . $proposalId . '/confirmation', [], ['_csrf_token' => $this->csrfToken()], [], []),
+            ['id' => (string) $proposalId]
+        );
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertCount(1, $this->transactionAttachmentRepository->findTransactionIdsForAttachment($receiptId));
+        $this->assertSame($this->accountId, $this->attachmentRepository->findById($receiptId)?->accountId);
+        $this->assertSame(1, $this->countRows("SELECT COUNT(*) FROM event_log WHERE event_type = 'receipt_match_confirmed' AND user_account_id = 1"));
+    }
+
+    public function testRefusingAProposedMatchLeavesTheReceiptWhereItWas(): void
+    {
+        $proposalId = $this->givenAProposedMatch();
+        $receiptId = (int) $this->pdo->query('SELECT attachment_id FROM finance_receipt_match_proposals')->fetchColumn();
+
+        $response = $this->controller->refuseMatchProposal(
+            new Request('POST', '/finance/receipts/rapprochement/' . $proposalId . '/rejet', [], ['_csrf_token' => $this->csrfToken()], [], []),
+            ['id' => (string) $proposalId]
+        );
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame([], $this->transactionAttachmentRepository->findTransactionIdsForAttachment($receiptId));
+        $this->assertNull($this->attachmentRepository->findById($receiptId)?->accountId);
+        $this->assertSame('refused', $this->pdo->query('SELECT status FROM finance_receipt_match_proposals')->fetchColumn());
+    }
+
+    public function testAnAnswerWithoutAValidCsrfTokenChangesNothing(): void
+    {
+        $proposalId = $this->givenAProposedMatch();
+        $this->csrfToken();
+
+        $this->controller->confirmMatchProposal(
+            new Request('POST', '/finance/receipts/rapprochement/' . $proposalId . '/confirmation', [], ['_csrf_token' => 'bad'], [], []),
+            ['id' => (string) $proposalId]
+        );
+
+        $this->assertSame('proposed', $this->pdo->query('SELECT status FROM finance_receipt_match_proposals')->fetchColumn());
+        $this->assertSame(0, $this->countRows('SELECT COUNT(*) FROM finance_transaction_attachments'));
+    }
+
+    /** While a movement found for it waits, the card does not say « aucun mouvement trouvé ». */
+    public function testAReceiptWithAProposalWaitingIsNotSaidToHaveNoMovement(): void
+    {
+        $this->givenAProposedMatch();
+        $this->pdo->exec("UPDATE finance_attachments SET matching_ai_attempted_at = '2026-10-02 10:00:00'");
+
+        $html = $this->controller->list(new Request('GET', '/finance/receipts', ['account_id' => 'unassigned'], [], [], []), [])->getBody();
+
+        $this->assertStringNotContainsString('IA : aucun mouvement trouvé', $html);
+    }
+
+    private function givenAProposedMatch(): int
+    {
+        FinanceTestHelper::createScoutYear($this->pdo, '2026-2027', '2026-09-01', '2027-08-31');
+        $movementId = $this->transactionRepository->create(
+            $this->accountId, 1, 'ref-' . uniqid(), '2026-10-02', 'Paiement', -250.0, null, null, 'import', null
+        );
+        $this->pdo->exec(
+            "INSERT INTO files (relative_path, original_name, mime_type, size_bytes, role_min)
+             VALUES ('finance/receipts/proposed.pdf', 'facture.pdf', 'application/pdf', 100, 'intendant')"
+        );
+        $receiptId = $this->attachmentRepository->create(
+            null, (int) $this->pdo->lastInsertId(), 'application/pdf', 'facture.pdf', 250.0, '2026-10-01', null, null,
+            matchRequiresConfirmation: true
+        );
+        $repository = new \Modules\Finance\Repository\ReceiptMatchProposalRepository($this->pdo);
+        $repository->propose($receiptId, $movementId, 'rules');
+
+        return (int) $this->pdo->query('SELECT id FROM finance_receipt_match_proposals')->fetchColumn();
     }
 
     private function mailedInvoice(int $id): \Modules\InboundMail\Api\InboundMessage

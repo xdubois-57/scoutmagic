@@ -126,6 +126,7 @@ class FinanceTestHelper
             uploaded_by INTEGER,
             uploaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             content_hash TEXT,
+            match_requires_confirmation INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY (account_id) REFERENCES finance_accounts(id),
             FOREIGN KEY (file_id) REFERENCES files(id),
             FOREIGN KEY (parent_attachment_id) REFERENCES finance_attachments(id)
@@ -147,6 +148,20 @@ class FinanceTestHelper
             PRIMARY KEY (transaction_id, attachment_id),
             FOREIGN KEY (transaction_id) REFERENCES finance_transactions(id),
             FOREIGN KEY (attachment_id) REFERENCES finance_attachments(id)
+        )');
+
+        $pdo->exec('CREATE TABLE finance_receipt_match_proposals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            attachment_id INTEGER NOT NULL,
+            transaction_id INTEGER NOT NULL,
+            method TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT \'proposed\',
+            proposed_at TEXT NOT NULL,
+            decided_at TEXT,
+            decided_by INTEGER,
+            UNIQUE (attachment_id, transaction_id),
+            FOREIGN KEY (attachment_id) REFERENCES finance_attachments(id) ON DELETE CASCADE,
+            FOREIGN KEY (transaction_id) REFERENCES finance_transactions(id) ON DELETE CASCADE
         )');
 
         $pdo->exec('CREATE TABLE finance_ai_category_suggestions (

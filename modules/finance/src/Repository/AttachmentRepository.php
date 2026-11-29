@@ -129,17 +129,18 @@ class AttachmentRepository
         ?int $parentAttachmentId,
         ?int $uploadedBy,
         ?string $suggestedSource = null,
-        ?string $contentHash = null
+        ?string $contentHash = null,
+        bool $matchRequiresConfirmation = false
     ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO finance_attachments
                 (account_id, file_id, mime_type, original_filename, suggested_amount, suggested_date, '
-                . 'suggested_source, parent_attachment_id, uploaded_by, content_hash)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                . 'suggested_source, parent_attachment_id, uploaded_by, content_hash, match_requires_confirmation)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $accountId, $fileId, $mimeType, $originalFilename, $suggestedAmount, $suggestedDate,
-            $suggestedSource, $parentAttachmentId, $uploadedBy, $contentHash,
+            $suggestedSource, $parentAttachmentId, $uploadedBy, $contentHash, $matchRequiresConfirmation ? 1 : 0,
         ]);
         return (int) $this->pdo->lastInsertId();
     }
@@ -653,7 +654,8 @@ class AttachmentRepository
             suggestedDescription: $row['suggested_description'] !== null ? $this->decryptOrLegacyPlaintext(
                 (string) $row['suggested_description'],
                 'finance_attachments.suggested_description'
-            ) : null
+            ) : null,
+            matchRequiresConfirmation: (int) ($row['match_requires_confirmation'] ?? 0) === 1
         );
     }
 

@@ -57,7 +57,9 @@ use Modules\InboundMail\Api\ReportsAttachmentFates;
  *    one active account** → the receipt is filed there, unattended. An
  *    animateur photographing a receipt and sending it in is the ordinary
  *    case, and asking somebody to confirm what the unit's own membership
- *    data already says would be asking for the sake of asking.
+ *    data already says would be asking for the sake of asking. The staff
+ *    is that of the year the site RECEIVED the mail (#1526), never of the
+ *    year its `Date:` header claims.
  * 3. **Nothing places it, on a box dedicated to this module** → the
  *    receipt is kept with no account at all, in a sorting pile its
  *    treasurers work through. On the unit's public address this stops at
@@ -73,14 +75,25 @@ use Modules\InboundMail\Api\ReportsAttachmentFates;
  * an expense belongs to in a way an IBAN cannot.
  *
  * **Rule 2 files without anybody confirming, and the address behind it is
- * not authenticated.** A `From:` header is forgeable. What bounds that is
- * the shape of what can be won: a **document** filed on an account —
- * never an amount, never a movement, never a euro — by an address that
- * still has to resolve to a real member of this unit animating exactly one
- * staff. Every rule this module runs is published on the configuration
- * screen (`describeEvidence()`), which the superadmin reads before opening
- * a mailbox to it — that publication is the whole point of making each
- * consumer say what it does.
+ * not always authenticated.** A `From:` header is forgeable, and a « De : »
+ * line in a forwarded body more so. What a filing wins is a **document**
+ * on an account — never an amount, never a euro. **Whether it also wins a
+ * movement is decided apart (#1526).** Finance later matches a receipt to
+ * a bank movement, and files one of the sorting pile onto that movement's
+ * account, on its own — for a receipt from the mail, only when the real
+ * `From:` is verified (`senderUnverified() === false`, #1121) AND is a
+ * member of the staff in the scout year of the reception date
+ * (`SenderTrust`). For any other sender — a stranger, an unverified
+ * address, a former animateur, a back-dated message, a forwarded body's
+ * « De : » — the match is only proposed, and a treasurer confirms or
+ * refuses it on the receipts page; until then nothing the document says
+ * is shown as the movement's. That standing is written with the receipt
+ * when it is filed (`MailReceiptFiler`), since the matching runs later
+ * without the message. A person's own filing (`REASON_MANUAL`) is a
+ * person's, and matches as an upload does. Every rule this module runs is
+ * published on the configuration screen (`describeEvidence()`), which the
+ * superadmin reads before opening a mailbox to it — that publication is
+ * the whole point of making each consumer say what it does.
  *
  * **Strictly additive.** Nothing in the finance module changed for this:
  * the consumer reaches finance through `Api\ExpenseReceiptInterface`,
@@ -227,7 +240,20 @@ class FinanceMessageConsumer implements
          * read like a receipt. Null keeps the old silence, which is what a
          * test that does not read the journal wants.
          */
-        private ?MailReceiptTrace $trace = null
+        private ?MailReceiptTrace $trace = null,
+        /**
+         * Whether the unit vouches for who sent a message (#1526): what lets
+         * a receipt this consumer files be matched to a movement without a
+         * treasurer. Null vouches for nobody — every match is proposed.
+         */
+        private ?SenderTrust $senderTrust = null,
+        /**
+         * « Today », for the message read straight off the server: its
+         * reception date. Null is the application clock.
+         *
+         * @var (\Closure(): \DateTimeImmutable)|null
+         */
+        private ?\Closure $now = null
     ) {
     }
 
@@ -473,6 +499,20 @@ class FinanceMessageConsumer implements
      */
     public function analyze(CandidateMessage $message): AnalysisResult
     {
+        // Read off the server now: today is the day it was received.
+        return $this->analyzeReceivedOn($message, $this->today());
+    }
+
+    private function today(): \DateTimeImmutable
+    {
+        return $this->now !== null ? ($this->now)() : \Core\Config\AppClock::now();
+    }
+
+    /**
+     * The arrival rules, for a message the site received on $receivedAt.
+     */
+    private function analyzeReceivedOn(CandidateMessage $message, \DateTimeImmutable $receivedAt): AnalysisResult
+    {
         if (!$message->hasAttachmentOfType(self::RECEIPT_MIME_TYPES)) {
             return AnalysisResult::nothing();
         }
@@ -482,7 +522,7 @@ class FinanceMessageConsumer implements
         // is a statement about a person, and a person can be wrong about
         // which account an expense belongs to in a way an IBAN cannot.
         $account = $this->theOneAccountNamed(self::readableText($message));
-        $staffAccount = $this->accountOfTheSendersStaff($message);
+        $staffAccount = $this->accountOfTheSendersStaff($message, $receivedAt);
 
         if ($account !== null) {
             // An association rather than a proposition in two cases, and
@@ -541,23 +581,28 @@ class FinanceMessageConsumer implements
      * bounded by what follows it: the address must resolve to a member who
      * animates exactly one staff holding exactly one active account
      * (`SenderStaffAccountResolver`), so an invented address wins nothing.
+     * And whatever the body names, it places a document and nothing more:
+     * only the verified real `From:` lets that document be matched to a
+     * movement on its own (`SenderTrust`, #1526).
      */
-    private function accountOfTheSendersStaff(CandidateMessage $message): ?Account
+    private function accountOfTheSendersStaff(CandidateMessage $message, \DateTimeImmutable $receivedAt): ?Account
     {
         if ($this->senderStaff === null) {
             return null;
         }
 
-        // In the year the mail was sent (#1342): an old mail read late
-        // belongs to the staff its sender animated then.
-        $account = $this->senderStaff->resolve($message->fromEmail, $message->sentAt);
+        // In the year the site RECEIVED the mail (#1526), not the year its
+        // `Date:` header claims: that header is the sender's to write, and
+        // a back-dated message would land on the staff its sender animated
+        // years ago.
+        $account = $this->senderStaff->resolve($message->fromEmail, $receivedAt);
         if ($account !== null) {
             return $account;
         }
 
         $forwarded = $this->forwardedSender?->extract($message->bodyText, $message->bodyHtml);
 
-        return $forwarded === null ? null : $this->senderStaff->resolve($forwarded, $message->sentAt);
+        return $forwarded === null ? null : $this->senderStaff->resolve($forwarded, $receivedAt);
     }
 
     /**
@@ -622,7 +667,10 @@ class FinanceMessageConsumer implements
         }
 
         $dedicated = $this->inboundMail?->isDedicatedTo(self::CONSUMER_ID, $message->mailboxId) ?? false;
-        $arrival = $this->analyze(self::candidateFrom($message, $dedicated));
+        $arrival = $this->analyzeReceivedOn(
+            self::candidateFrom($message, $dedicated),
+            $message->receivedAt ?? $this->today()
+        );
         if (!$arrival->isEmpty() || $dedicated) {
             return $arrival;
         }
@@ -657,7 +705,8 @@ class FinanceMessageConsumer implements
             $this->encryption,
             $this->receipts,
             $this->onFilingFailed,
-            $this->trace
+            $this->trace,
+            $this->senderTrust
         );
     }
 
@@ -975,9 +1024,14 @@ class FinanceMessageConsumer implements
         return [
             'pièce jointe de type reçu (PDF, image) ET IBAN d\'un compte de l\'unité cité dans le message '
                 . '— signal faible, toujours une proposition',
-            'pièce jointe de type reçu ET adresse d\'un animateur d\'un seul staff (expéditeur, ou expéditeur '
-                . 'd\'origine d\'un message transféré) — le reçu est classé directement sur le compte de ce '
-                . 'staff, sans confirmation ; une adresse d\'expéditeur n\'est jamais authentifiée',
+            'pièce jointe de type reçu ET adresse d\'un animateur d\'un seul staff de l\'année de réception '
+                . '(expéditeur, ou expéditeur d\'origine d\'un message transféré) — le reçu est classé '
+                . 'directement sur le compte de ce staff, sans confirmation',
+            'rapprochement d\'un reçu venu du courrier avec un mouvement bancaire : automatique seulement si '
+                . 'l\'expéditeur réel est vérifié ET fait partie du staff (animateur, intendant, staff d\'unité, '
+                . 'trésorier) de l\'année de réception ; sinon le rapprochement est seulement proposé, et un '
+                . 'trésorier le confirme ou le refuse. L\'expéditeur d\'origine cité dans un message transféré '
+                . 'ne compte jamais',
             'sur une boîte dédiée aux finances uniquement : pièce jointe de type reçu que rien ne permet '
                 . 'de rattacher — le reçu est conservé sans compte, à trier par la trésorerie',
             'sur l\'adresse générale : pièce jointe dont le contenu ressemble à un reçu (« Total », « TVA », '

@@ -26,6 +26,9 @@ use Modules\Rental\Document\RentalDocument;
  */
 class RentalDocumentRepository implements AttachedFileRepository
 {
+    /** Matches Service\RentalDocumentService::OWNER_TYPE, which a review copy is stored under. */
+    private const REVIEW_FILE_OWNER_TYPE = 'rental_document';
+
     public function __construct(private \PDO $pdo)
     {
     }
@@ -441,8 +444,81 @@ class RentalDocumentRepository implements AttachedFileRepository
      */
     public function moveToBooking(int $id, int $bookingId): void
     {
-        $stmt = $this->pdo->prepare('UPDATE rental_documents SET booking_id = ? WHERE id = ?');
-        $stmt->execute([$bookingId, $id]);
+        $this->atomically(function () use ($id, $bookingId): void {
+            $stmt = $this->pdo->prepare('UPDATE rental_documents SET booking_id = ? WHERE id = ?');
+            $stmt->execute([$bookingId, $id]);
+
+            // A signed copy's review copy (#1532) is a file of this module,
+            // owned by the booking through its `files` row rather than
+            // through this one: it follows, or the managers of the booking
+            // it left would keep reading it.
+            $this->alignReviewOwner($id);
+        });
+    }
+
+    /**
+     * Keeps a signed copy's review copy (#1532): the file the manager opens
+     * and the countersignature assembles, and whether Ghostscript drew it.
+     */
+    public function setReview(int $id, int $fileId, bool $flattened): void
+    {
+        $this->atomically(function () use ($id, $fileId, $flattened): void {
+            $this->pdo->prepare('UPDATE rental_documents SET review_file_id = ?, review_flattened = ? WHERE id = ?')
+                ->execute([$fileId, $flattened ? 1 : 0, $id]);
+            // Owned by the booking the copy belongs to NOW — not the one it
+            // had when the file was stored, should it have moved since.
+            $this->alignReviewOwner($id);
+        });
+    }
+
+    /**
+     * A document's row and its review file's owner change together or not
+     * at all: in between, or after a refused second write, the managers of
+     * the booking the copy left could still read it. Inside the caller's
+     * transaction when there is one — a second `beginTransaction()` on the
+     * same connection throws.
+     *
+     * @param callable(): void $work
+     */
+    private function atomically(callable $work): void
+    {
+        $ownTransaction = !$this->pdo->inTransaction();
+        if ($ownTransaction) {
+            $this->pdo->beginTransaction();
+        }
+
+        try {
+            $work();
+            if ($ownTransaction) {
+                $this->pdo->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($ownTransaction) {
+                try {
+                    $this->pdo->rollBack();
+                } catch (\Throwable) {
+                    // The engine rolled it back itself: the refusal below is
+                    // what the caller needs, not « no active transaction ».
+                }
+            }
+
+            throw $e;
+        }
+    }
+
+    /**
+     * Gives a copy's review file to the copy's booking, read in the same
+     * statement: whichever of a move and a link runs last leaves the two
+     * agreeing.
+     */
+    private function alignReviewOwner(int $id): void
+    {
+        $this->pdo->prepare(
+            'UPDATE files
+                SET owner_id = (SELECT d.booking_id FROM rental_documents d WHERE d.id = ?)
+              WHERE owner_type = ?
+                AND id = (SELECT d2.review_file_id FROM rental_documents d2 WHERE d2.id = ?)'
+        )->execute([$id, self::REVIEW_FILE_OWNER_TYPE, $id]);
     }
 
     /**
@@ -671,7 +747,11 @@ class RentalDocumentRepository implements AttachedFileRepository
             inActiveModification: (int) ($row['in_active_modification'] ?? 0) > 0,
             settlementId: isset($row['settlement_id']) ? (int) $row['settlement_id'] : null,
             billedKeptCents: isset($row['billed_kept_cents']) ? (int) $row['billed_kept_cents'] : null,
-            supplementsDocumentId: isset($row['supplements_document_id']) ? (int) $row['supplements_document_id'] : null
+            supplementsDocumentId: isset($row['supplements_document_id'])
+                ? (int) $row['supplements_document_id']
+                : null,
+            reviewFileId: isset($row['review_file_id']) ? (int) $row['review_file_id'] : null,
+            reviewFlattened: (int) ($row['review_flattened'] ?? 0) === 1
         );
     }
 }

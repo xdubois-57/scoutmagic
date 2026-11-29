@@ -30,6 +30,7 @@ use Core\Support\Ticket\SupportArchiveSender;
 use Core\Support\Ticket\SupportTicketSender;
 use Core\Support\Ticket\TicketIdentityService;
 use Core\Statistics\StatisticsStateSettings;
+use Core\Support\SupportPackageFreshness;
 use Core\Support\SupportPackageService;
 use Core\Support\SupportPackageState;
 use Core\Support\Task\GenerateSupportPackageHandler;
@@ -181,6 +182,10 @@ class SupportController extends AbstractController
             'archive_available' => $this->archiveSender !== null,
             'archive_contents' => ArchiveContents::describe($this->collectorNames),
             'archive_size_bytes' => $this->currentPackageSizeBytes(),
+            // An archive that exists but is too old for a ticket opened now
+            // (issue #1481): the form must not present it as the one that
+            // will travel, since sending regenerates it first.
+            'archive_stale' => $this->packageStaleReason(time()) !== null,
             'archive_transmitted' => $this->archiveTransmitted(),
             'archive_transmitted_at' => $this->archiveSender?->transmittedAt() ?? '',
             'archive_destination' => (string) ($this->settingService->get('statistics_destination') ?? ''),
@@ -672,11 +677,22 @@ class SupportController extends AbstractController
     /**
      * Joins the diagnostic archive to a ticket that has just been created.
      *
-     * One of two paths, and the second is the reason this is not a line in
-     * the caller: an installation that has never generated a package would
-     * otherwise send a ticket with nothing attached. It gets the
-     * generation queued and `Task\SendTicketArchiveHandler` joins the
-     * archive when it exists.
+     * One of three paths, and the last two are the reason this is not a
+     * line in the caller:
+     *
+     * - a **recent** archive goes at once, as it always did;
+     * - an archive **too old for this ticket** — past an hour, or built
+     *   before the latest measurement window (SupportPackageFreshness,
+     *   issue #1481) — is regenerated first: it was kept seven days, and
+     *   Monday's archive sent with Saturday's report carries a journal and
+     *   measurements that stop before the incident;
+     * - an installation that has **never generated** one would otherwise
+     *   send a ticket with nothing attached.
+     *
+     * The last two take the same deferred road: the generation is queued
+     * and `Task\SendTicketArchiveHandler` joins the archive once it exists
+     * — once a NEW one exists, in the second case, which is what
+     * `generated_after` tells it.
      *
      * @return string the sentence to add to the confirmation, or '' when
      *         there is nothing worth saying
@@ -687,7 +703,16 @@ class SupportController extends AbstractController
             return '';
         }
 
-        if ($this->currentPackageFileId() !== null) {
+        if ($this->currentPackageFileId() === null) {
+            $this->deferArchive($reference, null);
+
+            return "Aucune archive n'existait : elle est en cours de génération et sera jointe automatiquement.";
+        }
+
+        $now = time();
+        $staleReason = $this->packageStaleReason($now);
+
+        if ($staleReason === null) {
             $sent = $this->archiveSender->send($reference, true);
 
             return $sent->sent
@@ -695,6 +720,42 @@ class SupportController extends AbstractController
                 : "L'archive de diagnostic n'a pas pu être transmise : vous pouvez la renvoyer ci-dessous.";
         }
 
+        $this->deferArchive($reference, $now);
+        $this->journalRegeneration($reference, $staleReason, $now);
+
+        return $staleReason === SupportPackageFreshness::REASON_MEASUREMENT_WINDOW
+            ? "L'archive de diagnostic existante précédait votre dernière mesure : une nouvelle, qui la contient, "
+                . "est en cours de génération et partira ensuite, jointe automatiquement."
+            : "L'archive de diagnostic existante était trop ancienne pour couvrir ce problème : une nouvelle est en "
+                . "cours de génération et partira ensuite, jointe automatiquement.";
+    }
+
+    /**
+     * Why the current package is too old for a ticket opened at $now, or
+     * null when it is recent enough or there is none.
+     */
+    private function packageStaleReason(int $now): ?string
+    {
+        if ($this->currentPackageFileId() === null) {
+            return null;
+        }
+
+        return SupportPackageFreshness::staleReason(
+            self::nonEmpty($this->settingService->get(SupportPackageState::GENERATED_AT)),
+            $this->measurementWindow?->measuredUntil($now),
+            $now
+        );
+    }
+
+    /**
+     * Queues a generation and the task that joins its result to the ticket.
+     *
+     * @param int|null $generatedAfter the Unix time a package must be
+     *        stamped at or after to count, when an older one exists and
+     *        must not be the one that goes
+     */
+    private function deferArchive(string $reference, ?int $generatedAfter): void
+    {
         $this->schedulerService->scheduleAfter(
             'core',
             GenerateSupportPackageHandler::TASK_KEY,
@@ -703,14 +764,54 @@ class SupportController extends AbstractController
             null,
             AuthSession::getUserAccountId()
         );
+
+        $payload = ['reference' => $reference, 'attempt' => 1];
+        if ($generatedAfter !== null) {
+            $payload['generated_after'] = $generatedAfter;
+        }
         $this->schedulerService->scheduleAfter(
             'core',
             SendTicketArchiveHandler::TASK_KEY,
             SendTicketArchiveHandler::RETRY_SECONDS,
-            ['reference' => $reference, 'attempt' => 1]
+            $payload
         );
+    }
 
-        return "Aucune archive n'existait : elle est en cours de génération et sera jointe automatiquement.";
+    /**
+     * One `info` line saying the archive was regenerated for a ticket, and
+     * how old the one it replaced was. The reference and an age in hours,
+     * nothing else: no word of what was typed, no account.
+     *
+     * Best effort: the ticket has already been accepted, and a journal
+     * that cannot be written must not turn its confirmation into an error
+     * page — the administrator would send it again.
+     */
+    private function journalRegeneration(string $reference, string $staleReason, int $now): void
+    {
+        $why = match ($staleReason) {
+            SupportPackageFreshness::REASON_MEASUREMENT_WINDOW => 'la précédente précédait la dernière fenêtre de mesure',
+            SupportPackageFreshness::REASON_UNDATED => 'la date de la précédente est illisible',
+            default => 'la précédente datait de plus d\'une heure',
+        };
+
+        try {
+            $this->journalService->log(
+                'core',
+                'support_package_regenerated_for_ticket',
+                'info',
+                "Nouvelle archive de diagnostic générée pour le ticket {$reference} : {$why}",
+                [
+                    'ticket_reference' => $reference,
+                    'previous_age_hours' => SupportPackageFreshness::ageHours(
+                        self::nonEmpty($this->settingService->get(SupportPackageState::GENERATED_AT)),
+                        $now
+                    ),
+                ],
+                AuthSession::getUserAccountId()
+            );
+        } catch (\Throwable) {
+            // See above: the ticket stands, the archive follows.
+        }
     }
 
     /**

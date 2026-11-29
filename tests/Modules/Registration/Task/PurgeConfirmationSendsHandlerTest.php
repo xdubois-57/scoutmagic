@@ -17,6 +17,7 @@ use Core\Scheduler\TaskContext;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
 use Modules\Registration\Repository\ConfirmationSendRepository;
+use Modules\Registration\Repository\ExistingMemberRefusalRepository;
 use Modules\Registration\Task\PurgeConfirmationSendsHandler;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -67,6 +68,24 @@ class PurgeConfirmationSendsHandlerTest extends TestCase
         (new PurgeConfirmationSendsHandler())->handle([], $this->context);
 
         $this->assertSame(1, $this->repository->countSince($this->requestId, '2000-01-01 00:00:00'));
+    }
+
+    /**
+     * The « enfant déjà membre » refusals (#1575 review) go with the same
+     * sweep and the same retention: past it, gone; within it — even past
+     * the hour — kept, on both axes.
+     */
+    public function testAlsoSweepsTheExistingMemberRefusalsPastTheRetention(): void
+    {
+        $refusals = new ExistingMemberRefusalRepository($this->pdo);
+        $refusals->record(7, 'hash', AppClock::now()->modify('-3 hours')->format('Y-m-d H:i:s'));
+        $refusals->record(null, 'hash', '2020-01-01 00:00:00');
+        $refusals->record(7, 'hash', AppClock::now()->modify('-90 minutes')->format('Y-m-d H:i:s'));
+
+        (new PurgeConfirmationSendsHandler())->handle([], $this->context);
+
+        $this->assertSame(1, $refusals->countForAccountSince(7, '2000-01-01 00:00:00'));
+        $this->assertSame(1, $refusals->countForAddressSince('hash', '2000-01-01 00:00:00'));
     }
 
     /** Past the hour but within the retention: kept, never purged early. */
