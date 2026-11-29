@@ -37,6 +37,16 @@ use Modules\Registration\Repository\RegistrationRequestRepository;
  * A single match whose member is already linked to another request is
  * refused the same way (issue #1434): journaled with ids only, and the
  * next request is reconciled.
+ *
+ * So is a single match whose member EXISTED BEFORE the request was filed
+ * (issue #1518): a request in the name of a child who is already a member
+ * is somebody's guess at a name and a birthday, and linking it would turn
+ * its confirmed secondary addresses into logins on that child's record.
+ * The public form refuses such a request (Service\ExistingMemberGuard);
+ * this is the same rule at the moment of the link, for a request that got
+ * in some other way — filed before that refusal existed, reopened by a
+ * chief, or naming a child whose only earlier row is not active. Left to a
+ * person, who links it from the fiche if it is genuine.
  */
 class ReconciliationService implements ReconciliationTrigger
 {
@@ -94,6 +104,26 @@ class ReconciliationService implements ReconciliationTrigger
             $existingLink = $this->requestRepository->findByLinkedMemberId($memberIds[0]);
             if ($existingLink !== null && $existingLink->id !== $requestIds[0]) {
                 $this->journalAlreadyLinked($requestIds[0], $existingLink->id, $memberIds[0]);
+                continue;
+            }
+
+            // The request was read a moment ago: one deleted since has
+            // nothing left to link, and migrate() would refuse it anyway.
+            $request = $this->requestRepository->findById($requestIds[0]);
+            if ($request === null) {
+                continue;
+            }
+            // Ordinarily never true: a new child's member record is created
+            // by the import that follows the request.
+            if ($this->importedMembers->existedBefore($memberIds[0], $request->scoutYearId, $request->receivedAt)) {
+                $this->journalService->log(
+                    'registration',
+                    'registration_reconciliation_member_predates_request',
+                    'warning',
+                    'Correspondance avec Desk non liée : ce membre existait déjà avant le dépôt de la demande '
+                        . 'd\'inscription',
+                    ['request_id' => $requestIds[0], 'member_id' => $memberIds[0]]
+                );
                 continue;
             }
 

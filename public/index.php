@@ -12302,8 +12302,16 @@ if ($isEnabled('registration')) {
         $settingService,
         $journalService
     );
+    // Issue #1518: a child who is already a member re-enrols, and is never
+    // filed as a new request — on the public form and on the import of an
+    // old site's requests alike.
+    $registrationExistingMemberGuard = new \Modules\Registration\Service\ExistingMemberGuard(
+        $registrationImportedMemberRepo,
+        $scoutYearResolver
+    );
     $registrationService = new \Modules\Registration\Service\RegistrationService(
         $registrationRequestRepo,
+        $registrationExistingMemberGuard,
         $registrationYearCodeRepo,
         $scoutYearResolver,
         $scoutYearService,
@@ -12361,7 +12369,8 @@ if ($isEnabled('registration')) {
         $registrationDecisionEmailRepo,
         $registrationSecondaryEmailRepo,
         $settingService,
-        $journalService
+        $journalService,
+        $registrationExistingMemberGuard
     );
     $registrationDecisionEmailService = new \Modules\Registration\Service\DecisionEmailService(
         $registrationDecisionEmailRepo,
@@ -12661,7 +12670,17 @@ if ($isEnabled('registration')) {
             // reenrollment form's are.
             $registrationReenrollmentService,
             $registrationReenrollmentRepository,
-            $journalService
+            $journalService,
+            // #1575 review: the « enfant déjà membre » refusal tells whether
+            // a child is a member, so it is capped per account and per
+            // address — at the cap, every submission is refused alike.
+            new \Modules\Registration\Service\ExistingMemberProbeLimiter(
+                $pdo,
+                $registrationExistingMemberGuard,
+                new \Modules\Registration\Repository\ExistingMemberRefusalRepository($pdo),
+                $encryptionService,
+                $journalService
+            )
         )
     );
 
@@ -12967,7 +12986,8 @@ if ($isEnabled('registration')) {
     // via ModuleManager::getTaskHandler()), only this one-time nudge.
     $schedulerService->seed('registration', 'purge_registration_requests', 'daily', new DateTimeImmutable());
     // And for the daily sweep of registration_confirmation_sends (Task\
-    // PurgeConfirmationSendsHandler, issue #1126).
+    // PurgeConfirmationSendsHandler, issue #1126) — which also sweeps
+    // registration_existing_member_refusals (#1575 review).
     $schedulerService->seed('registration', 'purge_confirmation_sends', 'daily', new DateTimeImmutable());
     // Same again for the Passage auto-assignment (Task\
     // AutoAssignPassageHandler) — it used to run inside PassageController::

@@ -14,11 +14,18 @@ use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
 use Modules\Registration\Repository\ConfirmationSendRepository;
+use Modules\Registration\Repository\ExistingMemberRefusalRepository;
 
 /**
  * Deletes registration_confirmation_sends rows the hourly limit no longer
  * needs. Self-reschedules daily, exactly like Modules\Gallery\Task\
  * PurgeZipDownloadsHandler; seeded once from public/index.php.
+ *
+ * It also sweeps registration_existing_member_refusals (#1575 review):
+ * the same kind of row — one instant counted over one rolling hour
+ * (Service\ExistingMemberProbeLimiter::WINDOW) — so the same job and the
+ * same retention, rather than a second daily task whose only difference
+ * would be the table it names.
  */
 class PurgeConfirmationSendsHandler implements TaskHandlerInterface
 {
@@ -27,9 +34,10 @@ class PurgeConfirmationSendsHandler implements TaskHandlerInterface
     private const REFERENCE = 'daily';
 
     /**
-     * Longer than Service\ConfirmationSendLimiter::WINDOW (one hour), so a
-     * row is never purged while it still counts — and short, because it is
-     * useless after the hour.
+     * Longer than Service\ConfirmationSendLimiter::WINDOW and Service\
+     * ExistingMemberProbeLimiter::WINDOW (one hour each), so a row is never
+     * purged while it still counts — and short, because it is useless
+     * after the hour.
      */
     private const RETENTION = '-2 hours';
 
@@ -40,9 +48,9 @@ class PurgeConfirmationSendsHandler implements TaskHandlerInterface
     {
         $pdo = $context->connection->getPdo();
 
-        (new ConfirmationSendRepository($pdo))->deleteOlderThan(
-            AppClock::now()->modify(self::RETENTION)->format('Y-m-d H:i:s')
-        );
+        $cutoff = AppClock::now()->modify(self::RETENTION)->format('Y-m-d H:i:s');
+        (new ConfirmationSendRepository($pdo))->deleteOlderThan($cutoff);
+        (new ExistingMemberRefusalRepository($pdo))->deleteOlderThan($cutoff);
 
         $schedulerService = new SchedulerService(new SchedulerRepository($pdo));
         $existing = $schedulerService->find('registration', self::TASK_KEY, self::REFERENCE);
