@@ -122,36 +122,20 @@ class CalendarEventService
         ?Role $viewerRole = null,
         array $staffedSectionIds = []
     ): CalendarEvent {
-        $title = trim($title);
-        [$startTime, $endTime] = $this->validateEventFields(
+        $event = $this->storeNewEvent(
+            $calendarId,
             $title,
             $startDate,
             $endDate,
             $startTime,
             $endTime,
-            $location
-        );
-        if ($this->calendarService->findById($calendarId) === null) {
-            throw new CalendarException('Calendrier introuvable.');
-        }
-        $this->assertCalendarEditable($calendarId, $viewerRole, $staffedSectionIds);
-
-        $id = $this->eventRepository->create(
-            $calendarId,
-            $title,
-            $startDate,
-            $this->emptyToNull($endDate),
-            $startTime,
-            $endTime,
-            $this->emptyToNull($location),
-            $this->emptyToNull($description),
+            $location,
+            $description,
             $createdBy,
-            $autoCreateRetro
+            $autoCreateRetro,
+            $viewerRole,
+            $staffedSectionIds
         );
-        $event = $this->eventRepository->findById($id);
-        \assert($event !== null);
-        $this->notificationService->syncReminderForEvent($event);
-        $this->notificationService->syncActivityReminderForEvent($event);
         // Not for an event already over — recorded after the fact
         // (CalendarNotificationService::dispatchEventNotification()).
         $this->notificationService->dispatchEventPublished($event, $createdBy);
@@ -195,6 +179,45 @@ class CalendarEventService
         Role $viewerRole,
         array $staffedSectionIds
     ): CalendarEvent {
+        return $this->storeNewEvent(
+            $calendarId,
+            $title,
+            $startDate,
+            $endDate,
+            $startTime,
+            $endTime,
+            $location,
+            $description,
+            $createdBy,
+            false,
+            $viewerRole,
+            $staffedSectionIds
+        );
+    }
+
+    /**
+     * What a new event takes, whoever writes it: the checks
+     * (validateEventFields(), the calendar, the caller's right to it), the
+     * row, and its reminders. createEvent() adds the announcement and the
+     * retrospective; the import adds nothing.
+     *
+     * @param int[] $staffedSectionIds
+     * @throws CalendarException
+     */
+    private function storeNewEvent(
+        int $calendarId,
+        string $title,
+        string $startDate,
+        ?string $endDate,
+        ?string $startTime,
+        ?string $endTime,
+        ?string $location,
+        ?string $description,
+        ?int $createdBy,
+        bool $autoCreateRetro,
+        ?Role $viewerRole,
+        array $staffedSectionIds
+    ): CalendarEvent {
         $title = trim($title);
         [$startTime, $endTime] = $this->validateEventFields(
             $title,
@@ -219,7 +242,7 @@ class CalendarEventService
             $this->emptyToNull($location),
             $this->emptyToNull($description),
             $createdBy,
-            false
+            $autoCreateRetro
         );
         $event = $this->eventRepository->findById($id);
         \assert($event !== null);
