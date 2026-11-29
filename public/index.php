@@ -156,7 +156,6 @@ use Core\Security\UserAccountRepository;
 use Core\Security\WebAuthnCredentialRepository;
 use Core\Security\WebAuthnService;
 use Core\Notification\VapidKeyPairFactory;
-use Minishlink\WebPush\WebPush;
 use Twig\TwigFunction;
 use Core\View\ConfigurationMode;
 use Core\View\NavigationIdentity;
@@ -2519,18 +2518,10 @@ $vapidSubject = $vapidSubjectEmail !== ''
 // invalid config — belt-and-braces so push notifications being broken
 // can never take the entire site down again, whatever the cause.
 try {
-    $webPush = new WebPush(
-        ['VAPID' => [
-            'subject' => $vapidSubject,
-            'publicKey' => (string) ($secrets['vapid_public_key'] ?? ''),
-            'privateKey' => (string) ($secrets['vapid_private_key'] ?? ''),
-        ]],
-        [],
-        // Bound the outbound push request (audit M4): a slow or unreachable
-        // endpoint must not hold a request/worker open indefinitely. WebPush
-        // takes timeouts on the PSR-18 client instance, not in its options.
-        new \GuzzleHttp\Client(['connect_timeout' => 5, 'timeout' => 10])
-    );
+    // Through the factory, which bounds the outbound push request (audit
+    // M4): a slow or unreachable endpoint must not hold a request/worker
+    // open indefinitely — and the cron builds it the same way (#1490).
+    $webPush = \Core\Notification\WebPushFactory::fromSecrets($vapidSubject, $secrets);
 } catch (\Throwable $e) {
     $webPush = null;
     $journalService->log(
