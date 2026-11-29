@@ -8,9 +8,9 @@ declare(strict_types=1);
 
 namespace Modules\Covoiturage\Task;
 
+use Core\Geo\GeocodingResult;
 use Core\Geo\GeocodingService;
 use Core\Geo\GeocodingThrottle;
-use Core\Geo\GeoPoint;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
@@ -25,9 +25,10 @@ use Modules\Covoiturage\Repository\CarpoolRepository;
  * actually waiting, never as if it were periodic.
  *
  * The point is optional everywhere: without it the maps link opens the
- * address (Core\Geo\MapsLink). A failed lookup is stamped and erases
+ * address (Core\Geo\MapsLink). An « unknown » answer is stamped and erases
  * nothing, and a point a chief placed by hand is never touched — both rules
- * are Core\Geo\GeoPointStore's.
+ * are Core\Geo\GeoPointStore's. An unavailable service stamps nothing: the
+ * pass stops and is retried half an hour later (issue #1491).
  */
 class GeocodeCarpoolsHandler implements TaskHandlerInterface
 {
@@ -36,6 +37,19 @@ class GeocodeCarpoolsHandler implements TaskHandlerInterface
 
     /** Comfortably above Nominatim's one-per-second floor. */
     private const SECONDS_BETWEEN_CARPOOLS = 5;
+
+    /**
+     * Both optional, as for the camps module's task: the scheduler builds
+     * a handler with `new $class()`; a test hands in a geocoder that
+     * answers without the network and a pause that does not sleep.
+     *
+     * @param (\Closure(int): void)|null $pause handed to GeocodingThrottle
+     */
+    public function __construct(
+        private ?GeocodingService $geocoder = null,
+        private ?\Closure $pause = null
+    ) {
+    }
 
     /**
      * @param array<string, mixed> $payload
@@ -53,28 +67,51 @@ class GeocodeCarpoolsHandler implements TaskHandlerInterface
             return;
         }
 
-        $geocoder = new GeocodingService((string) ($context->settings->get('base_url') ?? ''));
+        $geocoder = $this->geocoder ?? new GeocodingService((string) ($context->settings->get('base_url') ?? ''));
         // The site-wide one-per-second limiter the form lookup shares. Busy
         // means another request just left: try again shortly, stamp nothing.
-        [$ran, $found] = (new GeocodingThrottle($pdo))->run(
-            static fn(): ?array => $geocoder->geocodeLine($carpool->address)
+        [$ran, $result] = (new GeocodingThrottle($pdo, $this->pause))->run(
+            static fn(): GeocodingResult => $geocoder->geocodeLine($carpool->address)
         );
-        if (!$ran) {
-            $this->rearmSoon($pdo);
+        if (!$ran || !$result instanceof GeocodingResult) {
+            $this->rearm($pdo, self::SECONDS_BETWEEN_CARPOOLS);
 
             return;
         }
-        $carpools->points()->recordGeocoding(
-            $carpool->id,
-            $found !== null ? new GeoPoint($found['latitude'], $found['longitude']) : null,
-            new \DateTimeImmutable()
-        );
 
-        // A refusal is stamped and never retried; without this line a
+        if ($result->isUnavailable()) {
+            // No answer, or a refusal (issue #1491): nothing is stamped, the
+            // pass stops here, and the next try is half an hour away — the
+            // camps module's task does the same, for the same reason. One
+            // line per pass, no address.
+            $pending = $carpools->countPendingGeocoding();
+            $context->journal->log(
+                'covoiturage',
+                'carpool_geocoding_unavailable',
+                'warning',
+                sprintf(
+                    'Géocodage des covoiturages interrompu : le service de géocodage est indisponible (%s). '
+                    . '%d covoiturage(s) en attente, nouvel essai dans %d minutes.',
+                    $result->status === GeocodingResult::STATUS_NETWORK
+                        ? 'pas de réponse'
+                        : 'réponse HTTP ' . $result->status,
+                    $pending,
+                    intdiv(GeocodingService::RETRY_AFTER_UNAVAILABLE_SECONDS, 60)
+                ),
+                ['status' => $result->status, 'pending' => $pending]
+            );
+            $this->rearm($pdo, GeocodingService::RETRY_AFTER_UNAVAILABLE_SECONDS);
+
+            return;
+        }
+
+        $carpools->points()->recordGeocoding($carpool->id, $result->point, new \DateTimeImmutable());
+
+        // « Unknown » is stamped and never retried; without this line a
         // carpool that never gets a point would have no explanation
         // anywhere. Its id and nothing else — the address is what was
         // refused, and a journal travels in a support archive.
-        if ($found === null) {
+        if ($result->isUnknown()) {
             $context->journal->log(
                 'covoiturage',
                 'carpool_not_geocoded',
@@ -89,17 +126,17 @@ class GeocodeCarpoolsHandler implements TaskHandlerInterface
         }
 
         if ($carpools->countPendingGeocoding() > 0) {
-            $this->rearmSoon($pdo);
+            $this->rearm($pdo, self::SECONDS_BETWEEN_CARPOOLS);
         }
     }
 
-    private function rearmSoon(\PDO $pdo): void
+    private function rearm(\PDO $pdo, int $seconds): void
     {
         SchedulerService::forPdo($pdo)->rearm(
             'covoiturage',
             self::TASK_KEY,
             self::REFERENCE,
-            new \DateTimeImmutable('+' . self::SECONDS_BETWEEN_CARPOOLS . ' seconds')
+            new \DateTimeImmutable('+' . $seconds . ' seconds')
         );
     }
 }
