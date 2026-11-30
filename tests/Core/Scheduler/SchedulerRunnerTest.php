@@ -542,6 +542,12 @@ class SchedulerRunnerTest extends TestCase
      */
     public function testAPassThatReadsAPdfBuiltToKillTheParserFinishes(): void
     {
+        // Without a child these PDFs are read in-process, and the
+        // recursive one would end PHPUnit itself (PR #1645 review).
+        if (!(new \Core\File\PdfTextExtractor())->isolates()) {
+            $this->markTestSkipped('No child process can be started here: the recursion would end the suite.');
+        }
+
         $reader = new class implements TaskHandlerInterface {
             public ?string $text = 'pas lu';
 

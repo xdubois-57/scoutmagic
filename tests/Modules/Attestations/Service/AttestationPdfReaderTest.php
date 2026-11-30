@@ -363,6 +363,8 @@ class AttestationPdfReaderTest extends TestCase
     {
         $path = (string) tempnam(sys_get_temp_dir(), 'attestations_bomb_');
         file_put_contents($path, \Tests\Core\File\PdfTextExtractorTest::bomb());
+        // The peak of this analysis alone, not of an earlier test.
+        memory_reset_peak_usage();
         $before = memory_get_usage();
 
         try {

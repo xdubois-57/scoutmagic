@@ -84,7 +84,9 @@ class PdfTextExtractor
      */
     public function __construct(
         private ?JournalService $journal = null,
-        private ?string $phpBinary = null
+        private ?string $phpBinary = null,
+        /** How long one child may run; shorter only in tests. */
+        private int $timeoutSeconds = self::CHILD_TIMEOUT_SECONDS
     ) {
     }
 
@@ -195,7 +197,7 @@ class PdfTextExtractor
      */
     private function readInChild(string $php, string $pdfContent, array $context): ?string
     {
-        $run = self::runChild($php, $pdfContent);
+        $run = self::runChild($php, $pdfContent, $this->timeoutSeconds);
         if ($run === null) {
             return self::readInProcess($pdfContent);
         }
@@ -240,7 +242,11 @@ class PdfTextExtractor
      *
      * @return array{0: string, 1: ?string, 2: int}|null
      */
-    private static function runChild(string $php, string $input): ?array
+    private static function runChild(
+        string $php,
+        string $input,
+        int $timeoutSeconds = self::CHILD_TIMEOUT_SECONDS
+    ): ?array
     {
         $command = [
             $php,
@@ -250,19 +256,40 @@ class PdfTextExtractor
             '-d', 'log_errors=0',
             __DIR__ . '/pdf_text_worker.php',
         ];
-        $process = @proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        // The input is a private temporary file, never a pipe (PR #1645
+        // review): a child that stalls before reading would block a write
+        // larger than the pipe's buffer, before any clock had started —
+        // and `max_execution_time` does not bound stream I/O. Handed over
+        // as the child's standard input, it costs the parent no wait.
+        $stdin = tmpfile();
+        if ($stdin === false || fwrite($stdin, $input) !== strlen($input) || !rewind($stdin)) {
+            if ($stdin !== false) {
+                fclose($stdin);
+            }
+
+            return null;
+        }
+
+        // One deadline for the whole life of the child: start, output, exit.
+        $deadline = microtime(true) + $timeoutSeconds;
+        $process = @proc_open($command, [0 => $stdin, 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        fclose($stdin);
         if (!is_resource($process)) {
             return null;
         }
 
-        // The worker reads all of its input before it writes anything, so
-        // the whole PDF (at most a few megabytes) can be written first.
-        @fwrite($pipes[0], $input);
-        fclose($pipes[0]);
-
-        [$output, $reason] = self::collect($pipes[1], $pipes[2]);
+        [$output, $reason] = self::collect($pipes[1], $pipes[2], $deadline);
         fclose($pipes[1]);
         fclose($pipes[2]);
+        // A child that closed its output but has not exited is still held
+        // to the same deadline.
+        while ($reason === null && proc_get_status($process)['running']) {
+            if (microtime(true) >= $deadline) {
+                $reason = 'timeout';
+                break;
+            }
+            usleep(10000);
+        }
         if ($reason !== null) {
             proc_terminate($process, 9);
         }
@@ -281,13 +308,13 @@ class PdfTextExtractor
      *
      * @param resource $stdout
      * @param resource $stderr
+     * @param float $deadline the child's one deadline, from before it started
      * @return array{0: string, 1: ?string} the output, and why it was cut short
      */
-    private static function collect($stdout, $stderr): array
+    private static function collect($stdout, $stderr, float $deadline): array
     {
         stream_set_blocking($stdout, false);
         stream_set_blocking($stderr, false);
-        $deadline = microtime(true) + self::CHILD_TIMEOUT_SECONDS;
         $output = '';
         $open = [$stdout, $stderr];
 

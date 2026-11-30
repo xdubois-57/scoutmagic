@@ -89,6 +89,12 @@ class PdfTextExtractorTest extends TestCase
      */
     public function testAFormThatDrawsItselfIsRefused(): void
     {
+        // Read in-process, this form would end PHPUnit itself (PR #1645
+        // review): it is only ever handed to a child.
+        if (!$this->extractor->isolates()) {
+            $this->markTestSkipped('No child process can be started here: the recursion would end the suite.');
+        }
+
         $this->assertNull($this->extractor->extractText(self::selfDrawingForm()));
     }
 
@@ -114,6 +120,8 @@ class PdfTextExtractorTest extends TestCase
         $extractor = new PdfTextExtractor(null, '');
         $this->assertFalse($extractor->isolates());
 
+        // The peak of this extraction alone, not of an earlier test.
+        memory_reset_peak_usage();
         $before = memory_get_usage();
         $extractor->extractText(self::bomb());
 
@@ -142,6 +150,40 @@ class PdfTextExtractorTest extends TestCase
                 'Delhaize',
                 (string) $extractor->extractText($this->fixture('text_receipt.pdf'))
             );
+        } finally {
+            @unlink($fake);
+        }
+    }
+
+    /**
+     * PR #1645 review: a child that stalls without reading its input. The
+     * PDF used to be written to a pipe before the clock started, so a file
+     * larger than the pipe's buffer blocked the parent for good. It is now
+     * handed over as a file, and the one deadline kills the child.
+     */
+    public function testAChildThatStallsWithoutReadingIsKilledOnTime(): void
+    {
+        $fake = (string) tempnam(sys_get_temp_dir(), 'stalling_php_');
+        // Passes the trial (empty input: exit 0, nothing written), then
+        // stalls on any real PDF without reading it.
+        file_put_contents($fake, "#!/bin/sh\nif [ ! -s /dev/stdin ]; then exit 0; fi\nsleep 30\n");
+        chmod($fake, 0755);
+        $journal = $this->createMock(\Core\Journal\JournalService::class);
+        $journal->expects($this->once())->method('log')->with(
+            'core',
+            'pdf_text_refused',
+            'warning',
+            $this->anything(),
+            $this->callback(static fn(array $context): bool => $context['reason'] === 'timeout')
+        );
+
+        try {
+            $extractor = new PdfTextExtractor($journal, $fake, 2);
+            $this->assertTrue($extractor->isolates());
+            $started = microtime(true);
+
+            $this->assertNull($extractor->extractText(str_repeat('%PDF-1.4 ', 200_000)));
+            $this->assertLessThan(10, microtime(true) - $started, 'the parent is held to the deadline');
         } finally {
             @unlink($fake);
         }
