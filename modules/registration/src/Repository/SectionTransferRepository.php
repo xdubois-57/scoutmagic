@@ -117,13 +117,18 @@ class SectionTransferRepository
      * A single DELETE rather than a loop over clearDestination(): the
      * button empties the year, and doing that one row at a time would make
      * a half-reset possible on the way to a reset.
+     *
+     * @return int how many destinations were deleted — what the journal
+     *   line of a reset says (issue #1499)
      */
-    public function clearAllForYear(int $targetScoutYearId): void
+    public function clearAllForYear(int $targetScoutYearId): int
     {
         $stmt = $this->pdo->prepare(
             'DELETE FROM registration_section_transfers WHERE target_scout_year_id = ?'
         );
         $stmt->execute([$targetScoutYearId]);
+
+        return $stmt->rowCount();
     }
 
     /**

@@ -71,6 +71,25 @@ class SectionTransferRepositoryOnMysqlTest extends TestCase
         }
     }
 
+    /**
+     * What a reset journals as « rows_cleared » (issue #1499): the
+     * destinations deleted for THAT target year — a DELETE reports the rows
+     * it removed on every engine — and not another year's.
+     */
+    public function testClearingAYearReportsHowManyDestinationsItDeletedAndKeepsTheOthers(): void
+    {
+        $otherMemberId = RegistrationTestHelper::insertMember($this->pdo, 'DESK-OTHER');
+        $nextYearId = RegistrationTestHelper::insertScoutYear($this->pdo, '2027-2028', '2027-09-01', '2028-08-31');
+        $this->transfers->setDestination($this->memberId, $this->yearId, $this->firstSectionId);
+        $this->transfers->setDestination($otherMemberId, $this->yearId, $this->secondSectionId);
+        $this->transfers->setDestination($this->memberId, $nextYearId, $this->firstSectionId);
+
+        $this->assertSame(2, $this->transfers->clearAllForYear($this->yearId));
+
+        $this->assertSame(1, $this->countTransfers(), 'the other year\'s destination is still there');
+        $this->assertSame(0, $this->transfers->clearAllForYear($this->yearId), 'nothing left to delete');
+    }
+
     public function testSettingThenMovingADestinationKeepsOneRow(): void
     {
         $this->transfers->setDestination($this->memberId, $this->yearId, $this->firstSectionId);

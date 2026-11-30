@@ -522,6 +522,177 @@ class PassageOptimizationServiceTest extends TestCase
         $this->assertNull($this->requestRepository->findById($requestId)?->intendedSectionId);
     }
 
+    // ── issue #1499: what the two mass gestures say they did ──────────
+
+    /** The same optimiser, with a journal behind it — the one this class's own is built without. */
+    private function serviceWithJournal(): PassageOptimizationService
+    {
+        return new PassageOptimizationService(
+            RegistrationTestHelper::passageService($this->pdo, $this->encryption),
+            RegistrationTestHelper::projectedPopulation($this->pdo, $this->encryption),
+            $this->requestRepository,
+            $this->reenrollmentRepository,
+            $this->notes,
+            $this->transferRepository,
+            new MemberYearRepository($this->pdo),
+            $this->settingService,
+            $this->pdo,
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
+        );
+    }
+
+    /** @return array<int, array{user_account_id: ?int, context: array<string, mixed>}> */
+    private function journalLines(string $eventType): array
+    {
+        $stmt = $this->pdo->prepare('SELECT user_account_id, context FROM event_log WHERE event_type = ? ORDER BY id');
+        $stmt->execute([$eventType]);
+
+        return array_map(
+            static fn (array $row): array => [
+                'user_account_id' => $row['user_account_id'] !== null ? (int) $row['user_account_id'] : null,
+                'context' => json_decode((string) $row['context'], true) ?? [],
+            ],
+            $stmt->fetchAll(\PDO::FETCH_ASSOC)
+        );
+    }
+
+    /**
+     * « Réinitialiser » clears both halves — the destinations of members
+     * and the intended sections of accepted requests — and the line counts
+     * both. A request that had no section is not a row that was cleared.
+     */
+    public function testResetJournalsTheDestinationsAndTheIntendedSectionsItCleared(): void
+    {
+        $alix = $this->createMember('Alix');
+        $this->transferRepository->setDestination($alix, $this->targetYearId, $this->sectionA);
+        $this->createAcceptedRequest('Zoé', $this->sectionB);
+        $withoutSection = $this->createAcceptedRequest('Noa', $this->sectionA);
+        $this->requestRepository->updateIntendedSection($withoutSection, null);
+
+        $this->serviceWithJournal()->reset($this->branchChanges([$alix]), $this->targetYearId, 5);
+
+        $lines = $this->journalLines('passage_assignments_reset');
+        $this->assertCount(1, $lines);
+        $this->assertSame(5, $lines[0]['user_account_id']);
+        $this->assertSame(
+            ['scout_year_id' => $this->targetYearId, 'rows_cleared' => 2],
+            $lines[0]['context']
+        );
+    }
+
+    /** Nothing cleared, nothing to say. */
+    public function testResetOfAnEmptyYearJournalsNothing(): void
+    {
+        $this->serviceWithJournal()->reset([], $this->targetYearId, 5);
+
+        $this->assertSame([], $this->journalLines('passage_assignments_reset'));
+    }
+
+    /** A reset that did not go through did not happen: no line, and the picks are all still there. */
+    public function testAResetRefusedHalfWayJournalsNothing(): void
+    {
+        $alix = $this->createMember('Alix');
+        $this->transferRepository->setDestination($alix, $this->targetYearId, $this->sectionA);
+        $this->createAcceptedRequest('Zoé', $this->sectionB);
+        $this->refuseIntendedSectionWrites();
+
+        try {
+            $this->serviceWithJournal()->reset($this->branchChanges([$alix]), $this->targetYearId, 5);
+            $this->fail('the refused write did not reach the caller');
+        } catch (\PDOException) {
+            // expected
+        }
+
+        $this->assertSame([], $this->journalLines('passage_assignments_reset'));
+    }
+
+    /**
+     * The clears are committed before the line is written, so a journal
+     * that refuses it must not keep the single-section destinations from
+     * coming back: they are what the page shows as settled, and nothing but
+     * the hourly task would put them back. The failure is still the
+     * caller's to see — loud, not swallowed (review of issue #1499).
+     */
+    public function testAJournalThatRefusesTheLineStillLetsTheEvidentDestinationsComeBack(): void
+    {
+        $alix = $this->createMember('Alix');
+        $this->transferRepository->setDestination($alix, $this->targetYearId, $this->sectionA);
+        $onlyBranch = RegistrationTestHelper::insertAgeBranch($this->pdo, 'PION', 'Pionniers', 40);
+        $onlySection = $this->createSection('PION1', $onlyBranch, 'Pionniers A');
+        $eli = $this->createMember('Eli');
+        $this->transferRepository->setDestination($eli, $this->targetYearId, $onlySection);
+        $rows = $this->branchChanges([$alix]);
+        $rows['Pionniers'] = ['section_label' => 'Louveteaux', 'members' => [[
+            'member_id' => $eli,
+            'name' => 'Eli',
+            'branch_year_label' => '1',
+            'household' => [],
+            'destination_section_id' => null,
+            'destination_options' => [$this->sectionRow($onlySection, $onlyBranch, 'Pionniers A')],
+        ]]];
+        $journal = $this->createStub(\Core\Journal\JournalService::class);
+        $journal->method('log')->willThrowException(new \RuntimeException('journal unavailable'));
+        $service = new PassageOptimizationService(
+            RegistrationTestHelper::passageService($this->pdo, $this->encryption),
+            RegistrationTestHelper::projectedPopulation($this->pdo, $this->encryption),
+            $this->requestRepository,
+            $this->reenrollmentRepository,
+            $this->notes,
+            $this->transferRepository,
+            new MemberYearRepository($this->pdo),
+            $this->settingService,
+            $this->pdo,
+            $journal
+        );
+
+        try {
+            $service->reset($rows, $this->targetYearId, 5);
+            $this->fail('the journal failure was swallowed');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('journal unavailable', $e->getMessage());
+        }
+
+        $this->assertNull($this->transferRepository->findDestinationSectionId($alix, $this->targetYearId));
+        $this->assertSame(
+            $onlySection,
+            $this->transferRepository->findDestinationSectionId($eli, $this->targetYearId),
+            'the destination that was never a choice came back anyway'
+        );
+    }
+
+    public function testApplyJournalsHowManyRowsItWrote(): void
+    {
+        $alix = $this->createMember('Alix');
+        $bo = $this->createMember('Bo');
+        $requestId = $this->createAcceptedRequest('Zoé', $this->sectionA);
+        $this->requestRepository->updateIntendedSection($requestId, null);
+        $outcome = new \Modules\Registration\Service\PassageOptimizationOutcome(
+            [$alix => $this->sectionA, $bo => $this->sectionB],
+            [$requestId => $this->sectionB],
+            0,
+            3
+        );
+
+        $this->serviceWithJournal()->apply($outcome, $this->targetYearId, 9);
+
+        $lines = $this->journalLines('passage_assignments_optimized');
+        $this->assertCount(1, $lines);
+        $this->assertSame(9, $lines[0]['user_account_id']);
+        $this->assertSame(
+            ['scout_year_id' => $this->targetYearId, 'rows_assigned' => 3],
+            $lines[0]['context']
+        );
+    }
+
+    public function testApplyOfAnEmptyPlanJournalsNothing(): void
+    {
+        $outcome = new \Modules\Registration\Service\PassageOptimizationOutcome([], [], 4, 0);
+
+        $this->serviceWithJournal()->apply($outcome, $this->targetYearId, 9);
+
+        $this->assertSame([], $this->journalLines('passage_assignments_optimized'));
+    }
+
     // ── the dialog's own numbers ──────────────────────────────────────
 
     public function testTheDialogCountsWhatIsSettledAndWhatIsNot(): void

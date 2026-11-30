@@ -1074,14 +1074,24 @@ class RegistrationRequestRepository
      * Accepted requests only. A pending or refused request has no place on
      * the Passage page, so the button that empties that page has no
      * business touching one.
+     *
+     * Only the rows that HAD a section are touched, so the count the
+     * statement reports is the same on every engine — MySQL counts the rows
+     * it changed, SQLite the rows it matched — and is what the journal line
+     * of a reset says (issue #1499). A row already without one stays as it
+     * was either way.
+     *
+     * @return int how many requests lost their intended section
      */
-    public function clearIntendedSectionsForYear(int $scoutYearId): void
+    public function clearIntendedSectionsForYear(int $scoutYearId): int
     {
         $stmt = $this->pdo->prepare(
             "UPDATE registration_requests SET intended_section_id = NULL
-              WHERE scout_year_id = ? AND status = 'accepted'"
+              WHERE scout_year_id = ? AND status = 'accepted' AND intended_section_id IS NOT NULL"
         );
         $stmt->execute([$scoutYearId]);
+
+        return $stmt->rowCount();
     }
 
     public function updateFeeCategory(int $id, ?int $feeCategoryId): void

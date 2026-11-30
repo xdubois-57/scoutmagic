@@ -10,6 +10,7 @@ namespace Modules\Registration\Service;
 
 use Core\Config\SettingService;
 use Core\Import\MemberYearRepository;
+use Core\Journal\JournalService;
 use Modules\Registration\Repository\PassageNoteRepository;
 use Modules\Registration\Repository\ReenrollmentRepository;
 use Modules\Registration\Repository\RegistrationRequestRepository;
@@ -95,7 +96,13 @@ class PassageOptimizationService
         private SectionTransferRepository $transferRepository,
         private MemberYearRepository $memberYearRepository,
         private SettingService $settingService,
-        private \PDO $pdo
+        private \PDO $pdo,
+        /**
+         * Where the two mass gestures say what they did (issue #1499).
+         * Optional so every construction without one keeps working; null
+         * simply writes nothing.
+         */
+        private ?JournalService $journal = null
     ) {
     }
 
@@ -187,8 +194,17 @@ class PassageOptimizationService
      * A distribution half applied is worse than none at all: a chief would
      * be looking at a page where some children moved and some did not, with
      * nothing saying which.
+     *
+     * **It says so in the journal** (issue #1499): a plan written in one
+     * go changes a whole year's distribution, and the next day nobody could
+     * tell what had happened or who had done it. One line, the year and how
+     * many rows were written, and the account that asked — never a name —
+     * and none when nothing was written. The single picks of the page are
+     * deliberately not journaled, which would be noise.
+     *
+     * @param int|null $actingAccountId the account that clicked
      */
-    public function apply(PassageOptimizationOutcome $outcome, int $targetYearId): void
+    public function apply(PassageOptimizationOutcome $outcome, int $targetYearId, ?int $actingAccountId = null): void
     {
         if ($outcome->total() === 0) {
             return;
@@ -207,6 +223,15 @@ class PassageOptimizationService
             $this->pdo->rollBack();
             throw $e;
         }
+
+        $this->journal?->log(
+            'registration',
+            'passage_assignments_optimized',
+            'info',
+            'Répartition optimisée sur la page Passage',
+            ['scout_year_id' => $targetYearId, 'rows_assigned' => $outcome->total()],
+            $actingAccountId
+        );
     }
 
     /**
@@ -218,21 +243,61 @@ class PassageOptimizationService
      * says « réinitialiser », and a reset that kept some of the previous
      * answer would be a different word.
      *
+     * **It says so in the journal** (issue #1499), and this one more than
+     * any: it erases other people's picks as well as the optimiser's. One
+     * line with the year, how many rows were cleared (destinations and
+     * intended sections, before the single-section ones come back) and the
+     * account that asked — never a name — and none when the year was
+     * already empty.
+     *
      * @param array<string, array{section_label: string, members: array<int, array<string, mixed>>}> $branchChanges
+     * @param int|null $actingAccountId the account that clicked
      * @return int how many lines came back with a section on their own
      */
-    public function reset(array $branchChanges, int $targetYearId): int
+    public function reset(array $branchChanges, int $targetYearId, ?int $actingAccountId = null): int
     {
         $this->pdo->beginTransaction();
         try {
-            $this->transferRepository->clearAllForYear($targetYearId);
-            $this->requestRepository->clearIntendedSectionsForYear($targetYearId);
+            $cleared = $this->transferRepository->clearAllForYear($targetYearId)
+                + $this->requestRepository->clearIntendedSectionsForYear($targetYearId);
             $this->pdo->commit();
         } catch (\Throwable $e) {
             $this->pdo->rollBack();
             throw $e;
         }
 
+        // The clears are committed: the destinations that were never a
+        // choice come back whether or not the journal accepts its line. A
+        // journal that fails is still the caller's to see — loud, not
+        // swallowed — but it must not leave the page without what it shows
+        // as settled until the hourly task puts it back (review of #1499).
+        try {
+            if ($cleared > 0) {
+                $this->journal?->log(
+                    'registration',
+                    'passage_assignments_reset',
+                    'info',
+                    'Répartitions de la page Passage réinitialisées',
+                    ['scout_year_id' => $targetYearId, 'rows_cleared' => $cleared],
+                    $actingAccountId
+                );
+            }
+        } finally {
+            $reassigned = $this->putBackSingleOptionDestinations($branchChanges, $targetYearId);
+        }
+
+        return $reassigned;
+    }
+
+    /**
+     * The destinations of a branch with a single section, back where they
+     * were never a choice to lose.
+     *
+     * @param array<string, array{section_label: string, members: array<int, array<string, mixed>>}> $branchChanges
+     * @return int how many lines came back with a section on their own
+     */
+    private function putBackSingleOptionDestinations(array $branchChanges, int $targetYearId): int
+    {
         foreach ($branchChanges as $key => $group) {
             foreach ($group['members'] as $index => $member) {
                 $branchChanges[$key]['members'][$index]['destination_section_id'] = null;

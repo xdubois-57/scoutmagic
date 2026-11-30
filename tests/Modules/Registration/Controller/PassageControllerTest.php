@@ -167,7 +167,8 @@ class PassageControllerTest extends TestCase
             \Tests\Modules\Registration\RegistrationTestHelper::passageOptimization(
                 $this->pdo,
                 $encryption,
-                $settingService
+                $settingService,
+                new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
             ),
         ];
         $this->controller = new PassageController(...$this->controllerArgs);
@@ -794,6 +795,109 @@ class PassageControllerTest extends TestCase
             $this->transferRepository->findDestinationSectionId($member['member_id'], $this->targetYearId())
         );
         $this->assertSame(1, $body['reassigned']);
+    }
+
+    // ── issue #1499: the two mass gestures leave a line in the journal ──
+
+    /**
+     * @return array<int, array{
+     *     user_account_id: ?int, category: string, level: string, description: string,
+     *     context: array<string, mixed>
+     * }>
+     */
+    private function passageJournalLines(string $eventType): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT user_account_id, category, level, description, context
+               FROM event_log WHERE event_type = ? ORDER BY id'
+        );
+        $stmt->execute([$eventType]);
+
+        return array_map(
+            static fn (array $row): array => [
+                'user_account_id' => $row['user_account_id'] !== null ? (int) $row['user_account_id'] : null,
+                'category' => (string) $row['category'],
+                'level' => (string) $row['level'],
+                'description' => (string) $row['description'],
+                'context' => json_decode((string) $row['context'], true) ?? [],
+            ],
+            $stmt->fetchAll(\PDO::FETCH_ASSOC)
+        );
+    }
+
+    /**
+     * « Réinitialiser » empties the whole year, other people's picks
+     * included, and used to say so nowhere: the next day nobody could tell
+     * what had happened or who had done it. The line names the account that
+     * clicked, the year and how many rows went — and no name.
+     */
+    public function testResettingIsJournaledWithItsAuthorAndHowManyRowsItCleared(): void
+    {
+        \Core\Security\AuthSession::login(42, 'chef@example.com', 'chief');
+        $first = $this->createLouveteauLastRank();
+        $second = $this->createLouveteauLastRank();
+        foreach ([$first, $second] as $member) {
+            $this->transferRepository->setDestination(
+                $member['member_id'],
+                $this->targetYearId(),
+                $this->eclaireursSectionId
+            );
+        }
+
+        $this->controller->resetAssignments($this->jsonBodyRequest('POST', '/passage/reinitialiser', []), []);
+
+        $lines = $this->passageJournalLines('passage_assignments_reset');
+        $this->assertCount(1, $lines);
+        $this->assertSame('registration', $lines[0]['category']);
+        $this->assertSame('info', $lines[0]['level']);
+        $this->assertSame(42, $lines[0]['user_account_id'], 'the account that clicked');
+        $this->assertSame(
+            ['scout_year_id' => $this->targetYearId(), 'rows_cleared' => 2],
+            $lines[0]['context']
+        );
+        $this->assertStringNotContainsString('chef@example.com', $lines[0]['description']);
+    }
+
+    public function testOptimisingIsJournaledWithItsAuthorAndHowManyRowsItAssigned(): void
+    {
+        \Core\Security\AuthSession::login(7, 'admin@example.com', 'admin');
+        $this->createLouveteauLastRank();
+        $this->createLouveteauLastRank();
+
+        $this->controller->optimize(
+            $this->jsonBodyRequest('POST', '/passage/optimiser', ['method' => 'balanced']),
+            []
+        );
+
+        $lines = $this->passageJournalLines('passage_assignments_optimized');
+        $this->assertCount(1, $lines);
+        $this->assertSame('registration', $lines[0]['category']);
+        $this->assertSame('info', $lines[0]['level']);
+        $this->assertSame(7, $lines[0]['user_account_id'], 'the account that clicked');
+        $this->assertSame(
+            ['scout_year_id' => $this->targetYearId(), 'rows_assigned' => 2],
+            $lines[0]['context']
+        );
+    }
+
+    /**
+     * A click that changed nothing is not an event: an empty year reset, or
+     * an optimisation with nobody left to place, writes no line — the
+     * journal is for what happened, and the nightly task follows the same
+     * rule.
+     */
+    public function testAGestureThatChangedNothingWritesNoLine(): void
+    {
+        \Core\Security\AuthSession::login(7, 'admin@example.com', 'admin');
+
+        $this->controller->resetAssignments($this->jsonBodyRequest('POST', '/passage/reinitialiser', []), []);
+        $this->controller->optimize(
+            $this->jsonBodyRequest('POST', '/passage/optimiser', ['method' => 'balanced']),
+            []
+        );
+
+        $this->assertSame([], $this->passageJournalLines('passage_assignments_reset'));
+        $this->assertSame([], $this->passageJournalLines('passage_assignments_optimized'));
     }
 
     public function testThePageAnnouncesWhatTheDialogWillAndWillNotTouch(): void
