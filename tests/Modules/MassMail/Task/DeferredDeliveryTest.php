@@ -338,6 +338,85 @@ final class DeferredDeliveryTest extends TestCase
         $this->assertSame(Email::STATUS_SENT, $this->emailStatus());
         $this->assertSame(1, $this->journalCount('delivery_sent'));
         $this->assertSame([], $this->journalContexts('mail_deferred_outcome_unreported'));
+
+        // **And the fallback says so** (#1563): the notification it costs is
+        // never retried, so the line is the only trace there will be —
+        // identifiers only, never the recipient.
+        $this->assertSame(
+            [['email_id' => $this->emailId, 'delivery_id' => $deliveryId, 'lookup' => 'targets']],
+            $this->journalContexts('deferred_follow_up_lookup_failed')
+        );
+        $this->assertSame(0, $this->notificationCount(), 'no targets were read: nobody can be notified');
+        $line = $this->pdo->query(
+            "SELECT level, description FROM event_log WHERE event_type = 'deferred_follow_up_lookup_failed'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertSame('warning', $line['level']);
+        $this->assertStringNotContainsString('parent@exemple.test', (string) $line['description']);
+    }
+
+    /**
+     * The same for the subject (#1563): a merge row that cannot be read
+     * leaves the generic subject in the notification — and a line saying
+     * that the lookup failed, which a row that was simply purged does not
+     * (that one is the ordinary, documented case).
+     */
+    public function testASubjectThatCannotBeReadLeavesAWarningAndTheGenericSubject(): void
+    {
+        $deliveryId = $this->messageTo('parent@exemple.test', withAccount: true);
+        (new SendBatchHandler())->handle([], $this->batchContext());
+        $this->makeItAMergeWhoseRowsCannotBeRead($deliveryId);
+
+        $this->laneExhausted = false;
+        $this->drainNow();
+
+        $this->assertSame(Delivery::STATUS_SENT, $this->deliveries->findById($deliveryId)?->status);
+        $this->assertSame(Email::STATUS_SENT, $this->emailStatus());
+        $this->assertSame(
+            [['email_id' => $this->emailId, 'delivery_id' => $deliveryId, 'lookup' => 'subject']],
+            $this->journalContexts('deferred_follow_up_lookup_failed')
+        );
+        $this->assertSame(1, $this->journalCount('delivery_sent'));
+    }
+
+    /** A purged row is not a failure: no line for the ordinary case. */
+    public function testAMergeRowThatWasPurgedLeavesNoWarning(): void
+    {
+        $deliveryId = $this->messageTo('parent@exemple.test', withAccount: true);
+        (new SendBatchHandler())->handle([], $this->batchContext());
+        $this->pdo->exec(
+            "UPDATE mass_mail_emails SET list_type = 'mail_merge', subject = 'Bonjour {{prenom}}' WHERE id = {$this->emailId}"
+        );
+
+        $this->laneExhausted = false;
+        $this->drainNow();
+
+        $this->assertSame(Delivery::STATUS_SENT, $this->deliveries->findById($deliveryId)?->status);
+        $this->assertSame(0, $this->journalCount('deferred_follow_up_lookup_failed'));
+    }
+
+    /**
+     * **The warning never undoes the fallback it reports** (#1563): a
+     * journal that refuses the new line still lets the receipt, the
+     * `delivery_sent` line and the mailing's completion follow.
+     */
+    public function testAJournalThatRefusesTheWarningStillRecordsTheMessage(): void
+    {
+        $deliveryId = $this->messageTo('parent@exemple.test', withAccount: true);
+        (new SendBatchHandler())->handle([], $this->batchContext());
+        $this->pdo->exec('DROP TABLE mass_mail_delivery_targets');
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_lookup_warning BEFORE INSERT ON event_log "
+            . "WHEN NEW.event_type = 'deferred_follow_up_lookup_failed' BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        );
+
+        $this->laneExhausted = false;
+        $this->drainNow();
+
+        $this->assertSame(Delivery::STATUS_SENT, $this->deliveries->findById($deliveryId)?->status);
+        $this->assertSame(Email::STATUS_SENT, $this->emailStatus());
+        $this->assertSame(1, $this->journalCount('delivery_sent'));
+        $this->assertSame(0, $this->journalCount('deferred_follow_up_lookup_failed'));
+        $this->assertSame([], $this->journalContexts('mail_deferred_outcome_unreported'));
     }
 
     /**
@@ -691,6 +770,30 @@ final class DeferredDeliveryTest extends TestCase
             static fn(mixed $json): array => (array) json_decode((string) $json, true),
             $statement->fetchAll(\PDO::FETCH_COLUMN)
         );
+    }
+
+    /**
+     * The mailing becomes a merge with a personalised subject whose message
+     * points at an audience row, and the table that holds those rows is gone:
+     * reading the subject throws, as opposed to finding the row purged.
+     */
+    private function makeItAMergeWhoseRowsCannotBeRead(int $deliveryId): void
+    {
+        $this->pdo->exec(
+            "UPDATE mass_mail_emails SET list_type = 'mail_merge', subject = 'Bonjour {{prenom}}' WHERE id = {$this->emailId}"
+        );
+        $this->pdo->exec(
+            "INSERT INTO mass_mail_audiences (source_filename, sheet_name, columns_json, row_count)
+             VALUES ('liste.xlsx', 'Feuil1', '[]', 1)"
+        );
+        $audienceId = (int) $this->pdo->lastInsertId();
+        $this->pdo->exec(
+            "INSERT INTO mass_mail_audience_rows (audience_id, row_index, data_encrypted) VALUES ({$audienceId}, 1, 'x')"
+        );
+        $rowId = (int) $this->pdo->lastInsertId();
+        $this->pdo->exec("UPDATE mass_mail_deliveries SET audience_row_id = {$rowId} WHERE id = {$deliveryId}");
+        $this->pdo->exec('PRAGMA foreign_keys = OFF');
+        $this->pdo->exec('DROP TABLE mass_mail_audience_rows');
     }
 
     private function notificationCount(): int
