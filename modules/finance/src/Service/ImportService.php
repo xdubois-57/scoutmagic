@@ -403,7 +403,8 @@ class ImportService
         if ($fileBalances !== []) {
             if ($typed !== null) {
                 throw new StatementImportRefused(
-                    'Ce fichier indique lui-même le solde de chaque compte : laissez le champ « Solde après ce relevé » vide.',
+                    'Ce fichier indique lui-même le solde de chaque compte :'
+                    . ' laissez le champ « Solde après ce relevé » vide.',
                     StatementImportRefused::REASON_UNEXPECTED_BALANCE
                 );
             }
@@ -433,7 +434,8 @@ class ImportService
                 if ($typed !== null) {
                     throw new StatementImportRefused(
                         "Le compte « {$account->name} » a déjà un solde de référence :"
-                        . ' les suivants se recalculent depuis les mouvements. Laissez le champ « Solde après ce relevé » vide.',
+                        . ' les suivants se recalculent depuis les mouvements.'
+                        . ' Laissez le champ « Solde après ce relevé » vide.',
                         StatementImportRefused::REASON_UNEXPECTED_BALANCE
                     );
                 }
