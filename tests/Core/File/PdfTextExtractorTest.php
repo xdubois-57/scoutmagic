@@ -120,6 +120,33 @@ class PdfTextExtractorTest extends TestCase
         $this->assertLessThan(160 * 1024 * 1024, memory_get_peak_usage() - $before);
     }
 
+    /**
+     * PR #1645 review: a PHP that starts but cannot run the worker — the
+     * CLI found beside PHP-FPM being another SAPI, a version Composer
+     * refuses, an `open_basedir` in the way — is no child at all. Without
+     * the trial run every PDF would read as a refused, trapped file; with
+     * it the reading is in-process and bounded, and nothing is journalled.
+     */
+    public function testAPhpThatCannotRunTheWorkerIsNoChildAndRefusesNothing(): void
+    {
+        $fake = (string) tempnam(sys_get_temp_dir(), 'not_a_php_');
+        file_put_contents($fake, "#!/bin/sh\nexit 1\n");
+        chmod($fake, 0755);
+        $journal = $this->createMock(\Core\Journal\JournalService::class);
+        $journal->expects($this->never())->method('log');
+
+        try {
+            $extractor = new PdfTextExtractor($journal, $fake);
+            $this->assertFalse($extractor->isolates());
+            $this->assertStringContainsString(
+                'Delhaize',
+                (string) $extractor->extractText($this->fixture('text_receipt.pdf'))
+            );
+        } finally {
+            @unlink($fake);
+        }
+    }
+
     /** A large image stream past the bound does not cost the page its text. */
     public function testAnImageStreamPastTheBoundDoesNotCostTheText(): void
     {

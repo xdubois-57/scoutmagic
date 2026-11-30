@@ -155,7 +155,8 @@ class PdfTextExtractor
      * started: `proc_open` disabled, or no command line found. Under the
      * CLI (the cron, the tests) it is this very binary; under PHP-FPM
      * `PHP_BINARY` is the FPM daemon, which runs no script, so the CLI
-     * installed beside it is used when there is one.
+     * installed beside it is used when there is one. Either way it must
+     * first be seen running the worker ({@see workerRuns()}).
      */
     private function childPhp(): ?string
     {
@@ -163,14 +164,15 @@ class PdfTextExtractor
             return null;
         }
         if ($this->phpBinary !== null) {
-            return $this->phpBinary;
+            $candidate = $this->phpBinary;
+        } elseif (PHP_SAPI === 'cli') {
+            $candidate = PHP_BINARY;
+        } else {
+            $beside = PHP_BINDIR . DIRECTORY_SEPARATOR . 'php';
+            $candidate = is_file($beside) && is_executable($beside) ? $beside : null;
         }
-        if (PHP_SAPI === 'cli') {
-            return PHP_BINARY;
-        }
-        $beside = PHP_BINDIR . DIRECTORY_SEPARATOR . 'php';
 
-        return is_file($beside) && is_executable($beside) ? $beside : null;
+        return $candidate !== null && self::workerRuns($candidate) ? $candidate : null;
     }
 
     private static function canUseProcOpen(): bool
@@ -193,35 +195,12 @@ class PdfTextExtractor
      */
     private function readInChild(string $php, string $pdfContent, array $context): ?string
     {
-        $command = [
-            $php,
-            '-d', 'memory_limit=' . self::CHILD_MEMORY_LIMIT,
-            '-d', 'max_execution_time=' . self::CHILD_TIMEOUT_SECONDS,
-            '-d', 'display_errors=stderr',
-            '-d', 'log_errors=0',
-            __DIR__ . '/pdf_text_worker.php',
-        ];
-        $process = @proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-        if (!is_resource($process)) {
+        $run = self::runChild($php, $pdfContent);
+        if ($run === null) {
             return self::readInProcess($pdfContent);
         }
 
-        // The worker reads all of its input before it writes anything, so
-        // the whole PDF (at most a few megabytes) can be written first.
-        @fwrite($pipes[0], $pdfContent);
-        fclose($pipes[0]);
-
-        [$output, $reason] = $this->collect($pipes[1], $pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        if ($reason !== null) {
-            proc_terminate($process, 9);
-        }
-        $exitCode = proc_close($process);
-
-        if ($reason === null && $exitCode !== 0) {
-            $reason = 'child_died';
-        }
+        [$output, $reason, $exitCode] = $run;
         if ($reason !== null) {
             $this->refused($reason, $exitCode, strlen($pdfContent), $context);
 
@@ -232,6 +211,71 @@ class PdfTextExtractor
     }
 
     /**
+     * Whether $php runs the worker at all, asked once per process and per
+     * binary (PR #1645 review). A PHP found beside PHP-FPM may start and
+     * still not run it — another SAPI, a version `platform_check.php`
+     * refuses, an `open_basedir` that forbids the autoloader — and every
+     * PDF would then read as a refused, trapped file. An empty input must
+     * end with exit code 0 and no output; anything else means no child,
+     * and the reading happens in-process, bounded, as on a host without
+     * `proc_open`. A refusal is then only ever a child that worked.
+     */
+    private static function workerRuns(string $php): bool
+    {
+        if (!array_key_exists($php, self::$workerRuns)) {
+            $run = self::runChild($php, '');
+            self::$workerRuns[$php] = $run !== null && $run[1] === null && $run[0] === '';
+        }
+
+        return self::$workerRuns[$php];
+    }
+
+    /** @var array<string, bool> PHP binary => whether it runs the worker */
+    private static array $workerRuns = [];
+
+    /**
+     * One run of the worker: its output, why it was cut short (null when
+     * it ended by itself with exit code 0), and its exit code — or null
+     * when no process could be started.
+     *
+     * @return array{0: string, 1: ?string, 2: int}|null
+     */
+    private static function runChild(string $php, string $input): ?array
+    {
+        $command = [
+            $php,
+            '-d', 'memory_limit=' . self::CHILD_MEMORY_LIMIT,
+            '-d', 'max_execution_time=' . self::CHILD_TIMEOUT_SECONDS,
+            '-d', 'display_errors=stderr',
+            '-d', 'log_errors=0',
+            __DIR__ . '/pdf_text_worker.php',
+        ];
+        $process = @proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (!is_resource($process)) {
+            return null;
+        }
+
+        // The worker reads all of its input before it writes anything, so
+        // the whole PDF (at most a few megabytes) can be written first.
+        @fwrite($pipes[0], $input);
+        fclose($pipes[0]);
+
+        [$output, $reason] = self::collect($pipes[1], $pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        if ($reason !== null) {
+            proc_terminate($process, 9);
+        }
+        $exitCode = proc_close($process);
+
+        if ($reason === null && $exitCode !== 0) {
+            $reason = 'child_died';
+        }
+
+        return [$output, $reason, $exitCode];
+    }
+
+    /**
      * The child's answer, read until it closes its output, its clock runs
      * out or it says too much.
      *
@@ -239,7 +283,7 @@ class PdfTextExtractor
      * @param resource $stderr
      * @return array{0: string, 1: ?string} the output, and why it was cut short
      */
-    private function collect($stdout, $stderr): array
+    private static function collect($stdout, $stderr): array
     {
         stream_set_blocking($stdout, false);
         stream_set_blocking($stderr, false);
