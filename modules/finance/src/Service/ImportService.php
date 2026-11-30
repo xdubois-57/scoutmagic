@@ -403,7 +403,8 @@ class ImportService
         if ($fileBalances !== []) {
             if ($typed !== null) {
                 throw new StatementImportRefused(
-                    'Ce fichier indique lui-même le solde de chaque compte : laissez le champ « Solde » vide.',
+                    'Ce fichier indique lui-même le solde de chaque compte :'
+                    . ' laissez le champ « Solde après ce relevé » vide.',
                     StatementImportRefused::REASON_UNEXPECTED_BALANCE
                 );
             }
@@ -422,7 +423,7 @@ class ImportService
         if ($typed !== null && count($targets) > 1) {
             throw new StatementImportRefused(
                 'Ce fichier couvre plusieurs comptes : un solde saisi à la main ne peut pas être attribué.'
-                . ' Laissez le champ vide.',
+                . ' Laissez le champ « Solde après ce relevé » vide.',
                 StatementImportRefused::REASON_UNEXPECTED_BALANCE
             );
         }
@@ -433,7 +434,8 @@ class ImportService
                 if ($typed !== null) {
                     throw new StatementImportRefused(
                         "Le compte « {$account->name} » a déjà un solde de référence :"
-                        . ' les suivants se recalculent depuis les mouvements. Laissez le champ « Solde » vide.',
+                        . ' les suivants se recalculent depuis les mouvements.'
+                        . ' Laissez le champ « Solde après ce relevé » vide.',
                         StatementImportRefused::REASON_UNEXPECTED_BALANCE
                     );
                 }
@@ -441,7 +443,8 @@ class ImportService
             }
             if ($typed === null) {
                 throw new StatementImportRefused(
-                    "Le solde de départ est obligatoire pour le premier import du compte « {$account->name} ».",
+                    "Le solde après ce relevé est obligatoire pour le premier import du compte « {$account->name} »."
+                    . ' Indiquez-le dans le champ « Solde après ce relevé ».',
                     StatementImportRefused::REASON_MISSING_OPENING_BALANCE
                 );
             }
