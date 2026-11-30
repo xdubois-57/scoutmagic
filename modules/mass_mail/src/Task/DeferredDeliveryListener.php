@@ -38,6 +38,13 @@ use Modules\MassMail\Service\MergeRenderer;
  * says so. Either way the mailing then reaches « Envoyé » once nothing of
  * it is left waiting.
  *
+ * What the follow-up of a sent message reads — the line's recipients, the
+ * mailing's subject — each has a fallback, so the message keeps its receipt
+ * and its `delivery_sent` line whatever the database says at that moment.
+ * A fallback is not silent: it leaves a `warning`
+ * (`deferred_follow_up_lookup_failed`, issue #1563), because the
+ * notification it costs is not retried.
+ *
  * Registered for the scheduled path in `public/scheduler-bootstrap.php`,
  * under this module's live enabled state; with the module off the core
  * keeps the message unsent (nobody can say its recipient has not
