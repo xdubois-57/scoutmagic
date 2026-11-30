@@ -202,9 +202,11 @@ CREATE TABLE IF NOT EXISTS rental_assets (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uniq_rental_assets_slug (slug),
     -- The public index page's own query: public, not archived, by name.
-    KEY idx_rental_assets_public (is_public, is_archived, name),
-    -- The menu hook's query, run on every request that builds a menu —
-    -- narrow enough to be answered from the index alone.
+    KEY idx_rental_assets_public (is_public, is_archived, name)
+    -- No index for the menu hook beyond the one above (issue #1517): its
+    -- query is `findAllPublic()` — the public index page's own — and a
+    -- table of a handful of rows per unit, read in full by the staff
+    -- listing, gains nothing from a second one.
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------

@@ -239,6 +239,18 @@ clause no installed site has. The clause is no longer declared anywhere:
 modules already did, and `Tests\Architecture\SchemasDeclareNoOnUpdateTimestampTest`
 fails the day a schema declares it again.
 
+**The schema files themselves are loaded as written** (issue #1517). The
+suite reads them through `SqlParser`, which forgives what a server does not:
+`modules/rental/schema.sql` carried a trailing comma after its last index for
+as long as nobody fed it to a `mysql` client, which answers `ERROR 1064` at
+that table and then fails every table referencing it. Two checks close it.
+`Tests\Architecture\SchemaFilesAreValidSqlTest` refuses a comma before a
+closing parenthesis in any schema file (comments and string literals
+ignored, the detector itself shown a sample of the defect and of what
+resembles it), on every run; `Tests\Core\Database\RawSchemaFilesOnMysqlTest`
+submits core and every module, statement by statement, to an empty database on
+the production engine, and reports each statement the server refuses.
+
 ### Measuring a resource, and the two readings that are not the same
 
 A test that guards a **ceiling** — memory, time, size — has to observe the
