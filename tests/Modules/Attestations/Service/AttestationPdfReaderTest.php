@@ -353,6 +353,30 @@ class AttestationPdfReaderTest extends TestCase
         }
     }
 
+    /**
+     * Issue #1528: the reader builds its parser with decompression
+     * bounded, like every reading of an uploaded PDF. A stream that would
+     * inflate to some 300 MB stops at the bound — the request answers
+     * instead of dying of `memory_limit`.
+     */
+    public function testAStreamThatInflatesWithoutEndDoesNotExhaustMemory(): void
+    {
+        $path = (string) tempnam(sys_get_temp_dir(), 'attestations_bomb_');
+        file_put_contents($path, \Tests\Core\File\PdfTextExtractorTest::bomb());
+        $before = memory_get_usage();
+
+        try {
+            $this->reader->analyze($path, $this->directory());
+        } catch (AttestationsException) {
+            // Refusing the file is a fine answer too: what matters is that
+            // there is one.
+        } finally {
+            @unlink($path);
+        }
+
+        $this->assertLessThan(160 * 1024 * 1024, memory_get_peak_usage() - $before);
+    }
+
     public function testAMissingFileIsRefused(): void
     {
         $this->expectException(AttestationsException::class);

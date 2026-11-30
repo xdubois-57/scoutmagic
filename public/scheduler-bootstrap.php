@@ -816,7 +816,7 @@ function scoutmagicBootstrapScheduler(
                         // connector, the text layer alone.
                         new \Core\Mail\AttachmentTextReader(
                             $financeStoredFileReader,
-                            null,
+                            new \Core\File\PdfTextExtractor($journalService),
                             $context->getOptional(\Modules\LlmConnector\Api\LlmConnectorInterface::class)
                         ),
                         // Whether the stored message's box is the treasury's
@@ -890,7 +890,8 @@ function scoutmagicBootstrapScheduler(
                                     ),
                                     $storagePath
                                 ),
-                                null,
+                                // Read in a child process (issue #1528).
+                                new \Core\File\PdfTextExtractor($journalService),
                                 // The last resort: a scanned contract,
                                 // transcribed at the OCR tier. A PDF that
                                 // carries its own text never costs a call.

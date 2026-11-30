@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Core\File;
 
+use Core\Journal\JournalService;
+use Smalot\PdfParser\Config;
 use Smalot\PdfParser\Parser;
 
 /**
@@ -20,25 +22,283 @@ use Smalot\PdfParser\Parser;
  * ExtractReceiptDataHandler). A scanned or photographed receipt saved as
  * PDF typically has no text layer; callers must fall back to
  * PdfRasterizer + image-based OCR for those.
+ *
+ * **A PDF is read in a child process when one can be started** (issue
+ * #1528). The documents read here arrive by e-mail, from anybody who knows
+ * the unit's address, and the parser can be made to die rather than fail:
+ * a 600 KB file whose stream inflates to hundreds of megabytes exhausts
+ * `memory_limit`, and a form XObject that draws itself recurses until the
+ * process segfaults. Neither is a `Throwable` — the scheduler pass reading
+ * the message died with it, and the tasks due in the same pass with it.
+ * In a child (`pdf_text_worker.php`, its own `memory_limit` and a wall
+ * clock), whatever kills the parser kills the child: the answer is null,
+ * and the journal says a PDF was refused.
+ *
+ * **Decompression is bounded as well** ({@see boundedParser()}), in the
+ * child and in-process alike: it is what stops the inflation, and the
+ * only bound left when no child can be started — `proc_open` disabled, or
+ * no PHP command line to run (a web request under PHP-FPM). The reading
+ * then happens in-process, the maintainer's choice: receipts keep being
+ * read everywhere, and Santé de l'hébergement says the recursion is not
+ * contained on that host.
  */
 class PdfTextExtractor
 {
     private const MIN_MEANINGFUL_CHARS = 20;
 
     /**
-     * @return string|null the extracted text, or null when the PDF is
-     *                      malformed or has no meaningful text layer
+     * What one stream may inflate to. A page's text commands are kilobytes;
+     * an image stream past it fails to decode without costing the text
+     * (its bytes are not kept either, `setRetainImageContent(false)`).
+     * Small on purpose: the parser's peak is some 25 times what a content
+     * stream inflates to (measured: 2 MB → 54 MB, 8 MB → 200 MB), and this
+     * is the only bound left where no child can be started.
      */
-    public function extractText(string $pdfContent): ?string
+    public const DECODE_MEMORY_LIMIT = 2 * 1024 * 1024;
+
+    /**
+     * What one stream may inflate to in the child. Higher, on purpose: a
+     * stream past it is cut, and a cut stream would read as text — the
+     * bomb would hand back megabytes of « A ». In the child a stream that
+     * large exhausts its `memory_limit` instead, which is a refusal; the
+     * bound still keeps the parser's file-based fallback from inflating
+     * without end on disk.
+     */
+    public const CHILD_DECODE_MEMORY_LIMIT = 64 * 1024 * 1024;
+
+    /** The child's own `memory_limit`: a few streams at the cap, and the parser. */
+    public const CHILD_MEMORY_LIMIT = '192M';
+
+    /** How long a child may read one PDF before it is killed. */
+    public const CHILD_TIMEOUT_SECONDS = 20;
+
+    /** What the child may hand back; the callers cap their text far lower. */
+    private const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
+
+    /** The worker's answer when the PDF parsed: a marker, then the text. */
+    public const ANSWER_TEXT = 'T';
+
+    /**
+     * @param string|null $phpBinary the PHP command line a child runs
+     *        under; null finds it ({@see childPhp()}), '' never starts one
+     */
+    public function __construct(
+        private ?JournalService $journal = null,
+        private ?string $phpBinary = null
+    ) {
+    }
+
+    /**
+     * @param array<string, int|string> $context identifiers for the
+     *        journal line of a refused PDF — a message and an attachment
+     *        id, never its content
+     * @return string|null the extracted text, or null when the PDF is
+     *                      malformed, refused, or has no meaningful text
+     *                      layer
+     */
+    public function extractText(string $pdfContent, array $context = []): ?string
     {
-        try {
-            $text = trim((new Parser())->parseContent($pdfContent)->getText());
-        } catch (\Throwable) {
+        $php = $this->childPhp();
+        $text = $php !== null
+            ? $this->readInChild($php, $pdfContent, $context)
+            : self::readInProcess($pdfContent);
+        if ($text === null) {
             return null;
         }
 
+        $text = trim($text);
         $meaningfulLength = mb_strlen(preg_replace('/\s+/', '', $text) ?? '');
 
         return $meaningfulLength >= self::MIN_MEANINGFUL_CHARS ? $text : null;
+    }
+
+    /**
+     * The parser every reading of an untrusted PDF uses: decompression
+     * capped per stream, image bytes not kept.
+     */
+    public static function boundedParser(int $decodeMemoryLimit = self::DECODE_MEMORY_LIMIT): Parser
+    {
+        $config = new Config();
+        $config->setDecodeMemoryLimit($decodeMemoryLimit);
+        $config->setRetainImageContent(false);
+
+        return new Parser([], $config);
+    }
+
+    /**
+     * The text, read here, through {@see boundedParser()} — the child's
+     * reading, and the fallback when no child can be started. Null when
+     * the parser refuses the file.
+     */
+    public static function readInProcess(
+        string $pdfContent,
+        int $decodeMemoryLimit = self::DECODE_MEMORY_LIMIT
+    ): ?string {
+        try {
+            return self::boundedParser($decodeMemoryLimit)->parseContent($pdfContent)->getText();
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Whether a PDF is read in a child process on this PHP — what Santé de
+     * l'hébergement reports.
+     */
+    public function isolates(): bool
+    {
+        return $this->childPhp() !== null;
+    }
+
+    /**
+     * The PHP command line a child runs under, or null when none can be
+     * started: `proc_open` disabled, or no command line found. Under the
+     * CLI (the cron, the tests) it is this very binary; under PHP-FPM
+     * `PHP_BINARY` is the FPM daemon, which runs no script, so the CLI
+     * installed beside it is used when there is one.
+     */
+    private function childPhp(): ?string
+    {
+        if ($this->phpBinary === '' || !self::canUseProcOpen()) {
+            return null;
+        }
+        if ($this->phpBinary !== null) {
+            return $this->phpBinary;
+        }
+        if (PHP_SAPI === 'cli') {
+            return PHP_BINARY;
+        }
+        $beside = PHP_BINDIR . DIRECTORY_SEPARATOR . 'php';
+
+        return is_file($beside) && is_executable($beside) ? $beside : null;
+    }
+
+    private static function canUseProcOpen(): bool
+    {
+        if (!function_exists('proc_open')) {
+            return false;
+        }
+        $disabled = array_map('trim', explode(',', (string) ini_get('disable_functions')));
+
+        return !in_array('proc_open', $disabled, true);
+    }
+
+    /**
+     * Reads the PDF in a child, or refuses it: a child that dies (memory,
+     * recursion, a crash), overruns its clock or answers too much is a
+     * refusal, journalled. A child that could not be started at all reads
+     * in-process instead, as on a host without one.
+     *
+     * @param array<string, int|string> $context
+     */
+    private function readInChild(string $php, string $pdfContent, array $context): ?string
+    {
+        $command = [
+            $php,
+            '-d', 'memory_limit=' . self::CHILD_MEMORY_LIMIT,
+            '-d', 'max_execution_time=' . self::CHILD_TIMEOUT_SECONDS,
+            '-d', 'display_errors=stderr',
+            '-d', 'log_errors=0',
+            __DIR__ . '/pdf_text_worker.php',
+        ];
+        $process = @proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (!is_resource($process)) {
+            return self::readInProcess($pdfContent);
+        }
+
+        // The worker reads all of its input before it writes anything, so
+        // the whole PDF (at most a few megabytes) can be written first.
+        @fwrite($pipes[0], $pdfContent);
+        fclose($pipes[0]);
+
+        [$output, $reason] = $this->collect($pipes[1], $pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        if ($reason !== null) {
+            proc_terminate($process, 9);
+        }
+        $exitCode = proc_close($process);
+
+        if ($reason === null && $exitCode !== 0) {
+            $reason = 'child_died';
+        }
+        if ($reason !== null) {
+            $this->refused($reason, $exitCode, strlen($pdfContent), $context);
+
+            return null;
+        }
+
+        return str_starts_with($output, self::ANSWER_TEXT) ? substr($output, 1) : null;
+    }
+
+    /**
+     * The child's answer, read until it closes its output, its clock runs
+     * out or it says too much.
+     *
+     * @param resource $stdout
+     * @param resource $stderr
+     * @return array{0: string, 1: ?string} the output, and why it was cut short
+     */
+    private function collect($stdout, $stderr): array
+    {
+        stream_set_blocking($stdout, false);
+        stream_set_blocking($stderr, false);
+        $deadline = microtime(true) + self::CHILD_TIMEOUT_SECONDS;
+        $output = '';
+        $open = [$stdout, $stderr];
+
+        while ($open !== []) {
+            $left = $deadline - microtime(true);
+            if ($left <= 0) {
+                return [$output, 'timeout'];
+            }
+            $read = $open;
+            $write = null;
+            $except = null;
+            if (@stream_select($read, $write, $except, 0, (int) min(200000, $left * 1_000_000)) === false) {
+                return [$output, 'child_died'];
+            }
+            foreach ($read as $stream) {
+                $chunk = fread($stream, 65536);
+                if ($stream === $stdout && is_string($chunk)) {
+                    $output .= $chunk;
+                }
+                if (feof($stream)) {
+                    $open = array_values(array_filter($open, static fn($s) => $s !== $stream));
+                }
+            }
+            if (strlen($output) > self::MAX_OUTPUT_BYTES) {
+                return ['', 'too_much_output'];
+            }
+        }
+
+        return [$output, null];
+    }
+
+    /**
+     * One `warning` line for a PDF the reader refused — the reason, the
+     * exit code, the size, and the caller's identifiers. Never the content.
+     *
+     * @param array<string, int|string> $context
+     */
+    private function refused(string $reason, int $exitCode, int $bytes, array $context): void
+    {
+        if ($this->journal === null) {
+            return;
+        }
+
+        try {
+            $this->journal->log(
+                'core',
+                'pdf_text_refused',
+                'warning',
+                'Un PDF n\'a pas pu être lu : sa lecture a été arrêtée (fichier piégé ou trop lourd à '
+                    . 'décompresser).',
+                ['reason' => $reason, 'exit_code' => $exitCode, 'bytes' => $bytes] + $context
+            );
+        } catch (\Throwable) {
+            // A journal that cannot be written must not turn a refused PDF
+            // into a failed pass — which is what this class exists to stop.
+        }
     }
 }

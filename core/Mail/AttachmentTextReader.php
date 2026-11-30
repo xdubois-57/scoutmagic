@@ -212,7 +212,10 @@ class AttachmentTextReader
 
             $text = str_starts_with($attachment->mimeType, 'text/')
                 ? $bytes
-                : $pdf->extractText($bytes);
+                : $pdf->extractText(
+                    $bytes,
+                    ['message_id' => $attachment->messageId, 'attachment_id' => $attachment->id]
+                );
 
             if ($text !== null && trim($text) !== '') {
                 $texts[$attachment->id] = trim($text);

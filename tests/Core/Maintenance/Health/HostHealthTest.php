@@ -30,7 +30,8 @@ final class HostHealthTest extends TestCase
         $this->assertSame(
             [
                 'cron', 'secure_connection', 'installer_files', 'shell_web', 'shell_cron', 'ffmpeg',
-                'pdf_compression', 'site_ghostscript', 'archive_encryption', 'sodium', 'gd', 'mail', 'php', 'database', 'storage',
+                'pdf_compression', 'pdf_text_isolation', 'site_ghostscript', 'archive_encryption', 'sodium', 'gd',
+                'mail', 'php', 'database', 'storage',
             ],
             array_map(static fn(HostCheck $c): string => $c->key, $checks)
         );
@@ -312,6 +313,27 @@ final class HostHealthTest extends TestCase
             $this->assertSame('Pas encore vérifiée : la tâche planifiée ne l\'a jamais mesurée', $line->status);
             $this->assertStringContainsString('Attendre le prochain passage du cron', $line->ask);
         }
+    }
+
+    /**
+     * Issue #1528: the cron reads each PDF it receives in a child process
+     * when its PHP may call proc_open. Without it the reading stays in the
+     * pass, bounded: degraded, never missing, and the line says what stays
+     * uncontained.
+     */
+    public function testThePdfTextIsolationLineFollowsTheCronsProcOpen(): void
+    {
+        $isolated = $this->line('pdf_text_isolation', $this->facts(cronExecution: self::cron(pdfProcOpen: true)));
+        $inPass = $this->line('pdf_text_isolation', $this->facts(cronExecution: self::cron(pdfProcOpen: false)));
+        $never = $this->line('pdf_text_isolation', $this->facts(defaultCron: false));
+
+        $this->assertSame(HostCheck::STATE_OK, $isolated->state);
+        $this->assertStringContainsString('processus séparé', $isolated->status);
+        $this->assertSame(HostCheck::STATE_DEGRADED, $inPass->state);
+        $this->assertStringContainsString('proc_open est désactivée', $inPass->status);
+        $this->assertStringContainsString('boucler sans fin', $inPass->consequence);
+        $this->assertSame(HostCheck::STATE_DEGRADED, $never->state);
+        $this->assertStringContainsString('Pas encore vérifiée', $never->status);
     }
 
     public function testTheInstallationAdviceForPdfIsWrittenOnceAndOnlyHere(): void

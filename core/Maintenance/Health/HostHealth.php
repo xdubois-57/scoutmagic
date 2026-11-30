@@ -162,6 +162,7 @@ final class HostHealth
             self::cronExecution($facts),
             self::video($facts),
             self::pdfCompression($facts),
+            self::pdfTextIsolation($facts),
             self::siteGhostscript($facts->siteGhostscript),
             self::archiveEncryption($facts->zipEncryption),
             self::sodium($facts->sodium),
@@ -490,6 +491,57 @@ final class HostHealth
             'Disponible pour le cron : ' . $tools[(string) $cron->pdfBackend] . $when,
             $consequence,
             'Installer Ghostscript (paquet « ghostscript », commande gs), exécutable par le PHP du cron.'
+        );
+    }
+
+    /**
+     * Whether the cron reads PDFs in a child process (issue #1528). The
+     * documents read there arrive by e-mail, from anybody, and a PDF can be
+     * built to kill the parser; in a child it costs the child, in the cron
+     * it would cost the pass. The child needs `proc_open` from the cron's
+     * PHP — the same fact the compression line reads — and the PHP command
+     * line the cron runs under. **Not blocking**: without it the reading
+     * happens in the pass with decompression bounded, the maintainer's
+     * choice; what stays uncontained is a PDF that recurses without end.
+     */
+    public static function pdfTextIsolation(HostFacts $facts): HostCheck
+    {
+        $consequence = 'Sans proc_open, le texte des PDF reçus par e-mail est lu dans la tâche planifiée elle-même, '
+            . 'avec une décompression bornée : un PDF piégé pour boucler sans fin peut encore arrêter un passage '
+            . 'du cron et retarder les tâches qui le suivent.';
+        $ask = 'Retirer proc_open de la liste disable_functions du PHP du cron (PHP en ligne de commande).';
+        $cron = $facts->cronExecution;
+
+        if ($cron === null || !$cron->pdfMeasured()) {
+            return new HostCheck(
+                'pdf_text_isolation',
+                'Lecture isolée des PDF reçus',
+                HostCheck::STATE_DEGRADED,
+                'Pas encore vérifiée : la tâche planifiée ne l\'a jamais mesurée',
+                $consequence,
+                'Attendre le prochain passage du cron (ligne « Tâche cron » ci-dessus).'
+            );
+        }
+
+        $when = ' — vérifiée ' . self::ago($cron->probedAt, $facts->measuredAt);
+        if (!$cron->pdfProcOpen) {
+            return new HostCheck(
+                'pdf_text_isolation',
+                'Lecture isolée des PDF reçus',
+                HostCheck::STATE_DEGRADED,
+                'Lecture dans la tâche planifiée : la fonction proc_open est désactivée pour le PHP du cron' . $when,
+                $consequence,
+                $ask
+            );
+        }
+
+        return new HostCheck(
+            'pdf_text_isolation',
+            'Lecture isolée des PDF reçus',
+            HostCheck::STATE_OK,
+            'Chaque PDF reçu est lu dans un processus séparé' . $when,
+            $consequence,
+            $ask
         );
     }
 

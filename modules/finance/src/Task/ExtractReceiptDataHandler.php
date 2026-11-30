@@ -144,7 +144,13 @@ class ExtractReceiptDataHandler implements TaskHandlerInterface
             }
 
             $request = $attachment->mimeType === 'application/pdf'
-                ? $this->buildRequestForPdf($content, $attachment->originalFilename, $ocrAvailable)
+                ? $this->buildRequestForPdf(
+                    $content,
+                    $attachment->originalFilename,
+                    $ocrAvailable,
+                    new PdfTextExtractor($context->journal),
+                    $attachmentId
+                )
                 : $this->buildImageRequest($content, $attachment->mimeType, $attachment->originalFilename);
         }
 
@@ -265,9 +271,16 @@ class ExtractReceiptDataHandler implements TaskHandlerInterface
      * the PDF has no usable text layer and OCR is unavailable or
      * rasterization fails. The caller separately checks a built request's tier.
      */
-    private function buildRequestForPdf(string $content, string $originalFilename, bool $ocrAvailable): ?LlmRequest
-    {
-        $text = (new PdfTextExtractor())->extractText($content);
+    private function buildRequestForPdf(
+        string $content,
+        string $originalFilename,
+        bool $ocrAvailable,
+        PdfTextExtractor $extractor,
+        int $attachmentId
+    ): ?LlmRequest {
+        // Read in a child process where one can be started (issue #1528):
+        // a PDF that kills the parser costs that child, not the pass.
+        $text = $extractor->extractText($content, ['finance_attachment_id' => $attachmentId]);
         if ($text !== null) {
             return new LlmRequest(
                 tier: LlmTier::CHEAP,

@@ -347,7 +347,7 @@ class InvoiceImportServiceTest extends TestCase
     public function testAnExtractorThatThrowsIsAReadingRefusalNotAnErrorPage(): void
     {
         $throwing = new class () extends PdfTextExtractor {
-            public function extractText(string $pdfContent): ?string
+            public function extractText(string $pdfContent, array $context = []): ?string
             {
                 throw new \RuntimeException('Nomaa Nomab 04/05/2014');
             }
@@ -530,7 +530,7 @@ class InvoiceImportServiceTest extends TestCase
             {
             }
 
-            public function extractText(string $pdfContent): ?string
+            public function extractText(string $pdfContent, array $context = []): ?string
             {
                 return $this->text;
             }
