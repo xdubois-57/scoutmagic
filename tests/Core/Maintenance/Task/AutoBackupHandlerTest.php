@@ -281,6 +281,85 @@ class AutoBackupHandlerTest extends TestCase
     }
 
     /**
+     * Issue #1504: the export is written first and nothing references it
+     * until the archive exists, so the retention (which works by rows) would
+     * never delete it. Every failed night used to add a whole copy of the
+     * database to `storage/maintenance/`.
+     */
+    public function testAnArchiveThatFailsLeavesNoDatabaseExportOnDisk(): void
+    {
+        $this->settings->set('backup_auto_frequency', 'weekly');
+        $dir = $this->storagePath . '/maintenance';
+        $handler = new AutoBackupHandler(new DumpWritingBackupService($dir, true));
+
+        try {
+            $handler->handle([], $this->context);
+            $this->fail('a failed backup must not return as if it had succeeded');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('archive could not be written', $e->getMessage());
+        }
+
+        $this->assertSame([], glob($dir . '/*.sql') ?: [], 'the unreferenced export was left on the disk');
+        $this->assertSame([], $this->backupRepository->findRecent(5));
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM files')->fetchColumn());
+    }
+
+    public function testTheFailureLineSaysTheExportWasRemoved(): void
+    {
+        $this->settings->set('backup_auto_frequency', 'weekly');
+        $handler = new AutoBackupHandler(new DumpWritingBackupService($this->storagePath . '/maintenance', true));
+
+        try {
+            $handler->handle([], $this->context);
+        } catch (\RuntimeException) {
+        }
+
+        $context = $this->failureContext();
+        $this->assertTrue($context['dump_removed']);
+        $this->assertSame('archive could not be written', $context['error']);
+    }
+
+    /** No export was ever written, so none was removed. */
+    public function testTheFailureLineSaysNothingWasRemovedWhenNoExportExisted(): void
+    {
+        $this->settings->set('backup_auto_frequency', 'weekly');
+
+        try {
+            (new AutoBackupHandler($this->failingBackupService()))->handle([], $this->context);
+        } catch (\RuntimeException) {
+        }
+
+        $this->assertFalse($this->failureContext()['dump_removed']);
+    }
+
+    /** The other direction: a backup that succeeds keeps its export, referenced. */
+    public function testASuccessfulBackupKeepsItsDatabaseExportAndReferencesIt(): void
+    {
+        $this->settings->set('backup_auto_frequency', 'weekly');
+        $dir = $this->storagePath . '/maintenance';
+
+        (new AutoBackupHandler($this->fakeBackupService($dir)))->handle([], $this->context);
+
+        $dumps = glob($dir . '/*.sql') ?: [];
+        $this->assertCount(1, $dumps);
+        $backup = $this->backupRepository->findRecent(1)[0];
+        $this->assertNotNull($backup->dbDumpFileId);
+        $file = (new \Core\File\FileRepository($this->pdo))->findById((int) $backup->dbDumpFileId);
+        $this->assertNotNull($file);
+        $this->assertSame($dumps[0], $this->storagePath . '/' . $file->relativePath);
+        $this->assertSame([], $this->pdo->query("SELECT 1 FROM event_log WHERE event_type = 'auto_backup_failed'")->fetchAll());
+    }
+
+    /** @return array<string, mixed> */
+    private function failureContext(): array
+    {
+        $row = $this->pdo->query("SELECT context FROM event_log WHERE event_type = 'auto_backup_failed'")->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row, 'no auto_backup_failed line was written');
+
+        return json_decode((string) $row['context'], true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    /**
      * A failed backup is journaled at `error` — somebody has to free the
      * space or fix the cause — and leaves handle() as an exception, after
      * the next run is queued: the chain survives a full disk (issue #1450).

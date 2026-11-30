@@ -13,6 +13,7 @@ use Core\Maintenance\BackupPasswords;
 use Core\Maintenance\BackupRepository;
 use Core\Maintenance\BackupService;
 use Core\Maintenance\BackupServiceInterface;
+use Core\Maintenance\UnreferencedDump;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -107,6 +108,13 @@ class AutoBackupHandler implements TaskHandlerInterface
         $backupRepository = new BackupRepository($pdo);
         $fileRepository = new FileRepository($pdo);
 
+        // The export is written before the archive and referenced only once
+        // both exist, so a failure in between leaves a whole copy of the
+        // database that no row points at — and that the retention, which
+        // works by rows, would never delete (issue #1504).
+        $dbDumpPath = null;
+        $dumpReferenced = false;
+
         try {
             // Both writes reserved at once, against the reading they are
             // both sized on — see the method's docblock. Checking them one
@@ -141,6 +149,7 @@ class AutoBackupHandler implements TaskHandlerInterface
                 null,
                 null
             );
+            $dumpReferenced = true;
             (new \Core\Maintenance\BackupIntegrity(
                 $backupRepository,
                 $fileRepository,
@@ -165,6 +174,10 @@ class AutoBackupHandler implements TaskHandlerInterface
                 \Core\Maintenance\BackupSafetyNet::forPdo($context->connection->getPdo())
             ))->purgeAfterCreating('auto_backup');
         } catch (\Throwable $e) {
+            // Removed before anything else can throw again, and only while
+            // no row references it: past that point the retention owns it.
+            $dumpRemoved = $dumpReferenced ? false : UnreferencedDump::remove($dbDumpPath);
+
             // `error`: no backup exists for this period until somebody
             // frees the space or fixes the cause.
             $context->journal->log(
@@ -172,7 +185,7 @@ class AutoBackupHandler implements TaskHandlerInterface
                 'auto_backup_failed',
                 'error',
                 'Échec de la sauvegarde automatique',
-                ['error' => $e->getMessage()]
+                ['error' => $e->getMessage(), 'dump_removed' => $dumpRemoved]
             );
 
             throw $e;
