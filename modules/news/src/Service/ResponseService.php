@@ -205,14 +205,20 @@ class ResponseService
      * scan must never be stale. In cents, the way partials/
      * payment_details.html.twig takes them.
      *
+     * Null means « nothing owed » and nothing else. A booking that still
+     * owes but whose QR cannot be made — its account archived since, or
+     * without an IBAN — keeps its figures, with `qr_data_uri` null, so the
+     * dialog says the QR could not be produced and still gives the
+     * transfer details, the way Finance's own page does (PR #1637 review).
+     *
      * @return array{
      *     remaining_cents: int,
      *     received_cents: int,
      *     due_cents: int,
-     *     iban: string,
+     *     iban: ?string,
      *     beneficiary: string,
      *     communication: string,
-     *     qr_data_uri: string
+     *     qr_data_uri: ?string
      * }|null
      */
     public function buildOutstandingPayment(NewsForm $form, FormResponse $response): ?array
@@ -222,22 +228,27 @@ class ResponseService
             return null;
         }
 
-        $summary = $this->buildPaymentSummary($form, $response, $standing->amountRemainingCents / 100.0);
-        if ($summary === null) {
-            return null;
+        $remainingCents = $standing->amountRemainingCents;
+        $receivedCents = max(0, $standing->amountReceivedCents - $standing->amountRefundedCents);
+        $summary = $this->buildPaymentSummary($form, $response, $remainingCents / 100.0);
+        $account = null;
+        if ($summary === null && $form->financeAccountId !== null) {
+            foreach ($this->financeAccount?->getConfiguredAccounts() ?? [] as $candidate) {
+                if ($candidate['id'] === $form->financeAccountId) {
+                    $account = $candidate;
+                    break;
+                }
+            }
         }
-
-        $remainingCents = (int) round($summary['total'] * 100);
-        $receivedCents = (int) round($summary['received'] * 100);
 
         return [
             'remaining_cents' => $remainingCents,
             'received_cents' => $receivedCents,
             'due_cents' => $remainingCents + $receivedCents,
-            'iban' => $summary['iban'],
-            'beneficiary' => $summary['beneficiary'],
-            'communication' => $summary['communication'],
-            'qr_data_uri' => $summary['qr_data_uri'],
+            'iban' => $summary['iban'] ?? $account['iban'] ?? null,
+            'beneficiary' => $summary['beneficiary'] ?? $account['holder_name'] ?? $account['name'] ?? $this->siteName,
+            'communication' => $summary['communication'] ?? (string) $response->structuredCommunication,
+            'qr_data_uri' => $summary['qr_data_uri'] ?? null,
         ];
     }
 

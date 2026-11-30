@@ -55,6 +55,8 @@ class ScanIntegrationTest extends TestCase
     private FormService $formService;
     private JournalService $journalService;
     private int $accountId;
+    /** The IBAN account 7 carries in the payment tests; null: none configured. */
+    private ?string $ibanOfAccount7 = 'BE68539007547034';
 
     protected function setUp(): void
     {
@@ -598,7 +600,7 @@ class ScanIntegrationTest extends TestCase
             [
                 'id' => 7,
                 'name' => 'Compte',
-                'iban' => 'BE68539007547034',
+                'iban' => $this->ibanOfAccount7,
                 'holder_name' => 'Unité Test',
                 'section_id' => null,
             ],
@@ -669,6 +671,25 @@ class ScanIntegrationTest extends TestCase
         $body = $this->payment($formId, $responseId, $this->receivables(0))->getBody();
 
         $this->assertStringContainsString('ne demande plus rien', $body);
+        $this->assertStringNotContainsString('data:image/png', $body);
+    }
+
+    /**
+     * PR #1637 review: a booking that still owes, on an account whose IBAN
+     * is gone, is not « nothing owed ». The dialog says the QR could not
+     * be produced and still gives the amount and the communication.
+     */
+    public function testABookingThatStillOwesWithoutAQrSaysSoRatherThanNothingIsOwed(): void
+    {
+        [$formId, $responseId] = $this->payingBooking();
+        $this->ibanOfAccount7 = null;
+
+        $body = $this->payment($formId, $responseId)->getBody();
+
+        $this->assertStringNotContainsString('ne demande plus rien', $body);
+        $this->assertStringContainsString('pas pu être produit', $body);
+        $this->assertStringContainsString('46,00', $body);
+        $this->assertStringContainsString('+++100/0000/00034+++', $body);
         $this->assertStringNotContainsString('data:image/png', $body);
     }
 
