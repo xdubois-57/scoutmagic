@@ -75,9 +75,17 @@ final class HostSecurityService
 
     /**
      * @param list<ObservedComponent> $components
+     * @param array<string, int> $measurementGaps stored with the snapshot: {@see HostSecuritySnapshot::$measurementGaps}
+     * @param bool $cachedFirst an early re-run (issue #1632): whatever the cache still believes is used
+     *                          whatever its age, so only a component newly measured or whose version
+     *                          changed — a branch source or a CPE name it never asked — reaches a source
      */
-    public function refresh(array $components, int $now): HostSecuritySnapshot
-    {
+    public function refresh(
+        array $components,
+        int $now,
+        array $measurementGaps = [],
+        bool $cachedFirst = false
+    ): HostSecuritySnapshot {
         $cache = $this->store->cache();
         $cachedBranches = is_array($cache['branches'] ?? null) ? $cache['branches'] : [];
         $cachedAdvisories = is_array($cache['advisories'] ?? null) ? $cache['advisories'] : [];
@@ -90,7 +98,7 @@ final class HostSecurityService
 
         $branches = [];
         foreach ($families as $key => $family) {
-            [$branches[$key], $entry] = $this->branchesFor($family, $cachedBranches[$key] ?? null, $now);
+            [$branches[$key], $entry] = $this->branchesFor($family, $cachedBranches[$key] ?? null, $now, $cachedFirst);
             if ($entry !== null) {
                 $cachedBranches[$key] = $entry;
             }
@@ -101,8 +109,10 @@ final class HostSecurityService
         $complete = true;
         foreach ($cpes as $cpe) {
             $cached = self::cachedAdvisories($cachedAdvisories[$cpe] ?? null);
-            if ($cached !== null && $now - (int) $cached->fetchedAt < self::FRESH_SECONDS) {
-                $advisories[$cpe] = $cached;
+            if ($cached !== null && self::usable($cached->fetchedAt, $now, $cachedFirst)) {
+                $advisories[$cpe] = self::isFresh($cached->fetchedAt, $now)
+                    ? $cached
+                    : new AdvisoryLookup(AdvisoryLookup::STALE, $cached->advisories, $cached->total, $cached->fetchedAt, $cached->highIds, $cached->hasUnscored);
                 continue;
             }
             if (isset($failedAt[$cpe])) {
@@ -165,7 +175,8 @@ final class HostSecurityService
         $snapshot = new HostSecuritySnapshot(
             $now,
             $this->evaluator->evaluate($components, $branches, $advisories, $now),
-            $complete
+            $complete,
+            $measurementGaps
         );
         // The snapshot the page reads must be the one the alerts are run
         // on (review of #1415): when it does not fit its settings row, the
@@ -216,11 +227,16 @@ final class HostSecurityService
     /**
      * @return array{0: BranchLookup, 1: array<string, mixed>|null} the lookup, and the cache entry to keep
      */
-    private function branchesFor(ComponentFamily $family, mixed $cachedEntry, int $now): array
+    private function branchesFor(ComponentFamily $family, mixed $cachedEntry, int $now, bool $cachedFirst): array
     {
         $cached = self::cachedBranches($cachedEntry);
-        if ($cached !== null && $now - (int) $cached->fetchedAt < self::FRESH_SECONDS) {
-            return [$cached, null];
+        if ($cached !== null && self::usable($cached->fetchedAt, $now, $cachedFirst)) {
+            // An early re-run may take an answer past FRESH_SECONDS without
+            // asking its source: it is then said to be old, as a failed
+            // source's answer is, never passed off as a fresh one.
+            return [self::isFresh($cached->fetchedAt, $now)
+                ? $cached
+                : new BranchLookup(BranchLookup::STALE, $cached->branches, $cached->fetchedAt), null];
         }
 
         try {
@@ -242,6 +258,22 @@ final class HostSecurityService
 
             return [new BranchLookup(BranchLookup::UNAVAILABLE), null];
         }
+    }
+
+    /**
+     * Whether a cached answer is used without asking its source: fresh, or
+     * — for an early re-run — still believable at all.
+     */
+    private static function isFresh(?int $fetchedAt, int $now): bool
+    {
+        return $now - (int) $fetchedAt < self::FRESH_SECONDS;
+    }
+
+    private static function usable(?int $fetchedAt, int $now, bool $cachedFirst): bool
+    {
+        $age = $now - (int) $fetchedAt;
+
+        return $age < self::FRESH_SECONDS || ($cachedFirst && $age <= self::MAX_STALE_SECONDS);
     }
 
     private static function cachedBranches(mixed $entry): ?BranchLookup

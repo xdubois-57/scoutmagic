@@ -23,7 +23,11 @@ use Core\Maintenance\BackupService;
 use Core\Maintenance\GitHubReleaseClient;
 use Core\Maintenance\GitHubReleaseClientInterface;
 use Core\Maintenance\Health\HostHealth;
+use Core\Maintenance\Health\Security\HostSecurityScreen;
 use Core\Maintenance\Health\Security\HostSecurityStore;
+use Core\Maintenance\Health\Security\WebRuntimeFacts;
+use Core\Maintenance\Task\CheckHostSecurityHandler;
+use Core\System\CronExecutionFacts;
 use Core\Maintenance\GitHubWebhookService;
 use Core\Maintenance\ReleaseInfo;
 use Core\Maintenance\Remote\RemoteBackupDestination;
@@ -230,12 +234,28 @@ class MaintenanceController extends AbstractController
         // armed by a page view. The same snapshot feeds the counter above
         // the boxes and the notifications, so the three cannot disagree.
         $security = ($this->hostSecurity ?? new HostSecurityStore($this->settingService))->latest();
+        // What depends on NOW beside that frozen result (#1632): a newer
+        // measurement, and when the check runs next — read, never armed.
+        $securityScreen = $security !== null
+            ? HostSecurityScreen::build(
+                $security,
+                WebRuntimeFacts::read($this->settingService),
+                CronExecutionFacts::read($this->settingService),
+                $this->schedulerService->findLive(
+                    'core',
+                    CheckHostSecurityHandler::TASK_KEY,
+                    CheckHostSecurityHandler::REFERENCE
+                ),
+                time()
+            )
+            : null;
 
         return $this->render(
             'config/maintenance/sante.html.twig',
             [
                 'host_checks' => $checks,
                 'host_security' => $security,
+                'host_security_screen' => $securityScreen,
                 'host_security_points' => $security?->pointsToFix() ?? 0,
                 'host_security_overall' => $security?->overallState(time()),
                 'host_security_stale' => $security?->isStale(time()) ?? false,

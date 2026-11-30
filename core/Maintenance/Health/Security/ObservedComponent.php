@@ -35,6 +35,12 @@ final class ObservedComponent
         public readonly ?int $measuredAt,
         /** Why a component is unknown, in French, or a detail worth printing beside it. */
         public readonly string $note = '',
+        /**
+         * What the line asks for when it stays unknown, in French, in place
+         * of the evaluator's default — a measurement missing for longer than
+         * the check retries says what to check instead (issue #1632).
+         */
+        public readonly ?string $action = null,
     ) {
     }
 

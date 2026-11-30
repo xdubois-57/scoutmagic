@@ -184,6 +184,61 @@ final class HostInventoryTest extends TestCase
         $this->assertEquals($legacy, RuntimeVersions::fromArray($legacy->toArray()));
     }
 
+    /** Issue #1632: which context has nothing the check may use, and why. */
+    public function testGapsSayWhichContextIsUnmeasuredOrTooOld(): void
+    {
+        $this->assertSame(
+            ['web' => HostInventory::GAP_MISSING, 'cron' => HostInventory::GAP_MISSING],
+            HostInventory::gaps(null, null, self::NOW)
+        );
+        $this->assertSame(
+            ['cron' => HostInventory::GAP_MISSING],
+            HostInventory::gaps(
+                $this->web(new RuntimeVersions('8.4.1', null, null, null)),
+                new CronExecutionFacts(self::NOW - 60, 'cli', true, true, 'exec', 'ok', null, null),
+                self::NOW
+            ),
+            'a cron measurement taken before versions were recorded is missing them'
+        );
+        $this->assertSame(
+            ['web' => HostInventory::GAP_STALE, 'cron' => HostInventory::GAP_STALE],
+            HostInventory::gaps(
+                new WebRuntimeFacts(self::NOW - HostInventory::WEB_MAX_AGE_SECONDS - 1, 'fpm-fcgi', new RuntimeVersions('8.4.1', null, null, null)),
+                new CronExecutionFacts(self::NOW - HostInventory::CRON_MAX_AGE_SECONDS - 1, 'cli', true, true, 'exec', 'ok', null, null, true, 'none', new RuntimeVersions('8.4.1', null, null, null)),
+                self::NOW
+            )
+        );
+        $this->assertSame([], HostInventory::gaps(
+            $this->web(new RuntimeVersions('8.4.1', null, null, null)),
+            $this->cron(new RuntimeVersions('8.4.1', null, null, null)),
+            self::NOW
+        ));
+    }
+
+    /**
+     * Past the retry window, an unmeasured context's lines say why — and
+     * no longer what « the next measurement » will do.
+     */
+    public function testAnOverdueContextSaysWhyItIsStillUnmeasured(): void
+    {
+        $components = $this->byPresence(HostInventory::collect(null, null, 'mysql', '8.0.36', self::NOW, ['web', 'cron']));
+
+        $this->assertSame('Aucune visite n\'a mesuré le PHP du site depuis 48 h.', $components['php_web']->note);
+        $this->assertSame('Le cron ne mesure pas ses versions : vérifiez qu\'il tourne.', $components['php_cron']->note);
+        $this->assertSame(HostInventory::OVERDUE_ACTIONS['cron'], $components['curl_cron']->action);
+
+        $waiting = $this->byPresence(HostInventory::collect(null, null, 'mysql', '8.0.36', self::NOW));
+        $this->assertStringContainsString('pas encore mesuré', $waiting['php_cron']->note);
+        $this->assertNull($waiting['php_cron']->action);
+    }
+
+    public function testASubjectNamesTheContextItsFactsComeFrom(): void
+    {
+        $this->assertSame('web', HostInventory::contextOf('curl_tls_web'));
+        $this->assertSame('cron', HostInventory::contextOf('php_cron'));
+        $this->assertNull(HostInventory::contextOf('database'));
+    }
+
     public function testComponentsComeInTheDeclaredSubjectOrder(): void
     {
         $components = HostInventory::collect(

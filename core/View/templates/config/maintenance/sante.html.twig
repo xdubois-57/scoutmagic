@@ -80,6 +80,7 @@
                         {{ host_security.countIn('outdated') }} pas à jour,
                         {{ host_security.countIn('unverifiable') }} non vérifiable{{ host_security.countIn('unverifiable') > 1 ? 's' : '' }},
                         {{ host_security.countIn('up_to_date') }} à jour.
+                        <span id="host-security-next">Prochain contrôle : {{ host_security_screen.nextCheckLabel() }}.</span>
                     </p>
                     {% if host_security_stale %}
                         <p class="small text-warning-emphasis" id="host-security-stale">
@@ -127,8 +128,16 @@
                                     {% for note in item.notes %}
                                         <div class="small text-body-secondary mt-1">{{ note }}</div>
                                     {% endfor %}
-                                    {% if item.action and item.state != 'up_to_date' %}
-                                        <div class="small mt-1"><span class="fw-semibold">À faire :</span> {{ item.action }}</div>
+                                    {# A measurement newer than the check, and the « À faire » that
+                                       depends on when the next check runs, are decided at render
+                                       time by HostSecurityScreen (#1632): the snapshot is frozen. #}
+                                    {% set _pending = host_security_screen.pendingMeasurement(item) %}
+                                    {% if _pending %}
+                                        <div class="small mt-1" data-pending-measurement>{{ _pending }}</div>
+                                    {% endif %}
+                                    {% set _action = host_security_screen.action(item) %}
+                                    {% if _action and item.state != 'up_to_date' %}
+                                        <div class="small mt-1"><span class="fw-semibold">À faire :</span> {{ _action }}</div>
                                     {% endif %}
                                     {% if item.references is not empty %}
                                         <div class="small mt-1">

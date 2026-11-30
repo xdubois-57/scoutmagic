@@ -1067,6 +1067,46 @@ class MaintenanceControllerTest extends TestCase
         $this->assertStringNotContainsString('— consulté le', $body);
     }
 
+    /**
+     * Issue #1632: the box shows when the next check runs and, for a line
+     * the check could not measure, the measurement that exists since — not
+     * « la prochaine mesure complétera cette ligne », which was false.
+     */
+    public function testTheBoxShowsTheNextCheckAndAMeasurementAvailableSince(): void
+    {
+        $store = new \Core\Maintenance\Health\Security\HostSecurityStore($this->settingService);
+        $store->register();
+        $checkedAt = time() - 3 * 86400;
+        $store->save(new \Core\Maintenance\Health\Security\HostSecuritySnapshot(
+            $checkedAt,
+            (new \Core\Maintenance\Health\Security\HostSecurityEvaluator())->evaluate(
+                \Core\Maintenance\Health\Security\HostInventory::collect(null, null, null, null, $checkedAt),
+                [],
+                []
+            ),
+            true
+        ));
+        \Core\Maintenance\Health\Security\WebRuntimeFacts::register($this->settingService);
+        $this->settingService->setInternal(\Core\Maintenance\Health\Security\WebRuntimeFacts::SETTING, (string) json_encode(
+            (new \Core\Maintenance\Health\Security\WebRuntimeFacts(time() - 600, 'fpm-fcgi', new \Core\Maintenance\Health\Security\RuntimeVersions('8.5.13', null, null, null)))->toArray()
+        ));
+        $next = (new \DateTimeImmutable('+4 days'))->setTime(3, 41);
+        (new SchedulerService($this->schedulerRepository))->seed(
+            'core',
+            \Core\Maintenance\Task\CheckHostSecurityHandler::TASK_KEY,
+            \Core\Maintenance\Task\CheckHostSecurityHandler::REFERENCE,
+            $next
+        );
+
+        $body = html_entity_decode($this->page('index'), ENT_QUOTES);
+
+        $this->assertStringContainsString('Prochain contrôle : le ' . $next->format('d/m/Y à H:i') . '.', $body);
+        $this->assertStringContainsString('(PHP 8.5.13) : prise en compte au prochain contrôle, le ' . $next->format('d/m/Y à H:i') . '.', $body);
+        $this->assertStringContainsString('Mesure disponible depuis le ', $body);
+        $this->assertStringNotContainsString('la prochaine mesure complétera cette ligne', $body);
+        $this->assertStringNotContainsString("Rien à demander pour l'instant", $body, 'no check is due within the hour');
+    }
+
     /** Rendering the page consults no source and arms no chain: it only reads. */
     public function testTheHealthPageArmsNoSecurityCheck(): void
     {

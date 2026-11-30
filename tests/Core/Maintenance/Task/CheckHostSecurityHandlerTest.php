@@ -10,6 +10,8 @@ use Core\Database\Connection;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Maintenance\Health\Security\Advisory;
+use Core\Maintenance\Health\Security\HostInventory;
+use Core\Maintenance\Health\Security\HostSecuritySnapshot;
 use Core\Maintenance\Health\Security\HostSecurityStore;
 use Core\Maintenance\Health\Security\ReferenceSource;
 use Core\Maintenance\Health\Security\ReleaseBranch;
@@ -121,6 +123,43 @@ final class CheckHostSecurityHandlerTest extends TestCase
         $this->assertNotNull($this->pending(), 'the next occurrence is queued anyway');
     }
 
+    /**
+     * A run that fails before saving its snapshot never asks to come back
+     * within the hour, even with a context unmeasured: the snapshot holds
+     * when the gap was first seen, so hourly retries would restart the
+     * 48-hour window forever. It falls back to the weekly occurrence.
+     */
+    public function testARunThatFailsBeforeSavingIsWeeklyEvenWithAGap(): void
+    {
+        $this->recordWeb('8.4.1');
+        $broken = new class implements ReferenceSource {
+            public function phpBranches(): array
+            {
+                throw new \RuntimeException('boom');
+            }
+
+            public function endOfLifeBranches(string $product): array
+            {
+                throw new \RuntimeException('boom');
+            }
+
+            public function advisories(string $cpeName): array
+            {
+                throw new \RuntimeException('boom');
+            }
+        };
+
+        try {
+            (new CheckHostSecurityHandler($broken))->handle([], $this->context());
+            $this->fail('the failure is not swallowed');
+        } catch (\RuntimeException) {
+        }
+
+        $runAt = strtotime((string) ($this->pending()['run_at'] ?? ''));
+        $this->assertGreaterThan(time() + 6 * 86400, $runAt, 'weekly, not within the hour');
+        $this->assertSame([], $this->earlyRerunLines());
+    }
+
     public function testASecondRunDoesNotQueueASecondChain(): void
     {
         $this->recordWeb('8.4.28');
@@ -135,6 +174,175 @@ final class CheckHostSecurityHandlerTest extends TestCase
         $statement->execute([CheckHostSecurityHandler::TASK_KEY]);
         $count = (int) $statement->fetchColumn();
         $this->assertSame(1, $count);
+    }
+
+    // ————— Issue #1632: an unmeasured line brings the check back early —————
+
+    /**
+     * Right after a deployment nothing has measured the cron yet: the
+     * check says so and comes back within the hour, not in a week — and
+     * journals why, once.
+     */
+    public function testAnUnmeasuredContextBringsTheCheckBackWithinTheHour(): void
+    {
+        $this->recordWeb('8.4.28');
+
+        (new CheckHostSecurityHandler($this->source()))->handle([], $this->context());
+
+        $pending = $this->pending();
+        $runAt = strtotime((string) ($pending['run_at'] ?? ''));
+        $this->assertLessThanOrEqual(time() + HostSecuritySnapshot::EARLY_RECHECK_SECONDS + 5, $runAt);
+        $this->assertGreaterThan(time() + HostSecuritySnapshot::EARLY_RECHECK_SECONDS - 60, $runAt);
+        $this->assertSame(['rerun' => 'unmeasured'], json_decode((string) ($pending['payload'] ?? ''), true));
+
+        $snapshot = $this->snapshot();
+        $this->assertSame(['cron'], array_keys($snapshot->measurementGaps));
+        $this->assertSame('unverifiable', $snapshot->find('php_cron')?->state);
+
+        $this->assertSame(
+            ['Contrôle de sécurité de l\'hébergement relancé dans l\'heure : composant jamais mesuré (tâches planifiées)'],
+            $this->earlyRerunLines()
+        );
+        $this->assertSame('info', $this->earlyRerunLevel());
+    }
+
+    /**
+     * The first check that saw the gap is what the 48 hours count from:
+     * a later run keeps that moment instead of starting it again.
+     */
+    public function testTheRetryWindowCountsFromTheFirstCheckThatSawTheGap(): void
+    {
+        $this->recordWeb('8.4.28');
+        $since = time() - 3 * 3600;
+        $this->storeGaps(['cron' => $since]);
+
+        (new CheckHostSecurityHandler($this->source()))->handle(['rerun' => 'unmeasured'], $this->context());
+
+        $this->assertSame(['cron' => $since], $this->snapshot()->measurementGaps);
+    }
+
+    /**
+     * 48 hours after the first check that found no visit's measurement,
+     * the rhythm is weekly again and PHP du site says why. No early-rerun
+     * line is journaled: none was queued.
+     */
+    public function testPastFortyEightHoursTheCheckIsWeeklyAgainAndTheLineSaysWhy(): void
+    {
+        $this->recordCron('8.4.28');
+        $this->storeGaps(['web' => time() - HostSecuritySnapshot::MEASUREMENT_RETRY_SECONDS - 60]);
+
+        (new CheckHostSecurityHandler($this->source()))->handle(['rerun' => 'unmeasured'], $this->context());
+
+        $runAt = strtotime((string) ($this->pending()['run_at'] ?? ''));
+        $this->assertGreaterThan(time() + 6 * 86400, $runAt);
+        $snapshot = $this->snapshot();
+        $this->assertTrue($snapshot->measurementOverdue('web'));
+        $this->assertContains('Aucune visite n\'a mesuré le PHP du site depuis 48 h.', $snapshot->find('php_web')?->notes ?? []);
+        $this->assertSame([], $this->earlyRerunLines());
+    }
+
+    /** A measurement too old to be used follows the same rule as one never taken. */
+    public function testATooOldMeasurementAlsoBringsTheCheckBackWithinTheHour(): void
+    {
+        $this->recordWeb('8.4.28');
+        $this->recordCron('8.4.28', null, null, null, time() - HostInventory::CRON_MAX_AGE_SECONDS - 60);
+
+        (new CheckHostSecurityHandler($this->source()))->handle([], $this->context());
+
+        $runAt = strtotime((string) ($this->pending()['run_at'] ?? ''));
+        $this->assertLessThanOrEqual(time() + HostSecuritySnapshot::EARLY_RECHECK_SECONDS + 5, $runAt);
+        $this->assertSame(
+            ['Contrôle de sécurité de l\'hébergement relancé dans l\'heure : mesure trop ancienne (tâches planifiées)'],
+            $this->earlyRerunLines()
+        );
+    }
+
+    /**
+     * Once both sides have measured, the next check evaluates PHP of both,
+     * forgets the gap, and is a week away again.
+     */
+    public function testOnceMeasuredTheNextCheckEvaluatesBothSidesAndIsWeekly(): void
+    {
+        $this->recordWeb('8.4.28');
+        $handler = new CheckHostSecurityHandler($this->source());
+        $handler->handle([], $this->context());
+
+        $this->recordCron('8.4.28');
+        $this->pdo->exec("UPDATE scheduled_actions SET status = 'processing' WHERE task_key = '" . CheckHostSecurityHandler::TASK_KEY . "'");
+        $handler->handle(['rerun' => 'unmeasured'], $this->context());
+
+        $snapshot = $this->snapshot();
+        $this->assertSame([], $snapshot->measurementGaps);
+        $this->assertSame('up_to_date', $snapshot->find('php_web')?->state);
+        $this->assertSame('up_to_date', $snapshot->find('php_cron')?->state);
+        $runAt = strtotime((string) ($this->pending()['run_at'] ?? ''));
+        $this->assertGreaterThan(time() + 6 * 86400, $runAt);
+    }
+
+    /** Hourly re-runs never make a second chain. */
+    public function testRepeatedEarlyRerunsKeepOneChain(): void
+    {
+        $handler = new CheckHostSecurityHandler($this->source());
+
+        $handler->handle([], $this->context());
+        $handler->handle(['rerun' => 'unmeasured'], $this->context());
+
+        $this->assertSame(1, $this->pendingCount());
+        $this->assertCount(1, $this->earlyRerunLines(), 'the second run queued nothing, so it journals nothing');
+    }
+
+    /** An early re-run that hits the NVD's limit carries on as an early re-run. */
+    public function testTheContinuationOfAnEarlyRerunIsStillOne(): void
+    {
+        $this->recordWeb('8.4.1', 'OpenSSL 3.0.13', '8.5.0', 'OpenSSL/3.5.1');
+        $this->recordCron('8.4.2', 'OpenSSL 3.0.14', '8.6.0', 'OpenSSL/3.5.2');
+
+        (new CheckHostSecurityHandler($this->source()))->handle(['rerun' => 'unmeasured'], $this->context());
+
+        $this->assertSame(['rerun' => 'unmeasured'], json_decode((string) ($this->pending()['payload'] ?? ''), true));
+    }
+
+    private function snapshot(): HostSecuritySnapshot
+    {
+        $snapshot = (new HostSecurityStore(new SettingService(new SettingRepository($this->pdo))))->latest();
+        $this->assertNotNull($snapshot);
+
+        return $snapshot;
+    }
+
+    /** @param array<string, int> $gaps */
+    private function storeGaps(array $gaps): void
+    {
+        $store = new HostSecurityStore($this->settings);
+        $store->register();
+        $store->save(new HostSecuritySnapshot(time() - 3600, [], true, $gaps));
+    }
+
+    /** @return list<string> */
+    private function earlyRerunLines(): array
+    {
+        $statement = $this->pdo->prepare("SELECT description FROM event_log WHERE category = 'core' AND event_type = ? ORDER BY id");
+        $statement->execute([CheckHostSecurityHandler::JOURNAL_EARLY_RERUN]);
+
+        return array_map('strval', $statement->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    private function earlyRerunLevel(): string
+    {
+        $statement = $this->pdo->prepare('SELECT level FROM event_log WHERE event_type = ?');
+        $statement->execute([CheckHostSecurityHandler::JOURNAL_EARLY_RERUN]);
+
+        return (string) $statement->fetchColumn();
+    }
+
+    private function pendingCount(): int
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT COUNT(*) FROM scheduled_actions WHERE task_key = ? AND status = 'pending'"
+        );
+        $statement->execute([CheckHostSecurityHandler::TASK_KEY]);
+
+        return (int) $statement->fetchColumn();
     }
 
     private function source(): FakeReferenceSource
@@ -153,10 +361,15 @@ final class CheckHostSecurityHandlerTest extends TestCase
         ));
     }
 
-    private function recordCron(string $php, ?string $openssl = null, ?string $curl = null, ?string $curlSsl = null): void
-    {
+    private function recordCron(
+        string $php,
+        ?string $openssl = null,
+        ?string $curl = null,
+        ?string $curlSsl = null,
+        ?int $at = null
+    ): void {
         $facts = new CronExecutionFacts(
-            time() - 60, 'cli', true, true, 'exec', 'code 0', null, null, true, 'none',
+            $at ?? time() - 60, 'cli', true, true, 'exec', 'code 0', null, null, true, 'none',
             new RuntimeVersions($php, $openssl, $curl, $curlSsl)
         );
         $this->settings->setInternal(CronExecutionFacts::SETTING, (string) json_encode($facts->toArray()));
