@@ -253,6 +253,75 @@ class InstallUpdateHandlerTest extends TestCase
     }
 
     /**
+     * The update's safety copy, with real files (issue #1504): the handler
+     * builds its own BackupService, so the seam hands it one that writes
+     * into `$dir` and, on demand, fails at the archive step. The download
+     * is refused too, so a copy that succeeds goes on to roll back without
+     * touching the network.
+     */
+    private function handlerWritingBackupsTo(string $dir, bool $archiveFails): InstallUpdateHandler
+    {
+        return new class ($dir, $archiveFails) extends InstallUpdateHandler {
+            public function __construct(private string $dir, private bool $archiveFails)
+            {
+            }
+
+            protected function newBackupService(TaskContext $context): \Core\Maintenance\BackupServiceInterface
+            {
+                return new DumpWritingBackupService($this->dir, $this->archiveFails);
+            }
+
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                return [false, 404, 'HTTP 404'];
+            }
+        };
+    }
+
+    /**
+     * An archive that fails leaves the export of the database behind, and
+     * no row references it for the retention to purge: every failed update
+     * attempt kept a whole copy of the database on the disk.
+     */
+    public function testASafetyCopyWhoseArchiveFailsLeavesNoDatabaseExportOnDisk(): void
+    {
+        $dir = $this->storagePath . '/maintenance';
+        $id = $this->updateHistoryRepository->create('1.0.0', '1.1.0', false, $this->userId);
+
+        $this->handlerWritingBackupsTo($dir, true)
+            ->handle(['history_id' => $id, 'download_url' => self::ARTIFACT_URL], $this->context);
+
+        $history = $this->updateHistoryRepository->findById($id);
+        $this->assertSame('failed', $history->status);
+        $this->assertNull($history->backupId);
+        $this->assertSame([], glob($dir . '/*.sql') ?: [], 'the unreferenced export was left on the disk');
+    }
+
+    /**
+     * The other direction: once the copy exists and is referenced, a later
+     * failure rolls back FROM it — deleting it there would delete the only
+     * thing the rollback restores.
+     */
+    public function testASafetyCopyThatWasTakenIsKeptWhenTheInstallFailsAfterwards(): void
+    {
+        $dir = $this->storagePath . '/maintenance';
+        $id = $this->updateHistoryRepository->create('1.0.0', '1.1.0', false, $this->userId);
+
+        $this->handlerWritingBackupsTo($dir, false)
+            ->handle(['history_id' => $id, 'download_url' => self::ARTIFACT_URL], $this->context);
+
+        $history = $this->updateHistoryRepository->findById($id);
+        $this->assertSame('rolled_back', $history->status);
+        $this->assertNotNull($history->backupId);
+        $dumps = glob($dir . '/*.sql') ?: [];
+        $this->assertCount(1, $dumps, 'the safety copy a rollback restores from must stay');
+        $backup = (new \Core\Maintenance\BackupRepository($this->pdo))->findById((int) $history->backupId);
+        $this->assertNotNull($backup);
+        $file = (new \Core\File\FileRepository($this->pdo))->findById((int) $backup->dbDumpFileId);
+        $this->assertSame($dumps[0], $this->storagePath . '/' . $file->relativePath);
+    }
+
+    /**
      * A row left stuck in a non-terminal status by a crashed/superseded
      * attempt must be cleaned up the moment a NEW update genuinely starts
      * — even though this test's own attempt then immediately fails too

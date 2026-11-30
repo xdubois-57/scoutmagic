@@ -19,8 +19,10 @@ use Core\Http\StreamResponseHeaders;
 use Core\Maintenance\BackupPasswords;
 use Core\Maintenance\BackupRepository;
 use Core\Maintenance\BackupService;
+use Core\Maintenance\BackupServiceInterface;
 use Core\Maintenance\InstallLock;
 use Core\Maintenance\OpcodeCache;
+use Core\Maintenance\UnreferencedDump;
 use Core\Maintenance\UpdateException;
 use Core\Maintenance\UpdateHistory;
 use Core\Maintenance\UpdateHistoryRepository;
@@ -204,22 +206,15 @@ class InstallUpdateHandler implements TaskHandlerInterface
         $updateHistoryRepository->markOtherInProgressAsFailed($historyId);
 
         $basePath = dirname($context->storagePath);
-        $diskBudget = new DiskBudget($context->storagePath, $context->settings);
-        $backupService = new BackupService(
-            $context->connection,
-            $context->storagePath,
-            $basePath,
-            $diskBudget,
-            DeclaredStorageDirectories::fromDatabase(
-                $context->connection->getPdo(),
-                $context->encryption,
-                $context->storagePath
-            )
-        );
+        $backupService = $this->newBackupService($context);
         $tempDir = $context->storagePath . '/temp/update_' . $historyId;
 
         $dbDumpPath = null;
         $filesZipPath = null;
+        // True once a `files` row points at the export: before that nothing
+        // references it, the retention cannot see it and a failure would
+        // leave a whole copy of the database behind (issue #1504).
+        $dumpReferenced = false;
 
         try {
             // Step 0: room for the whole operation AT ONCE — the safety
@@ -312,6 +307,7 @@ class InstallUpdateHandler implements TaskHandlerInterface
                 null,
                 $history->requestedBy
             );
+            $dumpReferenced = true;
             (new \Core\Maintenance\BackupIntegrity(
                 $backupRepository,
                 $fileRepository,
@@ -402,7 +398,12 @@ class InstallUpdateHandler implements TaskHandlerInterface
             }
         } catch (\Throwable $e) {
             // The safety backup itself failed — nothing was changed yet, so
-            // there is nothing to roll back.
+            // there is nothing to roll back. The export it wrote is deleted
+            // while no row references it (issue #1504); once one does, a
+            // rollback may still need it and the retention owns it.
+            if (!$dumpReferenced) {
+                UnreferencedDump::remove($dbDumpPath);
+            }
             //
             // update_history.error_message is written here and rendered much
             // later as a title="" tooltip on Configuration > Maintenance, so
@@ -954,6 +955,31 @@ class InstallUpdateHandler implements TaskHandlerInterface
     }
 
     /**
+     * The service that writes this update's safety backup.
+     *
+     * A seam, and only so a test can hand the handler a service that writes
+     * real files into a temporary directory and fails on demand (issue
+     * #1504): the real one needs mysqldump and a server, and the rule it
+     * has to prove — the export is deleted when the archive fails — is
+     * about what the handler does with the files, not about how they are
+     * produced.
+     */
+    protected function newBackupService(TaskContext $context): BackupServiceInterface
+    {
+        return new BackupService(
+            $context->connection,
+            $context->storagePath,
+            dirname($context->storagePath),
+            new DiskBudget($context->storagePath, $context->settings),
+            DeclaredStorageDirectories::fromDatabase(
+                $context->connection->getPdo(),
+                $context->encryption,
+                $context->storagePath
+            )
+        );
+    }
+
+    /**
      * Restores the safety backup taken before this update attempt and
      * records the outcome — shared by the initial attempt's catch block
      * (which already holds $dbDumpPath/$filesZipPath locally) and
@@ -977,7 +1003,7 @@ class InstallUpdateHandler implements TaskHandlerInterface
         UpdateHistory $history,
         TaskContext $context,
         UpdateHistoryRepository $updateHistoryRepository,
-        BackupService $backupService,
+        BackupServiceInterface $backupService,
         string $dbDumpPath,
         string $filesZipPath,
         ?string $filesZipPassword,
