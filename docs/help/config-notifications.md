@@ -28,9 +28,10 @@ rattrape l'arrêt tant qu'elle ne tourne pas. Une seule exception, qui
 ne se garantit pas : si la tâche a déjà tourné au moins une fois puis se
 tait depuis quarante-huit heures, une visite du site **peut** déclencher
 l'alerte opérationnelle destinée aux super administrateurs — par e-mail
-si le courrier fonctionne et si leurs préférences l'autorisent ; son push
-peut attendre les heures calmes. Ce n'est donc pas un simple retard à
-surveiller : c'est à régler en priorité. La ligne à
+si le courrier fonctionne et si leurs préférences l'autorisent ; son push,
+lui, s'il tombe en heures calmes, attend la tâche planifiée comme tout le
+reste. Ce n'est donc pas un simple retard à surveiller : c'est à régler
+en priorité. La ligne à
 installer chez l'hébergeur se trouve sur la page « Installation &
 serveur ».
 
