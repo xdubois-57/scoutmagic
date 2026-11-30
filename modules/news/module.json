@@ -132,12 +132,6 @@
         "label": "Scanner un billet",
         "parents": [
           "Espace animateurs"
-        ],
-        "ancestors": [
-          {
-            "label": "Rédiger les actualités",
-            "path": "/news/manage"
-          }
         ]
       }
     },
@@ -162,12 +156,6 @@
         "label": "Scanner un billet",
         "parents": [
           "Espace animateurs"
-        ],
-        "ancestors": [
-          {
-            "label": "Rédiger les actualités",
-            "path": "/news/manage"
-          }
         ]
       }
     },
@@ -196,7 +184,19 @@
       "action": "payment",
       "menu": "espace_chefs",
       "role_min": "intendant",
-      "label": ""
+      "label": "",
+      "breadcrumb": {
+        "label": "Paiement",
+        "parents": [
+          "Espace animateurs"
+        ],
+        "ancestors": [
+          {
+            "label": "Scanner un billet",
+            "path": "/news/scan"
+          }
+        ]
+      }
     },
     {
       "path": "/news/scan/{form_id}/liste",
