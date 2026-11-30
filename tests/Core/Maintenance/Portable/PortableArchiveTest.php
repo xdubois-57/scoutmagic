@@ -303,7 +303,13 @@ final class PortableArchiveTest extends TestCase
         $keys = PortableKeys::derive(self::PASSPHRASE, PortableKeys::parseComment($zip->getArchiveComment()));
         $zip->setPassword($keys->archivePassword());
 
-        $manifest = json_decode((string) $zip->getFromName(PortableManifest::MEMBER), true);
+        $manifest = json_decode(
+            \Core\Maintenance\Portable\SecretEnvelope::open(
+                (string) $zip->getFromName(PortableManifest::MEMBER),
+                $keys->envelopeKey()
+            ),
+            true
+        );
         $this->assertIsArray($manifest);
         foreach (array_keys($manifest['members']) as $member) {
             $manifest['members'][$member]['restore_target'] = $hostileTarget;
@@ -313,7 +319,10 @@ final class PortableArchiveTest extends TestCase
         $this->assertTrue($zip->open($zipPath) === true);
         $rewritten = json_encode($manifest, JSON_UNESCAPED_SLASHES);
         $this->assertIsString($rewritten);
-        $this->assertTrue($zip->addFromString(PortableManifest::MEMBER, $rewritten));
+        $this->assertTrue($zip->addFromString(
+            PortableManifest::MEMBER,
+            \Core\Maintenance\Portable\SecretEnvelope::seal($rewritten, $keys->envelopeKey())
+        ));
         $this->assertTrue(
             $zip->setEncryptionName(PortableManifest::MEMBER, \ZipArchive::EM_AES_256, $keys->archivePassword())
         );

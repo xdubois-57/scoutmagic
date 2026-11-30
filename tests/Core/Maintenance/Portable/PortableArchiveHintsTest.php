@@ -39,7 +39,7 @@ class PortableArchiveHintsTest extends TestCase
     {
         $document = $this->document();
 
-        $this->assertSame(3, PortableManifest::FORMAT_VERSION);
+        $this->assertSame(4, PortableManifest::FORMAT_VERSION);
         $this->assertSame(PortableManifest::FORMAT_VERSION, $document['format_version']);
         $this->assertSame('2.4.1', $document['scoutmagic_version']);
         $this->assertSame('https://unite.example', $document['site_url']);

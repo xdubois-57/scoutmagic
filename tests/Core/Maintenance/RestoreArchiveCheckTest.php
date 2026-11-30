@@ -102,6 +102,22 @@ final class RestoreArchiveCheckTest extends TestCase
         );
     }
 
+    /**
+     * PR #1642 review: a portable archive of an older format is still a
+     * portable archive. Routed as one, it is refused saying why — never
+     * taken for an ordinary backup and answered with a wrong password.
+     */
+    public function testAPortableArchiveOfFormatThreeIsRefusedSayingWhy(): void
+    {
+        $this->assertRefused(
+            PortableManifest::REFUSED_WITHOUT_SEALED_MANIFEST,
+            fn() => RestoreArchiveCheck::assertUploadOpens(
+                $this->portableArchive(PortableManifest::FORMAT_VERSION_WITHOUT_SEALED_MANIFEST),
+                self::PASSPHRASE
+            )
+        );
+    }
+
     public function testAPortableArchiveWithoutAPassphraseAsksForIt(): void
     {
         $this->assertRefused(
@@ -169,21 +185,33 @@ final class RestoreArchiveCheckTest extends TestCase
     }
 
     /** What PortableArchive::open() reads: the header in clear and the encrypted manifest. */
-    private function portableArchive(): string
+    private function portableArchive(int $formatVersion = PortableManifest::FORMAT_VERSION): string
     {
         $path = $this->tempPath();
         $derivation = PortableKeys::newDerivation();
-        $password = PortableKeys::derive(self::PASSPHRASE, $derivation)->archivePassword();
+        $keys = PortableKeys::derive(self::PASSPHRASE, $derivation);
+        $password = $keys->archivePassword();
 
         $zip = new \ZipArchive();
         $zip->open($path, \ZipArchive::CREATE);
-        $zip->addFromString(PortableManifest::MEMBER, (string) json_encode([
-            'format' => PortableManifest::FORMAT,
-            'format_version' => PortableManifest::FORMAT_VERSION,
-            'scoutmagic_version' => '2.4.1',
-        ]));
+        $zip->addFromString(PortableManifest::MEMBER, \Core\Maintenance\Portable\SecretEnvelope::seal(
+            (string) json_encode([
+                'format' => PortableManifest::FORMAT,
+                'format_version' => PortableManifest::FORMAT_VERSION,
+                'scoutmagic_version' => '2.4.1',
+            ]),
+            $keys->envelopeKey()
+        ));
         $zip->setEncryptionName(PortableManifest::MEMBER, \ZipArchive::EM_AES_256, $password);
-        $zip->setArchiveComment(PortableKeys::comment($derivation, PortableHints::sample('2.4.1')));
+        $comment = PortableKeys::comment($derivation, PortableHints::sample('2.4.1'));
+        if ($formatVersion !== PortableManifest::FORMAT_VERSION) {
+            // An older release's header: the same document, its own version.
+            $header = (array) json_decode($comment, true);
+            $header['format_version'] = $formatVersion;
+            $comment = (string) json_encode($header);
+        }
+        $zip->addFromString('database.sql', '-- un dump');
+        $zip->setArchiveComment($comment);
         $zip->close();
 
         return $path;

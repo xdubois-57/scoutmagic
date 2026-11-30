@@ -446,7 +446,14 @@ class BackupService implements BackupServiceInterface
 
             if ($manifest !== null && $hints !== null && $keys !== null && $archivePassword !== null) {
                 $this->addSealedSecrets($zip, $manifest, $keys->envelopeKey(), $archivePassword);
-                $this->addEncryptedString($zip, PortableManifest::MEMBER, $manifest->toJson(), $archivePassword);
+                // Sealed, then encrypted like every member (issue #1521):
+                // the envelope is what authenticates it.
+                $this->addEncryptedString(
+                    $zip,
+                    PortableManifest::MEMBER,
+                    $manifest->toSealed($keys->envelopeKey()),
+                    $archivePassword
+                );
 
                 // In clear, and it has to be: the archive password is
                 // derived FROM this, so anything the password protects

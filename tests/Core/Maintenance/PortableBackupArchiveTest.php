@@ -146,7 +146,13 @@ final class PortableBackupArchiveTest extends TestCase
     /** @return array<string, mixed> */
     private function manifest(\ZipArchive $zip): array
     {
-        $decoded = json_decode($this->read($zip, PortableManifest::MEMBER), true);
+        $decoded = json_decode(
+            \Core\Maintenance\Portable\SecretEnvelope::open(
+                $this->read($zip, PortableManifest::MEMBER),
+                $this->keys($zip)->envelopeKey()
+            ),
+            true
+        );
         $this->assertIsArray($decoded);
 
         return $decoded;

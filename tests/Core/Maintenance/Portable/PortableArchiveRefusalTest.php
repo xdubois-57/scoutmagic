@@ -222,6 +222,28 @@ final class PortableArchiveRefusalTest extends TestCase
     }
 
     /**
+     * A header of a format this reader refuses is still OUR header (PR
+     * #1642 review): routed to the portable path, it is refused there by
+     * name rather than taken for an ordinary backup.
+     */
+    public function testLooksPortableRecognisesAnOlderFormatsHeader(): void
+    {
+        $path = $this->tempPath();
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) === true);
+        $this->assertTrue($zip->addFromString('database.sql', '-- un dump'));
+        $this->assertTrue($zip->setArchiveComment((string) json_encode([
+            'format' => PortableManifest::FORMAT,
+            'format_version' => PortableManifest::FORMAT_VERSION_WITHOUT_SEALED_MANIFEST,
+        ])));
+        $this->assertTrue($zip->close());
+
+        $this->assertTrue(PortableArchive::looksPortable($path));
+        $this->assertFalse(\Core\Maintenance\Portable\PortableKeys::isPortableComment('{"format":"autre"}'));
+        $this->assertFalse(\Core\Maintenance\Portable\PortableKeys::isPortableComment('pas du JSON'));
+    }
+
+    /**
      * A manifest that declares no members at all.
      *
      * The digest check has nothing to check, and "nothing to check"
@@ -800,6 +822,183 @@ final class PortableArchiveRefusalTest extends TestCase
         $this->open(['format_version' => PortableManifest::FORMAT_VERSION_WITHOUT_FILE_DIGESTS]);
     }
 
+    // ── Names and lengths the filesystem reads differently (#1521) ──────
+
+    /**
+     * **The twin with backslashes.** Normalised for the checks, it named a
+     * declared member and passed; extracted under its raw name, it landed
+     * at the root of the installation. Refused at the door, in clear or
+     * encrypted, before the passphrase is even stretched.
+     */
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    public function testAnEntryNamedWithBackslashesIsRefusedAtTheDoor(bool $encrypted): void
+    {
+        $path = $this->buildArchive(['undeclaredEntry' => null]);
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($path) === true);
+        $this->assertTrue($zip->addFromString('storage\\uploads\\doc.pdf', 'contenu actif'));
+        if ($encrypted) {
+            $this->assertTrue($zip->setEncryptionName('storage\\uploads\\doc.pdf', \ZipArchive::EM_AES_256, 'x'));
+        }
+        $this->assertTrue($zip->close());
+
+        $this->expectException(BackupException::class);
+        $this->expectExceptionMessage('nom invalide');
+
+        PortableArchive::open($path, 'une phrase quelconque');
+    }
+
+    /** Two entries of the same name: the checks would find one, the writing the other. */
+    public function testTwoEntriesOfTheSameNameAreRefused(): void
+    {
+        $path = $this->buildArchive();
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($path) === true);
+        $this->assertTrue($zip->addFromString('storage/uploads/doX.pdf', 'contenu substitué'));
+        $this->assertTrue($zip->close());
+        // Renamed in the raw bytes — no zip library writes two entries of
+        // one name on purpose.
+        $this->assertTrue((bool) file_put_contents(
+            $path,
+            str_replace('storage/uploads/doX.pdf', 'storage/uploads/doc.pdf', (string) file_get_contents($path))
+        ));
+
+        $this->expectException(BackupException::class);
+        $this->expectExceptionMessage('deux fois le même fichier');
+
+        PortableArchive::open($path, self::PASSPHRASE);
+    }
+
+    /**
+     * **Declared empty, not empty.** An entry whose header says 0 bytes was
+     * exempt from encryption and hashed as the empty file, while the
+     * extraction wrote what it really held. Refused before any write.
+     */
+    public function testAMemberDeclaredEmptyButCarryingBytesIsRefused(): void
+    {
+        $path = $this->buildArchive([
+            'emptyFile' => true,
+            'clearMembers' => ['storage/uploads/vide.txt'],
+            'emptyFileContent' => str_repeat('<svg onload="x()"/>', 50),
+        ]);
+        $this->declareSize($path, 'storage/uploads/vide.txt', 0);
+
+        $this->assertRefusedBeforeAnyWrite($path);
+    }
+
+    /** Longer than declared, encrypted or not: the digest covered the declared bytes only. */
+    public function testAMemberLongerThanItsHeaderSaysIsRefused(): void
+    {
+        $path = $this->buildArchive(['storageContent' => 'des octets', 'storageDeclared' => 'des o']);
+        $this->declareSize($path, 'storage/uploads/doc.pdf', 5);
+
+        $this->assertRefusedBeforeAnyWrite($path);
+    }
+
+    /** What the writer produces, an empty file included, still opens and verifies. */
+    public function testAnArchiveWithAnEmptyFileStillVerifiesAndListsItsEntriesByIndex(): void
+    {
+        $archive = $this->open(['emptyFile' => true]);
+
+        $archive->verifyDeclaredMembers();
+        $entries = $archive->restorableEntries();
+        $this->assertContains('storage/uploads/vide.txt', $entries);
+        foreach ($entries as $index => $name) {
+            $this->assertSame($name, $archive->handle()->getNameIndex($index));
+        }
+
+        $archive->close();
+    }
+
+    // ── The sealed manifest (format 4, #1521) ───────────────────────────
+
+    /** One bit changed in the sealed manifest: the envelope refuses it. */
+    public function testASealedManifestAlteredByOneBitIsRefused(): void
+    {
+        $this->expectException(BackupException::class);
+        $this->expectExceptionMessage('ne s\'ouvre pas avec cette phrase de passe');
+
+        $this->open([
+            'alterSealedManifest' => static function (string $bytes): string {
+                $bytes[strlen($bytes) - 1] = chr(ord($bytes[strlen($bytes) - 1]) ^ 0x01);
+
+                return $bytes;
+            },
+        ]);
+    }
+
+    /**
+     * A format-3 archive carries the bare JSON, which no envelope opens:
+     * refused with its own sentence (the maintainer's choice on #1521),
+     * whether the header or the manifest says so first.
+     */
+    public function testAnArchiveOfTheFormatWithoutASealedManifestIsRefusedSayingWhy(): void
+    {
+        $this->expectException(BackupException::class);
+        $this->expectExceptionMessage(PortableManifest::REFUSED_WITHOUT_SEALED_MANIFEST);
+
+        $this->open([
+            'bareManifest' => true,
+            'format_version' => PortableManifest::FORMAT_VERSION_WITHOUT_SEALED_MANIFEST,
+        ]);
+    }
+
+    /** The header of a format-3 archive is refused by the same sentence. */
+    public function testAFormatThreeHeaderIsRefusedSayingWhy(): void
+    {
+        $this->expectException(BackupException::class);
+        $this->expectExceptionMessage(PortableManifest::REFUSED_WITHOUT_SEALED_MANIFEST);
+
+        PortableKeys::parseComment((string) json_encode([
+            'format' => PortableManifest::FORMAT,
+            'format_version' => PortableManifest::FORMAT_VERSION_WITHOUT_SEALED_MANIFEST,
+        ]));
+    }
+
+    /**
+     * Rewrites the uncompressed size an entry's local and central headers
+     * declare, the way somebody holding the archive but not its passphrase
+     * can.
+     */
+    private function declareSize(string $path, string $name, int $size): void
+    {
+        $bytes = (string) file_get_contents($path);
+        $packed = pack('V', $size);
+        $records = ["PK\x03\x04" => [30, 26, 22], "PK\x01\x02" => [46, 28, 24]];
+        foreach ($records as $signature => [$nameAt, $lengthAt, $sizeAt]) {
+            $offset = 0;
+            while (($offset = strpos($bytes, $signature, $offset)) !== false) {
+                $length = unpack('v', substr($bytes, $offset + $lengthAt, 2))[1];
+                if (substr($bytes, $offset + $nameAt, $length) === $name) {
+                    $bytes = substr_replace($bytes, $packed, $offset + $sizeAt, 4);
+                }
+                $offset += 4;
+            }
+        }
+        $this->assertNotFalse(file_put_contents($path, $bytes));
+    }
+
+    private function assertRefusedBeforeAnyWrite(string $path): void
+    {
+        try {
+            $archive = PortableArchive::open($path, self::PASSPHRASE);
+        } catch (BackupException) {
+            $this->addToAssertionCount(1);
+
+            return;
+        }
+
+        try {
+            $archive->verifyDeclaredMembers();
+            $this->fail('A member whose content does not end where its header says was accepted.');
+        } catch (BackupException $e) {
+            $this->assertMatchesRegularExpression('/taille|endommagée|illisible/', $e->getMessage());
+        } finally {
+            $archive->close();
+        }
+    }
+
     private function open(array $options = []): PortableArchive
     {
         return PortableArchive::open($this->buildArchive($options), self::PASSPHRASE);
@@ -855,13 +1054,16 @@ final class PortableArchiveRefusalTest extends TestCase
         // Every storage file is declared with its digest, as the writer
         // declares it since format 3 (issue #1103).
         if (($options['noData'] ?? false) !== true) {
-            $this->addMember($zip, 'storage/uploads/doc.pdf', 'des octets', $password, $options);
-            $members['storage/uploads/doc.pdf'] = ['sha256' => hash('sha256', 'des octets'), 'bytes' => 10];
+            $content = (string) ($options['storageContent'] ?? 'des octets');
+            $claimed = (string) ($options['storageDeclared'] ?? $content);
+            $this->addMember($zip, 'storage/uploads/doc.pdf', $content, $password, $options);
+            $members['storage/uploads/doc.pdf'] = ['sha256' => hash('sha256', $claimed), 'bytes' => strlen($claimed)];
         }
         // A declared file with nothing in it: libzip may or may not encrypt
         // what has no bytes, and the reader must accept either.
         if (($options['emptyFile'] ?? null) !== null) {
-            $this->addMember($zip, 'storage/uploads/vide.txt', '', $password, $options);
+            $emptyContent = (string) ($options['emptyFileContent'] ?? '');
+            $this->addMember($zip, 'storage/uploads/vide.txt', $emptyContent, $password, $options);
             $members['storage/uploads/vide.txt'] = ['sha256' => hash('sha256', ''), 'bytes' => 0];
         }
 
@@ -904,10 +1106,21 @@ final class PortableArchiveRefusalTest extends TestCase
         // The manifest in clear, as somebody without the passphrase writes it
         // (#1245): a zip reads a member stored this way whatever password it
         // is given.
+        //
+        // Otherwise sealed under the envelope key, as the writer seals it
+        // since format 4 (#1521) — or, with `bareManifest`, the bare JSON
+        // encrypted by the zip alone, as format 3 carried it.
         if (($options['clearManifest'] ?? false) === true) {
             $this->assertTrue($zip->addFromString(PortableManifest::MEMBER, (string) json_encode($manifest)));
         } else {
-            $this->addEncrypted($zip, PortableManifest::MEMBER, (string) json_encode($manifest), $password);
+            $json = (string) json_encode($manifest);
+            $bytes = ($options['bareManifest'] ?? false) === true
+                ? $json
+                : \Core\Maintenance\Portable\SecretEnvelope::seal($json, $keys->envelopeKey());
+            if (is_callable($options['alterSealedManifest'] ?? null)) {
+                $bytes = $options['alterSealedManifest']($bytes);
+            }
+            $this->addEncrypted($zip, PortableManifest::MEMBER, $bytes, $password);
         }
 
         $this->assertTrue($zip->setArchiveComment(PortableKeys::comment(
