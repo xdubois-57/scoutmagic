@@ -23,8 +23,23 @@ de **PHP** — celui qui répond aux visiteurs et celui des tâches
 planifiées, qui peuvent différer —, du **serveur de base de données**,
 d'**OpenSSL** et de **cURL** avec trois sources publiques : php.net,
 endoflife.date et la base des failles de sécurité NVD. Un outil absent
-n'apparaît pas. La page affiche le dernier contrôle, daté ; l'ouvrir ne
-relance rien.
+n'apparaît pas. La page affiche le dernier contrôle, daté, et la date du
+prochain ; l'ouvrir ne relance rien.
+
+## Quand le contrôle repasse plus tôt
+
+Les versions sont mesurées par les visites et par la tâche cron, pas par
+le contrôle lui-même. Le contrôle revient **dans l'heure** :
+
+- tant qu'une ligne n'a jamais été mesurée, ou que sa mesure est trop
+  ancienne, pendant 48 heures au plus. Ensuite, il reprend son rythme
+  hebdomadaire et la ligne dit pourquoi : aucune visite depuis 48 h, ou
+  une tâche cron qui ne tourne pas ;
+- quand une version mesurée change, par exemple après une mise à jour de
+  PHP chez l'hébergeur.
+
+Une ligne en attente indique la mesure disponible, sa date et le
+contrôle qui la prendra en compte. Chaque relance est notée au journal.
 
 ## Les quatre états
 

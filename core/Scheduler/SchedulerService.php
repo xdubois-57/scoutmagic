@@ -207,6 +207,44 @@ class SchedulerService
     }
 
     /**
+     * Makes a recurring chain run within $delaySeconds, from a caller that
+     * is NOT the task itself (issue #1632: the cron noticing that a version
+     * the weekly host check compared has changed). Returns whether the
+     * chain now runs sooner because of this call.
+     *
+     * It never makes a second chain, whatever the chain is doing:
+     *
+     * - dead (no live row): queued through {@see seed()}, whose guard sees
+     *   `processing` as well as `pending`;
+     * - queued later: that ONE row is brought forward
+     *   ({@see SchedulerRepository::advancePending()}) — after the same
+     *   collapse rearm() and seed() perform, so a duplicate is not moved too;
+     * - queued sooner already, or running right now: left alone. A running
+     *   occurrence re-arms itself in its own `finally`.
+     *
+     * @param array<string, mixed> $payload for a chain that has to be queued afresh
+     */
+    public function expedite(
+        string $moduleId,
+        string $taskKey,
+        string $reference,
+        int $delaySeconds,
+        array $payload = []
+    ): bool {
+        $runAt = self::secondsFromNow($delaySeconds);
+        if ($this->seed($moduleId, $taskKey, $reference, $runAt, $payload)) {
+            return true;
+        }
+
+        $moved = $this->repository->advancePending($moduleId, $taskKey, $reference, $runAt->format('Y-m-d H:i:s'));
+        if ($moved > 0) {
+            $this->liveKeys = null;
+        }
+
+        return $moved > 0;
+    }
+
+    /**
      * Now plus exactly that many elapsed seconds.
      *
      * Never `modify('+N seconds')`: PHP applies that relative unit to the

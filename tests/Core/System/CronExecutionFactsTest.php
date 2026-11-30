@@ -201,8 +201,11 @@ class CronExecutionFactsTest extends TestCase
             return self::facts($now);
         };
 
-        CronExecutionFacts::recordIfDue($this->repository, 1_800_000_000, $probe);
-        CronExecutionFacts::recordIfDue($this->repository, 1_800_000_000 + 60, $probe);
+        $this->assertTrue(CronExecutionFacts::recordIfDue($this->repository, 1_800_000_000, $probe));
+        $this->assertFalse(
+            CronExecutionFacts::recordIfDue($this->repository, 1_800_000_000 + 60, $probe),
+            'a throttled pass says it stored nothing — the host security watch waits for true (#1632)'
+        );
         $this->assertSame(1, $probes);
 
         CronExecutionFacts::recordIfDue(
@@ -241,9 +244,9 @@ class CronExecutionFactsTest extends TestCase
     /** A diagnostic must never be why a cron pass fails. */
     public function testAFailingProbeIsSwallowed(): void
     {
-        CronExecutionFacts::recordIfDue($this->repository, 1_800_000_000, static function (): CronExecutionFacts {
+        $this->assertFalse(CronExecutionFacts::recordIfDue($this->repository, 1_800_000_000, static function (): CronExecutionFacts {
             throw new \RuntimeException('boom');
-        });
+        }));
 
         $this->assertNull($this->read());
     }
@@ -252,6 +255,26 @@ class CronExecutionFactsTest extends TestCase
     {
         $this->assertNull(CronExecutionFacts::parse('{"probed_at":"yesterday"}'));
         $this->assertNull(CronExecutionFacts::parse('not json'));
+    }
+
+    /**
+     * Issue #1632: a fresh measurement is what the host security check's
+     * version watch compares, so it runs right after one, in the cron.
+     */
+    public function testCronPhpComparesTheHostVersionsRightAfterAFreshMeasurement(): void
+    {
+        $cron = (string) file_get_contents(dirname(__DIR__, 3) . '/public/cron.php');
+
+        $record = strpos($cron, '$cronFactsRecorded = \Core\System\CronExecutionFacts::recordIfDue(');
+        $watch = strpos($cron, 'HostSecurityVersionWatch::afterCronProbe(');
+        $this->assertNotFalse($record);
+        $this->assertNotFalse($watch);
+        $this->assertGreaterThan($record, $watch);
+        $this->assertStringContainsString(
+            "if (\$cronFactsRecorded) {\n    \\Core\\Maintenance\\Task\\HostSecurityVersionWatch::afterCronProbe(",
+            $cron,
+            'only after a pass that measured'
+        );
     }
 
     public function testCronPhpRecordsItOnEveryPass(): void

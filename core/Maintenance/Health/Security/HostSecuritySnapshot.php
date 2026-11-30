@@ -21,14 +21,43 @@ final class HostSecuritySnapshot
     public const STALE_AFTER_SECONDS = 14 * 86400;
 
     /**
+     * « Dans l'heure »: how soon a check comes back when a line was never
+     * measured or a measured version changed (issue #1632) — and the
+     * horizon under which the page may say « Rien à demander pour
+     * l'instant ».
+     */
+    public const EARLY_RECHECK_SECONDS = 3600;
+
+    /**
+     * How long, after the first check that found a context unmeasured, the
+     * check keeps coming back within the hour; past it the rhythm is
+     * weekly again and the lines say why (issue #1632).
+     */
+    public const MEASUREMENT_RETRY_SECONDS = 48 * 3600;
+
+    /**
      * @param list<ComponentAssessment> $assessments in display order, confirmed-absent components excluded
      * @param bool $complete false while part of the advisories waits for the next pass
+     * @param array<string, int> $measurementGaps by context (`web`, `cron`): when a check first found it
+     *                                            without a usable measurement — absent while it has one
      */
     public function __construct(
         public readonly int $checkedAt,
         public readonly array $assessments,
         public readonly bool $complete,
+        public readonly array $measurementGaps = [],
     ) {
+    }
+
+    /**
+     * Whether this check found $context unmeasured for longer than the
+     * retry window — the check is weekly again for it.
+     */
+    public function measurementOverdue(string $context): bool
+    {
+        $since = $this->measurementGaps[$context] ?? null;
+
+        return $since !== null && $this->checkedAt - $since >= self::MEASUREMENT_RETRY_SECONDS;
     }
 
     /**
@@ -101,7 +130,8 @@ final class HostSecuritySnapshot
                 static fn(ComponentAssessment $a): ComponentAssessment => $a->trimmed($advisories, $highIds),
                 $this->assessments
             ),
-            $this->complete
+            $this->complete,
+            $this->measurementGaps
         );
     }
 
@@ -122,6 +152,7 @@ final class HostSecuritySnapshot
         return [
             'checked_at' => $this->checkedAt,
             'complete' => $this->complete,
+            'measurement_gaps' => $this->measurementGaps,
             'assessments' => array_map(static fn(ComponentAssessment $a): array => $a->toArray(), $this->assessments),
         ];
     }
@@ -133,10 +164,18 @@ final class HostSecuritySnapshot
             return null;
         }
 
+        $gaps = [];
+        foreach (is_array($data['measurement_gaps'] ?? null) ? $data['measurement_gaps'] : [] as $context => $since) {
+            if (is_string($context) && is_int($since)) {
+                $gaps[$context] = $since;
+            }
+        }
+
         return new self(
             $data['checked_at'],
             array_values(array_filter(array_map([ComponentAssessment::class, 'fromArray'], $data['assessments']))),
-            ($data['complete'] ?? false) === true
+            ($data['complete'] ?? false) === true,
+            $gaps
         );
     }
 }

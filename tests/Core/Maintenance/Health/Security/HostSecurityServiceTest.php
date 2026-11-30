@@ -311,6 +311,43 @@ final class HostSecurityServiceTest extends TestCase
         );
     }
 
+    /**
+     * Issue #1632: an early re-run asks a source only for what the cache
+     * does not know at all. Six days and an hour have passed — every cached answer is
+     * past FRESH_SECONDS, which a weekly run would fetch again — and the
+     * cron's PHP has just been measured with another version: only its
+     * advisories are asked for.
+     */
+    public function testAnEarlyRerunAsksOnlyForWhatTheCacheNeverHeldWhateverItsAge(): void
+    {
+        $this->service($this->source([]))->refresh([$this->php('php_web', '8.4.1')], self::NOW);
+        $later = self::NOW + HostSecurityService::FRESH_SECONDS + 3600;
+
+        $rerun = $this->source([]);
+        $this->service($rerun)->refresh(
+            [$this->php('php_web', '8.4.1'), $this->php('php_cron', '8.4.28')],
+            $later,
+            [],
+            true
+        );
+        $this->assertSame(['nvd:cpe:2.3:a:php:php:8.4.28:*:*:*:*:*:*:*'], $rerun->requests);
+
+        $weekly = $this->source([]);
+        $this->service($weekly)->refresh([$this->php('php_web', '8.4.1')], $later + 60);
+        $this->assertContains('php.net', $weekly->requests, 'a weekly run still refreshes what aged');
+    }
+
+    /** The moments a context was first found unmeasured travel with the snapshot. */
+    public function testTheMeasurementGapsAreStoredWithTheSnapshot(): void
+    {
+        $this->service($this->source([]))->refresh([$this->php('php_web', '8.4.1')], self::NOW, ['cron' => self::NOW - 600]);
+
+        $stored = (new HostSecurityStore(new SettingService(new SettingRepository($this->pdo))))->latest();
+        $this->assertSame(['cron' => self::NOW - 600], $stored?->measurementGaps);
+        $this->assertFalse($stored?->measurementOverdue('cron'));
+        $this->assertFalse($stored?->measurementOverdue('web'));
+    }
+
     /** @param array<string, list<Advisory>> $advisories */
     private function source(array $advisories): FakeReferenceSource
     {

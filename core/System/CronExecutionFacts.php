@@ -184,14 +184,16 @@ final class CronExecutionFacts
      * the same reason: a diagnostic must never be why a cron pass fails.
      *
      * @param (callable(int): self)|null $probe {@see probe()} unless a test says otherwise
+     * @return bool whether fresh facts were stored — what the host security
+     *              check's version watch waits for (issue #1632)
      */
-    public static function recordIfDue(SettingRepository $repository, int $now, ?callable $probe = null): void
+    public static function recordIfDue(SettingRepository $repository, int $now, ?callable $probe = null): bool
     {
         try {
             $stored = $repository->findByModuleAndKey(null, self::SETTING);
             $previous = self::parse(is_array($stored) ? (string) ($stored['setting_value'] ?? '') : '');
             if ($previous !== null && $now - $previous->probedAt < self::REFRESH_SECONDS) {
-                return;
+                return false;
             }
 
             $facts = $probe !== null ? $probe($now) : self::probe($now);
@@ -200,10 +202,14 @@ final class CronExecutionFacts
             $encoded = json_encode($facts->toArray(), JSON_INVALID_UTF8_SUBSTITUTE);
             if ($encoded !== false) {
                 $repository->updateValue(null, self::SETTING, $encoded);
+
+                return true;
             }
         } catch (\Throwable) {
             // Never fatal: see the doc comment.
         }
+
+        return false;
     }
 
     /** The stored facts, or null while the cron has never measured. */

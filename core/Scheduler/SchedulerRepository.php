@@ -337,6 +337,25 @@ class SchedulerRepository
     }
 
     /**
+     * Brings a chain's QUEUED row forward to $runAt — never later, never a
+     * row of its own, never a row already claimed: a `processing` row is
+     * running and will re-arm itself. One statement, so a pass that claims
+     * the row in between simply finds nothing left to move.
+     *
+     * @return int how many rows moved (0 when none was queued later than $runAt)
+     */
+    public function advancePending(string $moduleId, string $taskKey, string $reference, string $runAt): int
+    {
+        $stmt = $this->pdo->prepare(
+            "UPDATE scheduled_actions SET run_at = ?
+             WHERE module_id = ? AND task_key = ? AND reference = ? AND status = 'pending' AND run_at > ?"
+        );
+        $stmt->execute([$runAt, $moduleId, $taskKey, $reference, $runAt]);
+
+        return $stmt->rowCount();
+    }
+
+    /**
      * @return array<string, mixed>|null
      */
     public function findById(int $id): ?array

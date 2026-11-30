@@ -57,9 +57,76 @@ final class HostInventory
      */
     public const CRON_MAX_AGE_SECONDS = 2 * 86400;
 
+    /** A context whose facts were never recorded (or predate the versions they now carry). */
+    public const GAP_MISSING = 'missing';
+
+    /** A context whose facts are older than its maximum age. */
+    public const GAP_STALE = 'stale';
+
+    /**
+     * The subjects a context's facts measure — the lines a missing or too
+     * old measurement leaves « non vérifiable » (issue #1632).
+     */
+    public const MEASURED_BASES = ['php', 'openssl', 'curl'];
+
+    /**
+     * Why a context past {@see HostSecuritySnapshot::MEASUREMENT_RETRY_SECONDS}
+     * of retries still has no usable measurement — the sentence its lines
+     * carry once the check is back to its weekly rhythm (issue #1632).
+     */
+    public const OVERDUE_NOTES = [
+        'web' => 'Aucune visite n\'a mesuré le PHP du site depuis 48 h.',
+        'cron' => 'Le cron ne mesure pas ses versions : vérifiez qu\'il tourne.',
+    ];
+
+    /** What to do about such a line, in place of « Rien à demander pour l'instant ». */
+    public const OVERDUE_ACTIONS = [
+        'web' => 'Ouvrir une page du site suffit à mesurer son PHP ; le prochain contrôle en tiendra compte.',
+        'cron' => 'Vérifier que la tâche cron tourne (ligne « Tâche cron » de « Ce dont le site dépend »).',
+    ];
+
+    /**
+     * Which contexts have no measurement the check may use, and why:
+     * {@see GAP_MISSING} or {@see GAP_STALE}, by context (`web`, `cron`).
+     * An empty array means both contexts were measured recently enough.
+     *
+     * @return array<string, string>
+     */
+    public static function gaps(?WebRuntimeFacts $web, ?CronExecutionFacts $cron, int $now): array
+    {
+        $gaps = [];
+        if ($web === null) {
+            $gaps['web'] = self::GAP_MISSING;
+        } elseif ($now - $web->measuredAt > self::WEB_MAX_AGE_SECONDS) {
+            $gaps['web'] = self::GAP_STALE;
+        }
+        if ($cron === null || $cron->runtime === null) {
+            $gaps['cron'] = self::GAP_MISSING;
+        } elseif ($now - $cron->probedAt > self::CRON_MAX_AGE_SECONDS) {
+            $gaps['cron'] = self::GAP_STALE;
+        }
+
+        return $gaps;
+    }
+
+    /**
+     * The context a subject's facts come from — `web`, `cron`, or null for
+     * the database server, which the check asks directly.
+     */
+    public static function contextOf(string $subject): ?string
+    {
+        return match (true) {
+            str_ends_with($subject, '_web') => 'web',
+            str_ends_with($subject, '_cron') => 'cron',
+            default => null,
+        };
+    }
+
     /**
      * @param string|null $databaseDriver  PDO::ATTR_DRIVER_NAME of the connection the check runs on
      * @param string|null $databaseVersion PDO::ATTR_SERVER_VERSION — the SERVER, not PHP's client library
+     * @param list<string> $overdue the contexts whose missing measurement is past the retry window:
+     *                              their lines say why instead of waiting for a measurement
      * @return list<ObservedComponent>
      */
     public static function collect(
@@ -67,42 +134,42 @@ final class HostInventory
         ?CronExecutionFacts $cron,
         ?string $databaseDriver,
         ?string $databaseVersion,
-        int $now
+        int $now,
+        array $overdue = []
     ): array {
         $components = [];
+        $gaps = self::gaps($web, $cron, $now);
 
         $webVersions = null;
         $webNote = 'Aucune visite n\'a encore mesuré le PHP du site.';
-        if ($web !== null) {
-            if ($now - $web->measuredAt <= self::WEB_MAX_AGE_SECONDS) {
-                $webVersions = $web->versions;
-            } else {
-                $webNote = 'La dernière mesure du PHP du site date du ' . gmdate('d/m/Y', $web->measuredAt)
-                    . ' : trop ancienne pour conclure.';
-            }
+        if (!isset($gaps['web'])) {
+            $webVersions = $web?->versions;
+        } elseif ($web !== null) {
+            $webNote = 'La dernière mesure du PHP du site date du ' . gmdate('d/m/Y', $web->measuredAt)
+                . ' : trop ancienne pour conclure.';
         }
 
         $cronVersions = null;
         $cronNote = 'La tâche planifiée n\'a pas encore mesuré ses versions.';
-        if ($cron !== null && $cron->runtime !== null) {
-            if ($now - $cron->probedAt <= self::CRON_MAX_AGE_SECONDS) {
-                $cronVersions = $cron->runtime;
-            } else {
-                $cronNote = 'La dernière mesure de la tâche planifiée date du ' . gmdate('d/m/Y', $cron->probedAt)
-                    . ' : trop ancienne pour conclure.';
-            }
+        if (!isset($gaps['cron'])) {
+            $cronVersions = $cron?->runtime;
+        } elseif ($cron !== null && $cron->runtime !== null) {
+            $cronNote = 'La dernière mesure de la tâche planifiée date du ' . gmdate('d/m/Y', $cron->probedAt)
+                . ' : trop ancienne pour conclure.';
         }
 
         foreach (['web' => [$webVersions, $web?->measuredAt, $webNote], 'cron' => [$cronVersions, $cron?->probedAt, $cronNote]] as $context => [$versions, $at, $note]) {
             if ($versions === null) {
-                foreach (['php', 'openssl', 'curl'] as $base) {
+                $isOverdue = in_array($context, $overdue, true);
+                foreach (self::MEASURED_BASES as $base) {
                     $components[$base . '_' . $context] = new ObservedComponent(
                         $base . '_' . $context,
                         $base === 'php' ? ComponentFamily::PHP : ($base === 'openssl' ? ComponentFamily::OPENSSL : ComponentFamily::CURL),
                         ObservedComponent::UNKNOWN,
                         null,
                         null,
-                        $note
+                        $isOverdue ? self::OVERDUE_NOTES[$context] : $note,
+                        $isOverdue ? self::OVERDUE_ACTIONS[$context] : null
                     );
                 }
                 continue;

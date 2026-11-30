@@ -561,7 +561,16 @@ $runner->processOverdue();
 // gallery's video switch and Santé de l'hébergement. AFTER the scheduled
 // work, deliberately: the probe spawns processes, and a diagnostic that
 // stalls must never be what keeps a pass from doing its job.
-\Core\System\CronExecutionFacts::recordIfDue($cronSettingRepository, time());
+$cronFactsRecorded = \Core\System\CronExecutionFacts::recordIfDue($cronSettingRepository, time());
+
+// Right after a fresh measurement (at most every ten minutes): a version
+// the weekly host security check compared and that changed since — the
+// host updated PHP, a first measurement after a deployment — brings that
+// check forward to within the hour (issue #1632). Here rather than in a
+// visit, so it costs no visitor anything; best effort, like the probe.
+if ($cronFactsRecorded) {
+    \Core\Maintenance\Task\HostSecurityVersionWatch::afterCronProbe($pdo, $journalService, time());
+}
 
 // Cleanup old journal entries
 $retentionDays = (int) ($settingService->get('journal_retention_days') ?: '730');

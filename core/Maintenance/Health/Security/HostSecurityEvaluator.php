@@ -264,9 +264,12 @@ final class HostSecurityEvaluator
             needsUpdate: false,
             conclusive: false,
             notes: $notes,
-            action: $component->presence === ObservedComponent::PRESENT
+            // « Rien à demander pour l'instant » is no longer stored: whether
+            // it is true depends on when the next check runs, which only the
+            // page knows (HostSecurityScreen, issue #1632).
+            action: $component->action ?? ($component->presence === ObservedComponent::PRESENT
                 ? 'Demander à l\'hébergeur la version exacte de ' . $familyLabel . ' et la provenance de ses correctifs.'
-                : 'Rien à demander pour l\'instant : la prochaine mesure complétera cette ligne.',
+                : 'Le prochain contrôle reprendra cette ligne dès qu\'une mesure existe.'),
             references: [],
             versionsCheckedAt: null,
             advisoriesCheckedAt: null
@@ -300,7 +303,7 @@ final class HostSecurityEvaluator
                 . 'applique une mesure de contournement en attendant le correctif de l\'éditeur.';
         }
         if ($state === ComponentAssessment::STATE_UNVERIFIABLE) {
-            return 'Rien à demander pour l\'instant : le prochain contrôle réessaiera.';
+            return 'Le prochain contrôle réessaiera.';
         }
 
         return '';
