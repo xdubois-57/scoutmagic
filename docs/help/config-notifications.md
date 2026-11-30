@@ -21,12 +21,13 @@ présentes ou non, combien d'appareils sont inscrits aux notifications
 push, et combien de types de notification existent sur votre site.
 
 Un avertissement apparaît ici si aucune tâche planifiée du serveur
-n'a tourné récemment : sans elle, **plus aucune notification ne
-part**, ni aucun rappel. La tâche planifiée est le seul moteur
+n'a tourné récemment : sans elle, **plus aucune notification
+ordinaire ne part**, ni aucun rappel. La tâche planifiée est le seul moteur
 d'envoi : une visite sur le site ne les déclenche pas, et rien ne
-rattrape l'arrêt tant qu'elle ne tourne pas. Une seule exception, qui
-ne se garantit pas : si la tâche a déjà tourné au moins une fois puis se
-tait depuis quarante-huit heures, une visite du site **peut** déclencher
+rattrape l'arrêt tant qu'elle ne tourne pas. Deux exceptions. La
+notification test (voir plus bas) part aussitôt. Et, sans garantie : si
+la tâche a déjà tourné au moins une fois puis se tait depuis
+quarante-huit heures, une visite du site **peut** déclencher
 l'alerte opérationnelle destinée aux super administrateurs — par e-mail
 si le courrier fonctionne et si leurs préférences l'autorisent ; son push,
 lui, s'il tombe en heures calmes, attend la tâche planifiée comme tout le
@@ -49,8 +50,10 @@ entretien.
 ## La notification test
 
 « Envoyer une notification test » envoie un message à vos propres
-appareils inscrits — et à eux seuls. Si elle arrive, la chaîne
-complète fonctionne. Si rien n'arrive, vérifiez d'abord que vous avez
+appareils inscrits — et à eux seuls — sans passer par la tâche
+planifiée. Si elle arrive, les clés et l'appareil fonctionnent ; cela ne
+prouve pas que les autres notifications partent, tant que l'avertissement
+ci-dessus est affiché. Si rien n'arrive, vérifiez d'abord que vous avez
 activé les notifications push pour cet appareil depuis « Mon compte ».
 
 ## Les réglages généraux
