@@ -23,6 +23,7 @@ use Core\Security\SessionStore;
 use Core\Http\FlashMessage;
 use Core\Service\IntegerInput;
 use Modules\Finance\Api\ExpectedReceivableInterface;
+use Modules\Finance\Api\FinanceAccountInterface;
 use Modules\Finance\Api\StatementImportStatusInterface;
 use Modules\News\Repository\Article;
 use Modules\News\Repository\FormField;
@@ -104,9 +105,12 @@ class FormController extends AbstractController
         // This module's own, and trailing-optional only so a caller that
         // never writes to anybody (the responses screen's read path) need
         // not build it.
-        private ?TicketQrTokenService $ticketQrTokens = null
+        private ?TicketQrTokenService $ticketQrTokens = null,
+        // Finance's accounts, for the beneficiary and the IBAN a payment
+        // reminder names (issue #1630). Optional like the rest of finance.
+        ?FinanceAccountInterface $financeAccount = null
     ) {
-        $this->responseColumns = new ResponseColumns($expectedReceivable, $ticketQrTokens, $baseUrl);
+        $this->responseColumns = new ResponseColumns($expectedReceivable, $ticketQrTokens, $baseUrl, $financeAccount);
     }
 
     /**
@@ -567,9 +571,15 @@ class FormController extends AbstractController
             return $rows;
         }
 
+        // Only what is still owed (issue #1630): a receivable that exists
+        // and still expects money. A response without one — a free option
+        // — or one paid or waived would receive a payment reminder with
+        // empty values and a QR answering 404.
         return array_values(array_filter(
             $rows,
-            static fn (array $row): bool => ($row['payment']['status'] ?? null) !== 'paid'
+            static fn (array $row): bool => $row['payment'] !== null
+                && in_array($row['payment']['status'], ['unpaid', 'partial'], true)
+                && $row['payment']['amount_due'] > 0
         ));
     }
 
@@ -639,16 +649,21 @@ class FormController extends AbstractController
             )
         );
 
+        // The draft follows the audience (issue #1630): those who still
+        // owe get a payment reminder, everybody else what they always got.
+        $reminder = $audience === self::AUDIENCE_UNPAID && $this->responseColumns->hasPayment($fields);
+        $title = ($reminder ? 'Rappel de paiement — ' : 'Réponses — ') . $article->title;
+
         try {
             $url = $this->massMailDraft->createMergeDraft(
-                'Réponses — ' . $article->title,
-                'Réponses — ' . $article->title,
+                $title,
+                $title,
                 $this->mergeColumnLabels($fields, $form),
                 $this->responseMergeRows($fields, $responses, $form),
                 AuthSession::getRole(),
                 AuthSession::getEmail() ?? '',
                 (int) AuthSession::getUserAccountId(),
-                $this->ticketDraftBody($form)
+                $reminder ? self::paymentReminderDraftBody($article->title) : $this->ticketDraftBody($form)
             );
         } catch (\Throwable $e) {
             // A refusal the mass-mail module meant for the screen says so
@@ -717,7 +732,38 @@ class FormController extends AbstractController
     }
 
     /**
-     * The reminder's starting body, or null — the composer opens empty
+     * The starting body of a payment reminder, for « ceux qui n'ont pas
+     * payé » (issue #1630) — the shape of finance's own campaign reminder
+     * (CampaignReminderService::draftBody()): what is still owed, the QR,
+     * the same details in text under it for a mail client that blocks
+     * images, one transfer per booking with its communication.
+     *
+     * **Payment only.** Never the ticket block, even on a form that
+     * delivers tickets: the ticket went out with the confirmation, and two
+     * QR codes in one message is the risk of a banking app scanning the
+     * wrong one. The text is a starting point the staff can change.
+     */
+    public static function paymentReminderDraftBody(string $eventTitle): string
+    {
+        $remaining = '{{' . ResponseColumns::AMOUNT_REMAINING . '}}';
+
+        return '<p>Bonjour,</p>'
+            . '<p>Il reste ' . $remaining . ' à régler pour '
+            . htmlspecialchars($eventTitle, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '.</p>'
+            . '<p><img src="{{' . ResponseColumns::PAYMENT_QR . '}}" alt="QR de paiement" width="200" height="200"></p>'
+            . '<p>Bénéficiaire : {{' . ResponseColumns::BENEFICIARY . '}}<br>'
+            . 'IBAN : {{' . ResponseColumns::IBAN . '}}<br>'
+            . 'Communication : {{' . ResponseColumns::STRUCTURED_COMMUNICATION . '}}<br>'
+            . 'Montant : ' . $remaining . '</p>'
+            . '<p><strong>Un virement par réservation, s\'il vous plaît</strong>, avec cette communication : '
+            . "c'est ce qui nous permet d'identifier chaque paiement à son arrivée.</p>"
+            . "<p>Si le code ne s'affiche pas, votre logiciel de messagerie bloque les images : les "
+            . 'informations sous le code suffisent pour faire le virement à la main.</p>'
+            . '<p>Merci !</p>';
+    }
+
+    /**
+     * The ticket block's starting body, or null — the composer opens empty
      * for a form that delivers no ticket, exactly as it always has.
      *
      * **A starting block, not a written message.** The rest is still the

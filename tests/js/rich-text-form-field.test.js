@@ -22,6 +22,7 @@ import {
     chipify,
     insertKeyword,
     keywordOf,
+    showVariableImages,
     toStoredHtml,
     wireField,
 } from '../../public/assets/js/rich-text-form-field.js';
@@ -404,5 +405,120 @@ describe('rich-text-form-field.js: the shared toolbar (issue #306)', () => {
         document.querySelector('[data-command="formatBlock"]').dispatchEvent(new Event('click'));
 
         expect(document.execCommand).toHaveBeenCalledWith('formatBlock', false, '<h2>');
+    });
+});
+
+// Issue #1630: an image whose source is a merge variable — the ticket QR of
+// a mail-merge draft — showed as a broken image in the editor.
+describe('rich-text-form-field.js: images whose source is a variable (issue #1630)', () => {
+    const DRAFT = '<p>Voici votre billet :</p>'
+        + '<p><img src="{{QR du billet}}" alt="QR du billet" width="200" height="200"></p>';
+
+    /**
+     * The block with `value` in its surface; the hidden input is filled by
+     * property, since the value holds quotes.
+     *
+     * @param {string} value
+     */
+    function buildDraft(value) {
+        document.body.innerHTML = `
+            <form>
+                <div class="rich-text-form-field" data-keywords='[]'>
+                    <div class="rich-text-form-surface" aria-hidden="true">${value}</div>
+                    <input type="hidden" class="rich-text-form-value">
+                </div>
+            </form>
+        `;
+        input().value = value;
+        wireField(/** @type {HTMLElement} */ (document.querySelector('.rich-text-form-field')));
+    }
+
+    it('shows a sample in place of the variable, at the size the text asks for', () => {
+        buildDraft(DRAFT);
+
+        const image = /** @type {HTMLImageElement} */ (surface().querySelector('img'));
+        expect(image.getAttribute('src')).toMatch(/^data:image\/svg\+xml/);
+        expect(decodeURIComponent(image.getAttribute('src') || '')).toContain('remplacé pour chaque destinataire');
+        expect(image.getAttribute('alt')).toBe('Exemple — QR du billet');
+        expect(image.getAttribute('width')).toBe('200');
+        expect(image.getAttribute('height')).toBe('200');
+        expect(image.getAttribute('data-variable-src')).toBe('{{QR du billet}}');
+    });
+
+    it('stores the variable, never the sample', () => {
+        buildDraft(DRAFT);
+
+        const stored = toStoredHtml(surface());
+        expect(stored).toContain('src="{{QR du billet}}"');
+        expect(stored).toContain('alt="QR du billet"');
+        expect(stored).not.toContain('data:');
+        expect(stored).not.toContain('data-variable');
+    });
+
+    it('leaves a draft opened and saved untouched, byte for byte', () => {
+        buildDraft(DRAFT);
+
+        surface().dispatchEvent(new Event('blur'));
+
+        expect(input().value).toBe(DRAFT);
+    });
+
+    it('keeps an image without alt without one', () => {
+        const value = '<p><img src="{{QR de paiement}}"></p>';
+        buildDraft(value);
+
+        expect(surface().querySelector('img')?.getAttribute('alt')).toBe('Exemple — QR de paiement');
+        expect(toStoredHtml(surface())).toBe(value);
+    });
+
+    it('leaves an image with an ordinary address alone', () => {
+        const value = '<p><img src="/files/3" alt="Camp"></p>';
+        buildDraft(value);
+
+        const image = surface().querySelector('img');
+        expect(image?.getAttribute('src')).toBe('/files/3');
+        expect(image?.getAttribute('alt')).toBe('Camp');
+        expect(image?.hasAttribute('data-variable-src')).toBe(false);
+        expect(toStoredHtml(surface())).toBe(value);
+    });
+
+    it('does not take a source that merely contains braces for a variable', () => {
+        const holder = document.createElement('div');
+        holder.innerHTML = '<img src="/x/{{a}}.png"><img src="{{a}}{{b}}"><img src="{{a&quot;}}">';
+
+        showVariableImages(holder);
+
+        expect(holder.querySelectorAll('[data-variable-src]')).toHaveLength(0);
+    });
+
+    it('is idempotent', () => {
+        buildDraft(DRAFT);
+        const before = surface().innerHTML;
+
+        showVariableImages(surface());
+
+        expect(surface().innerHTML).toBe(before);
+    });
+
+    it('shows the sample again for an image cut and pasted inside the text', async () => {
+        buildDraft('<p>x</p>');
+        document.execCommand = vi.fn(() => false);
+        const sample = /** @type {HTMLImageElement} */ (document.createElement('img'));
+        sample.setAttribute('src', 'data:image/svg+xml,x');
+        sample.setAttribute('alt', 'Exemple — QR du billet');
+        sample.setAttribute('data-variable-src', '{{QR du billet}}');
+        sample.setAttribute('data-variable-alt', 'QR du billet');
+
+        const event = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'clipboardData', {
+            value: { types: ['text/html'], getData: () => '' },
+        });
+        surface().dispatchEvent(event);
+        /** @type {HTMLElement} */ (surface().nextElementSibling).replaceChildren(sample);
+        await new Promise((r) => setTimeout(r, 0));
+
+        const pasted = surface().querySelector('img[data-variable-src]');
+        expect(pasted?.getAttribute('src')).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
+        expect(input().value).toContain('<img src="{{QR du billet}}" alt="QR du billet">');
     });
 });

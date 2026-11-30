@@ -41,7 +41,8 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         private ExpectedReceivableRepository $repository,
         private ReceivableAllocationService $allocations,
         private \Modules\Finance\Repository\CategoryRepository $categories,
-        private FinanceJournal $journal = new FinanceJournal()
+        private FinanceJournal $journal = new FinanceJournal(),
+        private ?ReceivableQrTokenService $qrTokens = null
     ) {
     }
 
@@ -213,7 +214,8 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
             amountRefundedCents: $settlement->amountRefundedCents,
             amountOverpaidCents: $settlement->amountOverpaidCents,
             amountRemainingCents: $settlement->isWaived() ? 0 : max(0, $settlement->amountDueCents - $netReceived),
-            status: $status
+            status: $status,
+            accountId: $receivable->accountId
         );
     }
 
@@ -349,6 +351,15 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
             $detachedCents,
             $actorUserAccountId
         );
+    }
+
+    public function paymentQrUrl(string $sourceModule, int $receivableId, string $baseUrl): ?string
+    {
+        if ($this->qrTokens === null || $this->ownedBy($sourceModule, $receivableId) === null) {
+            return null;
+        }
+
+        return $this->qrTokens->urlFor($receivableId, $baseUrl);
     }
 
     /**

@@ -124,6 +124,20 @@ interface ExpectedReceivableInterface
     public function getReceivableStanding(string $sourceModule, int $receivableId): ?ReceivableStanding;
 
     /**
+     * The absolute address of this receivable's payment QR, for the
+     * `<img src>` of an e-mail (issue #1630) — the same one finance's own
+     * campaign reminders use (`/finance/qr/{id}/{token}`, ARCHITECTURE.md
+     * §8.84), or null when the receivable is unknown or another module's.
+     *
+     * The image behind it is drawn when it is opened, for what is still
+     * owed then, and answers 404 once nothing is: a reminder read after
+     * the payment never asks for it again. The token is derived, never
+     * stored, and names one receivable only. Absolute because the reader
+     * is a mail client: $baseUrl is the site's public address.
+     */
+    public function paymentQrUrl(string $sourceModule, int $receivableId, string $baseUrl): ?string;
+
+    /**
      * The movements reconciled with one receivable — the payments it
      * absorbed and the refunds of its surplus — oldest first. Read-only:
      * nothing is matched or written by asking, so a caller wanting the

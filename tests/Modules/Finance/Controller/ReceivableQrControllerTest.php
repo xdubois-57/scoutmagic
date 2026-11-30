@@ -188,6 +188,43 @@ class ReceivableQrControllerTest extends TestCase
         $this->assertStringNotContainsString('public', $headers['Cache-Control'] ?? '');
     }
 
+    /**
+     * Issue #1630: the address another module puts in a payment reminder
+     * (ExpectedReceivableInterface::paymentQrUrl()) is this route, with a
+     * token it accepts — for a receivable in no campaign at all — and
+     * nothing for an id that is unknown or another module's.
+     */
+    public function testTheApisPaymentQrAddressIsServedForAReceivableInNoCampaign(): void
+    {
+        $newsReceivable = $this->receivables->create(
+            'news', 3, $this->accountId, 3000, '+++100/0000/00012+++', null, null
+        );
+        $api = new \Modules\Finance\Service\ExpectedReceivableService(
+            $this->receivables,
+            FinanceTestHelper::allocationService($this->pdo, $this->encryption, $this->receivables),
+            new \Modules\Finance\Repository\CategoryRepository($this->pdo),
+            new \Modules\Finance\Service\FinanceJournal(),
+            $this->tokens
+        );
+
+        $url = (string) $api->paymentQrUrl('news', $newsReceivable, 'https://example.be/');
+
+        $this->assertMatchesRegularExpression(
+            '#\Ahttps://example\.be/finance/qr/' . $newsReceivable . '/[0-9a-f]+\z#',
+            $url
+        );
+        [$id, $token] = array_slice(explode('/', $url), -2);
+        $response = $this->fetch((int) $id, $token);
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringStartsWith("\x89PNG", $response->getBody());
+
+        // The standing names the receivable's own account, the one the QR pays.
+        $this->assertSame($this->accountId, $api->getReceivableStanding('news', $newsReceivable)?->accountId);
+
+        $this->assertNull($api->paymentQrUrl('news', $this->receivableId, 'https://example.be'), "finance's own");
+        $this->assertNull($api->paymentQrUrl('news', 9999, 'https://example.be'), 'unknown');
+    }
+
     private function fetch(int $receivableId, string $token): \Core\Http\Response
     {
         return $this->controller->png(

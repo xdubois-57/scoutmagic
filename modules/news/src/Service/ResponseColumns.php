@@ -9,6 +9,8 @@ declare(strict_types=1);
 namespace Modules\News\Service;
 
 use Modules\Finance\Api\ExpectedReceivableInterface;
+use Modules\Finance\Api\FinanceAccountInterface;
+use Modules\Finance\Api\ReceivableStanding;
 use Modules\News\Repository\FormField;
 use Modules\News\Repository\FormResponse;
 use Modules\News\Repository\NewsForm;
@@ -43,15 +45,32 @@ class ResponseColumns
     public const AMOUNT_RECEIVED = 'Montant reçu';
     public const STRUCTURED_COMMUNICATION = 'Communication structurée';
     public const PAYMENT_STATUS = 'Statut paiement';
+    public const AMOUNT_REMAINING = 'Reste à payer';
+    public const BENEFICIARY = 'Bénéficiaire';
+    public const IBAN = 'IBAN';
+    public const PAYMENT_QR = 'QR de paiement';
     public const TICKET_REFERENCE = 'Référence du billet';
     public const TICKET_STATE = 'État du billet';
     public const TICKET_USED_AT = "Heure d'entrée";
     public const TICKET_QR = 'QR du billet';
 
+    /**
+     * Each receivable's standing, read once per receivable for as long as
+     * this reader lives — one export, one draft. Four columns read it,
+     * and each reading brings the matching up to date.
+     *
+     * @var array<int, ?ReceivableStanding>
+     */
+    private array $standings = [];
+
+    /** @var array<int, array{id: int, name: string, iban: ?string, holder_name: ?string, section_id: ?int}>|null */
+    private ?array $accounts = null;
+
     public function __construct(
         private ?ExpectedReceivableInterface $expectedReceivable = null,
         private ?TicketQrTokenService $ticketQrTokens = null,
-        private string $baseUrl = ''
+        private string $baseUrl = '',
+        private ?FinanceAccountInterface $financeAccount = null
     ) {
     }
 
@@ -93,6 +112,15 @@ class ResponseColumns
             );
             $columns[] = new ResponseColumn(self::STRUCTURED_COMMUNICATION, 'structured_communication');
             $columns[] = new ResponseColumn(self::PAYMENT_STATUS, 'payment_status');
+            // What a payment reminder needs (issue #1630): what is still
+            // owed — not the original amount, for somebody who paid half —
+            // who to pay and where, and the QR. The QR is an absolute
+            // address for the same reason as the ticket's below, drawn
+            // when the mail is opened for what is owed then.
+            $columns[] = new ResponseColumn(self::AMOUNT_REMAINING, 'amount_remaining');
+            $columns[] = new ResponseColumn(self::BENEFICIARY, 'beneficiary');
+            $columns[] = new ResponseColumn(self::IBAN, 'iban');
+            $columns[] = new ResponseColumn(self::PAYMENT_QR, 'payment_qr');
         }
 
         if ($form->issuesTicket) {
@@ -142,6 +170,10 @@ class ResponseColumns
             'amount_received' => self::money($payment['amount_received'] ?? 0),
             'structured_communication' => (string) ($response->structuredCommunication ?? ''),
             'payment_status' => self::statusLabel($payment['status'] ?? null),
+            'amount_remaining' => $this->remainingText($response),
+            'beneficiary' => $this->accountOf($response)['beneficiary'] ?? '',
+            'iban' => $this->accountOf($response)['iban'] ?? '',
+            'payment_qr' => $this->paymentQrUrl($response),
             'ticket_reference' => $response->hasTicket()
                 ? TicketService::format((string) $response->ticketReference)
                 : '',
@@ -166,6 +198,25 @@ class ResponseColumns
         }
 
         return $this->expectedReceivable->getReceivableStatus($response->receivableId);
+    }
+
+    /**
+     * Where this response's receivable stands — refunds included, which
+     * the plain status does not net — or null without one.
+     */
+    public function standingOf(FormResponse $response): ?ReceivableStanding
+    {
+        if ($response->receivableId === null || $this->expectedReceivable === null) {
+            return null;
+        }
+        if (!array_key_exists($response->receivableId, $this->standings)) {
+            $this->standings[$response->receivableId] = $this->expectedReceivable->getReceivableStanding(
+                ResponseService::RECEIVABLE_SOURCE,
+                $response->receivableId
+            );
+        }
+
+        return $this->standings[$response->receivableId];
     }
 
     /**
@@ -205,6 +256,80 @@ class ResponseColumns
         return $column->fieldType === FormField::TYPE_SWITCH
             ? ($value === '1' ? 'Oui' : 'Non')
             : $value;
+    }
+
+    /**
+     * What is still owed, as a family reads an amount; empty without a
+     * receivable finance can answer for.
+     */
+    private function remainingText(FormResponse $response): string
+    {
+        $standing = $this->standingOf($response);
+
+        return $standing !== null ? self::money($standing->amountRemainingCents) : '';
+    }
+
+    /**
+     * The beneficiary and the IBAN of the account this response's
+     * receivable is paid to — the receivable's own account, the one its
+     * QR pays, not whatever the form names today. Empty when there is no
+     * receivable, or its account is no longer an active one.
+     *
+     * @return array{beneficiary: string, iban: string}|null
+     */
+    private function accountOf(FormResponse $response): ?array
+    {
+        $accountId = $this->standingOf($response)?->accountId;
+        if ($accountId === null || $this->financeAccount === null) {
+            return null;
+        }
+
+        if ($this->accounts === null) {
+            $this->accounts = [];
+            foreach ($this->financeAccount->getConfiguredAccounts() as $account) {
+                $this->accounts[$account['id']] = $account;
+            }
+        }
+
+        $account = $this->accounts[$accountId] ?? null;
+        if ($account === null) {
+            return null;
+        }
+
+        return [
+            'beneficiary' => (string) ($account['holder_name'] ?? $account['name']),
+            'iban' => self::ibanForReading((string) $account['iban']),
+        ];
+    }
+
+    /**
+     * An IBAN in groups of four, the way it is read aloud and typed into
+     * a banking app. Only ever displayed: the QR carries its own copy.
+     */
+    private static function ibanForReading(string $iban): string
+    {
+        $compact = strtoupper((string) preg_replace('/\s+/', '', $iban));
+
+        return $compact === '' ? '' : trim(chunk_split($compact, 4, ' '));
+    }
+
+    /**
+     * The payment QR's absolute address while something is still owed,
+     * and empty otherwise: a paid response gets no image that would only
+     * answer 404 (issue #1630).
+     */
+    private function paymentQrUrl(FormResponse $response): string
+    {
+        $standing = $this->standingOf($response);
+        if ($standing === null || $standing->amountRemainingCents <= 0 || $this->expectedReceivable === null) {
+            return '';
+        }
+
+        return (string) $this->expectedReceivable->paymentQrUrl(
+            ResponseService::RECEIVABLE_SOURCE,
+            (int) $response->receivableId,
+            $this->baseUrl
+        );
     }
 
     private function ticketQrUrl(FormResponse $response): string

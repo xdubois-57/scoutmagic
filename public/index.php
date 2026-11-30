@@ -9461,7 +9461,10 @@ if ($isEnabled('finance')) {
         $financeExpectedReceivableRepo,
         $financeAllocationService,
         $financeCategoryRepo,
-        $financeJournal
+        $financeJournal,
+        // The payment QR address of a news reminder (issue #1630): the
+        // same derived token as finance's own campaign reminders.
+        new \Modules\Finance\Service\ReceivableQrTokenService($encryptionService)
     );
     $financeSepaQrCodeForOthers = new \Modules\Finance\Service\SepaQrCodeService();
     $financeAccountForOthers = new \Modules\Finance\Service\FinanceAccountService(
@@ -10338,14 +10341,15 @@ if ($isEnabled('news')) {
             $massMailDraftForOthers,
             (string) ($settingService->get('base_url') ?: ''),
             $financeStatementStatusForOthers,
-            $newsTicketQrTokenService
+            $newsTicketQrTokenService,
+            $financeAccountForOthers
         )
     );
 
-    // « Scanner un billet » — the door (§8.89). role_min: chief on every
-    // route, because it is the animateurs who hold the door, and no public
-    // route anywhere: the ticket lives in the buyer's e-mail, the control
-    // behind a session.
+    // « Scanner un billet » — the door (§8.89). role_min: intendant on
+    // every route (issue #1621), because whoever holds the door scans, and
+    // no public route anywhere: the ticket lives in the buyer's e-mail,
+    // the control behind a session.
     $newsScanService = new \Modules\News\Service\ScanService(
         $newsFormRepo,
         $newsFieldRepo,

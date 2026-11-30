@@ -168,6 +168,72 @@ export function chipify(root, knownKeywords) {
     });
 }
 
+// IMAGES WHOSE SOURCE IS A VARIABLE (issue #1630)
+// ---------------------------------------------------------------------
+// A mail-merge draft starts with `<img src="{{QR du billet}}">`, resolved
+// per recipient when the message goes out. Shown as it is, the browser asks
+// for the « address » `{{QR du billet}}` and draws a broken image. So the
+// editor shows a sample in its place — a generic QR, marked as one, at the
+// size the text asks for — and keeps the variable on the element. Reading
+// it back (rich-text-link.js, imageSegment()) returns the variable: the
+// stored text is the same byte for byte, and no recipient's data is ever
+// in the draft.
+
+/**
+ * The sample, as an inline SVG: nothing is fetched, from this site or any
+ * other. Three finder squares and a few modules say « QR » at a glance; the
+ * caption says it is not one.
+ */
+const SAMPLE_IMAGE = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">'
+    + '<rect width="200" height="200" fill="#fff" stroke="#adb5bd" stroke-width="2" stroke-dasharray="6 4"/>'
+    + '<g fill="#6c757d">'
+    + '<path d="M20 20h42v42H20zM28 28v26h26V28zM35 35h12v12H35z" fill-rule="evenodd"/>'
+    + '<path d="M138 20h42v42h-42zM146 28v26h26V28zM153 35h12v12h-12z" fill-rule="evenodd"/>'
+    + '<path d="M20 102h42v42H20zM28 110v26h26v-26zM35 117h12v12H35z" fill-rule="evenodd"/>'
+    + '<path d="M76 20h10v10H76zM96 30h10v10H96zM76 50h10v10H76zM116 40h10v10h-10zM96 70h10v10H96z'
+    + 'M76 90h10v10H76zM116 90h10v10h-10zM138 76h10v10h-10zM158 96h10v10h-10zM138 116h10v10h-10zM168 130h10v10h-10z'
+    + 'M76 120h10v10H76zM106 116h10v10h-10zM86 136h10v10H86z"/>'
+    + '</g>'
+    + '<text x="100" y="172" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="bold"'
+    + ' fill="#495057">Exemple</text>'
+    + '<text x="100" y="189" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#495057">'
+    + 'remplacé pour chaque destinataire</text>'
+    + '</svg>'
+);
+
+/**
+ * Shows the sample in place of every image under `root` whose source is a
+ * variable, keeping the variable — and the image's own alt — on the
+ * element. Idempotent: an image already showing the sample is left alone.
+ *
+ * @param {ParentNode} root
+ * @returns {void}
+ */
+export function showVariableImages(root) {
+    const richText = window.ScoutMagicRichText;
+    if (!richText) {
+        return;
+    }
+
+    root.querySelectorAll('img').forEach(function (image) {
+        const src = image.getAttribute('src');
+        if (image.hasAttribute(richText.VARIABLE_SOURCE_ATTRIBUTE) || !richText.isVariableSource(src)) {
+            return;
+        }
+        const variable = /** @type {string} */ (src);
+
+        image.setAttribute(richText.VARIABLE_SOURCE_ATTRIBUTE, variable);
+        const alt = image.getAttribute('alt');
+        if (alt !== null) {
+            image.setAttribute(richText.VARIABLE_ALT_ATTRIBUTE, alt);
+        }
+        image.setAttribute('alt', 'Exemple — ' + variable.slice(2, -2).trim());
+        image.setAttribute('title', 'Exemple — remplacé pour chaque destinataire');
+        image.setAttribute('src', SAMPLE_IMAGE);
+    });
+}
+
 /**
  * Editor HTML (with chips) → the source to store.
  *
@@ -253,6 +319,7 @@ export function wireField(root) {
     // is then missing is the chips.
     surface.replaceChildren(window.ScoutMagicRichText.canonicalFragment(surface.innerHTML, { stored: true }));
     chipify(surface, known);
+    showVariableImages(surface);
     surface.setAttribute('contenteditable', 'true');
     // Announced as an editable multi-line box only now that it is one.
     surface.setAttribute('role', 'textbox');
@@ -286,6 +353,7 @@ export function wireField(root) {
         siteImages: true,
         decorate: function (container) {
             chipify(container, known);
+            showVariableImages(container);
         }
     });
 

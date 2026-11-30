@@ -1822,6 +1822,116 @@ class NewsIntegrationTest extends TestCase
     }
 
     /**
+     * Issue #1630: those who still owe get a payment reminder — its QR,
+     * what is left to pay — and never the ticket block: the ticket went
+     * out with the confirmation, and two QR codes in one message is a
+     * banking app scanning the wrong one.
+     */
+    public function testWritingToThoseWhoStillOweStartsAPaymentReminderWithoutTheTicket(): void
+    {
+        $event = $this->crossedEvent();
+        AuthSession::login($this->chiefAccountId, 'chief@test.com', 'chief');
+
+        $captured = [];
+        $this->formControllerWithMassMail($this->recordingDraftProvider($captured), $this->receivablesStub())
+            ->createMailDraft(
+                new Request('POST', '/news/' . $event['article'] . '/form/responses/mail-draft', [], [
+                    '_csrf_token' => CsrfGuard::generateToken(),
+                    'audience' => 'unpaid',
+                ], [], []),
+                ['id' => (string) $event['article']]
+            );
+
+        $this->assertSame('Rappel de paiement — Souper', $captured['subject']);
+        $body = (string) $captured['body'];
+        $this->assertStringContainsString('Il reste {{Reste à payer}} à régler pour Souper.', $body);
+        $this->assertStringContainsString('<img src="{{QR de paiement}}"', $body);
+        $this->assertStringContainsString('IBAN : {{IBAN}}', $body);
+        $this->assertStringContainsString('Communication : {{Communication structurée}}', $body);
+        $this->assertStringContainsString("Si le code ne s'affiche pas", $body);
+        $this->assertStringNotContainsString('QR du billet', $body);
+        $this->assertStringNotContainsString('Référence du billet', $body);
+    }
+
+    /** Everybody else gets exactly what they got before issue #1630. */
+    public function testWritingToEverybodyKeepsTheTicketDraftAndItsSubject(): void
+    {
+        $event = $this->crossedEvent();
+        AuthSession::login($this->chiefAccountId, 'chief@test.com', 'chief');
+
+        $captured = [];
+        $this->formControllerWithMassMail($this->recordingDraftProvider($captured), $this->receivablesStub())
+            ->createMailDraft(
+                new Request('POST', '/news/' . $event['article'] . '/form/responses/mail-draft', [], [
+                    '_csrf_token' => CsrfGuard::generateToken(),
+                    'audience' => 'all',
+                ], [], []),
+                ['id' => (string) $event['article']]
+            );
+
+        $this->assertSame('Réponses — Souper', $captured['subject']);
+        $this->assertStringContainsString('{{QR du billet}}', (string) $captured['body']);
+        $this->assertStringNotContainsString('QR de paiement', (string) $captured['body']);
+    }
+
+    /**
+     * Issue #1630: « ceux qui n'ont pas payé » is those with a receivable
+     * that still expects money. A response without one, or one waived,
+     * would get a reminder with empty values and a QR answering 404; a
+     * partial payment stays in, with what is left. The dialog's count
+     * follows the same rule.
+     */
+    public function testTheUnpaidAudienceIsOnlyWhatIsStillOwed(): void
+    {
+        $event = $this->crossedEvent();
+        $this->responseRepository->create(
+            $event['form'], null, null, 'gratuit@test.com', [], null, null
+        );
+        AuthSession::login($this->chiefAccountId, 'chief@test.com', 'chief');
+
+        $receivables = $this->createStub(\Modules\Finance\Api\ExpectedReceivableInterface::class);
+        $receivables->method('getReceivableStatus')->willReturnCallback(
+            static fn (int $id): array => match ($id) {
+                12 => ['amount_due' => 3000, 'amount_received' => 1000, 'status' => 'partial'],
+                14 => ['amount_due' => 3000, 'amount_received' => 0, 'status' => 'waived'],
+                default => ['amount_due' => 3000, 'amount_received' => 3000, 'status' => 'paid'],
+            }
+        );
+        $receivables->method('getReceivableStanding')->willReturnCallback(
+            static fn (string $source, int $id): ?\Modules\Finance\Api\ReceivableStanding => $id === 12
+                ? new \Modules\Finance\Api\ReceivableStanding(3000, 1000, 0, 0, 2000, 'partial', 7)
+                : null
+        );
+        $receivables->method('paymentQrUrl')->willReturnCallback(
+            static fn (string $source, int $id, string $base): string => $base . '/finance/qr/' . $id . '/jeton'
+        );
+
+        $captured = [];
+        $controller = $this->formControllerWithMassMail($this->recordingDraftProvider($captured), $receivables);
+        $controller->createMailDraft(
+            new Request('POST', '/news/' . $event['article'] . '/form/responses/mail-draft', [], [
+                '_csrf_token' => CsrfGuard::generateToken(),
+                'audience' => 'unpaid',
+            ], [], []),
+            ['id' => (string) $event['article']]
+        );
+
+        $this->assertSame(['delvaux@test.com'], array_column($captured['rows'], 'email'));
+        // Somebody who paid a third is asked for the rest, not the whole.
+        $this->assertSame('20,00 €', $captured['rows'][0]['values']['Reste à payer']);
+        $this->assertSame('https://example.be/finance/qr/12/jeton', $captured['rows'][0]['values']['QR de paiement']);
+
+        $body = (string) $controller
+            ->responses(
+                new Request('GET', '/news/' . $event['article'] . '/form/responses', [], [], [], []),
+                ['id' => (string) $event['article']]
+            )
+            ->getBody();
+        $this->assertStringContainsString("Seulement ceux qui n'ont pas fini de payer (1)", $body);
+        $this->assertStringContainsString('Le brouillon est alors un rappel de paiement', $body);
+    }
+
+    /**
      * The choice decides WHO receives, never WHAT is available: every
      * column is a variable on both audiences (§29.2, IT-03).
      */
