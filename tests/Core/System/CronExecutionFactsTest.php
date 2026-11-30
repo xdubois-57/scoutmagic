@@ -122,6 +122,34 @@ class CronExecutionFactsTest extends TestCase
         $this->assertNull(self::facts(1_800_000_000)->runtime, 'an older measurement has none');
     }
 
+    /**
+     * Issue #1528, PR #1645 review: whether the cron reads a received PDF in
+     * a child process is what the reader itself decides, stored and read
+     * back; a row stored before it existed reads as not measured.
+     */
+    public function testWhetherPdfsAreReadInAChildIsStoredAndReadBack(): void
+    {
+        CronExecutionFacts::recordIfDue(
+            $this->repository,
+            1_800_000_000,
+            static fn(int $now): CronExecutionFacts => new CronExecutionFacts(
+                $now, 'cli', true, true, 'exec', 'code 0', null, null, true, 'none', null, false
+            )
+        );
+
+        $this->assertFalse($this->read()?->pdfTextIsolated);
+        $this->assertContains(
+            'PDF reçus lus dans un processus séparé (PHP du cron) : NON',
+            $this->read()?->report() ?? []
+        );
+        $this->assertNull(self::facts(1_800_000_000)->pdfTextIsolated, 'an older measurement has none');
+        $this->assertSame(
+            (new \Core\File\PdfTextExtractor())->isolates(),
+            CronExecutionFacts::probe(1_800_000_000)->pdfTextIsolated,
+            'the probe asks the reader itself'
+        );
+    }
+
     /** The probe measures this very process: the cron's PHP_VERSION, exactly. */
     public function testTheProbeRecordsThisProcesssExactPhpVersion(): void
     {

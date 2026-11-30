@@ -498,9 +498,11 @@ final class HostHealth
      * Whether the cron reads PDFs in a child process (issue #1528). The
      * documents read there arrive by e-mail, from anybody, and a PDF can be
      * built to kill the parser; in a child it costs the child, in the cron
-     * it would cost the pass. The child needs `proc_open` from the cron's
-     * PHP — the same fact the compression line reads — and the PHP command
-     * line the cron runs under. **Not blocking**: without it the reading
+     * it would cost the pass. Read from what the cron measured with the
+     * reader itself (`CronExecutionFacts::$pdfTextIsolated`,
+     * `PdfTextExtractor::isolates()`): `proc_open` allowed and a PHP
+     * command line seen running the worker — `proc_open` alone said green
+     * where the reading was not isolated (PR #1645 review). **Not blocking**: without it the reading
      * happens in the pass with decompression bounded, the maintainer's
      * choice; what stays uncontained is a PDF that recurses without end.
      */
@@ -509,10 +511,13 @@ final class HostHealth
         $consequence = 'Sans proc_open, le texte des PDF reçus par e-mail est lu dans la tâche planifiée elle-même, '
             . 'avec une décompression bornée : un PDF piégé pour boucler sans fin peut encore arrêter un passage '
             . 'du cron et retarder les tâches qui le suivent.';
-        $ask = 'Retirer proc_open de la liste disable_functions du PHP du cron (PHP en ligne de commande).';
+        $ask = 'Retirer proc_open de la liste disable_functions du PHP du cron (PHP en ligne de commande), et '
+            . 'vérifier que ce PHP peut lancer la commande php du même serveur.';
         $cron = $facts->cronExecution;
 
-        if ($cron === null || !$cron->pdfMeasured()) {
+        // Includes a measurement stored before #1528: it will repeat within
+        // ten minutes, so this is not a verdict.
+        if ($cron === null || $cron->pdfTextIsolated === null) {
             return new HostCheck(
                 'pdf_text_isolation',
                 'Lecture isolée des PDF reçus',
@@ -524,12 +529,19 @@ final class HostHealth
         }
 
         $when = ' — vérifiée ' . self::ago($cron->probedAt, $facts->measuredAt);
-        if (!$cron->pdfProcOpen) {
+        // What the reader itself decides (PdfTextExtractor::isolates(), PR
+        // #1645 review): proc_open allowed is not enough — a PHP command
+        // line must be found and seen running the worker.
+        if ($cron->pdfTextIsolated === false) {
             return new HostCheck(
                 'pdf_text_isolation',
                 'Lecture isolée des PDF reçus',
                 HostCheck::STATE_DEGRADED,
-                'Lecture dans la tâche planifiée : la fonction proc_open est désactivée pour le PHP du cron' . $when,
+                $cron->pdfProcOpen === false
+                    ? 'Lecture dans la tâche planifiée : la fonction proc_open est désactivée pour le PHP du cron'
+                        . $when
+                    : 'Lecture dans la tâche planifiée : aucun PHP en ligne de commande n\'a pu lire un PDF à part'
+                        . $when,
                 $consequence,
                 $ask
             );

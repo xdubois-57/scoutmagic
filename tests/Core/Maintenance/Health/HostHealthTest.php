@@ -49,7 +49,7 @@ final class HostHealthTest extends TestCase
         $checks = HostHealth::checks($this->facts(
             cron: new CronStatus(CronStatus::STATE_NEVER, null, null, null, self::NOW),
             shellWorks: false,
-            cronExecution: self::cron(works: false, pdfProcOpen: false),
+            cronExecution: self::cron(works: false, pdfProcOpen: false, pdfTextIsolated: false),
             zipEncryption: false,
             sodium: false,
             gd: false,
@@ -324,8 +324,16 @@ final class HostHealthTest extends TestCase
     public function testThePdfTextIsolationLineFollowsTheCronsProcOpen(): void
     {
         $isolated = $this->line('pdf_text_isolation', $this->facts(cronExecution: self::cron(pdfProcOpen: true)));
-        $inPass = $this->line('pdf_text_isolation', $this->facts(cronExecution: self::cron(pdfProcOpen: false)));
+        $inPass = $this->line('pdf_text_isolation', $this->facts(
+            cronExecution: self::cron(pdfProcOpen: false, pdfTextIsolated: false)
+        ));
         $never = $this->line('pdf_text_isolation', $this->facts(defaultCron: false));
+        $legacy = $this->line('pdf_text_isolation', $this->facts(cronExecution: self::cron(pdfTextIsolated: null)));
+        // PR #1645 review: proc_open allowed, but no PHP command line ran
+        // the worker — the reading is in the pass, and the line says so.
+        $noWorker = $this->line('pdf_text_isolation', $this->facts(
+            cronExecution: self::cron(pdfProcOpen: true, pdfTextIsolated: false)
+        ));
 
         $this->assertSame(HostCheck::STATE_OK, $isolated->state);
         $this->assertStringContainsString('processus séparé', $isolated->status);
@@ -334,6 +342,10 @@ final class HostHealthTest extends TestCase
         $this->assertStringContainsString('boucler sans fin', $inPass->consequence);
         $this->assertSame(HostCheck::STATE_DEGRADED, $never->state);
         $this->assertStringContainsString('Pas encore vérifiée', $never->status);
+        $this->assertSame(HostCheck::STATE_DEGRADED, $legacy->state);
+        $this->assertStringContainsString('Pas encore vérifiée', $legacy->status);
+        $this->assertSame(HostCheck::STATE_DEGRADED, $noWorker->state);
+        $this->assertStringContainsString('aucun PHP en ligne de commande', $noWorker->status);
     }
 
     public function testTheInstallationAdviceForPdfIsWrittenOnceAndOnlyHere(): void
@@ -508,7 +520,8 @@ final class HostHealthTest extends TestCase
         ?string $ffprobe = '/usr/bin/ffprobe',
         int $probedAt = self::NOW - 30,
         ?bool $pdfProcOpen = true,
-        ?string $pdfBackend = 'ghostscript'
+        ?string $pdfBackend = 'ghostscript',
+        ?bool $pdfTextIsolated = true
     ): CronExecutionFacts {
         return new CronExecutionFacts(
             $probedAt,
@@ -520,7 +533,9 @@ final class HostHealthTest extends TestCase
             $works ? $ffmpeg : null,
             $works ? $ffprobe : null,
             $pdfProcOpen,
-            $pdfBackend
+            $pdfBackend,
+            null,
+            $pdfTextIsolated
         );
     }
 
