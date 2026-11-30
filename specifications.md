@@ -4216,7 +4216,7 @@ Les lignes d'un même fichier gardent le lien entre elles : une ligne de suivi p
 Un parent dit « j'ai payé le 3 » : le support doit pouvoir lire si un relevé couvrant le 3 a été importé, par qui, ce qu'il a écarté, et qui a touché aux imputations depuis. Le journal (module `finance`, chaque ligne au nom du compte qui agit) écrit :
 
 - **un import réussi** (`statement_imported`, info) : l'identifiant de dépôt, les comptes alimentés, le nombre de lignes nouvelles et déjà présentes, et les comptes écartés **comptés par raison** ;
-- **un import refusé** (`statement_import_refused`, avertissement) : la raison seule, parmi un ensemble fermé — format non reconnu, fichier invalide, date hors année scoute, solde de départ manquant, solde saisi à tort ;
+- **un import refusé** (`statement_import_refused`, avertissement) : la raison seule, parmi un ensemble fermé — format non reconnu, fichier invalide, date hors année scoute, solde après relevé manquant, solde saisi à tort ;
 - **une étape après l'import qui a échoué** (`statement_import_followup_failed`, erreur) : l'import, le compte, l'étape et la classe de l'erreur ;
 - **chaque geste sur une imputation** (`allocation_changed`, info) : rattacher, répartir, détacher, abandonner, marquer à rembourser, imputer un trop-perçu ailleurs, déclarer sans créance — le mouvement, la créance et le montant en centimes. Un geste refusé n'écrit rien ;
 - **« Notifier les familles »** (`campaign_families_notified`, info) : la campagne et le nombre de comptes prévenus.

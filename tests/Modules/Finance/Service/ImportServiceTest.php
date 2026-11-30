@@ -304,6 +304,57 @@ class ImportServiceTest extends TestCase
     }
 
     /**
+     * Issue #1510: the form asks for « Solde après ce relevé », and the code
+     * puts the balance point at the day of the file's last line — so a
+     * refusal that asked for the « solde de départ » sent the treasurer to
+     * type the opening balance, and every balance of the account was then
+     * off by the statement's total. The refusal speaks the field's own
+     * words, and says which field.
+     */
+    public function testTheRefusalForAMissingBalanceUsesTheWordsOfTheField(): void
+    {
+        $this->parserFactory->ibans = ['BE00000000000001'];
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-01', -10.0, 'Achat')];
+
+        $message = $this->refusalMessage(null);
+
+        $this->assertStringContainsString('Le solde après ce relevé est obligatoire', $message);
+        $this->assertStringContainsString('« Solde après ce relevé »', $message);
+        $this->assertStringNotContainsStringIgnoringCase('solde de départ', $message);
+        $this->assertStringNotContainsStringIgnoringCase("solde d'ouverture", $message);
+    }
+
+    /** The other refusals that point at the field name it by its real label too. */
+    public function testTheRefusalForABalanceTypedByMistakeNamesTheFieldByItsLabel(): void
+    {
+        $this->parserFactory->ibans = ['BE00000000000001'];
+        $this->checkpointRepository->create($this->account->id, '2026-09-01', 0.0, 'manual');
+        $this->parserFactory->lines = [$this->line('R1', '2026-10-01', -10.0, 'Achat')];
+
+        $message = $this->refusalMessage(10.0);
+
+        $this->assertStringContainsString('« Solde après ce relevé »', $message);
+        $this->assertStringNotContainsString('champ « Solde »', $message);
+    }
+
+    private function refusalMessage(?float $typed): string
+    {
+        try {
+            $this->service->import(
+                'bnp',
+                $this->tmpCsvFile(),
+                'releve.csv',
+                $typed,
+                1,
+                static fn (): bool => true
+            );
+        } catch (StatementImportRefused $e) {
+            return $e->getMessage();
+        }
+        $this->fail('the file was not refused');
+    }
+
+    /**
      * @param \Closure(self): void $arrange
      */
     #[\PHPUnit\Framework\Attributes\DataProvider('refusalProvider')]

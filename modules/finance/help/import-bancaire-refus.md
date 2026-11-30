@@ -32,8 +32,10 @@ pas été importées, et dit pourquoi :
   relevé. La page nomme les dates et l'année manquante ; celle-ci se
   prépare depuis la page « Année scoute ». Si les dates vous semblent
   fausses, c'est le fichier qu'il faut vérifier.
-- **Le solde de départ manque** au premier import d'un compte, pour un
-  fichier qui ne le donne pas (CSV BNP).
+- **Le solde après ce relevé manque** au premier import d'un compte, pour un
+  fichier qui ne le donne pas (CSV BNP). Saisissez-le dans le champ
+  « Solde après ce relevé » : c'est le solde final de l'extrait, celui qui suit
+  la dernière opération, et non le solde d'ouverture.
 - **Un solde saisi alors qu'il n'a pas lieu d'être** : le fichier le donne
   déjà (CODA), il couvre plusieurs comptes, ou le compte a déjà un solde de
   référence. Laissez le champ vide.
