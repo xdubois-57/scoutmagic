@@ -183,7 +183,7 @@ class StayFromMailService
             'aucun terrain connu ne correspond, et aucun nom de lieu n\'a pu être lu dans le message',
         self::SKIP_REFUSED => 'la création du séjour a été refusée',
         self::SKIP_SENDER_UNVERIFIED =>
-            'l\'expéditeur n\'a pas été vérifié par le serveur de réception et n\'est le contact d\'aucun séjour — '
+            'l\'expéditeur n\'a pas été vérifié par le serveur de réception — '
             . 'le message reste au tri, où « Créer un camp depuis ce message » reste possible',
         self::SKIP_DAILY_CAP =>
             'le plafond de séjours créés automatiquement en 24 heures est atteint — '
@@ -201,11 +201,11 @@ class StayFromMailService
     public const SKIP_REFUSED = 'refused';
 
     /**
-     * A sender nobody vouched for, and no contact of any stay (issue
-     * #1519): anyone who learns the camps box's address would otherwise
-     * fill the list of places, have a model read their text, and send the
-     * animateurs a notification. Decided by the consumer, which knows the
-     * contacts; journalled here with the others.
+     * A sender nobody vouched for (issue #1519): anyone who learns the
+     * camps box's address would otherwise fill the list of places, have a
+     * model read their text, and send the animateurs a notification — a
+     * known contact's address written in `From:` included. Decided by the
+     * consumer; journalled here with the others.
      */
     public const SKIP_SENDER_UNVERIFIED = 'sender_unverified';
 

@@ -58,9 +58,10 @@ Un message qui annonce des dates sans ambiguïté peut devenir un séjour.
 
 **Automatiquement**, si la configuration l'autorise : le séjour est créé
 « à confirmer » sous un terrain que le site reconnaît déjà, et le message
-est classé dessous. Seulement pour un expéditeur vérifié ou déjà contact
-d'un séjour, et au plus cinq séjours par 24 heures, le suivant étant
-réessayé plus tard ; sinon le message attend sur l'écran. **Le nom d'expéditeur ne baptise jamais un terrain.**
+est classé dessous. Seulement pour un expéditeur vérifié, et au plus
+cinq séjours par 24 heures, le suivant étant réessayé plus tard ; sinon
+le message attend sur l'écran. **Le nom d'expéditeur ne baptise jamais
+un terrain.**
 
 Un terrain inconnu n'est créé que si le module d'intelligence artificielle
 est actif : son nom est alors **lu dans le message**, avec la consigne de

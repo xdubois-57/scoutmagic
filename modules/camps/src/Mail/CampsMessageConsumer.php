@@ -646,13 +646,13 @@ class CampsMessageConsumer implements
             return AnalysisResult::nothing();
         }
 
-        // Only a sender the receiving server vouched for, or one the unit
-        // already deals with — a contact of one of its stays (issue
-        // #1519). Anybody else who learns the box's address would fill the
-        // list of places, have the model read their text and notify the
-        // animateurs; their message waits in the triage instead, where
+        // Only a sender the receiving server vouched for (issue #1519).
+        // Anybody else who learns the box's address would fill the list of
+        // places, have the model read their text and notify the animateurs
+        // — writing a known contact's address in `From:` included, which
+        // costs nothing. Their message waits in the triage instead, where
         // « Créer un camp depuis ce message » is a person's decision.
-        if ($message->senderUnverified() && !$this->wasContactOfAStayWhenReceived($message)) {
+        if ($message->senderUnverified()) {
             $this->stayFromMail->journalSkip($message->id, StayFromMailService::SKIP_SENDER_UNVERIFIED);
 
             return AnalysisResult::nothing();
@@ -971,37 +971,6 @@ class CampsMessageConsumer implements
         }
 
         return $sentAt >= $from && $sentAt <= $to;
-    }
-
-    /**
-     * Whether the sender was already the contact of a stay when the message
-     * arrived — the non-retroactive rule of `campIdsForSender()` (issue
-     * #1519): adding the address later, then « Relancer l'analyse », must
-     * not turn an old message into a stay.
-     *
-     * **Against the reception time, never `sentAt`.** This is only asked of
-     * a sender nobody vouched for, whose `Date:` says whatever they wrote:
-     * a message dated 2099 would pass under any contact. No reception time
-     * — a message built by hand — is no answer, and no creation.
-     */
-    private function wasContactOfAStayWhenReceived(InboundMessage $message): bool
-    {
-        if (trim($message->fromEmail) === '' || $message->receivedAt === null) {
-            return false;
-        }
-
-        $stmt = $this->pdo->prepare(
-            'SELECT 1 FROM camp_contacts WHERE email_blind_index = ? AND updated_at <= ? LIMIT 1'
-        );
-        $stmt->execute([
-            $this->encryption->blindIndex(
-                EncryptionService::normalizeEmailForIndex($message->fromEmail),
-                'camp_contacts.email'
-            ),
-            $message->receivedAt->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d H:i:s'),
-        ]);
-
-        return $stmt->fetchColumn() !== false;
     }
 
     /**
