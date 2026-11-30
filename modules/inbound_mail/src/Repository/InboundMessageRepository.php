@@ -679,10 +679,11 @@ class InboundMessageRepository
         $stmt = $this->pdo->prepare(
             'SELECT id FROM inbound_messages
               WHERE stored_analysis_at IS NULL
+                AND (stored_analysis_not_before IS NULL OR stored_analysis_not_before <= ?)
            ORDER BY id ASC
               LIMIT ' . max(1, $limit)
         );
-        $stmt->execute();
+        $stmt->execute([date('Y-m-d H:i:s')]);
 
         return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
     }
@@ -779,7 +780,8 @@ class InboundMessageRepository
         // (#172).
         $stmt = $this->pdo->prepare(
             'UPDATE inbound_messages
-                SET stored_analysis_at = NULL, stored_analysis_attempts = 0
+                SET stored_analysis_at = NULL, stored_analysis_attempts = 0,
+                    stored_analysis_not_before = NULL, stored_analysis_deferrals = 0
               WHERE id IN (' . $placeholders . ')'
         );
         $stmt->execute(array_map('intval', array_values($messageIds)));
@@ -830,6 +832,40 @@ class InboundMessageRepository
     }
 
     /**
+     * Put one message back in the deferred pass's queue, not before
+     * $notBefore, at most `$maxDeferrals` times in its life (issue #1519).
+     *
+     * A consumer that answered « pas maintenant » — the camps' daily
+     * ceiling on stays created from mail — read the message and declined
+     * to act yet. That is no failed reading, so it gives back the attempt
+     * the pass just counted and spends a budget of its own instead: a
+     * ceiling that never lifts must not keep a message in the queue for
+     * ever, and must not use up the retries an OCR outage is owed.
+     *
+     * @return bool whether the message was queued — false when its budget
+     *              is spent, which is the caller's cue to say so
+     */
+    public function deferStoredAnalysis(int $messageId, \DateTimeImmutable $notBefore, int $maxDeferrals): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE inbound_messages
+                SET stored_analysis_at = NULL,
+                    stored_analysis_not_before = ?,
+                    stored_analysis_deferrals = stored_analysis_deferrals + 1,
+                    stored_analysis_attempts = CASE WHEN stored_analysis_attempts > 0
+                                                    THEN stored_analysis_attempts - 1 ELSE 0 END
+              WHERE id = ? AND stored_analysis_deferrals < ?'
+        );
+        $stmt->execute([
+            $notBefore->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d H:i:s'),
+            $messageId,
+            $maxDeferrals,
+        ]);
+
+        return $stmt->rowCount() > 0;
+    }
+
+    /**
      * Offer every stored message to the deferred pass again — the manual
      * « Réanalyser le courrier conservé ».
      *
@@ -844,7 +880,8 @@ class InboundMessageRepository
     public function queueAllForStoredAnalysis(): int
     {
         $stmt = $this->pdo->query(
-            'UPDATE inbound_messages SET stored_analysis_at = NULL, stored_analysis_attempts = 0'
+            'UPDATE inbound_messages SET stored_analysis_at = NULL, stored_analysis_attempts = 0,
+                    stored_analysis_not_before = NULL, stored_analysis_deferrals = 0'
         );
 
         return $stmt === false ? 0 : $stmt->rowCount();

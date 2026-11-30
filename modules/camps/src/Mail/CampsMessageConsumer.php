@@ -358,7 +358,8 @@ class CampsMessageConsumer implements
      * recognised on its own. And the unattributed mail is offered to this
      * module again straight away: the rest of the thread just became
      * attributable. An earlier message from that address did not — a
-     * contact counts only for the mail sent after it (issue #1519). Bounded, and only ever inside a request — a manual association
+     * contact counts only for the mail sent after it (issue #1519).
+     * Bounded, and only ever inside a request — a manual association
      * never happens during a synchronisation. The rules only: the deferred
      * pass keeps its marker and its attempts, because that marker is the
      * message's and not this module's — resetting it would hand every
@@ -645,7 +646,25 @@ class CampsMessageConsumer implements
             return AnalysisResult::nothing();
         }
 
+        // Only a sender the receiving server vouched for (issue #1519).
+        // Anybody else who learns the box's address would fill the list of
+        // places, have the model read their text and notify the animateurs
+        // — writing a known contact's address in `From:` included, which
+        // costs nothing. Their message waits in the triage instead, where
+        // « Créer un camp depuis ce message » is a person's decision.
+        if ($message->senderUnverified()) {
+            $this->stayFromMail->journalSkip($message->id, StayFromMailService::SKIP_SENDER_UNVERIFIED);
+
+            return AnalysisResult::nothing();
+        }
+
         $campId = $this->stayFromMail->createFrom($message);
+        // The daily ceiling is no answer about the message (issue #1519):
+        // the deferred pass comes back once it frees a place.
+        $ceilingLifts = $campId === null ? $this->stayFromMail->dailyCeilingLiftsFor($message) : null;
+        if ($ceilingLifts !== null) {
+            return AnalysisResult::retryAfter($ceilingLifts);
+        }
         if ($campId === null) {
             // « Rien » and « je n'ai pas pu lire » are different answers,
             // and until #172 they were the same one. A booking contract

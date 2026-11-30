@@ -90,6 +90,9 @@ class CampsMailNotifierTest extends TestCase
             $this->anything(),
             $this->callback(static fn(array $payload): bool
                 => str_contains($payload['body'], '« Mozet, juillet 2026 » a été créé « à confirmer »')
+                    // A fixed title (issue #1519): what the stay is called
+                    // never reaches the line a phone shows first.
+                    && $payload['title'] === 'Un séjour a été créé depuis un message'
                     && $payload['url'] === '/chefs/camps/sejours/1')
         );
 

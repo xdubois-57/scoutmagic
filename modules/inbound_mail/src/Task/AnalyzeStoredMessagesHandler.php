@@ -89,6 +89,14 @@ class AnalyzeStoredMessagesHandler implements TaskHandlerInterface
      */
     public const MAX_ANALYSIS_ATTEMPTS = 3;
 
+    /**
+     * How many times one message may be asked again later — « pas
+     * maintenant », `AnalysisResult::retryAfter()` (issue #1519). A week of
+     * daily ceilings: past that, the ceiling is not the reason, and a
+     * person decides from the triage.
+     */
+    public const MAX_DEFERRALS = 7;
+
     public function __construct(
         private ?MessageConsumerRegistry $consumerRegistry = null,
         /**
@@ -185,7 +193,14 @@ class AnalyzeStoredMessagesHandler implements TaskHandlerInterface
             // an answer, and nothing that found none. The repository
             // enforces the budget; a false answer means it is spent, which
             // is the last moment anybody can be told (#172).
-            if (self::anyReadingFailed($results)) {
+            $retryAfter = self::latestRetryAfter($results);
+            if ($retryAfter !== null && !self::anyReadingFailed($results)) {
+                if ($messages->deferStoredAnalysis($messageId, $retryAfter, self::MAX_DEFERRALS)) {
+                    $requeued++;
+                } else {
+                    $this->analysisJournal?->deferralGivenUp($messageId, self::MAX_DEFERRALS);
+                }
+            } elseif (self::anyReadingFailed($results)) {
                 if ($messages->requeueStoredAnalysis($messageId, self::MAX_ANALYSIS_ATTEMPTS)) {
                     $requeued++;
                 } else {
@@ -198,6 +213,23 @@ class AnalyzeStoredMessagesHandler implements TaskHandlerInterface
         // already wrote one for each of these, and this pass exists to say
         // whether the *content* reading added anything.
         $this->analysisJournal?->storedPassDone($examined, $linked, $proposed, $requeued, $filed);
+    }
+
+    /**
+     * The latest time a consumer asked to be asked again, or null.
+     *
+     * @param array<string, \Modules\InboundMail\Api\AnalysisResult> $results
+     */
+    private static function latestRetryAfter(array $results): ?\DateTimeImmutable
+    {
+        $latest = null;
+        foreach ($results as $result) {
+            if ($result->retryAfter !== null && ($latest === null || $result->retryAfter > $latest)) {
+                $latest = $result->retryAfter;
+            }
+        }
+
+        return $latest;
     }
 
     /**

@@ -75,6 +75,8 @@ class InboundMailTestHelper
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             stored_analysis_at TEXT,
             stored_analysis_attempts INTEGER NOT NULL DEFAULT 0,
+            stored_analysis_not_before TEXT NULL,
+            stored_analysis_deferrals INTEGER NOT NULL DEFAULT 0,
             is_bulk INTEGER NOT NULL DEFAULT 0,
             direction TEXT NOT NULL DEFAULT \'received\',
             sender_verified INTEGER NOT NULL DEFAULT 0,

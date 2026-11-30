@@ -257,6 +257,68 @@ class AnalyzeStoredMessagesHandlerTest extends TestCase
         );
     }
 
+    // ── « Pas maintenant » (issue #1519) ────────────────────────────────
+
+    /**
+     * A consumer that declines to act yet — the camps' daily ceiling — gets
+     * the message back, and not before the time it named.
+     */
+    public function testAMessageAskedAboutLaterComesBackAtThatTimeAndNotBefore(): void
+    {
+        $messageId = $this->storeMessage('later@mail');
+        $later = new FakeMessageConsumer(
+            'camps',
+            null,
+            fn(): AnalysisResult => AnalysisResult::retryAfter(new \DateTimeImmutable('+2 hours'))
+        );
+
+        $this->runPass($later);
+
+        $this->assertSame([], $this->messages->findMessagesAwaitingStoredAnalysis(10), 'not before the time named');
+        $this->pdo->exec(
+            "UPDATE inbound_messages SET stored_analysis_not_before = '2000-01-01 00:00:00' WHERE id = " . $messageId
+        );
+        $this->assertSame([$messageId], $this->messages->findMessagesAwaitingStoredAnalysis(10), 'and then again');
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query('SELECT stored_analysis_attempts FROM inbound_messages WHERE id = ' . $messageId)
+                ->fetchColumn(),
+            'a deferral spends none of the retries an OCR outage is owed'
+        );
+    }
+
+    /** A ceiling that never lifts does not keep a message in the queue for ever. */
+    public function testTheDeferralsAreBoundedAndSaySo(): void
+    {
+        $messageId = $this->storeMessage('never@mail');
+        $later = new FakeMessageConsumer(
+            'camps',
+            null,
+            fn(): AnalysisResult => AnalysisResult::retryAfter(new \DateTimeImmutable('-1 minute'))
+        );
+
+        for ($pass = 0; $pass <= AnalyzeStoredMessagesHandler::MAX_DEFERRALS; $pass++) {
+            $this->runPass($later);
+        }
+
+        $this->assertSame([], $this->messages->findMessagesAwaitingStoredAnalysis(10));
+        $context = json_decode(
+            (string) $this->journalEntry('inbound_stored_analysis_deferral_given_up')['context'],
+            true,
+            512,
+            JSON_THROW_ON_ERROR
+        );
+        $this->assertSame(AnalyzeStoredMessagesHandler::MAX_DEFERRALS, $context['deferrals']);
+
+        $this->messages->queueForStoredAnalysis([$messageId]);
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query('SELECT stored_analysis_deferrals FROM inbound_messages WHERE id = ' . $messageId)
+                ->fetchColumn(),
+            '« Relancer l\'analyse » gives a fresh budget'
+        );
+    }
+
     public function testAConsumerThatThrowsWhileFilingIsSaidSoRatherThanSwallowed(): void
     {
         // The stay exists and its contract was not filed. Nothing else in
