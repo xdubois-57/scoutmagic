@@ -173,15 +173,19 @@ final class RestoreArchiveCheckTest extends TestCase
     {
         $path = $this->tempPath();
         $derivation = PortableKeys::newDerivation();
-        $password = PortableKeys::derive(self::PASSPHRASE, $derivation)->archivePassword();
+        $keys = PortableKeys::derive(self::PASSPHRASE, $derivation);
+        $password = $keys->archivePassword();
 
         $zip = new \ZipArchive();
         $zip->open($path, \ZipArchive::CREATE);
-        $zip->addFromString(PortableManifest::MEMBER, (string) json_encode([
-            'format' => PortableManifest::FORMAT,
-            'format_version' => PortableManifest::FORMAT_VERSION,
-            'scoutmagic_version' => '2.4.1',
-        ]));
+        $zip->addFromString(PortableManifest::MEMBER, \Core\Maintenance\Portable\SecretEnvelope::seal(
+            (string) json_encode([
+                'format' => PortableManifest::FORMAT,
+                'format_version' => PortableManifest::FORMAT_VERSION,
+                'scoutmagic_version' => '2.4.1',
+            ]),
+            $keys->envelopeKey()
+        ));
         $zip->setEncryptionName(PortableManifest::MEMBER, \ZipArchive::EM_AES_256, $password);
         $zip->setArchiveComment(PortableKeys::comment($derivation, PortableHints::sample('2.4.1')));
         $zip->close();

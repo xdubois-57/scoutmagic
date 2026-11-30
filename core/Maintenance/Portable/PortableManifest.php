@@ -59,8 +59,30 @@ final class PortableManifest
      * with its SHA-256 and size, so an entry added without the passphrase
      * is one the manifest does not name. Archives of format 2 are refused
      * with a sentence of their own ({@see FORMAT_VERSION_WITHOUT_FILE_DIGESTS}).
+     *
+     * 4 (#1521): the manifest member is no longer the JSON itself but the
+     * JSON sealed in a {@see SecretEnvelope} under the envelope key, like
+     * the secrets. The zip's own AES says who holds the passphrase, but the
+     * readers this site runs on do not check its authentication code, so
+     * the document every other check trusts is now authenticated by the
+     * envelope's own: a manifest altered by a single bit is refused.
+     * Archives of format 3 are refused with a sentence of their own
+     * ({@see FORMAT_VERSION_WITHOUT_SEALED_MANIFEST}) — the maintainer's
+     * choice, as for format 2.
      */
-    public const FORMAT_VERSION = 3;
+    public const FORMAT_VERSION = 4;
+
+    /**
+     * The last format whose manifest was the bare JSON, authenticated only
+     * by the zip's own encryption (issue #1521).
+     */
+    public const FORMAT_VERSION_WITHOUT_SEALED_MANIFEST = 3;
+
+    /** What a restore says to an archive of that format — the header check and the manifest's alike. */
+    public const REFUSED_WITHOUT_SEALED_MANIFEST = 'Cette sauvegarde portable a été faite par une version de '
+        . 'ScoutMagic antérieure au scellement de son manifeste : elle ne peut plus être restaurée. Rien n\'a été '
+        . 'modifié. Faites une nouvelle sauvegarde portable depuis le site d\'origine, s\'il est encore en '
+        . 'service.';
 
     /**
      * The last format whose `storage/` entries were not named: refused by
@@ -187,6 +209,17 @@ final class PortableManifest
      *         UTF-8, and an archive whose manifest is "false" is an archive
      *         nothing can ever read.
      */
+    /**
+     * The manifest as the archive carries it since format 4: the JSON,
+     * sealed under the envelope key (issue #1521).
+     *
+     * @throws \Core\Maintenance\BackupException
+     */
+    public function toSealed(string $envelopeKey): string
+    {
+        return SecretEnvelope::seal($this->toJson(), $envelopeKey);
+    }
+
     public function toJson(): string
     {
         $json = json_encode($this->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);

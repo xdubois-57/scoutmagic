@@ -301,7 +301,9 @@ final class SendRemoteBackupArchiveTest extends TestCase
         $json = $zip->getFromName(\Core\Maintenance\Portable\PortableManifest::MEMBER);
         $zip->close();
 
-        $decoded = is_string($json) ? json_decode($json, true) : null;
+        $decoded = is_string($json)
+            ? json_decode(\Core\Maintenance\Portable\SecretEnvelope::open($json, $keys->envelopeKey()), true)
+            : null;
         $this->assertIsArray($decoded, 'the archive carries no readable manifest');
 
         return $decoded;

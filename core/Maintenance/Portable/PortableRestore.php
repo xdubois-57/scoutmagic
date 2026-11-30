@@ -73,6 +73,10 @@ final class PortableRestore
      */
     public const RESTORED_FROM_SETTING = InstallationIdentityService::RESTORED_FROM_SETTING;
 
+    /** What a failed write of the file trees says, whatever the entry. */
+    private const EXTRACTION_FAILED = 'L\'extraction de la sauvegarde portable a échoué. Vérifiez l\'espace disque '
+        . 'et les droits sur le dossier du site.';
+
     /**
      * @param string $basePath the install root everything is written
      *        relative to — never the repository, and never derived from
@@ -376,13 +380,20 @@ final class PortableRestore
      *
      * `secrets/` and the manifest are excluded by
      * {@see PortableArchive::restorableEntries()} rather than deleted
-     * afterwards: `ZipArchive::extractTo()` takes the list of entries to
-     * write, and there is no un-writing one it has already written.
+     * afterwards: there is no un-writing an entry already written.
      *
-     * @param string[]|null $entries the vetted list, when the caller has
-     *        already obtained one — {@see apply()} does so before touching
-     *        the database, so that a refusal costs nothing. Null means vet
-     *        now, for a caller that extracts and nothing else.
+     * **Each entry is written by its index, to the path computed here**
+     * (issue #1521). `ZipArchive::extractTo()` took the vetted NAMES and
+     * found the entries itself, and wrote each under its raw name: an entry
+     * named `storage\x` beside the checked `storage/x` was compared as the
+     * one and written as the other. Reading the vetted index and writing
+     * the canonical path makes the file on disk the entry that was checked.
+     *
+     * @param array<int, string>|null $entries the vetted list, entry index
+     *        => canonical relative path, when the caller has already
+     *        obtained one — {@see apply()} does so before touching the
+     *        database, so that a refusal costs nothing. Null means vet now,
+     *        for a caller that extracts and nothing else.
      * @throws BackupException
      */
     public function extractFiles(PortableArchive $archive, ?array $entries = null): void
@@ -390,21 +401,65 @@ final class PortableRestore
         $entries ??= $this->plannedEntries($archive);
 
         // Whatever the guards above let through, no compiled template
-        // survives a restore (issue #1103) — a failed one included:
-        // extractTo() writes entry by entry and does not undo what it wrote
-        // before failing, hence the finally.
+        // survives a restore (issue #1103) — a failed one included: the
+        // entries are written one by one and nothing undoes those written
+        // before a failure, hence the finally.
         try {
-            // Every storage file was left out (PortableArchive::
-            // restorableEntries()): nothing to write, and extractTo() must
-            // not be handed an empty list.
-            if ($entries !== [] && !$archive->handle()->extractTo($this->basePath, $entries)) {
-                throw new BackupException(
-                    'L\'extraction de la sauvegarde portable a échoué. Vérifiez l\'espace disque et les droits '
-                    . 'sur le dossier du site.'
-                );
+            foreach ($entries as $index => $relativePath) {
+                $this->writeEntry($archive->handle(), $index, $relativePath);
             }
         } finally {
             CompiledTemplateCache::clear($this->basePath);
+        }
+    }
+
+    /**
+     * One vetted entry, written where its canonical name says — a directory
+     * created, a file copied in fixed-size pieces and bounded by the size
+     * its header declares, one byte past it refused.
+     *
+     * @throws BackupException
+     */
+    private function writeEntry(\ZipArchive $zip, int $index, string $relativePath): void
+    {
+        $target = $this->basePath . '/' . rtrim($relativePath, '/');
+        if (str_ends_with($relativePath, '/')) {
+            if (!is_dir($target) && !@mkdir($target, 0755, true) && !is_dir($target)) {
+                throw new BackupException(self::EXTRACTION_FAILED);
+            }
+
+            return;
+        }
+
+        $directory = dirname($target);
+        if (!is_dir($directory) && !@mkdir($directory, 0755, true) && !is_dir($directory)) {
+            throw new BackupException(self::EXTRACTION_FAILED);
+        }
+
+        $stat = $zip->statIndex($index);
+        $source = $zip->getStreamIndex($index);
+        if ($stat === false || $source === false) {
+            throw new BackupException(self::EXTRACTION_FAILED);
+        }
+        $declared = (int) $stat['size'];
+
+        $destination = @fopen($target, 'wb');
+        if ($destination === false) {
+            fclose($source);
+            throw new BackupException(self::EXTRACTION_FAILED);
+        }
+
+        $written = $declared > 0 ? @stream_copy_to_stream($source, $destination, $declared) : 0;
+        $overrun = @fread($source, 1);
+        fclose($source);
+        $closed = fclose($destination);
+
+        // The digest already refused a member longer than declared, before
+        // anything was written; this is the same rule at the one place a
+        // byte reaches the disk, so the two can never disagree.
+        if (!$closed || $written !== $declared || (is_string($overrun) && $overrun !== '')) {
+            @unlink($target);
+            throw new BackupException(self::EXTRACTION_FAILED);
         }
     }
 
@@ -416,7 +471,7 @@ final class PortableRestore
      * nothing but the zip's central directory, and so can be asked while
      * the installation being restored onto is still entirely intact.
      *
-     * @return string[]
+     * @return array<int, string> entry index => canonical relative path
      * @throws BackupException
      */
     private function plannedEntries(PortableArchive $archive): array

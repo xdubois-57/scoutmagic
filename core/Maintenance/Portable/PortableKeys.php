@@ -343,6 +343,9 @@ final class PortableKeys
         if ($version === PortableManifest::FORMAT_VERSION_WITHOUT_FILE_DIGESTS) {
             throw new BackupException(PortableManifest::REFUSED_WITHOUT_FILE_DIGESTS);
         }
+        if ($version === PortableManifest::FORMAT_VERSION_WITHOUT_SEALED_MANIFEST) {
+            throw new BackupException(PortableManifest::REFUSED_WITHOUT_SEALED_MANIFEST);
+        }
         if ($version !== PortableManifest::FORMAT_VERSION) {
             throw new BackupException(
                 'Cette sauvegarde portable a été écrite dans un format que cette version ne sait pas lire. '

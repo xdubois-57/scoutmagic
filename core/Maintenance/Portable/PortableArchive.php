@@ -123,6 +123,16 @@ final class PortableArchive
         }
 
         try {
+            // **Every entry name, before anything else is believed** (issue
+            // #1521). The checks below compare names, and the extraction
+            // writes by name; a name the filesystem may read differently
+            // from the way it is compared — a backslash, read as a separator
+            // on one system and as a character on another — or two entries
+            // that read as one, would let a file nobody checked land where
+            // a checked one was expected. Refused whole, and it costs the
+            // target nothing: the passphrase has not even been stretched.
+            self::assertEntryNamesSound($zip);
+
             // In clear, and necessarily so: the archive password is derived
             // from these parameters, so nothing the password protects could
             // carry them. PortableKeys::parseComment() is also what refuses
@@ -166,8 +176,8 @@ final class PortableArchive
                 );
             }
 
-            $json = $zip->getFromName(PortableManifest::MEMBER);
-            if ($json === false) {
+            $sealed = $zip->getFromName(PortableManifest::MEMBER);
+            if ($sealed === false) {
                 // The manifest is encrypted like every other member, so a
                 // wrong passphrase fails exactly here — on the first member
                 // read, before anything else has been attempted.
@@ -176,8 +186,15 @@ final class PortableArchive
                 );
             }
 
-            $manifest = json_decode($json, true);
-            if (!is_array($manifest) || ($manifest['format'] ?? null) !== PortableManifest::FORMAT) {
+            // **Sealed, and opened with the envelope key** (format 4, issue
+            // #1521). The zip's AES carries an authentication code that the
+            // libzip builds this site runs on do not check when reading, so
+            // a manifest that merely decrypts proves less than it seems:
+            // a byte changed in the archive can change a byte of the JSON.
+            // The envelope's GCM tag is checked, and every other check in
+            // this class rests on this document.
+            $manifest = self::openManifest($sealed, $keys->envelopeKey());
+            if (($manifest['format'] ?? null) !== PortableManifest::FORMAT) {
                 throw new BackupException('Le manifeste de cette sauvegarde portable est illisible.');
             }
             // Format 2 is ours, but from before every file was named in the
@@ -212,6 +229,86 @@ final class PortableArchive
         }
 
         return new self($zip, $keys, $manifest, $hints);
+    }
+
+    /**
+     * The manifest, from the sealed member — or the refusal that says why
+     * not. A format-3 archive carries the bare JSON, which no envelope
+     * opens: it is named as what it is rather than as a damaged archive.
+     *
+     * @return array<string, mixed>
+     * @throws BackupException
+     */
+    private static function openManifest(string $sealed, string $envelopeKey): array
+    {
+        try {
+            $json = SecretEnvelope::open($sealed, $envelopeKey);
+        } catch (BackupException $e) {
+            $bare = json_decode($sealed, true);
+            if (is_array($bare) && ($bare['format'] ?? null) === PortableManifest::FORMAT) {
+                throw new BackupException(
+                    ($bare['format_version'] ?? null) === PortableManifest::FORMAT_VERSION_WITHOUT_FILE_DIGESTS
+                        ? PortableManifest::REFUSED_WITHOUT_FILE_DIGESTS
+                        : PortableManifest::REFUSED_WITHOUT_SEALED_MANIFEST
+                );
+            }
+
+            throw new BackupException(
+                'Le manifeste de cette sauvegarde portable ne s\'ouvre pas avec cette phrase de passe : elle a été '
+                . 'modifiée ou endommagée. Rien n\'a été modifié. Restaurez une copie intacte.',
+                0,
+                $e
+            );
+        }
+
+        $manifest = json_decode($json, true);
+        if (!is_array($manifest)) {
+            throw new BackupException('Le manifeste de cette sauvegarde portable est illisible.');
+        }
+
+        return $manifest;
+    }
+
+    /**
+     * Refuses an archive with an entry whose raw name is not the one the
+     * filesystem will read, or two entries that read as one (issue #1521).
+     *
+     * A backslash, a NUL byte or any control character in a raw name is
+     * refused: the writer produces none, and a backslash is the case that
+     * mattered — `storage\core\x`, compared as `storage/core/x` and then
+     * extracted under its raw name, landed at the root of the installation
+     * on Linux and over the checked file on a system where `\` separates.
+     * Two entries with the same name are refused too: the checks look a
+     * name up and find one of them, the extraction would write the other.
+     *
+     * @throws BackupException
+     */
+    private static function assertEntryNamesSound(\ZipArchive $zip): void
+    {
+        $seen = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $name = $zip->getNameIndex($i, \ZipArchive::FL_UNCHANGED);
+            if ($name === false) {
+                throw new BackupException('Archive de sauvegarde illisible.');
+            }
+            if (str_contains($name, '\\') || preg_match('/[\x00-\x1F\x7F]/', $name) === 1) {
+                throw new BackupException(
+                    'Cette sauvegarde portable contient un fichier au nom invalide : elle a été modifiée après sa '
+                    . 'création. Rien n\'a été modifié. Restaurez une copie intacte.',
+                    0,
+                    new \RuntimeException('Portable entry with a non-canonical raw name at index ' . $i)
+                );
+            }
+            if (isset($seen[$name])) {
+                throw new BackupException(
+                    'Cette sauvegarde portable contient deux fois le même fichier : elle a été modifiée après sa '
+                    . 'création. Rien n\'a été modifié. Restaurez une copie intacte.',
+                    0,
+                    new \RuntimeException('Duplicate portable entry: ' . $name)
+                );
+            }
+            $seen[$name] = true;
+        }
     }
 
     /**
@@ -499,12 +596,25 @@ final class PortableArchive
 
         // Bounded by the declared size for the same reason the dump's copy
         // is: that number is the archive author's, and an entry may
-        // inflate far past what it claims. Reading further would cost time
-        // over bytes that cannot make the digest match anyway — a member
-        // longer than its header says already disagrees with the manifest.
+        // inflate far past what it claims.
         $context = hash_init('sha256');
-        hash_update_stream($context, $stream, $declared);
+        $read = $declared > 0 ? hash_update_stream($context, $stream, $declared) : 0;
+
+        // **And one byte past it** (issue #1521). The digest covers the
+        // declared length only, while an extraction writes whatever the
+        // entry decompresses to: an entry declaring 0 bytes hashed as the
+        // empty file and then wrote a thousand. A member whose content does
+        // not end where its header says is refused, whatever it declares.
+        $overrun = fread($stream, 1);
         fclose($stream);
+        if ($read !== $declared || (is_string($overrun) && $overrun !== '')) {
+            throw new BackupException(
+                'Cette sauvegarde portable est endommagée : un de ses fichiers ne fait pas la taille que '
+                . 'l\'archive annonce. Rien n\'a été modifié.',
+                0,
+                new \RuntimeException('Length mismatch for portable member: ' . $name)
+            );
+        }
 
         return hash_final($context);
     }
@@ -519,9 +629,11 @@ final class PortableArchive
      * member agree — which an author controlling both makes trivially true.
      *
      * **A member with no bytes is the one exception.** There is nothing to
-     * encrypt in it, libzip builds differ on whether they say so anyway,
-     * and what an empty member can carry is nothing; its digest is still
-     * checked against the encrypted manifest.
+     * encrypt in it, and libzip builds differ on whether they say so
+     * anyway. What it can carry is nothing only because
+     * {@see digestOfMember()} reads one byte past the declared size and
+     * refuses a member that has one (issue #1521): an entry declaring 0
+     * bytes while decompressing to more used to pass here.
      *
      * @throws BackupException
      */
@@ -660,11 +772,16 @@ final class PortableArchive
      * else.
      *
      * Returned as an explicit list rather than filtered afterwards, because
-     * `ZipArchive::extractTo()` takes one and there is no undoing an entry
-     * it has already written. See {@see RESTORED_TREE} for why the code
-     * trees in the archive are not among them.
+     * there is no undoing an entry already written. See
+     * {@see RESTORED_TREE} for why the code trees in the archive are not
+     * among them.
      *
-     * @return string[]
+     * **Keyed by the entry's index** (issue #1521): the restore writes each
+     * entry by its index, the one vetted here, to the canonical path given
+     * as its value — never by handing names back to `extractTo()`, which
+     * resolves a name to an entry on its own terms.
+     *
+     * @return array<int, string> entry index => canonical relative path
      * @throws BackupException
      */
     public function restorableEntries(): array
@@ -796,7 +913,7 @@ final class PortableArchive
                 throw new BackupException('Archive de sauvegarde trop volumineuse une fois décompressée.');
             }
 
-            $entries[] = (string) $stat['name'];
+            $entries[$i] = $name;
         }
 
         return $entries;
