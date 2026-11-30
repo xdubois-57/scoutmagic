@@ -339,7 +339,8 @@
       "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     },
     "/news/scan/{form_id}": {
-      "form_id": "1"
+      "form_id": "1",
+      "response_id": "1"
     },
     "/news/{id}": {
       "id": "1",

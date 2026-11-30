@@ -100,8 +100,10 @@ class ScanIntegrationTest extends TestCase
         AuthSession::logout();
     }
 
-    private function controller(?ExpectedReceivableInterface $receivables = null): ScanController
-    {
+    private function controller(
+        ?ExpectedReceivableInterface $receivables = null,
+        ?\Modules\News\Service\ResponseService $responseService = null
+    ): ScanController {
         return new ScanController(
             $this->twig,
             $this->articleService,
@@ -116,7 +118,8 @@ class ScanIntegrationTest extends TestCase
             $this->tickets,
             new DocumentPdfService(),
             $this->journalService,
-            'Test Unit'
+            'Test Unit',
+            $responseService
         );
     }
 
@@ -539,5 +542,212 @@ class ScanIntegrationTest extends TestCase
         // And the manual field stays visible, never folded behind the
         // camera: the scan is the comfort, the validation is the feature.
         $this->assertStringContainsString('id="news-scan-query"', $body);
+    }
+
+    // --- « Faire payer maintenant » (issue #1621) ---
+
+    /**
+     * A ticketed, paying event: account 7 on the form, and one booking
+     * whose receivable 55 still asks for 46 € with 4 € already in.
+     *
+     * @return array{0: int, 1: int} form id, response id
+     */
+    private function payingBooking(string $responseRoleMin = 'chief'): array
+    {
+        [, $formId] = $this->event('Souper spaghetti', true, '2026-03-14', $responseRoleMin);
+        $responseId = $this->booking($formId, 'Roskam', 'a@test.com', 3);
+        $this->pdo->exec('UPDATE news_forms SET finance_account_id = 7, finance_category_id = 9 WHERE id = ' . $formId);
+        $this->pdo->exec(
+            "UPDATE news_form_responses SET receivable_id = 55, structured_communication = '+++100/0000/00034+++'"
+            . ' WHERE id = ' . $responseId
+        );
+
+        return [$formId, $responseId];
+    }
+
+    /** What finance answers for receivable 55, through its Api\ only. */
+    private function receivables(int $remainingCents = 4600): ExpectedReceivableInterface
+    {
+        $receivables = $this->createStub(ExpectedReceivableInterface::class);
+        $receivables->method('getReceivableStanding')->willReturnCallback(
+            static fn(string $source, int $id): ?\Modules\Finance\Api\ReceivableStanding
+                => $source === 'news' && $id === 55
+                ? new \Modules\Finance\Api\ReceivableStanding(
+                    5000,
+                    5000 - $remainingCents,
+                    0,
+                    0,
+                    $remainingCents,
+                    $remainingCents > 0 ? 'partial' : 'paid'
+                )
+                : null
+        );
+        $receivables->method('getReceivableStatus')->willReturn(
+            ['amount_due' => 5000, 'amount_received' => 5000 - $remainingCents, 'status' => 'partial']
+        );
+
+        return $receivables;
+    }
+
+    private function responseService(ExpectedReceivableInterface $receivables): \Modules\News\Service\ResponseService
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $connection = \Core\Database\Connection::withPdo($this->pdo);
+        $account = $this->createStub(\Modules\Finance\Api\FinanceAccountInterface::class);
+        $account->method('getConfiguredAccounts')->willReturn([
+            [
+                'id' => 7,
+                'name' => 'Compte',
+                'iban' => 'BE68539007547034',
+                'holder_name' => 'Unité Test',
+                'section_id' => null,
+            ],
+        ]);
+        $qr = $this->createStub(\Modules\Finance\Api\SepaQrCodeInterface::class);
+        $qr->method('generatePng')->willReturn('png');
+
+        return new \Modules\News\Service\ResponseService(
+            $this->responses,
+            new \Core\Security\RoleResolver(new \Core\Import\MemberYearRepository($this->pdo), $encryption, $this->pdo),
+            new \Core\Member\SectionService(
+                new \Core\Member\Repository\SectionRepository($connection),
+                new \Core\Member\Repository\MemberProfileRepository($connection, $encryption)
+            ),
+            $this->createStub(\Core\Mail\MailService::class),
+            \Tests\Core\Mail\Template\EmailTemplateRendererFactory::shippedOnlyForModule($this->twig, 'news'),
+            new ShortUrlService(new ShortUrlRepository($this->pdo, $encryption)),
+            'https://example.com',
+            'Test Unit',
+            $this->createStub(\Modules\Finance\Api\StructuredCommunicationInterface::class),
+            $receivables,
+            $qr,
+            $account
+        );
+    }
+
+    private function payment(
+        int $formId,
+        int $responseId,
+        ?ExpectedReceivableInterface $receivables = null
+    ): \Core\Http\Response {
+        $receivables ??= $this->receivables();
+
+        return $this->controller($receivables, $this->responseService($receivables))->payment(
+            new Request('GET', '/news/scan/' . $formId . '/payment/' . $responseId, [], [], [], []),
+            ['form_id' => (string) $formId, 'response_id' => (string) $responseId]
+        );
+    }
+
+    /**
+     * Whoever holds the door takes the payment, account visibility or not:
+     * what is still due, the QR and the transfer details, in the dialog's
+     * marked content — recalculated and never cached.
+     */
+    public function testThePaymentOfABookingShowsWhatIsStillDueInTheDialogsContent(): void
+    {
+        [$formId, $responseId] = $this->payingBooking();
+
+        $response = $this->payment($formId, $responseId);
+        $body = $response->getBody();
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('no-store', $response->getHeaders()['Cache-Control'] ?? null);
+        $this->assertStringContainsString('data-document-reader-content', $body);
+        $this->assertStringContainsString('data-document-reader-title="Paiement — Roskam"', $body);
+        $this->assertStringContainsString('46,00', $body);
+        $this->assertStringContainsString('4,00', $body, 'already received');
+        $this->assertStringContainsString('data:image/png;base64,', $body);
+        $this->assertStringContainsString('BE68539007547034', $body);
+        $this->assertStringContainsString('Unité Test', $body);
+        $this->assertStringContainsString('+++100/0000/00034+++', $body);
+    }
+
+    public function testABookingThatAsksForNothingMoreSaysSo(): void
+    {
+        [$formId, $responseId] = $this->payingBooking();
+
+        $body = $this->payment($formId, $responseId, $this->receivables(0))->getBody();
+
+        $this->assertStringContainsString('ne demande plus rien', $body);
+        $this->assertStringNotContainsString('data:image/png', $body);
+    }
+
+    /**
+     * The door's payment is bounded by the door: a booking of another
+     * evening, an evening this person may not scan, or an id that does not
+     * exist answers 404, never a payment.
+     */
+    public function testOnlyABookingOfAnEveningThisPersonMayScanIsShown(): void
+    {
+        [$formId, $responseId] = $this->payingBooking();
+        [, $otherForm] = $this->event('Marché de Noël');
+        $other = $this->booking($otherForm, 'Delvaux', 'b@test.com');
+
+        $this->assertSame(404, $this->payment($formId, $other)->getStatusCode(), 'another evening');
+        $this->assertSame(404, $this->payment($formId, 999999)->getStatusCode(), 'unknown');
+
+        [$staffForm, $staffResponse] = $this->payingBooking('admin');
+        $this->assertSame(404, $this->payment($staffForm, $staffResponse)->getStatusCode(), 'not scannable');
+        $this->assertSame(200, $this->payment($formId, $responseId)->getStatusCode());
+    }
+
+    /** « Qui a montré ce QR ? » — identifiers only. */
+    public function testShowingThePaymentIsJournalledWithIdentifiersOnly(): void
+    {
+        [$formId, $responseId] = $this->payingBooking();
+
+        $this->payment($formId, $responseId);
+
+        $row = $this->pdo->query("SELECT * FROM event_log WHERE event_type = 'ticket_payment_shown'")
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+        $this->assertSame('info', $row['level']);
+        $this->assertSame(
+            ['form_id' => $formId, 'response_id' => $responseId, 'receivable_id' => 55],
+            json_decode((string) $row['context'], true)
+        );
+        $this->assertStringNotContainsString('Roskam', (string) $row['description'] . (string) $row['context']);
+    }
+
+    /**
+     * Issue #1621: an intendant holds the door of an evening whose form is
+     * set to « intendant », and sees no tab nor trail step leading to the
+     * article's management pages, which are `chief`.
+     */
+    public function testAnIntendantHoldsTheDoorOfAnIntendantEveningWithoutManagementLinks(): void
+    {
+        [$articleId, $formId] = $this->event('Souper spaghetti', true, null, 'intendant');
+        [, $chiefForm] = $this->event('Weekend de staff');
+        $this->booking($formId, 'Roskam', 'a@test.com');
+        $this->booking($chiefForm, 'Delvaux', 'b@test.com');
+        AuthSession::login($this->accountId, 'chief@test.com', 'intendant');
+
+        $door = $this->controller()->event(
+            new Request('GET', '/news/scan/' . $formId, [], [], [], []),
+            ['form_id' => (string) $formId]
+        );
+        $this->assertSame(200, $door->getStatusCode());
+        $this->assertStringNotContainsString('/news/' . $articleId . '/gerer', $door->getBody());
+
+        $this->assertSame(404, $this->controller()->event(
+            new Request('GET', '/news/scan/' . $chiefForm, [], [], [], []),
+            ['form_id' => (string) $chiefForm]
+        )->getStatusCode(), 'an evening set to chief stays closed');
+
+        // One evening this intendant may scan: the generic page goes straight there.
+        $index = $this->controller()->index(new Request('GET', '/news/scan', [], [], [], []), []);
+        $this->assertSame('/news/scan/' . $formId, $index->getHeaders()['Location'] ?? null);
+    }
+
+    public function testAChiefStillHasTheArticlesTabsOnTheDoor(): void
+    {
+        [$articleId, $formId] = $this->event('Souper spaghetti');
+
+        $body = $this->controller()->event(
+            new Request('GET', '/news/scan/' . $formId, [], [], [], []),
+            ['form_id' => (string) $formId]
+        )->getBody();
+
+        $this->assertStringContainsString('/news/' . $articleId . '/gerer', $body);
     }
 }

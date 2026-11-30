@@ -38,6 +38,8 @@ const FORM = `
     </label>
   </div>
   <a id="plain" href="/rgpd" target="_blank" rel="noopener">politique</a>
+  <a id="always" href="/news/scan/4/payment/9" target="_blank" rel="noopener"
+     data-document-reader="Paiement" data-document-reader-mode="always">Faire payer maintenant</a>
 </form>`;
 
 function page(content) {
@@ -124,6 +126,54 @@ describe('document-reader', () => {
 
         expect(event.defaultPrevented).toBe(true);
         expect(readerBody().textContent).toContain('RGPD');
+    });
+
+    // Issue #1621: « Faire payer maintenant » on the ticket door must not
+    // take the door away into a new tab, browser or installed app alike.
+    it('opens a link marked « always » in the dialog from a browser tab too, fetched afresh', async () => {
+        pretendStandalone(false);
+        respond(page('<div data-document-reader-content data-document-reader-title="Paiement — Roskam"><p>46,00 €</p></div>'));
+
+        const event = click('always');
+        await settle();
+
+        expect(event.defaultPrevented).toBe(true);
+        expect(window.fetch).toHaveBeenCalledWith(
+            'http://localhost:3000/news/scan/4/payment/9',
+            expect.objectContaining({ cache: 'no-store' })
+        );
+        expect(shown).toBe(1);
+        expect(readerBody().textContent).toContain('46,00 €');
+        expect(document.getElementById('document-reader-title').textContent).toBe('Paiement — Roskam');
+    });
+
+    it('keeps the ordinary cache for a document without « always »', async () => {
+        pretendStandalone(true);
+        respond(page('<div data-document-reader-content>Texte</div>'));
+
+        click('conditions');
+        await settle();
+
+        expect(window.fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ cache: 'default' }));
+    });
+
+    it('shows the ordinary error, with « Réessayer », when the payment page refuses', async () => {
+        pretendStandalone(false);
+        respond('Not found', false, 404);
+
+        click('always');
+        await settle();
+
+        expect(readerBody().textContent).toContain('n’a pas pu être affiché');
+        expect(readerBody().querySelector('[data-document-reader-retry]')).not.toBeNull();
+    });
+
+    it('leaves a modified click on an « always » link to the browser', () => {
+        pretendStandalone(false);
+        respond(page('<div data-document-reader-content>x</div>'));
+
+        expect(click('always', { ctrlKey: true }).defaultPrevented).toBe(false);
+        expect(window.fetch).not.toHaveBeenCalled();
     });
 
     it('only intercepts links that are marked as documents to read', () => {

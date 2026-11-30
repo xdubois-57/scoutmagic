@@ -29,17 +29,21 @@
     {#
       The same rail as the article's other views, so the way back to
       « Édition », « Aperçu » and « Réponses » is where it is everywhere
-      else. The « Finance » tab is deliberately absent here: this screen
-      is `chief`, that page is `intendant` with its own per-account
+      else. Only for whoever may manage the article (`can_manage`): those
+      pages are `chief`, and an intendant holding the door (issue #1621)
+      would find only refusals behind them. The « Finance » tab is
+      deliberately absent here: that page has its own per-account
       partitioning, and the controller does not resolve it.
     #}
-    {% include '@news/partials/_form_tabs.html.twig' with {
-        article_id: form.newsArticleId,
-        form_id: form.id,
-        active: 'scan',
-        can_view_responses: true,
-        issues_ticket: true,
-    } only %}
+    {% if can_manage %}
+        {% include '@news/partials/_form_tabs.html.twig' with {
+            article_id: form.newsArticleId,
+            form_id: form.id,
+            active: 'scan',
+            can_view_responses: true,
+            issues_ticket: true,
+        } only %}
+    {% endif %}
 
         {% if form.eventDate or form.eventLocation %}
             <p class="text-body-secondary">
@@ -79,9 +83,13 @@
         {#
           Said on screen rather than discovered in front of a queue.
           Validating asks the server to write that a seat is consumed, and
-          this site reads offline but never writes offline.
+          this site reads offline but never writes offline. Shown only when
+          the browser knows it is offline (issue #1621): news-scan.js
+          follows `navigator.onLine` and the `online` / `offline` events, so
+          the warning takes no room on the ordinary evening, when the
+          network is there. The printed list below stays where it is.
         #}
-        <output class="alert alert-warning d-flex gap-2">
+        <output class="alert alert-warning gap-2" id="news-scan-offline" hidden>
             <i class="bi bi-wifi-off flex-shrink-0" aria-hidden="true"></i>
             <span>
                 <strong>Une connexion est nécessaire</strong> pour valider une entrée. Sans réseau,
@@ -152,6 +160,7 @@
     formId: form.id,
     lookupUrl: '/news/scan/' ~ form.id ~ '/lookup',
     validateUrl: '/news/scan/' ~ form.id ~ '/validate',
+    paymentUrl: '/news/scan/' ~ form.id ~ '/payment/',
     csrfToken: csrf_token,
     expectsPayment: expects_payment,
 }|json_encode(constant('JSON_HEX_TAG') b-or constant('JSON_HEX_AMP') b-or constant('JSON_UNESCAPED_UNICODE'))|raw }}

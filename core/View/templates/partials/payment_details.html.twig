@@ -1,0 +1,48 @@
+{#
+  What a payer needs to pay one receivable: what is still due, the SEPA
+  QR, and the same transfer details in text under it — a QR that will not
+  scan must never leave somebody without a way to pay.
+
+  Shared by Finance's receivable QR page (`@finance/receivable_qr`) and the
+  ticket door's payment dialog (`@news/scan/payment`, issue #1621), so the
+  two can never drift into two layouts of the same thing. Each page reads
+  its figures through its own rule and hands them here; this partial only
+  lays them out. The caller shows the « nothing left to pay » state itself.
+
+  Parameters:
+  - `remaining_cents` — still due, the amount the QR asks for (> 0).
+  - `received_cents`  — already received; 0 hides the « reste à payer » line.
+  - `due_cents`       — what the receivable asks for in all.
+  - `qr_data_uri`     — the QR as a data: URI, or null when none could be made.
+  - `beneficiary`     — the account holder's name.
+  - `iban_display`    — the IBAN as it should be read, or null.
+  - `communication`   — the structured communication.
+#}
+<p class="display-5 fw-bold mb-1">{{ remaining_cents|money_cents }}</p>
+{% if received_cents > 0 %}
+    <p class="text-body-secondary">
+        reste à payer — {{ received_cents|money_cents }} déjà reçus sur
+        {{ due_cents|money_cents }}
+    </p>
+{% endif %}
+
+{% if qr_data_uri %}
+    <img src="{{ qr_data_uri }}" alt="QR code de paiement SEPA" class="img-fluid border rounded-3 my-3"
+         width="320" height="320">
+{% else %}
+    <div class="alert alert-warning my-3" role="alert">
+        Le QR n'a pas pu être produit : vérifiez que le compte destinataire a bien un IBAN configuré.
+        Les informations ci-dessous suffisent pour faire le virement.
+    </div>
+{% endif %}
+
+<dl class="row border-top pt-3">
+    <dt class="col-5 col-sm-4 fw-normal text-body-secondary">Bénéficiaire</dt>
+    <dd class="col-7 col-sm-8">{{ beneficiary }}</dd>
+    <dt class="col-5 col-sm-4 fw-normal text-body-secondary">IBAN</dt>
+    <dd class="col-7 col-sm-8 font-monospace text-break">{{ iban_display ?? '—' }}</dd>
+    <dt class="col-5 col-sm-4 fw-normal text-body-secondary">Communication</dt>
+    <dd class="col-7 col-sm-8 font-monospace text-break">{{ communication }}</dd>
+    <dt class="col-5 col-sm-4 fw-normal text-body-secondary">Montant</dt>
+    <dd class="col-7 col-sm-8">{{ remaining_cents|money_cents }}</dd>
+</dl>

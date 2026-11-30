@@ -196,6 +196,52 @@ class ResponseService
     }
 
     /**
+     * What this response still owes, laid out for the ticket door's payment
+     * dialog (issue #1621), or null when it raised no receivable or asks
+     * for nothing more — paid, waived or overpaid.
+     *
+     * The same figures as buildPaymentSummary(), which it reads through,
+     * recalculated at every call: the amount on a QR somebody is about to
+     * scan must never be stale. In cents, the way partials/
+     * payment_details.html.twig takes them.
+     *
+     * @return array{
+     *     remaining_cents: int,
+     *     received_cents: int,
+     *     due_cents: int,
+     *     iban: string,
+     *     beneficiary: string,
+     *     communication: string,
+     *     qr_data_uri: string
+     * }|null
+     */
+    public function buildOutstandingPayment(NewsForm $form, FormResponse $response): ?array
+    {
+        $standing = $this->standingOf($response);
+        if ($standing === null || $standing->amountRemainingCents <= 0) {
+            return null;
+        }
+
+        $summary = $this->buildPaymentSummary($form, $response, $standing->amountRemainingCents / 100.0);
+        if ($summary === null) {
+            return null;
+        }
+
+        $remainingCents = (int) round($summary['total'] * 100);
+        $receivedCents = (int) round($summary['received'] * 100);
+
+        return [
+            'remaining_cents' => $remainingCents,
+            'received_cents' => $receivedCents,
+            'due_cents' => $remainingCents + $receivedCents,
+            'iban' => $summary['iban'],
+            'beneficiary' => $summary['beneficiary'],
+            'communication' => $summary['communication'],
+            'qr_data_uri' => $summary['qr_data_uri'],
+        ];
+    }
+
+    /**
      * What the unit owes this respondent back, in cents — a paid response
      * corrected down below what came in (issue #1525). Zero when nothing
      * is owed, and whenever finance cannot say.

@@ -20,6 +20,7 @@ use Modules\News\Repository\FormResponse;
 use Modules\News\Repository\NewsForm;
 use Modules\News\Service\ArticleService;
 use Modules\News\Service\FormService;
+use Modules\News\Service\ResponseService;
 use Modules\News\Service\ScanService;
 use Modules\News\Service\TicketService;
 use Twig\Environment;
@@ -27,10 +28,12 @@ use Twig\Environment;
 /**
  * « Scanner un billet » — the door.
  *
- * **`role_min: chief`, because it is the animateurs who hold the door**,
- * not only the unit staff. No public route is created anywhere in this
- * feature: the ticket lives in the buyer's e-mail, the control behind a
- * session.
+ * **`role_min: intendant`, because whoever helps at the door holds it**,
+ * the animateurs and the intendants alike (issue #1621). Which evenings
+ * each may hold stays the form's own rule, `response_role_min` (chief by
+ * default), applied by `requireTicketedForm()`. No public route is created
+ * anywhere in this feature: the ticket lives in the buyer's e-mail, the
+ * control behind a session.
  *
  * **The event lives in the URL, never in a page state.** Two reasons, and
  * both are about an evening rather than a demo: the screen stays open for
@@ -54,7 +57,12 @@ class ScanController extends AbstractController
         private TicketService $ticketService,
         private DocumentPdfService $documentPdfService,
         private JournalService $journalService,
-        private string $siteName = ''
+        private string $siteName = '',
+        /**
+         * What a booking still owes, through Finance's `Api\` (issue
+         * #1621). Null: no payment to show, and the dialog says so.
+         */
+        private ?ResponseService $responseService = null
     ) {
     }
 
@@ -117,18 +125,23 @@ class ScanController extends AbstractController
         }
 
         $article = $this->articleService->findById($form->newsArticleId);
+        // The article's management pages are `chief`: an intendant holding
+        // the door gets neither their tabs nor a trail step leading there
+        // (issue #1621) — a link to a 403 is worse than no link.
+        $canManage = Role::fromString(AuthSession::getRole())->hasAccess(Role::CHIEF);
 
         return $this->render('@news/scan/event.html.twig', [
             'form' => $form,
             'article' => $article,
+            'can_manage' => $canManage,
             // A genuinely dynamic ancestor, so a controller trail rather
             // than the route's static breadcrumb: the trail reads
             // « Actualités / Souper spaghetti / Scanner un billet », and
             // the middle step is this article's management page — the one
             // this screen is a tab of.
-            'breadcrumb_trail' => [
-                ['label' => (string) $article?->title, 'url' => '/news/' . $form->newsArticleId . '/gerer'],
-            ],
+            'breadcrumb_trail' => $canManage
+                ? [['label' => (string) $article?->title, 'url' => '/news/' . $form->newsArticleId . '/gerer']]
+                : [],
             'counters' => $this->scanService->counters($form),
             'expects_payment' => $this->scanService->expectsPayment($form),
             'csrf_token' => CsrfGuard::generateToken(),
@@ -340,6 +353,64 @@ class ScanController extends AbstractController
         return (new Response($pdf))
             ->setHeader('Content-Type', 'application/pdf')
             ->setHeader('Content-Disposition', 'inline; filename="liste-des-attendus.pdf"');
+    }
+
+    /**
+     * GET /news/scan/{form_id}/payment/{response_id} — what one booking of
+     * this evening still owes, for « Faire payer maintenant » (issue #1621).
+     *
+     * **A door of its own, and deliberately not Finance's QR page.** That
+     * page (`/finance/receivables/{id}/qr`) keeps its account visibility,
+     * because its ids follow each other: opened to everyone, typing numbers
+     * would read what every family owes on every account (#1266). Here the
+     * access comes from the EVENT — the form must be one this person may
+     * scan (`requireTicketedForm()`, its `response_role_min`) and the booking
+     * one of its own (`resolveResponseOfForm()`), anything else is a 404 —
+     * so typing numbers reaches only bookings of an evening this person
+     * already holds the door of. Account visibility is not applied, on
+     * purpose: whoever holds the door must be able to take the payment.
+     * The scan screen already shows the holder and the payment state, and
+     * the IBAN and the communication are those the family received.
+     *
+     * The page is the dialog's content, marked `data-document-reader-content`
+     * and read by document-reader.js; recalculated and never cached, since
+     * the amount on a QR about to be scanned must never be stale.
+     *
+     * @param array<string, string> $params
+     */
+    public function payment(Request $request, array $params): Response
+    {
+        $form = $this->requireTicketedForm($params);
+        if ($form === null) {
+            return $this->notFound();
+        }
+
+        $response = $this->resolveResponseOfForm($form, (int) ($params['response_id'] ?? 0));
+        if ($response === null) {
+            return $this->notFound();
+        }
+
+        $holder = (string) ($this->scanService->verdictForResponse($form, $response)['holder'] ?? '');
+        $payment = $response->receivableId !== null
+            ? $this->responseService?->buildOutstandingPayment($form, $response)
+            : null;
+
+        // Who showed which QR, for the support's « qui a montré ce QR ? »:
+        // identifiers only, never the holder's name (ARCHITECTURE.md §8.6).
+        $this->journalService->log(
+            'news',
+            'ticket_payment_shown',
+            'info',
+            'Informations de paiement affichées depuis le scan des billets',
+            ['form_id' => $form->id, 'response_id' => $response->id, 'receivable_id' => $response->receivableId],
+            (int) AuthSession::getUserAccountId()
+        );
+
+        return $this->render('@news/scan/payment.html.twig', [
+            'form' => $form,
+            'holder' => $holder,
+            'payment' => $payment,
+        ])->setHeader('Cache-Control', 'no-store');
     }
 
     /**

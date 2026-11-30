@@ -1,0 +1,47 @@
+{% extends "base.html.twig" %}
+
+{#
+  « Faire payer maintenant », from the ticket door (issue #1621).
+
+  This page is what the dialog of document-reader.js shows: the scan
+  screen opens it in place, and closing the dialog brings back the ticket
+  just scanned, its verdict and « Valider l'entrée » as they were. Only
+  the element marked `data-document-reader-content` travels into the
+  dialog; opened on its own, the page reads the same.
+
+  The figures are the ones Finance would show (partials/
+  payment_details.html.twig, shared with its QR page): what is still due,
+  the QR, and the transfer details in text. The holder's name stays in
+  view, so the QR held out is the right booking's.
+#}
+
+{% block title %}Paiement{% if holder %} — {{ holder }}{% endif %} — {{ site_name }}{% endblock %}
+
+{% block content %}
+    <div class="page-medium">
+        <div data-document-reader-content
+             data-document-reader-title="{{ holder ? 'Paiement — ' ~ holder : 'Paiement' }}">
+            {% if holder %}
+                <p class="h5 mb-3">{{ holder }}</p>
+            {% endif %}
+
+            {% if payment is null %}
+                {% include 'partials/empty_state.html.twig' with {
+                    message: "Cette réservation ne demande plus rien : il n'y a pas de QR à montrer.",
+                    icon: 'bi-check2-circle',
+                } only %}
+            {% else %}
+                <p class="text-body-secondary">Faites scanner ce code avec l'application bancaire de la personne.</p>
+                {% include 'partials/payment_details.html.twig' with {
+                    remaining_cents: payment.remaining_cents,
+                    received_cents: payment.received_cents,
+                    due_cents: payment.due_cents,
+                    qr_data_uri: payment.qr_data_uri,
+                    beneficiary: payment.beneficiary,
+                    iban_display: payment.iban,
+                    communication: payment.communication,
+                } only %}
+            {% endif %}
+        </div>
+    </div>
+{% endblock %}

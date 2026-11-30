@@ -34,7 +34,7 @@ use Modules\News\Repository\FormRepository;
  * `EXISTS`-shaped query and never a walk over the forms.
  *
  * **Menu visibility is never a permission** (ARCHITECTURE.md §12): the
- * route carries its own `role_min: chief`, and `ScanController` re-checks
+ * route carries its own `role_min: intendant`, and `ScanController` re-checks
  * that the form it is handed actually issues a ticket. A hidden entry
  * protects nothing and a visible one grants nothing.
  */
@@ -63,7 +63,7 @@ class NewsMenuHookService implements MenuEntryProvider
                 MenuBuilder::MENU_ESPACE_CHEFS,
                 'Scanner un billet',
                 '/news/scan',
-                'chief',
+                'intendant',
                 self::SCAN_ORDER,
                 false,
                 null,
