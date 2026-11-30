@@ -91,6 +91,43 @@ final class OfferServiceOnMysqlTest extends TestCase
         $this->assertFalse($this->pdo->inTransaction(), 'the refused request left its transaction open');
     }
 
+    /**
+     * The lock itself, not only the reading made once it is held. While the
+     * first request holds the car's row and has not committed, a second one
+     * on another connection cannot get past `lockOffer()`: it waits, and
+     * here (one second of lock wait) gives up. Without `FOR UPDATE` it would
+     * carry on, read nothing and create its own request — the test above
+     * would not notice, since it runs the competitor to its commit first.
+     */
+    public function testASecondRequestCannotGetPastTheLockWhileTheFirstHoldsIt(): void
+    {
+        $hooked = new LockHookedSeatRequestRepository($this->pdo, H::encryption());
+        $mine = new OfferService(new OfferRepository($this->pdo, H::encryption()), $hooked, $this->pdo);
+        $other = $this->secondConnection();
+        $theirs = new OfferService(
+            new OfferRepository($other, H::encryption()),
+            new SeatRequestRepository($other, H::encryption()),
+            $other
+        );
+        [$carpool, $offer] = $this->carpoolAndOffer();
+
+        $blocked = null;
+        $hooked->afterLock = function () use ($theirs, $carpool, $offer, &$blocked): void {
+            try {
+                $theirs->request($carpool, $offer, $this->input(), H::viewer($this->family), self::family(), 'Famille Leroy');
+            } catch (\PDOException $e) {
+                $blocked = $e;
+            }
+        };
+
+        $mine->request($carpool, $offer, $this->input(), H::viewer($this->family), self::family(), 'Famille Leroy');
+
+        $this->assertNotNull($blocked, 'the second request got past the lock the first one held');
+        $this->assertStringContainsString('Lock wait timeout', $blocked->getMessage());
+        $this->assertSame(1, $this->requestCount());
+        $this->assertFalse($other->inTransaction(), 'the request that gave up left its transaction open');
+    }
+
     /** One request alone is created, as before. */
     public function testALoneRequestIsCreated(): void
     {
