@@ -193,6 +193,22 @@ class AnalysisJournal
      * an OCR service that has been failing for three hours, which is a
      * problem with the installation and not with the mail.
      */
+    public function readingGivenUp(int $messageId, int $attempts): void
+    {
+        $this->journal?->log(
+            self::CATEGORY,
+            'inbound_stored_analysis_given_up',
+            'warning',
+            sprintf(
+                'Message #%d : la lecture des pièces jointes a échoué %d fois — '
+                . 'plus aucune relecture automatique. Utilisez « Relancer l\'analyse ».',
+                $messageId,
+                $attempts
+            ),
+            ['message_id' => $messageId, 'attempts' => $attempts]
+        );
+    }
+
     /** A message a consumer asked about again later, as many times as it may (issue #1519). */
     public function deferralGivenUp(int $messageId, int $deferrals): void
     {
@@ -207,22 +223,6 @@ class AnalysisJournal
                 $deferrals
             ),
             ['message_id' => $messageId, 'deferrals' => $deferrals]
-        );
-    }
-
-    public function readingGivenUp(int $messageId, int $attempts): void
-    {
-        $this->journal?->log(
-            self::CATEGORY,
-            'inbound_stored_analysis_given_up',
-            'warning',
-            sprintf(
-                'Message #%d : la lecture des pièces jointes a échoué %d fois — '
-                . 'plus aucune relecture automatique. Utilisez « Relancer l\'analyse ».',
-                $messageId,
-                $attempts
-            ),
-            ['message_id' => $messageId, 'attempts' => $attempts]
         );
     }
 
