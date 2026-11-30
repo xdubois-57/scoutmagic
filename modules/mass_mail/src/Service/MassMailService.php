@@ -328,6 +328,31 @@ class MassMailService
     }
 
     /**
+     * One journal entry for a deferred message that left, whose follow-up
+     * could not read what it needs (issue #1563) — `warning`: the message
+     * is « Envoyé » with its receipt and its `delivery_sent` line, so
+     * nothing is lost but something is missing, and until now nothing said
+     * so. `$lookup` is `targets` (the line's recipients: no members named
+     * in the receipt, nobody notified) or `subject` (the generic subject
+     * stands in). Identifiers only — never an address, a name or the
+     * exception's own words.
+     */
+    public function journalDeferredFollowUpLookupFailed(int $emailId, int $deliveryId, string $lookup): void
+    {
+        $this->journalService->log(
+            'mass_mail',
+            'deferred_follow_up_lookup_failed',
+            'warning',
+            self::emailPrefix($emailId) . ' : message #' . $deliveryId . ' envoyé après sa mise en attente, mais '
+                . ($lookup === 'targets'
+                    ? 'ses destinataires n\'ont pas pu être relus : ni accusé nominatif ni notification'
+                    : 'son objet n\'a pas pu être relu : l\'objet générique est utilisé'),
+            ['email_id' => $emailId, 'delivery_id' => $deliveryId, 'lookup' => $lookup],
+            null
+        );
+    }
+
+    /**
      * One journal entry for a message the transport REFUSED — it was
      * attempted, and it bounced back. `error`, like the message's own
      * status and like the red on the tracking page: a journal filing the

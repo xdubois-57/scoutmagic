@@ -38,6 +38,13 @@ use Modules\MassMail\Service\MergeRenderer;
  * says so. Either way the mailing then reaches « Envoyé » once nothing of
  * it is left waiting.
  *
+ * What the follow-up of a sent message reads — the line's recipients, the
+ * mailing's subject — each has a fallback, so the message keeps its receipt
+ * and its `delivery_sent` line whatever the database says at that moment.
+ * A fallback is not silent: it leaves a `warning`
+ * (`deferred_follow_up_lookup_failed`, issue #1563), because the
+ * notification it costs is not retried.
+ *
  * Registered for the scheduled path in `public/scheduler-bootstrap.php`,
  * under this module's live enabled state; with the module off the core
  * keeps the message unsent (nobody can say its recipient has not
@@ -123,15 +130,23 @@ final class DeferredDeliveryListener implements DeferredMailOutcomeListener
             // line and the receipt are still written, without members to
             // name or notify. No subject: the generic one a merge row
             // already falls back to when it is gone.
+            //
+            // **A fallback that says so** (#1563): each one leaves a
+            // `warning`, because the notification it costs is not retried —
+            // the row is settled, no later pass looks at it again — and a
+            // fallback that is silent as well as final is a notification
+            // that vanished with nobody the wiser.
             try {
                 $targets = (new TargetRepository($pdo))->findByDelivery($delivery->id);
             } catch (\Throwable) {
                 $targets = [];
+                $this->reportLookupFailure($massMailService, $email, $delivery, 'targets');
             }
             try {
                 [$subject, $personalised] = $this->sentSubject($context, $email, $delivery);
             } catch (\Throwable) {
                 [$subject, $personalised] = [self::GENERIC_SUBJECT, false];
+                $this->reportLookupFailure($massMailService, $email, $delivery, 'subject');
             }
             (new SentMessageFollowUp())->record(
                 $context,
@@ -186,6 +201,25 @@ final class DeferredDeliveryListener implements DeferredMailOutcomeListener
             $settled,
             static fn() => $massMailService->journalDeliveryAbandoned($email->id, $delivery->id, $reason->label())
         );
+    }
+
+    /**
+     * The journal line for a lookup the follow-up fell back on — and only
+     * a line: a journal that refuses it must not undo the fallback it
+     * reports, whose whole purpose is that the message's receipt, its
+     * `delivery_sent` line and the mailing's completion still follow.
+     */
+    private function reportLookupFailure(
+        MassMailService $massMailService,
+        Email $email,
+        Delivery $delivery,
+        string $lookup
+    ): void {
+        try {
+            $massMailService->journalDeferredFollowUpLookupFailed($email->id, $delivery->id, $lookup);
+        } catch (\Throwable) {
+            // Nothing to add to a journal that cannot be written.
+        }
     }
 
     /**
