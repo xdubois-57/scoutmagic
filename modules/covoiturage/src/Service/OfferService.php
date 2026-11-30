@@ -205,11 +205,11 @@ class OfferService
                 'C\'est votre propre voiture : vous n\'avez pas besoin d\'y demander une place.'
             );
         }
-        foreach ($this->requests->findByOffers([$offer->id])[$offer->id] ?? [] as $existing) {
-            if ($existing->requesterAccountId === $viewer->accountId && $existing->isActive()) {
-                throw new CarpoolException('Vous avez déjà une demande dans cette voiture.');
-            }
-        }
+        // A first look, before the work below, so that the usual second click
+        // is answered without a transaction. It decides nothing: two
+        // simultaneous requests both pass it. The check that counts is the
+        // one made under the car's lock (issue #1506).
+        $this->assertNoActiveRequestOf($offer, $viewer);
 
         $chosen = array_map('intval', is_array($input['passengers'] ?? null) ? $input['passengers'] : []);
         $names = [];
@@ -227,6 +227,12 @@ class OfferService
         $this->pdo->beginTransaction();
         try {
             $this->requests->lockOffer($offer->id);
+            // Made again now that the car's row is held: a plain read before
+            // the lock saw nothing for both of two simultaneous requests, and
+            // each created its own — the driver was told twice and, accepting
+            // both, gave the family its seats twice. Whoever waited for the
+            // lock reads the first one's request here (issue #1506).
+            $this->assertNoActiveRequestOf($offer, $viewer);
             $free = $offer->seats - $this->requests->acceptedSeats($offer->id);
             if (count($names) > $free) {
                 throw new CarpoolException($free <= 0
@@ -247,6 +253,20 @@ class OfferService
         }
 
         return $id;
+    }
+
+    /**
+     * One live request per account and car.
+     *
+     * @throws CarpoolException
+     */
+    private function assertNoActiveRequestOf(Offer $offer, CarpoolViewer $viewer): void
+    {
+        foreach ($this->requests->findByOffers([$offer->id])[$offer->id] ?? [] as $existing) {
+            if ($existing->requesterAccountId === $viewer->accountId && $existing->isActive()) {
+                throw new CarpoolException('Vous avez déjà une demande dans cette voiture.');
+            }
+        }
     }
 
     /**

@@ -15,6 +15,7 @@ use Modules\Covoiturage\Service\OfferService;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Covoiturage\CovoiturageTestHelper as H;
+use Tests\Modules\Covoiturage\LockHookedSeatRequestRepository;
 
 /**
  * Offers and requests: the place is the carpool's, seats are counted in
@@ -403,6 +404,69 @@ final class OfferServiceTest extends TestCase
         $this->service->request($carpool, $offer, $input, H::viewer(2), self::family(), 'Famille Leroy');
         $this->expectException(CarpoolException::class);
         $this->service->request($carpool, $offer, $input, H::viewer(2), self::family(), 'Famille Leroy');
+    }
+
+    /**
+     * Issue #1506, in the order production runs it. Two simultaneous requests
+     * of one account both read the car's requests before either takes its
+     * lock, and both find none. The second one then waits for the lock while
+     * the first creates its request and commits. Once it has the lock, it
+     * must read that request — not carry on with the reading it made before.
+     *
+     * The competing request is written at the very moment the second one is
+     * about to take the lock, which is what the hook does: with the check
+     * made before the lock (the code as it was) this test creates a second
+     * request, and fails.
+     */
+    public function testARequestMadeWhileWaitingForTheCarLockIsSeenOnceTheLockIsHeld(): void
+    {
+        $hooked = new LockHookedSeatRequestRepository($this->pdo, H::encryption());
+        $service = new OfferService($this->offers, $hooked, $this->pdo);
+        $carpool = $this->carpools->findById(H::carpool($this->pdo));
+        $offer = $this->offers->findById(H::offer($this->pdo, (int) $carpool?->id, 1));
+        $this->assertNotNull($carpool);
+        $this->assertNotNull($offer);
+        $hooked->beforeLock = fn () => H::request($this->pdo, $offer->id, 2, ['Tom Leroy']);
+
+        try {
+            $service->request(
+                $carpool,
+                $offer,
+                ['passengers' => ['11'], 'phone' => '0495 88 77 66'],
+                H::viewer(2),
+                self::family(),
+                'Famille Leroy'
+            );
+            $this->fail('The second request was created next to the first one.');
+        } catch (CarpoolException $e) {
+            $this->assertSame('Vous avez déjà une demande dans cette voiture.', $e->getMessage());
+        }
+
+        $this->assertSame(0, $hooked->created, 'the request that waited for the lock wrote a second row');
+    }
+
+    /** The other direction: another family's request never stands in the way of this one. */
+    public function testAnotherFamilysRequestMadeMeanwhileDoesNotStopThisOne(): void
+    {
+        $hooked = new LockHookedSeatRequestRepository($this->pdo, H::encryption());
+        $service = new OfferService($this->offers, $hooked, $this->pdo);
+        $carpool = $this->carpools->findById(H::carpool($this->pdo));
+        $offer = $this->offers->findById(H::offer($this->pdo, (int) $carpool?->id, 1));
+        $this->assertNotNull($carpool);
+        $this->assertNotNull($offer);
+        $hooked->beforeLock = fn () => H::request($this->pdo, $offer->id, 3, ['Zoé Durand']);
+
+        $id = $service->request(
+            $carpool,
+            $offer,
+            ['passengers' => ['11'], 'phone' => '0495 88 77 66'],
+            H::viewer(2),
+            self::family(),
+            'Famille Leroy'
+        );
+
+        $this->assertNotNull($this->requests->findById($id));
+        $this->assertSame(1, $hooked->created);
     }
 
     public function testCancellingACarRemovesItsRequestsAndReturnsThoseStillHolding(): void
