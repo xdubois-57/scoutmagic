@@ -226,7 +226,15 @@ class PdfTextExtractor
     {
         if (!array_key_exists($php, self::$workerRuns)) {
             $run = self::runChild($php, '');
-            self::$workerRuns[$php] = $run !== null && $run[1] === null && $run[0] === '';
+            // A child that could not be started at all (temporary space,
+            // a fork that failed) says nothing about this PHP: no child
+            // for this call, and the trial is made again at the next one
+            // (PR #1645 review). Only what a started worker answered is
+            // remembered.
+            if ($run === null) {
+                return false;
+            }
+            self::$workerRuns[$php] = $run[1] === null && $run[0] === '';
         }
 
         return self::$workerRuns[$php];
