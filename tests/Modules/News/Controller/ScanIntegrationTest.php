@@ -319,6 +319,38 @@ class ScanIntegrationTest extends TestCase
         $this->assertSame('Marché de Noël', $data['verdict']['article_title']);
     }
 
+    /**
+     * PR #1637 review: the reference is resolved site-wide, and an
+     * intendant holding the door of an « intendant » evening must not read
+     * the holder, seats or payment of a `chief` evening by scanning its
+     * ticket. The other evening is named, and that is all the answer says.
+     */
+    public function testATicketOfAnotherEventCarriesNoneOfItsBookingDetails(): void
+    {
+        [, $tonight] = $this->event('Souper spaghetti', true, null, 'intendant');
+        [, $staff] = $this->event('Weekend de staff', true, '2026-12-08');
+        $this->booking($tonight, 'Roskam', 'a@test.com');
+        $responseId = $this->booking($staff, 'Delvaux', 'b@test.com', 3);
+        $reference = (string) $this->responses->findById($responseId)?->ticketReference;
+        AuthSession::login($this->accountId, 'chief@test.com', 'intendant');
+
+        $response = $this->controller()->lookup(
+            new Request('GET', '/news/scan/' . $tonight . '/lookup', ['q' => $reference], [], [], []),
+            ['form_id' => (string) $tonight]
+        );
+        $verdict = json_decode($response->getBody(), true)['verdict'];
+
+        $this->assertSame('other_event', $verdict['status']);
+        $this->assertSame('Weekend de staff', $verdict['article_title']);
+        $this->assertNull($verdict['holder']);
+        $this->assertNull($verdict['response_id']);
+        $this->assertNull($verdict['reference']);
+        $this->assertNull($verdict['payment']);
+        $this->assertSame([], $verdict['seats']);
+        $this->assertSame(0, $verdict['seat_total']);
+        $this->assertStringNotContainsString('Delvaux', $response->getBody());
+    }
+
     public function testANameMatchingSeveralPeopleAnswersAListToChooseFrom(): void
     {
         [, $formId] = $this->event('Souper spaghetti');

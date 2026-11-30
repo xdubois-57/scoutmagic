@@ -467,6 +467,27 @@ class ScanController extends AbstractController
         /** @var ?NewsForm $form */
         $form = $verdict['form'];
 
+        // A ticket of ANOTHER evening is named, and nothing more (PR #1637
+        // review). The reference is resolved site-wide, so the booking may
+        // belong to a form whose `response_role_min` this person does not
+        // meet — and since the door opened to `intendant`, an evening set to
+        // `chief` is exactly that. Its holder, seats and payment stay out of
+        // the answer; the screen only ever needed the title and the date.
+        if ($verdict['status'] === ScanService::STATUS_OTHER_EVENT) {
+            return [
+                'status' => $verdict['status'],
+                'response_id' => null,
+                'reference' => null,
+                'holder' => null,
+                'article_title' => $verdict['article_title'],
+                'event_date' => $form?->eventDate,
+                'seats' => [],
+                'seat_total' => 0,
+                'payment' => null,
+                'used_at' => null,
+            ];
+        }
+
         return [
             'status' => $verdict['status'],
             'response_id' => $response?->id,
