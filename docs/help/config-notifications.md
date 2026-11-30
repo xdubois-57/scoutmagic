@@ -21,10 +21,13 @@ présentes ou non, combien d'appareils sont inscrits aux notifications
 push, et combien de types de notification existent sur votre site.
 
 Un avertissement apparaît ici si aucune tâche planifiée du serveur
-n'a tourné récemment : sans elle, les notifications ne partent qu'à
-l'occasion d'une visite sur le site et peuvent prendre du retard. La
-ligne à installer chez l'hébergeur se trouve sur la page
-« Installation & serveur ».
+n'a tourné récemment : sans elle, **plus aucune notification ne
+part**, ni aucun rappel. La tâche planifiée est le seul moteur
+d'envoi : une visite sur le site ne les déclenche pas, et rien ne
+rattrape l'arrêt tant qu'elle ne tourne pas. Ce n'est donc pas un
+simple retard à surveiller : c'est à régler en priorité. La ligne à
+installer chez l'hébergeur se trouve sur la page « Installation &
+serveur ».
 
 ## Les clés d'envoi
 

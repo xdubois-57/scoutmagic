@@ -48,8 +48,8 @@ exceptions :
 
 Si l'installation échoue, le site se restaure automatiquement depuis
 la sauvegarde de sécurité — l'historique l'indique alors « Échouée —
-restaurée automatiquement ». Installer demande le rôle
-d'administrateur du site.
+restaurée automatiquement ». Installer demande le rôle de
+super administrateur.
 
 ## Automatiser
 
@@ -68,9 +68,10 @@ Le quatrième mode, « Développement », installe chaque évolution
 immédiatement : il est réservé aux sites de test et le dit clairement.
 
 Chaque installation automatique se signale ensuite, réussie ou non, par
-une notification dans la cloche : active d'office pour les super
-administrateurs, disponible pour un administrateur du site dans ses
-préférences. « Installer maintenant » ne prévient que vous.
+une notification dans la cloche, réservée aux super administrateurs
+(puisqu'eux seuls peuvent installer) et active d'office pour eux ; elle
+se règle dans leurs préférences de notification. « Installer
+maintenant » ne prévient que vous.
 
 > Restez sur « Patch + Mineur » pour un site d'unité : vous profitez
 > des corrections et des nouveautés sans risquer un changement majeur
