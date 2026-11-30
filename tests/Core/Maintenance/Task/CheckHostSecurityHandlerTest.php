@@ -123,6 +123,43 @@ final class CheckHostSecurityHandlerTest extends TestCase
         $this->assertNotNull($this->pending(), 'the next occurrence is queued anyway');
     }
 
+    /**
+     * A run that fails before saving its snapshot never asks to come back
+     * within the hour, even with a context unmeasured: the snapshot holds
+     * when the gap was first seen, so hourly retries would restart the
+     * 48-hour window forever. It falls back to the weekly occurrence.
+     */
+    public function testARunThatFailsBeforeSavingIsWeeklyEvenWithAGap(): void
+    {
+        $this->recordWeb('8.4.1');
+        $broken = new class implements ReferenceSource {
+            public function phpBranches(): array
+            {
+                throw new \RuntimeException('boom');
+            }
+
+            public function endOfLifeBranches(string $product): array
+            {
+                throw new \RuntimeException('boom');
+            }
+
+            public function advisories(string $cpeName): array
+            {
+                throw new \RuntimeException('boom');
+            }
+        };
+
+        try {
+            (new CheckHostSecurityHandler($broken))->handle([], $this->context());
+            $this->fail('the failure is not swallowed');
+        } catch (\RuntimeException) {
+        }
+
+        $runAt = strtotime((string) ($this->pending()['run_at'] ?? ''));
+        $this->assertGreaterThan(time() + 6 * 86400, $runAt, 'weekly, not within the hour');
+        $this->assertSame([], $this->earlyRerunLines());
+    }
+
     public function testASecondRunDoesNotQueueASecondChain(): void
     {
         $this->recordWeb('8.4.28');

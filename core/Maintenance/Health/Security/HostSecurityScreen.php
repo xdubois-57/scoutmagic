@@ -35,7 +35,7 @@ use Core\System\CronExecutionFacts;
  */
 final class HostSecurityScreen
 {
-    private const RIEN_A_DEMANDER = 'Rien à demander pour l\'instant';
+    private const NOTHING_TO_ASK = 'Rien à demander pour l\'instant';
 
     /**
      * @param array<string, ObservedComponent> $measured what the facts say now, by subject (present only)
@@ -137,12 +137,12 @@ final class HostSecurityScreen
 
         if ($this->pendingMeasurement($line) !== null) {
             // The line itself says when the measurement is taken into account.
-            return $this->recheckSoon() ? self::RIEN_A_DEMANDER . '.' : ($unmeasured ? '' : $line->action);
+            return $this->recheckSoon() ? self::NOTHING_TO_ASK . '.' : ($unmeasured ? '' : $line->action);
         }
 
         if ($unmeasured && !$this->snapshot->measurementOverdue((string) $context)) {
             return $this->recheckSoon()
-                ? self::RIEN_A_DEMANDER . ' : ' . ($this->checkRunning
+                ? self::NOTHING_TO_ASK . ' : ' . ($this->checkRunning
                     ? 'un contrôle est en cours.'
                     : 'un nouveau contrôle est prévu ' . $this->nextCheckLabel() . '.')
                 : 'Cette ligne sera reprise au prochain contrôle, ' . $this->nextCheckLabel()
@@ -151,7 +151,7 @@ final class HostSecurityScreen
 
         // A snapshot written before issue #1632 still carries the sentence;
         // it is only shown when it is true.
-        if (str_starts_with($line->action, self::RIEN_A_DEMANDER) && !$this->recheckSoon()) {
+        if (str_starts_with($line->action, self::NOTHING_TO_ASK) && !$this->recheckSoon()) {
             return 'Le prochain contrôle, ' . $this->nextCheckLabel() . ', réessaiera.';
         }
 

@@ -100,12 +100,13 @@ final class CheckHostSecurityHandler implements TaskHandlerInterface
             $previous = $store->latest();
             $since = [];
             $overdue = [];
+            $gapsWithinWindow = [];
             foreach (HostInventory::gaps($web, $cron, $now) as $gapContext => $kind) {
                 $since[$gapContext] = $previous?->measurementGaps[$gapContext] ?? $now;
                 if ($now - $since[$gapContext] >= HostSecuritySnapshot::MEASUREMENT_RETRY_SECONDS) {
                     $overdue[] = $gapContext;
                 } else {
-                    $waiting[$gapContext] = $kind;
+                    $gapsWithinWindow[$gapContext] = $kind;
                 }
             }
 
@@ -121,6 +122,12 @@ final class CheckHostSecurityHandler implements TaskHandlerInterface
             $snapshot = (new HostSecurityService($store, $this->source ?? new HttpReferenceSource()))
                 ->refresh($components, $now, $since, $rerun !== null);
             $complete = $snapshot->complete;
+            // Only a run that saved its snapshot may ask to come back
+            // within the hour: the snapshot is what carries the moment a
+            // gap was first seen, so a run that failed before saving would
+            // restart the 48-hour window every hour and never reach it.
+            // A failed run falls through to the weekly occurrence.
+            $waiting = $gapsWithinWindow;
 
             (new OperationalAlertService(
                 new OperationalAlertRepository($pdo),
