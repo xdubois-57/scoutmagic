@@ -30,10 +30,11 @@ son fond coloré et sa pastille pleine. Toucher une notification vous
 emmène vers la page concernée et la marque comme lue. Le bouton « Tout
 marquer comme lu » apparaît dès qu'il reste du non-lu.
 
-Elles sont présentées par pages de vingt-cinq, les plus récentes
-d'abord. Une notification **lue** s'efface après la durée de
-conservation de l'unité (quatre-vingt-dix jours par défaut) ; une
-**non lue** n'est jamais effacée.
+Elles sont paginées par vingt-cinq, récentes d'abord. Une
+notification **lue** s'efface après la durée de conservation de
+l'unité (quatre-vingt-dix jours par défaut) ; cette purge épargne
+toujours une **non lue**, qu'un module peut toutefois retirer avec
+ses données.
 
 ## Recevoir aussi des notifications sur l'appareil
 
