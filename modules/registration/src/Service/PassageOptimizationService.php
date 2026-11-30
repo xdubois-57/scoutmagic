@@ -266,17 +266,38 @@ class PassageOptimizationService
             throw $e;
         }
 
-        if ($cleared > 0) {
-            $this->journal?->log(
-                'registration',
-                'passage_assignments_reset',
-                'info',
-                'Répartitions de la page Passage réinitialisées',
-                ['scout_year_id' => $targetYearId, 'rows_cleared' => $cleared],
-                $actingAccountId
-            );
+        // The clears are committed: the destinations that were never a
+        // choice come back whether or not the journal accepts its line. A
+        // journal that fails is still the caller's to see — loud, not
+        // swallowed — but it must not leave the page without what it shows
+        // as settled until the hourly task puts it back (review of #1499).
+        try {
+            if ($cleared > 0) {
+                $this->journal?->log(
+                    'registration',
+                    'passage_assignments_reset',
+                    'info',
+                    'Répartitions de la page Passage réinitialisées',
+                    ['scout_year_id' => $targetYearId, 'rows_cleared' => $cleared],
+                    $actingAccountId
+                );
+            }
+        } finally {
+            $reassigned = $this->putBackSingleOptionDestinations($branchChanges, $targetYearId);
         }
 
+        return $reassigned;
+    }
+
+    /**
+     * The destinations of a branch with a single section, back where they
+     * were never a choice to lose.
+     *
+     * @param array<string, array{section_label: string, members: array<int, array<string, mixed>>}> $branchChanges
+     * @return int how many lines came back with a section on their own
+     */
+    private function putBackSingleOptionDestinations(array $branchChanges, int $targetYearId): int
+    {
         foreach ($branchChanges as $key => $group) {
             foreach ($group['members'] as $index => $member) {
                 $branchChanges[$key]['members'][$index]['destination_section_id'] = null;

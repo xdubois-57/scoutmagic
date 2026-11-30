@@ -606,6 +606,60 @@ class PassageOptimizationServiceTest extends TestCase
         $this->assertSame([], $this->journalLines('passage_assignments_reset'));
     }
 
+    /**
+     * The clears are committed before the line is written, so a journal
+     * that refuses it must not keep the single-section destinations from
+     * coming back: they are what the page shows as settled, and nothing but
+     * the hourly task would put them back. The failure is still the
+     * caller's to see — loud, not swallowed (review of issue #1499).
+     */
+    public function testAJournalThatRefusesTheLineStillLetsTheEvidentDestinationsComeBack(): void
+    {
+        $alix = $this->createMember('Alix');
+        $this->transferRepository->setDestination($alix, $this->targetYearId, $this->sectionA);
+        $onlyBranch = RegistrationTestHelper::insertAgeBranch($this->pdo, 'PION', 'Pionniers', 40);
+        $onlySection = $this->createSection('PION1', $onlyBranch, 'Pionniers A');
+        $eli = $this->createMember('Eli');
+        $this->transferRepository->setDestination($eli, $this->targetYearId, $onlySection);
+        $rows = $this->branchChanges([$alix]);
+        $rows['Pionniers'] = ['section_label' => 'Louveteaux', 'members' => [[
+            'member_id' => $eli,
+            'name' => 'Eli',
+            'branch_year_label' => '1',
+            'household' => [],
+            'destination_section_id' => null,
+            'destination_options' => [$this->sectionRow($onlySection, $onlyBranch, 'Pionniers A')],
+        ]]];
+        $journal = $this->createStub(\Core\Journal\JournalService::class);
+        $journal->method('log')->willThrowException(new \RuntimeException('journal unavailable'));
+        $service = new PassageOptimizationService(
+            RegistrationTestHelper::passageService($this->pdo, $this->encryption),
+            RegistrationTestHelper::projectedPopulation($this->pdo, $this->encryption),
+            $this->requestRepository,
+            $this->reenrollmentRepository,
+            $this->notes,
+            $this->transferRepository,
+            new MemberYearRepository($this->pdo),
+            $this->settingService,
+            $this->pdo,
+            $journal
+        );
+
+        try {
+            $service->reset($rows, $this->targetYearId, 5);
+            $this->fail('the journal failure was swallowed');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('journal unavailable', $e->getMessage());
+        }
+
+        $this->assertNull($this->transferRepository->findDestinationSectionId($alix, $this->targetYearId));
+        $this->assertSame(
+            $onlySection,
+            $this->transferRepository->findDestinationSectionId($eli, $this->targetYearId),
+            'the destination that was never a choice came back anyway'
+        );
+    }
+
     public function testApplyJournalsHowManyRowsItWrote(): void
     {
         $alix = $this->createMember('Alix');
