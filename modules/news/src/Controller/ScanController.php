@@ -391,9 +391,19 @@ class ScanController extends AbstractController
         }
 
         $holder = (string) ($this->scanService->verdictForResponse($form, $response)['holder'] ?? '');
-        $payment = $response->receivableId !== null
-            ? $this->responseService?->buildOutstandingPayment($form, $response)
-            : null;
+        // Null is « nothing owed » only. A booking with a receivable that
+        // nothing can read is « unavailable », never shown as paid.
+        $payment = null;
+        if ($response->receivableId !== null) {
+            $payment = $this->responseService !== null
+                ? $this->responseService->buildOutstandingPayment($form, $response)
+                : [
+                    'state' => 'unavailable',
+                    'iban' => null,
+                    'beneficiary' => null,
+                    'communication' => (string) $response->structuredCommunication,
+                ];
+        }
 
         // Who showed which QR, for the support's « qui a montré ce QR ? »:
         // identifiers only, never the holder's name (ARCHITECTURE.md §8.6).

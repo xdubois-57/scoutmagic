@@ -32,7 +32,11 @@
 {% else %}
     <div class="alert alert-warning my-3" role="alert">
         Le QR n'a pas pu être produit : vérifiez que le compte destinataire a bien un IBAN configuré.
-        Les informations ci-dessous suffisent pour faire le virement.
+        {% if iban_display %}
+            Les informations ci-dessous suffisent pour faire le virement.
+        {% else %}
+            Sans IBAN, le virement n'est pas possible : faites compléter le compte destinataire par un trésorier.
+        {% endif %}
     </div>
 {% endif %}
 

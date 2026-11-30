@@ -723,6 +723,32 @@ class ScanIntegrationTest extends TestCase
         $this->assertStringContainsString('46,00', $body);
         $this->assertStringContainsString('+++100/0000/00034+++', $body);
         $this->assertStringNotContainsString('data:image/png', $body);
+        $this->assertStringNotContainsString('suffisent pour faire le virement', $body, 'no IBAN, no transfer');
+        $this->assertStringContainsString('faites compléter le compte destinataire', $body);
+    }
+
+    /**
+     * PR #1637 review: a receivable whose standing Finance cannot give is
+     * not « nothing owed » either. The dialog says the amount could not be
+     * read and that the booking must not be taken as paid, with the
+     * transfer details it knows and no QR.
+     */
+    public function testABookingWhoseStandingCannotBeReadIsNeverShownAsPaid(): void
+    {
+        [$formId, $responseId] = $this->payingBooking();
+        $receivables = $this->createStub(ExpectedReceivableInterface::class);
+        $receivables->method('getReceivableStanding')->willReturn(null);
+
+        $response = $this->payment($formId, $responseId, $receivables);
+        $body = $response->getBody();
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringNotContainsString('ne demande plus rien', $body);
+        $this->assertStringContainsString("pas pu être lu", $body);
+        $this->assertStringContainsString('comme payée', $body);
+        $this->assertStringContainsString('BE68539007547034', $body);
+        $this->assertStringContainsString('+++100/0000/00034+++', $body);
+        $this->assertStringNotContainsString('data:image/png', $body);
     }
 
     /**

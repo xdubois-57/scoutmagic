@@ -13,6 +13,9 @@
   payment_details.html.twig, shared with its QR page): what is still due,
   the QR, and the transfer details in text. The holder's name stays in
   view, so the QR held out is the right booking's.
+
+  `payment` null is « nothing owed » only; a standing Finance cannot give
+  is the `unavailable` state, never presented as paid.
 #}
 
 {% block title %}Paiement{% if holder %} — {{ holder }}{% endif %} — {{ site_name }}{% endblock %}
@@ -30,6 +33,25 @@
                     message: "Cette réservation ne demande plus rien : il n'y a pas de QR à montrer.",
                     icon: 'bi-check2-circle',
                 } only %}
+            {% elseif payment.state == 'unavailable' %}
+                <div class="alert alert-warning" role="alert">
+                    Le montant restant n'a pas pu être lu : il n'y a pas de QR à montrer.
+                    Ne considérez pas cette réservation comme payée et demandez à un trésorier de la vérifier.
+                </div>
+                <dl class="row border-top pt-3">
+                    {% if payment.beneficiary %}
+                        <dt class="col-5 col-sm-4 fw-normal text-body-secondary">Bénéficiaire</dt>
+                        <dd class="col-7 col-sm-8">{{ payment.beneficiary }}</dd>
+                    {% endif %}
+                    {% if payment.iban %}
+                        <dt class="col-5 col-sm-4 fw-normal text-body-secondary">IBAN</dt>
+                        <dd class="col-7 col-sm-8 font-monospace text-break">{{ payment.iban }}</dd>
+                    {% endif %}
+                    {% if payment.communication %}
+                        <dt class="col-5 col-sm-4 fw-normal text-body-secondary">Communication</dt>
+                        <dd class="col-7 col-sm-8 font-monospace text-break">{{ payment.communication }}</dd>
+                    {% endif %}
+                </dl>
             {% else %}
                 <p class="text-body-secondary">Faites scanner ce code avec l'application bancaire de la personne.</p>
                 {% include 'partials/payment_details.html.twig' with {
