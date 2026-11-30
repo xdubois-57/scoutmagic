@@ -603,6 +603,26 @@ class StayFromMailServiceTest extends TestCase
         $this->assertStringContainsString('réexaminé quand une place se libère', $entry['description']);
     }
 
+    /**
+     * A message that could never become a stay is settled once, ceiling or
+     * not: « aucune période », never « plafond » and a retry.
+     */
+    public function testPastTheCeilingAMessageWithoutDatesIsStillSettledAsSuch(): void
+    {
+        for ($i = 0; $i < StayFromMailService::MAX_AUTOMATIC_STAYS_PER_DAY; $i++) {
+            $this->stayCreatedByTheMail(1);
+        }
+        $service = $this->service($this->llmAnswering('Domaine de Mozet'));
+        $message = $this->message(subject: 'Lettre d\'information', body: 'Nos nouveautés du mois.');
+
+        $this->assertNull($service->createFrom($message));
+        $this->assertNull($service->dailyCeilingLiftsFor($message));
+        $this->assertSame(
+            'no_dates',
+            json_decode((string) $this->journalEntry('camps_stay_from_mail_skipped')['context'], true)['reason']
+        );
+    }
+
     /** Only the last 24 hours count, and only the stays the mail created alone. */
     public function testTheCeilingCountsTheMailsOwnCreationsOfTheLastDay(): void
     {

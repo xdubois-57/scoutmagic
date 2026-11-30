@@ -376,16 +376,6 @@ class StayFromMailService
             return null;
         }
 
-        // Before anything that costs — a model call, a new place.
-        $since = new \DateTimeImmutable('-24 hours');
-        if ($this->camps->countCreatedFromMailSince($since) >= self::MAX_AUTOMATIC_STAYS_PER_DAY) {
-            $oldest = $this->camps->oldestCreatedFromMailSince($since) ?? new \DateTimeImmutable();
-            $this->cappedUntil[$message->id] = $oldest->modify('+24 hours +1 minute');
-            $this->journalSkip($message->id, self::SKIP_DAILY_CAP);
-
-            return null;
-        }
-
         // The dates first, and on their own: they are a regex, they decide
         // by themselves whether this message can become a stay at all, and
         // a message that cannot must not cost a model call — every unsorted
@@ -397,6 +387,19 @@ class StayFromMailService
             // about its dates for a reason that may be gone in an hour,
             // and calling that a final answer is #172.
             $this->journalSkip($message->id, $this->skipReasonForNoDates($message));
+
+            return null;
+        }
+
+        // The daily ceiling (issue #1519): after the dates, so a message
+        // that could never become a stay is settled once rather than told
+        // « plafond » and asked about again; before the values, the place
+        // and every model call that names it.
+        $since = new \DateTimeImmutable('-24 hours');
+        if ($this->camps->countCreatedFromMailSince($since) >= self::MAX_AUTOMATIC_STAYS_PER_DAY) {
+            $oldest = $this->camps->oldestCreatedFromMailSince($since) ?? new \DateTimeImmutable();
+            $this->cappedUntil[$message->id] = $oldest->modify('+24 hours +1 minute');
+            $this->journalSkip($message->id, self::SKIP_DAILY_CAP);
 
             return null;
         }
