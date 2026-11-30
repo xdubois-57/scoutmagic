@@ -576,6 +576,37 @@ final class DeferredDeliveryTest extends TestCase
         $this->assertSame(Delivery::STATUS_SENT, $this->deliveries->findById($resent)?->status);
     }
 
+    /**
+     * The question comes before the failure writes too (review of #1646): a
+     * message the call back settled 'sent' whose address is then found
+     * unsubscribed keeps its 'sent', and no line says it was not sent.
+     */
+    public function testAMovedMessageIsNotTurnedIntoAnErrorByAnEarlyFailure(): void
+    {
+        $resent = $this->messageTo('parent@exemple.test', withAccount: true);
+        (new SendBatchHandler())->handle([], $this->batchContext());
+        $this->pdo->exec('DELETE FROM mail_deferred_messages');
+        SendBatchHandler::buildMassMailService($this->batchContext())->resendDelivery($resent, null);
+        $this->messageTo('autre@exemple.test');
+        $this->pdo->exec("UPDATE mass_mail_deliveries SET created_at = '2030-01-01 00:00:00' WHERE id = {$resent}");
+
+        $this->laneExhausted = false;
+        $this->whileSending = function () use ($resent): void {
+            (new DeferredDeliveryListener())->deferredMailSent(
+                DeferredDeliveryListener::originFor($resent),
+                $this->batchContext()
+            );
+            (new SuppressedAddressRepository($this->pdo))->suppress('parent@exemple.test');
+        };
+        (new SendBatchHandler())->handle([], $this->batchContext());
+
+        $delivery = $this->deliveries->findById($resent);
+        $this->assertSame(Delivery::STATUS_SENT, $delivery?->status, 'what left stays sent');
+        $this->assertNull($delivery->errorMessage);
+        $this->assertSame(0, $this->journalCount('delivery_skipped_unsubscribed'));
+        $this->assertSame(1, $this->journalCount('delivery_skipped_moved'));
+    }
+
     /** What the question is made of: still 'pending', and still the attempt that was read. */
     public function testAMessageIsOnlyStillPendingWhileItIsTheRowThatWasRead(): void
     {
