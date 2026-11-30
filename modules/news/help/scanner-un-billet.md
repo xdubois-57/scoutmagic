@@ -8,7 +8,7 @@ discovery: 3
 question: Comment vérifier les billets à l'entrée de notre souper ?
 question: Quelqu'un a perdu son billet, comment le retrouver ?
 question: Que faire si le réseau ne passe pas dans la salle ?
-paths: /news/scan, /news/scan/*
+paths: /news/scan, /news/scan/*, /news/scan/*/payment/*
 related: billetterie, publier-une-actualite, reponses-au-formulaire
 ---
 
