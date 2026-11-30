@@ -50,8 +50,9 @@ use Modules\Groups\Repository\PostRepository;
  *   finishes the job. The reverse order would leave the row deleted and
  *   the bytes orphaned in a bucket forever, with nothing left pointing at
  *   them — a retention failure, not an untidy detail.
- * - **UTC throughout.** Every cutoff is computed in UTC because that is
- *   how the columns are written (Support\Timestamps).
+ * - **Application clock throughout.** Every cutoff is computed on the
+ *   application clock (Europe/Brussels, Core\Config\AppClock) because that
+ *   is how the columns are written (Support\Timestamps).
  */
 class GroupLifecycleService
 {
