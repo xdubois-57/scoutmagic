@@ -337,13 +337,10 @@ final class PortableArchive
         $comment = $zip->getArchiveComment();
         $zip->close();
 
-        try {
-            PortableKeys::parseComment($comment);
-
-            return true;
-        } catch (BackupException) {
-            return false;
-        }
+        // Any version of our header: one this reader refuses (format 2 or
+        // 3) is still a portable archive, and has to reach open() to be
+        // refused by name (PR #1642 review).
+        return PortableKeys::isPortableComment((string) $comment);
     }
 
     /**

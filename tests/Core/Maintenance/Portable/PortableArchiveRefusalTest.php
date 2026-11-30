@@ -222,6 +222,28 @@ final class PortableArchiveRefusalTest extends TestCase
     }
 
     /**
+     * A header of a format this reader refuses is still OUR header (PR
+     * #1642 review): routed to the portable path, it is refused there by
+     * name rather than taken for an ordinary backup.
+     */
+    public function testLooksPortableRecognisesAnOlderFormatsHeader(): void
+    {
+        $path = $this->tempPath();
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) === true);
+        $this->assertTrue($zip->addFromString('database.sql', '-- un dump'));
+        $this->assertTrue($zip->setArchiveComment((string) json_encode([
+            'format' => PortableManifest::FORMAT,
+            'format_version' => PortableManifest::FORMAT_VERSION_WITHOUT_SEALED_MANIFEST,
+        ])));
+        $this->assertTrue($zip->close());
+
+        $this->assertTrue(PortableArchive::looksPortable($path));
+        $this->assertFalse(\Core\Maintenance\Portable\PortableKeys::isPortableComment('{"format":"autre"}'));
+        $this->assertFalse(\Core\Maintenance\Portable\PortableKeys::isPortableComment('pas du JSON'));
+    }
+
+    /**
      * A manifest that declares no members at all.
      *
      * The digest check has nothing to check, and "nothing to check"

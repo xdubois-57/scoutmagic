@@ -295,6 +295,21 @@ final class PortableKeys
     }
 
     /**
+     * Whether a comment is the header of one of our portable archives,
+     * whatever its format version — the routing question, never the
+     * security one (PR #1642 review). A version this reader refuses is
+     * still a portable archive: it must reach {@see parseComment()}, which
+     * says why it is refused, rather than be taken for an ordinary backup
+     * and answered with a wrong password.
+     */
+    public static function isPortableComment(string $comment): bool
+    {
+        $document = json_decode($comment, true);
+
+        return is_array($document) && ($document['format'] ?? null) === PortableManifest::FORMAT;
+    }
+
+    /**
      * The derivation parameters an archive comment carries.
      *
      * @return array<string, mixed>
