@@ -25,11 +25,13 @@ n'a tourné récemment : sans elle, **plus aucune notification ne
 part**, ni aucun rappel. La tâche planifiée est le seul moteur
 d'envoi : une visite sur le site ne les déclenche pas, et rien ne
 rattrape l'arrêt tant qu'elle ne tourne pas. Une seule exception :
-l'alerte opérationnelle qui signale ce silence, que les super
-administrateurs reçoivent par e-mail dès une visite du site, pourvu que
-l'envoi du courrier fonctionne ; son push, lui, peut attendre les heures
-calmes. Ce n'est donc pas un simple retard à surveiller : c'est à
-régler en priorité. La ligne à
+l'alerte opérationnelle qui signale ce silence. Elle n'apparaît qu'après
+quarante-huit heures sans passage, lors d'une visite du site (vérifiée au
+plus tous les quarts d'heure) ; les super administrateurs la reçoivent
+alors par e-mail si l'envoi du courrier fonctionne et si leurs
+préférences l'autorisent, et son push peut attendre les heures calmes.
+Ce n'est donc pas un simple retard à surveiller : c'est à régler en
+priorité. La ligne à
 installer chez l'hébergeur se trouve sur la page « Installation &
 serveur ».
 
