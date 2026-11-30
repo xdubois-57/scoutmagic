@@ -295,6 +295,39 @@ final class PortableRestoreTest extends TestCase
     }
 
     /**
+     * **The write's own length check** (PR #1642 review). The digest walk
+     * refuses a member longer than its header first; `writeEntry()` holds
+     * the same rule where a byte reaches the disk, so the two cannot
+     * disagree. Reached here without the digest walk, on a genuine archive
+     * whose storage file declares fewer bytes than it holds: refused, and
+     * nothing left where it would have gone.
+     */
+    public function testTheExtractionRefusesAnEntryLongerThanItsHeaderOnItsOwn(): void
+    {
+        $service = new BackupService($this->realDbConnection(), $this->originBase . '/storage', $this->originBase);
+        if (!$service->supportsZipEncryption()) {
+            $this->markTestSkipped('This PHP build has no AES zip encryption, which this feature refuses without.');
+        }
+        $result = $service->createPortableBackup(self::PASSPHRASE, PortableHints::sample(), self::ORIGIN_ID);
+        $this->zipPath = $result['zipPath'];
+        $this->dbDumpPath = $result['dbDumpPath'];
+
+        $this->assertTrue($this->understateDeclaredSize($this->zipPath, 'storage/uploads/tresorerie.pdf', 4));
+
+        $archive = PortableArchive::open($this->zipPath, self::PASSPHRASE);
+        try {
+            (new PortableRestore($this->targetBase, $this->targetBase . '/storage'))->extractFiles($archive);
+            $this->fail('An entry longer than its header was written.');
+        } catch (BackupException $e) {
+            $this->assertStringContainsString('extraction', $e->getMessage());
+        } finally {
+            $archive->close();
+        }
+
+        $this->assertFileDoesNotExist($this->targetBase . '/storage/uploads/tresorerie.pdf');
+    }
+
+    /**
      * D6 and its neighbours, on a real database.
      *
      * The identifier is blanked rather than replaced so that
