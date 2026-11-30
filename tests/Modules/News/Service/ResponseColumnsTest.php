@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Modules\News\Service;
 
 use Modules\Finance\Api\ExpectedReceivableInterface;
+use Modules\Finance\Api\FinanceAccountInterface;
+use Modules\Finance\Api\ReceivableStanding;
 use Modules\News\Repository\FormField;
 use Modules\News\Repository\FormResponse;
 use Modules\News\Repository\NewsForm;
@@ -53,7 +55,10 @@ class ResponseColumnsTest extends TestCase
         $columns = $this->withFinance()->forForm([$this->priced(1, 'Repas adulte')], $this->form(false));
 
         $this->assertSame(
-            ['Contact', 'Repas adulte', 'Montant attendu', 'Montant reçu', 'Communication structurée', 'Statut paiement'],
+            [
+                'Contact', 'Repas adulte', 'Montant attendu', 'Montant reçu', 'Communication structurée',
+                'Statut paiement', 'Reste à payer', 'Bénéficiaire', 'IBAN', 'QR de paiement',
+            ],
             $this->labels($columns)
         );
     }
@@ -78,6 +83,7 @@ class ResponseColumnsTest extends TestCase
             [
                 'Contact', 'Repas adulte',
                 'Montant attendu', 'Montant reçu', 'Communication structurée', 'Statut paiement',
+                'Reste à payer', 'Bénéficiaire', 'IBAN', 'QR de paiement',
                 'Référence du billet', 'État du billet', "Heure d'entrée", 'QR du billet',
             ],
             $this->labels($columns)
@@ -131,7 +137,68 @@ class ResponseColumnsTest extends TestCase
             // Never « partial »: the finance module's stored word is
             // English, and this column is read by the respondent.
             'Statut paiement' => 'Partiel',
+            // What is still owed, not the original amount (issue #1630).
+            'Reste à payer' => '17,50 €',
+            // The receivable's own account, and its IBAN as it is read.
+            'Bénéficiaire' => 'Unité Saint-Jean',
+            'IBAN' => 'BE68 5390 0754 7034',
+            'QR de paiement' => 'https://example.be/finance/qr/11/token',
         ], $values);
+    }
+
+    /**
+     * A payment reminder to somebody who paid half asks for the other
+     * half: « Reste à payer » nets the refunds the plain status does not.
+     */
+    public function testWhatIsStillOwedNetsRefundsAndNothingOwedHasNoQr(): void
+    {
+        $service = $this->withFinance(new ReceivableStanding(3000, 3500, 500, 0, 0, 'paid', 7));
+        $columns = $service->forForm([$this->priced(1, 'Repas adulte')], $this->form(false));
+
+        $values = [];
+        foreach ($columns as $column) {
+            $values[$column->label] = $service->valueFor($column, $this->response(), [1 => '2']);
+        }
+
+        $this->assertSame('0,00 €', $values['Reste à payer']);
+        // A QR that would only answer 404 is no QR at all.
+        $this->assertSame('', $values['QR de paiement']);
+        $this->assertSame('Unité Saint-Jean', $values['Bénéficiaire']);
+    }
+
+    /**
+     * The beneficiary is the account the receivable is paid to — what its
+     * QR pays — and nothing when that account is no longer an active one.
+     */
+    public function testTheBeneficiaryIsTheReceivablesOwnAccountOrNothing(): void
+    {
+        $service = $this->withFinance(new ReceivableStanding(3000, 0, 0, 0, 3000, 'unpaid', 99));
+        $columns = $service->forForm([$this->priced(1, 'Repas adulte')], $this->form(false));
+
+        $values = [];
+        foreach ($columns as $column) {
+            $values[$column->label] = $service->valueFor($column, $this->response(), [1 => '2']);
+        }
+
+        $this->assertSame('', $values['Bénéficiaire']);
+        $this->assertSame('', $values['IBAN']);
+        $this->assertSame('30,00 €', $values['Reste à payer']);
+    }
+
+    /** Four columns read the standing; finance is asked once per receivable. */
+    public function testTheStandingIsReadOncePerReceivable(): void
+    {
+        $receivables = $this->createMock(ExpectedReceivableInterface::class);
+        $receivables->method('getReceivableStatus')->willReturn(
+            ['amount_due' => 3000, 'amount_received' => 0, 'status' => 'unpaid']
+        );
+        $receivables->expects($this->once())->method('getReceivableStanding')
+            ->willReturn(new ReceivableStanding(3000, 0, 0, 0, 3000, 'unpaid', 7));
+        $service = new ResponseColumns($receivables, null, 'https://example.be', $this->accounts());
+
+        foreach ($service->forForm([$this->priced(1, 'Repas adulte')], $this->form(false)) as $column) {
+            $service->valueFor($column, $this->response(), [1 => '2']);
+        }
     }
 
     public function testAResponseWithNoReceivableReadsAsUnpaidRatherThanEmpty(): void
@@ -177,14 +244,33 @@ class ResponseColumnsTest extends TestCase
 
     // -----------------------------------------------------------------
 
-    private function withFinance(): ResponseColumns
+    private function withFinance(?ReceivableStanding $standing = null): ResponseColumns
     {
         $receivables = $this->createStub(ExpectedReceivableInterface::class);
         $receivables->method('getReceivableStatus')->willReturn(
             ['amount_due' => 3000, 'amount_received' => 1250, 'status' => 'partial']
         );
+        $receivables->method('getReceivableStanding')->willReturnCallback(
+            static fn(string $source, int $id): ?ReceivableStanding => $source === 'news' && $id === 11
+                ? ($standing ?? new ReceivableStanding(3000, 1250, 0, 0, 1750, 'partial', 7))
+                : null
+        );
+        $receivables->method('paymentQrUrl')->willReturnCallback(
+            static fn(string $source, int $id, string $base): string => $base . '/finance/qr/' . $id . '/token'
+        );
 
-        return new ResponseColumns($receivables);
+        return new ResponseColumns($receivables, null, 'https://example.be', $this->accounts());
+    }
+
+    private function accounts(): FinanceAccountInterface
+    {
+        $accounts = $this->createStub(FinanceAccountInterface::class);
+        $accounts->method('getConfiguredAccounts')->willReturn([
+            ['id' => 7, 'name' => 'Compte courant', 'iban' => 'be68539007547034', 'holder_name' => 'Unité Saint-Jean',
+                'section_id' => null],
+        ]);
+
+        return $accounts;
     }
 
     /**

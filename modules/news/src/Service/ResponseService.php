@@ -47,7 +47,7 @@ class ResponseService
     public const MAX_QUANTITY_PER_RESPONSE = FormField::MAX_QUANTITY_PER_ANSWER;
 
     /** The module name finance's receivables are raised under. */
-    private const RECEIVABLE_SOURCE = 'news';
+    public const RECEIVABLE_SOURCE = 'news';
 
     public function __construct(
         private FormResponseRepository $responseRepository,

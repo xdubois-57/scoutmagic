@@ -385,6 +385,31 @@
     // Six heading levels outside, two buttons inside.
     var HEADINGS = { h1: 'h2', h2: 'h2', h3: 'h3', h4: 'h3', h5: 'h3', h6: 'h3' };
 
+    // ————— Images whose source is a merge variable (issue #1630) —————
+    //
+    // A mail-merge draft carries `<img src="{{QR du billet}}">`: an image
+    // resolved per recipient when the message is sent. Shown as it is, the
+    // editor asks the browser for the « address » `{{QR du billet}}` and
+    // draws a broken image. rich-text-form-field.js shows a sample in its
+    // place and keeps the variable on the element; reading the element back
+    // here returns the variable, so the stored text never changes.
+
+    /** Where the editor keeps the variable an image stands for. */
+    var VARIABLE_SOURCE_ATTRIBUTE = 'data-variable-src';
+    /** The image's own alt, kept while the sample shows another. */
+    var VARIABLE_ALT_ATTRIBUTE = 'data-variable-alt';
+
+    /**
+     * Whether an image source is a merge variable: `{{…}}`, whole, with
+     * nothing that could close the attribute or open a tag.
+     *
+     * @param {string|null} src
+     * @returns {boolean}
+     */
+    function isVariableSource(src) {
+        return /^\{\{[^{}<>"]{1,200}\}\}$/.test(String(src == null ? '' : src));
+    }
+
     /**
      * An href a pasted link may keep, or null. The scheme allowlist is
      * insertLink()'s; tabs and newlines go first, as a browser drops them
@@ -945,6 +970,29 @@
          * @returns {Segment|null}
          */
         function imageSegment(element, format) {
+            /** @param {string} name @returns {string|null} */
+            var dimension = function (name) {
+                var value = element.getAttribute(name) || '';
+                return /^\d{1,4}$/.test(value) ? value : null;
+            };
+
+            // An image whose source is a merge variable, shown in the editor
+            // with a sample in its place (issue #1630): what it stands for
+            // is the variable, never the sample. Not an address of any site,
+            // so neither scheme nor origin applies to it.
+            var variable = element.getAttribute(VARIABLE_SOURCE_ATTRIBUTE);
+            if ((images || siteImages) && variable !== null && isVariableSource(variable)) {
+                return {
+                    img: {
+                        src: variable,
+                        alt: element.getAttribute(VARIABLE_ALT_ATTRIBUTE),
+                        width: dimension('width'),
+                        height: dimension('height')
+                    },
+                    fmt: format
+                };
+            }
+
             var src = images || siteImages ? safeUrl(element.getAttribute('src'), true) : null;
             if (src !== null && !images) {
                 src = sitePath(src);
@@ -952,11 +1000,6 @@
             if (src === null) {
                 return null;
             }
-            /** @param {string} name @returns {string|null} */
-            var dimension = function (name) {
-                var value = element.getAttribute(name) || '';
-                return /^\d{1,4}$/.test(value) ? value : null;
-            };
             return {
                 img: { src: src, alt: element.getAttribute('alt'), width: dimension('width'), height: dimension('height') },
                 fmt: format
@@ -1858,6 +1901,9 @@
         canonicalFragment: canonicalFragment,
         canonicalHtml: canonicalHtml,
         insertLink: insertLink,
+        isVariableSource: isVariableSource,
+        VARIABLE_SOURCE_ATTRIBUTE: VARIABLE_SOURCE_ATTRIBUTE,
+        VARIABLE_ALT_ATTRIBUTE: VARIABLE_ALT_ATTRIBUTE,
         normalizeUrl: normalizeUrl,
         wireSurface: wireSurface,
         wireToolbar: wireToolbar

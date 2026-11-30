@@ -36,7 +36,14 @@ final class ReceivableStanding
         /** Still expected from the payer. Never negative. */
         public readonly int $amountRemainingCents,
         /** @var 'paid'|'partial'|'unpaid'|'waived' */
-        public readonly string $status
+        public readonly string $status,
+        /**
+         * The finance account the payment goes to — the receivable's own,
+         * which a form's later change of account does not move (issue
+         * #1630: a reminder names the beneficiary the QR pays). Null when
+         * the caller built the standing without one.
+         */
+        public readonly ?int $accountId = null
     ) {
     }
 

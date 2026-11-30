@@ -450,6 +450,9 @@ interface Window {
         canonicalFragment: (html: string, options?: ScoutMagicRichTextOptions) => DocumentFragment;
         canonicalHtml: (html: string, options?: ScoutMagicRichTextOptions) => string;
         insertLink: (surface: HTMLElement | null) => Promise<boolean>;
+        isVariableSource: (src: string | null) => boolean;
+        VARIABLE_SOURCE_ATTRIBUTE: string;
+        VARIABLE_ALT_ATTRIBUTE: string;
         normalizeUrl: (raw: string | null) => string | null;
         wireSurface: (
             surface: HTMLElement,

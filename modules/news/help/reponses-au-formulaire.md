@@ -50,19 +50,19 @@ fichier est réutilisable tel quel comme audience de publipostage.
 
 « Écrire » prépare un brouillon de publipostage adressé aux personnes
 que le filtre affiche, et vous dépose dans l'écran de composition.
-Chaque réponse a son e-mail : deux réponses d'une même famille sont
-deux e-mails, chacun avec ses propres valeurs. Sur
+Chaque réponse a son propre e-mail, avec ses propres valeurs. Sur
 un formulaire qui attend un paiement, il demande d'abord à qui écrire :
 tous les répondants, ou seulement ceux qui n'ont pas fini de payer. Le
 dialogue rappelle alors la date du dernier extrait bancaire importé —
 un virement fait après cette date n'est pas encore connu ici, et la
-seconde liste contient donc peut-être des personnes en règle.
+seconde liste contient donc peut-être des personnes en règle. Pour
+elle, le brouillon est un rappel de paiement avec son code QR, sans le
+billet.
 
-**Toutes les colonnes de l'export sont des variables** : les réponses,
-mais aussi le montant attendu, le montant reçu, la communication
-structurée et l'état du paiement — de quoi écrire un rappel qui dit à
-chacun ce qu'il doit. Rien ne part avant que vous ne l'envoyiez. Le
-bouton demande le rôle animateur et le module Envoi de mails.
+**Toutes les colonnes de l'export sont des variables**, paiement
+compris : reste à payer, IBAN, QR de paiement… Rien ne part avant que
+vous ne l'envoyiez. Le bouton demande le rôle animateur et le module
+Envoi de mails.
 
 Sur un évènement billetté, le brouillon s'ouvre sur un bloc portant la
 référence et le code QR de chaque destinataire : c'est ce qui permet de
