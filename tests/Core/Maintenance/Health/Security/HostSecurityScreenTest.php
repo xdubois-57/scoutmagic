@@ -102,6 +102,37 @@ final class HostSecurityScreenTest extends TestCase
         $this->assertSame($this->line('php_web', $snapshot)->action, $screen->action($this->line('php_web', $snapshot)));
     }
 
+    /**
+     * A queued check long past its time means the cron is not running:
+     * nothing is imminent, and the screen says what to check instead of
+     * « Rien à demander » under a date already gone.
+     */
+    public function testACheckLongPastItsTimeSaysTheCronIsNotRunning(): void
+    {
+        $missed = self::NOW - 2 * 86400;
+        $screen = $this->screen($this->unmeasuredSnapshot(), $this->web('8.5.13', self::NOW - 600), $missed);
+
+        $this->assertTrue($screen->checkOverdue());
+        $this->assertFalse($screen->recheckSoon());
+        $this->assertSame(
+            'prévu le ' . $this->moment($missed) . ', il n\'a pas tourné : vérifiez que la tâche planifiée (cron) fonctionne',
+            $screen->nextCheckLabel()
+        );
+        $expected = 'Le contrôle prévu le ' . $this->moment($missed) . ' n\'a pas tourné : vérifiez que la tâche planifiée (cron) fonctionne.';
+        $this->assertSame($expected, $screen->action($this->line('php_cron')));
+        $this->assertSame($expected, $screen->action($this->line('php_web')));
+        $this->assertStringNotContainsString('Rien à demander', $expected);
+    }
+
+    /** A check a few minutes late is only waiting for the cron's next pass. */
+    public function testACheckAFewMinutesLateIsStillDue(): void
+    {
+        $screen = $this->screen($this->unmeasuredSnapshot(), null, self::NOW - 300);
+
+        $this->assertFalse($screen->checkOverdue());
+        $this->assertTrue($screen->recheckSoon());
+    }
+
     /** Nothing queued: the header says what will happen rather than a date nobody set. */
     public function testWithoutAQueuedCheckTheHeaderSaysWhenItWillRun(): void
     {

@@ -110,7 +110,9 @@ final class HostSecurityService
         foreach ($cpes as $cpe) {
             $cached = self::cachedAdvisories($cachedAdvisories[$cpe] ?? null);
             if ($cached !== null && self::usable($cached->fetchedAt, $now, $cachedFirst)) {
-                $advisories[$cpe] = $cached;
+                $advisories[$cpe] = self::isFresh($cached->fetchedAt, $now)
+                    ? $cached
+                    : new AdvisoryLookup(AdvisoryLookup::STALE, $cached->advisories, $cached->total, $cached->fetchedAt, $cached->highIds, $cached->hasUnscored);
                 continue;
             }
             if (isset($failedAt[$cpe])) {
@@ -229,7 +231,12 @@ final class HostSecurityService
     {
         $cached = self::cachedBranches($cachedEntry);
         if ($cached !== null && self::usable($cached->fetchedAt, $now, $cachedFirst)) {
-            return [$cached, null];
+            // An early re-run may take an answer past FRESH_SECONDS without
+            // asking its source: it is then said to be old, as a failed
+            // source's answer is, never passed off as a fresh one.
+            return [self::isFresh($cached->fetchedAt, $now)
+                ? $cached
+                : new BranchLookup(BranchLookup::STALE, $cached->branches, $cached->fetchedAt), null];
         }
 
         try {
@@ -257,6 +264,11 @@ final class HostSecurityService
      * Whether a cached answer is used without asking its source: fresh, or
      * — for an early re-run — still believable at all.
      */
+    private static function isFresh(?int $fetchedAt, int $now): bool
+    {
+        return $now - (int) $fetchedAt < self::FRESH_SECONDS;
+    }
+
     private static function usable(?int $fetchedAt, int $now, bool $cachedFirst): bool
     {
         $age = $now - (int) $fetchedAt;

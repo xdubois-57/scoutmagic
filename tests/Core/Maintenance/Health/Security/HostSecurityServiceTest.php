@@ -337,6 +337,31 @@ final class HostSecurityServiceTest extends TestCase
         $this->assertContains('php.net', $weekly->requests, 'a weekly run still refreshes what aged');
     }
 
+    /**
+     * An early re-run takes an answer older than FRESH_SECONDS from the
+     * cache without asking its source: the line says it is old, dated, as
+     * a failed source's answer does — never « OK » as if just fetched.
+     */
+    public function testAnEarlyRerunMarksAnAgedCachedAnswerAsStale(): void
+    {
+        $this->service($this->source([self::PHP_CPE => [new Advisory('CVE-2026-0001', 9.8, '3.1', null, 'u')]]))
+            ->refresh([$this->php('php_web', '8.4.1')], self::NOW);
+
+        $rerun = $this->source([]);
+        $snapshot = $this->service($rerun)->refresh(
+            [$this->php('php_web', '8.4.1')],
+            self::NOW + HostSecurityService::FRESH_SECONDS + 3600,
+            [],
+            true
+        );
+
+        $this->assertSame([], $rerun->requests, 'nothing new to ask');
+        $php = $snapshot->find('php_web');
+        $this->assertSame(ComponentAssessment::STATE_VULNERABLE, $php?->state);
+        $this->assertSame(AdvisoryLookup::STALE, $php->advisoryStatus);
+        $this->assertSame(self::NOW, $php->advisoriesCheckedAt);
+    }
+
     /** The moments a context was first found unmeasured travel with the snapshot. */
     public function testTheMeasurementGapsAreStoredWithTheSnapshot(): void
     {

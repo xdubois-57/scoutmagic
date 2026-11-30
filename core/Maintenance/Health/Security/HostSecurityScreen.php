@@ -38,6 +38,14 @@ final class HostSecurityScreen
     private const NOTHING_TO_ASK = 'Rien à demander pour l\'instant';
 
     /**
+     * How long past its time a queued check may still be about to run:
+     * the cron claims an overdue row on its next pass, every minute. Past
+     * this the row is not « due », it is stuck — the cron is not running —
+     * and nothing on the screen may say a check is imminent.
+     */
+    public const OVERDUE_GRACE_SECONDS = 900;
+
+    /**
      * @param array<string, ObservedComponent> $measured what the facts say now, by subject (present only)
      */
     private function __construct(
@@ -81,11 +89,13 @@ final class HostSecurityScreen
         );
     }
 
-    /** « le 04/12/2026 à 03:41 », « en cours », or what happens with nothing queued. */
+    /** « le 04/12/2026 à 03:41 », « en cours », a check that did not run, or what happens with nothing queued. */
     public function nextCheckLabel(): string
     {
         return match (true) {
             $this->checkRunning => 'en cours',
+            $this->checkOverdue() => 'prévu le ' . self::moment((int) $this->nextCheckAt)
+                . ', il n\'a pas tourné : vérifiez que la tâche planifiée (cron) fonctionne',
             $this->nextCheckAt !== null => 'le ' . self::moment($this->nextCheckAt),
             default => 'au prochain passage de la tâche planifiée',
         };
@@ -95,7 +105,21 @@ final class HostSecurityScreen
     public function recheckSoon(): bool
     {
         return $this->checkRunning
-            || ($this->nextCheckAt !== null && $this->nextCheckAt - $this->now <= HostSecuritySnapshot::EARLY_RECHECK_SECONDS);
+            || ($this->nextCheckAt !== null
+                && !$this->checkOverdue()
+                && $this->nextCheckAt - $this->now <= HostSecuritySnapshot::EARLY_RECHECK_SECONDS);
+    }
+
+    /**
+     * The queued check is well past its time: the cron that should have
+     * claimed it is not running. Then no check is coming, however soon
+     * its date says.
+     */
+    public function checkOverdue(): bool
+    {
+        return !$this->checkRunning
+            && $this->nextCheckAt !== null
+            && $this->now - $this->nextCheckAt > self::OVERDUE_GRACE_SECONDS;
     }
 
     /**
@@ -120,7 +144,7 @@ final class HostSecurityScreen
         return 'Mesure disponible depuis le ' . self::moment((int) $component->measuredAt)
             . ' (' . ($family !== null ? $family->label : $line->familyLabel) . ' ' . $component->version . ') : '
             . ($this->checkRunning ? 'prise en compte par le contrôle en cours.' : 'prise en compte au prochain contrôle'
-                . ($this->nextCheckAt !== null ? ', le ' . self::moment($this->nextCheckAt) : '') . '.');
+                . ($this->nextCheckAt !== null ? ', ' . $this->nextCheckLabel() : '') . '.');
     }
 
     /**
@@ -134,6 +158,12 @@ final class HostSecurityScreen
             && $line->state === ComponentAssessment::STATE_UNVERIFIABLE
             && $line->version === null
             && $line->measuredAt === null;
+
+        if ($this->checkOverdue() && ($this->pendingMeasurement($line) !== null || $unmeasured
+            || str_starts_with($line->action, self::NOTHING_TO_ASK))) {
+            return 'Le contrôle prévu le ' . self::moment((int) $this->nextCheckAt)
+                . ' n\'a pas tourné : vérifiez que la tâche planifiée (cron) fonctionne.';
+        }
 
         if ($this->pendingMeasurement($line) !== null) {
             // The line itself says when the measurement is taken into account.
