@@ -18,8 +18,8 @@ arrivent à deux endroits : la cloche en haut de l'écran et la page
 ## La cloche
 
 Une pastille rouge sur la cloche indique le nombre de notifications non
-lues. En touchant la cloche, vous voyez les cinq plus récentes ; en
-toucher une l'ouvre et la marque comme lue. « Voir toutes les
+lues. En touchant la cloche, vous voyez les cinq plus récentes **non
+lues** ; en toucher une l'ouvre et la marque comme lue. « Voir toutes les
 notifications » mène à la page complète.
 
 ## La page « Notifications »
@@ -30,8 +30,11 @@ son fond coloré et sa pastille pleine. Toucher une notification vous
 emmène vers la page concernée et la marque comme lue. Le bouton « Tout
 marquer comme lu » apparaît dès qu'il reste du non-lu.
 
-La page garde les cent notifications les plus récentes : les plus
-anciennes s'effacent d'elles-mêmes.
+Elles sont paginées par vingt-cinq, récentes d'abord. Une
+notification **lue** s'efface après la durée de conservation de
+l'unité (quatre-vingt-dix jours par défaut) ; cette purge épargne
+toujours une **non lue**, qu'un module peut toutefois retirer avec
+ses données.
 
 ## Recevoir aussi des notifications sur l'appareil
 
@@ -72,7 +75,3 @@ est peut-être désactivé, ou vos heures calmes retiennent les
 notifications de nuit. Si votre navigateur a refusé les notifications,
 le site ne peut pas revenir dessus : autorisez-les dans les réglages du
 navigateur, puis réactivez l'interrupteur dans « Mon compte ».
-
-Après une déconnexion, ou après une notification qui vous invitait à
-vous connecter, l'interrupteur est éteint sur cet appareil :
-rallumez-le, comme expliqué ci-dessus.
