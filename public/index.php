@@ -10372,7 +10372,10 @@ if ($isEnabled('news')) {
             $newsTicketService,
             new \Core\Pdf\DocumentPdfService(),
             $journalService,
-            (string) ($settingService->get('site_name') ?: '')
+            (string) ($settingService->get('site_name') ?: ''),
+            // « Faire payer maintenant » (issue #1621): what a booking
+            // still owes, through Finance's Api\.
+            $newsResponseService
         )
     );
 

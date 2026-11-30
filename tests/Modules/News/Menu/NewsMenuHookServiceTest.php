@@ -89,8 +89,9 @@ class NewsMenuHookServiceTest extends TestCase
         // event.
         $this->assertSame('/news/scan', $entries[0]->url);
         $this->assertSame(MenuBuilder::MENU_ESPACE_CHEFS, $entries[0]->menuId);
-        // The door is held by the animateurs, not only by the unit staff.
-        $this->assertSame('chief', $entries[0]->roleMin);
+        // The door is held by whoever helps at it, intendants included
+        // (issue #1621) — which evenings each may hold is the form's rule.
+        $this->assertSame('intendant', $entries[0]->roleMin);
     }
 
     public function testTheShortcutIsOfferedToAnAnonymousVisitorToo(): void

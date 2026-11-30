@@ -93,7 +93,7 @@
      * Showing a green « payé » on one would invite somebody to go looking
      * for a receivable that was never created.
      *
-     * @param {{payment: ({status: string, amount_due: number, amount_received: number, receivable_id: number}|null)}} verdict
+     * @param {{response_id: number, payment: ({status: string, amount_due: number, amount_received: number, receivable_id: number}|null)}} verdict
      * @returns {string}
      */
     function paymentHtml(verdict) {
@@ -111,13 +111,17 @@
             ? 'Paiement partiel — ' + received + ' reçus sur ' + due
             : 'Pas de paiement reçu — ' + due;
 
-        // The visitor is standing there: it is the best moment to pay.
-        // The same full-screen QR as an unpaid receivable on a member's
-        // page — never a second layout of the same thing. That page
-        // enforces its own account visibility, which is the boundary; a
-        // link here is a convenience, not a grant.
+        // The visitor is standing there: it is the best moment to pay. The
+        // payment opens in the dialog of document-reader.js, everywhere
+        // (`data-document-reader-mode="always"`, issue #1621): closing it
+        // brings back this ticket as it is, « Valider l'entrée » included.
+        // The address is the door's own (ScanController::payment()), which
+        // answers for a booking of THIS evening and nothing else; the
+        // `target` is for a page where the reader did not load.
         const payButton = '<a class="btn btn-sm btn-outline-secondary w-100 mt-2"'
-            + ' href="/finance/receivables/' + encodeURIComponent(String(verdict.payment.receivable_id)) + '/qr">'
+            + ' href="' + api.escapeHtml(config.paymentUrl + encodeURIComponent(String(verdict.response_id))) + '"'
+            + ' data-document-reader="Paiement" data-document-reader-mode="always"'
+            + ' target="_blank" rel="noopener">'
             + '<i class="bi bi-qr-code" aria-hidden="true"></i> Faire payer maintenant</a>';
 
         return '<div class="alert alert-warning py-2 mb-0 mt-3" role="status">'
@@ -361,6 +365,20 @@
             showVerdict(res.data.verdict);
         }
     });
+
+    // « Une connexion est nécessaire », only while the browser knows it is
+    // offline (issue #1621): on the ordinary evening the network is there,
+    // and a permanent warning only pushed the field down the screen.
+    const offlineEl = document.getElementById('news-scan-offline');
+    function showConnectionState() {
+        if (!offlineEl) return;
+        const offline = navigator.onLine === false;
+        offlineEl.hidden = !offline;
+        offlineEl.classList.toggle('d-flex', offline);
+    }
+    window.addEventListener('online', showConnectionState);
+    window.addEventListener('offline', showConnectionState);
+    showConnectionState();
 
     // What the QR reader (IT-04) hands its scanned payload to, rather than
     // re-implementing the round trip on its own.

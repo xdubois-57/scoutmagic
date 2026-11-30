@@ -3,25 +3,26 @@ id: scanner-un-billet
 title: Contrôler les entrées à la porte
 summary: Scanner un billet, retrouver quelqu'un par son nom, suivre le compte des arrivées.
 category: Espace animateurs
-role_min: chief
+role_min: intendant
 discovery: 3
 question: Comment vérifier les billets à l'entrée de notre souper ?
 question: Quelqu'un a perdu son billet, comment le retrouver ?
 question: Que faire si le réseau ne passe pas dans la salle ?
-paths: /news/scan, /news/scan/*
+paths: /news/scan, /news/scan/*, /news/scan/*/payment/*
 related: billetterie, publier-une-actualite, reponses-au-formulaire
 ---
 
 L'écran « Scanner un billet » tient la porte d'une soirée : il dit qui a
 réservé, combien de places, si c'est payé, et enregistre l'entrée d'un
-geste. Il demande le rôle animateur — ce sont les animateurs qui tiennent
-la porte, pas seulement le Staff d'unité.
+geste. Animateurs et intendants y ont accès, chacun pour les soirées dont
+il peut lire les réponses du formulaire.
 
 ## Y arriver
 
 Deux chemins vers le même écran. Depuis l'article, l'onglet « Scanner un
 billet » mène directement à cette soirée-là ; depuis le menu de l'espace
 animateurs, un raccourci demande d'abord de laquelle il s'agit.
+Un intendant n'a que ce raccourci.
 
 L'évènement est dans l'adresse : un rechargement ne vous ramène pas au
 choix, et vous pouvez envoyer le lien à l'animateur qui vous relaie.
@@ -35,11 +36,10 @@ L'e-mail d'un évènement payant porte **deux codes**, celui du billet et
 celui du virement. Si le visiteur vous tend le mauvais, ce n'est pas
 grave : le lecteur reconnaît les deux et vous répond le bon billet.
 
-Le champ juste en dessous reste toujours disponible et accepte une
-référence, un nom ou une adresse e-mail. C'est le repli quand la caméra
-est refusée ou la lumière trop faible — et le chemin principal dès que la
-personne n'a plus rien sur elle. Si plusieurs personnes correspondent,
-choisissez la bonne dans la liste.
+Le champ juste en dessous accepte une référence, un nom ou une adresse
+e-mail : c'est le repli quand la caméra est refusée, et le chemin
+principal quand la personne n'a plus rien sur elle. Si plusieurs
+personnes correspondent, choisissez la bonne dans la liste.
 
 ## Le résultat
 
@@ -64,16 +64,19 @@ peut-être pas aux places : vérifiez avec le Staff d'Unité.
 
 ## Faire payer sur place
 
-Sur un billet impayé, « Faire payer maintenant » ouvre le code de virement
-du montant dû : tendez votre téléphone, le visiteur scanne avec son
-application bancaire. Le paiement n'apparaîtra qu'après l'import du
-prochain extrait ; validez l'entrée normalement entre-temps.
+Sur un billet impayé, « Faire payer maintenant » ouvre, par-dessus
+l'écran, le code de virement du montant restant, avec l'IBAN et la
+communication : tendez votre téléphone, le visiteur scanne avec son
+application bancaire. Fermez : le billet est toujours là. Le paiement
+n'apparaîtra qu'après l'import du prochain extrait ; validez l'entrée
+normalement entre-temps.
 
 ## Sans réseau
 
 Valider une entrée écrit sur le serveur : sans connexion, cet écran ne
-peut rien faire. Imprimez « la liste des attendus » la veille — noms,
-places et état du paiement, avec une case à cocher au stylo.
+peut rien faire, et il le dit dès que le réseau tombe. Imprimez « la liste
+des attendus » la veille — noms, places et état du paiement, avec une case
+à cocher au stylo.
 
 En haut de l'écran, le compteur donne les places vendues, les entrées et
 celles qui manquent. C'est la cuisine qui en a le plus besoin.

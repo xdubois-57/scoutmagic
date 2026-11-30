@@ -1,0 +1,69 @@
+{% extends "base.html.twig" %}
+
+{#
+  « Faire payer maintenant », from the ticket door (issue #1621).
+
+  This page is what the dialog of document-reader.js shows: the scan
+  screen opens it in place, and closing the dialog brings back the ticket
+  just scanned, its verdict and « Valider l'entrée » as they were. Only
+  the element marked `data-document-reader-content` travels into the
+  dialog; opened on its own, the page reads the same.
+
+  The figures are the ones Finance would show (partials/
+  payment_details.html.twig, shared with its QR page): what is still due,
+  the QR, and the transfer details in text. The holder's name stays in
+  view, so the QR held out is the right booking's.
+
+  `payment` null is « nothing owed » only; a standing Finance cannot give
+  is the `unavailable` state, never presented as paid.
+#}
+
+{% block title %}Paiement{% if holder %} — {{ holder }}{% endif %} — {{ site_name }}{% endblock %}
+
+{% block content %}
+    <div class="page-medium">
+        <div data-document-reader-content
+             data-document-reader-title="{{ holder ? 'Paiement — ' ~ holder : 'Paiement' }}">
+            {% if holder %}
+                <p class="h5 mb-3">{{ holder }}</p>
+            {% endif %}
+
+            {% if payment is null %}
+                {% include 'partials/empty_state.html.twig' with {
+                    message: "Cette réservation ne demande plus rien : il n'y a pas de QR à montrer.",
+                    icon: 'bi-check2-circle',
+                } only %}
+            {% elseif payment.state == 'unavailable' %}
+                <div class="alert alert-warning" role="alert">
+                    Le montant restant n'a pas pu être lu : il n'y a pas de QR à montrer.
+                    Ne considérez pas cette réservation comme payée et demandez à un trésorier de la vérifier.
+                </div>
+                <dl class="row border-top pt-3">
+                    {% if payment.beneficiary %}
+                        <dt class="col-5 col-sm-4 fw-normal text-body-secondary">Bénéficiaire</dt>
+                        <dd class="col-7 col-sm-8">{{ payment.beneficiary }}</dd>
+                    {% endif %}
+                    {% if payment.iban %}
+                        <dt class="col-5 col-sm-4 fw-normal text-body-secondary">IBAN</dt>
+                        <dd class="col-7 col-sm-8 font-monospace text-break">{{ payment.iban }}</dd>
+                    {% endif %}
+                    {% if payment.communication %}
+                        <dt class="col-5 col-sm-4 fw-normal text-body-secondary">Communication</dt>
+                        <dd class="col-7 col-sm-8 font-monospace text-break">{{ payment.communication }}</dd>
+                    {% endif %}
+                </dl>
+            {% else %}
+                <p class="text-body-secondary">Faites scanner ce code avec l'application bancaire de la personne.</p>
+                {% include 'partials/payment_details.html.twig' with {
+                    remaining_cents: payment.remaining_cents,
+                    received_cents: payment.received_cents,
+                    due_cents: payment.due_cents,
+                    qr_data_uri: payment.qr_data_uri,
+                    beneficiary: payment.beneficiary,
+                    iban_display: payment.iban,
+                    communication: payment.communication,
+                } only %}
+            {% endif %}
+        </div>
+    </div>
+{% endblock %}

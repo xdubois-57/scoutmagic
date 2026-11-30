@@ -14,7 +14,8 @@
 
   The IBAN, the amount and the communication are repeated in text under
   the code, because a QR that will not scan must never leave somebody
-  without a way to pay.
+  without a way to pay. The layout is partials/payment_details.html.twig,
+  shared with the ticket door's payment dialog (issue #1621).
 #}
 
 {% block title %}QR de paiement — Finances — {{ site_name }}{% endblock %}
@@ -32,34 +33,15 @@
                 icon: 'bi-check2-circle',
             } only %}
         {% else %}
-            <p class="display-5 fw-bold mb-1">{{ remaining_cents|money_cents }}</p>
-            {% if settlement.amountAllocatedCents > 0 %}
-                <p class="text-body-secondary">
-                    reste à payer — {{ settlement.amountAllocatedCents|money_cents }} déjà reçus sur
-                    {{ settlement.amountDueCents|money_cents }}
-                </p>
-            {% endif %}
-
-            {% if qr_data_uri %}
-                <img src="{{ qr_data_uri }}" alt="QR code de paiement SEPA" class="img-fluid border rounded-3 my-3"
-                     width="320" height="320">
-            {% else %}
-                <div class="alert alert-warning my-3" role="alert">
-                    Le QR n'a pas pu être produit : vérifiez que le compte destinataire a bien un IBAN configuré.
-                    Les informations ci-dessous suffisent pour faire le virement.
-                </div>
-            {% endif %}
-
-            <dl class="row border-top pt-3">
-                <dt class="col-5 col-sm-4 fw-normal text-body-secondary">Bénéficiaire</dt>
-                <dd class="col-7 col-sm-8">{{ account.holderName ?? account.name }}</dd>
-                <dt class="col-5 col-sm-4 fw-normal text-body-secondary">IBAN</dt>
-                <dd class="col-7 col-sm-8 font-monospace text-break">{{ iban_display ?? '—' }}</dd>
-                <dt class="col-5 col-sm-4 fw-normal text-body-secondary">Communication</dt>
-                <dd class="col-7 col-sm-8 font-monospace text-break">{{ receivable.communication }}</dd>
-                <dt class="col-5 col-sm-4 fw-normal text-body-secondary">Montant</dt>
-                <dd class="col-7 col-sm-8">{{ remaining_cents|money_cents }}</dd>
-            </dl>
+            {% include 'partials/payment_details.html.twig' with {
+                remaining_cents: remaining_cents,
+                received_cents: settlement.amountAllocatedCents,
+                due_cents: settlement.amountDueCents,
+                qr_data_uri: qr_data_uri,
+                beneficiary: account.holderName ?? account.name,
+                iban_display: iban_display,
+                communication: receivable.communication,
+            } only %}
         {% endif %}
     </div>
 {% endblock %}

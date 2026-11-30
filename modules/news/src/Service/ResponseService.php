@@ -149,9 +149,17 @@ class ResponseService
      *     communication: string,
      *     qr_data_uri: string
      * }|null
+     *
+     * `$standing` is the receivable's standing when the caller has already
+     * read it, so the figures it shows and the amount on the QR come from
+     * one reading; left null, it is read here.
      */
-    public function buildPaymentSummary(NewsForm $form, FormResponse $response, float $total): ?array
-    {
+    public function buildPaymentSummary(
+        NewsForm $form,
+        FormResponse $response,
+        float $total,
+        ?ReceivableStanding $standing = null
+    ): ?array {
         if (
             $total <= 0.0
             || $response->structuredCommunication === null
@@ -162,7 +170,7 @@ class ResponseService
         }
 
         $receivedCents = 0;
-        $standing = $this->standingOf($response);
+        $standing ??= $this->standingOf($response);
         if ($standing !== null) {
             if ($standing->amountRemainingCents <= 0) {
                 return null;
@@ -193,6 +201,100 @@ class ResponseService
             'communication' => $response->structuredCommunication,
             'qr_data_uri' => 'data:image/png;base64,' . base64_encode($qrPng),
         ];
+    }
+
+    /**
+     * What this response still owes, laid out for the ticket door's payment
+     * dialog (issue #1621), or null when it raised no receivable or asks
+     * for nothing more — paid, waived or overpaid.
+     *
+     * The same figures as buildPaymentSummary(), which it reads through,
+     * recalculated at every call: the amount on a QR somebody is about to
+     * scan must never be stale. In cents, the way partials/
+     * payment_details.html.twig takes them.
+     *
+     * Null means « nothing owed » and nothing else. Two other states:
+     * - `owed`: the booking still owes. A QR that cannot be made — its
+     *   account archived since, or without an IBAN — keeps the figures,
+     *   with `qr_data_uri` null, so the dialog says the QR could not be
+     *   produced and still gives the transfer details (PR #1637 review).
+     * - `unavailable`: the booking has a receivable but Finance cannot give
+     *   its standing (module absent, receivable not found). Never shown as
+     *   paid: the dialog says the amount could not be read, with the
+     *   transfer details it knows and no QR (PR #1637 review).
+     *
+     * @return array{
+     *     state: 'owed',
+     *     remaining_cents: int,
+     *     received_cents: int,
+     *     due_cents: int,
+     *     iban: ?string,
+     *     beneficiary: string,
+     *     communication: string,
+     *     qr_data_uri: ?string
+     * }|array{
+     *     state: 'unavailable',
+     *     iban: ?string,
+     *     beneficiary: string,
+     *     communication: string
+     * }|null
+     */
+    public function buildOutstandingPayment(NewsForm $form, FormResponse $response): ?array
+    {
+        if ($response->receivableId === null) {
+            return null;
+        }
+
+        $standing = $this->standingOf($response);
+        if ($standing === null) {
+            $account = $this->accountOf($form);
+
+            return [
+                'state' => 'unavailable',
+                'iban' => $account['iban'] ?? null,
+                'beneficiary' => $account['holder_name'] ?? $account['name'] ?? $this->siteName,
+                'communication' => (string) $response->structuredCommunication,
+            ];
+        }
+        if ($standing->amountRemainingCents <= 0) {
+            return null;
+        }
+
+        $remainingCents = $standing->amountRemainingCents;
+        $receivedCents = max(0, $standing->amountReceivedCents - $standing->amountRefundedCents);
+        $summary = $this->buildPaymentSummary($form, $response, $remainingCents / 100.0, $standing);
+        $account = $summary === null ? $this->accountOf($form) : null;
+
+        return [
+            'state' => 'owed',
+            'remaining_cents' => $remainingCents,
+            'received_cents' => $receivedCents,
+            'due_cents' => $remainingCents + $receivedCents,
+            'iban' => $summary['iban'] ?? $account['iban'] ?? null,
+            'beneficiary' => $summary['beneficiary'] ?? $account['holder_name'] ?? $account['name'] ?? $this->siteName,
+            'communication' => $summary['communication'] ?? (string) $response->structuredCommunication,
+            'qr_data_uri' => $summary['qr_data_uri'] ?? null,
+        ];
+    }
+
+    /**
+     * The form's receiving account as Finance configures it, or null when
+     * the form names none, Finance is absent, or the account is gone.
+     *
+     * @return array{id: int, name: string, iban: ?string, holder_name: ?string, section_id: ?int}|null
+     */
+    private function accountOf(NewsForm $form): ?array
+    {
+        if ($form->financeAccountId === null) {
+            return null;
+        }
+        foreach ($this->financeAccount?->getConfiguredAccounts() ?? [] as $candidate) {
+            if ($candidate['id'] === $form->financeAccountId) {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 
     /**

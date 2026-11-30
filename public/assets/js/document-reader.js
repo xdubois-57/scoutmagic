@@ -21,6 +21,15 @@
 // exactly right there. The decision is the display mode, never the screen
 // size or the device.
 //
+// One exception, which a link asks for by name: `data-document-reader-mode=
+// "always"` opens the dialog in a browser tab too (issue #1621). The ticket
+// door's « Faire payer maintenant » is one: a new tab would take the door
+// away from the ticket just scanned, and the dialog gives it back on close.
+// Such a page is fetched afresh every time (`cache: 'no-store'`), since
+// what it shows — an amount still due — must never be stale. Without the
+// attribute nothing changes: the RGPD notice, the rental conditions and the
+// registration's documents open in the dialog in the installed app only.
+//
 // What is shown is the canonical page's own content, not a copy: the page
 // is fetched at the link's address — the exact archived version for the
 // rental conditions, since that address carries it — and only the element
@@ -91,6 +100,16 @@
         }
         return (typeof win.matchMedia === 'function' && win.matchMedia('(display-mode: standalone)').matches)
             || /** @type {any} */ (win.navigator).standalone === true;
+    }
+
+    /**
+     * Whether the link asks for the dialog in a browser tab too (#1621).
+     *
+     * @param {HTMLAnchorElement} link
+     * @returns {boolean}
+     */
+    function isAlways(link) {
+        return link.dataset.documentReaderMode === 'always';
     }
 
     /**
@@ -247,6 +266,7 @@
         return win.fetch(link.href, {
             credentials: 'same-origin',
             headers: { Accept: 'text/html' },
+            cache: isAlways(link) ? 'no-store' : 'default',
             signal: controller ? controller.signal : undefined,
         }).then(function (response) {
             if (!response.ok) {
@@ -391,7 +411,7 @@
     // earlier, may already have answered it — then it is left alone.
     doc.addEventListener('click', function (event) {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey
-            || event.shiftKey || event.altKey || !isStandalone()) {
+            || event.shiftKey || event.altKey) {
             return;
         }
         var target = /** @type {Element|null} */ (event.target);
@@ -400,6 +420,17 @@
         }
         var link = /** @type {HTMLAnchorElement|null} */ (target.closest('a[href]'));
         if (!link) {
+            return;
+        }
+        if (!isStandalone()) {
+            // A browser tab: only a link that asks for the dialog by name
+            // gets it; every other one keeps its new tab.
+            if (!isAlways(link) || !('documentReader' in link.dataset) || !sameOrigin(link) || !canOpen()) {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            void open(link);
             return;
         }
         var url = sameOrigin(link);

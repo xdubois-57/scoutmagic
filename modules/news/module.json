@@ -126,18 +126,12 @@
       "controller": "Modules\\News\\Controller\\ScanController",
       "action": "index",
       "menu": "espace_chefs",
-      "role_min": "chief",
+      "role_min": "intendant",
       "label": "",
       "breadcrumb": {
         "label": "Scanner un billet",
         "parents": [
           "Espace animateurs"
-        ],
-        "ancestors": [
-          {
-            "label": "Rédiger les actualités",
-            "path": "/news/manage"
-          }
         ]
       }
     },
@@ -147,7 +141,7 @@
       "controller": "Modules\\News\\Controller\\ScanController",
       "action": "searchEvents",
       "menu": "espace_chefs",
-      "role_min": "chief",
+      "role_min": "intendant",
       "label": ""
     },
     {
@@ -156,18 +150,12 @@
       "controller": "Modules\\News\\Controller\\ScanController",
       "action": "event",
       "menu": "espace_chefs",
-      "role_min": "chief",
+      "role_min": "intendant",
       "label": "",
       "breadcrumb": {
         "label": "Scanner un billet",
         "parents": [
           "Espace animateurs"
-        ],
-        "ancestors": [
-          {
-            "label": "Rédiger les actualités",
-            "path": "/news/manage"
-          }
         ]
       }
     },
@@ -177,7 +165,7 @@
       "controller": "Modules\\News\\Controller\\ScanController",
       "action": "lookup",
       "menu": "espace_chefs",
-      "role_min": "chief",
+      "role_min": "intendant",
       "label": ""
     },
     {
@@ -186,8 +174,29 @@
       "controller": "Modules\\News\\Controller\\ScanController",
       "action": "validate",
       "menu": "espace_chefs",
-      "role_min": "chief",
+      "role_min": "intendant",
       "label": ""
+    },
+    {
+      "path": "/news/scan/{form_id}/payment/{response_id}",
+      "method": "GET",
+      "controller": "Modules\\News\\Controller\\ScanController",
+      "action": "payment",
+      "menu": "espace_chefs",
+      "role_min": "intendant",
+      "label": "",
+      "breadcrumb": {
+        "label": "Paiement",
+        "parents": [
+          "Espace animateurs"
+        ],
+        "ancestors": [
+          {
+            "label": "Scanner un billet",
+            "path": "/news/scan"
+          }
+        ]
+      }
     },
     {
       "path": "/news/scan/{form_id}/liste",
@@ -195,7 +204,7 @@
       "controller": "Modules\\News\\Controller\\ScanController",
       "action": "printableList",
       "menu": "espace_chefs",
-      "role_min": "chief",
+      "role_min": "intendant",
       "label": ""
     },
     {

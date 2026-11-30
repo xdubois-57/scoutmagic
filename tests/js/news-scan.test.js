@@ -26,8 +26,9 @@ function buildScreen({ sold = 6, entered = 0, expected = 6 } = {}) {
         <input id="news-scan-query" type="search">
         <div id="news-scan-matches"></div>
         <div id="news-scan-verdict"></div>
+        <output class="alert alert-warning gap-2" id="news-scan-offline" hidden>Une connexion est nécessaire</output>
         <script type="application/json" id="news-scan-data">
-        {"formId":7,"lookupUrl":"/news/scan/7/lookup","validateUrl":"/news/scan/7/validate","csrfToken":"tok","expectsPayment":true}
+        {"formId":7,"lookupUrl":"/news/scan/7/lookup","validateUrl":"/news/scan/7/validate","paymentUrl":"/news/scan/7/payment/","csrfToken":"tok","expectsPayment":true}
         </script>
     `;
 }
@@ -145,9 +146,15 @@ describe('the verdict', () => {
 
         const html = verdictHtml();
         expect(html).toContain('46,00 €');
-        // The same full-screen QR as an unpaid receivable on a member's
-        // page — never a second layout of the same thing.
-        expect(html).toContain('/finance/receivables/55/qr');
+        // The door's own payment address, for THIS booking, opened in the
+        // dialog everywhere (issue #1621) — never Finance's QR page, which
+        // keeps its account visibility.
+        const pay = document.querySelector('#news-scan-verdict a[data-document-reader]');
+        expect(pay?.getAttribute('href')).toBe('/news/scan/7/payment/42');
+        expect(pay?.getAttribute('data-document-reader-mode')).toBe('always');
+        expect(pay?.getAttribute('target')).toBe('_blank');
+        expect(pay?.getAttribute('rel')).toBe('noopener');
+        expect(html).not.toContain('/finance/receivables/');
         // And still one gesture: validating is offered without any extra
         // confirmation, because a confirmation would slow the door.
         expect(html).toContain("Valider l'entrée");
@@ -308,5 +315,39 @@ describe('validating', () => {
 
         await vi.waitFor(() => expect(show).toHaveBeenCalled());
         expect(show.mock.calls[0][1]).toEqual({ variant: 'error' });
+    });
+});
+
+// Issue #1621: « Une connexion est nécessaire » only while offline.
+describe('the connection warning', () => {
+    function warning() {
+        return /** @type {HTMLElement} */ (document.getElementById('news-scan-offline'));
+    }
+
+    function setOnline(value) {
+        Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => value });
+    }
+
+    it('stays hidden while the network is there', async () => {
+        setOnline(true);
+        await load();
+
+        expect(warning().hidden).toBe(true);
+    });
+
+    it('shows when the page opens offline, and follows the network both ways without a reload', async () => {
+        setOnline(false);
+        await load();
+        expect(warning().hidden).toBe(false);
+        expect(warning().classList.contains('d-flex')).toBe(true);
+
+        setOnline(true);
+        window.dispatchEvent(new Event('online'));
+        expect(warning().hidden).toBe(true);
+        expect(warning().classList.contains('d-flex')).toBe(false);
+
+        setOnline(false);
+        window.dispatchEvent(new Event('offline'));
+        expect(warning().hidden).toBe(false);
     });
 });
