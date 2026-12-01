@@ -1884,11 +1884,13 @@ class RestoreBackupHandler implements TaskHandlerInterface
      */
     private static function extractDatabaseDump(\ZipArchive $zip, string $storagePath): string
     {
-        $source = $zip->getStream(RestoreArchiveCheck::DATABASE_MEMBER);
-        if ($source === false) {
+        $stat = $zip->statName(RestoreArchiveCheck::DATABASE_MEMBER);
+        $source = $stat === false ? false : $zip->getStream(RestoreArchiveCheck::DATABASE_MEMBER);
+        if ($stat === false || $source === false) {
             $zip->close();
             throw new BackupException('La base de données de cette sauvegarde est illisible.');
         }
+        $expected = (int) $stat['size'];
 
         $path = null;
         $target = null;
@@ -1899,8 +1901,25 @@ class RestoreBackupHandler implements TaskHandlerInterface
                 throw new BackupException('Le dossier temporaire du site n\'a pas pu être créé.');
             }
             $target = fopen($path, 'wb');
-            if ($target === false || stream_copy_to_stream($source, $target) === false) {
+            if ($target === false) {
                 throw new BackupException('La base de données de cette sauvegarde n\'a pas pu être extraite.');
+            }
+
+            // The BYTE COUNT against the size the archive declares, never
+            // just `false` (which only an argument error returns): a disk
+            // full or a quota reached mid-write — `storage/temp` is the
+            // site's own volume — yields a short count and no error, and
+            // the restore would then run the first statements of a dump cut
+            // at a boundary against the live database without complaint.
+            // Capped at the declared size too, so a member that inflates
+            // past its own header cannot fill the disk, and one byte more
+            // is read to tell a longer payload from an exact one.
+            $written = @stream_copy_to_stream($source, $target, $expected);
+            $overrun = @fread($source, 1);
+            $closed = fclose($target);
+            $target = null;
+            if (!$closed || $written !== $expected || (is_string($overrun) && $overrun !== '')) {
+                throw new BackupException('La base de données de cette sauvegarde n\'a pas pu être extraite en entier.');
             }
 
             return $path;
