@@ -97,24 +97,82 @@ class MemberYearRepositoryTest extends TestCase
         $this->assertSame($newBlindIndex, $this->repo->findMostRecentEmailBlindIndexForMember($memberId));
     }
 
-    public function testFindMostRecentEmailBlindIndexForMemberSkipsAYearWithNoEmailToFindAnOlderOne(): void
+    /**
+     * The latest record decides, even when it carries no address (issue
+     * #1543, the rule of #1101): Desk removing a family's address is never
+     * undone by an older record's, so the account behind the removed one is
+     * resolved for nothing about the member any more.
+     */
+    public function testFindMostRecentEmailBlindIndexForMemberReadsTheLatestRecordEvenWithoutAnAddress(): void
     {
-        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('d004')");
-        $memberId = (int) $this->pdo->lastInsertId();
+        [$removed, $kept, $replaced] = $this->threeFamilies();
 
+        $this->assertNull($this->repo->findMostRecentEmailBlindIndexForMember($removed), 'address removed by Desk');
+        $this->assertSame(
+            $this->encryption->blindIndex('left@example.com', 'email'),
+            $this->repo->findMostRecentEmailBlindIndexForMember($kept),
+            'a family that left keeps the address of its last record'
+        );
+        $this->assertSame(
+            $this->encryption->blindIndex('new@example.com', 'email'),
+            $this->repo->findMostRecentEmailBlindIndexForMember($replaced),
+            'an address Desk replaced: the new one'
+        );
+    }
+
+    /** The batched twin answers exactly as the singular query, member by member. */
+    public function testFindMostRecentEmailBlindIndexesForMembersReadsTheLatestRecordEvenWithoutAnAddress(): void
+    {
+        [$removed, $kept, $replaced] = $this->threeFamilies();
+
+        $this->assertSame(
+            [
+                $kept => $this->encryption->blindIndex('left@example.com', 'email'),
+                $replaced => $this->encryption->blindIndex('new@example.com', 'email'),
+            ],
+            $this->repo->findMostRecentEmailBlindIndexesForMembers([$removed, $kept, $replaced])
+        );
+    }
+
+    /**
+     * Three members over two years: one whose address Desk removed this year,
+     * one who left the unit last year with an address, one whose address
+     * Desk replaced.
+     *
+     * @return array{int, int, int}
+     */
+    private function threeFamilies(): array
+    {
         $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2024-2025', '2024-09-01', '2025-08-31', 0)");
         $olderYearId = (int) $this->pdo->lastInsertId();
-
-        $oldBlindIndex = $this->encryption->blindIndex('old@example.com', 'email');
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('d004'), ('d005'), ('d006')");
+        [$removed, $kept, $replaced] = array_map(
+            'intval',
+            $this->pdo->query("SELECT id FROM members WHERE desk_id IN ('d004', 'd005', 'd006') ORDER BY desk_id")
+                ->fetchAll(\PDO::FETCH_COLUMN)
+        );
 
         $insert = $this->pdo->prepare(
-            'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, email_blind_index) VALUES (?, ?, ?, ?, ?)'
+            'INSERT INTO member_years
+                 (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, email_blind_index)
+             VALUES (?, ?, ?, ?, ?)'
         );
-        $insert->execute([$memberId, $olderYearId, $this->encryption->encrypt('Test', 'member_years.first_name'), $this->encryption->encrypt('User', 'member_years.last_name'), $oldBlindIndex]);
-        // Current year has no email at all.
-        $insert->execute([$memberId, $this->scoutYearId, $this->encryption->encrypt('Test', 'member_years.first_name'), $this->encryption->encrypt('User', 'member_years.last_name'), null]);
+        $record = function (int $memberId, int $yearId, ?string $email) use ($insert): void {
+            $insert->execute([
+                $memberId,
+                $yearId,
+                $this->encryption->encrypt('Test', 'member_years.first_name'),
+                $this->encryption->encrypt('User', 'member_years.last_name'),
+                $email !== null ? $this->encryption->blindIndex($email, 'email') : null,
+            ]);
+        };
+        $record($removed, $olderYearId, 'removed-parent@example.com');
+        $record($removed, $this->scoutYearId, null);
+        $record($kept, $olderYearId, 'left@example.com');
+        $record($replaced, $olderYearId, 'old@example.com');
+        $record($replaced, $this->scoutYearId, 'new@example.com');
 
-        $this->assertSame($oldBlindIndex, $this->repo->findMostRecentEmailBlindIndexForMember($memberId));
+        return [$removed, $kept, $replaced];
     }
 
     // --- scout_year_offset must survive a Desk import into a new year ---

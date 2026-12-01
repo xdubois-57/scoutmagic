@@ -248,6 +248,12 @@ final class BatchLineRepositoryOnMysqlTest extends TestCase
             new BatchRepository($connection),
             new BatchLineRepository($connection, $encryption),
             new \Modules\Attestations\Repository\MemberNameRepository($connection, $encryption),
+            new \Core\Member\MemberService(
+                new \Core\Import\MemberYearRepository($pdo),
+                new \Core\Member\Repository\MemberProfileRepository($connection, $encryption),
+                null,
+                new \Core\Member\MemberEmailRepository($pdo, $encryption)
+            ),
             // Never reached: every line is already settled.
             new class extends \Core\Member\MemberDocumentMailer {
                 public function __construct()

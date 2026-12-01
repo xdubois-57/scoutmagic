@@ -76,6 +76,7 @@ class BatchDistributionServiceTest extends TestCase
             $this->batches,
             $this->lines,
             new MemberNameRepository($connection, $encryption),
+            $this->memberService(),
             $this->mailer,
             new MemberAccountResolver(
                 new MemberYearRepository($this->pdo),
@@ -443,6 +444,7 @@ class BatchDistributionServiceTest extends TestCase
             $this->batches,
             $this->lines,
             new MemberNameRepository($connection, $encryption),
+            $this->memberService(),
             $this->mailer,
             $resolver ?? new MemberAccountResolver(
                 new MemberYearRepository($this->pdo),
@@ -496,6 +498,194 @@ class BatchDistributionServiceTest extends TestCase
         $this->assertSame(
             1,
             (int) $this->pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn()
+        );
+    }
+
+    /**
+     * **The latest record decides, even empty** (issue #1543). Desk removed
+     * the address from the child's record this year and put none in its
+     * place: last year's address is the parent the unit set aside, and the
+     * certificate must not go there.
+     */
+    public function testAnAddressDeskRemovedFromTheLatestRecordReceivesNothing(): void
+    {
+        $this->olderRecord('sans', 'removed-parent@example.org');
+
+        $this->service->sendSlice($this->batchId, 'Unité de test');
+
+        $this->assertArrayNotHasKey('removed-parent@example.org', $this->mailer->sentByAddress);
+        $this->assertSame(DeliveryState::NoAddress, $this->lines->findById($this->lineIds['sans'])?->deliveryState);
+    }
+
+    /** A family that left the unit keeps the address of its last record. */
+    public function testAFamilyThatLeftStillReceivesItsCertificate(): void
+    {
+        $older = $this->olderYear();
+        $encryption = AttestationsTestHelper::encryption();
+        $this->pdo->prepare('INSERT INTO members (desk_id) VALUES (?)')->execute(['Dleft']);
+        $memberId = (int) $this->pdo->lastInsertId();
+        $this->pdo->prepare(
+            'INSERT INTO member_years
+             (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, email_encrypted, email_blind_index)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        )->execute([
+            $memberId,
+            $older,
+            $encryption->encrypt('Noé', 'member_years.first_name'),
+            $encryption->encrypt('Parti', 'member_years.last_name'),
+            $encryption->encrypt('partis@example.org', 'member_years.email'),
+            $encryption->blindIndex('partis@example.org', 'email'),
+        ]);
+        $fileId = $this->fileStorage->store(
+            '%PDF-1.4 fake',
+            'application/pdf',
+            'attestation.pdf',
+            'attestations/documents',
+            'admin',
+            'attestations',
+            null,
+            $memberId
+        );
+        $this->lines->create($this->batchId, 4, 7, 8, 'PARTI Noé', $memberId, MatchState::Matched, $fileId);
+
+        $this->service->sendSlice($this->batchId, 'Unité de test');
+
+        $this->assertSame($fileId, $this->mailer->fileIdByAddress['partis@example.org'] ?? null);
+    }
+
+    /** An address Desk replaced: the new one only. */
+    public function testAnAddressDeskReplacedIsNotWrittenTo(): void
+    {
+        $this->olderRecord('margaux', 'ancienne@example.org');
+
+        $this->service->sendSlice($this->batchId, 'Unité de test');
+
+        $this->assertArrayNotHasKey('ancienne@example.org', $this->mailer->sentByAddress);
+        $this->assertArrayHasKey('famille.vandenbrande@example.org', $this->mailer->sentByAddress);
+    }
+
+    /**
+     * The maintainer's decision on issue #1543: the Desk address AND every
+     * confirmed secondary address, always — one message each, so neither
+     * learns the other's address. A secondary address still waiting for
+     * its confirmation, or set inactive, gets nothing.
+     */
+    public function testTheCertificateGoesToTheDeskAddressAndEachConfirmedSecondaryOne(): void
+    {
+        $sacha = $this->memberIds['sacha'];
+        $this->secondary($sacha, 'co-parent@example.org', \Core\Member\MemberEmail::STATUS_VALID);
+        $this->secondary($sacha, 'pending@example.org', \Core\Member\MemberEmail::STATUS_PENDING);
+        $this->secondary($sacha, 'inactive@example.org', \Core\Member\MemberEmail::STATUS_INACTIVE);
+
+        $this->service->sendSlice($this->batchId, 'Unité de test');
+
+        $fileId = $this->mailer->fileIdByAddress['meunier@example.org'] ?? null;
+        $this->assertNotNull($fileId);
+        $this->assertSame($fileId, $this->mailer->fileIdByAddress['co-parent@example.org'] ?? null);
+        $this->assertArrayNotHasKey('pending@example.org', $this->mailer->sentByAddress);
+        $this->assertArrayNotHasKey('inactive@example.org', $this->mailer->sentByAddress);
+        $this->assertSame(DeliveryState::Sent, $this->lines->findById($this->lineIds['sacha'])?->deliveryState);
+    }
+
+    /** A Desk address emptied by Desk with a confirmed secondary one: the secondary one is reached. */
+    public function testAMemberWithoutDeskAddressIsReachedThroughAConfirmedSecondaryOne(): void
+    {
+        $this->olderRecord('sans', 'removed-parent@example.org');
+        $this->secondary($this->memberIds['sans'], 'co-parent@example.org', \Core\Member\MemberEmail::STATUS_VALID);
+
+        $this->service->sendSlice($this->batchId, 'Unité de test');
+
+        $this->assertArrayHasKey('co-parent@example.org', $this->mailer->sentByAddress);
+        $this->assertArrayNotHasKey('removed-parent@example.org', $this->mailer->sentByAddress);
+        $this->assertSame(DeliveryState::Sent, $this->lines->findById($this->lineIds['sans'])?->deliveryState);
+    }
+
+    /**
+     * One of the family's addresses reached is the certificate delivered;
+     * the copy that was not is counted in the journal, never named.
+     */
+    public function testALineReachedThroughOneOfItsAddressesIsSent(): void
+    {
+        $this->secondary($this->memberIds['sacha'], 'co-parent@example.org', \Core\Member\MemberEmail::STATUS_VALID);
+        $this->mailer->suppressFor = 'meunier@example.org';
+
+        $this->service->sendSlice($this->batchId, 'Unité de test');
+
+        $this->assertSame(DeliveryState::Sent, $this->lines->findById($this->lineIds['sacha'])?->deliveryState);
+        $context = $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'attestation_slice_sent'"
+        )->fetchColumn();
+        $decoded = json_decode((string) $context, true);
+        $this->assertSame(1, $decoded['unreached_address_count'] ?? null);
+        $this->assertStringNotContainsString('meunier', (string) $context);
+    }
+
+    /** Every address refused: the line is Failed, as with one address. */
+    public function testALineWhoseOnlyAddressesAllFailedIsFailed(): void
+    {
+        $this->secondary($this->memberIds['sacha'], 'co-parent@example.org', \Core\Member\MemberEmail::STATUS_VALID);
+        $this->mailer->failFor = 'meunier@example.org';
+        $this->mailer->suppressFor = 'co-parent@example.org';
+
+        $this->service->sendSlice($this->batchId, 'Unité de test');
+
+        $this->assertSame(DeliveryState::Failed, $this->lines->findById($this->lineIds['sacha'])?->deliveryState);
+    }
+
+    /** A record of the member's in an earlier year, with this Desk address. */
+    private function olderRecord(string $key, string $email): void
+    {
+        $encryption = AttestationsTestHelper::encryption();
+        $this->pdo->prepare(
+            'INSERT INTO member_years
+             (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, email_encrypted, email_blind_index)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        )->execute([
+            $this->memberIds[$key],
+            $this->olderYear(),
+            $encryption->encrypt('Ancien', 'member_years.first_name'),
+            $encryption->encrypt('Nom', 'member_years.last_name'),
+            $encryption->encrypt($email, 'member_years.email'),
+            $encryption->blindIndex(strtolower($email), 'email'),
+        ]);
+    }
+
+    private function olderYear(): int
+    {
+        $id = $this->pdo->query("SELECT id FROM scout_years WHERE label = '2000-2001'")->fetchColumn();
+        if ($id !== false) {
+            return (int) $id;
+        }
+        $this->pdo->exec(
+            "INSERT INTO scout_years (label, start_date, end_date, is_current)
+             VALUES ('2000-2001', '2000-09-01', '2001-08-31', 0)"
+        );
+
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    private function secondary(int $memberId, string $email, string $status): void
+    {
+        (new MemberEmailRepository($this->pdo, AttestationsTestHelper::encryption()))->create(
+            $memberId,
+            $email,
+            \Core\Member\MemberEmail::SOURCE_MANUAL,
+            $status,
+            null,
+            null
+        );
+    }
+
+    /** The member's current addresses, as the handler builds them. */
+    private function memberService(): \Core\Member\MemberService
+    {
+        $encryption = AttestationsTestHelper::encryption();
+
+        return new \Core\Member\MemberService(
+            new MemberYearRepository($this->pdo),
+            new \Core\Member\Repository\MemberProfileRepository(Connection::withPdo($this->pdo), $encryption),
+            null,
+            new MemberEmailRepository($this->pdo, $encryption)
         );
     }
 

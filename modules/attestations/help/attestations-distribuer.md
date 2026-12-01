@@ -66,11 +66,15 @@ endroit.
 
 ## Les compteurs d'envoi
 
-**Envoyée** : le message est parti à la dernière adresse que le site connaît
-pour ce membre.
+**Envoyée** : le message est parti vers au moins une des adresses actuelles du
+membre. Ces adresses sont celle que Desk donne sur la fiche la plus récente
+du membre, et chaque adresse supplémentaire confirmée sur sa page. Chacune
+reçoit son propre message, sans voir les autres.
 
-**Aucune adresse connue** : le site n'a pas d'adresse pour ce membre. Rien
-n'est parti par e-mail.
+**Aucune adresse connue** : le membre n'a aucune adresse actuelle. Rien n'est
+parti par e-mail. C'est aussi le cas quand Desk a retiré l'adresse de la fiche
+la plus récente sans en mettre une autre : l'ancienne adresse ne reçoit plus
+rien. Une famille qui a quitté l'unité garde l'adresse de sa dernière fiche.
 
 **Envoi refusé** : l'adresse existe mais n'a pas fonctionné cette fois. Le
 site ne réessaie pas — un échec ne permet pas de savoir si le message est

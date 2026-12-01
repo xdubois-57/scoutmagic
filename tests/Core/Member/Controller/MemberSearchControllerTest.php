@@ -80,9 +80,11 @@ class MemberSearchControllerTest extends TestCase
         $resolver = new ScoutYearResolver($scoutYearService, $settingService, $memberYearRepo);
         $searchService = new MemberSearchService(new MemberSearchRepository($connection, $this->enc), $scoutYearService);
         $memberService = new MemberService(
-    $memberYearRepo,
-    new MemberProfileRepository($connection, $this->enc)
-);
+            $memberYearRepo,
+            new MemberProfileRepository($connection, $this->enc),
+            null,
+            new \Core\Member\MemberEmailRepository($this->pdo, $this->enc)
+        );
 
         $this->yearId = $scoutYearService->ensureYear('2025-2026');
         // Pin the public year so the effective year is deterministic.
@@ -1062,6 +1064,102 @@ class MemberSearchControllerTest extends TestCase
                 "SELECT COUNT(*) FROM event_log WHERE event_type = 'member_document_resent'"
             )->fetchColumn(),
             'nothing left, so nothing is journalled as having left.'
+        );
+    }
+
+    /**
+     * Issue #1543: the latest record decides, even empty. Desk removed the
+     * address from this year's record: last year's address is the parent
+     * the unit set aside, and the resend refuses rather than writing there.
+     */
+    public function testAResendNeverGoesToAnAddressDeskRemovedFromTheLatestRecord(): void
+    {
+        [$memberYearId, $documentId] = $this->seedMemberWithDocument();
+        $memberId = $this->memberIdOf($memberYearId);
+        $this->pdo->exec(
+            "UPDATE member_years SET email_encrypted = NULL, email_blind_index = NULL WHERE id = {$memberYearId}"
+        );
+        $this->recordInPastYear($memberId, 'removed-parent@ex.be');
+
+        $this->resend($memberYearId, $documentId);
+
+        $this->assertSame([], $this->mailTransport->delivered);
+        $this->assertSame('error', \Core\Http\FlashMessage::get()['type'] ?? null);
+    }
+
+    /**
+     * The maintainer's decision on issue #1543: the Desk address and every
+     * confirmed secondary address, one message each.
+     */
+    public function testAResendGoesToTheDeskAddressAndEachConfirmedSecondaryOne(): void
+    {
+        [$memberYearId, $documentId] = $this->seedMemberWithDocument();
+        $this->secondaryAddress($this->memberIdOf($memberYearId), 'co-parent@ex.be');
+
+        $this->resend($memberYearId, $documentId);
+
+        $recipients = array_map(
+            static fn (\PHPMailer\PHPMailer\PHPMailer $mail): array => array_column($mail->getToAddresses(), 0),
+            $this->mailTransport->delivered
+        );
+        $this->assertSame([['jean@ex.be'], ['co-parent@ex.be']], $recipients, 'one message per address');
+        $this->assertSame(
+            ['type' => 'success', 'message' => 'Document renvoyé par e-mail.'],
+            \Core\Http\FlashMessage::get()
+        );
+    }
+
+    /** One address suspended, the other reached: said as a warning, counted in the journal. */
+    public function testAResendThatReachesOnlySomeAddressesSaysSo(): void
+    {
+        [$memberYearId, $documentId] = $this->seedMemberWithDocument();
+        $this->secondaryAddress($this->memberIdOf($memberYearId), 'co-parent@ex.be');
+        $this->suspend('jean@ex.be');
+
+        $this->resend($memberYearId, $documentId);
+
+        $this->assertCount(1, $this->mailTransport->delivered);
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('warning', $flash['type'] ?? null);
+        $this->assertStringNotContainsString('@', (string) ($flash['message'] ?? ''));
+        $context = json_decode((string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'member_document_resent'"
+        )->fetchColumn(), true);
+        $this->assertSame(1, $context['sent_count'] ?? null);
+        $this->assertSame(1, $context['unreached_count'] ?? null);
+    }
+
+    private function memberIdOf(int $memberYearId): int
+    {
+        return (int) $this->pdo->query('SELECT member_id FROM member_years WHERE id = ' . $memberYearId)->fetchColumn();
+    }
+
+    private function recordInPastYear(int $memberId, string $email): void
+    {
+        $pastYearId = (new ScoutYearService($this->pdo))->ensureYear('2024-2025');
+        $this->pdo->prepare(
+            'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted,
+                                       email_encrypted, email_blind_index, is_active)
+             VALUES (?, ?, ?, ?, ?, ?, 1)'
+        )->execute([
+            $memberId,
+            $pastYearId,
+            $this->enc->encrypt('jean', 'member_years.first_name'),
+            $this->enc->encrypt('DUPONT', 'member_years.last_name'),
+            $this->enc->encrypt($email, 'member_years.email'),
+            $this->enc->blindIndex($email, 'email'),
+        ]);
+    }
+
+    private function secondaryAddress(int $memberId, string $email): void
+    {
+        (new \Core\Member\MemberEmailRepository($this->pdo, $this->enc))->create(
+            $memberId,
+            $email,
+            \Core\Member\MemberEmail::SOURCE_MANUAL,
+            \Core\Member\MemberEmail::STATUS_VALID,
+            null,
+            null
         );
     }
 
