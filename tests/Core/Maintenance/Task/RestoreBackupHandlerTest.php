@@ -376,7 +376,7 @@ class RestoreBackupHandlerTest extends TestCase
 
         $dump = $this->extractDatabaseDump($archive, 'mot de passe');
 
-        $this->assertStringStartsWith($this->storagePath . '/temp/restore_upload_', $dump);
+        $this->assertStringStartsWith($this->storagePath . '/temp/restore_dump_', $dump);
         $this->assertSame(0600, fileperms($dump) & 0777);
         $this->assertSame("INSERT INTO t VALUES ('secret');", file_get_contents($dump));
         $this->assertSame($inSystemTemp, glob(sys_get_temp_dir() . '/scoutmagic_restore_upload_*') ?: []);
@@ -440,14 +440,19 @@ class RestoreBackupHandlerTest extends TestCase
     public function testALeftoverDumpOfAnInterruptedRestoreIsSweptAtTheNextOne(): void
     {
         mkdir($this->storagePath . '/temp', 0700, true);
-        $old = $this->storagePath . '/temp/restore_upload_old';
-        $recent = $this->storagePath . '/temp/restore_upload_recent';
+        $old = $this->storagePath . '/temp/restore_dump_old';
+        $recent = $this->storagePath . '/temp/restore_dump_recent';
         $other = $this->storagePath . '/temp/something_else';
-        foreach ([$old, $recent, $other] as $file) {
+        // The uploaded archive of a restore still waiting in the queue is
+        // named like this (MaintenanceController::restoreTempPath()): however
+        // old, it is the restore's SOURCE, not a leftover.
+        $queuedUpload = $this->storagePath . '/temp/restore_upload_queued.zip';
+        foreach ([$old, $recent, $other, $queuedUpload] as $file) {
             file_put_contents($file, "INSERT INTO t VALUES ('en clair');");
         }
         touch($old, time() - 7200);
         touch($other, time() - 7200);
+        touch($queuedUpload, time() - 7200);
 
         $this->handler->handle([
             'source' => 'upload',
@@ -458,6 +463,7 @@ class RestoreBackupHandlerTest extends TestCase
         $this->assertFileDoesNotExist($old);
         $this->assertFileExists($recent, 'a restore may still be reading it');
         $this->assertFileExists($other, 'only what this handler wrote is swept');
+        $this->assertFileExists($queuedUpload, 'the uploaded archive of a queued restore is never swept');
     }
 
     /**

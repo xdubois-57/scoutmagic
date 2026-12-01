@@ -100,9 +100,13 @@ class RestoreBackupHandler implements TaskHandlerInterface
 
     /**
      * The file a database dump extracted from an uploaded archive is written
-     * to, under `storage/temp` (issue #1581).
+     * to, under `storage/temp` (issue #1581). Not `restore_upload_`: that is
+     * the name the UPLOADED archive itself is stored under
+     * (MaintenanceController::restoreTempPath()), and the sweep of leftovers
+     * must never be able to delete the source of a restore still waiting in
+     * the queue.
      */
-    private const EXTRACTED_DUMP_PREFIX = 'restore_upload_';
+    private const EXTRACTED_DUMP_PREFIX = 'restore_dump_';
 
     /** How old an extracted dump left by an earlier restore must be to be swept. */
     private const LEFTOVER_MAX_AGE_SECONDS = 3600;
