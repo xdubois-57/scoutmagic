@@ -141,22 +141,20 @@ class StorageQuotaService
      * intake budgets (issue #1534): what its sender, and its box, stored
      * over the last day.
      *
-     * Only for mail received within that day. A first read stores the
-     * box's history under each message's own reception date, which no
-     * sender can choose; holding that back because of today's traffic
-     * would only lose old mail the unit asked for.
+     * Asked for every new arrival, whatever its reception date: a pass
+     * that runs behind reads a flood a day late, and keying an exemption
+     * on that date would let it through. The one exemption — a first
+     * read's retained messages, the box's history, which no sender can
+     * add to — is the caller's (`MailboxSyncService`), which alone knows
+     * where a message came from.
      */
     public function withinIntakeBudget(
         int $mailboxId,
         string $fromEmail,
-        \DateTimeImmutable $receivedAt,
         int $additionalBytes,
         \DateTimeImmutable $now
     ): bool {
         $since = $now->modify('-' . self::INTAKE_WINDOW_SECONDS . ' seconds');
-        if ($receivedAt < $since) {
-            return true;
-        }
 
         $mailboxBudget = $this->budgetBytes(self::SETTING_MAILBOX_DAILY_MB, self::DEFAULT_MAILBOX_DAILY_MB);
         $mailboxBytes = $this->messageRepository->storedBytesReceivedSince($mailboxId, $since);

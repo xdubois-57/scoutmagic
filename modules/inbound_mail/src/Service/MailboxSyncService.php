@@ -415,7 +415,7 @@ class MailboxSyncService
         if ($batch !== []) {
             foreach ($client->fetchUids($folder, $batch) as $message) {
                 $seen++;
-                if ($this->storeAlone($mailbox, $folder, $message, $consumers, $client, $direction, $now)) {
+                if ($this->storeAlone($mailbox, $folder, $message, $consumers, $client, $direction, $now, true)) {
                     $stored++;
                 }
             }
@@ -449,10 +449,11 @@ class MailboxSyncService
         array $consumers,
         IncomingMailboxClientInterface $client,
         MessageDirection $direction,
-        \DateTimeImmutable $now
+        \DateTimeImmutable $now,
+        bool $firstReadHistory = false
     ): bool {
         try {
-            return $this->store($mailbox, $message, $consumers, $client, $direction, $now);
+            return $this->store($mailbox, $message, $consumers, $client, $direction, $now, $firstReadHistory);
         } catch (\Throwable $e) {
             // A database that is only busy or briefly gone fails the same
             // way for every message, and succeeds on the next pass: that
@@ -601,7 +602,8 @@ class MailboxSyncService
         array $consumers,
         IncomingMailboxClientInterface $client,
         MessageDirection $direction,
-        \DateTimeImmutable $now
+        \DateTimeImmutable $now,
+        bool $firstReadHistory = false
     ): bool {
         $isSent = $direction === MessageDirection::SENT;
         $receivedAt = self::receivedAt($message, $now);
@@ -831,7 +833,17 @@ class MailboxSyncService
         // Attachments before the callbacks, deliberately: a consumer's
         // `onLinked()` is where it turns them into documents of its own,
         // and it reads them off the stored message.
-        $this->storeAttachments($message, $storedId, $mailbox->id, $candidate->bodyHtml, $receivedAt, $isSent, $now);
+        $this->storeAttachments(
+            $message,
+            $storedId,
+            $mailbox->id,
+            $candidate->bodyHtml,
+            // Mail the box sent is the unit's own, and a first read's
+            // retained messages are its history (issue #1534): neither is
+            // held to the intake budget.
+            !$isSent && !$firstReadHistory,
+            $now
+        );
 
         $this->notifyApplied($storedId, $applied);
 
@@ -924,8 +936,7 @@ class MailboxSyncService
         int $messageId,
         int $mailboxId,
         string $sanitizedHtml,
-        \DateTimeImmutable $receivedAt,
-        bool $isSent,
+        bool $heldToIntakeBudget,
         \DateTimeImmutable $now
     ): void {
         if ($this->uploadHandler === null || $message->attachments === []) {
@@ -979,11 +990,12 @@ class MailboxSyncService
             // spread over many senders, past the day's bytes has its
             // attachments omitted — and never reaches the quota below,
             // whose purge would delete the unit's existing mail to make
-            // room for it. Mail the box sent itself is the unit's own.
-            if (!$isSent && $this->quotaService !== null && !$this->quotaService->withinIntakeBudget(
+            // room for it. Every new arrival is held to it, however old
+            // its reception date: a pass running behind must not let a
+            // flood through because it reads it a day late.
+            if ($heldToIntakeBudget && $this->quotaService !== null && !$this->quotaService->withinIntakeBudget(
                 $mailboxId,
                 $message->fromEmail,
-                $receivedAt,
                 strlen($prepared['bytes']),
                 $now
             )) {

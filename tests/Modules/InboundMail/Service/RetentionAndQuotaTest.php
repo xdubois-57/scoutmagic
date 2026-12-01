@@ -490,12 +490,12 @@ class RetentionAndQuotaTest extends TestCase
         $quota = $this->budgetsWith('1', '10');
 
         $this->assertFalse(
-            $quota->withinIntakeBudget(1, 'Flood@Example.org', $this->now, 300 * 1024, $this->now),
+            $quota->withinIntakeBudget(1, 'Flood@Example.org', 300 * 1024, $this->now),
             'the same sender, whatever the case of its address'
         );
-        $this->assertTrue($quota->withinIntakeBudget(1, 'jeanne@example.be', $this->now, 300 * 1024, $this->now));
+        $this->assertTrue($quota->withinIntakeBudget(1, 'jeanne@example.be', 300 * 1024, $this->now));
         $this->assertTrue(
-            $quota->withinIntakeBudget(1, 'flood@example.org', $this->now, 100 * 1024, $this->now),
+            $quota->withinIntakeBudget(1, 'flood@example.org', 100 * 1024, $this->now),
             'what still fits in the day passes'
         );
     }
@@ -510,9 +510,9 @@ class RetentionAndQuotaTest extends TestCase
         $this->storeHeavy('b@example.be', '-3 hours', 0.9, 2, null, 'two@example.org');
         $quota = $this->budgetsWith('1', '2');
 
-        $this->assertFalse($quota->withinIntakeBudget(1, 'three@example.org', $this->now, 300 * 1024, $this->now));
+        $this->assertFalse($quota->withinIntakeBudget(1, 'three@example.org', 300 * 1024, $this->now));
         $this->assertTrue(
-            $quota->withinIntakeBudget(2, 'three@example.org', $this->now, 300 * 1024, $this->now),
+            $quota->withinIntakeBudget(2, 'three@example.org', 300 * 1024, $this->now),
             'another box has its own day'
         );
     }
@@ -528,8 +528,8 @@ class RetentionAndQuotaTest extends TestCase
         $this->messages->addAttachment($copy, 1, 'f.pdf', 'application/pdf', (int) (0.6 * 1024 * 1024), 'hash-1');
         $quota = $this->budgetsWith('1', '1');
 
-        $this->assertTrue($quota->withinIntakeBudget(1, 'two@example.org', $this->now, 300 * 1024, $this->now));
-        $this->assertTrue($quota->withinIntakeBudget(1, 'three@example.org', $this->now, 300 * 1024, $this->now));
+        $this->assertTrue($quota->withinIntakeBudget(1, 'two@example.org', 300 * 1024, $this->now));
+        $this->assertTrue($quota->withinIntakeBudget(1, 'three@example.org', 300 * 1024, $this->now));
     }
 
     public function testMailTheBoxSentIsNotChargedToItsIncomingBudget(): void
@@ -538,7 +538,7 @@ class RetentionAndQuotaTest extends TestCase
         $this->pdo->prepare("UPDATE inbound_messages SET direction = 'sent' WHERE id = ?")->execute([$sent]);
 
         $this->assertTrue(
-            $this->budgetsWith('1', '1')->withinIntakeBudget(1, 'jeanne@example.be', $this->now, 500 * 1024, $this->now)
+            $this->budgetsWith('1', '1')->withinIntakeBudget(1, 'jeanne@example.be', 500 * 1024, $this->now)
         );
     }
 
@@ -547,26 +547,8 @@ class RetentionAndQuotaTest extends TestCase
         $this->storeHeavy('a@example.be', '-25 hours', 0.9, 1, null, 'flood@example.org');
 
         $this->assertTrue(
-            $this->budgetsWith('1', '1')->withinIntakeBudget(1, 'flood@example.org', $this->now, 500 * 1024, $this->now)
+            $this->budgetsWith('1', '1')->withinIntakeBudget(1, 'flood@example.org', 500 * 1024, $this->now)
         );
-    }
-
-    /**
-     * A first read stores a box's history under each message's own
-     * reception date, which no sender chooses: today's traffic does not
-     * hold it back.
-     */
-    public function testMailReceivedBeforeTheWindowIsNotHeldToTheBudget(): void
-    {
-        $this->storeHeavy('a@example.be', '-1 hour', 5, 1, null, 'flood@example.org');
-
-        $this->assertTrue($this->budgetsWith('1', '1')->withinIntakeBudget(
-            1,
-            'flood@example.org',
-            $this->now->modify('-2 years'),
-            500 * 1024,
-            $this->now
-        ));
     }
 
     public function testABudgetOfZeroMeansNone(): void
@@ -574,7 +556,7 @@ class RetentionAndQuotaTest extends TestCase
         $this->storeHeavy('a@example.be', '-1 hour', 50, 1, null, 'flood@example.org');
 
         $this->assertTrue(
-            $this->budgetsWith('0', '0')->withinIntakeBudget(1, 'flood@example.org', $this->now, 1024, $this->now)
+            $this->budgetsWith('0', '0')->withinIntakeBudget(1, 'flood@example.org', 1024, $this->now)
         );
     }
 
@@ -583,11 +565,11 @@ class RetentionAndQuotaTest extends TestCase
         $this->storeHeavy('a@example.be', '-1 hour', 24.5, 1, null, 'flood@example.org');
         $quota = new StorageQuotaService($this->messages, new SettingService(new SettingRepository($this->pdo)));
 
-        $this->assertFalse($quota->withinIntakeBudget(1, 'flood@example.org', $this->now, 1024 * 1024, $this->now));
-        $this->assertTrue($quota->withinIntakeBudget(1, 'other@example.org', $this->now, 1024 * 1024, $this->now));
+        $this->assertFalse($quota->withinIntakeBudget(1, 'flood@example.org', 1024 * 1024, $this->now));
+        $this->assertTrue($quota->withinIntakeBudget(1, 'other@example.org', 1024 * 1024, $this->now));
 
         $this->storeHeavy('b@example.be', '-1 hour', 75, 2, null, 'second@example.org');
-        $this->assertFalse($quota->withinIntakeBudget(1, 'other@example.org', $this->now, 1024 * 1024, $this->now));
+        $this->assertFalse($quota->withinIntakeBudget(1, 'other@example.org', 1024 * 1024, $this->now));
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────

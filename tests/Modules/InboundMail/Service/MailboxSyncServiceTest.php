@@ -1103,8 +1103,13 @@ class MailboxSyncServiceTest extends TestCase
         );
     }
 
-    private function addMessageWithAttachment(int $uid, string $messageId, string $bytes, string $filename): void
-    {
+    private function addMessageWithAttachment(
+        int $uid,
+        string $messageId,
+        string $bytes,
+        string $filename,
+        ?\DateTimeImmutable $receivedAt = null
+    ): void {
         $this->client->addRawMessage('INBOX', $uid, implode("\r\n", [
             'From: Jeanne Martin <jeanne@example.be>',
             'Subject: Document',
@@ -1123,7 +1128,7 @@ class MailboxSyncServiceTest extends TestCase
             '',
             base64_encode($bytes),
             '--frontier--',
-        ]));
+        ]), $receivedAt);
     }
 
     private static function pdfBytes(): string
@@ -1642,6 +1647,7 @@ class MailboxSyncServiceTest extends TestCase
             $quota,
             new JournalService(new JournalRepository($this->pdo))
         );
+        $this->sync();
         $this->addMessageWithPdf(10);
 
         $this->sync();
@@ -1665,6 +1671,49 @@ class MailboxSyncServiceTest extends TestCase
     {
         $quota = $this->countingQuota(['inbound_mail_sender_daily_mb' => '1']);
         $this->preloadStoredBytes('paul@example.be', 1024 * 1024, '2027-07-12 08:00:00');
+        $this->service = $this->syncServiceWith($this->uploads(), $quota);
+        $this->sync();
+        $this->addMessageWithPdf(10);
+
+        $this->sync();
+
+        $this->assertCount(1, $this->onlyMessage('pdf@b')->attachments);
+    }
+
+    /**
+     * A pass running a day behind reads the flood with an old reception
+     * date: it is held to the budget all the same. Only what the box held
+     * before its first read is exempt.
+     */
+    public function testANewArrivalReadADayLateIsStillHeldToTheBudget(): void
+    {
+        $quota = $this->countingQuota(['inbound_mail_sender_daily_mb' => '1']);
+        $this->preloadStoredBytes('jeanne@example.be', 1024 * 1024, '2027-07-12 08:00:00');
+        $this->service = $this->syncServiceWith($this->uploads(), $quota);
+        $this->sync();
+        $this->addMessageWithAttachment(
+            10,
+            'tard@b',
+            self::pdfBytes(),
+            'contrat.pdf',
+            new \DateTimeImmutable('2027-07-10 09:00:00')
+        );
+
+        $this->sync();
+
+        $message = $this->onlyMessage('tard@b');
+        $this->assertSame('2027-07-10 09:00:00', $message->receivedAt?->format('Y-m-d H:i:s'));
+        $this->assertSame(AttachmentOmission::INTAKE_BUDGET, $message->omittedAttachments[0]->reason);
+    }
+
+    /**
+     * What the box already held when it was first read is its history: no
+     * sender can add to it, and today's traffic does not hold it back.
+     */
+    public function testAFirstReadsHistoryIsNotHeldToTheBudget(): void
+    {
+        $quota = $this->countingQuota(['inbound_mail_sender_daily_mb' => '1']);
+        $this->preloadStoredBytes('jeanne@example.be', 1024 * 1024, '2027-07-12 08:00:00');
         $this->service = $this->syncServiceWith($this->uploads(), $quota);
         $this->addMessageWithPdf(10);
 
