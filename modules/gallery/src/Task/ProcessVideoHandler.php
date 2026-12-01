@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Gallery\Task;
 
+use Core\File\TemporaryDirectory;
 use Core\File\FileRepository;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
@@ -73,11 +74,23 @@ class ProcessVideoHandler implements TaskHandlerInterface
 
         $mediaRepository->markProcessing($mediaId);
 
-        $tempDir = sys_get_temp_dir() . '/gallery_video_' . $mediaId . '_' . bin2hex(random_bytes(4));
-        mkdir($tempDir, 0755, true);
-        $sourceTempPath = $tempDir . '/source';
+        // Created INSIDE the try below, so that a directory that cannot be
+        // made (storage/temp unwritable) fails the media and journals it like
+        // any other failure, instead of leaving it « processing » for good.
+        $tempDir = null;
+
+        // What an interrupted worker left in `storage/temp` (no longer reaped
+        // by the system): hours old, far beyond the longest transcoding.
+        TemporaryDirectory::sweepOlderThan($context->storagePath . '/temp', 'gallery_video_', 6 * 3600);
 
         try {
+            // Under `storage/temp`, mode 0700 (issue #1581): the working
+            // copies are the member's video and its renditions, which a
+            // shared /tmp — default mode 0755 — handed to the other accounts
+            // of the host.
+            $tempDir = TemporaryDirectory::createIn($context->storagePath . '/temp', 'gallery_video_' . $mediaId . '_');
+            $sourceTempPath = $tempDir . '/source';
+
             $file = $fileRepository->findById($media->fileId);
             if ($file === null) {
                 throw new GalleryException('Fichier original introuvable.');
@@ -167,7 +180,9 @@ class ProcessVideoHandler implements TaskHandlerInterface
                 ['media_id' => $mediaId, 'album_id' => $media->albumId, 'error' => $e->getMessage()]
             );
         } finally {
-            $this->removeDirectory($tempDir);
+            if ($tempDir !== null) {
+                $this->removeDirectory($tempDir);
+            }
         }
     }
 

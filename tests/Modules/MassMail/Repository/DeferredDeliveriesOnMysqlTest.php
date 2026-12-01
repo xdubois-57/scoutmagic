@@ -28,7 +28,8 @@ use Tests\UsesProductionEngine;
  *   drain settles the message as sent;
  * - the settling UPDATEs are guarded by their WHERE clause alone, and the
  *   statuses they must leave alone are checked here rather than trusted;
- * - « Renvoyer » and the two settling writes decide on `rowCount()`,
+ * - « Renvoyer », the two settling writes and the batch's failure write
+ *   (issue #1647) decide on `rowCount()`,
  *   which MySQL reports as rows CHANGED rather than matched — so whether
  *   each guarded write reports a row exactly when it matched one, an
  *   abandonment that changes nothing included, is the engine's answer to
@@ -208,6 +209,42 @@ final class DeferredDeliveriesOnMysqlTest extends TestCase
     }
 
     /**
+     * **A failure write lands only on the row the batch read** (issue
+     * #1647), and says so on this engine: it changes `status` and
+     * `attempts` whenever it matches, so MySQL's changed-rows count is one
+     * exactly then — and zero over a row the drain settled 'sent', one a
+     * resend moved, or one that is gone, each left as it reads.
+     */
+    public function testAFailureWriteReportsWhetherItLandedOnTheRowThatWasRead(): void
+    {
+        $pending = $this->deliveries->create($this->emailId, 'a@test.be');
+        $read = $this->deliveries->findById($pending);
+        $this->assertNotNull($read);
+        $this->assertTrue($this->deliveries->recordSendFailure($read, 'Boîte pleine'));
+        $this->assertSame(Delivery::STATUS_ERROR, $this->deliveries->findById($pending)?->status);
+
+        $settled = $this->deliveries->create($this->emailId, 'b@test.be');
+        $stale = $this->deliveries->findById($settled);
+        $this->assertNotNull($stale);
+        $this->assertTrue($this->deliveries->settleDeferredAsSent($settled));
+        $this->assertFalse($this->deliveries->recordSendFailure($stale, 'Boîte pleine'), 'settled sent');
+        $sent = $this->deliveries->findById($settled);
+        $this->assertSame(Delivery::STATUS_SENT, $sent?->status);
+        $this->assertNull($sent->errorMessage);
+        $this->assertSame(0, $sent->attempts);
+
+        $moved = $this->deliveries->create($this->emailId, 'c@test.be');
+        $before = $this->deliveries->findById($moved);
+        $this->assertNotNull($before);
+        $this->pdo->exec("UPDATE mass_mail_deliveries SET attempts = attempts + 1 WHERE id = {$moved}");
+        $this->assertFalse($this->deliveries->recordSendFailure($before, 'Boîte pleine'), 'moved by a resend');
+        $this->assertSame(Delivery::STATUS_PENDING, $this->deliveries->findById($moved)?->status);
+
+        $this->pdo->exec("DELETE FROM mass_mail_deliveries WHERE id = {$moved}");
+        $this->assertFalse($this->deliveries->recordSendFailure($before, 'Boîte pleine'), 'gone');
+    }
+
+    /**
      * **« Renvoyer » is refused by the write, not by a snapshot** (issue
      * #1454): a message that became 'deferred' after the service read it
      * is left in the core's hands and the write says so; any other status
@@ -219,7 +256,9 @@ final class DeferredDeliveriesOnMysqlTest extends TestCase
         $deferred = $this->deliveries->create($this->emailId, 'a@test.be');
         $this->deliveries->recordDeferred($deferred);
         $error = $this->deliveries->create($this->emailId, 'b@test.be');
-        $this->deliveries->recordSendFailure($error, 'Erreur');
+        $read = $this->deliveries->findById($error);
+        \assert($read !== null);
+        $this->assertTrue($this->deliveries->recordSendFailure($read, 'Erreur'));
 
         $this->assertFalse($this->deliveries->resend($deferred));
         $this->assertSame(Delivery::STATUS_DEFERRED, $this->deliveries->findById($deferred)?->status);

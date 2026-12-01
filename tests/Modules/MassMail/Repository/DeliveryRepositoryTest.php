@@ -184,13 +184,40 @@ class DeliveryRepositoryTest extends TestCase
     public function testRecordSendFailureMarksErrorWithMessageAndIncrementsAttempts(): void
     {
         $id = $this->repository->create($this->emailId, 'a@test.be');
+        $read = $this->repository->findById($id);
+        $this->assertNotNull($read);
 
-        $this->repository->recordSendFailure($id, 'Erreur SMTP');
+        $this->assertTrue($this->repository->recordSendFailure($read, 'Erreur SMTP'));
 
         $delivery = $this->repository->findById($id);
         $this->assertSame(Delivery::STATUS_ERROR, $delivery?->status);
         $this->assertSame('Erreur SMTP', $delivery->errorMessage);
         $this->assertSame(1, $delivery->attempts);
+    }
+
+    /**
+     * Only the row the batch read (issue #1647): one settled 'sent', moved by
+     * a resend, or gone since is left exactly as it now reads.
+     */
+    public function testRecordSendFailureWritesOnlyOverTheRowThatWasRead(): void
+    {
+        $id = $this->repository->create($this->emailId, 'a@test.be');
+        $read = $this->repository->findById($id);
+        $this->assertNotNull($read);
+
+        $this->assertTrue($this->repository->settleDeferredAsSent($id));
+        $this->assertFalse($this->repository->recordSendFailure($read, 'Erreur SMTP'), 'settled sent');
+        $sent = $this->repository->findById($id);
+        $this->assertSame(Delivery::STATUS_SENT, $sent?->status);
+        $this->assertNull($sent->errorMessage);
+        $this->assertSame(0, $sent->attempts);
+
+        $this->pdo->exec("UPDATE mass_mail_deliveries SET status = 'pending', attempts = 1 WHERE id = {$id}");
+        $this->assertFalse($this->repository->recordSendFailure($read, 'Erreur SMTP'), 'moved by a resend');
+        $this->assertSame(Delivery::STATUS_PENDING, $this->repository->findById($id)?->status);
+
+        $this->pdo->exec("DELETE FROM mass_mail_deliveries WHERE id = {$id}");
+        $this->assertFalse($this->repository->recordSendFailure($read, 'Erreur SMTP'), 'gone');
     }
 
     public function testResendResetsToPendingAndIncrementsAttempts(): void

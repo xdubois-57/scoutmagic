@@ -186,7 +186,46 @@ class ProcessVideoHandlerTest extends TestCase
 
         (new ProcessVideoHandler())->handle(['media_id' => $mediaId], $this->buildContext());
 
+        $this->assertSame([], glob($this->storagePath . '/temp/gallery_video_' . $mediaId . '_*') ?: []);
         $this->assertSame([], glob(sys_get_temp_dir() . '/gallery_video_' . $mediaId . '_*') ?: []);
+    }
+
+    /**
+     * Where the working copies go (issue #1581): under `storage/temp`, never
+     * in a shared directory — and when that directory cannot be made, the
+     * media fails and says so, it is not left « en traitement » by an
+     * exception raised before the handler's own failure handling.
+     */
+    public function testAWorkingDirectoryThatCannotBeMadeFailsTheMediaAndSaysSo(): void
+    {
+        $mediaId = $this->createPendingVideo();
+        // `temp` is a file: the directory under it cannot be created.
+        file_put_contents($this->storagePath . '/temp', 'not a directory');
+
+        (new ProcessVideoHandler())->handle(['media_id' => $mediaId], $this->buildContext());
+
+        $this->assertSame(Media::STATUS_FAILED, $this->mediaRepository->findById($mediaId)->processingStatus);
+        $this->assertSame(1, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'video_processing_failed'"
+        )->fetchColumn());
+    }
+
+    /**
+     * `storage/temp` is no longer reaped by the system: a working directory
+     * an interrupted worker left there is swept by the next one.
+     */
+    public function testSweepsAWorkingDirectoryAnInterruptedWorkerLeftBehind(): void
+    {
+        $mediaId = $this->createPendingVideo();
+        $stale = $this->storagePath . '/temp/gallery_video_999_abcdef';
+        mkdir($stale, 0700, true);
+        file_put_contents($stale . '/source', 'x');
+        touch($stale . '/source', time() - 24 * 3600);
+        touch($stale, time() - 24 * 3600);
+
+        (new ProcessVideoHandler())->handle(['media_id' => $mediaId], $this->buildContext());
+
+        $this->assertDirectoryDoesNotExist($stale);
     }
 
     private function createPendingVideo(): int

@@ -51,10 +51,19 @@ final class SessionStore
      * another session function (e.g. session_regenerate_id()) —
      * set()/remove() already call this internally for the common case.
      */
+    /**
+     * Opens the session if this request did not — through SessionManager,
+     * never a bare session_start() (issue #1537). A request served without
+     * a session (Core\Security\SessionlessRequest) that ends up writing
+     * one after all, a 404 page rendering a CSRF token for instance, must
+     * get the same hardened cookie and the same directory as every other:
+     * PHP's defaults would set PHPSESSID without HttpOnly, Secure or
+     * SameSite, and write it where the session purge never looks.
+     */
     public static function ensureWritable(): void
     {
         if (session_status() !== PHP_SESSION_ACTIVE) {
-            session_start();
+            SessionManager::start();
         }
     }
 }

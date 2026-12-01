@@ -232,13 +232,16 @@ class UserAccountRepository
                  JOIN functions f ON f.id = mf.function_id
                  WHERE my.scout_year_id IN ({$placeholders})
                    AND my.is_active = 1
+                   AND ua.is_active = 1
                    AND f.role IN ({$rolePlaceholders})"
             );
             $stmt->execute([...array_map('intval', $scoutYearIds), ...$roles]);
             $ids = array_map(static fn (array $row): int => (int) $row['id'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
         }
 
-        $superAdmins = $this->pdo->query('SELECT id FROM user_accounts WHERE is_super_admin = 1');
+        // Active accounts only, in both halves (issue #1537): a deactivated
+        // account cannot log in, and must not go on being told about the unit.
+        $superAdmins = $this->pdo->query('SELECT id FROM user_accounts WHERE is_super_admin = 1 AND is_active = 1');
         \assert($superAdmins !== false);
 
         return array_values(array_unique([

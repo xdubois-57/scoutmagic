@@ -134,7 +134,8 @@ class SectionAccountRepository
                    JOIN member_years my ON my.email_blind_index = ua.email_blind_index
                    JOIN member_functions mf ON mf.member_year_id = my.id
                    JOIN functions f ON f.id = mf.function_id
-                  WHERE my.scout_year_id IN ({$years}) AND my.is_active = 1 AND f.role IN ({$rolePlaceholders})
+                  WHERE my.scout_year_id IN ({$years}) AND my.is_active = 1 AND ua.is_active = 1
+                    AND f.role IN ({$rolePlaceholders})
                     AND NOT EXISTS (
                         SELECT 1 FROM member_emails mo
                          WHERE mo.member_id = my.member_id
@@ -148,13 +149,16 @@ class SectionAccountRepository
                    JOIN member_years my ON my.member_id = me.member_id
                    JOIN member_functions mf ON mf.member_year_id = my.id
                    JOIN functions f ON f.id = mf.function_id
-                  WHERE my.scout_year_id IN ({$years}) AND my.is_active = 1 AND f.role IN ({$rolePlaceholders})"
+                  WHERE my.scout_year_id IN ({$years}) AND my.is_active = 1 AND ua.is_active = 1
+                    AND f.role IN ({$rolePlaceholders})"
             );
             $stmt->execute([...$scoutYearIds, ...$roles, ...$scoutYearIds, ...$roles]);
             $ids = array_map(static fn (array $row): int => (int) $row['id'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
         }
 
-        $superAdmins = $this->pdo->query('SELECT id FROM user_accounts WHERE is_super_admin = 1');
+        // Active accounts only, in every branch (issue #1537): a deactivated
+        // account cannot log in, and must not go on being told about the unit.
+        $superAdmins = $this->pdo->query('SELECT id FROM user_accounts WHERE is_super_admin = 1 AND is_active = 1');
         \assert($superAdmins !== false);
         $superAdminIds = array_map(
             static fn (array $row): int => (int) $row['id'],
