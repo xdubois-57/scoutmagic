@@ -1,0 +1,96 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Core\Security;
+
+use Core\Journal\JournalService;
+use Core\Security\HumanCheck\HumanCheckRateLimitRepository;
+
+/**
+ * The hourly ceiling on `POST /login/passkey/verify`, per source (issue
+ * #1610).
+ *
+ * The route had none, while the magic link (issue #1267) and the password
+ * (`LoginThrottler`) each have theirs. Since issue #1458 every rejected
+ * assertion writes a `passkey_assertion_rejected` line, so a script posting
+ * unreadable bodies in a loop wrote a journal line per request, without
+ * bound, and the real security lines drowned in them.
+ *
+ * Asked **first**, before the body is read: the flood that matters is the
+ * unreadable and challenge-less one, which would otherwise be refused, and
+ * journaled, one request at a time. A request past the ceiling reaches
+ * neither `WebAuthnService` nor its rejection line; the refusal is journaled
+ * once per source and per hour (`login_request_throttled`, mechanism
+ * `passkey`), the same aggregation the sign-in e-mails use.
+ *
+ * Counted per client network (an IPv4 address, an IPv6 /64 — `RateLimitAddress`),
+ * kept as the hash the human-check limits already store
+ * (`human_check_rate_limits`, purged by its own task) and never as the
+ * address. **The ceiling is wide on purpose**: a legitimate sign-in is one
+ * request, and a household, a school or a scout hall behind one connection
+ * shares one address (SECURITY.md §16); a refusal here reads as a failed
+ * sign-in to somebody who did nothing wrong.
+ */
+final class PasskeyVerifyThrottle
+{
+    public const MAX_PER_IP_PER_HOUR = 30;
+
+    /** The key of this limit among the human-check counters. */
+    public const FORM_KEY = 'passkey_verify';
+
+    /** The answer to a refused request. It names no limit and no remedy beyond waiting. */
+    public const REFUSAL_MESSAGE = 'Trop de tentatives de connexion. Veuillez réessayer plus tard.';
+
+    public function __construct(
+        private HumanCheckRateLimitRepository $attempts,
+        private EncryptionService $encryption,
+        private LoginRequestThrottleJournal $throttleJournal,
+        private ?JournalService $journal = null
+    ) {
+    }
+
+    /**
+     * Whether this request may go on, and counts it. An empty address (a
+     * CLI context, a server that did not say) is not a source to limit:
+     * the limit does not apply, it is not failed.
+     */
+    public function admit(?string $ipAddress): bool
+    {
+        if ($ipAddress === null || trim($ipAddress) === '') {
+            return true;
+        }
+
+        $sourceHash = $this->encryption->blindIndex(RateLimitAddress::key($ipAddress), 'human_check_ip');
+        $since = (new \DateTimeImmutable('-' . LoginRequestThrottleJournal::WINDOW_SECONDS . ' seconds'))
+            ->format('Y-m-d H:i:s');
+
+        if ($this->attempts->countSince($sourceHash, self::FORM_KEY, $since) >= self::MAX_PER_IP_PER_HOUR) {
+            $this->report($sourceHash);
+
+            return false;
+        }
+
+        $this->attempts->record($sourceHash, self::FORM_KEY);
+
+        return true;
+    }
+
+    /**
+     * One line per source and hour. A journal that refuses it costs the
+     * refusal nothing: the request is turned away all the same.
+     */
+    private function report(string $sourceHash): void
+    {
+        try {
+            $this->throttleJournal->record($this->journal, LoginRequestThrottleJournal::MECHANISM_PASSKEY, $sourceHash);
+        } catch (\Throwable) {
+            // Nobody left to tell: the journal goes through the same
+            // database that may just have refused.
+        }
+    }
+}

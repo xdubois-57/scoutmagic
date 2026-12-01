@@ -33,6 +33,7 @@ use Core\Security\RecentAuthentication;
 use Core\Security\Role;
 use Core\Security\RoleResolver;
 use Core\Security\SessionGeneration;
+use Core\Security\PasskeyVerifyThrottle;
 use Core\Security\WebAuthnChallengeExpired;
 use Core\Security\WebAuthnMalformedRequest;
 use Core\Security\WebAuthnService;
@@ -54,6 +55,7 @@ class AuthController extends AbstractController
     private ?PasswordAuthMethod $passwordAuth = null;
     private ?WebAuthnService $webAuthnService = null;
     private ?HumanCheckService $humanCheck = null;
+    private ?PasskeyVerifyThrottle $passkeyThrottle = null;
     private ?NotificationService $notificationService = null;
     private string $installationGeneration;
 
@@ -91,6 +93,12 @@ class AuthController extends AbstractController
     public function setHumanCheck(HumanCheckService $humanCheck): void
     {
         $this->humanCheck = $humanCheck;
+    }
+
+    /** The hourly ceiling on the passkey verification route (issue #1610). */
+    public function setPasskeyThrottle(PasskeyVerifyThrottle $passkeyThrottle): void
+    {
+        $this->passkeyThrottle = $passkeyThrottle;
     }
 
     /**
@@ -594,6 +602,17 @@ class AuthController extends AbstractController
     {
         if ($this->webAuthnService === null) {
             return $this->json(['success' => false, 'error' => 'Méthode non disponible.']);
+        }
+
+        // **Asked before anything is read** (issue #1610): the flood this
+        // limit exists for is made of bodies that cannot be read and of
+        // answers to no challenge, and each of those writes a journal line
+        // of its own. Past the ceiling the request reaches neither the
+        // service nor its rejection line; the refusal is journaled once an
+        // hour per source by the throttle itself.
+        if ($this->passkeyThrottle !== null
+            && !$this->passkeyThrottle->admit((string) $request->getServer('REMOTE_ADDR', ''))) {
+            return $this->json(['success' => false, 'error' => PasskeyVerifyThrottle::REFUSAL_MESSAGE], 429);
         }
 
         // A body that cannot be read is a 400, never a 500 (issue #1131).
