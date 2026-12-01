@@ -50,11 +50,8 @@ confondues** : une famille qui réclame la sienne parle presque toujours
 de l'année passée.
 
 Vous pouvez ouvrir un document, ou le **renvoyer par e-mail** aux adresses
-actuelles du membre : celle de sa fiche Desk la plus récente et chaque
-adresse supplémentaire confirmée, un message pour chacune. C'est la réponse
-à « nous n'avons rien reçu », sans redéposer le fichier de la fédération.
-Si Desk a retiré l'adresse de la fiche la plus récente sans en mettre
-d'autre, l'ancienne adresse ne reçoit rien.
+actuelles du membre — la réponse à « nous n'avons rien reçu », sans
+redéposer le fichier de la fédération.
 
 Ces documents appartiennent au membre. Chaque ouverture et chaque renvoi
 sont consignés au journal du site. Un animateur de section n'y a pas
