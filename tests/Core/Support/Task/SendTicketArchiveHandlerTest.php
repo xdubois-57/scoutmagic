@@ -113,6 +113,156 @@ class SendTicketArchiveHandlerTest extends TestCase
         $this->assertSame([], $this->journal());
     }
 
+    // ── still being waited for (issue #1613) ──────────────────────────
+
+    private function scheduler(): \Core\Scheduler\SchedulerService
+    {
+        return new \Core\Scheduler\SchedulerService(new \Core\Scheduler\SchedulerRepository($this->pdo));
+    }
+
+    private function waiting(string $reference = self::REFERENCE): bool
+    {
+        return SendTicketArchiveHandler::isWaitingFor($this->scheduler(), $this->settingService, $reference);
+    }
+
+    /** Queues a look the way the support page does, under the ticket's reference. */
+    private function queueLook(string $reference, int $delaySeconds = 60, ?int $generatedAfter = null): int
+    {
+        return $this->scheduler()->scheduleAfter(
+            'core',
+            SendTicketArchiveHandler::TASK_KEY,
+            $delaySeconds,
+            array_filter(
+                ['reference' => $reference, 'attempt' => 1, 'generated_after' => $generatedAfter],
+                static fn (mixed $value): bool => $value !== null
+            ),
+            $reference
+        );
+    }
+
+    public function testAQueuedLookForThisTicketMeansItsArchiveIsStillWaitedFor(): void
+    {
+        $this->queueLook(self::REFERENCE);
+
+        $this->assertTrue($this->waiting());
+    }
+
+    /** The archive in place is the old one: the new one is still being built. */
+    public function testAnOldPackageStillInPlaceMeansTheNewOneIsWaitedFor(): void
+    {
+        $this->receiverThatAcceptsArchives();
+        $ticketOpenedAt = time() - 30;
+        $this->storeArchive('PK-old-archive', new \DateTimeImmutable('-5 days'));
+        $this->queueLook(self::REFERENCE, 60, $ticketOpenedAt);
+
+        $this->assertTrue($this->waiting());
+    }
+
+    /**
+     * The new package exists and the SEND is what keeps failing (a network
+     * hiccup, a 5xx): the task re-queues itself, yet the archive is fresh,
+     * a hand resend sends the right one, and « en cours de génération »
+     * would be false.
+     */
+    public function testOnceTheNewPackageExistsALookRetryingTheSendIsNotAGeneration(): void
+    {
+        $this->receiverThatAcceptsArchives();
+        $ticketOpenedAt = time() - 120;
+        $this->storeArchive('PK-new-archive', new \DateTimeImmutable('@' . ($ticketOpenedAt + 60)));
+        $this->queueLook(self::REFERENCE, 60, $ticketOpenedAt);
+
+        $this->assertFalse($this->waiting());
+    }
+
+    /** A ticket opened with no archive at all: the first one is awaited until it exists. */
+    public function testWithNoPackageAtAllTheFirstOneIsWaitedFor(): void
+    {
+        $this->queueLook(self::REFERENCE);
+
+        $this->assertTrue($this->waiting());
+    }
+
+    /** A hand resend got there first: the task does not send the same archive a second time. */
+    public function testAnArchiveAlreadyTransmittedForTheTicketIsNotSentAgain(): void
+    {
+        $transport = $this->receiverThatAcceptsArchives();
+        $this->storeArchive('PK-archive', new \DateTimeImmutable('-1 minute'));
+        $this->settingService->setInternal(SupportArchiveSender::ARCHIVE_REFERENCE_SETTING, self::REFERENCE);
+
+        (new SendTicketArchiveHandler($transport))->handle(
+            ['reference' => self::REFERENCE, 'attempt' => 4],
+            $this->context()
+        );
+
+        $this->assertSame([], $transport->calls, 'the archive is on its way already');
+        $this->assertSame([], $this->retries(), 'and the chain ends there');
+    }
+
+    public function testALookThatIsRunningIsWaitedForToo(): void
+    {
+        $id = $this->queueLook(self::REFERENCE);
+        $this->pdo->exec("UPDATE scheduled_actions SET status = 'processing' WHERE id = {$id}");
+
+        $this->assertTrue($this->waiting());
+    }
+
+    /** Sent, given up on, failed: nothing waits any more, and the hand retry is back. */
+    public function testALookThatIsOverIsNotWaitedFor(): void
+    {
+        foreach (['done', 'failed', 'canceled'] as $status) {
+            $this->pdo->exec('DELETE FROM scheduled_actions');
+            $id = $this->queueLook(self::REFERENCE);
+            $this->pdo->exec("UPDATE scheduled_actions SET status = '{$status}' WHERE id = {$id}");
+
+            $this->assertFalse(
+                $this->waiting(),
+                "a look that is {$status}"
+            );
+        }
+    }
+
+    public function testAnotherTicketsLookIsNotThisOnes(): void
+    {
+        $this->queueLook('SUP-2026-0099');
+
+        $this->assertFalse($this->waiting());
+        $this->assertFalse($this->waiting(''));
+    }
+
+    /** Nothing runs the tasks: the button must not stay hidden for good. */
+    public function testALookLeftOverdueForHalfAnHourIsNoLongerWaitedFor(): void
+    {
+        $id = $this->queueLook(self::REFERENCE);
+        $grace = SendTicketArchiveHandler::OVERDUE_GRACE_SECONDS;
+
+        $this->pdo->prepare('UPDATE scheduled_actions SET run_at = ? WHERE id = ?')
+            ->execute([(new \DateTimeImmutable('-' . ($grace - 120) . ' seconds'))->format('Y-m-d H:i:s'), $id]);
+        $this->assertTrue(
+            $this->waiting(),
+            'a look a little overdue is a busy queue'
+        );
+
+        $this->pdo->prepare('UPDATE scheduled_actions SET run_at = ? WHERE id = ?')
+            ->execute([(new \DateTimeImmutable('-' . ($grace + 120) . ' seconds'))->format('Y-m-d H:i:s'), $id]);
+        $this->assertFalse(
+            $this->waiting(),
+            'a look overdue past the grace is a queue nobody runs'
+        );
+    }
+
+    /** The chain keeps the ticket's reference from look to look, or the page loses it after the first retry. */
+    public function testTheRequeuedLookKeepsTheTicketsReference(): void
+    {
+        (new SendTicketArchiveHandler())->handle(['reference' => self::REFERENCE], $this->context());
+
+        $references = $this->pdo->query(
+            "SELECT reference FROM scheduled_actions WHERE task_key = '" . SendTicketArchiveHandler::TASK_KEY . "'"
+        )->fetchAll(\PDO::FETCH_COLUMN);
+
+        $this->assertSame([self::REFERENCE], $references);
+        $this->assertTrue($this->waiting());
+    }
+
     // ── waiting ───────────────────────────────────────────────────────
 
     public function testWhileNoPackageExistsTheTaskComesBackForIt(): void
