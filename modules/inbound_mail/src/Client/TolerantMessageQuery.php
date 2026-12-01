@@ -39,10 +39,10 @@ use Webklex\PHPIMAP\Query\WhereQuery;
  *   lines** — which is the only header the library parses eagerly enough
  *   to fail on. It comes back with no date, and
  *   `ImapMailboxClient::sentAt()` already stores such a message, dated at
- *   the sync that reads it (not the server's own reception date, which is
- *   never fetched), rather than losing it. Its raw header block is put back
- *   as the server wrote it, since the sender's authentication is read from
- *   it later;
+ *   the sync that reads it, rather than losing it. Its reception date is
+ *   the server's `INTERNALDATE` either way (issue #1534). Its raw header
+ *   block is put back as the server wrote it, since the sender's
+ *   authentication is read from it later;
  * - a message that still does not parse is left out, and its UID is kept
  *   so the client can say so. The batch carries on either way.
  *
@@ -57,6 +57,9 @@ final class TolerantMessageQuery extends WhereQuery
 
     /** @var int[] UIDs that could not be parsed at all */
     private array $unreadable = [];
+
+    /** @var array<int, string> each fetched UID's `INTERNALDATE`, as the server wrote it */
+    private array $internalDates = [];
 
     /**
      * What `Folder::query()` does, building this class instead of the
@@ -114,6 +117,23 @@ final class TolerantMessageQuery extends WhereQuery
 
         $headers = $connection->headers($uids, 'RFC822', $this->sequence)->validatedData();
 
+        // The server's reception date (issue #1534), which the sender does
+        // not write and so cannot move. Asked alone, for the reason
+        // ImapMailboxClient::mostRecentlyReceived() gives: with one item
+        // the library skips an unsolicited FETCH that lacks it. A server
+        // that refuses it costs the date, never the batch — the
+        // synchronisation then stamps its own clock.
+        try {
+            $dates = $connection->fetch(['INTERNALDATE'], $uids, null, $this->sequence)->validatedData();
+            foreach (is_array($dates) ? $dates : [] as $uid => $date) {
+                if (is_string($date)) {
+                    $this->internalDates[(int) $uid] = $date;
+                }
+            }
+        } catch (\Throwable) {
+            $this->internalDates = [];
+        }
+
         $contents = [];
         if ($this->getFetchBody()) {
             // Two items, so the library keys each answer by its name: the
@@ -140,6 +160,12 @@ final class TolerantMessageQuery extends WhereQuery
     public function undatedUids(): array
     {
         return $this->undated;
+    }
+
+    /** The `INTERNALDATE` the server gave for $uid, null when it gave none. */
+    public function internalDateOf(int $uid): ?string
+    {
+        return $this->internalDates[$uid] ?? null;
     }
 
     /** @return int[] */

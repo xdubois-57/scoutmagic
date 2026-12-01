@@ -8621,6 +8621,33 @@ if ($isEnabled('inbound_mail')) {
         $settingService->clearCache();
     }
 
+    // One-time reprise of the reception date (issue #1534). Retention, the
+    // quota's emergency purge and the listing go by `received_at` since
+    // then, and a message stored before the column existed has only the
+    // moment it was stored to offer. The nightly purge runs the same
+    // statement before it reads, so a purge reached before any page load
+    // judges no row on a NULL either.
+    if ($settingService->get('inbound_mail_received_at_backfilled') !== '1') {
+        $settingService->register(
+            'inbound_mail_received_at_backfilled',
+            '0',
+            'boolean',
+            'Date de réception du courrier reconstituée',
+            'Indique si les messages entrants antérieurs ont reçu leur date de réception (celle de leur '
+                . 'enregistrement), sur laquelle se fondent la conservation et le tri.',
+            null,
+            null,
+            null,
+            false,
+            999
+        );
+
+        $inboundMessageRepository->backfillReceivedAt();
+
+        $settingRepo->updateValue(null, 'inbound_mail_received_at_backfilled', '1');
+        $settingService->clearCache();
+    }
+
     // One-time reprise of the attachments written before they had an
     // owner. Until it runs they are gated by their `role_min` floor alone,
     // which is to say readable by any intendant walking /files/{id}.
@@ -8809,7 +8836,13 @@ if ($isEnabled('inbound_mail')) {
             new \Modules\InboundMail\Service\GeneralMailboxService(
                 $inboundMessageRepository,
                 $inboundMailboxRepository,
-                $inboundReadConsumers
+                $inboundReadConsumers,
+                // « Supprimer ce message » (issue #1534): the files go
+                // with it, through the storage service.
+                new \Modules\InboundMail\Service\StoredMessageRemover(
+                    $inboundMessageRepository,
+                    $encryptedFileStorageService
+                )
             ),
             $inboundMailForOthers,
             $inboundReadConsumers,

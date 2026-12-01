@@ -99,6 +99,15 @@ class MailboxSyncService
      */
     public const FIRST_READ_LIMIT = 5000;
 
+    /** A write was refused for the quota during this pass (issue #1534). */
+    private bool $overQuota = false;
+
+    /** Inside `syncAll()`: the purge waits for the last box. */
+    private bool $inPass = false;
+
+    /** @var array<int, int> attachments omitted for the intake budget, per box, this pass */
+    private array $intakeBudgetRefusals = [];
+
     public function __construct(
         private InboundMailboxRepository $mailboxRepository,
         private InboundMessageRepository $messageRepository,
@@ -153,8 +162,16 @@ class MailboxSyncService
     ): SyncReport {
         $report = new SyncReport();
 
-        foreach ($this->mailboxRepository->findEnabled() as $mailbox) {
-            $report->add($mailbox->id, $this->syncMailbox($mailbox, $now, $origin, $userId));
+        // One emergency purge for the whole pass, whatever number of boxes
+        // and refusals it held (issue #1534).
+        $this->inPass = true;
+        try {
+            foreach ($this->mailboxRepository->findEnabled() as $mailbox) {
+                $report->add($mailbox->id, $this->syncMailbox($mailbox, $now, $origin, $userId));
+            }
+        } finally {
+            $this->inPass = false;
+            $this->handleOverQuota($now);
         }
 
         return $report;
@@ -172,6 +189,22 @@ class MailboxSyncService
         \DateTimeImmutable $now,
         string $origin = self::ORIGIN_SCHEDULED,
         ?int $userId = null
+    ): SyncOutcome {
+        try {
+            return $this->readMailbox($mailbox, $now, $origin, $userId);
+        } finally {
+            $this->journalIntakeBudget($mailbox, $userId);
+            if (!$this->inPass) {
+                $this->handleOverQuota($now);
+            }
+        }
+    }
+
+    private function readMailbox(
+        Mailbox $mailbox,
+        \DateTimeImmutable $now,
+        string $origin,
+        ?int $userId
     ): SyncOutcome
     {
         // No guard on "is any consumer registered". There used to be one,
@@ -360,7 +393,7 @@ class MailboxSyncService
         if (!$cursor->hasPending() || $folderState->highestUid > $cursor->lastUid) {
             foreach ($client->fetchSince($folder, $cursor->lastUid, self::BATCH_SIZE) as $message) {
                 $seen++;
-                if ($this->storeAlone($mailbox, $folder, $message, $consumers, $client, $direction)) {
+                if ($this->storeAlone($mailbox, $folder, $message, $consumers, $client, $direction, $now)) {
                     $stored++;
                 }
 
@@ -382,7 +415,7 @@ class MailboxSyncService
         if ($batch !== []) {
             foreach ($client->fetchUids($folder, $batch) as $message) {
                 $seen++;
-                if ($this->storeAlone($mailbox, $folder, $message, $consumers, $client, $direction)) {
+                if ($this->storeAlone($mailbox, $folder, $message, $consumers, $client, $direction, $now)) {
                     $stored++;
                 }
             }
@@ -415,10 +448,11 @@ class MailboxSyncService
         FetchedMessage $message,
         array $consumers,
         IncomingMailboxClientInterface $client,
-        MessageDirection $direction
+        MessageDirection $direction,
+        \DateTimeImmutable $now
     ): bool {
         try {
-            return $this->store($mailbox, $message, $consumers, $client, $direction);
+            return $this->store($mailbox, $message, $consumers, $client, $direction, $now);
         } catch (\Throwable $e) {
             // A database that is only busy or briefly gone fails the same
             // way for every message, and succeeds on the next pass: that
@@ -566,9 +600,11 @@ class MailboxSyncService
         FetchedMessage $message,
         array $consumers,
         IncomingMailboxClientInterface $client,
-        MessageDirection $direction = MessageDirection::RECEIVED
+        MessageDirection $direction,
+        \DateTimeImmutable $now
     ): bool {
         $isSent = $direction === MessageDirection::SENT;
+        $receivedAt = self::receivedAt($message, $now);
         // Decided here, once, from the header block the message arrived
         // with (issue #1121): that block is usually not kept, so nothing
         // downstream could decide it again. A message read in « Envoyés »
@@ -604,7 +640,8 @@ class MailboxSyncService
             // measurement (roadmap IT-07).
             folder: $message->folder,
             direction: $direction,
-            senderVerified: $senderVerified
+            senderVerified: $senderVerified,
+            receivedAt: $receivedAt
         );
 
         // EVERY consumer is asked, and every answer is applied. Under the
@@ -766,6 +803,7 @@ class MailboxSyncService
             bodyText: $keepBody ? $candidate->bodyText : '',
             bodyHtml: $keepBody ? $candidate->bodyHtml : '',
             sentAt: $message->sentAt,
+            receivedAt: $receivedAt,
             toEmails: $message->toEmails,
             isBulk: $message->isBulk,
             rawHeaders: $keepHeaders ? $message->rawHeaders : null,
@@ -793,11 +831,30 @@ class MailboxSyncService
         // Attachments before the callbacks, deliberately: a consumer's
         // `onLinked()` is where it turns them into documents of its own,
         // and it reads them off the stored message.
-        $this->storeAttachments($message, $storedId, $mailbox->id, $candidate->bodyHtml);
+        $this->storeAttachments($message, $storedId, $mailbox->id, $candidate->bodyHtml, $receivedAt, $isSent, $now);
 
         $this->notifyApplied($storedId, $applied);
 
         return true;
+    }
+
+    /**
+     * When the message reached the mail server (issue #1534) — the date
+     * retention, the quota and the listing go by, where `sentAt` is only
+     * what the sender wrote.
+     *
+     * The server's `INTERNALDATE` when it gave one, so a first read of a
+     * box holding two years of mail keeps each message's real age, the way
+     * the window of that first read already does. Never later than this
+     * pass: a server clock ahead of ours, or a message the box's owner
+     * APPENDed with a date of their choosing, must not buy a message years
+     * of retention either. No date from the server: this pass's own clock.
+     */
+    private static function receivedAt(FetchedMessage $message, \DateTimeImmutable $now): \DateTimeImmutable
+    {
+        $received = $message->receivedAt;
+
+        return $received === null || $received > $now ? $now : $received;
     }
 
     /**
@@ -866,7 +923,10 @@ class MailboxSyncService
         FetchedMessage $message,
         int $messageId,
         int $mailboxId,
-        string $sanitizedHtml
+        string $sanitizedHtml,
+        \DateTimeImmutable $receivedAt,
+        bool $isSent,
+        \DateTimeImmutable $now
     ): void {
         if ($this->uploadHandler === null || $message->attachments === []) {
             return;
@@ -915,8 +975,28 @@ class MailboxSyncService
                 continue;
             }
 
+            // The intake budget first (issue #1534): a sender, or a flood
+            // spread over many senders, past the day's bytes has its
+            // attachments omitted — and never reaches the quota below,
+            // whose purge would delete the unit's existing mail to make
+            // room for it. Mail the box sent itself is the unit's own.
+            if (!$isSent && $this->quotaService !== null && !$this->quotaService->withinIntakeBudget(
+                $mailboxId,
+                $message->fromEmail,
+                $receivedAt,
+                strlen($prepared['bytes']),
+                $now
+            )) {
+                $this->recordOmission($messageId, $attachment, $mimeType, $hash, AttachmentOmission::INTAKE_BUDGET);
+                $this->intakeBudgetRefusals[$mailboxId] = ($this->intakeBudgetRefusals[$mailboxId] ?? 0) + 1;
+                continue;
+            }
+
             // The ceiling, checked before the write rather than after
             // (D5). The message stays whole; only these bytes are refused.
+            // The purge it calls for runs once, at the end of the pass
+            // (issue #1534): once per refusal, one message carrying twenty
+            // files used to purge a thousand.
             if ($this->quotaService !== null && !$this->quotaService->accepts(strlen($prepared['bytes']))) {
                 $this->recordOmission(
                     $messageId,
@@ -925,7 +1005,7 @@ class MailboxSyncService
                     $hash,
                     AttachmentOmission::QUOTA_EXCEEDED
                 );
-                $this->handleOverQuota();
+                $this->overQuota = true;
                 continue;
             }
 
@@ -1125,28 +1205,58 @@ class MailboxSyncService
     /**
      * Free what can be freed, and tell the superadmin — once a day at most.
      *
+     * Once per pass, and only after a pass that refused a write for the
+     * quota (issue #1534): `syncAll()` calls it after every box, a
+     * `syncMailbox()` called on its own after its box.
+     *
      * Deliberately unable to fail the synchronisation: the message and its
      * omission row are already written, and a purge or a notification
      * throwing must not cost the unit the rest of its mail.
      */
-    private function handleOverQuota(): void
+    private function handleOverQuota(\DateTimeImmutable $now): void
     {
+        if (!$this->overQuota) {
+            return;
+        }
+        $this->overQuota = false;
+
         try {
             $this->quotaService?->handleOverQuota(
                 function (int $messageId): void {
-                    $fileIds = $this->messageRepository->findFileIdsForMessage($messageId);
-                    $this->messageRepository->deleteMessage($messageId);
-
-                    foreach (array_unique($fileIds) as $fileId) {
-                        if ($this->messageRepository->countAttachmentsForFile($fileId) === 0) {
-                            $this->fileStorage?->delete($fileId);
-                        }
-                    }
+                    (new StoredMessageRemover($this->messageRepository, $this->fileStorage))->remove($messageId);
                 },
-                new \DateTimeImmutable()
+                $now
             );
         } catch (\Throwable) {
             // See the docblock.
+        }
+    }
+
+    /**
+     * One journal line per box and per pass whose senders ran past the
+     * intake budget (issue #1534) — a count, never a sender: the omitted
+     * attachments themselves say which messages they were.
+     */
+    private function journalIntakeBudget(Mailbox $mailbox, ?int $userId): void
+    {
+        $refused = $this->intakeBudgetRefusals[$mailbox->id] ?? 0;
+        unset($this->intakeBudgetRefusals[$mailbox->id]);
+        if ($refused === 0) {
+            return;
+        }
+
+        try {
+            $this->journal?->log(
+                'inbound_mail',
+                'inbound_intake_budget_exceeded',
+                'warning',
+                'Volume quotidien de pièces jointes atteint sur la boîte n° ' . $mailbox->id
+                    . ' : ' . $refused . ' pièce(s) jointe(s) non conservée(s).',
+                ['mailbox_id' => $mailbox->id, 'omitted' => $refused],
+                $userId
+            );
+        } catch (\Throwable) {
+            // A journal that fails must not fail the synchronisation.
         }
     }
 

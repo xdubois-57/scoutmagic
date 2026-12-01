@@ -315,7 +315,9 @@ class FakeMailboxClient implements IncomingMailboxClientInterface
         $message = $this->parser->parse($entry['raw'], $entry['uid'], $folder);
         $this->fetchedUids[$folder][] = $entry['uid'];
 
-        return $message;
+        // The server's reception date travels with the message, as
+        // ImapMailboxClient reads it from `INTERNALDATE` (issue #1534).
+        return $message->withReceivedAt($entry['receivedAt']);
     }
 
     public function lastSkippedUid(): int

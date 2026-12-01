@@ -943,10 +943,14 @@ enregistrés, y compris ceux qu'aucun dossier ne reconnaît — ne réintroduis 
 laquelle un message non reconnu serait ignoré ou jamais enregistré, elle est fausse ; (b bis) que cette archive est
 encadrée par trois garanties indissociables qu'il ne faut ni fusionner ni omettre : une **suppression automatique** au
 terme d'un délai réglable (90 jours par défaut) des messages que rien ne rattache — ni association, ni proposition
-encore en attente —, délai **compté depuis la date du message et non depuis son détachement**, avec un plancher de
-trente jours après un détachement ; un **chef d'unité responsable**, seule personne pouvant consulter un message non
-rattaché ; et un **plafond de stockage** dont le dépassement supprime par anticipation les plus anciens messages non
-rattachés et prévient le superadministrateur. Si l'administrateur indique avoir modifié le délai, reprends sa valeur,
+encore en attente —, délai **compté depuis la réception du message par le serveur de messagerie, jamais depuis la
+date écrite par l'expéditeur, et non depuis son détachement**, avec un plancher de trente jours après un
+détachement ; un **chef d'unité responsable**, seule personne pouvant consulter un message non rattaché, et qui peut
+le supprimer lui-même avec ses pièces jointes ; et un **plafond de stockage** dont le dépassement supprime par
+anticipation des messages non rattachés — d'abord ceux reçus depuis plus de trois jours, les plus volumineux en
+premier — et prévient le superadministrateur, complété d'un plafond des pièces jointes conservées par expéditeur et
+par boîte sur 24 heures, au-delà duquel elles ne sont pas enregistrées sans que rien ne soit supprimé. Si
+l'administrateur indique avoir modifié le délai, reprends sa valeur,
 mais conserve le mécanisme ; (b ter) qu'une pièce jointe non conservée (trop volumineuse, type refusé, plafond
 atteint) laisse trace de son **nom, type, taille et raison**, sans son contenu, afin qu'un lecteur sache qu'un fichier
 existe dans la boîte d'origine — tandis qu'un logo de signature est écarté sans trace, n'étant pas une pièce jointe ;

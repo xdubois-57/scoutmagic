@@ -119,6 +119,11 @@ class PurgeUnlinkedMessagesHandler implements TaskHandlerInterface
     ): int {
         $purged = 0;
 
+        // Every row dated before it is judged (issue #1534): retention goes
+        // by `received_at`, and a row stored before that column existed
+        // has none until this — or the reprise in public/index.php — runs.
+        $messages->backfillReceivedAt();
+
         foreach ($messages->findPurgeableMessageIds($now, $retentionDays, self::BATCH_SIZE) as $messageId) {
             // Read the files BEFORE the delete: the attachment rows are
             // what names them, and they go with the message.

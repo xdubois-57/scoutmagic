@@ -363,12 +363,29 @@ class ImapMailboxClient implements IncomingMailboxClientInterface, PruningMailbo
      */
     private static function internalDate(string $value): int
     {
+        return self::parseInternalDate($value)?->getTimestamp() ?? 0;
+    }
+
+    /**
+     * A message's reception date (issue #1534): its `INTERNALDATE`, moved
+     * into the site's time zone like `sentAt()` — the server writes its
+     * own offset, and every date here is stored as the site's wall clock.
+     * Null when the server gave none, or one in some other form; the
+     * synchronisation then stamps its own clock.
+     */
+    private static function receivedAt(?string $value): ?\DateTimeImmutable
+    {
+        $parsed = $value === null ? null : self::parseInternalDate($value);
+
+        return $parsed?->setTimezone(new \DateTimeZone(date_default_timezone_get()));
+    }
+
+    private static function parseInternalDate(string $value): ?\DateTimeImmutable
+    {
         // Through DateInput, the one place a date is parsed (a NUL byte makes
         // the date parser throw). Not exact: a server may write the month
         // in another case than PHP formats it back.
-        $parsed = DateInput::parse('!j-M-Y H:i:s O', trim($value), false);
-
-        return $parsed?->getTimestamp() ?? 0;
+        return DateInput::parse('!j-M-Y H:i:s O', trim($value), false);
     }
 
     /**
@@ -413,7 +430,8 @@ class ImapMailboxClient implements IncomingMailboxClientInterface, PruningMailbo
             // catch-all, which records the whole pass as failed and saves
             // no cursor — so every later pass would meet the same message.
             try {
-                $fetched[] = $this->toFetchedMessage($message, $folder, $uid);
+                $fetched[] = $this->toFetchedMessage($message, $folder, $uid)
+                    ->withReceivedAt(self::receivedAt($query->internalDateOf($uid)));
             } catch (\Throwable $e) {
                 // @catch-unreachable the library parses every message eagerly, inside
                 // TolerantMessageQuery::make(), and what fails there is caught there; toFetchedMessage()

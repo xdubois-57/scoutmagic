@@ -48,7 +48,7 @@ class InboundMessageRepository
     /**
      * The floor a message earns when its last association is removed (A4).
      *
-     * Retention is measured on `sent_at`, so without this a message from
+     * Retention is measured on `received_at`, so without this a message from
      * 2024 detached by mistake would be gone on the next nightly purge.
      * Thirty days is a window somebody can notice a mis-click in.
      */
@@ -110,7 +110,8 @@ class InboundMessageRepository
         bool $isBulk = false,
         ?string $rawHeaders = null,
         MessageDirection $direction = MessageDirection::RECEIVED,
-        bool $senderVerified = false
+        bool $senderVerified = false,
+        ?\DateTimeImmutable $receivedAt = null
     ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO inbound_messages
@@ -118,8 +119,8 @@ class InboundMessageRepository
                  message_id_blind_index, in_reply_to_blind_index, from_email_blind_index,
                  subject_encrypted, from_email_encrypted, from_name_encrypted, message_id_encrypted,
                  in_reply_to_encrypted, to_emails_encrypted, body_text_encrypted, body_html_encrypted,
-                 raw_headers_encrypted, sent_at, is_bulk, direction, sender_verified)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                 raw_headers_encrypted, sent_at, received_at, is_bulk, direction, sender_verified)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $mailboxId,
@@ -143,6 +144,9 @@ class InboundMessageRepository
                 ? null
                 : $this->encryption->encrypt(RawHeaderBlock::bounded($rawHeaders), 'inbound_messages.raw_headers'),
             $sentAt->format('Y-m-d H:i:s'),
+            // Never the sender's date (issue #1534): a caller that knows no
+            // reception date gets this moment, as `created_at` would.
+            ($receivedAt ?? new \DateTimeImmutable())->format('Y-m-d H:i:s'),
             $isBulk ? 1 : 0,
             $direction->value,
             $senderVerified ? 1 : 0,
@@ -747,7 +751,7 @@ class InboundMessageRepository
             'SELECT m.* FROM inbound_messages m
               WHERE m.mailbox_id IN (' . $placeholders . ')
                 AND NOT EXISTS (SELECT 1 FROM inbound_message_links l WHERE l.message_id = m.id)
-           ORDER BY m.sent_at DESC, m.id DESC
+           ORDER BY m.received_at DESC, m.id DESC
               LIMIT ' . max(1, $limit)
         );
         $stmt->execute(array_map('intval', array_values($mailboxIds)));
@@ -899,7 +903,7 @@ class InboundMessageRepository
                JOIN inbound_message_links l ON l.message_id = m.id
               WHERE l.consumer_id = ? AND l.business_reference = ?
            GROUP BY m.id
-           ORDER BY m.sent_at ASC, m.id ASC'
+           ORDER BY m.received_at ASC, m.id ASC'
         );
         $stmt->execute([$consumerId, $businessReference]);
         $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC);
@@ -1466,7 +1470,7 @@ class InboundMessageRepository
                         SELECT 1 FROM inbound_message_dismissals d
                          WHERE d.message_id = m.id AND d.consumer_id = ?
                     )
-           ORDER BY m.sent_at DESC, m.id DESC
+           ORDER BY m.received_at DESC, m.id DESC
               LIMIT ' . max(1, $limit)
         );
         $stmt->execute($params);
@@ -1797,8 +1801,8 @@ class InboundMessageRepository
      * **Cursor pagination, never OFFSET** (A13). This table grows without
      * bound; `LIMIT 40 OFFSET 8000` makes MariaDB walk eight thousand rows
      * to throw them away, and the page a chef d'unité opens least often is
-     * the one that gets slowest. The cursor is the pair `(sent_at, id)`
-     * rather than `sent_at` alone, because two messages can share a second
+     * the one that gets slowest. The cursor is the pair `(received_at, id)`
+     * rather than `received_at` alone, because two messages can share a second
      * — a mailing list delivering a batch does it routinely — and a cursor
      * on the timestamp alone would skip every message after the first of
      * that second, permanently and invisibly.
@@ -1810,7 +1814,7 @@ class InboundMessageRepository
      * the blind indexes and the plain columns already allow.
      *
      * @param array{mailbox_id?: int|null, association?: string, include_bulk?: bool} $filters
-     * @param array{sent_at: string, id: int}|null $after the last row of the previous page
+     * @param array{received_at: string, id: int}|null $after the last row of the previous page
      * @return InboundMessage[]
      */
     public function findPage(array $filters, ?array $after, int $limit): array
@@ -1820,7 +1824,7 @@ class InboundMessageRepository
         $stmt = $this->pdo->prepare(
             'SELECT m.* FROM inbound_messages m
               WHERE ' . implode(' AND ', $where) . '
-           ORDER BY m.sent_at DESC, m.id DESC
+           ORDER BY m.received_at DESC, m.id DESC
               LIMIT ' . max(1, $limit)
         );
         $stmt->execute($params);
@@ -1855,7 +1859,7 @@ class InboundMessageRepository
      * can never disagree about what the filter means.
      *
      * @param array{mailbox_id?: ?int, association?: string, include_bulk?: bool} $filters
-     * @param array{sent_at: string, id: int}|null $after
+     * @param array{received_at: string, id: int}|null $after
      * @return array{0: string[], 1: array<int, mixed>}
      */
     private function pageConditions(array $filters, ?array $after): array
@@ -1894,9 +1898,9 @@ class InboundMessageRepository
         if ($after !== null) {
             // Strictly "older than the last row shown", by the same pair the
             // ORDER BY uses, or the page boundary repeats or skips a row.
-            $where[] = '(m.sent_at < ? OR (m.sent_at = ? AND m.id < ?))';
-            $params[] = $after['sent_at'];
-            $params[] = $after['sent_at'];
+            $where[] = '(m.received_at < ? OR (m.received_at = ? AND m.id < ?))';
+            $params[] = $after['received_at'];
+            $params[] = $after['received_at'];
             $params[] = $after['id'];
         }
 
@@ -2029,13 +2033,21 @@ class InboundMessageRepository
      *
      * **Two clocks, and the later one wins** (A4):
      *
-     * - `sent_at + retention` — the retention is measured on the message's
-     *   own date, never on when its last association was removed. A message
-     *   from 2024 that somebody detaches today does not thereby earn a
-     *   fresh 90 days.
+     * - `received_at + retention` — the retention is measured on when the
+     *   mail server received the message, never on when its last
+     *   association was removed. A message from 2024 that somebody detaches
+     *   today does not thereby earn a fresh 90 days. And never on the
+     *   sender's `Date:` (issue #1534): a message dated 2090 by its sender
+     *   used to be kept for ever, one dated 2001 purged the night it
+     *   arrived.
      * - `last_unlinked_at + 30 days` — but it does earn a floor. Detaching
      *   a three-year-old message by mistake must not make it disappear on
      *   the next nightly purge, with no window to notice.
+     *
+     * A row whose `received_at` is still NULL — stored before the column
+     * existed, and not yet reached by `backfillReceivedAt()` — matches
+     * nothing here: it waits for its date rather than being judged without
+     * one.
      *
      * A proposition somebody set aside protects nothing (A3): `dismissed_at`
      * is a decision that this message is not that module's business, and
@@ -2050,53 +2062,161 @@ class InboundMessageRepository
      */
     public function findPurgeableMessageIds(\DateTimeImmutable $now, int $retentionDays, int $limit): array
     {
-        $sentBefore = $now->modify('-' . max(0, $retentionDays) . ' days')->format('Y-m-d H:i:s');
+        $receivedBefore = $now->modify('-' . max(0, $retentionDays) . ' days')->format('Y-m-d H:i:s');
         $unlinkedBefore = $now->modify('-' . self::UNLINK_GRACE_DAYS . ' days')->format('Y-m-d H:i:s');
 
         $stmt = $this->pdo->prepare(
             'SELECT m.id
                FROM inbound_messages m
-              WHERE m.sent_at < ?
+              WHERE m.received_at < ?
                 AND (m.last_unlinked_at IS NULL OR m.last_unlinked_at < ?)
                 AND NOT EXISTS (SELECT 1 FROM inbound_message_links l WHERE l.message_id = m.id)
                 AND NOT EXISTS (
                         SELECT 1 FROM inbound_message_candidates c
                          WHERE c.message_id = m.id AND c.dismissed_at IS NULL
                     )
-           ORDER BY m.sent_at ASC, m.id ASC
+           ORDER BY m.received_at ASC, m.id ASC
               LIMIT ' . max(1, $limit)
         );
-        $stmt->execute([$sentBefore, $unlinkedBefore]);
+        $stmt->execute([$receivedBefore, $unlinkedBefore]);
 
         return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
     }
 
     /**
-     * The oldest messages nothing points at, whatever their age.
+     * What the quota's emergency purge may remove, in the order it removes
+     * it (D5, issue #1534): messages nothing points at, each with the bytes
+     * deleting it would actually free.
      *
-     * The quota's emergency valve (D5), and deliberately NOT the same query
-     * as the retention purge: this one ignores both clocks, because the
-     * disk is full now and a message from last week that belongs to nobody
-     * is a better thing to lose than the unit's ability to receive mail at
-     * all.
+     * Deliberately NOT the same query as the retention purge: this one
+     * ignores both clocks, because the disk is full now. But it no longer
+     * goes by age alone, which is what let a sender empty the unit's mail —
+     * twenty messages dated 2090 sorted last, so every refusal took the
+     * unit's own oldest messages instead. The order is:
      *
-     * @return int[]
+     * 1. **Messages received before $recentSince first.** Mail of the last
+     *    few days has not been read yet; it goes only once nothing older is
+     *    left. With the intake budget (`MailboxSyncService`) a flood cannot
+     *    fill the quota in a day, so by the time it is full the flood is no
+     *    longer « recent » either.
+     * 2. **The heaviest first.** A purge exists to free bytes: one message
+     *    carrying 15 Mo is one message lost, where fifty light ones would
+     *    free less. Whoever filled the disk is, by construction, whoever
+     *    sent the most bytes.
+     * 3. Then the oldest, then the lowest id, so the order is total.
+     *
+     * **Only messages whose deletion frees something.** A message without
+     * a kept attachment, or whose files another message also holds
+     * (deduplication), frees nothing on the disk the quota measures:
+     * deleting it would lose mail for no gain.
+     *
+     * @return list<array{id: int, freed_bytes: int}>
      */
-    public function findOldestUnclaimedMessageIds(int $limit): array
+    public function findEmergencyPurgeCandidates(\DateTimeImmutable $recentSince, int $limit): array
     {
-        $stmt = $this->pdo->query(
-            'SELECT m.id
+        $stmt = $this->pdo->prepare(
+            'SELECT m.id, SUM(a.size_bytes) AS freed_bytes,
+                    CASE WHEN m.received_at >= ? THEN 1 ELSE 0 END AS is_recent
                FROM inbound_messages m
+               JOIN (SELECT DISTINCT message_id, file_id, size_bytes
+                       FROM inbound_message_attachments
+                      WHERE file_id IS NOT NULL) a ON a.message_id = m.id
               WHERE NOT EXISTS (SELECT 1 FROM inbound_message_links l WHERE l.message_id = m.id)
                 AND NOT EXISTS (
                         SELECT 1 FROM inbound_message_candidates c
                          WHERE c.message_id = m.id AND c.dismissed_at IS NULL
                     )
-           ORDER BY m.sent_at ASC, m.id ASC
+                AND NOT EXISTS (
+                        SELECT 1 FROM inbound_message_attachments o
+                         WHERE o.file_id = a.file_id AND o.message_id <> m.id
+                    )
+           GROUP BY m.id, m.received_at
+             HAVING SUM(a.size_bytes) > 0
+           ORDER BY is_recent ASC, freed_bytes DESC, m.received_at ASC, m.id ASC
               LIMIT ' . max(1, $limit)
         );
+        $stmt->execute([$recentSince->format('Y-m-d H:i:s')]);
 
-        return $stmt === false ? [] : array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+        return array_map(
+            static fn(array $row): array => ['id' => (int) $row['id'], 'freed_bytes' => (int) $row['freed_bytes']],
+            $stmt->fetchAll(\PDO::FETCH_ASSOC)
+        );
+    }
+
+    /**
+     * Bytes of attachments kept over the last day by one box, or by one
+     * sender in that box (issue #1534) — what the intake budget compares
+     * against before a write.
+     *
+     * Counted per kept attachment row: a file deduplicated against one the
+     * box already held cost nothing, and is not counted. The sender is
+     * matched on the blind index of its `From:`, the same one the message
+     * row carries; an address the sender changes at will, which is why the
+     * box has a budget of its own as well.
+     */
+    public function storedBytesReceivedSince(
+        int $mailboxId,
+        \DateTimeImmutable $since,
+        ?string $fromEmail = null
+    ): int {
+        $sql = 'SELECT COALESCE(SUM(a.size_bytes), 0)
+                  FROM inbound_messages m
+                  JOIN inbound_message_attachments a ON a.message_id = m.id
+                 WHERE m.mailbox_id = ?
+                   AND m.received_at >= ?
+                   AND a.file_id IS NOT NULL';
+        $params = [$mailboxId, $since->format('Y-m-d H:i:s')];
+        if ($fromEmail !== null) {
+            $sql .= ' AND m.from_email_blind_index = ?';
+            $params[] = $this->encryption->blindIndex(EncryptionService::normalizeEmailForIndex($fromEmail), 'email');
+        }
+
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    /**
+     * Give every message stored before `received_at` existed the only
+     * reception date this site recorded for it: `created_at`, the moment
+     * it was stored (issue #1534).
+     *
+     * Idempotent, and cheap once done — the index on `received_at` finds
+     * the NULLs without reading the table. Run once by the reprise in
+     * `public/index.php`, and again by the nightly purge before it reads,
+     * so a purge reached before any page load still judges every row.
+     *
+     * @return int the number of rows dated
+     */
+    public function backfillReceivedAt(): int
+    {
+        $stmt = $this->pdo->prepare('UPDATE inbound_messages SET received_at = created_at WHERE received_at IS NULL');
+        $stmt->execute();
+
+        return $stmt->rowCount();
+    }
+
+    /**
+     * Whether a message is one nothing points at: no association, and no
+     * proposition still standing — the messages the retention and the
+     * quota may take away, and the only ones a chef d'unité may delete by
+     * hand (issue #1534).
+     */
+    public function isUnclaimed(int $messageId): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT 1 FROM inbound_messages m
+              WHERE m.id = ?
+                AND NOT EXISTS (SELECT 1 FROM inbound_message_links l WHERE l.message_id = m.id)
+                AND NOT EXISTS (
+                        SELECT 1 FROM inbound_message_candidates c
+                         WHERE c.message_id = m.id AND c.dismissed_at IS NULL
+                    )'
+        );
+        $stmt->execute([$messageId]);
+
+        return $stmt->fetchColumn() !== false;
     }
 
     /**
@@ -2413,9 +2533,11 @@ class InboundMessageRepository
             isBulk: (bool) ($row['is_bulk'] ?? false),
             direction: MessageDirection::tryFrom((string) ($row['direction'] ?? '')) ?? MessageDirection::RECEIVED,
             senderVerified: (bool) ($row['sender_verified'] ?? false),
-            receivedAt: isset($row['created_at'])
-                ? DateInput::fromStorage((string) $row['created_at'])
-                : null
+            // The server's reception date (issue #1534); `created_at` for a
+            // row the reprise has not dated yet, which is what it will get.
+            receivedAt: isset($row['received_at'])
+                ? DateInput::fromStorage((string) $row['received_at'])
+                : (isset($row['created_at']) ? DateInput::fromStorage((string) $row['created_at']) : null)
         );
     }
 

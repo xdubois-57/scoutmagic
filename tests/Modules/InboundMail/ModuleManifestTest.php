@@ -65,10 +65,15 @@ class ModuleManifestTest extends TestCase
      * is verified before it is saved, a known provider's settings are
      * prefilled, and the list's « Tester la connexion » and « Rafraîchir
      * maintenant » are gone with their routes. No schema change.
+     *
+     * 1.18.0 dates a message by its reception (`inbound_messages.received_at`,
+     * #1534): retention, the quota's purge and the listings stop trusting
+     * the sender's `Date:`; two intake budgets, and « Supprimer ce
+     * message ».
      */
     public function testTheVersionIsBumpedWheneverTheSchemaChanges(): void
     {
-        $this->assertSame('1.17.0', $this->manifest->version);
+        $this->assertSame('1.18.0', $this->manifest->version);
     }
 
     /**
@@ -166,6 +171,7 @@ class ModuleManifestTest extends TestCase
             '/config/courrier-entrant/fournisseur',
             '/config/courrier-entrant/boites/{id}/activation',
             '/config/courrier-entrant/boites/{id}/suppression',
+            '/courrier/{id}/suppression',
         ];
 
         $methodsByPath = [];

@@ -233,17 +233,23 @@ class InboundMailServiceTest extends TestCase
         $this->assertNull($this->service->findOneForReference('finance', 'LOC-K7Q2M4', $id));
     }
 
+    /**
+     * Oldest RECEIVED first (#1534): the sender's `Date:` says the
+     * opposite here, and is not what orders a thread.
+     */
     public function testMessagesComeBackOldestFirst(): void
     {
         $second = $this->messageRepository->create(
             $this->mailboxId, 'INBOX', 1, 11,
             'b@x', null, 'Deuxième', 'jeanne@example.be', null, 'B', '<p>B</p>',
-            new \DateTimeImmutable('2027-07-14 09:00:00')
+            new \DateTimeImmutable('2027-07-10 09:00:00'),
+            receivedAt: new \DateTimeImmutable('2027-07-14 09:00:00')
         );
         $first = $this->messageRepository->create(
             $this->mailboxId, 'INBOX', 1, 10,
             'a@x', null, 'Premier', 'jeanne@example.be', null, 'A', '<p>A</p>',
-            new \DateTimeImmutable('2027-07-12 09:00:00')
+            new \DateTimeImmutable('2090-07-12 09:00:00'),
+            receivedAt: new \DateTimeImmutable('2027-07-12 09:00:00')
         );
         $this->messageRepository->addLink($second, 'rental', 'LOC-K7Q2M4', LinkOrigin::REFERENCE);
         $this->messageRepository->addLink($first, 'rental', 'LOC-K7Q2M4', LinkOrigin::REFERENCE);

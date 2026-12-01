@@ -62,7 +62,39 @@ class FetchedMessage
          * cannot supply it, which is a complete answer — the column is
          * then simply left NULL.
          */
-        public readonly string $rawHeaders = ''
+        public readonly string $rawHeaders = '',
+        /**
+         * When the mail server received the message — IMAP `INTERNALDATE`,
+         * in the site's time zone (issue #1534). The sender writes
+         * `$sentAt` and can put any year there; this one the server
+         * stamps on delivery, and it is what retention, the quota and the
+         * listing order go by. Null when the server did not say: the
+         * synchronisation then uses its own clock.
+         */
+        public readonly ?\DateTimeImmutable $receivedAt = null
     ) {
+    }
+
+    /** The same message, received by the server at $receivedAt. */
+    public function withReceivedAt(?\DateTimeImmutable $receivedAt): self
+    {
+        return new self(
+            $this->uid,
+            $this->folder,
+            $this->messageId,
+            $this->subject,
+            $this->fromEmail,
+            $this->fromName,
+            $this->toEmails,
+            $this->inReplyTo,
+            $this->references,
+            $this->sentAt,
+            $this->bodyText,
+            $this->bodyHtml,
+            $this->attachments,
+            $this->isBulk,
+            $this->rawHeaders,
+            $receivedAt
+        );
     }
 }

@@ -15,7 +15,8 @@ use Core\Service\DateInput;
 use Modules\InboundMail\Repository\InboundMessageRepository;
 
 /**
- * How much disk this module may take, and what happens at the ceiling.
+ * How much disk this module may take, how fast it may take it, and what
+ * happens at the ceiling.
  *
  * **The order is fixed and it matters** (D5):
  *
@@ -25,14 +26,25 @@ use Modules\InboundMail\Repository\InboundMessageRepository;
  *    attachments. Refusing first is what makes the rest safe: whatever the
  *    purge below manages to free, the unit does not lose the mail arriving
  *    while it runs.
- * 2. **Purge the oldest messages nothing points at.** Not the retention
- *    purge — that one waits for a message to be old. The disk is full now,
- *    and a message from last week that belongs to nobody is a better thing
- *    to lose than the ability to receive mail at all.
+ * 2. **Purge, once per synchronisation pass** (issue #1534) — never once
+ *    per refused attachment, which let one message carrying twenty small
+ *    files delete a thousand. What goes, and in what order, is
+ *    `InboundMessageRepository::findEmergencyPurgeCandidates()`: messages
+ *    nothing points at, received more than RECENT_PROTECTION_DAYS ago
+ *    first, the heaviest first; and only until the stored total is back
+ *    under PURGE_TARGET_PERCENT of the quota.
  * 3. **Tell the superadmin**, at most once a day. Only they can raise the
  *    quota or buy space, and a mail per refused attachment on a busy box
  *    would be unsubscribed from within a week — which would leave nobody
  *    told at all.
+ *
+ * **And before any of that, the intake budget** (issue #1534): bytes one
+ * sender, and one box, may store per day. A sender over it has its
+ * attachments omitted — the message stays readable — and triggers no purge
+ * at all, so nobody can empty the unit's mail by sending a lot of it. Two
+ * budgets, because the sender is whatever its `From:` says and changes at
+ * will: the box's own is what bounds a flood spread over many addresses,
+ * and what means the quota takes days to fill rather than an afternoon.
  *
  * **The check runs before every attachment write, not only at purge time.**
  * The ceiling is reached during a synchronisation, and `poor_mans_cron`
@@ -46,8 +58,34 @@ class StorageQuotaService
     /** A7: protects the whole hosting account, not just this module. */
     public const DEFAULT_QUOTA_MB = 500;
 
-    /** How many messages one over-quota event frees at most. */
+    /** How many messages one emergency purge removes at most. */
     public const EMERGENCY_PURGE_BATCH = 50;
+
+    /**
+     * Mail received in the last days goes only once nothing older is left
+     * to free (issue #1534): nobody has read it yet.
+     */
+    public const RECENT_PROTECTION_DAYS = 3;
+
+    /**
+     * Where an emergency purge stops: back under this share of the quota,
+     * not one byte under it — a purge that stops at the ceiling runs again
+     * at the very next attachment.
+     */
+    public const PURGE_TARGET_PERCENT = 90;
+
+    /** The intake budget per sender, per day (issue #1534). 0: none. */
+    public const SETTING_SENDER_DAILY_MB = 'inbound_mail_sender_daily_mb';
+
+    public const DEFAULT_SENDER_DAILY_MB = 25;
+
+    /** The intake budget per box, per day (issue #1534). 0: none. */
+    public const SETTING_MAILBOX_DAILY_MB = 'inbound_mail_mailbox_daily_mb';
+
+    public const DEFAULT_MAILBOX_DAILY_MB = 100;
+
+    /** The window both intake budgets count over. */
+    public const INTAKE_WINDOW_SECONDS = 86400;
 
     /**
      * The setting that remembers when the superadmin was last told, so the
@@ -99,8 +137,44 @@ class StorageQuotaService
     }
 
     /**
-     * Everything that has to happen once a write has been refused, in the
-     * order D5 fixes.
+     * Whether a message's attachment of $additionalBytes stays within the
+     * intake budgets (issue #1534): what its sender, and its box, stored
+     * over the last day.
+     *
+     * Only for mail received within that day. A first read stores the
+     * box's history under each message's own reception date, which no
+     * sender can choose; holding that back because of today's traffic
+     * would only lose old mail the unit asked for.
+     */
+    public function withinIntakeBudget(
+        int $mailboxId,
+        string $fromEmail,
+        \DateTimeImmutable $receivedAt,
+        int $additionalBytes,
+        \DateTimeImmutable $now
+    ): bool {
+        $since = $now->modify('-' . self::INTAKE_WINDOW_SECONDS . ' seconds');
+        if ($receivedAt < $since) {
+            return true;
+        }
+
+        $mailboxBudget = $this->budgetBytes(self::SETTING_MAILBOX_DAILY_MB, self::DEFAULT_MAILBOX_DAILY_MB);
+        $mailboxBytes = $this->messageRepository->storedBytesReceivedSince($mailboxId, $since);
+        if ($mailboxBudget > 0 && $mailboxBytes + $additionalBytes > $mailboxBudget) {
+            return false;
+        }
+
+        $senderBudget = $this->budgetBytes(self::SETTING_SENDER_DAILY_MB, self::DEFAULT_SENDER_DAILY_MB);
+
+        return $senderBudget <= 0
+            || $this->messageRepository->storedBytesReceivedSince($mailboxId, $since, $fromEmail) + $additionalBytes
+                <= $senderBudget;
+    }
+
+    /**
+     * Everything that has to happen once writes have been refused, in the
+     * order D5 fixes — called once per synchronisation pass that refused
+     * at least one (issue #1534), never once per refusal.
      *
      * Returns the number of messages the emergency purge removed, which is
      * what the caller journals — a count, never an id list and never
@@ -111,9 +185,24 @@ class StorageQuotaService
     public function handleOverQuota(\Closure $deleteMessage, \DateTimeImmutable $now): int
     {
         $purged = 0;
-        foreach ($this->messageRepository->findOldestUnclaimedMessageIds(self::EMERGENCY_PURGE_BATCH) as $messageId) {
-            $deleteMessage($messageId);
-            $purged++;
+        $quota = $this->quotaBytes();
+        $excess = $quota > 0
+            ? $this->messageRepository->totalStoredBytes() - intdiv($quota * self::PURGE_TARGET_PERCENT, 100)
+            : 0;
+
+        if ($excess > 0) {
+            $candidates = $this->messageRepository->findEmergencyPurgeCandidates(
+                $now->modify('-' . self::RECENT_PROTECTION_DAYS . ' days'),
+                self::EMERGENCY_PURGE_BATCH
+            );
+            foreach ($candidates as $candidate) {
+                if ($excess <= 0) {
+                    break;
+                }
+                $deleteMessage($candidate['id']);
+                $excess -= $candidate['freed_bytes'];
+                $purged++;
+            }
         }
 
         $this->journal?->log(
@@ -140,6 +229,14 @@ class StorageQuotaService
     public function quotaBytes(): int
     {
         return $this->quotaMb() * 1024 * 1024;
+    }
+
+    /** A budget setting in bytes; 0 or below means none. */
+    private function budgetBytes(string $key, int $defaultMb): int
+    {
+        $raw = $this->settings->get($key, 'inbound_mail', (string) $defaultMb);
+
+        return (int) ($raw ?? $defaultMb) * 1024 * 1024;
     }
 
     private function alertSuperadminOncePerDay(int $purged, \DateTimeImmutable $now): void

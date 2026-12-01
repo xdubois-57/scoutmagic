@@ -72,6 +72,7 @@ class InboundMailTestHelper
             body_html_encrypted MEDIUMBLOB NOT NULL,
             raw_headers_encrypted BLOB,
             sent_at TEXT NOT NULL,
+            received_at TEXT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             stored_analysis_at TEXT,
             stored_analysis_attempts INTEGER NOT NULL DEFAULT 0,
