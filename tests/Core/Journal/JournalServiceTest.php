@@ -39,23 +39,22 @@ class JournalServiceTest extends TestCase
         $this->assertSame('127.0.0.1', $decoded['ip']);
     }
 
-    public function testHasEventWithContextFindsOnlyThatEventTypeAndThatFragment(): void
+    public function testHasEventWithDescriptionFindsOnlyThatEventTypeAndThatText(): void
     {
-        $this->service->log('core', 'rule_pending', 'warning', 'x', ['setting' => 'core::retention_years']);
+        $this->service->log('core', 'rule_pending', 'warning', 'Réglage « core::retention_years »');
 
-        $this->assertTrue($this->service->hasEventWithContext('core', 'rule_pending', '"setting":"core::retention_years"'));
-        $this->assertFalse($this->service->hasEventWithContext('core', 'rule_pending', '"setting":"core::other"'));
-        $this->assertFalse($this->service->hasEventWithContext('core', 'another_type', '"setting":"core::retention_years"'));
-        $this->assertFalse($this->service->hasEventWithContext('mod', 'rule_pending', '"setting":"core::retention_years"'));
+        $this->assertTrue($this->service->hasEventWithDescription('core', 'rule_pending', 'Réglage « core::retention_years »'));
+        $this->assertFalse($this->service->hasEventWithDescription('core', 'rule_pending', 'Réglage « core::other »'));
+        $this->assertFalse($this->service->hasEventWithDescription('core', 'another_type', 'Réglage « core::retention_years »'));
+        $this->assertFalse($this->service->hasEventWithDescription('mod', 'rule_pending', 'Réglage « core::retention_years »'));
     }
 
-    public function testHasEventWithContextTreatsLikeWildcardsAsPlainCharacters(): void
+    public function testHasEventWithDescriptionComparesTheTextAsStoredWhenItWasCut(): void
     {
-        $this->service->log('core', 'rule_pending', 'warning', 'x', ['setting' => 'core::abc']);
+        $long = str_repeat('é', 600);
+        $this->service->log('core', 'rule_pending', 'warning', $long);
 
-        // `_` and `%` are LIKE wildcards: they must not match « b » or anything.
-        $this->assertFalse($this->service->hasEventWithContext('core', 'rule_pending', '"setting":"core::a_c"'));
-        $this->assertFalse($this->service->hasEventWithContext('core', 'rule_pending', '"setting":"core::%"'));
+        $this->assertTrue($this->service->hasEventWithDescription('core', 'rule_pending', $long));
     }
 
     public function testLogWithNullUserAndEmptyContext(): void

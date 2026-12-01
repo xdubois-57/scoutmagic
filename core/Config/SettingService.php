@@ -401,22 +401,21 @@ class SettingService
             return;
         }
 
+        // The setting is named in the description itself, `module::key`: that
+        // is what makes a second line for the same setting recognisable
+        // (JournalRepository::existsEventWithDescription()).
         $subject = ($moduleId ?? 'core') . '::' . $key;
+        $description = 'La valeur enregistrée du réglage « ' . $subject . ' » ne respecte pas sa nouvelle '
+            . 'règle de saisie : corrigez-la dans les Réglages, la règle s\'appliquera ensuite.';
         try {
-            $already = $this->journalService->hasEventWithContext(
-                'core',
-                'setting_rule_not_applied',
-                '"setting":"' . $subject . '"'
-            );
-            if ($already) {
+            if ($this->journalService->hasEventWithDescription('core', 'setting_rule_not_applied', $description)) {
                 return;
             }
             $this->journalService->log(
                 'core',
                 'setting_rule_not_applied',
                 'warning',
-                'La valeur enregistrée du réglage « ' . $key . ' » ne respecte pas sa nouvelle règle de saisie : '
-                . 'corrigez-la dans les Réglages, la règle s\'appliquera ensuite.',
+                $description,
                 ['setting' => $subject, 'declared_type' => $type]
             );
         } catch (\Throwable) {

@@ -185,22 +185,24 @@ class JournalRepository
     }
 
     /**
-     * Whether an event of this type already carries `$needle` somewhere in
-     * its JSON context — « this line was written already ». Lets a caller
-     * that runs on every request (a settings declaration at boot) say a
-     * thing once rather than once per request: the journal is the memory,
-     * and a retention purge simply lets it be said again.
+     * Whether an event of this type was already journaled with exactly this
+     * description — « this line was written already ». Lets a caller that
+     * runs on every request (a settings declaration at boot) say a thing
+     * once rather than once per request: the journal is the memory, and a
+     * retention purge simply lets it be said again.
+     *
+     * Compared on the description, never searched for in the JSON context:
+     * MySQL re-serialises a JSON column on the way out (spaces after `:` and
+     * `,`), so no fragment of what was inserted can be relied on to be found
+     * again, while MariaDB and SQLite keep the bytes. A plain text column
+     * behaves the same on all three.
      */
-    public function existsEventWithContext(string $category, string $eventType, string $needle): bool
+    public function existsEventWithDescription(string $category, string $eventType, string $description): bool
     {
         $stmt = $this->pdo->prepare(
-            'SELECT 1 FROM event_log WHERE category = ? AND event_type = ? '
-                . "AND CAST(context AS CHAR) LIKE ? ESCAPE '!' LIMIT 1"
+            'SELECT 1 FROM event_log WHERE category = ? AND event_type = ? AND description = ? LIMIT 1'
         );
-        // `!` as the escape character: the same on SQLite and MySQL, where a
-        // backslash is read differently.
-        $like = '%' . strtr($needle, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
-        $stmt->execute([$category, $eventType, $like]);
+        $stmt->execute([$category, $eventType, $description]);
 
         return $stmt->fetchColumn() !== false;
     }

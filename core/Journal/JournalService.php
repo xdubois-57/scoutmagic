@@ -126,12 +126,18 @@ class JournalService
     }
 
     /**
-     * Whether an event of this type already carries `$needle` in its
-     * context — see JournalRepository::existsEventWithContext().
+     * Whether an event of this type was already journaled with exactly this
+     * description — see JournalRepository::existsEventWithDescription().
+     * The description is compared as stored, which is cut to fit
+     * (`DESCRIPTION_MAX`): the caller's text is cut the same way first.
      */
-    public function hasEventWithContext(string $category, string $type, string $needle): bool
+    public function hasEventWithDescription(string $category, string $type, string $description): bool
     {
-        return $this->repository->existsEventWithContext($category, $type, $needle);
+        return $this->repository->existsEventWithDescription(
+            self::fit($category, self::CATEGORY_MAX),
+            self::fit($type, self::TYPE_MAX),
+            self::fit($description, self::DESCRIPTION_MAX)
+        );
     }
 
     /**
