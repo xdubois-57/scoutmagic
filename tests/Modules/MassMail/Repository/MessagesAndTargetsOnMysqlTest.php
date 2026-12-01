@@ -270,7 +270,9 @@ final class MessagesAndTargetsOnMysqlTest extends TestCase
             if ($statuses[$index] === 'sent') {
                 $this->deliveries->recordSendSuccess($delivery);
             } elseif ($statuses[$index] === 'error') {
-                $this->deliveries->recordSendFailure($delivery, 'Boîte pleine');
+                $read = $this->deliveries->findById($delivery);
+                \assert($read !== null);
+                $this->deliveries->recordSendFailure($read, 'Boîte pleine');
             }
             $this->deliveries->linkTargets($delivery, [$target]);
         }

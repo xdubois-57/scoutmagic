@@ -85,6 +85,9 @@ final class DeferredDeliveryTest extends TestCase
     /** Run once, by the relay stand-in, while the batch is in the middle of its lot. */
     private ?\Closure $whileSending = null;
 
+    /** Whether the relay stand-in, after its hook, refuses the message it was handed. */
+    private bool $relayRefuses = false;
+
     protected function setUp(): void
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
@@ -607,6 +610,39 @@ final class DeferredDeliveryTest extends TestCase
         $this->assertSame(1, $this->journalCount('delivery_skipped_moved'));
     }
 
+    /**
+     * **Between the question and the failure write** (issue #1647). The
+     * batch found the row still 'pending' and handed the message to the
+     * relay; while the relay answered, the call back of the core's queue
+     * settled the same row 'sent', and the relay then refused. The failure
+     * write repeats the question in its WHERE: the row keeps its 'sent', no
+     * line says the message failed, and the batch counts no failure.
+     */
+    public function testAMessageSettledSentWhileTheRelayRefusedStaysSent(): void
+    {
+        $id = $this->messageTo('parent@exemple.test', withAccount: true);
+
+        $this->laneExhausted = false;
+        $this->relayRefuses = true;
+        $this->whileSending = function () use ($id): void {
+            (new DeferredDeliveryListener())->deferredMailSent(
+                DeferredDeliveryListener::originFor($id),
+                $this->batchContext()
+            );
+        };
+        (new SendBatchHandler())->handle([], $this->batchContext());
+
+        $delivery = $this->deliveries->findById($id);
+        $this->assertSame(Delivery::STATUS_SENT, $delivery?->status, 'what was settled sent stays sent');
+        $this->assertNull($delivery->errorMessage);
+        $this->assertSame(0, $this->journalCount('delivery_send_failed'));
+        $this->assertSame(
+            [['email_id' => $this->emailId, 'delivery_id' => $id]],
+            $this->journalContexts('delivery_skipped_moved')
+        );
+        $this->assertSame(Email::STATUS_SENT, $this->emailStatus());
+    }
+
     /** What the question is made of: still 'pending', and still the attempt that was read. */
     public function testAMessageIsOnlyStillPendingWhileItIsTheRowThatWasRead(): void
     {
@@ -786,6 +822,10 @@ final class DeferredDeliveryTest extends TestCase
         $this->whileSending = null;
         if ($hook !== null) {
             $hook();
+        }
+
+        if ($this->relayRefuses) {
+            throw new \Core\Mail\MailException('SMTP 451 temporary failure');
         }
     }
 

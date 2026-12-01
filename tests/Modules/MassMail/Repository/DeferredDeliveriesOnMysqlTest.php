@@ -219,7 +219,9 @@ final class DeferredDeliveriesOnMysqlTest extends TestCase
         $deferred = $this->deliveries->create($this->emailId, 'a@test.be');
         $this->deliveries->recordDeferred($deferred);
         $error = $this->deliveries->create($this->emailId, 'b@test.be');
-        $this->deliveries->recordSendFailure($error, 'Erreur');
+        $read = $this->deliveries->findById($error);
+        \assert($read !== null);
+        $this->assertTrue($this->deliveries->recordSendFailure($read, 'Erreur'));
 
         $this->assertFalse($this->deliveries->resend($deferred));
         $this->assertSame(Delivery::STATUS_DEFERRED, $this->deliveries->findById($deferred)?->status);
