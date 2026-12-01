@@ -146,8 +146,8 @@ class PurgeRateLimitHandlerTest extends TestCase
 
     private function rows(): int
     {
-        return (int) $this->pdo
-            ->query("SELECT COUNT(*) FROM scheduled_actions WHERE module_id = 'groups' AND task_key = 'purge_rate_limits'")
-            ->fetchColumn();
+        return (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM scheduled_actions WHERE module_id = 'groups' AND task_key = 'purge_rate_limits'"
+        )->fetchColumn();
     }
 }
