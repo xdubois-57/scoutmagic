@@ -260,6 +260,25 @@ final class IcsEventReader
         }
         $hasEnd = $endLocal !== null && $endLocal > $startLocal;
 
+        // **Instants in order, wall clocks not** (issue #1623). The two
+        // comparisons above are between instants. On the night summer time
+        // ends the clock repeats 02:00–03:00: an event that starts in the
+        // first pass (00:45 UTC, 02:45) and ends in the second (01:15 UTC,
+        // 02:15) is in order as instants and reads 02:45 then 02:15 the same
+        // day — which the calendar refuses on write (« L'heure de fin doit
+        // être postérieure à l'heure de début », CalendarEventService), after
+        // the preview had counted it to import. Said here, it is listed as
+        // unreadable before anything is chosen. One hour a year is concerned.
+        if (
+            $hasEnd
+            && $endLocal->format('Y-m-d') === $startLocal->format('Y-m-d')
+            && $endLocal->format('H:i') < $startLocal->format('H:i')
+        ) {
+            throw new IcsUnreadableException(
+                'la fin précède le début à l\'heure de Bruxelles (heure répétée du passage à l\'heure d\'hiver)'
+            );
+        }
+
         return [
             'start_date' => $startLocal->format('Y-m-d'),
             'end_date' => $hasEnd && $endLocal->format('Y-m-d') !== $startLocal->format('Y-m-d')

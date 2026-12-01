@@ -53,6 +53,7 @@ final class IcsCalendarImporterTest extends TestCase
             self::ADDRESS => ScriptedCalendarFetcher::fixture('valide.ics'),
             'https://agenda.exemple.test/recurrences.ics' => ScriptedCalendarFetcher::fixture('recurrences.ics'),
             'https://agenda.exemple.test/incomplets.ics' => ScriptedCalendarFetcher::fixture('incomplets.ics'),
+            'https://agenda.exemple.test/heure-repetee.ics' => ScriptedCalendarFetcher::fixture('heure-repetee.ics'),
             'https://agenda.exemple.test/page.html' => ScriptedCalendarFetcher::fixture('illisible.ics'),
         ]);
         $this->importer = new IcsCalendarImporter(
@@ -284,6 +285,35 @@ final class IcsCalendarImporterTest extends TestCase
             $this->assertStringNotContainsString('Premier du nom', $item->shownReference());
             $this->assertStringNotContainsString('@', $item->shownReference(), 'a UID may carry an address');
         }
+    }
+
+    /**
+     * The ticket's wording (issue #1623): the preview used to count the
+     * event that ends in the repeated hour among those to import, and the
+     * write then refused it. It is now listed as unreadable, with its
+     * reason, before anything is chosen.
+     */
+    public function testAnEventEndingInTheRepeatedHourIsListedAsUnreadableInThePreview(): void
+    {
+        $accepted = $this->accept('https://agenda.exemple.test/heure-repetee.ics');
+        $items = iterator_to_array($this->importer->items(self::source($accepted), 0));
+
+        $this->assertCount(3, $items);
+        $this->assertTrue($items[0]->isUnreadable());
+        $this->assertSame(
+            'Illisible : la fin précède le début à l\'heure de Bruxelles '
+                . '(heure répétée du passage à l\'heure d\'hiver)',
+            $items[0]->unreadableReason
+        );
+        $this->assertFalse($items[1]->isUnreadable());
+        $this->assertFalse($items[2]->isUnreadable());
+
+        $verdicts = $this->verdicts('https://agenda.exemple.test/heure-repetee.ics', '2024-11-11');
+        $this->assertSame(
+            [ItemVerdict::IMPORT, ItemVerdict::IMPORT],
+            array_slice(array_column($verdicts, 'outcome'), 1, 2),
+            'its neighbours are still counted to import'
+        );
     }
 
     public function testItemsResumeAtAGivenPosition(): void
