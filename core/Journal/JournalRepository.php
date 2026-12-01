@@ -185,6 +185,27 @@ class JournalRepository
     }
 
     /**
+     * Whether an event of this type already carries `$needle` somewhere in
+     * its JSON context — « this line was written already ». Lets a caller
+     * that runs on every request (a settings declaration at boot) say a
+     * thing once rather than once per request: the journal is the memory,
+     * and a retention purge simply lets it be said again.
+     */
+    public function existsEventWithContext(string $category, string $eventType, string $needle): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT 1 FROM event_log WHERE category = ? AND event_type = ? '
+                . "AND CAST(context AS CHAR) LIKE ? ESCAPE '!' LIMIT 1"
+        );
+        // `!` as the escape character: the same on SQLite and MySQL, where a
+        // backslash is read differently.
+        $like = '%' . strtr($needle, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+        $stmt->execute([$category, $eventType, $like]);
+
+        return $stmt->fetchColumn() !== false;
+    }
+
+    /**
      * The most recent occurrence of one specific event, or null when the
      * journal holds none (never logged, or purged by the retention).
      * Keyed on `event_type`, the stable identifier, for the same reason as

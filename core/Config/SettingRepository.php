@@ -173,6 +173,32 @@ class SettingRepository
     }
 
     /**
+     * Rewrite what a row accepts — its type, validation expression and
+     * select options — to what its register() call site now declares.
+     * Never the value: SettingService::register() only calls this when the
+     * stored value already satisfies the new rule (issue #1593).
+     *
+     * @param string|null $selectOptionsJson JSON list, null when none
+     */
+    public function updateRule(
+        ?string $moduleId,
+        string $key,
+        string $type,
+        ?string $validationRegex,
+        ?string $selectOptionsJson
+    ): void {
+        $sql = 'UPDATE settings SET setting_type = ?, validation_regex = ?, select_options = ? '
+            . 'WHERE setting_key = ? AND ' . ($moduleId === null ? 'module_id IS NULL' : 'module_id = ?');
+
+        $parameters = [$type, $validationRegex, $selectOptionsJson, $key];
+        if ($moduleId !== null) {
+            $parameters[] = $moduleId;
+        }
+
+        $this->pdo->prepare($sql)->execute($parameters);
+    }
+
+    /**
      * Resets every setting's value back to its declared default — module
      * spec "Paramètres par défaut" (Core\Maintenance\Task\
      * ResetSettingsHandler). A single UPDATE covering every row (core and

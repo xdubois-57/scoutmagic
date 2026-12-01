@@ -826,4 +826,129 @@ class SettingServiceTest extends TestCase
         $this->assertTrue($this->service->claimIfEmpty('claimable_null', 'value'));
         $this->assertSame('value', $this->service->get('claimable_null'));
     }
+
+    // ---- Issue #1593: a changed type or validation reaches an installed site ----
+
+    private function freshService(): SettingService
+    {
+        // A new process: nothing remembered from the earlier boot.
+        $service = new SettingService($this->repo);
+        $service->setJournalService(
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
+        );
+
+        return $service;
+    }
+
+    private function ruleOf(string $key): array
+    {
+        $row = $this->repo->findByModuleAndKey(null, $key);
+        $this->assertNotNull($row);
+
+        return $row;
+    }
+
+    private function ruleNotAppliedLines(): int
+    {
+        return (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'setting_rule_not_applied'"
+        )->fetchColumn();
+    }
+
+    public function testATypeAndValidationChangedInCodeReachAnExistingRowWhoseValueComplies(): void
+    {
+        $this->service->register('retention_years', '10', 'text', 'L', 'D');
+        $this->repo->updateValue(null, 'retention_years', '7');
+
+        $this->freshService()->register('retention_years', '10', 'number', 'L', 'D', null, '^([1-9]|[1-9]\d)$');
+
+        $row = $this->ruleOf('retention_years');
+        $this->assertSame('number', $row['setting_type']);
+        $this->assertSame('^([1-9]|[1-9]\d)$', $row['validation_regex']);
+        $this->assertSame('7', $row['setting_value'], 'the stored value is never rewritten');
+        $this->assertSame(0, $this->ruleNotAppliedLines());
+
+        // And the Réglages screen now refuses what a new installation refuses.
+        $service = $this->freshService();
+        $this->expectException(SettingException::class);
+        $service->set('retention_years', 'cinq');
+    }
+
+    public function testAStoredValueThatBreaksTheNewRuleKeepsTheOldRuleAndIsJournalledOnce(): void
+    {
+        $this->service->register('retention_years', '10', 'text', 'L', 'D');
+        $this->repo->updateValue(null, 'retention_years', 'cinq');
+
+        for ($boot = 0; $boot < 3; $boot++) {
+            $this->freshService()->register('retention_years', '10', 'number', 'L', 'D', null, '^([1-9]|[1-9]\d)$');
+        }
+
+        $row = $this->ruleOf('retention_years');
+        $this->assertSame('text', $row['setting_type'], 'the old rule stays');
+        $this->assertNull($row['validation_regex']);
+        $this->assertSame('cinq', $row['setting_value'], 'the value is never modified in silence');
+        $this->assertSame(1, $this->ruleNotAppliedLines(), 'said once, not once per request');
+    }
+
+    public function testTheRuleIsAppliedAtTheBootAfterTheValueHasBeenCorrected(): void
+    {
+        $this->service->register('retention_years', '10', 'text', 'L', 'D');
+        $this->repo->updateValue(null, 'retention_years', 'cinq');
+        $this->freshService()->register('retention_years', '10', 'number', 'L', 'D', null, '^([1-9]|[1-9]\d)$');
+
+        $this->repo->updateValue(null, 'retention_years', '5');
+        $this->freshService()->register('retention_years', '10', 'number', 'L', 'D', null, '^([1-9]|[1-9]\d)$');
+
+        $this->assertSame('number', $this->ruleOf('retention_years')['setting_type']);
+    }
+
+    public function testChangedSelectOptionsReachAnExistingRowOnlyWhenTheValueIsStillOffered(): void
+    {
+        $this->service->register('mode', 'a', 'select', 'L', 'D', null, null, ['a', 'b']);
+        $this->repo->updateValue(null, 'mode', 'b');
+
+        $this->freshService()->register('mode', 'a', 'select', 'L', 'D', null, null, ['a', 'b', 'c']);
+        $this->assertSame(['a', 'b', 'c'], json_decode((string) $this->ruleOf('mode')['select_options'], true));
+
+        $this->freshService()->register('mode', 'a', 'select', 'L', 'D', null, null, ['a', 'c']);
+        $this->assertSame(
+            ['a', 'b', 'c'],
+            json_decode((string) $this->ruleOf('mode')['select_options'], true),
+            '« b » is no longer offered: the old options stay'
+        );
+        $this->assertSame(1, $this->ruleNotAppliedLines());
+    }
+
+    public function testAnUnchangedDeclarationWritesNothing(): void
+    {
+        $this->service->register('stable', 'x', 'select', 'L', 'D', null, '^[a-z]$', ['x', 'y']);
+        $writes = new class ($this->pdo) extends SettingRepository {
+            public int $ruleWrites = 0;
+
+            public function updateRule(
+                ?string $moduleId,
+                string $key,
+                string $type,
+                ?string $validationRegex,
+                ?string $selectOptionsJson
+            ): void {
+                $this->ruleWrites++;
+                parent::updateRule($moduleId, $key, $type, $validationRegex, $selectOptionsJson);
+            }
+        };
+
+        (new SettingService($writes))->register('stable', 'x', 'select', 'L', 'D', null, '^[a-z]$', ['x', 'y']);
+
+        $this->assertSame(0, $writes->ruleWrites, 'one boot per release at most, never one per request');
+    }
+
+    public function testARuleThatCannotBeAppliedIsSilentWithoutAJournalService(): void
+    {
+        $this->service->register('quiet', '10', 'text', 'L', 'D');
+        $this->repo->updateValue(null, 'quiet', 'cinq');
+
+        (new SettingService($this->repo))->register('quiet', '10', 'number', 'L', 'D');
+
+        $this->assertSame('text', $this->ruleOf('quiet')['setting_type']);
+    }
 }

@@ -126,6 +126,15 @@ class JournalService
     }
 
     /**
+     * Whether an event of this type already carries `$needle` in its
+     * context — see JournalRepository::existsEventWithContext().
+     */
+    public function hasEventWithContext(string $category, string $type, string $needle): bool
+    {
+        return $this->repository->existsEventWithContext($category, $type, $needle);
+    }
+
+    /**
      * How many $type entries were journaled for $userAccountId since
      * $since ('Y-m-d H:i:s'), optionally at one $level.
      */

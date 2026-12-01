@@ -39,6 +39,25 @@ class JournalServiceTest extends TestCase
         $this->assertSame('127.0.0.1', $decoded['ip']);
     }
 
+    public function testHasEventWithContextFindsOnlyThatEventTypeAndThatFragment(): void
+    {
+        $this->service->log('core', 'rule_pending', 'warning', 'x', ['setting' => 'core::retention_years']);
+
+        $this->assertTrue($this->service->hasEventWithContext('core', 'rule_pending', '"setting":"core::retention_years"'));
+        $this->assertFalse($this->service->hasEventWithContext('core', 'rule_pending', '"setting":"core::other"'));
+        $this->assertFalse($this->service->hasEventWithContext('core', 'another_type', '"setting":"core::retention_years"'));
+        $this->assertFalse($this->service->hasEventWithContext('mod', 'rule_pending', '"setting":"core::retention_years"'));
+    }
+
+    public function testHasEventWithContextTreatsLikeWildcardsAsPlainCharacters(): void
+    {
+        $this->service->log('core', 'rule_pending', 'warning', 'x', ['setting' => 'core::abc']);
+
+        // `_` and `%` are LIKE wildcards: they must not match « b » or anything.
+        $this->assertFalse($this->service->hasEventWithContext('core', 'rule_pending', '"setting":"core::a_c"'));
+        $this->assertFalse($this->service->hasEventWithContext('core', 'rule_pending', '"setting":"core::%"'));
+    }
+
     public function testLogWithNullUserAndEmptyContext(): void
     {
         $this->service->log('core', 'system_event', 'info', 'Something happened');
