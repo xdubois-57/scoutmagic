@@ -109,6 +109,8 @@ final class SqlStatementScannerTest extends TestCase
         $scanner = new SqlStatementScanner();
 
         gc_collect_cycles();
+        // The peak is the process's: an earlier test's must not count here.
+        memory_reset_peak_usage();
         $before = memory_get_usage();
         $count = 0;
         for ($i = 0; $i < 16; $i++) {

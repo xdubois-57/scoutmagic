@@ -46,8 +46,10 @@ final class NoSiteDataInTheSystemTemporaryDirectoryTest extends TestCase
         foreach (self::AUDITED as $relative => $allowed) {
             $calls = [];
             foreach (token_get_all((string) file_get_contents($root . '/' . $relative)) as $token) {
-                $named = is_array($token) && $token[0] === T_STRING;
-                if ($named && in_array(strtolower($token[1]), self::FORBIDDEN, true)) {
+                // `sys_get_temp_dir()` and `\sys_get_temp_dir()` are two
+                // different tokens (T_STRING, T_NAME_FULLY_QUALIFIED).
+                $named = is_array($token) && in_array($token[0], [T_STRING, T_NAME_FULLY_QUALIFIED], true);
+                if ($named && in_array(strtolower(ltrim($token[1], '\\')), self::FORBIDDEN, true)) {
                     $calls[] = $relative . ':' . $token[2] . ' ' . $token[1];
                 }
             }

@@ -74,13 +74,19 @@ class ProcessVideoHandler implements TaskHandlerInterface
 
         $mediaRepository->markProcessing($mediaId);
 
-        // Under `storage/temp`, mode 0700 (issue #1581): the working copies
-        // are the member's video and its renditions, which a shared
-        // /tmp — default mode 0755 — handed to the other accounts of the host.
-        $tempDir = TemporaryDirectory::createIn($context->storagePath . '/temp', 'gallery_video_' . $mediaId . '_');
-        $sourceTempPath = $tempDir . '/source';
+        // Created INSIDE the try below, so that a directory that cannot be
+        // made (storage/temp unwritable) fails the media and journals it like
+        // any other failure, instead of leaving it « processing » for good.
+        $tempDir = null;
 
         try {
+            // Under `storage/temp`, mode 0700 (issue #1581): the working
+            // copies are the member's video and its renditions, which a
+            // shared /tmp — default mode 0755 — handed to the other accounts
+            // of the host.
+            $tempDir = TemporaryDirectory::createIn($context->storagePath . '/temp', 'gallery_video_' . $mediaId . '_');
+            $sourceTempPath = $tempDir . '/source';
+
             $file = $fileRepository->findById($media->fileId);
             if ($file === null) {
                 throw new GalleryException('Fichier original introuvable.');
@@ -170,7 +176,9 @@ class ProcessVideoHandler implements TaskHandlerInterface
                 ['media_id' => $mediaId, 'album_id' => $media->albumId, 'error' => $e->getMessage()]
             );
         } finally {
-            $this->removeDirectory($tempDir);
+            if ($tempDir !== null) {
+                $this->removeDirectory($tempDir);
+            }
         }
     }
 

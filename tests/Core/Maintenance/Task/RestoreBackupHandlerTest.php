@@ -371,13 +371,15 @@ class RestoreBackupHandlerTest extends TestCase
     public function testTheExtractedDumpIsAPrivateFileUnderStorageTemp(): void
     {
         $archive = $this->uploadedArchive("INSERT INTO t VALUES ('secret');", 'mot de passe');
+        // What is there already — another test, another installation — is not ours.
+        $inSystemTemp = glob(sys_get_temp_dir() . '/scoutmagic_restore_upload_*') ?: [];
 
         $dump = $this->extractDatabaseDump($archive, 'mot de passe');
 
         $this->assertStringStartsWith($this->storagePath . '/temp/restore_upload_', $dump);
         $this->assertSame(0600, fileperms($dump) & 0777);
         $this->assertSame("INSERT INTO t VALUES ('secret');", file_get_contents($dump));
-        $this->assertSame([], glob(sys_get_temp_dir() . '/scoutmagic_restore_upload_*') ?: []);
+        $this->assertSame($inSystemTemp, glob(sys_get_temp_dir() . '/scoutmagic_restore_upload_*') ?: []);
     }
 
     public function testAnArchiveWithoutPasswordIsExtractedTheSameWay(): void
@@ -424,6 +426,8 @@ class RestoreBackupHandlerTest extends TestCase
         $this->assertGreaterThan(30 * 1048576, filesize($source));
 
         gc_collect_cycles();
+        // The peak is the process's: an earlier test's must not count here.
+        memory_reset_peak_usage();
         $before = memory_get_usage();
         $dump = $this->extractDatabaseDump($path);
         $held = memory_get_peak_usage() - $before;
