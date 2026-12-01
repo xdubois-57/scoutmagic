@@ -156,12 +156,24 @@ class PasskeyVerifyThrottleTest extends TestCase
         $this->assertSame(0, $this->journalCount('login_request_throttled'));
     }
 
+    /** The line is lost, and the log says so: the exception's class, never its message (SECURITY.md §2). */
     public function testARefusalIsStillARefusalWhenTheJournalRefusesItsLine(): void
     {
         $this->exhaust(self::SOURCE);
         $this->pdo->exec('DROP TABLE event_log');
+        $logFile = tempnam(sys_get_temp_dir(), 'passkey_throttle_log_');
+        $previous = ini_set('error_log', (string) $logFile);
 
-        $this->assertFalse($this->throttle->admit(self::SOURCE));
+        try {
+            $this->assertFalse($this->throttle->admit(self::SOURCE));
+        } finally {
+            ini_set('error_log', (string) $previous);
+        }
+
+        $logged = (string) file_get_contents((string) $logFile);
+        unlink((string) $logFile);
+        $this->assertStringContainsString('PasskeyVerifyThrottle could not journal a refusal (PDOException)', $logged);
+        $this->assertStringNotContainsString('event_log', $logged, 'the message can name a table, an address, a query');
     }
 
     private function exhaust(string $source, ?PasskeyVerifyThrottle $throttle = null): void

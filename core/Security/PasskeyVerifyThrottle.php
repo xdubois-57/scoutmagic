@@ -82,15 +82,18 @@ final class PasskeyVerifyThrottle
 
     /**
      * One line per source and hour. A journal that refuses it costs the
-     * refusal nothing: the request is turned away all the same.
+     * refusal nothing: the request is turned away all the same, and the
+     * failure is reported to the PHP error log (the class only).
      */
     private function report(string $sourceHash): void
     {
         try {
             $this->throttleJournal->record($this->journal, LoginRequestThrottleJournal::MECHANISM_PASSKEY, $sourceHash);
-        } catch (\Throwable) {
-            // Nobody left to tell: the journal goes through the same
-            // database that may just have refused.
+        } catch (\Throwable $e) {
+            // A fixed sentence and the class, never the message (SECURITY.md
+            // §2): the journal goes through the same database that may just
+            // have refused, so the PHP error log is the one place left.
+            error_log('ScoutMagic: ' . self::class . ' could not journal a refusal (' . $e::class . ').');
         }
     }
 }
