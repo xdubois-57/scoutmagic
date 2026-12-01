@@ -113,6 +113,97 @@ class SendTicketArchiveHandlerTest extends TestCase
         $this->assertSame([], $this->journal());
     }
 
+    // ── still being waited for (issue #1613) ──────────────────────────
+
+    private function scheduler(): \Core\Scheduler\SchedulerService
+    {
+        return new \Core\Scheduler\SchedulerService(new \Core\Scheduler\SchedulerRepository($this->pdo));
+    }
+
+    /** Queues a look the way the support page does, under the ticket's reference. */
+    private function queueLook(string $reference, int $delaySeconds = 60): int
+    {
+        return $this->scheduler()->scheduleAfter(
+            'core',
+            SendTicketArchiveHandler::TASK_KEY,
+            $delaySeconds,
+            ['reference' => $reference, 'attempt' => 1],
+            $reference
+        );
+    }
+
+    public function testAQueuedLookForThisTicketMeansItsArchiveIsStillWaitedFor(): void
+    {
+        $this->queueLook(self::REFERENCE);
+
+        $this->assertTrue(SendTicketArchiveHandler::isWaitingFor($this->scheduler(), self::REFERENCE));
+    }
+
+    public function testALookThatIsRunningIsWaitedForToo(): void
+    {
+        $id = $this->queueLook(self::REFERENCE);
+        $this->pdo->exec("UPDATE scheduled_actions SET status = 'processing' WHERE id = {$id}");
+
+        $this->assertTrue(SendTicketArchiveHandler::isWaitingFor($this->scheduler(), self::REFERENCE));
+    }
+
+    /** Sent, given up on, failed: nothing waits any more, and the hand retry is back. */
+    public function testALookThatIsOverIsNotWaitedFor(): void
+    {
+        foreach (['done', 'failed', 'canceled'] as $status) {
+            $this->pdo->exec('DELETE FROM scheduled_actions');
+            $id = $this->queueLook(self::REFERENCE);
+            $this->pdo->exec("UPDATE scheduled_actions SET status = '{$status}' WHERE id = {$id}");
+
+            $this->assertFalse(
+                SendTicketArchiveHandler::isWaitingFor($this->scheduler(), self::REFERENCE),
+                "a look that is {$status}"
+            );
+        }
+    }
+
+    public function testAnotherTicketsLookIsNotThisOnes(): void
+    {
+        $this->queueLook('SUP-2026-0099');
+
+        $this->assertFalse(SendTicketArchiveHandler::isWaitingFor($this->scheduler(), self::REFERENCE));
+        $this->assertFalse(SendTicketArchiveHandler::isWaitingFor($this->scheduler(), ''));
+    }
+
+    /** Nothing runs the tasks: the button must not stay hidden for good. */
+    public function testALookLeftOverdueForHalfAnHourIsNoLongerWaitedFor(): void
+    {
+        $id = $this->queueLook(self::REFERENCE);
+        $grace = SendTicketArchiveHandler::OVERDUE_GRACE_SECONDS;
+
+        $this->pdo->prepare('UPDATE scheduled_actions SET run_at = ? WHERE id = ?')
+            ->execute([(new \DateTimeImmutable('-' . ($grace - 120) . ' seconds'))->format('Y-m-d H:i:s'), $id]);
+        $this->assertTrue(
+            SendTicketArchiveHandler::isWaitingFor($this->scheduler(), self::REFERENCE),
+            'a look a little overdue is a busy queue'
+        );
+
+        $this->pdo->prepare('UPDATE scheduled_actions SET run_at = ? WHERE id = ?')
+            ->execute([(new \DateTimeImmutable('-' . ($grace + 120) . ' seconds'))->format('Y-m-d H:i:s'), $id]);
+        $this->assertFalse(
+            SendTicketArchiveHandler::isWaitingFor($this->scheduler(), self::REFERENCE),
+            'a look overdue past the grace is a queue nobody runs'
+        );
+    }
+
+    /** The chain keeps the ticket's reference from look to look, or the page loses it after the first retry. */
+    public function testTheRequeuedLookKeepsTheTicketsReference(): void
+    {
+        (new SendTicketArchiveHandler())->handle(['reference' => self::REFERENCE], $this->context());
+
+        $references = $this->pdo->query(
+            "SELECT reference FROM scheduled_actions WHERE task_key = '" . SendTicketArchiveHandler::TASK_KEY . "'"
+        )->fetchAll(\PDO::FETCH_COLUMN);
+
+        $this->assertSame([self::REFERENCE], $references);
+        $this->assertTrue(SendTicketArchiveHandler::isWaitingFor($this->scheduler(), self::REFERENCE));
+    }
+
     // ── waiting ───────────────────────────────────────────────────────
 
     public function testWhileNoPackageExistsTheTaskComesBackForIt(): void

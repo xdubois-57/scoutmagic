@@ -187,6 +187,9 @@ class SupportController extends AbstractController
             // will travel, since sending regenerates it first.
             'archive_stale' => $this->packageStaleReason(time()) !== null,
             'archive_transmitted' => $this->archiveTransmitted(),
+            // The archive of the latest ticket is still being generated and
+            // will be joined by itself (issue #1613): no hand resend then.
+            'archive_waiting' => $this->archiveWaitingForLastTicket(),
             'archive_transmitted_at' => $this->archiveSender?->transmittedAt() ?? '',
             'archive_destination' => (string) ($this->settingService->get('statistics_destination') ?? ''),
             'statistics_enabled' => $this->settingService->get('statistics_enabled') === '1',
@@ -408,6 +411,15 @@ class SupportController extends AbstractController
         return $record !== null ? $record->sizeBytes : null;
     }
 
+    /** Whether the latest ticket's archive is still being generated for it (issue #1613). */
+    private function archiveWaitingForLastTicket(): bool
+    {
+        $last = $this->ticketSender?->lastSent();
+
+        return $last !== null
+            && SendTicketArchiveHandler::isWaitingFor($this->schedulerService, $last['reference']);
+    }
+
     /** Whether the archive of the ticket currently displayed has left. */
     private function archiveTransmitted(): bool
     {
@@ -436,6 +448,22 @@ class SupportController extends AbstractController
         $last = $this->ticketSender?->lastSent();
         if ($this->archiveSender === null || $last === null) {
             FlashMessage::set('error', "Aucun ticket récent auquel joindre une archive.");
+
+            return $this->redirect('/config/support');
+        }
+
+        // **Not while the archive is being generated for this ticket**
+        // (issue #1613): the package in place is the old one, the very one
+        // the ticket refused to send, and the deferred task will join the
+        // new one on its own. The button is not offered either, but a form
+        // left open on the page, or a hand-made POST, comes here all the
+        // same. Once the task has given up, this is open again.
+        if (SendTicketArchiveHandler::isWaitingFor($this->schedulerService, $last['reference'])) {
+            FlashMessage::set(
+                'error',
+                "L'archive de ce ticket est en cours de génération : elle sera jointe automatiquement dès qu'elle "
+                . "sera prête. Le ticket est intact."
+            );
 
             return $this->redirect('/config/support');
         }
@@ -773,7 +801,11 @@ class SupportController extends AbstractController
             'core',
             SendTicketArchiveHandler::TASK_KEY,
             SendTicketArchiveHandler::RETRY_SECONDS,
-            $payload
+            $payload,
+            // The ticket's reference: the support page asks whether this
+            // task is still waiting before it offers a hand resend
+            // (SendTicketArchiveHandler::isWaitingFor(), issue #1613).
+            $reference
         );
     }
 

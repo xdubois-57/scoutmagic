@@ -876,6 +876,9 @@ class SupportControllerTest extends TestCase
                 $journalService,
                 '1.0.33'
             ),
+            // The archive's size is what makes the page offer a hand resend
+            // (issue #1613): without a repository to ask, none is offered.
+            fileRepository: new FileRepository($this->pdo),
             measurementWindow: $this->measurementWindow
         );
     }
@@ -1061,6 +1064,107 @@ class SupportControllerTest extends TestCase
         $this->archiveGeneratedAt(new \DateTimeImmutable('-10 minutes'));
         $recent = $this->controller->index(new Request('GET', '/config/support', [], [], [], []), [])->getBody();
         $this->assertStringNotContainsString('trop ancienne pour cet envoi', $recent);
+    }
+
+    // ── The hand resend while the archive is being generated (issue #1613) ──
+
+    /** A five-day-old archive, a ticket sent on top of it: the regeneration is queued, the old archive is in place. */
+    private function ticketWhoseArchiveIsBeingRegenerated(): void
+    {
+        $this->controllerThatAcceptsTickets();
+        $this->archiveGeneratedAt(new \DateTimeImmutable('-5 days'));
+        $this->issueCsrfToken();
+        $this->sendTicket();
+    }
+
+    private function supportPage(): string
+    {
+        return $this->controller->index(new Request('GET', '/config/support', [], [], [], []), [])->getBody();
+    }
+
+    private function resendArchiveByHand(): \Core\Http\Response
+    {
+        $this->issueCsrfToken();
+
+        return $this->controller->sendArchive(new Request('POST', '/config/support/ticket/archive', [], [
+            '_csrf_token' => (string) $_POST['_csrf_token'],
+            'archive_acknowledged' => '1',
+        ], [], []), []);
+    }
+
+    /** The old archive is still the one in place: the page must not offer to send it. */
+    public function testWhileTheArchiveIsBeingGeneratedThePageOffersNoResend(): void
+    {
+        $this->ticketWhoseArchiveIsBeingRegenerated();
+
+        $page = $this->supportPage();
+
+        $this->assertStringContainsString('Archive en cours de génération', $page);
+        $this->assertStringContainsString('jointe au ticket automatiquement', $page);
+        $this->assertStringNotContainsString("Réessayer la transmission de l'archive", $page);
+        $this->assertStringNotContainsString('Archive non transmise', $page);
+    }
+
+    /** A form left open, a hand-made POST: the server refuses what the page no longer offers. */
+    public function testWhileTheArchiveIsBeingGeneratedAHandResendSendsNothing(): void
+    {
+        $this->ticketWhoseArchiveIsBeingRegenerated();
+        $callsBefore = count($this->archiveTransport->calls);
+
+        $response = $this->resendArchiveByHand();
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame($callsBefore, count($this->archiveTransport->calls), 'the old archive did not leave');
+        $this->assertSame('', (string) $this->settings->get(SupportArchiveSender::ARCHIVE_REFERENCE_SETTING));
+        $flash = $this->flashMessage();
+        $this->assertStringContainsString('en cours de génération', $flash);
+        $this->assertStringContainsString('Le ticket est intact', $flash);
+    }
+
+    /** The generation failed and the task gave up: the way out the page promised is back. */
+    public function testOnceTheTaskHasGivenUpTheResendIsOfferedAgainAndWorks(): void
+    {
+        $this->ticketWhoseArchiveIsBeingRegenerated();
+        $this->pdo->exec(
+            "UPDATE scheduled_actions SET status = 'done' WHERE task_key = '" . SendTicketArchiveHandler::TASK_KEY . "'"
+        );
+
+        $page = $this->supportPage();
+        $this->assertStringContainsString("Réessayer la transmission de l'archive", $page);
+        $this->assertStringNotContainsString('Archive en cours de génération', $page);
+
+        $this->resendArchiveByHand();
+
+        $this->assertCount(1, $this->archiveTransport->calls, 'the hand resend goes');
+        $this->assertSame('SUP-7KQ4F2', (string) $this->settings->get(SupportArchiveSender::ARCHIVE_REFERENCE_SETTING));
+    }
+
+    /** Nothing runs the tasks any more: the page does not hide the retry for ever. */
+    public function testALookNobodyRunsDoesNotHideTheResendForEver(): void
+    {
+        $this->ticketWhoseArchiveIsBeingRegenerated();
+        $this->pdo->prepare('UPDATE scheduled_actions SET run_at = ? WHERE task_key = ?')->execute([
+            (new \DateTimeImmutable('-2 hours'))->format('Y-m-d H:i:s'),
+            SendTicketArchiveHandler::TASK_KEY,
+        ]);
+
+        $this->assertStringContainsString("Réessayer la transmission de l'archive", $this->supportPage());
+    }
+
+    /** An archive recent enough goes at once and queues nothing: a failed send keeps the ordinary retry. */
+    public function testATicketWithARecentArchiveKeepsTheOrdinaryResend(): void
+    {
+        $this->controllerThatAcceptsTickets();
+        $this->archiveGeneratedAt(new \DateTimeImmutable('-10 minutes'));
+        $this->issueCsrfToken();
+        $this->sendTicket();
+        $this->settings->setInternal(SupportArchiveSender::ARCHIVE_REFERENCE_SETTING, '');
+
+        $page = $this->supportPage();
+
+        $this->assertArrayNotHasKey(SendTicketArchiveHandler::TASK_KEY, $this->scheduledTasks());
+        $this->assertStringNotContainsString('Archive en cours de génération', $page);
+        $this->assertStringContainsString("Réessayer la transmission de l'archive", $page);
     }
 
     public function testIndexRendersTheThreeBlocksAndTheWarning(): void

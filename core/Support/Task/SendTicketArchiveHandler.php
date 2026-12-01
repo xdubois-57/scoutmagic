@@ -67,6 +67,48 @@ class SendTicketArchiveHandler implements TaskHandlerInterface
     public const MAX_ATTEMPTS = 10;
 
     /**
+     * How long a queued look may be overdue before it stops counting as
+     * « still being waited for » (issue #1613). A look is due within a
+     * minute; one still `pending` half an hour later means nothing is
+     * running tasks, and a button kept hidden for that would be the end of
+     * the manual retry the ticket page promises.
+     */
+    public const OVERDUE_GRACE_SECONDS = 1800;
+
+    /**
+     * Whether this ticket's archive is still being waited for: the task that
+     * joins it to the ticket is queued or running, so a package is being
+     * generated and will leave on its own (issue #1613).
+     *
+     * Asked by the support page before it offers « Réessayer la
+     * transmission »: until the generation has either delivered or been
+     * given up on (MAX_ATTEMPTS, then `support_ticket_archive_not_sent`),
+     * the package in place is the OLD one — too old to describe the
+     * incident, which is why a new one is being built — and a hand
+     * resending it would be the very archive the ticket was careful not to
+     * send. Once the task has given up, the answer turns false and the
+     * manual retry is back.
+     */
+    public static function isWaitingFor(SchedulerService $scheduler, string $reference): bool
+    {
+        if ($reference === '') {
+            return false;
+        }
+
+        $live = $scheduler->findLive('core', self::TASK_KEY, $reference);
+        if ($live === null) {
+            return false;
+        }
+        if (($live['status'] ?? '') === 'processing') {
+            return true;
+        }
+
+        $dueAt = DateInput::fromStorage(is_string($live['run_at'] ?? null) ? $live['run_at'] : null);
+
+        return $dueAt !== null && $dueAt->getTimestamp() >= time() - self::OVERDUE_GRACE_SECONDS;
+    }
+
+    /**
      * @param ArchiveTransportInterface|null $transport how the archive
      *        travels; null is the real one. A seam for the tests, which
      *        must prove the archive is joined without reaching a network.
@@ -158,7 +200,9 @@ class SendTicketArchiveHandler implements TaskHandlerInterface
             array_filter(
                 ['reference' => $reference, 'attempt' => $attempt + 1, 'generated_after' => $generatedAfter],
                 static fn (mixed $value): bool => $value !== null
-            )
+            ),
+            // The ticket's reference, so that isWaitingFor() finds the chain.
+            $reference
         );
     }
 }

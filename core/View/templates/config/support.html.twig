@@ -500,6 +500,16 @@
                                             {% include 'partials/status_badge.html.twig' with { status: 'done', label: 'Archive transmise' } only %}
                                             {% if archive_transmitted_at %}— {{ archive_transmitted_at }}{% endif %}
                                         </p>
+                                    {% elseif archive_waiting %}
+                                        {# This ticket's archive is being generated and
+                                           will leave by itself (#1613): the one in place
+                                           is the old one, too old to describe the incident,
+                                           and a hand resend would send it. The button comes
+                                           back if the generation fails. #}
+                                        <p class="small text-body-secondary mb-0">
+                                            {% include 'partials/status_badge.html.twig' with { status: 'pending', label: 'Archive en cours de génération' } only %}
+                                            Elle sera jointe au ticket automatiquement dès qu'elle sera prête.
+                                        </p>
                                     {% else %}
                                         {# Le seul chemin manuel restant : un renvoi quand
                                            l'envoi automatique n'a pas abouti. Il n'apparaît
