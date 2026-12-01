@@ -53,6 +53,9 @@ final class ScriptedImapServer extends ImapProtocol
     /** @var list<string> commands to answer with a tagged NO: list, examine, search, select, store */
     public array $refuse = [];
 
+    /** Answer a FETCH of `INTERNALDATE` alone with a tagged NO, and every other FETCH as usual. */
+    public bool $refuseInternalDate = false;
+
     /** @var list<array{folder: string, uid: int}> */
     public array $deleted = [];
 
@@ -216,7 +219,7 @@ final class ScriptedImapServer extends ImapProtocol
     ): Response {
         $items = (array) $items;
         $this->commands[] = 'FETCH ' . implode(' ', $items);
-        if (in_array('fetch', $this->refuse, true)) {
+        if (in_array('fetch', $this->refuse, true) || ($this->refuseInternalDate && $items === ['INTERNALDATE'])) {
             return $this->no('UID FETCH');
         }
 

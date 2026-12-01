@@ -448,6 +448,63 @@ class InboundMailboxController extends AbstractController
     }
 
     /**
+     * « Supprimer ce message » (issue #1534): a message nothing points at,
+     * and its files, gone now rather than at the end of the retention.
+     *
+     * The chef d'unité's remedy against a flood or a spam — this route's
+     * `role_min`, like every other here. A message filed somewhere, or
+     * with a proposition still standing, is refused: it is detached first,
+     * on purpose. The original stays in the remote mailbox.
+     *
+     * @param array<string, string> $params
+     */
+    public function delete(Request $request, array $params): Response
+    {
+        $messageId = (int) ($params['id'] ?? 0);
+        $back = '/courrier/' . $messageId;
+
+        if (($guard = $this->guardCsrf($request, $back)) !== null) {
+            return $guard;
+        }
+
+        // Already gone — a double click, or another chief first: say so,
+        // rather than a refusal that names an association there is not.
+        if ($this->mailbox->find($messageId) === null) {
+            FlashMessage::set('warning', 'Ce message a déjà été supprimé.');
+
+            return $this->redirect('/courrier');
+        }
+
+        if (!$this->mailbox->deleteUnclaimed($messageId)) {
+            FlashMessage::set(
+                'error',
+                'Ce message ne peut pas être supprimé : il est rattaché à un dossier ou une proposition '
+                    . 'attend encore une réponse.'
+            );
+
+            return $this->redirect($back);
+        }
+
+        // Internal ids only. Never the sender, the subject or a word of
+        // what anybody wrote (§8.6) — the message itself is gone.
+        $this->journal->log(
+            'inbound_mail',
+            'inbound_message_deleted',
+            'info',
+            'Message du courrier reçu supprimé à la main',
+            ['message_id' => $messageId],
+            AuthSession::getUserAccountId()
+        );
+
+        FlashMessage::set(
+            'success',
+            'Message supprimé, avec ses pièces jointes. L\'original reste dans la boîte de messagerie.'
+        );
+
+        return $this->redirect('/courrier');
+    }
+
+    /**
      * @return array<string, string>
      */
     private function consumerNames(): array

@@ -102,6 +102,60 @@ class ImapClientAgainstAServerTest extends TestCase
         }
     }
 
+    /**
+     * Each message carries the server's reception date (#1534), which the
+     * sender does not write — moved into the site's zone like the sending
+     * time, and fetched without a flag changing.
+     */
+    public function testEachMessageCarriesTheServersReceptionDateInTheSitesZone(): void
+    {
+        $this->server->internalDates['INBOX'][5] = new \DateTimeImmutable('2027-07-11 08:00:00+02:00');
+        $previous = date_default_timezone_get();
+        date_default_timezone_set('UTC');
+
+        try {
+            $fetched = $this->connected()->fetchSince('INBOX', 0, 10);
+        } finally {
+            date_default_timezone_set($previous);
+        }
+
+        $this->assertSame('2027-07-11 06:00:00', $fetched[0]->receivedAt?->format('Y-m-d H:i:s'));
+        $this->assertContains('FETCH INTERNALDATE', $this->server->commands);
+        $this->assertSame([], $this->server->stored);
+    }
+
+    /** The retained messages of a first read carry it too. */
+    public function testMessagesReadByNameCarryTheirReceptionDate(): void
+    {
+        $this->server->internalDates['INBOX'][5] = new \DateTimeImmutable('2025-03-04 05:06:07+00:00');
+        $previous = date_default_timezone_get();
+        date_default_timezone_set('UTC');
+
+        try {
+            $fetched = $this->connected()->fetchUids('INBOX', [5]);
+        } finally {
+            date_default_timezone_set($previous);
+        }
+
+        $this->assertSame('2025-03-04 05:06:07', $fetched[0]->receivedAt?->format('Y-m-d H:i:s'));
+    }
+
+    /**
+     * A server that refuses the reception dates costs the dates, never the
+     * batch: the message comes through without one, and the
+     * synchronisation stamps its own clock.
+     */
+    public function testAServerThatRefusesTheReceptionDatesStillHandsTheMessagesOver(): void
+    {
+        $this->server->refuseInternalDate = true;
+
+        $fetched = $this->connected()->fetchSince('INBOX', 0, 10);
+
+        $this->assertCount(1, $fetched);
+        $this->assertSame('Demande de location', $fetched[0]->subject);
+        $this->assertNull($fetched[0]->receivedAt);
+    }
+
     public function testAFolderListingTheServerRefusesIsAConnectionProblem(): void
     {
         $this->server->refuse = ['list'];

@@ -14,8 +14,7 @@ related: courrier-unite, courrier-entrant
 
 ## Ouvrir un message
 
-Vous y trouverez le message tel qu'il est arrivé, ses pièces jointes,
-et trois blocs.
+Vous y trouverez le message, ses pièces jointes, et trois blocs.
 
 **Les rattachements** — ce à quoi le message est rattaché. Chaque ligne
 mène à l'élément concerné : séjour, réservation ou compte. « Détacher »
@@ -52,15 +51,15 @@ Les images **dans le corps** d'un message ne sont pas chargées : cela
 renseignerait l'expéditeur sur votre lecture. Si tout le message était
 une image, le site le signale. Une image jointe reste téléchargeable.
 
-Les photos reçues depuis cette version sont converties en JPEG, sans
-métadonnées ni position GPS ; le HEIC l'est si le serveur sait le lire.
-Les pièces jointes plus anciennes gardent leur format d'origine, et
-peut-être leur position GPS.
+Les photos reçues sont converties en JPEG, sans métadonnées ni position
+GPS ; le HEIC l'est si le serveur sait le lire. Les plus anciennes
+gardent leur format d'origine.
 
 ## Une pièce jointe non conservée
 
-Une image illisible, un fichier trop volumineux, d'un type refusé ou
-arrivé après saturation du stockage n'est pas conservé. Son nom, son
+Une image illisible, un fichier trop volumineux, d'un type refusé,
+arrivé après saturation du stockage ou au-delà du volume quotidien d'un
+expéditeur n'est pas conservé. Son nom, son
 type, sa taille et la raison s'affichent : le fichier reste dans la
 boîte d'origine. Les logos de signature sont écartés sans être signalés.
 
@@ -69,6 +68,11 @@ boîte d'origine. Les logos de signature sont écartés sans être signalés.
 Un message rattaché suit la durée de vie de son dossier. Un message que
 **rien** ne rattache — ni association, ni proposition en attente — est
 supprimé au terme du délai réglé dans *Configuration > Réglages* (90
-jours par défaut), compté depuis la date du message. Détacher un vieux
-message ne lui rend pas ce délai, mais lui laisse trente jours, le temps
-qu'une fausse manœuvre soit remarquée.
+jours par défaut), compté depuis sa réception, pas depuis la date écrite
+par l'expéditeur. Détacher un vieux message ne lui rend pas ce
+délai, mais lui laisse trente jours, le temps qu'une fausse manœuvre
+soit remarquée.
+
+« Supprimer ce message », en bas de sa page, retire tout de suite un
+message que rien ne rattache, avec ses pièces jointes. L'original reste
+dans la boîte de l'unité.

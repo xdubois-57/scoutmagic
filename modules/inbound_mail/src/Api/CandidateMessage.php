@@ -138,7 +138,18 @@ class CandidateMessage
          * false here as « se présente comme X ». Defaults to false: fail
          * closed. Always true for a message the box itself sent.
          */
-        public readonly bool $senderVerified = false
+        public readonly bool $senderVerified = false,
+        /**
+         * When the mail server received the message (issue #1534): its
+         * IMAP `INTERNALDATE`, never later than the synchronisation that
+         * read it. `$sentAt` is the sender's own `Date:` header and says
+         * whatever the sender wrote; a decision that must not be steered
+         * by the sender — a date window, « the staff of that year », a
+         * delay — asks it of this date instead. Null where the candidate
+         * was not built by the synchronisation or from storage (a test):
+         * a consumer then uses its own « now ».
+         */
+        public readonly ?\DateTimeImmutable $receivedAt = null
     ) {
     }
 

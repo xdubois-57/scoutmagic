@@ -32,6 +32,7 @@ use Modules\InboundMail\Service\MailboxErrorFormatter;
 use Modules\InboundMail\Service\MailboxSyncService;
 use Modules\InboundMail\Service\MessageConsumerRegistry;
 use Modules\InboundMail\Service\MessageContentSanitizer;
+use Modules\InboundMail\Service\StorageQuotaService;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\InboundMail\FakeMessageConsumer;
@@ -501,7 +502,8 @@ class MailboxSyncServiceTest extends TestCase
                 bool $isBulk = false,
                 ?string $rawHeaders = null,
                 MessageDirection $direction = MessageDirection::RECEIVED,
-                bool $senderVerified = false
+                bool $senderVerified = false,
+                ?\DateTimeImmutable $receivedAt = null
             ): int {
                 if ($messageId === 'refuse@example.be') {
                     throw new \PDOException(
@@ -512,7 +514,7 @@ class MailboxSyncServiceTest extends TestCase
                 return parent::create(
                     $mailboxId, $folder, $uidValidity, $imapUid, $messageId, $inReplyTo, $subject, $fromEmail,
                     $fromName, $bodyText, $bodyHtml, $sentAt, $toEmails, $isBulk, $rawHeaders, $direction,
-                    $senderVerified
+                    $senderVerified, $receivedAt
                 );
             }
         };
@@ -585,7 +587,8 @@ class MailboxSyncServiceTest extends TestCase
                 bool $isBulk = false,
                 ?string $rawHeaders = null,
                 MessageDirection $direction = MessageDirection::RECEIVED,
-                bool $senderVerified = false
+                bool $senderVerified = false,
+                ?\DateTimeImmutable $receivedAt = null
             ): int {
                 if ($this->busy) {
                     $e = new \PDOException('SQLSTATE[' . $this->errorInfo[0] . ']: ' . $this->errorInfo[2]);
@@ -596,7 +599,7 @@ class MailboxSyncServiceTest extends TestCase
                 return parent::create(
                     $mailboxId, $folder, $uidValidity, $imapUid, $messageId, $inReplyTo, $subject, $fromEmail,
                     $fromName, $bodyText, $bodyHtml, $sentAt, $toEmails, $isBulk, $rawHeaders, $direction,
-                    $senderVerified
+                    $senderVerified, $receivedAt
                 );
             }
         };
@@ -1100,8 +1103,13 @@ class MailboxSyncServiceTest extends TestCase
         );
     }
 
-    private function addMessageWithAttachment(int $uid, string $messageId, string $bytes, string $filename): void
-    {
+    private function addMessageWithAttachment(
+        int $uid,
+        string $messageId,
+        string $bytes,
+        string $filename,
+        ?\DateTimeImmutable $receivedAt = null
+    ): void {
         $this->client->addRawMessage('INBOX', $uid, implode("\r\n", [
             'From: Jeanne Martin <jeanne@example.be>',
             'Subject: Document',
@@ -1120,7 +1128,7 @@ class MailboxSyncServiceTest extends TestCase
             '',
             base64_encode($bytes),
             '--frontier--',
-        ]));
+        ]), $receivedAt);
     }
 
     private static function pdfBytes(): string
@@ -1522,9 +1530,359 @@ class MailboxSyncServiceTest extends TestCase
         $this->assertSame(2 * 1024 * 1024, $this->messageRepository->totalStoredBytes());
     }
 
+    // ── Issue #1534: the reception date, one purge per pass, the budget ─
+
+    /**
+     * The server's `INTERNALDATE` is the reception date; the `Date:` the
+     * sender wrote is only shown.
+     */
+    public function testTheReceptionDateIsTheServersAndNotTheSenders(): void
+    {
+        $this->addDatedMessage(10, 'Sat, 1 Jan 2090 00:00:00 +0000', new \DateTimeImmutable('2027-07-11 08:00:00'));
+
+        $this->sync();
+
+        $message = $this->onlyMessage();
+        $this->assertSame('2027-07-11 08:00:00', $message->receivedAt?->format('Y-m-d H:i:s'));
+        $this->assertSame('2090', $message->sentAt->format('Y'));
+    }
+
+    /** A server clock ahead of ours does not buy a message years of retention. */
+    public function testAReceptionDateAfterThePassIsTheTimeOfThePass(): void
+    {
+        $this->addDatedMessage(10, 'Mon, 12 Jul 2027 09:30:00 +0200', new \DateTimeImmutable('2031-01-01 00:00:00'));
+
+        $this->sync();
+
+        $this->assertSame('2027-07-12 10:00:00', $this->onlyMessage()->receivedAt?->format('Y-m-d H:i:s'));
+    }
+
+    public function testWithoutAReceptionDateThePassStampsItsOwnClock(): void
+    {
+        $this->addDatedMessage(10, 'Sat, 1 Jan 2001 00:00:00 +0000', null);
+        $seen = null;
+        $this->registry->register($this->consumer(static function (CandidateMessage $m) use (&$seen): AnalysisResult {
+            $seen = $m->receivedAt;
+
+            return AnalysisResult::nothing();
+        }));
+
+        $this->sync();
+
+        $this->assertSame('2027-07-12 10:00:00', $this->onlyMessage()->receivedAt?->format('Y-m-d H:i:s'));
+        $this->assertSame('2027-07-12 10:00:00', $seen?->format('Y-m-d H:i:s'), 'the consumers are told it too');
+    }
+
+    /**
+     * The audit's amplification: one purge per refused attachment let a
+     * single message carrying twenty small files delete a thousand. Ten
+     * refusals, in one message, make one purge.
+     */
+    public function testTenAttachmentsRefusedForTheQuotaMakeOnePurge(): void
+    {
+        $quota = $this->countingQuota(['inbound_mail_storage_quota_mb' => '1']);
+        $this->preloadStoredBytes('paul@example.be', 2 * 1024 * 1024, '2027-07-01 09:00:00');
+        $this->service = $this->syncServiceWith($this->uploads(), $quota);
+        $this->addMessageWithAttachments(10, 'dix@b', 10);
+
+        $this->sync();
+
+        $omitted = $this->onlyMessage('dix@b')->omittedAttachments;
+        $this->assertCount(10, $omitted);
+        $this->assertSame([AttachmentOmission::QUOTA_EXCEEDED], array_values(array_unique(
+            array_map(static fn($o) => $o->reason, $omitted),
+            SORT_REGULAR
+        )));
+        $this->assertSame(1, $quota->purges);
+    }
+
+    /** And a whole pass over every box, still one. */
+    public function testAPassOverEveryBoxMakesOnePurge(): void
+    {
+        $quota = $this->countingQuota(['inbound_mail_storage_quota_mb' => '1']);
+        $this->preloadStoredBytes('paul@example.be', 2 * 1024 * 1024, '2027-07-01 09:00:00');
+        $this->service = $this->syncServiceWith($this->uploads(), $quota);
+        $this->mailboxRepository->create(
+            ProviderType::FAKE,
+            'imap.test',
+            993,
+            'ssl',
+            'tresorerie@unite.be',
+            'un-mot-de-passe',
+            ['INBOX'],
+            true
+        );
+        $this->addMessageWithAttachments(10, 'trois@b', 3);
+
+        $this->service->syncAll(new \DateTimeImmutable('2027-07-12 10:00:00'));
+
+        $this->assertSame(1, $quota->purges);
+    }
+
+    public function testAPassThatRefusedNothingPurgesNothing(): void
+    {
+        $quota = $this->countingQuota([]);
+        $this->service = $this->syncServiceWith($this->uploads(), $quota);
+        $this->addMessageWithPdf(10);
+
+        $this->sync();
+
+        $this->assertSame(0, $quota->purges);
+    }
+
+    /**
+     * A sender past its day's budget has its attachments omitted — the
+     * message is kept and readable — and no existing message is deleted
+     * to make room for it, even with the quota itself full.
+     */
+    public function testASenderPastItsBudgetDeletesNothingAndIsJournalledWithoutItsAddress(): void
+    {
+        $quota = $this->countingQuota([
+            'inbound_mail_sender_daily_mb' => '1',
+            'inbound_mail_storage_quota_mb' => '1',
+        ]);
+        $old = $this->preloadStoredBytes('jeanne@example.be', 1024 * 1024, '2027-07-12 08:00:00');
+        $this->service = $this->syncServiceWith(
+            new UploadHandler(new FileRepository($this->pdo), $this->storagePath),
+            $quota,
+            new JournalService(new JournalRepository($this->pdo))
+        );
+        $this->sync();
+        $this->addMessageWithPdf(10);
+
+        $this->sync();
+
+        $message = $this->onlyMessage('pdf@b');
+        $this->assertSame(AttachmentOmission::INTAKE_BUDGET, $message->omittedAttachments[0]->reason);
+        $this->assertSame([], $message->attachments);
+        $this->assertSame(0, $quota->purges);
+        $this->assertNotNull($this->messageRepository->findAnyForAnalysis($old));
+
+        $entry = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'inbound_intake_budget_exceeded'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($entry);
+        $this->assertSame('warning', $entry['level']);
+        $this->assertStringNotContainsString('jeanne', (string) $entry['context']);
+    }
+
+    /** Another sender, the same day, is not held to the first one's budget. */
+    public function testAnotherSenderStaysWithinItsOwnBudget(): void
+    {
+        $quota = $this->countingQuota(['inbound_mail_sender_daily_mb' => '1']);
+        $this->preloadStoredBytes('paul@example.be', 1024 * 1024, '2027-07-12 08:00:00');
+        $this->service = $this->syncServiceWith($this->uploads(), $quota);
+        $this->sync();
+        $this->addMessageWithPdf(10);
+
+        $this->sync();
+
+        $this->assertCount(1, $this->onlyMessage('pdf@b')->attachments);
+    }
+
+    /**
+     * A pass running a day behind reads the flood with an old reception
+     * date: it is held to the budget all the same. Only what the box held
+     * before its first read is exempt.
+     */
+    public function testANewArrivalReadADayLateIsStillHeldToTheBudget(): void
+    {
+        $quota = $this->countingQuota(['inbound_mail_sender_daily_mb' => '1']);
+        $this->preloadStoredBytes('jeanne@example.be', 1024 * 1024, '2027-07-12 08:00:00');
+        $this->service = $this->syncServiceWith($this->uploads(), $quota);
+        $this->sync();
+        $this->addMessageWithAttachment(
+            10,
+            'tard@b',
+            self::pdfBytes(),
+            'contrat.pdf',
+            new \DateTimeImmutable('2027-07-10 09:00:00')
+        );
+
+        $this->sync();
+
+        $message = $this->onlyMessage('tard@b');
+        $this->assertSame('2027-07-10 09:00:00', $message->receivedAt?->format('Y-m-d H:i:s'));
+        $this->assertSame(AttachmentOmission::INTAKE_BUDGET, $message->omittedAttachments[0]->reason);
+    }
+
+    /**
+     * The reviewer's case: a pass two days behind, nothing charged yet, one
+     * sender's attachments read one after the other. Each is charged as it
+     * is written, so the ones past the budget are omitted.
+     */
+    public function testLateArrivalsFromOneSenderAreChargedAsTheyAreWritten(): void
+    {
+        $quota = $this->countingQuota(['inbound_mail_sender_daily_mb' => '1']);
+        $this->service = $this->syncServiceWith($this->uploads(), $quota);
+        $this->sync();
+        foreach ([10, 11, 12] as $uid) {
+            $this->addMessageWithAttachment(
+                $uid,
+                'tard-' . $uid . '@b',
+                // Distinct bytes, or the copies would deduplicate for free.
+                self::pdfBytes() . str_repeat('%', 450 * 1024) . $uid,
+                'scan.pdf',
+                new \DateTimeImmutable('2027-07-10 09:00:00')
+            );
+        }
+
+        $this->sync();
+
+        $kept = array_map(
+            fn(int $uid): int => count($this->onlyMessage('tard-' . $uid . '@b')->attachments),
+            [10, 11, 12]
+        );
+        $this->assertSame([1, 1, 0], $kept);
+        $this->assertSame(
+            AttachmentOmission::INTAKE_BUDGET,
+            $this->onlyMessage('tard-12@b')->omittedAttachments[0]->reason
+        );
+    }
+
+    /**
+     * What the box already held when it was first read is its history: no
+     * sender can add to it, and today's traffic does not hold it back.
+     */
+    public function testAFirstReadsHistoryIsNotHeldToTheBudget(): void
+    {
+        $quota = $this->countingQuota(['inbound_mail_sender_daily_mb' => '1']);
+        $this->preloadStoredBytes('jeanne@example.be', 1024 * 1024, '2027-07-12 08:00:00');
+        $this->service = $this->syncServiceWith($this->uploads(), $quota);
+        $this->addMessageWithPdf(10);
+
+        $this->sync();
+
+        $this->assertCount(1, $this->onlyMessage('pdf@b')->attachments);
+        $this->assertSame(
+            1024 * 1024,
+            $this->messageRepository->intakeBytesChargedSince(
+                $this->mailboxId,
+                new \DateTimeImmutable('2027-07-11 10:00:00')
+            ),
+            'the history is not charged either: only the preloaded megabyte counts'
+        );
+    }
+
+    private function addDatedMessage(int $uid, string $date, ?\DateTimeImmutable $receivedAt): void
+    {
+        $this->client->addRawMessage('INBOX', $uid, InboundMailTestHelper::rawMessage([
+            'From' => 'Jeanne Martin <jeanne@example.be>',
+            'To' => 'locations@unite.be',
+            'Subject' => 'Daté',
+            'Message-ID' => '<date-' . $uid . '@example.be>',
+            'Date' => $date,
+            'Content-Type' => 'text/plain; charset=UTF-8',
+        ], 'Bonjour'), $receivedAt);
+    }
+
+    private function addMessageWithAttachments(int $uid, string $messageId, int $count): void
+    {
+        $lines = [
+            'From: Jeanne Martin <jeanne@example.be>',
+            'Subject: Documents',
+            'Message-ID: <' . $messageId . '>',
+            'Date: Mon, 12 Jul 2027 09:30:00 +0200',
+            'Content-Type: multipart/mixed; boundary="frontier"',
+            '',
+            '--frontier',
+            'Content-Type: text/plain',
+            '',
+            'Voici les documents.',
+        ];
+        for ($i = 1; $i <= $count; $i++) {
+            array_push(
+                $lines,
+                '--frontier',
+                'Content-Type: application/pdf',
+                'Content-Disposition: attachment; filename="document-' . $i . '.pdf"',
+                'Content-Transfer-Encoding: base64',
+                '',
+                base64_encode(self::pdfBytes() . '%' . $i . "\n")
+            );
+        }
+        $lines[] = '--frontier--';
+        $this->client->addRawMessage('INBOX', $uid, implode("\r\n", $lines));
+    }
+
+    /** A message already stored, from $from, holding $bytes of kept file. */
+    private function preloadStoredBytes(string $from, int $bytes, string $receivedAt): int
+    {
+        static $uid = 5000;
+        $id = $this->messageRepository->create(
+            mailboxId: $this->mailboxId,
+            folder: 'INBOX',
+            uidValidity: 1,
+            imapUid: ++$uid,
+            messageId: 'stock-' . $uid . '@example.be',
+            inReplyTo: null,
+            subject: 'Déjà là',
+            fromEmail: $from,
+            fromName: null,
+            bodyText: 'Bonjour',
+            bodyHtml: '',
+            sentAt: new \DateTimeImmutable($receivedAt),
+            receivedAt: new \DateTimeImmutable($receivedAt)
+        );
+        $this->messageRepository->addAttachment(
+            $id,
+            9000 + $uid,
+            'stock.pdf',
+            'application/pdf',
+            $bytes,
+            str_repeat('s', 60) . $uid,
+            // Charged when it was written, as a new arrival of that time.
+            new \DateTimeImmutable($receivedAt)
+        );
+
+        return $id;
+    }
+
+    /**
+     * A quota service that counts its emergency purges.
+     *
+     * @param array<string, string> $values setting key => value
+     */
+    private function countingQuota(array $values): \Modules\InboundMail\Service\StorageQuotaService
+    {
+        $settings = new \Core\Config\SettingService(new \Core\Config\SettingRepository($this->pdo));
+        foreach ($values as $key => $value) {
+            $settings->register($key, '0', 'number', 'Réglage', 'Réglage', 'inbound_mail');
+            $settings->set($key, $value, 'inbound_mail');
+        }
+
+        return new class ($this->messageRepository, $settings) extends StorageQuotaService {
+            public int $purges = 0;
+
+            public function handleOverQuota(\Closure $deleteMessage, \DateTimeImmutable $now): int
+            {
+                $this->purges++;
+
+                return parent::handleOverQuota($deleteMessage, $now);
+            }
+        };
+    }
+
+    private function uploads(): UploadHandler
+    {
+        return new UploadHandler(new FileRepository($this->pdo), $this->storagePath);
+    }
+
+    private function onlyMessage(?string $messageId = null): InboundMessage
+    {
+        $id = $messageId === null
+            ? (int) $this->pdo->query('SELECT MAX(id) FROM inbound_messages')->fetchColumn()
+            : $this->messageRepository->findIdByMessageId($this->mailboxId, $messageId);
+        $message = $id === null ? null : $this->messageRepository->findAnyForAnalysis($id);
+        $this->assertNotNull($message);
+
+        return $message;
+    }
+
     private function syncServiceWith(
         UploadHandler $uploads,
-        ?\Modules\InboundMail\Service\StorageQuotaService $quota = null
+        ?\Modules\InboundMail\Service\StorageQuotaService $quota = null,
+        ?JournalService $journal = null
     ): MailboxSyncService {
         $factory = new MailboxClientFactory();
         $factory->register(ProviderType::FAKE, $this->client);
@@ -1539,7 +1897,8 @@ class MailboxSyncServiceTest extends TestCase
             $factory,
             new AnalysisResultApplier($this->messageRepository),
             $uploads,
-            $quota
+            $quota,
+            journal: $journal
         );
     }
 

@@ -799,18 +799,44 @@ class InboundMessageLinkTest extends TestCase
     /**
      * A stored message says when it was RECEIVED (#1526), apart from the
      * `Date:` header its sender wrote: a consumer asking « who was this
-     * sender on the day » asks it of the reception.
+     * sender on the day » asks it of the reception — the server's, since
+     * #1534.
      */
     public function testAStoredMessageCarriesItsReceptionApartFromItsDateHeader(): void
     {
         $id = $this->storeMessage('antidate@example.be');
-        $this->pdo->prepare("UPDATE inbound_messages SET created_at = '2027-10-03 08:15:00' WHERE id = ?")->execute([$id]);
+        $this->pdo->prepare("UPDATE inbound_messages SET received_at = '2027-10-03 08:15:00' WHERE id = ?")
+            ->execute([$id]);
 
         $message = $this->messages->findAnyForAnalysis($id);
 
         $this->assertNotNull($message);
         $this->assertSame('2027-07-12 09:30:00', $message->sentAt->format('Y-m-d H:i:s'));
         $this->assertSame('2027-10-03 08:15:00', $message->receivedAt?->format('Y-m-d H:i:s'));
+    }
+
+    /**
+     * A row stored before `received_at` existed reads its storing time
+     * until the reprise dates it with that same time (#1534) — never the
+     * sender's `Date:`.
+     */
+    public function testARowStoredBeforeTheReceptionDateReadsAndIsBackfilledWithItsStoringTime(): void
+    {
+        $id = $this->storeMessage('ancien@example.be');
+        $this->pdo->prepare(
+            "UPDATE inbound_messages SET received_at = NULL, created_at = '2027-10-03 08:15:00' WHERE id = ?"
+        )->execute([$id]);
+
+        $this->assertSame(
+            '2027-10-03 08:15:00',
+            $this->messages->findAnyForAnalysis($id)?->receivedAt?->format('Y-m-d H:i:s')
+        );
+
+        $this->assertSame(1, $this->messages->backfillReceivedAt());
+        $this->assertSame(0, $this->messages->backfillReceivedAt(), 'A second run finds nothing left to date.');
+        $stmt = $this->pdo->prepare('SELECT received_at FROM inbound_messages WHERE id = ?');
+        $stmt->execute([$id]);
+        $this->assertSame('2027-10-03 08:15:00', $stmt->fetchColumn());
     }
 
     private function storeMessageWithHtml(string $html): int

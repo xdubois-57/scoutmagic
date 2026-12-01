@@ -42,13 +42,20 @@ class GeneralMailboxService
     public function __construct(
         private InboundMessageRepository $messages,
         private InboundMailboxRepository $mailboxes,
-        private MessageConsumerRegistry $consumers
+        private MessageConsumerRegistry $consumers,
+        /**
+         * What « Supprimer ce message » goes through (issue #1534), wired
+         * by the composition root with the file storage — which is what
+         * removes the bytes and hands a shared file to the message that
+         * still holds it. Required, so no path here can build one without.
+         */
+        private StoredMessageRemover $remover
     ) {
     }
 
     /**
      * @param array{mailbox_id?: int|null, association?: string, include_bulk?: bool} $filters
-     * @param array{sent_at: string, id: int}|null $after
+     * @param array{received_at: string, id: int}|null $after
      * @return array{messages: InboundMessage[], next_cursor: string|null}
      */
     public function page(array $filters, ?array $after): array
@@ -71,7 +78,7 @@ class GeneralMailboxService
      * The cursor as it travels through a URL: the pair the ORDER BY uses,
      * and nothing else.
      *
-     * Not a message id alone, and not an offset. `sent_at` alone would skip
+     * Not a message id alone, and not an offset. `received_at` alone would skip
      * every message sharing a second with the last one shown — a mailing
      * list delivering a batch does that routinely — and an offset makes the
      * page slower the further back somebody reads.
@@ -105,11 +112,14 @@ class GeneralMailboxService
 
     public static function encodeCursor(InboundMessage $message): string
     {
-        return $message->sentAt->format('Y-m-d H:i:s') . '|' . $message->id;
+        // The reception date the listing is ordered by (issue #1534); a
+        // message not read from storage has none, and its sending date is
+        // then the only one there is.
+        return ($message->receivedAt ?? $message->sentAt)->format('Y-m-d H:i:s') . '|' . $message->id;
     }
 
     /**
-     * @return array{sent_at: string, id: int}|null
+     * @return array{received_at: string, id: int}|null
      */
     public static function decodeCursor(string $raw): ?array
     {
@@ -117,7 +127,25 @@ class GeneralMailboxService
             return null;
         }
 
-        return ['sent_at' => $matches[1], 'id' => (int) $matches[2]];
+        return ['received_at' => $matches[1], 'id' => (int) $matches[2]];
+    }
+
+    /**
+     * Delete a message nothing points at, and its files (issue #1534).
+     *
+     * The chef d'unité's own remedy against mail nobody wants — a flood, a
+     * spam the filters missed — where until now the only one was to raise
+     * the quota and wait for the retention. Only a message with no
+     * association and no proposition still standing: one that is filed
+     * somewhere belongs to that module's object, and is detached first,
+     * on purpose, by somebody who can see what it is filed under.
+     *
+     * The original stays in the remote mailbox: this module never writes
+     * there.
+     */
+    public function deleteUnclaimed(int $messageId): bool
+    {
+        return $this->remover->removeUnclaimed($messageId);
     }
 
     public function find(int $messageId): ?InboundMessage

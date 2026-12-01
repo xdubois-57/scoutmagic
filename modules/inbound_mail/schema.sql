@@ -185,7 +185,20 @@ CREATE TABLE IF NOT EXISTS inbound_messages (
     -- support-package collectors declare theirs.
     raw_headers_encrypted BLOB NULL,
 
+    -- The sender's own `Date:` header: shown as « envoyé le », and never
+    -- used to decide anything (issue #1534). Anybody can write 2090 there.
     sent_at DATETIME NOT NULL,
+    -- When the mail server received the message: IMAP `INTERNALDATE`,
+    -- never later than the synchronisation that read it, or that
+    -- synchronisation's clock when the server gave none (issue #1534).
+    -- Retention, the quota's emergency purge, the intake budget and every
+    -- listing go by this date, because the sender does not write it.
+    --
+    -- Nullable only for the rows stored before it existed: the reprise in
+    -- `public/index.php` (`InboundMessageRepository::backfillReceivedAt()`)
+    -- fills them from `created_at`, and the nightly purge runs it again
+    -- before it reads, so no row is ever judged on a NULL.
+    received_at DATETIME NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     -- Automatic mail: a newsletter, a bounce, an acknowledgement, spam.
@@ -261,10 +274,20 @@ CREATE TABLE IF NOT EXISTS inbound_messages (
     -- name only: redefining the old idx_message_dedup in place would have
     -- been a silent no-op on every installed site (§10).
     UNIQUE INDEX idx_message_box_dedup (mailbox_id, message_id_blind_index),
-    -- The general mailbox lists by sent_at descending and pages by cursor
-    -- (A13) — never OFFSET, on a table that grows indefinitely.
+    -- The general mailbox pages by cursor (A13) — never OFFSET, on a
+    -- table that grows indefinitely. It listed by sent_at until issue
+    -- #1534; it lists by received_at now (the indexes below).
     INDEX idx_message_sent (sent_at),
     INDEX idx_message_box_sent (mailbox_id, sent_at),
+    -- The same two on the reception date, which is what the listing,
+    -- retention and the quota read since issue #1534. The two above stay
+    -- until a release drops them: an index removed here is not removed
+    -- from an installed site (§10).
+    INDEX idx_message_received (received_at),
+    INDEX idx_message_box_received (mailbox_id, received_at),
+    -- The intake budget (issue #1534): bytes one sender had stored in one
+    -- box over the last day.
+    INDEX idx_message_box_sender_received (mailbox_id, from_email_blind_index, received_at),
     INDEX idx_message_thread (mailbox_id, message_id_blind_index),
     CONSTRAINT fk_message_mailbox FOREIGN KEY (mailbox_id) REFERENCES inbound_mailboxes(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -443,9 +466,22 @@ CREATE TABLE IF NOT EXISTS inbound_message_attachments (
     -- naming it and the retention purge cannot delete a booking's signed
     -- contract along with the email it arrived in.
     omission_reason VARCHAR(20) NULL,
+    -- When this row's bytes were charged to the intake budget (issue
+    -- #1534): the moment of the synchronisation that wrote the file, for a
+    -- new arrival only. NULL for everything the budget does not count — a
+    -- copy deduplicated onto a file already held, mail the box sent, a
+    -- first read's history, an omitted file. Counted by its own clock
+    -- rather than the message's reception date, so a pass running a day
+    -- behind still charges what it writes today.
+    intake_charged_at DATETIME NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_attachment_message (message_id),
     INDEX idx_attachment_hash (content_hash),
+    -- Who else holds a file (issue #1534): the emergency purge takes only
+    -- what frees bytes, and the intake budget charges a file to the
+    -- message that first wrote it.
+    INDEX idx_attachment_file (file_id),
+    INDEX idx_attachment_intake (intake_charged_at),
     CONSTRAINT fk_attachment_message FOREIGN KEY (message_id) REFERENCES inbound_messages(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

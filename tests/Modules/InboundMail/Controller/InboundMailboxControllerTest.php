@@ -20,6 +20,7 @@ use Modules\InboundMail\Repository\InboundMessageRepository;
 use Modules\InboundMail\Service\GeneralMailboxService;
 use Modules\InboundMail\Service\InboundMailService;
 use Modules\InboundMail\Service\MessageConsumerRegistry;
+use Modules\InboundMail\Service\StoredMessageRemover;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\InboundMail\FakeDirectoryConsumer;
@@ -63,7 +64,12 @@ class InboundMailboxControllerTest extends TestCase
         $registry = new MessageConsumerRegistry();
         $registry->register(new FakeMessageConsumer('rental'));
 
-        $this->mailbox = new GeneralMailboxService($this->messages, $mailboxes, $registry);
+        $this->mailbox = new GeneralMailboxService(
+            $this->messages,
+            $mailboxes,
+            $registry,
+            new StoredMessageRemover($this->messages)
+        );
 
         $this->controller = new InboundMailboxController(
             $this->twig(),
@@ -261,7 +267,12 @@ class InboundMailboxControllerTest extends TestCase
 
         $controller = new InboundMailboxController(
             $this->twig(),
-            new GeneralMailboxService($this->messages, $mailboxes, $registry),
+            new GeneralMailboxService(
+                $this->messages,
+                $mailboxes,
+                $registry,
+                new StoredMessageRemover($this->messages)
+            ),
             new InboundMailService($this->messages, $mailboxes, new FileRepository($this->pdo), $registry),
             $registry,
             new JournalService(new JournalRepository($this->pdo))
@@ -378,6 +389,259 @@ class InboundMailboxControllerTest extends TestCase
         $this->controller->detach($request, ['id' => (string) $id]);
 
         $this->assertCount(1, $this->messages->findLinksForMessage($id));
+    }
+
+    // ── « Supprimer ce message » (issue #1534) ──────────────────────────
+
+    /**
+     * The chief's own remedy against a flood: a message nothing points at
+     * goes now, with its files, and the journal names it by id and its
+     * author, never by sender or subject.
+     */
+    public function testTheChiefDeletesAMessageNothingPointsAtWithItsFiles(): void
+    {
+        $storage = sys_get_temp_dir() . '/inbound-delete-' . bin2hex(random_bytes(6));
+        mkdir($storage, 0777, true);
+        $files = new FileRepository($this->pdo);
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $fileStorage = new \Core\File\EncryptedFileStorageService($files, $encryption, $storage);
+        $registry = new MessageConsumerRegistry();
+        $controller = new InboundMailboxController(
+            $this->twig(),
+            new GeneralMailboxService(
+                $this->messages,
+                $this->mailboxes,
+                $registry,
+                new StoredMessageRemover($this->messages, $fileStorage)
+            ),
+            new InboundMailService($this->messages, $this->mailboxes, $files, $registry),
+            $registry,
+            new JournalService(new JournalRepository($this->pdo))
+        );
+        $id = $this->store('inondation@x');
+        $fileId = $fileStorage->store(
+            '%PDF-1.4 inondation',
+            'application/pdf',
+            'f.pdf',
+            'inbound_mail/attachments',
+            'intendant',
+            'inbound_mail'
+        );
+        $path = $storage . '/' . $files->findById($fileId)?->relativePath;
+        $this->messages->addAttachment($id, $fileId, 'f.pdf', 'application/pdf', 19, 'h');
+        $this->assertFileExists($path);
+
+        $response = $this->post('delete', $id, [], $controller);
+
+        $this->assertSame('/courrier', $response->getHeaders()['Location'] ?? null);
+        $this->assertNull($this->mailbox->find($id));
+        $this->assertNull($files->findById($fileId));
+        $this->assertFileDoesNotExist($path);
+
+        $entry = $this->pdo->query(
+            "SELECT * FROM event_log WHERE event_type = 'inbound_message_deleted'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($entry);
+        $this->assertSame(7, (int) $entry['user_account_id']);
+        $row = (string) json_encode($entry, JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString((string) $id, $row);
+        $this->assertStringNotContainsString('jeanne', $row);
+        $this->assertStringNotContainsString('Sujet', $row);
+
+        @rmdir($storage . '/inbound_mail/attachments');
+        @rmdir($storage . '/inbound_mail');
+        @rmdir($storage);
+    }
+
+    /**
+     * A file the deleted message shares with a message still filed stays,
+     * and its ownership moves to that message: the access check asks the
+     * owner's associations, and a gone owner has none (issue #1534).
+     */
+    public function testASharedFileStaysAndPassesToTheMessageStillHoldingIt(): void
+    {
+        $storage = sys_get_temp_dir() . '/inbound-share-' . bin2hex(random_bytes(6));
+        mkdir($storage, 0777, true);
+        $files = new FileRepository($this->pdo);
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $fileStorage = new \Core\File\EncryptedFileStorageService($files, $encryption, $storage);
+        $registry = new MessageConsumerRegistry();
+        $controller = new InboundMailboxController(
+            $this->twig(),
+            new GeneralMailboxService(
+                $this->messages,
+                $this->mailboxes,
+                $registry,
+                new StoredMessageRemover($this->messages, $fileStorage)
+            ),
+            new InboundMailService($this->messages, $this->mailboxes, $files, $registry),
+            $registry,
+            new JournalService(new JournalRepository($this->pdo))
+        );
+        $first = $this->store('premier@x');
+        $kept = $this->store('classe@x');
+        $this->messages->addLink($kept, 'rental', 'LOC-1', LinkOrigin::REFERENCE);
+        $fileId = $fileStorage->store(
+            '%PDF-1.4 partagé',
+            'application/pdf',
+            'f.pdf',
+            'inbound_mail/attachments',
+            'intendant',
+            'inbound_mail',
+            null,
+            null,
+            'inbound_message',
+            $first
+        );
+        $this->messages->addAttachment($first, $fileId, 'f.pdf', 'application/pdf', 16, 'h');
+        $this->messages->addAttachment($kept, $fileId, 'f.pdf', 'application/pdf', 16, 'h');
+
+        $this->post('delete', $first, [], $controller);
+
+        $this->assertNull($this->mailbox->find($first));
+        $file = $files->findById($fileId);
+        $this->assertNotNull($file, 'the other message still carries it');
+        $this->assertSame('inbound_message', $file->ownerType);
+        $this->assertSame($kept, $file->ownerId);
+
+        $fileStorage->delete($fileId);
+        @rmdir($storage . '/inbound_mail/attachments');
+        @rmdir($storage . '/inbound_mail');
+        @rmdir($storage);
+    }
+
+    /**
+     * A second press — a double click, or another chief first — finds the
+     * message gone: it says so, and does not claim an association.
+     */
+    public function testDeletingAMessageAlreadyGoneSaysSo(): void
+    {
+        $id = $this->store('m@x');
+        $this->post('delete', $id, []);
+        \Core\Http\FlashMessage::get();
+
+        $response = $this->post('delete', $id, []);
+
+        $this->assertSame('/courrier', $response->getHeaders()['Location'] ?? null);
+        $flash = json_encode(\Core\Http\FlashMessage::get(), JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString('déjà été supprimé', (string) $flash);
+        $this->assertStringNotContainsString('rattaché', (string) $flash);
+    }
+
+    /**
+     * A message filed somewhere is detached first, on purpose, by somebody
+     * who sees what it is filed under — and one a module still proposes
+     * waits for that answer.
+     */
+    public function testAMessageThatSomethingPointsAtIsNotDeleted(): void
+    {
+        $linked = $this->store('linked@x');
+        $this->messages->addLink($linked, 'rental', 'LOC-1', LinkOrigin::REFERENCE);
+        $proposed = $this->store('proposed@x');
+        $this->addCandidate($proposed);
+
+        $response = $this->post('delete', $linked, []);
+        $this->post('delete', $proposed, []);
+
+        $this->assertSame('/courrier/' . $linked, $response->getHeaders()['Location'] ?? null);
+        $this->assertNotNull($this->mailbox->find($linked));
+        $this->assertNotNull($this->mailbox->find($proposed));
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'inbound_message_deleted'")
+                ->fetchColumn()
+        );
+    }
+
+    public function testADeletionWithoutAValidTokenDeletesNothing(): void
+    {
+        $id = $this->store('m@x');
+
+        $this->controller->delete(new Request('POST', '/courrier/' . $id . '/suppression', [], [
+            '_csrf_token' => 'pas-le-bon',
+        ], [], []), ['id' => (string) $id]);
+
+        $this->assertNotNull($this->mailbox->find($id));
+    }
+
+    public function testTheDeleteButtonIsOfferedOnlyWhereNothingPointsAtTheMessage(): void
+    {
+        $bare = $this->store('bare@x');
+        $linked = $this->store('linked@x');
+        $this->messages->addLink($linked, 'rental', 'LOC-1', LinkOrigin::REFERENCE);
+        $proposed = $this->store('proposed@x');
+        $this->addCandidate($proposed);
+
+        $this->assertStringContainsString('/courrier/' . $bare . '/suppression', $this->show($bare));
+        $this->assertStringNotContainsString('/suppression', $this->show($linked));
+        $this->assertStringNotContainsString('/suppression', $this->show($proposed));
+    }
+
+    /** The page says when the message was sent AND when it was received. */
+    public function testTheMessageShowsItsDeclaredSendingAndItsReception(): void
+    {
+        $id = $this->messages->create(
+            mailboxId: $this->mailboxId,
+            folder: 'INBOX',
+            uidValidity: 1,
+            imapUid: 999,
+            messageId: 'futur@x',
+            inReplyTo: null,
+            subject: 'Sujet',
+            fromEmail: 'jeanne@example.be',
+            fromName: 'Jeanne Martin',
+            bodyText: 'Bonjour',
+            bodyHtml: '',
+            sentAt: new \DateTimeImmutable('2090-01-01 09:30:00'),
+            receivedAt: new \DateTimeImmutable('2027-07-12 09:31:00')
+        );
+
+        $body = html_entity_decode($this->show($id));
+
+        $this->assertStringContainsString('envoyé le 01/01/2090', $body);
+        $this->assertStringContainsString('reçu le 12/07/2027', $body);
+    }
+
+    /**
+     * « Courrier reçu » lists by reception: a message its sender dated
+     * 2090 is not pinned to the top for ever.
+     */
+    public function testTheListIsOrderedByReceptionNotByTheSendersDate(): void
+    {
+        $future = $this->messages->create(
+            mailboxId: $this->mailboxId,
+            folder: 'INBOX',
+            uidValidity: 1,
+            imapUid: 998,
+            messageId: 'futur@x',
+            inReplyTo: null,
+            subject: 'Sujet',
+            fromEmail: 'jeanne@example.be',
+            fromName: null,
+            bodyText: 'Bonjour',
+            bodyHtml: '',
+            sentAt: new \DateTimeImmutable('2090-01-01 09:30:00'),
+            receivedAt: new \DateTimeImmutable('2027-07-10 09:30:00')
+        );
+        $recent = $this->messages->create(
+            mailboxId: $this->mailboxId,
+            folder: 'INBOX',
+            uidValidity: 1,
+            imapUid: 997,
+            messageId: 'recent@x',
+            inReplyTo: null,
+            subject: 'Sujet',
+            fromEmail: 'jeanne@example.be',
+            fromName: null,
+            bodyText: 'Bonjour',
+            bodyHtml: '',
+            sentAt: new \DateTimeImmutable('2027-07-12 09:30:00'),
+            receivedAt: new \DateTimeImmutable('2027-07-12 09:31:00')
+        );
+
+        $ids = array_map(static fn($m): int => $m->id, $this->mailbox->page([], null)['messages']);
+
+        $this->assertSame([$recent, $future], $ids);
     }
 
     // ── The journal ─────────────────────────────────────────────────────
@@ -667,7 +931,12 @@ class InboundMailboxControllerTest extends TestCase
 
         return new InboundMailboxController(
             $this->twig(),
-            new GeneralMailboxService($this->messages, $this->mailboxes, $registry),
+            new GeneralMailboxService(
+                $this->messages,
+                $this->mailboxes,
+                $registry,
+                new StoredMessageRemover($this->messages)
+            ),
             new InboundMailService($this->messages, $this->mailboxes, new FileRepository($this->pdo), $registry),
             $registry,
             new JournalService(new JournalRepository($this->pdo))

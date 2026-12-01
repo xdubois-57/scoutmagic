@@ -266,10 +266,10 @@ class RetentionAndQuotaTest extends TestCase
         $this->assertSame(0, $this->messages->totalStoredBytes());
     }
 
-    public function testGoingOverQuotaPurgesTheOldestUnclaimedAndAlertsOnceADay(): void
+    public function testGoingOverQuotaPurgesWhatNothingPointsAtAndAlertsOnceADay(): void
     {
-        $this->storeMessage('old@example.be', '-1 day');
-        $kept = $this->storeMessage('kept@example.be', '-1 day');
+        $this->storeHeavy('old@example.be', '-10 days', 1.2, 1);
+        $kept = $this->storeHeavy('kept@example.be', '-10 days', 0.5, 2);
         $this->messages->addLink($kept, 'rental', 'LOC-1', LinkOrigin::REFERENCE);
 
         $alerts = 0;
@@ -311,7 +311,7 @@ class RetentionAndQuotaTest extends TestCase
      */
     public function testAnAlertThatCannotBeSentIsRetriedRatherThanCountedAsSent(): void
     {
-        $this->storeMessage('old@example.be', '-1 day');
+        $this->storeHeavy('old@example.be', '-10 days', 2, 1);
         $attempts = 0;
         $settings = $this->settingsWith([
             ['inbound_mail', StorageQuotaService::SETTING_QUOTA_MB, '1'],
@@ -348,6 +348,244 @@ class RetentionAndQuotaTest extends TestCase
         $quota->handleOverQuota(static function (int $id): void {
         }, $this->now->modify('+1 hour'));
         $this->assertSame(2, $attempts, 'so the next event the same day tries again');
+    }
+
+    // ── Issue #1534: the reception date and the emergency purge ────────
+
+    /**
+     * A sender who dates a message 2090 used to buy it eternal storage:
+     * retention measured « older than » the sender's own date never
+     * reached it. It is the server's reception that counts.
+     */
+    public function testAMessageDatedInTheFutureGoesNinetyDaysAfterItsReception(): void
+    {
+        $future = $this->storeMessage('2090@example.be', '-100 days', new \DateTimeImmutable('2090-01-01 00:00:00'));
+
+        $this->assertSame(1, $this->runPurge());
+        $this->assertNull($this->messages->findAnyForAnalysis($future));
+    }
+
+    /**
+     * And one dated 2001 used to be purged the night it arrived, before
+     * anybody read it.
+     */
+    public function testABackdatedMessageIsKeptNinetyDaysFromItsReception(): void
+    {
+        $backdated = $this->storeMessage('2001@example.be', '-89 days', new \DateTimeImmutable('2001-01-01 00:00:00'));
+
+        $this->assertSame(0, $this->runPurge());
+        $this->assertNotNull($this->messages->findAnyForAnalysis($backdated));
+        $this->assertSame(1, $this->runPurge($this->now->modify('+2 days')));
+    }
+
+    /**
+     * A row stored before `received_at` existed is judged on its storing
+     * time — the nightly purge dates it first — never on the sender's
+     * date, and never skipped for good.
+     */
+    public function testARowStoredBeforeTheReceptionDateIsDatedThenJudged(): void
+    {
+        $id = $this->storeMessage('ancien@example.be', '-1 day', new \DateTimeImmutable('2090-01-01 00:00:00'));
+        $this->pdo->prepare('UPDATE inbound_messages SET received_at = NULL, created_at = ? WHERE id = ?')
+            ->execute([$this->now->modify('-100 days')->format('Y-m-d H:i:s'), $id]);
+
+        $this->assertSame([], $this->messages->findPurgeableMessageIds($this->now, 90, 10), 'never judged on a NULL');
+        $this->assertSame(1, $this->runPurge());
+        $this->assertNull($this->messages->findAnyForAnalysis($id));
+    }
+
+    /**
+     * The audit's reproduction: two of the unit's messages and a flood
+     * dated 2090. The purge used to take the unit's oldest first and the
+     * flood last; it takes the heaviest, whatever the sender wrote.
+     */
+    public function testTheEmergencyPurgeTakesTheHeaviestBeforeTheUnitsLightMail(): void
+    {
+        $unitA = $this->storeHeavy('unit-a@example.be', '-20 days', 0.5, 1);
+        $unitB = $this->storeHeavy('unit-b@example.be', '-15 days', 0.5, 2);
+        $flood = $this->storeHeavy(
+            'flood@example.be',
+            '-5 days',
+            9,
+            3,
+            new \DateTimeImmutable('2090-01-01 00:00:00'),
+            'flood@example.org'
+        );
+
+        $deleted = $this->emergencyPurge($this->quotaWith('8'));
+
+        $this->assertSame([$flood], $deleted);
+        $this->assertNotNull($this->messages->findAnyForAnalysis($unitA));
+        $this->assertNotNull($this->messages->findAnyForAnalysis($unitB));
+    }
+
+    /**
+     * It stops once the total is back under 90 % of the quota — not one
+     * message per refusal, and not the fifty the batch would allow.
+     */
+    public function testTheEmergencyPurgeStopsOnceBackUnderNinetyPercent(): void
+    {
+        $heaviest = $this->storeHeavy('a@example.be', '-10 days', 3, 1);
+        $this->storeHeavy('b@example.be', '-11 days', 2, 2);
+        $this->storeHeavy('c@example.be', '-12 days', 2, 3);
+        $oldest = $this->storeHeavy('d@example.be', '-13 days', 2, 4);
+
+        // 9 Mo stored, quota 8 Mo: 7.2 Mo is the target, 1.8 Mo to free.
+        $this->assertSame([$heaviest], $this->emergencyPurge($this->quotaWith('8')));
+
+        // 6 Mo left, quota 5 Mo: 4.5 Mo is the target, 1.5 Mo to free —
+        // one message, and between equals the oldest received.
+        $this->assertSame([$oldest], $this->emergencyPurge($this->quotaWith('5')));
+    }
+
+    /**
+     * Mail of the last days goes only once nothing older is left, even
+     * when it is the heavier.
+     */
+    public function testRecentMailGoesOnlyOnceNothingOlderIsLeft(): void
+    {
+        $recent = $this->storeHeavy('recent@example.be', '-1 day', 6, 1);
+        $older = $this->storeHeavy('older@example.be', '-10 days', 1, 2);
+
+        // 7 Mo stored, quota 6 Mo: 1.6 Mo to free. The older message
+        // frees 1 Mo, not enough — the recent one goes next.
+        $this->assertSame([$older, $recent], $this->emergencyPurge($this->quotaWith('6')));
+
+        $recentAgain = $this->storeHeavy('recent2@example.be', '-1 day', 6, 3);
+        $olderAgain = $this->storeHeavy('older2@example.be', '-10 days', 2, 4);
+
+        // 8 Mo, quota 8 Mo: 0.8 Mo to free, and the older one suffices.
+        $this->assertSame([$olderAgain], $this->emergencyPurge($this->quotaWith('8')));
+        $this->assertNotNull($this->messages->findAnyForAnalysis($recentAgain));
+    }
+
+    /**
+     * Deleting a message frees nothing when it holds no kept file, or only
+     * files another message also holds: losing it would be for nothing.
+     */
+    public function testTheEmergencyPurgeNeverTakesAMessageThatFreesNothing(): void
+    {
+        $bare = $this->storeMessage('bare@example.be', '-30 days');
+        $sharing = $this->storeHeavy('sharing@example.be', '-30 days', 5, 1);
+        $holder = $this->storeMessage('holder@example.be', '-1 day');
+        $this->messages->addAttachment($holder, 1, 'f.pdf', 'application/pdf', 5 * 1024 * 1024, 'hash-1');
+
+        $this->assertSame([], $this->emergencyPurge($this->quotaWith('1')));
+        $this->assertNotNull($this->messages->findAnyForAnalysis($bare));
+        $this->assertNotNull($this->messages->findAnyForAnalysis($sharing));
+    }
+
+    public function testUnderNinetyPercentTheEmergencyPurgeRemovesNothing(): void
+    {
+        $this->storeHeavy('a@example.be', '-30 days', 0.5, 1);
+
+        $this->assertSame([], $this->emergencyPurge($this->quotaWith('1')));
+    }
+
+    // ── Issue #1534: the intake budget ──────────────────────────────────
+
+    public function testASenderPastItsDailyBudgetIsRefusedAndAnotherIsNot(): void
+    {
+        $this->storeHeavy('a@example.be', '-2 hours', 0.8, 1, null, 'flood@example.org');
+        $quota = $this->budgetsWith('1', '10');
+
+        $this->assertFalse(
+            $quota->withinIntakeBudget(1, 'Flood@Example.org', 300 * 1024, $this->now),
+            'the same sender, whatever the case of its address'
+        );
+        $this->assertTrue($quota->withinIntakeBudget(1, 'jeanne@example.be', 300 * 1024, $this->now));
+        $this->assertTrue(
+            $quota->withinIntakeBudget(1, 'flood@example.org', 100 * 1024, $this->now),
+            'what still fits in the day passes'
+        );
+    }
+
+    /**
+     * A sender changes its address at will: the box's own budget is what
+     * bounds a flood spread over many of them.
+     */
+    public function testABoxPastItsDailyBudgetRefusesEverySender(): void
+    {
+        $this->storeHeavy('a@example.be', '-2 hours', 0.9, 1, null, 'one@example.org');
+        $this->storeHeavy('b@example.be', '-3 hours', 0.9, 2, null, 'two@example.org');
+        $quota = $this->budgetsWith('1', '2');
+
+        $this->assertFalse($quota->withinIntakeBudget(1, 'three@example.org', 300 * 1024, $this->now));
+        $this->assertTrue(
+            $quota->withinIntakeBudget(2, 'three@example.org', 300 * 1024, $this->now),
+            'another box has its own day'
+        );
+    }
+
+    /**
+     * The same document resent to several people costs the disk once,
+     * and its copies charge nobody's budget.
+     */
+    public function testADeduplicatedCopyIsNotChargedAgainToTheBudget(): void
+    {
+        $this->storeHeavy('a@example.be', '-2 hours', 0.6, 1, null, 'one@example.org');
+        $copy = $this->storeMessage('b@example.be', '-1 hour', null, 'two@example.org');
+        $this->messages->addAttachment($copy, 1, 'f.pdf', 'application/pdf', (int) (0.6 * 1024 * 1024), 'hash-1');
+        $quota = $this->budgetsWith('1', '1');
+
+        $this->assertTrue($quota->withinIntakeBudget(1, 'two@example.org', 300 * 1024, $this->now));
+        $this->assertTrue($quota->withinIntakeBudget(1, 'three@example.org', 300 * 1024, $this->now));
+    }
+
+    public function testMailTheBoxSentIsNotChargedToItsIncomingBudget(): void
+    {
+        // Written uncharged, as the synchronisation writes sent mail.
+        $sent = $this->storeHeavy('sent@example.be', '-1 hour', 0.9, 1, null, 'contact@unite.be', false);
+        $this->pdo->prepare("UPDATE inbound_messages SET direction = 'sent' WHERE id = ?")->execute([$sent]);
+
+        $this->assertTrue(
+            $this->budgetsWith('1', '1')->withinIntakeBudget(1, 'jeanne@example.be', 500 * 1024, $this->now)
+        );
+    }
+
+    /**
+     * What a pass writes today is charged today, whatever the message's
+     * reception date: a pass running two days behind still sees the bytes
+     * it just wrote.
+     */
+    public function testTheBudgetCountsByTheTimeOfTheWriteNotTheReception(): void
+    {
+        $id = $this->storeMessage('tard@example.be', '-3 days', null, 'flood@example.org');
+        $this->messages->addAttachment($id, 1, 'f.pdf', 'application/pdf', 900 * 1024, 'h', $this->now);
+
+        $this->assertFalse(
+            $this->budgetsWith('1', '10')->withinIntakeBudget(1, 'flood@example.org', 300 * 1024, $this->now)
+        );
+    }
+
+    public function testTheBudgetCountsTheLastDayOnly(): void
+    {
+        $this->storeHeavy('a@example.be', '-25 hours', 0.9, 1, null, 'flood@example.org');
+
+        $this->assertTrue(
+            $this->budgetsWith('1', '1')->withinIntakeBudget(1, 'flood@example.org', 500 * 1024, $this->now)
+        );
+    }
+
+    public function testABudgetOfZeroMeansNone(): void
+    {
+        $this->storeHeavy('a@example.be', '-1 hour', 50, 1, null, 'flood@example.org');
+
+        $this->assertTrue(
+            $this->budgetsWith('0', '0')->withinIntakeBudget(1, 'flood@example.org', 1024, $this->now)
+        );
+    }
+
+    public function testTheBudgetsDefaultToTwentyFiveAndOneHundredMegabytes(): void
+    {
+        $this->storeHeavy('a@example.be', '-1 hour', 24.5, 1, null, 'flood@example.org');
+        $quota = new StorageQuotaService($this->messages, new SettingService(new SettingRepository($this->pdo)));
+
+        $this->assertFalse($quota->withinIntakeBudget(1, 'flood@example.org', 1024 * 1024, $this->now));
+        $this->assertTrue($quota->withinIntakeBudget(1, 'other@example.org', 1024 * 1024, $this->now));
+
+        $this->storeHeavy('b@example.be', '-1 hour', 75, 2, null, 'second@example.org');
+        $this->assertFalse($quota->withinIntakeBudget(1, 'other@example.org', 1024 * 1024, $this->now));
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────
@@ -487,7 +725,8 @@ class RetentionAndQuotaTest extends TestCase
             fromName: null,
             bodyText: 'Bonjour',
             bodyHtml: '',
-            sentAt: (new \DateTimeImmutable())->modify($age)
+            sentAt: (new \DateTimeImmutable())->modify($age),
+            receivedAt: (new \DateTimeImmutable())->modify($age)
         );
     }
 
@@ -520,8 +759,16 @@ class RetentionAndQuotaTest extends TestCase
         $stmt->execute([$moduleId, $key, $value, '', 'text', 'Réglage', '']);
     }
 
-    private function storeMessage(string $messageId, string $age = '-1 day'): int
-    {
+    /**
+     * A message the server received $age before $this->now. Its `Date:`
+     * says the same unless $sentAt is given — the sender writes that one.
+     */
+    private function storeMessage(
+        string $messageId,
+        string $age = '-1 day',
+        ?\DateTimeImmutable $sentAt = null,
+        string $fromEmail = 'jeanne@example.be'
+    ): int {
         static $uid = 100;
 
         return $this->messages->create(
@@ -532,12 +779,56 @@ class RetentionAndQuotaTest extends TestCase
             messageId: $messageId,
             inReplyTo: null,
             subject: 'Sujet',
-            fromEmail: 'jeanne@example.be',
+            fromEmail: $fromEmail,
             fromName: null,
             bodyText: 'Bonjour',
             bodyHtml: '',
-            sentAt: $this->now->modify($age)
+            sentAt: $sentAt ?? $this->now->modify($age),
+            receivedAt: $this->now->modify($age)
         );
+    }
+
+    /** A message holding one kept file of $megabytes, file id $fileId. */
+    private function storeHeavy(
+        string $messageId,
+        string $age,
+        float $megabytes,
+        int $fileId,
+        ?\DateTimeImmutable $sentAt = null,
+        string $fromEmail = 'jeanne@example.be',
+        bool $charged = true
+    ): int {
+        $id = $this->storeMessage($messageId, $age, $sentAt, $fromEmail);
+        $bytes = (int) ($megabytes * 1024 * 1024);
+        $this->messages->addAttachment(
+            $id,
+            $fileId,
+            'f.pdf',
+            'application/pdf',
+            $bytes,
+            'hash-' . $fileId,
+            // Charged when the synchronisation wrote it, as a new arrival.
+            $charged ? $this->now->modify($age) : null
+        );
+
+        return $id;
+    }
+
+    /**
+     * The emergency purge as the synchronisation calls it, recording what
+     * it removed.
+     *
+     * @return int[] the ids removed, in order
+     */
+    private function emergencyPurge(StorageQuotaService $quota): array
+    {
+        $deleted = [];
+        $quota->handleOverQuota(function (int $id) use (&$deleted): void {
+            $deleted[] = $id;
+            $this->messages->deleteMessage($id);
+        }, $this->now);
+
+        return $deleted;
     }
 
     private function storeStoredBytes(int $bytes): void
@@ -562,6 +853,14 @@ class RetentionAndQuotaTest extends TestCase
         }
 
         return new SettingService(new SettingRepository($this->pdo));
+    }
+
+    private function budgetsWith(string $senderMegabytes, string $mailboxMegabytes): StorageQuotaService
+    {
+        return new StorageQuotaService($this->messages, $this->settingsWith([
+            ['inbound_mail', StorageQuotaService::SETTING_SENDER_DAILY_MB, $senderMegabytes],
+            ['inbound_mail', StorageQuotaService::SETTING_MAILBOX_DAILY_MB, $mailboxMegabytes],
+        ]));
     }
 
     private function quotaWith(string $megabytes, ?\Closure $alert = null): StorageQuotaService

@@ -35,6 +35,14 @@ enum AttachmentOmission: string
      */
     case QUOTA_EXCEEDED = 'quota_exceeded';
 
+    /**
+     * Its sender, or its box, had already stored the day's budget of
+     * attachments (issue #1534). Refused before the write, like the quota,
+     * but without the emergency purge: sending a lot must never be how
+     * somebody gets the unit's existing mail deleted.
+     */
+    case INTAKE_BUDGET = 'intake_budget';
+
     /** The write itself failed — a full disk, a permission, a bad temp file. */
     case STORAGE_ERROR = 'storage_error';
 
@@ -63,6 +71,7 @@ enum AttachmentOmission: string
             self::MIME_REJECTED => 'Type de fichier non accepté',
             self::IMAGE_UNREADABLE => 'Image illisible par ce serveur',
             self::QUOTA_EXCEEDED => 'Espace de stockage atteint',
+            self::INTAKE_BUDGET => 'Volume quotidien de pièces jointes atteint',
             self::STORAGE_ERROR => 'Échec de l\'enregistrement',
             self::RECLASSIFIED => 'Fichier classé dans un dossier',
         };

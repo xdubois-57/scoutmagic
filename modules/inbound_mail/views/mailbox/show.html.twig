@@ -6,8 +6,9 @@
 {% include 'partials/page_header.html.twig' with { title: message.subject ?: 'Sans objet' } only %}
 
 <p class="text-body-secondary">
-    {{ message.displayFrom }} · {{ message.sentAt|datetime_fr }} ·
-    reçu dans {{ mailboxes[message.mailboxId]|default('une boîte supprimée depuis') }}
+    {{ message.displayFrom }} · envoyé le {{ message.sentAt|datetime_fr }}
+    {%- if message.receivedAt %} · reçu le {{ message.receivedAt|datetime_fr }}{% endif %} ·
+    dans {{ mailboxes[message.mailboxId]|default('une boîte supprimée depuis') }}
     {% if message.isBulk %}<span class="badge text-bg-light">automatique</span>{% endif %}
     {% include '@inbound_mail/partials/sender_badge.html.twig' with { message: message } only %}
 </p>
@@ -163,6 +164,21 @@
             </div>
         </div>
     </form>
+{% endif %}
+
+{% if message.links is empty and candidates is empty %}
+    {# « Supprimer ce message » (issue #1534): only a message nothing
+       points at, which is what the server checks again. #}
+    <h2 class="h6 mt-4">Supprimer</h2>
+    <form method="post" action="/courrier/{{ message.id }}/suppression"
+          data-confirm="Supprimer définitivement ce message et ses pièces jointes ? L'original reste dans la boîte de messagerie.">
+        {{ csrf_field()|raw }}
+        <button type="submit" class="btn btn-sm btn-outline-danger">Supprimer ce message</button>
+    </form>
+    <p class="small text-body-secondary mt-2">
+        Le message et ses pièces jointes sont retirés du site. L'original reste dans la boîte de
+        messagerie, où ScoutMagic ne supprime jamais rien.
+    </p>
 {% endif %}
 {% endblock %}
 

@@ -839,7 +839,8 @@ class FinanceMessageConsumer implements
             ),
             mailboxDedicatedTo: $dedicated ? self::CONSUMER_ID : null,
             direction: $message->direction,
-            senderVerified: $message->senderVerified
+            senderVerified: $message->senderVerified,
+            receivedAt: $message->receivedAt
         );
     }
 

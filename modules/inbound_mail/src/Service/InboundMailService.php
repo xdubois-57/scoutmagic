@@ -1127,7 +1127,8 @@ class InboundMailService implements InboundMailInterface
             direction: $message->direction,
             // The verdict stored on arrival: the header block it came from
             // is usually gone by now (issue #1121).
-            senderVerified: $message->senderVerified
+            senderVerified: $message->senderVerified,
+            receivedAt: $message->receivedAt
         );
     }
 }

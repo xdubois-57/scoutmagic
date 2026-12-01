@@ -2,7 +2,7 @@
   "id": "inbound_mail",
   "name": "Courrier entrant",
   "description": "Relève les boîtes mail de l'unité et répartit les messages.",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "enabled_by_default": false,
   "routes": [
     {
@@ -94,6 +94,15 @@
       "method": "POST",
       "controller": "Modules\\InboundMail\\Controller\\InboundMailboxController",
       "action": "detach",
+      "menu": "espace_admin",
+      "role_min": "admin",
+      "label": ""
+    },
+    {
+      "path": "/courrier/{id}/suppression",
+      "method": "POST",
+      "controller": "Modules\\InboundMail\\Controller\\InboundMailboxController",
+      "action": "delete",
       "menu": "espace_admin",
       "role_min": "admin",
       "label": ""
@@ -232,7 +241,23 @@
       "default_value": "500",
       "type": "number",
       "label": "Espace maximal des pièces jointes entrantes (Mo)",
-      "description": "Protège l'hébergement entier, pas seulement ce module : une boîte très active peut remplir le disque du site et faire échouer tout le reste. Au-delà de cette limite, les pièces jointes ne sont plus enregistrées — le message, lui, est conservé et la pièce jointe est signalée comme non conservée —, les plus anciens messages sans association sont purgés, et le superadmin est averti au plus une fois par jour. 0 désactive la limite."
+      "description": "Protège l'hébergement entier, pas seulement ce module : une boîte très active peut remplir le disque du site et faire échouer tout le reste. Au-delà de cette limite, les pièces jointes ne sont plus enregistrées — le message, lui, est conservé et la pièce jointe est signalée comme non conservée. Une fois par relève, des messages sans association sont alors purgés jusqu'à redescendre sous 90 % de la limite, au plus 50 par relève : d'abord ceux reçus depuis plus de 3 jours, les plus lourds en premier. Le superadmin est averti au plus une fois par jour. 0 désactive la limite."
+    },
+    {
+      "key": "inbound_mail_sender_daily_mb",
+      "default_value": "25",
+      "type": "number",
+      "validation_regex": "^\\d{1,5}$",
+      "label": "Pièces jointes conservées par expéditeur et par jour (Mo)",
+      "description": "Au-delà de ce volume sur 24 heures, les pièces jointes d'un même expéditeur ne sont plus enregistrées : ses messages restent lisibles, et ce dépassement ne déclenche aucune purge. Empêche qu'un expéditeur remplisse l'espace de stockage et fasse ainsi supprimer le courrier de l'unité. 0 désactive ce plafond."
+    },
+    {
+      "key": "inbound_mail_mailbox_daily_mb",
+      "default_value": "100",
+      "type": "number",
+      "validation_regex": "^\\d{1,5}$",
+      "label": "Pièces jointes conservées par boîte et par jour (Mo)",
+      "description": "Même plafond, pour l'ensemble d'une boîte : un expéditeur peut changer d'adresse à chaque message, une boîte non. Le courrier déjà présent lors de la première relève d'une boîte n'est pas concerné. 0 désactive ce plafond."
     },
     {
       "key": "inbound_mail_quota_alerted_at",

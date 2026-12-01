@@ -14,6 +14,7 @@ use Modules\InboundMail\Mailbox\ProviderType;
 use Modules\InboundMail\Repository\InboundMailboxRepository;
 use Modules\InboundMail\Repository\InboundMessageRepository;
 use Modules\InboundMail\Service\GeneralMailboxService;
+use Modules\InboundMail\Service\StoredMessageRemover;
 use Modules\InboundMail\Service\InboundMailService;
 use Modules\InboundMail\Service\MessageConsumerRegistry;
 use PHPUnit\Framework\TestCase;
@@ -142,7 +143,12 @@ class BusinessTriageTest extends TestCase
         $proposed = $this->store('proposed@x', $this->sharedBox);
         $this->addCandidate($proposed, 'rental', 'LOC-1');
 
-        $staff = new GeneralMailboxService($this->messages, $this->mailboxes, $this->registry);
+        $staff = new GeneralMailboxService(
+            $this->messages,
+            $this->mailboxes,
+            $this->registry,
+            new StoredMessageRemover($this->messages)
+        );
         $this->assertTrue($staff->confirmCandidate($proposed, $this->candidateId($proposed), 7));
 
         $this->assertSame([$proposed], $this->ids($this->service->findForTriage('rental', ['LOC-1'])));
