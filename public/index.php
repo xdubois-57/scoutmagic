@@ -262,8 +262,12 @@ if (Request::isPostTooLarge()) {
 $isInitialized = $secretManager->isInitialized();
 $isSetupRoute = str_starts_with($request->getPath(), '/setup');
 
-// Start session for setup routes or when initialized
-if ($isInitialized || $isSetupRoute) {
+// Start session for setup routes or when initialized — except for a
+// machine endpoint called without a session cookie (issue #1537), which
+// would only leave one more empty file in storage/temp/sessions.
+if (($isInitialized || $isSetupRoute)
+    && !\Core\Security\SessionlessRequest::applies($request->getPath(), $_COOKIE)
+) {
     \Core\Debug\RequestTimeline::mark('session_start_begin');
     SessionManager::start();
     \Core\Debug\RequestTimeline::mark('session_start_done');

@@ -65,7 +65,7 @@ class SessionManager
         }
 
         ini_set('session.save_path', $savePath);
-        ini_set('session.name', 'SM_SESSION');
+        ini_set('session.name', SessionlessRequest::COOKIE_NAME);
         ini_set('session.cookie_httponly', '1');
         ini_set('session.cookie_secure', $isHttps ? '1' : '0');
         ini_set('session.cookie_samesite', 'Lax');
