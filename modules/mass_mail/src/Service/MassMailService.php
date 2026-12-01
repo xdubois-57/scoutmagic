@@ -432,6 +432,25 @@ class MassMailService
     }
 
     /**
+     * The batch's line for a message it read in its lot and did not send
+     * because the row had moved since (issue #1565): the drain settled it
+     * 'sent', or a « Renvoyer » put it back again. `info`, the two ids and
+     * nothing else, under the email's number like every line of this module.
+     */
+    public function journalDeliverySkippedMoved(int $emailId, int $deliveryId): void
+    {
+        $this->journalService->log(
+            'mass_mail',
+            'delivery_skipped_moved',
+            'info',
+            self::emailPrefix($emailId) . ' : message #' . $deliveryId
+                . ' non envoyé par ce lot, son état a changé depuis la lecture du lot',
+            ['email_id' => $emailId, 'delivery_id' => $deliveryId],
+            null
+        );
+    }
+
+    /**
      * One journal entry for a member the communication is meant for and to
      * whom no message at all could be written — no eligible address. The
      * target exists (it reads « Non envoyée » on the member page and in the

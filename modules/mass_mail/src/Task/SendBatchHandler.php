@@ -395,6 +395,24 @@ class SendBatchHandler implements TaskHandlerInterface
 
         foreach ($batch as $delivery) {
             $touchedEmailIds[$delivery->emailId] = true;
+            // **Asked again, before anything is written for it** (issue
+            // #1565). The lot was read a while ago and the relay's cadence
+            // makes a batch slow; meanwhile the core's drain may have sent
+            // this very message and settled it 'sent' (its re-queued copy
+            // included), or a « Renvoyer » moved it. Sending what the lot
+            // holds in memory would then be a second copy to the same
+            // person, and so would be any of the failure writes below — an
+            // unsubscribed address would turn a message that left into an
+            // 'error'. Asked first, one question covers them all: what
+            // follows is a few reads, not a relay's cadence. The row is left
+            // as it now reads: the call back that moved it owns its
+            // follow-up, and a message put back again is read by the next
+            // lot.
+            if (!$deliveryRepository->isStillPending($delivery)) {
+                $massMailService->journalDeliverySkippedMoved($delivery->emailId, $delivery->id);
+                continue;
+            }
+
             // The members this message concerns: what its journal lines
             // name, and who its notification is about. None for a
             // contact's message or a file row without a Tiers.

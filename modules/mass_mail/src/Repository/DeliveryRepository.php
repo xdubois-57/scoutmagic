@@ -268,6 +268,34 @@ class DeliveryRepository
         return array_map([$this, 'hydrate'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
     }
 
+    /**
+     * Whether this message is still the 'pending' row a batch read (issue
+     * #1565): asked first for each message of the lot, because a batch reads
+     * its lot ({@see findOldestPending()}) and then spends as long sending it
+     * as the relay's cadence takes — long enough for the row to have moved.
+     * The drain's call back settles a re-queued message 'sent'
+     * ({@see settleDeferredAsSent()}), and a second « Renvoyer » moves
+     * `attempts`; either way what the batch holds in memory is stale, and
+     * sending it would be a second copy — or a failure written over a
+     * message that left.
+     *
+     * **A window remains, and it is milliseconds, not a lot**: between this
+     * read and the relay taking the message (a few reads and a render)
+     * nothing holds the row, because there is no « being sent » status and
+     * no transaction spans the core's queue and this table. Closing it
+     * would take a reserved status and a migration, which the ticket keeps
+     * for a duplicate actually observed.
+     */
+    public function isStillPending(Delivery $read): bool
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT 1 FROM mass_mail_deliveries WHERE id = ? AND status = 'pending' AND attempts = ?"
+        );
+        $stmt->execute([$read->id, $read->attempts]);
+
+        return $stmt->fetchColumn() !== false;
+    }
+
     public function recordSendSuccess(int $id): void
     {
         $stmt = $this->pdo->prepare(
@@ -305,9 +333,11 @@ class DeliveryRepository
      * resend makes it 'pending' again. A 'sent' row is not touched.
      *
      * **What it cannot close**: the batch claims no row — it reads its lot
-     * ({@see findOldestPending()}) and sends — so a batch that had already
-     * read the re-queued row is sending it as this runs, and that second
-     * copy only a transaction across the core's queue and this table
+     * ({@see findOldestPending()}) and sends — but it asks again
+     * ({@see isStillPending()}) before each message, so a batch that
+     * had read the re-queued row sends it only when this write lands in the
+     * milliseconds between that question and the relay (issue #1565); that
+     * second copy only a transaction across the core's queue and this table
      * could prevent. Settling it 'sent' here is still right: the batch's
      * own success then writes 'sent' again.
      *
