@@ -254,9 +254,14 @@ class GalleryController extends AbstractController
             return new Response('Not Found', 404);
         }
 
-        $spoolDir = $this->makeTempDir('gallery_zip_spool_');
-        $tempZipPath = TemporaryFile::createIn($this->temporaryDirectory(), 'gallery_zip_');
         $storage = $this->storageBackendFactory->create($location);
+
+        // Both are allocated INSIDE the try below: the allocation can throw
+        // (TemporaryDirectory / TemporaryFile refuse rather than fall back to
+        // a shared directory), and the finally must then still remove
+        // whichever of the two was already created.
+        $spoolDir = null;
+        $tempZipPath = null;
 
         // Set once the finished archive is handed to the Response to stream —
         // it then owns the temp file's deletion, so finally must not remove it
@@ -265,6 +270,13 @@ class GalleryController extends AbstractController
         $handedOff = false;
 
         try {
+            try {
+                $spoolDir = $this->makeTempDir('gallery_zip_spool_');
+                $tempZipPath = TemporaryFile::createIn($this->temporaryDirectory(), 'gallery_zip_');
+            } catch (\RuntimeException) {
+                return new Response('Archive indisponible.', 500);
+            }
+
             $zip = new \ZipArchive();
             if ($zip->open($tempZipPath, \ZipArchive::OVERWRITE | \ZipArchive::CREATE) !== true) {
                 return new Response('Archive indisponible.', 500);
@@ -331,10 +343,12 @@ class GalleryController extends AbstractController
         } finally {
             // Runs on every exit path above, including the early refusals. The
             // temp zip is left for the Response only on the success path.
-            if (!$handedOff) {
+            if (!$handedOff && $tempZipPath !== null) {
                 @unlink($tempZipPath);
             }
-            $this->removeDirectory($spoolDir);
+            if ($spoolDir !== null) {
+                $this->removeDirectory($spoolDir);
+            }
         }
     }
 

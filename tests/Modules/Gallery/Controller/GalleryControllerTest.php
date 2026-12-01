@@ -1019,6 +1019,32 @@ class GalleryControllerTest extends TestCase
         $this->assertSame(404, $response->getStatusCode());
     }
 
+    public function testDownloadZipAnswersGracefullyWhenNoTemporaryFileCanBeCreated(): void
+    {
+        $id = $this->createLocalAlbum(null);
+        $this->createDoneMedia($id);
+        $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
+        $backend->method('get')->willReturn('bytes');
+        $this->storageBackendFactory->method('create')->willReturn($backend);
+
+        // A "directory" located under a regular file can never be created.
+        $blocker = tempnam(sys_get_temp_dir(), 'zip_blocker_');
+        $controller = new GalleryController(
+            $this->twig, $this->albumService, $this->mediaService, $this->mediaRepository, $this->memberService,
+            $this->sectionService, $this->scoutYearService, $this->storageBackendFactory, $this->storageLocationService,
+            $this->galleryLocationService, $this->zipDownloadLimiter, $this->journalService,
+            new \Modules\Gallery\Service\DelegatedAlbumAccessRegistry(), [], $blocker . '/temp'
+        );
+
+        try {
+            $response = $controller->downloadZip(new Request('GET', '/gallery/' . $id . '/download', [], [], [], []), ['id' => (string) $id]);
+        } finally {
+            @unlink($blocker);
+        }
+
+        $this->assertSame(500, $response->getStatusCode());
+    }
+
     public function testDownloadZipReturnsAZipContainingEachDoneMedia(): void
     {
         $id = $this->createLocalAlbum(null);
