@@ -73,4 +73,38 @@ final class TemporaryDirectoryTest extends TestCase
             @unlink($file);
         }
     }
+
+    public function testSweepRemovesOldLeftoversOfItsPrefixOnly(): void
+    {
+        mkdir($this->root, 0700, true);
+        $oldFile = $this->root . '/gallery_zip_old';
+        $oldDir = $this->root . '/gallery_zip_spool_old';
+        $freshFile = $this->root . '/gallery_zip_fresh';
+        $otherOld = $this->root . '/restore_upload_old';
+        mkdir($oldDir);
+        file_put_contents($oldDir . '/0', 'x');
+        foreach ([$oldFile, $freshFile, $otherOld] as $file) {
+            file_put_contents($file, 'x');
+        }
+        foreach ([$oldFile, $oldDir . '/0', $oldDir, $otherOld] as $path) {
+            touch($path, time() - 7200);
+        }
+
+        TemporaryDirectory::sweepOlderThan($this->root, 'gallery_zip_', 3600);
+
+        $this->assertFileDoesNotExist($oldFile);
+        $this->assertDirectoryDoesNotExist($oldDir);
+        $this->assertFileExists($freshFile);
+        $this->assertFileExists($otherOld);
+
+        @unlink($freshFile);
+        @unlink($otherOld);
+    }
+
+    public function testSweepOfAMissingDirectoryIsANoOp(): void
+    {
+        TemporaryDirectory::sweepOlderThan($this->root . '/absent', 'x_', 60);
+
+        $this->assertDirectoryDoesNotExist($this->root . '/absent');
+    }
 }

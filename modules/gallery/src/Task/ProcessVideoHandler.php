@@ -79,6 +79,10 @@ class ProcessVideoHandler implements TaskHandlerInterface
         // any other failure, instead of leaving it « processing » for good.
         $tempDir = null;
 
+        // What an interrupted worker left in `storage/temp` (no longer reaped
+        // by the system): hours old, far beyond the longest transcoding.
+        TemporaryDirectory::sweepOlderThan($context->storagePath . '/temp', 'gallery_video_', 6 * 3600);
+
         try {
             // Under `storage/temp`, mode 0700 (issue #1581): the working
             // copies are the member's video and its renditions, which a

@@ -210,6 +210,24 @@ class ProcessVideoHandlerTest extends TestCase
         )->fetchColumn());
     }
 
+    /**
+     * `storage/temp` is no longer reaped by the system: a working directory
+     * an interrupted worker left there is swept by the next one.
+     */
+    public function testSweepsAWorkingDirectoryAnInterruptedWorkerLeftBehind(): void
+    {
+        $mediaId = $this->createPendingVideo();
+        $stale = $this->storagePath . '/temp/gallery_video_999_abcdef';
+        mkdir($stale, 0700, true);
+        file_put_contents($stale . '/source', 'x');
+        touch($stale . '/source', time() - 24 * 3600);
+        touch($stale, time() - 24 * 3600);
+
+        (new ProcessVideoHandler())->handle(['media_id' => $mediaId], $this->buildContext());
+
+        $this->assertDirectoryDoesNotExist($stale);
+    }
+
     private function createPendingVideo(): int
     {
         $relativePath = 'gallery/' . $this->albumId . '/orig/test.mp4';

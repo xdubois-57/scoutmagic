@@ -72,6 +72,9 @@ class GalleryController extends AbstractController
      */
     private const MAX_ZIP_BYTES = 512 * 1024 * 1024;
 
+    /** Age past which an album archive left in the temporary directory is stale. */
+    private const TEMP_LEFTOVER_MAX_AGE = 6 * 3600;
+
     /**
      * Said when Service\ZipDownloadLimiter refuses the next whole-album
      * ZIP: what happened and when it will work again, nothing about the
@@ -262,6 +265,12 @@ class GalleryController extends AbstractController
         // whichever of the two was already created.
         $spoolDir = null;
         $tempZipPath = null;
+
+        // A download the client aborted never reached the code that deletes
+        // its archive; `storage/temp` is no longer reaped by the system, so
+        // what is hours old is swept here (`gallery_zip_` also covers the
+        // `gallery_zip_spool_` directories).
+        TemporaryDirectory::sweepOlderThan($this->temporaryDirectory(), 'gallery_zip_', self::TEMP_LEFTOVER_MAX_AGE);
 
         // Set once the finished archive is handed to the Response to stream —
         // it then owns the temp file's deletion, so finally must not remove it

@@ -47,4 +47,42 @@ final class TemporaryDirectory
 
         throw new \RuntimeException('Cannot create a temporary directory.');
     }
+
+    /**
+     * Removes what an interrupted run left in `$directory`: every file or
+     * directory whose name starts with `$prefix` and that was last modified
+     * more than `$maxAgeSeconds` ago, with its content.
+     *
+     * Under the system's temporary directory the operating system reaped
+     * such leftovers; `storage/temp` is the site's own, counted against its
+     * disk budget, so whoever creates files there sweeps its own prefix
+     * (a download aborted by the client never reaches the code that would
+     * have deleted its archive). Best effort: never throws.
+     */
+    public static function sweepOlderThan(string $directory, string $prefix, int $maxAgeSeconds): void
+    {
+        $limit = time() - $maxAgeSeconds;
+        foreach (glob(rtrim($directory, '/') . '/' . $prefix . '*') ?: [] as $leftover) {
+            if (is_link($leftover) || (int) @filemtime($leftover) >= $limit) {
+                continue;
+            }
+            self::remove($leftover);
+        }
+    }
+
+    private static function remove(string $path): void
+    {
+        if (!is_dir($path)) {
+            @unlink($path);
+            return;
+        }
+        $items = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($path, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($items as $item) {
+            $item->isDir() && !$item->isLink() ? @rmdir((string) $item) : @unlink((string) $item);
+        }
+        @rmdir($path);
+    }
 }
