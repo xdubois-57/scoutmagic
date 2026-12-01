@@ -444,6 +444,81 @@ class InboundMailboxControllerTest extends TestCase
     }
 
     /**
+     * A file the deleted message shares with a message still filed stays,
+     * and its ownership moves to that message: the access check asks the
+     * owner's associations, and a gone owner has none (issue #1534).
+     */
+    public function testASharedFileStaysAndPassesToTheMessageStillHoldingIt(): void
+    {
+        $storage = sys_get_temp_dir() . '/inbound-share-' . bin2hex(random_bytes(6));
+        mkdir($storage, 0777, true);
+        $files = new FileRepository($this->pdo);
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $fileStorage = new \Core\File\EncryptedFileStorageService($files, $encryption, $storage);
+        $registry = new MessageConsumerRegistry();
+        $controller = new InboundMailboxController(
+            $this->twig(),
+            new GeneralMailboxService(
+                $this->messages,
+                $this->mailboxes,
+                $registry,
+                new StoredMessageRemover($this->messages, $fileStorage)
+            ),
+            new InboundMailService($this->messages, $this->mailboxes, $files, $registry),
+            $registry,
+            new JournalService(new JournalRepository($this->pdo))
+        );
+        $first = $this->store('premier@x');
+        $kept = $this->store('classe@x');
+        $this->messages->addLink($kept, 'rental', 'LOC-1', LinkOrigin::REFERENCE);
+        $fileId = $fileStorage->store(
+            '%PDF-1.4 partagé',
+            'application/pdf',
+            'f.pdf',
+            'inbound_mail/attachments',
+            'intendant',
+            'inbound_mail',
+            null,
+            null,
+            'inbound_message',
+            $first
+        );
+        $this->messages->addAttachment($first, $fileId, 'f.pdf', 'application/pdf', 16, 'h');
+        $this->messages->addAttachment($kept, $fileId, 'f.pdf', 'application/pdf', 16, 'h');
+
+        $this->post('delete', $first, [], $controller);
+
+        $this->assertNull($this->mailbox->find($first));
+        $file = $files->findById($fileId);
+        $this->assertNotNull($file, 'the other message still carries it');
+        $this->assertSame('inbound_message', $file->ownerType);
+        $this->assertSame($kept, $file->ownerId);
+
+        $fileStorage->delete($fileId);
+        @rmdir($storage . '/inbound_mail/attachments');
+        @rmdir($storage . '/inbound_mail');
+        @rmdir($storage);
+    }
+
+    /**
+     * A second press — a double click, or another chief first — finds the
+     * message gone: it says so, and does not claim an association.
+     */
+    public function testDeletingAMessageAlreadyGoneSaysSo(): void
+    {
+        $id = $this->store('m@x');
+        $this->post('delete', $id, []);
+        \Core\Http\FlashMessage::get();
+
+        $response = $this->post('delete', $id, []);
+
+        $this->assertSame('/courrier', $response->getHeaders()['Location'] ?? null);
+        $flash = json_encode(\Core\Http\FlashMessage::get(), JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString('déjà été supprimé', (string) $flash);
+        $this->assertStringNotContainsString('rattaché', (string) $flash);
+    }
+
+    /**
      * A message filed somewhere is detached first, on purpose, by somebody
      * who sees what it is filed under — and one a module still proposes
      * waits for that answer.

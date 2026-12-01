@@ -8777,6 +8777,18 @@ if ($isEnabled('inbound_mail')) {
     // pressed. Same reasoning as the sync task's own lazy factory in
     // scheduler-bootstrap.php. Only « Courrier reçu » offers it: the
     // configuration page's own button went with lot B of #1333.
+    // The quota and the intake budget (issue #1534), as the scheduled relève
+    // applies them: « Relever le courrier maintenant » must not be the door
+    // that stores what the budget refuses. Without the superadmin's alert —
+    // the scheduled pass sends it, and the chief who pressed the button is
+    // reading the page. Built here rather than in the closure below: it is
+    // three references, and nothing in it touches a mailbox.
+    $inboundManualQuota = new \Modules\InboundMail\Service\StorageQuotaService(
+        $inboundMessageRepository,
+        $settingService,
+        $settingRepo,
+        $journalService
+    );
     $inboundManualRefresh = new \Modules\InboundMail\Service\ManualRefreshService(
         static fn(): \Modules\InboundMail\Service\MailboxSyncService
             => new \Modules\InboundMail\Service\MailboxSyncService(
@@ -8789,7 +8801,7 @@ if ($isEnabled('inbound_mail')) {
                 new \Modules\InboundMail\Service\MailboxClientFactory(),
                 new \Modules\InboundMail\Service\AnalysisResultApplier($inboundMessageRepository),
                 new \Core\File\UploadHandler(new \Core\File\FileRepository($pdo), $storagePath, $diskBudget),
-                null,
+                $inboundManualQuota,
                 $encryptedFileStorageService,
                 // The same journal the scheduled relève writes
                 // (public/scheduler-bootstrap.php), and for the same reason:

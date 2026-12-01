@@ -1707,6 +1707,40 @@ class MailboxSyncServiceTest extends TestCase
     }
 
     /**
+     * The reviewer's case: a pass two days behind, nothing charged yet, one
+     * sender's attachments read one after the other. Each is charged as it
+     * is written, so the ones past the budget are omitted.
+     */
+    public function testLateArrivalsFromOneSenderAreChargedAsTheyAreWritten(): void
+    {
+        $quota = $this->countingQuota(['inbound_mail_sender_daily_mb' => '1']);
+        $this->service = $this->syncServiceWith($this->uploads(), $quota);
+        $this->sync();
+        foreach ([10, 11, 12] as $uid) {
+            $this->addMessageWithAttachment(
+                $uid,
+                'tard-' . $uid . '@b',
+                // Distinct bytes, or the copies would deduplicate for free.
+                self::pdfBytes() . str_repeat('%', 450 * 1024) . $uid,
+                'scan.pdf',
+                new \DateTimeImmutable('2027-07-10 09:00:00')
+            );
+        }
+
+        $this->sync();
+
+        $kept = array_map(
+            fn(int $uid): int => count($this->onlyMessage('tard-' . $uid . '@b')->attachments),
+            [10, 11, 12]
+        );
+        $this->assertSame([1, 1, 0], $kept);
+        $this->assertSame(
+            AttachmentOmission::INTAKE_BUDGET,
+            $this->onlyMessage('tard-12@b')->omittedAttachments[0]->reason
+        );
+    }
+
+    /**
      * What the box already held when it was first read is its history: no
      * sender can add to it, and today's traffic does not hold it back.
      */
@@ -1720,6 +1754,14 @@ class MailboxSyncServiceTest extends TestCase
         $this->sync();
 
         $this->assertCount(1, $this->onlyMessage('pdf@b')->attachments);
+        $this->assertSame(
+            1024 * 1024,
+            $this->messageRepository->intakeBytesChargedSince(
+                $this->mailboxId,
+                new \DateTimeImmutable('2027-07-11 10:00:00')
+            ),
+            'the history is not charged either: only the preloaded megabyte counts'
+        );
     }
 
     private function addDatedMessage(int $uid, string $date, ?\DateTimeImmutable $receivedAt): void
@@ -1788,7 +1830,9 @@ class MailboxSyncServiceTest extends TestCase
             'stock.pdf',
             'application/pdf',
             $bytes,
-            str_repeat('s', 60) . $uid
+            str_repeat('s', 60) . $uid,
+            // Charged when it was written, as a new arrival of that time.
+            new \DateTimeImmutable($receivedAt)
         );
 
         return $id;

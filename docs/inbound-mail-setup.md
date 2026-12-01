@@ -42,8 +42,9 @@ message garde son âge réel.
 - **Espace maximal des pièces jointes** (500 Mo par défaut). Au-delà, les
   pièces jointes ne sont plus enregistrées ; le message, lui, est conservé.
   Une fois par relève, ScoutMagic retire alors des messages que rien ne
-  rattache, jusqu'à redescendre sous 90 % de la limite : d'abord ceux
-  reçus depuis plus de 3 jours, les plus lourds en premier. Le superadmin
+  rattache, jusqu'à redescendre sous 90 % de la limite (au plus 50 par
+  relève) : d'abord ceux reçus depuis plus de 3 jours, les plus lourds en
+  premier. Le superadmin
   est averti au plus une fois par jour.
 - **Pièces jointes conservées par expéditeur et par jour** (25 Mo) et **par
   boîte et par jour** (100 Mo). Au-delà, les pièces jointes sont omises,

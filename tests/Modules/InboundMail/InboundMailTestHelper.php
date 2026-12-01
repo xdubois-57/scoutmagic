@@ -148,6 +148,7 @@ class InboundMailTestHelper
             size_bytes INTEGER NOT NULL DEFAULT 0,
             content_hash TEXT NOT NULL,
             omission_reason TEXT,
+            intake_charged_at TEXT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )');
     }

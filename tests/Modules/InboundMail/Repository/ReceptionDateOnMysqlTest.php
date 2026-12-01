@@ -145,9 +145,9 @@ final class ReceptionDateOnMysqlTest extends TestCase
         $since = $this->now->modify('-1 day');
         $this->assertSame(
             3 * 1024 * 1024,
-            $this->messages->storedBytesReceivedSince($this->mailboxId, $since, 'flood@example.org')
+            $this->messages->intakeBytesChargedSince($this->mailboxId, $since, 'flood@example.org')
         );
-        $this->assertSame(6 * 1024 * 1024, $this->messages->storedBytesReceivedSince($this->mailboxId, $since));
+        $this->assertSame(6 * 1024 * 1024, $this->messages->intakeBytesChargedSince($this->mailboxId, $since));
     }
 
     /**
@@ -165,20 +165,53 @@ final class ReceptionDateOnMysqlTest extends TestCase
              SELECT ?, file_id, filename_encrypted, mime_type, size_bytes, content_hash
                FROM inbound_message_attachments WHERE message_id = ?'
         )->execute([$copy, $first]);
-        $sent = $this->store('-1 hour', 3, null, 'contact@unite.be');
+        $sent = $this->store('-1 hour', 3, null, 'contact@unite.be', null, false);
         $this->pdo->prepare("UPDATE inbound_messages SET direction = 'sent' WHERE id = ?")->execute([$sent]);
 
         $since = $this->now->modify('-1 day');
-        $this->assertSame(2 * 1024 * 1024, $this->messages->storedBytesReceivedSince($this->mailboxId, $since));
+        $this->assertSame(2 * 1024 * 1024, $this->messages->intakeBytesChargedSince($this->mailboxId, $since));
         $this->assertSame(
             0,
-            $this->messages->storedBytesReceivedSince($this->mailboxId, $since, 'jeanne@example.be'),
+            $this->messages->intakeBytesChargedSince($this->mailboxId, $since, 'jeanne@example.be'),
             'the copy cost its sender nothing'
         );
         $this->assertSame(
             0,
-            $this->messages->storedBytesReceivedSince($this->mailboxId, $since, 'contact@unite.be')
+            $this->messages->intakeBytesChargedSince($this->mailboxId, $since, 'contact@unite.be')
         );
+    }
+
+    /**
+     * Another session files the message under a booking and commits while
+     * this one — already in a transaction, its snapshot older than the
+     * link — asks to delete it: the link is seen and nothing is deleted.
+     */
+    public function testALinkCommittedByAnotherSessionStopsTheDeletion(): void
+    {
+        $id = $this->store('-1 day', 0);
+        $this->pdo->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+
+        $other = $this->secondSession();
+        $other->prepare(
+            "INSERT INTO inbound_message_links (message_id, consumer_id, business_reference, attachment_id, link_origin)
+             VALUES (?, 'rental', 'LOC-1', 0, 'manual')"
+        )->execute([$id]);
+
+        $deleted = $this->messages->deleteMessageIfUnclaimed($id);
+        $this->pdo->commit();
+
+        $this->assertFalse($deleted);
+        $this->assertNotNull($this->messages->findAnyForAnalysis($id));
+        $this->assertCount(1, $this->messages->findLinksForMessage($id));
+    }
+
+    public function testAMessageNothingPointsAtIsDeletedWithItsRows(): void
+    {
+        $id = $this->store('-1 day', 1);
+
+        $this->assertTrue($this->messages->deleteMessageIfUnclaimed($id));
+        $this->assertNull($this->messages->findAnyForAnalysis($id));
+        $this->assertFalse($this->messages->deleteMessageIfUnclaimed($id), 'a second time finds nothing');
     }
 
     public function testTheRepriseDatesEveryOldRowWithItsStoringTimeOnce(): void
@@ -208,6 +241,21 @@ final class ReceptionDateOnMysqlTest extends TestCase
         $this->assertFalse($this->messages->isUnclaimed(999_999));
     }
 
+    protected function tearDown(): void
+    {
+        // Unset when productionEngine() skipped the test.
+        if (isset($this->pdo) && $this->pdo->inTransaction()) {
+            $this->pdo->rollBack();
+        }
+    }
+
+    private function secondSession(): \PDO
+    {
+        $database = (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn();
+
+        return self::productionEngineConnection($database)->getPdo();
+    }
+
     /**
      * A message the server received $age before $this->now, its `Date:`
      * set to $sentAt when given, holding one kept file of $megabytes.
@@ -217,7 +265,8 @@ final class ReceptionDateOnMysqlTest extends TestCase
         float $megabytes,
         ?string $sentAt = null,
         string $fromEmail = 'jeanne@example.be',
-        ?int $mailboxId = null
+        ?int $mailboxId = null,
+        bool $charged = true
     ): int {
         $id = $this->messages->create(
             mailboxId: $mailboxId ?? $this->mailboxId,
@@ -243,7 +292,8 @@ final class ReceptionDateOnMysqlTest extends TestCase
                 'f.pdf',
                 'application/pdf',
                 (int) ($megabytes * 1024 * 1024),
-                'hash-' . $fileId
+                'hash-' . $fileId,
+                $charged ? $this->now->modify($age) : null
             );
         }
 

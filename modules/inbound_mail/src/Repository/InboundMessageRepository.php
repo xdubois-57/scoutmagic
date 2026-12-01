@@ -1168,9 +1168,24 @@ class InboundMessageRepository
         string $filename,
         string $mimeType,
         int $sizeBytes,
-        string $contentHash
+        string $contentHash,
+        /**
+         * When these bytes count toward the intake budget (issue #1534):
+         * the synchronisation's clock for a file it wrote for a new
+         * arrival, null for anything the budget does not charge.
+         */
+        ?\DateTimeImmutable $intakeChargedAt = null
     ): int {
-        return $this->insertAttachment($messageId, $fileId, $filename, $mimeType, $sizeBytes, $contentHash, null);
+        return $this->insertAttachment(
+            $messageId,
+            $fileId,
+            $filename,
+            $mimeType,
+            $sizeBytes,
+            $contentHash,
+            null,
+            $intakeChargedAt
+        );
     }
 
     /**
@@ -1202,12 +1217,14 @@ class InboundMessageRepository
         string $mimeType,
         int $sizeBytes,
         string $contentHash,
-        ?string $omissionReason
+        ?string $omissionReason,
+        ?\DateTimeImmutable $intakeChargedAt = null
     ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO inbound_message_attachments
-                (message_id, file_id, filename_encrypted, mime_type, size_bytes, content_hash, omission_reason)
-             VALUES (?, ?, ?, ?, ?, ?, ?)'
+                (message_id, file_id, filename_encrypted, mime_type, size_bytes, content_hash, omission_reason,
+                 intake_charged_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $messageId,
@@ -1217,6 +1234,7 @@ class InboundMessageRepository
             $sizeBytes,
             $contentHash,
             $omissionReason,
+            $intakeChargedAt?->format('Y-m-d H:i:s'),
         ]);
 
         return (int) $this->pdo->lastInsertId();
@@ -2144,32 +2162,30 @@ class InboundMessageRepository
     }
 
     /**
-     * Bytes of attachments kept over the last day by one box, or by one
-     * sender in that box (issue #1534) — what the intake budget compares
-     * against before a write.
+     * Bytes charged to the intake budget since $since by one box, or by one
+     * sender in that box (issue #1534) — what the budget compares against
+     * before a write.
      *
-     * Each kept file counts once, against the message that first wrote it:
-     * a later row deduplicated onto a file the box already held cost no
-     * disk, and is not counted — so a document resent to several
-     * recipients is not charged once per copy. Only received mail counts:
-     * what the box sent is the unit's own, and is not held to the budget
-     * either. The sender is matched on the blind index of its `From:`, the
-     * same one the message row carries; an address the sender changes at
-     * will, which is why the box has a budget of its own as well.
+     * Counted on `inbound_message_attachments.intake_charged_at`, the
+     * moment the synchronisation wrote the file, and only for rows it
+     * charged: a copy deduplicated onto a file already held, mail the box
+     * sent and a first read's history never are. Not on the message's
+     * reception date: a pass running a day behind writes a flood whose
+     * reception dates are all older than the window, and would never see
+     * it. The sender is matched on the blind index of its `From:`, an
+     * address the sender changes at will — which is why the box has a
+     * budget of its own as well.
      */
-    public function storedBytesReceivedSince(
+    public function intakeBytesChargedSince(
         int $mailboxId,
         \DateTimeImmutable $since,
         ?string $fromEmail = null
     ): int {
         $sql = 'SELECT COALESCE(SUM(a.size_bytes), 0)
-                  FROM inbound_messages m
-                  JOIN inbound_message_attachments a ON a.message_id = m.id
+                  FROM inbound_message_attachments a
+                  JOIN inbound_messages m ON m.id = a.message_id
                  WHERE m.mailbox_id = ?
-                   AND m.received_at >= ?
-                   AND m.direction = \'received\'
-                   AND a.file_id IS NOT NULL
-                   AND a.id = (SELECT MIN(f.id) FROM inbound_message_attachments f WHERE f.file_id = a.file_id)';
+                   AND a.intake_charged_at >= ?';
         $params = [$mailboxId, $since->format('Y-m-d H:i:s')];
         if ($fromEmail !== null) {
             $sql .= ' AND m.from_email_blind_index = ?';
@@ -2200,6 +2216,47 @@ class InboundMessageRepository
         $stmt->execute();
 
         return $stmt->rowCount();
+    }
+
+    /**
+     * Delete a message only if nothing points at it, the check and the
+     * delete in one transaction (issue #1534, « Supprimer ce message »).
+     *
+     * The message row is locked first (`FOR UPDATE`; nothing on SQLite,
+     * which has one writer anyway). An association or a proposition written
+     * meanwhile takes the same row through its foreign key, so it either
+     * committed before the lock — and the check, read after it, sees it
+     * and refuses — or waits for the delete and finds no message. A link
+     * filed a moment earlier is never deleted along with the message.
+     */
+    public function deleteMessageIfUnclaimed(int $messageId): bool
+    {
+        $forUpdate = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+
+        return TransactionScope::run($this->pdo, function () use ($messageId, $forUpdate): bool {
+            $lock = $this->pdo->prepare('SELECT id FROM inbound_messages WHERE id = ?' . $forUpdate);
+            $lock->execute([$messageId]);
+            if ($lock->fetchColumn() === false) {
+                return false;
+            }
+
+            // Locking reads, not the snapshot: a caller already inside a
+            // transaction may hold one older than a link committed since.
+            $links = $this->pdo->prepare(
+                'SELECT COUNT(*) FROM inbound_message_links WHERE message_id = ?' . $forUpdate
+            );
+            $links->execute([$messageId]);
+            $candidates = $this->pdo->prepare(
+                'SELECT COUNT(*) FROM inbound_message_candidates
+                  WHERE message_id = ? AND dismissed_at IS NULL' . $forUpdate
+            );
+            $candidates->execute([$messageId]);
+            if ((int) $links->fetchColumn() > 0 || (int) $candidates->fetchColumn() > 0) {
+                return false;
+            }
+
+            return $this->deleteMessage($messageId);
+        });
     }
 
     /**

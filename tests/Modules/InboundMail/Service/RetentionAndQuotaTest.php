@@ -534,11 +534,27 @@ class RetentionAndQuotaTest extends TestCase
 
     public function testMailTheBoxSentIsNotChargedToItsIncomingBudget(): void
     {
-        $sent = $this->storeHeavy('sent@example.be', '-1 hour', 0.9, 1, null, 'contact@unite.be');
+        // Written uncharged, as the synchronisation writes sent mail.
+        $sent = $this->storeHeavy('sent@example.be', '-1 hour', 0.9, 1, null, 'contact@unite.be', false);
         $this->pdo->prepare("UPDATE inbound_messages SET direction = 'sent' WHERE id = ?")->execute([$sent]);
 
         $this->assertTrue(
             $this->budgetsWith('1', '1')->withinIntakeBudget(1, 'jeanne@example.be', 500 * 1024, $this->now)
+        );
+    }
+
+    /**
+     * What a pass writes today is charged today, whatever the message's
+     * reception date: a pass running two days behind still sees the bytes
+     * it just wrote.
+     */
+    public function testTheBudgetCountsByTheTimeOfTheWriteNotTheReception(): void
+    {
+        $id = $this->storeMessage('tard@example.be', '-3 days', null, 'flood@example.org');
+        $this->messages->addAttachment($id, 1, 'f.pdf', 'application/pdf', 900 * 1024, 'h', $this->now);
+
+        $this->assertFalse(
+            $this->budgetsWith('1', '10')->withinIntakeBudget(1, 'flood@example.org', 300 * 1024, $this->now)
         );
     }
 
@@ -779,11 +795,21 @@ class RetentionAndQuotaTest extends TestCase
         float $megabytes,
         int $fileId,
         ?\DateTimeImmutable $sentAt = null,
-        string $fromEmail = 'jeanne@example.be'
+        string $fromEmail = 'jeanne@example.be',
+        bool $charged = true
     ): int {
         $id = $this->storeMessage($messageId, $age, $sentAt, $fromEmail);
         $bytes = (int) ($megabytes * 1024 * 1024);
-        $this->messages->addAttachment($id, $fileId, 'f.pdf', 'application/pdf', $bytes, 'hash-' . $fileId);
+        $this->messages->addAttachment(
+            $id,
+            $fileId,
+            'f.pdf',
+            'application/pdf',
+            $bytes,
+            'hash-' . $fileId,
+            // Charged when the synchronisation wrote it, as a new arrival.
+            $charged ? $this->now->modify($age) : null
+        );
 
         return $id;
     }

@@ -1033,7 +1033,10 @@ class MailboxSyncService
                 $prepared['filename'],
                 $prepared['mime_type'],
                 strlen($prepared['bytes']),
-                $hash
+                $hash,
+                // Charged to the intake budget at this pass's clock, for a
+                // new arrival only (issue #1534).
+                $heldToIntakeBudget ? $now : null
             );
         }
     }

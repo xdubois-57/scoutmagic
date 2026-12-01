@@ -21,7 +21,7 @@ use Modules\InboundMail\Repository\InboundMessageRepository;
  * purge wired with it freed no space at all — every blob it was called to
  * reclaim stayed on the disk it was called to relieve. Null storage means
  * the rows go and the bytes stay: recoverable and invisible, which is the
- * safe direction.
+ * safe direction. Both composition roots pass one.
  */
 final class StoredMessageRemover
 {
@@ -40,15 +40,54 @@ final class StoredMessageRemover
         if (!$this->messages->deleteMessage($messageId)) {
             return false;
         }
+        $this->releaseFiles($fileIds, $messageId);
 
+        return true;
+    }
+
+    /**
+     * « Supprimer ce message » (issue #1534): the same, only if nothing
+     * points at the message when the delete runs — the check and the
+     * delete share one transaction and a lock on the message
+     * (`InboundMessageRepository::deleteMessageIfUnclaimed()`).
+     */
+    public function removeUnclaimed(int $messageId): bool
+    {
+        $fileIds = $this->messages->findFileIdsForMessage($messageId);
+        if (!$this->messages->deleteMessageIfUnclaimed($messageId)) {
+            return false;
+        }
+        $this->releaseFiles($fileIds, $messageId);
+
+        return true;
+    }
+
+    /**
+     * Each file of the removed message: deleted when no message holds it
+     * any more, otherwise handed to a message that still does.
+     *
+     * The hand-over is what keeps a deduplicated file readable. Its owner
+     * is the message that first wrote it, and `InboundMessageAccessRegistry`
+     * asks THAT message's associations who may read it: left pointing at a
+     * message that is gone, the file would be refused to every manager of
+     * the other message that still carries it.
+     *
+     * @param int[] $fileIds
+     */
+    private function releaseFiles(array $fileIds, int $removedMessageId): void
+    {
         foreach (array_unique($fileIds) as $fileId) {
             // Another message may have deduplicated onto the same bytes;
             // the count is live, so it is asked after the rows are gone.
             if ($this->messages->countAttachmentsForFile($fileId) === 0) {
                 $this->fileStorage?->delete($fileId);
+                continue;
+            }
+
+            $holder = $this->messages->findMessageHoldingFile($fileId);
+            if ($holder !== null && $holder !== $removedMessageId) {
+                $this->fileStorage?->assignOwner($fileId, InboundMessageAccessRegistry::OWNER_TYPE, $holder);
             }
         }
-
-        return true;
     }
 }

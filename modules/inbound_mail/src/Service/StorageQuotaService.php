@@ -157,7 +157,7 @@ class StorageQuotaService
         $since = $now->modify('-' . self::INTAKE_WINDOW_SECONDS . ' seconds');
 
         $mailboxBudget = $this->budgetBytes(self::SETTING_MAILBOX_DAILY_MB, self::DEFAULT_MAILBOX_DAILY_MB);
-        $mailboxBytes = $this->messageRepository->storedBytesReceivedSince($mailboxId, $since);
+        $mailboxBytes = $this->messageRepository->intakeBytesChargedSince($mailboxId, $since);
         if ($mailboxBudget > 0 && $mailboxBytes + $additionalBytes > $mailboxBudget) {
             return false;
         }
@@ -165,7 +165,7 @@ class StorageQuotaService
         $senderBudget = $this->budgetBytes(self::SETTING_SENDER_DAILY_MB, self::DEFAULT_SENDER_DAILY_MB);
 
         return $senderBudget <= 0
-            || $this->messageRepository->storedBytesReceivedSince($mailboxId, $since, $fromEmail) + $additionalBytes
+            || $this->messageRepository->intakeBytesChargedSince($mailboxId, $since, $fromEmail) + $additionalBytes
                 <= $senderBudget;
     }
 

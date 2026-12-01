@@ -466,6 +466,14 @@ CREATE TABLE IF NOT EXISTS inbound_message_attachments (
     -- naming it and the retention purge cannot delete a booking's signed
     -- contract along with the email it arrived in.
     omission_reason VARCHAR(20) NULL,
+    -- When this row's bytes were charged to the intake budget (issue
+    -- #1534): the moment of the synchronisation that wrote the file, for a
+    -- new arrival only. NULL for everything the budget does not count — a
+    -- copy deduplicated onto a file already held, mail the box sent, a
+    -- first read's history, an omitted file. Counted by its own clock
+    -- rather than the message's reception date, so a pass running a day
+    -- behind still charges what it writes today.
+    intake_charged_at DATETIME NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_attachment_message (message_id),
     INDEX idx_attachment_hash (content_hash),
@@ -473,6 +481,7 @@ CREATE TABLE IF NOT EXISTS inbound_message_attachments (
     -- what frees bytes, and the intake budget charges a file to the
     -- message that first wrote it.
     INDEX idx_attachment_file (file_id),
+    INDEX idx_attachment_intake (intake_charged_at),
     CONSTRAINT fk_attachment_message FOREIGN KEY (message_id) REFERENCES inbound_messages(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

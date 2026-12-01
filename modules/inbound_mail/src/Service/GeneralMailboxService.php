@@ -144,11 +144,7 @@ class GeneralMailboxService
      */
     public function deleteUnclaimed(int $messageId): bool
     {
-        if (!$this->messages->isUnclaimed($messageId)) {
-            return false;
-        }
-
-        return ($this->remover ?? new StoredMessageRemover($this->messages))->remove($messageId);
+        return ($this->remover ?? new StoredMessageRemover($this->messages))->removeUnclaimed($messageId);
     }
 
     public function find(int $messageId): ?InboundMessage
