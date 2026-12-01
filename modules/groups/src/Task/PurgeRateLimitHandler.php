@@ -23,7 +23,27 @@ use Modules\Groups\Repository\RateLimitRepository;
  */
 class PurgeRateLimitHandler implements TaskHandlerInterface
 {
+    public const TASK_KEY = 'purge_rate_limits';
     private const REFERENCE = 'daily';
+
+    /**
+     * An hour: the first run follows the first request by the time the rows
+     * it would delete are already old, and the chain is daily from there.
+     */
+    private const FIRST_RUN_DELAY_SECONDS = 3600;
+
+    /**
+     * Seed the chain — from the shared scheduler bootstrap, inside the
+     * module's enabled block (issue #1595). The handler only re-arms its
+     * successor; without this first occurrence nothing ever started it, and
+     * the table of rate-limit rows grew for ever. seed() and not rearm(),
+     * see SchedulerService::seed(): a chain already live, running included,
+     * is left alone, and one that was doubled collapses to one.
+     */
+    public static function bootstrap(SchedulerService $scheduler): void
+    {
+        $scheduler->seedAfter('groups', self::TASK_KEY, self::REFERENCE, self::FIRST_RUN_DELAY_SECONDS);
+    }
 
     /**
      * Comfortably longer than Service\RateLimitService::WINDOW_MINUTES —
@@ -44,11 +64,11 @@ class PurgeRateLimitHandler implements TaskHandlerInterface
         $repository->deleteOlderThan($cutoff);
 
         $schedulerService = new SchedulerService(new SchedulerRepository($pdo));
-        $existing = $schedulerService->find('groups', 'purge_rate_limits', self::REFERENCE);
+        $existing = $schedulerService->find('groups', self::TASK_KEY, self::REFERENCE);
         if ($existing !== null && $existing['status'] === 'pending' && strtotime($existing['run_at']) > time()) {
             return;
         }
 
-        $schedulerService->rearm('groups', 'purge_rate_limits', self::REFERENCE, new \DateTimeImmutable('+1 day'));
+        $schedulerService->rearm('groups', self::TASK_KEY, self::REFERENCE, new \DateTimeImmutable('+1 day'));
     }
 }

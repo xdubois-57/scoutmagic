@@ -108,4 +108,46 @@ class PurgeRateLimitHandlerTest extends TestCase
             ->fetchColumn();
         $this->assertSame(1, $count);
     }
+
+    /**
+     * The seed and the re-arm are one chain (issue #1595): the seeded first
+     * run carries the reference the handler re-arms under, so a run that
+     * follows the seed leaves ONE pending row, never a second chain beside
+     * it — and seeding again, while it is alive, adds nothing.
+     */
+    public function testTheSeededChainIsTheOneTheHandlerReArms(): void
+    {
+        PurgeRateLimitHandler::bootstrap($this->schedulerService);
+        PurgeRateLimitHandler::bootstrap($this->schedulerService);
+        $this->assertSame(1, $this->rows(), 'seeded once');
+
+        // The first run is due and the runner has claimed it: it is
+        // 'processing' while the handler runs, which is how the handler
+        // does not mistake itself for its own successor.
+        $this->pdo->exec(
+            "UPDATE scheduled_actions SET status = 'processing', run_at = '2000-01-01 00:00:00' "
+            . "WHERE module_id = 'groups'"
+        );
+        (new PurgeRateLimitHandler())->handle([], $this->context);
+
+        $successor = $this->schedulerService->find('groups', 'purge_rate_limits', 'daily');
+        $this->assertNotNull($successor, 'the run left its successor');
+        $this->assertSame('pending', $successor['status']);
+        $this->assertGreaterThan(time(), strtotime($successor['run_at']), 'a day away');
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM scheduled_actions WHERE module_id = 'groups' "
+                . "AND task_key = 'purge_rate_limits' AND status = 'pending'"
+            )->fetchColumn(),
+            'one pending row: the chain, not a second one beside it'
+        );
+    }
+
+    private function rows(): int
+    {
+        return (int) $this->pdo
+            ->query("SELECT COUNT(*) FROM scheduled_actions WHERE module_id = 'groups' AND task_key = 'purge_rate_limits'")
+            ->fetchColumn();
+    }
 }

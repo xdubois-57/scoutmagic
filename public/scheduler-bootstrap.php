@@ -1204,6 +1204,13 @@ function scoutmagicBootstrapScheduler(
         \Modules\News\Task\SendResponseDigestHandler::bootstrap($schedulerService);
     }
 
+    // The purge of the discussion groups' rate-limit rows (issue #1595): the
+    // handler re-arms its successor and nothing ever armed the first run, so
+    // the table only grew. The handler is auto-resolved from the manifest.
+    if (in_array('groups', $enabledModuleIds, true)) {
+        \Modules\Groups\Task\PurgeRateLimitHandler::bootstrap($schedulerService);
+    }
+
     // The mailing queue's chain, started again when messages wait and no
     // batch is queued or running (issue #1443): a batch whose re-arm failed
     // with it, a row cancelled by hand, a queue left by a version that did

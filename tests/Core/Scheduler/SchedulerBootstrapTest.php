@@ -438,6 +438,32 @@ class SchedulerBootstrapTest extends TestCase
     }
 
     /**
+     * The discussion groups' rate-limit purge re-arms itself and nothing ever
+     * armed its first run (issue #1595): the table only grew. One seeding
+     * pass arms it once, a second arms nothing more, and a site without the
+     * module gets none.
+     */
+    public function testTheGroupsRateLimitPurgeIsSeededWithTheModule(): void
+    {
+        $key = \Modules\Groups\Task\PurgeRateLimitHandler::TASK_KEY;
+
+        // « groups » requires « gallery »: without it the manager leaves the module off.
+        ['context' => $with] = $this->bootstrap(['gallery', 'groups']);
+        $this->bootstrap(['gallery', 'groups'], $with->connection->getPdo());
+        ['context' => $without] = $this->bootstrap([]);
+
+        $this->assertSame(1, self::pendingOf($with, $key, 'groups'), 'armed once, and only once');
+        $this->assertSame(0, self::pendingOf($without, $key, 'groups'), 'not armed without the module');
+
+        $run = $with->connection->getPdo()->query(
+            "SELECT reference, run_at FROM scheduled_actions WHERE module_id = 'groups' AND task_key = '{$key}'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertSame('daily', $run['reference']);
+        $this->assertGreaterThan(time(), strtotime((string) $run['run_at']), 'the first run is still to come');
+        $this->assertLessThanOrEqual(time() + 3600 + 60, strtotime((string) $run['run_at']), 'within the hour');
+    }
+
+    /**
      * Finance's three recurring chains used to be armed by « Configuration >
      * Finances » alone, a superadmin page a unit may never open (issue
      * #1445). On an installation where nobody ever opened it, one seeding
