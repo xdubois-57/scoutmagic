@@ -27,6 +27,7 @@ final class SessionlessRoutesDoNotTouchTheSessionTest extends TestCase
         yield 'GitHub webhook' => [\Core\Http\Controller\WebhookController::class, null];
         yield 'statistics intake' => [\Modules\SupportDashboard\Controller\StatisticsIntakeController::class, null];
         yield 'ticket intake' => [\Modules\SupportDashboard\Controller\TicketIntakeController::class, null];
+        yield 'triage extract' => [\Modules\SupportDashboard\Controller\TriageExtractController::class, null];
         yield 'CardDAV' => [\Core\Contact\CardDav\Controller\CardDavController::class, null];
         yield 'calendar feeds' => [
             \Modules\Calendar\Controller\CalendarPublicController::class,

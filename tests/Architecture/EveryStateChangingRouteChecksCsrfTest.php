@@ -102,13 +102,13 @@ final class EveryStateChangingRouteChecksCsrfTest extends TestCase
         }
 
         $index = (string) file_get_contents($root . '/public/index.php');
-        preg_match_all('/^use ([A-Za-z\\\\_]+);/m', $index, $imports);
+        preg_match_all('/^use ([A-Za-z0-9\\\\_]+);/m', $index, $imports);
         $short = [];
         foreach ($imports[1] as $name) {
             $short[substr($name, (int) strrpos($name, '\\') + 1)] = $name;
         }
         preg_match_all(
-            "/addRoute\\(\\s*'([A-Z]+)',\\s*'([^']+)',\\s*\\\\?([A-Za-z\\\\_]+)::class,\\s*'([A-Za-z_]+)'/s",
+            "/addRoute\\(\\s*'([A-Z]+)',\\s*'([^']+)',\\s*\\\\?([A-Za-z0-9\\\\_]+)::class,\\s*'([A-Za-z0-9_]+)'/s",
             $index,
             $calls,
             PREG_SET_ORDER
