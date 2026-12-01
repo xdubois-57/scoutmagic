@@ -24,8 +24,10 @@ namespace Core\Security;
  * **A list, never a rule.** Each pattern names one endpoint whose
  * controller was read for session use, and
  * Tests\Architecture\SessionlessRoutesDoNotTouchTheSessionTest keeps it
- * so. Should one of them ever need the session after all, nothing breaks:
- * Core\Security\SessionStore opens it on the first write.
+ * so. Should a request on one of these paths need the session after all —
+ * a 404 page rendering a CSRF token, for instance — nothing breaks:
+ * Core\Security\SessionStore opens it on the first write, through
+ * SessionManager::start(), with the same hardened settings as any other.
  */
 final class SessionlessRequest
 {
