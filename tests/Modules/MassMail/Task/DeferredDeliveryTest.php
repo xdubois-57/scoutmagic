@@ -85,12 +85,16 @@ final class DeferredDeliveryTest extends TestCase
     /** Run once, by the relay stand-in, while the batch is in the middle of its lot. */
     private ?\Closure $whileSending = null;
 
-    /** Whether the relay stand-in, after its hook, refuses the message it was handed. */
-    private bool $relayRefuses = false;
+    /** What the relay stand-in, after its hook, refuses the message with — null: it accepts it. */
+    private ?\Core\Mail\MailException $relayRefusal = null;
+
+    /** The connection, able to run a hook right before a chosen query (issue #1647). */
+    private PdoWithHook $hooked;
 
     protected function setUp(): void
     {
-        $this->pdo = DatabaseTestHelper::createTestDatabase();
+        $this->hooked = new PdoWithHook('sqlite::memory:');
+        $this->pdo = DatabaseTestHelper::createTestDatabase($this->hooked);
         MassMailTestHelper::createTables($this->pdo);
         $this->encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $this->deliveries = new DeliveryRepository($this->pdo, $this->encryption);
@@ -623,7 +627,7 @@ final class DeferredDeliveryTest extends TestCase
         $id = $this->messageTo('parent@exemple.test', withAccount: true);
 
         $this->laneExhausted = false;
-        $this->relayRefuses = true;
+        $this->relayRefusal = new \Core\Mail\MailException('SMTP 451 temporary failure');
         $this->whileSending = function () use ($id): void {
             (new DeferredDeliveryListener())->deferredMailSent(
                 DeferredDeliveryListener::originFor($id),
@@ -641,6 +645,107 @@ final class DeferredDeliveryTest extends TestCase
             $this->journalContexts('delivery_skipped_moved')
         );
         $this->assertSame(Email::STATUS_SENT, $this->emailStatus());
+    }
+
+    /**
+     * The address suspended by the relay (SuppressedRecipientException)
+     * while the call back settled the row: the same answer as any refusal.
+     */
+    public function testAMessageSettledSentWhileTheRelaySuspendedTheAddressStaysSent(): void
+    {
+        $id = $this->messageTo('parent@exemple.test', withAccount: true);
+
+        $this->laneExhausted = false;
+        $this->relayRefusal = \Core\Mail\SuppressedRecipientException::blocked();
+        $this->whileSending = function () use ($id): void {
+            $this->deliveries->settleDeferredAsSent($id);
+        };
+        (new SendBatchHandler())->handle([], $this->batchContext());
+
+        $this->assertSame(Delivery::STATUS_SENT, $this->deliveries->findById($id)?->status);
+        $this->assertNull($this->deliveries->findById($id)?->errorMessage);
+        $this->assertSame(1, $this->journalCount('delivery_skipped_moved'));
+    }
+
+    /**
+     * Each failure noticed before the relay (issue #1647), with the row
+     * settled 'sent' right after the batch's question — on the very next
+     * read, its recipients' — and the reason for the failure arising at the
+     * same moment. The failure write finds the row moved: it stays 'sent',
+     * no line says it failed, and the moved message is journalled.
+     *
+     * @return iterable<string, array{\Closure(self, int): void, \Closure(self, int): void, string}>
+     */
+    public static function failuresBeforeTheRelay(): iterable
+    {
+        $nothing = static function (self $test, int $id): void {
+        };
+        yield 'email gone' => [
+            $nothing,
+            static function (self $test, int $id): void {
+                $test->pdo->exec("DELETE FROM mass_mail_emails WHERE id = {$test->emailId}");
+            },
+            'delivery_not_sendable',
+        ];
+        yield 'email imported' => [
+            $nothing,
+            static function (self $test, int $id): void {
+                $test->pdo->exec(
+                    "UPDATE mass_mail_emails SET imported_at = '2026-01-01 00:00:00' WHERE id = {$test->emailId}"
+                );
+            },
+            'delivery_not_sendable',
+        ];
+        yield 'address unsubscribed' => [
+            $nothing,
+            static function (self $test, int $id): void {
+                (new SuppressedAddressRepository($test->pdo))->suppress('parent@exemple.test');
+            },
+            'delivery_skipped_unsubscribed',
+        ];
+        yield 'merge row purged' => [
+            static function (self $test, int $id): void {
+                $test->pdo->exec('PRAGMA foreign_keys = OFF');
+                $test->pdo->exec(
+                    "UPDATE mass_mail_emails SET list_type = 'mail_merge' WHERE id = {$test->emailId}"
+                );
+                $test->pdo->exec("UPDATE mass_mail_deliveries SET audience_row_id = 999999 WHERE id = {$id}");
+            },
+            $nothing,
+            'delivery_not_sendable',
+        ];
+    }
+
+    /**
+     * @param \Closure(self, int): void $before
+     * @param \Closure(self, int): void $meanwhile
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('failuresBeforeTheRelay')]
+    public function testAFailureNoticedBeforeTheRelayLeavesAMessageSettledSentMeanwhile(
+        \Closure $before,
+        \Closure $meanwhile,
+        string $failureLine
+    ): void {
+        $id = $this->messageTo('parent@exemple.test');
+        $before($this, $id);
+        $this->laneExhausted = false;
+        $this->hooked->beforeNextQueryContaining(
+            'JOIN mass_mail_delivery_targets dt ON dt.target_id = t.id',
+            function () use ($meanwhile, $id): void {
+                $this->deliveries->settleDeferredAsSent($id);
+                $meanwhile($this, $id);
+            }
+        );
+
+        (new SendBatchHandler())->handle([], $this->batchContext());
+
+        $this->assertFalse($this->hooked->hasPendingHook(), 'the hook ran, after the batch asked');
+        $delivery = $this->deliveries->findById($id);
+        $this->assertSame(Delivery::STATUS_SENT, $delivery?->status, 'what was settled sent stays sent');
+        $this->assertNull($delivery->errorMessage);
+        $this->assertSame([], $this->delivered, 'nothing went to the relay');
+        $this->assertSame(0, $this->journalCount($failureLine));
+        $this->assertSame(1, $this->journalCount('delivery_skipped_moved'));
     }
 
     /** What the question is made of: still 'pending', and still the attempt that was read. */
@@ -824,8 +929,8 @@ final class DeferredDeliveryTest extends TestCase
             $hook();
         }
 
-        if ($this->relayRefuses) {
-            throw new \Core\Mail\MailException('SMTP 451 temporary failure');
+        if ($this->relayRefusal !== null) {
+            throw $this->relayRefusal;
         }
     }
 
@@ -980,5 +1085,38 @@ final class DeferredDeliveryTest extends TestCase
                  WHERE module_id = 'mass_mail' AND task_key = 'send_batch' AND status = 'pending'"
             )->fetchAll(\PDO::FETCH_COLUMN)
         );
+    }
+}
+
+/**
+ * A connection that runs a hook once, right before it prepares the first
+ * query containing a given fragment: a state change lands exactly between
+ * two reads of the code under test.
+ */
+final class PdoWithHook extends \PDO
+{
+    private ?string $fragment = null;
+    private ?\Closure $hook = null;
+
+    public function beforeNextQueryContaining(string $fragment, \Closure $hook): void
+    {
+        $this->fragment = $fragment;
+        $this->hook = $hook;
+    }
+
+    public function hasPendingHook(): bool
+    {
+        return $this->hook !== null;
+    }
+
+    public function prepare(string $query, array $options = []): \PDOStatement|false
+    {
+        if ($this->hook !== null && $this->fragment !== null && str_contains($query, $this->fragment)) {
+            $hook = $this->hook;
+            $this->hook = null;
+            $hook();
+        }
+
+        return parent::prepare($query, $options);
     }
 }
