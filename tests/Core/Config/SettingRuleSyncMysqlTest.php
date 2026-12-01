@@ -53,6 +53,27 @@ class SettingRuleSyncMysqlTest extends TestCase
         return $this->repository->findByModuleAndKey(null, $key) ?? [];
     }
 
+    /**
+     * The premises the tests below rest on, stated so that a change of
+     * collation or of connection attributes fails HERE rather than letting
+     * them pass for the wrong reason: a plain `=` over `setting_value` calls
+     * case and trailing space equal, and an UPDATE that changes nothing
+     * reports zero rows (rows CHANGED, not MATCHED).
+     */
+    public function testThePremisesOfTheEngineHold(): void
+    {
+        $this->repository->insert(null, 'k', 'x', 'text', 'L', 'D', null, null, true, 0);
+        $this->repository->updateValue(null, 'k', 'HTTPS://X ');
+
+        $equal = $this->pdo->prepare("SELECT COUNT(*) FROM settings WHERE setting_key = 'k' AND setting_value = ?");
+        $equal->execute(['https://x']);
+        $this->assertSame(1, (int) $equal->fetchColumn(), 'the collation calls case and a trailing space equal');
+
+        $unchanged = $this->pdo->prepare("UPDATE settings SET setting_type = 'text' WHERE setting_key = 'k'");
+        $unchanged->execute();
+        $this->assertSame(0, $unchanged->rowCount(), 'an UPDATE that changes nothing reports zero rows');
+    }
+
     public function testTheRuleIsWrittenWhenTheValueIsTheOneThatWasChecked(): void
     {
         $this->repository->insert(null, 'k', 'x', 'text', 'L', 'D', null, null, true, 0);
