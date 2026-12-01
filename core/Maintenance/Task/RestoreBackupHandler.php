@@ -1919,7 +1919,9 @@ class RestoreBackupHandler implements TaskHandlerInterface
             $closed = fclose($target);
             $target = null;
             if (!$closed || $written !== $expected || (is_string($overrun) && $overrun !== '')) {
-                throw new BackupException('La base de données de cette sauvegarde n\'a pas pu être extraite en entier.');
+                throw new BackupException(
+                    'La base de données de cette sauvegarde n\'a pas pu être extraite en entier.'
+                );
             }
 
             return $path;
