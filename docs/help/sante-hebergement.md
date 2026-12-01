@@ -29,8 +29,8 @@ hébergeur.
   aucune erreur ne le signale. Si elle n'a jamais été détectée, ou plus
   depuis un moment, la page affiche la ligne exacte à ajouter dans la
   rubrique « Tâches planifiées » ou « Cron ». Le mot `php` au début de la
-  ligne est obligatoire. En orange, elle se déclenche mais ses passages
-  s'interrompent avant la fin : voyez le journal.
+  ligne est obligatoire. En orange, ses passages s'interrompent avant la
+  fin : voyez le journal.
 - **Fichiers d'installation** — `bootstrap.php` et `token.php` ne
   servent qu'à l'installation. La ligne nomme celui qui reste :
   supprimez-le par FTP.
@@ -43,13 +43,14 @@ hébergeur.
   les vidéos. La ligne recopie l'erreur exacte à transmettre.
 - **Compression des PDF** — vérifiée par le cron ; sans outil, les PDF ne
   sont pas compressés, sans rien refuser.
+- **Lecture isolée des PDF reçus** — sans elle, un PDF piégé reçu par
+  e-mail peut arrêter un passage du cron.
 - **Ghostscript (PHP du site)** — sans lui, la copie PDF d'un contrat
   de location est contresignée sans ses annotations, après confirmation.
 - **Chiffrement des archives** — sans lui, la sauvegarde complète et la
   sauvegarde portable sont indisponibles.
 - **libsodium** — sans elle, les sauvegardes portables se chiffrent
-  quand même, mais moins solidement : la ligne est orange plutôt que
-  rouge.
+  moins solidement (ligne orange).
 - **GD** — sans elle, aucune image n'est transformée (vignettes, icônes
   de l'application, photos de section).
 - **Courrier entrant (IMAP)** — les extensions de la relève du courrier.
@@ -59,9 +60,8 @@ hébergeur.
 
 ## Ce que la page ne montre pas
 
-L'espace disque se lit volume par volume sur Configuration › Stockage.
-L'état des mises à jour automatiques, et une dernière tentative
-échouée, sont sur la page Mise à jour.
+L'espace disque est sur Configuration › Stockage ; l'état des mises à
+jour automatiques, sur la page Mise à jour.
 
 ## Une migration restée incomplète
 

@@ -11606,7 +11606,7 @@ if ($isEnabled('camps')) {
         // tier — and a text layer never costs a call.
         new \Core\Mail\AttachmentTextReader(
             $storedFileReader,
-            null,
+            new \Core\File\PdfTextExtractor($journalService),
             $llmConnectorForOthers ?? null
         ),
         // Why no stay came out of a message. On the web path it only ever

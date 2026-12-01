@@ -533,6 +533,55 @@ class SchedulerRunnerTest extends TestCase
      * it in the list must still run rather than the stamp killing the pass
      * that just restored the site.
      */
+    /**
+     * Issue #1528: a task that reads a PDF built to kill the parser — a
+     * stream that inflates past `memory_limit`, a form that draws itself —
+     * used to end the whole pass, and every task due after it stayed
+     * `processing`. Read in a child process, the PDF costs that child: the
+     * pass ends normally and the next task runs.
+     */
+    public function testAPassThatReadsAPdfBuiltToKillTheParserFinishes(): void
+    {
+        // Without a child these PDFs are read in-process, and the
+        // recursive one would end PHPUnit itself (PR #1645 review).
+        if (!(new \Core\File\PdfTextExtractor())->isolates()) {
+            $this->markTestSkipped('No child process can be started here: the recursion would end the suite.');
+        }
+
+        $reader = new class implements TaskHandlerInterface {
+            public ?string $text = 'pas lu';
+
+            public function handle(array $payload, TaskContext $context): void
+            {
+                $extractor = new \Core\File\PdfTextExtractor($context->journal);
+                $this->text = $extractor->extractText(\Tests\Core\File\PdfTextExtractorTest::bomb())
+                    ?? $extractor->extractText(\Tests\Core\File\PdfTextExtractorTest::selfDrawingForm());
+            }
+        };
+        $after = new class implements TaskHandlerInterface {
+            public bool $called = false;
+
+            public function handle(array $payload, TaskContext $context): void
+            {
+                $this->called = true;
+            }
+        };
+        $this->runner->registerHandler('core', 'reads_a_pdf', $reader);
+        $this->runner->registerHandler('core', 'due_after', $after);
+        $past = (new \DateTimeImmutable('-2 minutes'))->format('Y-m-d H:i:s');
+        $this->repo->create('core', 'reads_a_pdf', $past, null, null);
+        $this->repo->create('core', 'due_after', $past, null, null);
+
+        $this->assertSame(2, $this->runner->processOverdue());
+
+        $this->assertNull($reader->text);
+        $this->assertTrue($after->called);
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM scheduled_actions WHERE status = 'processing'")->fetchColumn()
+        );
+    }
+
     public function testATaskAfterOneThatReplacedTheSchemaStillRuns(): void
     {
         $pdo = $this->pdo;

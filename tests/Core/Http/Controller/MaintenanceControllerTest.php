@@ -950,7 +950,8 @@ class MaintenanceControllerTest extends TestCase
 
         $keys = [
             'cron', 'secure_connection', 'installer_files', 'shell_web', 'shell_cron', 'ffmpeg',
-            'pdf_compression', 'archive_encryption', 'sodium', 'gd', 'mail', 'php', 'database', 'storage',
+            'pdf_compression', 'pdf_text_isolation', 'archive_encryption', 'sodium', 'gd', 'mail', 'php', 'database',
+            'storage',
         ];
         foreach ($keys as $key) {
             $this->assertStringContainsString('id="host-check-' . $key . '"', $body);

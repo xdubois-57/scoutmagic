@@ -72,6 +72,14 @@ final class CronExecutionFacts
          * taken before this field existed, is all there is.
          */
         public readonly ?RuntimeVersions $runtime = null,
+        /**
+         * Whether the cron's PHP reads a received PDF in a child process
+         * ({@see \Core\File\PdfTextExtractor::isolates()}, issue #1528):
+         * `proc_open` allowed AND a PHP command line seen running the
+         * worker. Null while an older measurement, taken before this field
+         * existed, is all there is.
+         */
+        public readonly ?bool $pdfTextIsolated = null,
     ) {
     }
 
@@ -95,6 +103,7 @@ final class CronExecutionFacts
             $pdf->canUseProcOpen(),
             $pdf->detectBackend(),
             RuntimeVersions::measure(),
+            (new \Core\File\PdfTextExtractor())->isolates(),
         );
     }
 
@@ -155,6 +164,7 @@ final class CronExecutionFacts
             'ffprobe (PHP du cron) : ' . ($this->ffprobePath ?? 'introuvable'),
             'proc_open disponible (PHP du cron) : ' . $yesNo($this->pdfProcOpen),
             'Outil de compression PDF (PHP du cron) : ' . $tool,
+            'PDF reçus lus dans un processus séparé (PHP du cron) : ' . $yesNo($this->pdfTextIsolated),
             'Version de PHP (PHP du cron) : ' . ($this->runtime !== null ? $this->runtime->php : 'pas encore mesurée'),
         ];
     }
@@ -235,6 +245,7 @@ final class CronExecutionFacts
             'pdf_proc_open' => $this->pdfProcOpen,
             'pdf_backend' => $this->pdfBackend,
             'runtime' => $this->runtime?->toArray(),
+            'pdf_text_isolated' => $this->pdfTextIsolated,
         ];
     }
 
@@ -263,6 +274,8 @@ final class CronExecutionFacts
             $string($data['pdf_backend'] ?? null),
             // Absent from what was stored before #1358: « not measured yet ».
             RuntimeVersions::fromArray($data['runtime'] ?? null),
+            // Absent from what was stored before #1528: « not measured yet ».
+            is_bool($data['pdf_text_isolated'] ?? null) ? $data['pdf_text_isolated'] : null,
         );
     }
 }

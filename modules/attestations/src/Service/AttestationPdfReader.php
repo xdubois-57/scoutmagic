@@ -11,6 +11,7 @@ namespace Modules\Attestations\Service;
 use Modules\Attestations\Value\PdfAnalysis;
 use Modules\Attestations\Value\ReadAttestation;
 use Smalot\PdfParser\Document;
+use Core\File\PdfTextExtractor;
 use Smalot\PdfParser\Parser;
 
 /**
@@ -176,7 +177,10 @@ class AttestationPdfReader
         }
 
         try {
-            $document = ($this->parser ?? new Parser())->parseContent($content);
+            // Decompression bounded like every reading of an uploaded PDF
+            // (issue #1528): a stream that inflates without end refuses the
+            // file instead of exhausting the request's memory.
+            $document = ($this->parser ?? PdfTextExtractor::boundedParser())->parseContent($content);
         } catch (\Throwable $e) {
             throw new AttestationsException(
                 'Ce fichier n\'a pas pu être ouvert comme un PDF. S\'il est protégé par un mot de passe, '
