@@ -227,6 +227,7 @@ $cronSettingRepository->updateValue(null, 'cron_last_run', (string) time());
 \Core\System\CronExecutionFacts::register($settingService);
 $journalRepo = new JournalRepository($pdo);
 $journalService = new JournalService($journalRepo);
+$settingService->setJournalService($journalService);
 
 // An uncaught throwable in a scheduled task is exactly the kind of error
 // nobody is watching a terminal for — journal it too, now that there is a

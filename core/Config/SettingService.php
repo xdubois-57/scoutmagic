@@ -35,8 +35,30 @@ class SettingService
      */
     private ?array $presentation = null;
 
+    /**
+     * Type, validation expression and select options per setting, loaded
+     * with $cache — what a row ACCEPTS, decided from memory like the rest
+     * (issue #1593). Select options are kept decoded, so that the engine's
+     * own JSON formatting never reads as a change.
+     *
+     * @var array<string, array{0: string, 1: string, 2: array<mixed>|null}>|null
+     */
+    private ?array $rules = null;
+
+    private ?\Core\Journal\JournalService $journalService = null;
+
     public function __construct(private SettingRepository $repository)
     {
+    }
+
+    /**
+     * Where a rule that cannot reach an existing row is said once. Optional,
+     * like every setJournalService() of this codebase: a process that never
+     * sets it (a test, a script) simply stays silent.
+     */
+    public function setJournalService(\Core\Journal\JournalService $journalService): void
+    {
+        $this->journalService = $journalService;
     }
 
     /**
@@ -274,6 +296,12 @@ class SettingService
                 $this->repository->updateDefaultValue($moduleId, $key, $defaultValue);
                 $this->clearCache();
             }
+            // AFTER the default, never before: whether a value follows its
+            // default depends on the row's type (only `url` does), and a
+            // `text` row re-declared as `url` must be judged as the `text`
+            // it still was, or the value an administrator saved would be
+            // overwritten by the very release that was meant to leave it.
+            $this->syncRule($cacheKey, $moduleId, $key, $type, $validationRegex, $selectOptions);
             return;
         }
 
@@ -316,6 +344,109 @@ class SettingService
         $this->cache[$cacheKey] = $defaultValue;
         $this->defaults[$cacheKey] = $defaultValue;
         $this->presentation[$cacheKey] = [$label, $description, $sortOrder];
+        $this->rules[$cacheKey] = [$type, (string) $validationRegex, $selectOptions];
+    }
+
+    /**
+     * Brings an existing row's type, validation and select options to what
+     * its register() call site declares now (issue #1593).
+     *
+     * They used to be frozen at the first installation: a setting made
+     * numeric, or given a stricter expression, reached new sites only, and
+     * an installed one went on accepting what the new rule refuses.
+     *
+     * **Only when the value already stored satisfies the new rule.** A
+     * value the administrator saved is never rewritten, and never made
+     * invalid by a release: where it would not satisfy the rule the row
+     * keeps the old one, and the journal says so once, so that the
+     * administrator knows what to correct — after which the next boot
+     * applies the rule.
+     *
+     * @param array<int, string>|null $selectOptions
+     */
+    private function syncRule(
+        string $cacheKey,
+        ?string $moduleId,
+        string $key,
+        string $type,
+        ?string $validationRegex,
+        ?array $selectOptions
+    ): void {
+        // The default's update above may have dropped the cache.
+        $this->loadCache();
+        $declared = [$type, (string) $validationRegex, $selectOptions];
+        if (($this->rules[$cacheKey] ?? null) === $declared) {
+            return;
+        }
+
+        $optionsJson = $selectOptions !== null ? json_encode($selectOptions) : null;
+        $stored = (string) ($this->cache[$cacheKey] ?? '');
+        $accepted = $this->validateValue($stored, [
+            'setting_type' => $type,
+            'validation_regex' => $validationRegex,
+            'select_options' => $optionsJson !== false ? $optionsJson : null,
+        ]);
+
+        if (!$accepted) {
+            $this->sayRuleNotApplied($moduleId, $key, $type);
+
+            return;
+        }
+
+        // Conditional on the value still being the one that was checked: an
+        // administrator saving in the meantime must not be left with a value
+        // the new rule refuses. Not applied then, and the next boot looks
+        // again — no journal line, nothing was wrong with the value.
+        $applied = $this->repository->updateRule(
+            $moduleId,
+            $key,
+            $type,
+            $validationRegex,
+            $optionsJson ?: null,
+            $stored
+        );
+        if ($applied) {
+            $this->rules[$cacheKey] = $declared;
+        } else {
+            $this->clearCache();
+        }
+    }
+
+    /**
+     * One journal line per setting that a declared rule cannot reach, not
+     * one per request: this runs at every boot, and the journal is its own
+     * memory (a retention purge lets the line be written again).
+     */
+    private function sayRuleNotApplied(?string $moduleId, string $key, string $type): void
+    {
+        if ($this->journalService === null) {
+            return;
+        }
+
+        // The setting is named in the description itself, `module::key`: that
+        // is what makes a second line for the same setting recognisable
+        // (JournalRepository::existsEventWithDescription()).
+        $subject = ($moduleId ?? 'core') . '::' . $key;
+        $description = 'La valeur enregistrée du réglage « ' . $subject . ' » ne respecte pas sa nouvelle '
+            . ($type === 'select'
+                ? 'liste de choix : l\'ancienne liste reste proposée tant que cette valeur n\'est pas l\'un des '
+                    . 'nouveaux choix.'
+                : 'règle de saisie : corrigez-la dans les Réglages, la règle s\'appliquera ensuite.');
+        try {
+            if ($this->journalService->hasEventWithDescription('core', 'setting_rule_not_applied', $description)) {
+                return;
+            }
+            $this->journalService->log(
+                'core',
+                'setting_rule_not_applied',
+                'warning',
+                $description,
+                ['setting' => $subject, 'declared_type' => $type]
+            );
+        } catch (\Throwable) {
+            // The journal is not a reason for a page to fail at boot; the
+            // next boot tries again.
+        }
     }
 
     /**
@@ -369,6 +500,7 @@ class SettingService
         $this->cache = null;
         $this->defaults = null;
         $this->presentation = null;
+        $this->rules = null;
     }
 
     /**
@@ -395,6 +527,7 @@ class SettingService
         $cache = [];
         $defaults = [];
         $presentation = [];
+        $rules = [];
         foreach ($all as $row) {
             $cacheKey = ($row['module_id'] ?? '_core_') . '::' . $row['setting_key'];
             $cache[$cacheKey] = $row['setting_value'];
@@ -404,8 +537,15 @@ class SettingService
                 (string) $row['description'],
                 (int) $row['sort_order'],
             ];
+            $options = isset($row['select_options']) ? json_decode((string) $row['select_options'], true) : null;
+            $rules[$cacheKey] = [
+                (string) ($row['setting_type'] ?? 'text'),
+                (string) ($row['validation_regex'] ?? ''),
+                is_array($options) ? $options : null,
+            ];
         }
         $this->cache = $cache;
+        $this->rules = $rules;
         $this->defaults = $defaults;
         $this->presentation = $presentation;
     }

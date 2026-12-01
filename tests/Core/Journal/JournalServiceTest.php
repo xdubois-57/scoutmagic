@@ -39,6 +39,24 @@ class JournalServiceTest extends TestCase
         $this->assertSame('127.0.0.1', $decoded['ip']);
     }
 
+    public function testHasEventWithDescriptionFindsOnlyThatEventTypeAndThatText(): void
+    {
+        $this->service->log('core', 'rule_pending', 'warning', 'Réglage « core::retention_years »');
+
+        $this->assertTrue($this->service->hasEventWithDescription('core', 'rule_pending', 'Réglage « core::retention_years »'));
+        $this->assertFalse($this->service->hasEventWithDescription('core', 'rule_pending', 'Réglage « core::other »'));
+        $this->assertFalse($this->service->hasEventWithDescription('core', 'another_type', 'Réglage « core::retention_years »'));
+        $this->assertFalse($this->service->hasEventWithDescription('mod', 'rule_pending', 'Réglage « core::retention_years »'));
+    }
+
+    public function testHasEventWithDescriptionComparesTheTextAsStoredWhenItWasCut(): void
+    {
+        $long = str_repeat('é', 600);
+        $this->service->log('core', 'rule_pending', 'warning', $long);
+
+        $this->assertTrue($this->service->hasEventWithDescription('core', 'rule_pending', $long));
+    }
+
     public function testLogWithNullUserAndEmptyContext(): void
     {
         $this->service->log('core', 'system_event', 'info', 'Something happened');
