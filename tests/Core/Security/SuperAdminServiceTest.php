@@ -74,6 +74,25 @@ class SuperAdminServiceTest extends TestCase
         $this->assertSame([$other->id], array_keys($push->findUserAccountIdsWithSubscription()));
     }
 
+    /** A push cleanup that fails stops the deactivation: never an account off without its journal entry. */
+    public function testAFailedPushCleanupLeavesTheAccountActive(): void
+    {
+        $push = $this->createStub(\Core\Notification\PushSubscriptionRepository::class);
+        $push->method('deleteAllForUser')->willThrowException(new \RuntimeException('base indisponible'));
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        $service = new SuperAdminService($this->userRepo, $journal, $this->signatures, null, $push);
+        $account = $this->userRepo->create('admin@test.com', true);
+        $actor = $this->userRepo->create('actor@test.com', true);
+
+        try {
+            $service->deactivate($account->id, $actor->id);
+            $this->fail('the failure is not swallowed');
+        } catch (\RuntimeException) {
+        }
+
+        $this->assertTrue($this->userRepo->findById($account->id)?->isActive);
+    }
+
     /**
      * The signature is erased before the access is withdrawn (#926): an
      * erasure that fails stops the deactivation, so no step failing in

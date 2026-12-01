@@ -146,7 +146,8 @@ final class EveryStateChangingRouteChecksCsrfTest extends TestCase
             (int) $reflection->getStartLine() - 1,
             (int) $reflection->getEndLine() - (int) $reflection->getStartLine() + 1
         ));
-        if (preg_match(self::CHECK, $source) === 1) {
+        $source = self::executableCode($source);
+        if (self::callsACheck($source)) {
             return true;
         }
         if ($depth === 0) {
@@ -161,5 +162,42 @@ final class EveryStateChangingRouteChecksCsrfTest extends TestCase
         }
 
         return false;
+    }
+
+    /** Only code that runs counts: a guard commented out, or named in a string, checks nothing. */
+    public function testACommentedOutGuardDoesNotCountAndALiveOneDoes(): void
+    {
+        $this->assertFalse(self::callsACheck(self::executableCode(
+            "{\n    // \$this->guardCsrf(\$request);\n"
+                . "    /* CsrfGuard::validate(\$token); */\n    return \$this->done();\n}"
+        )));
+        $this->assertFalse(self::callsACheck(self::executableCode("{\n    \$log = 'guardCsrf skipped';\n}")));
+        $this->assertTrue(self::callsACheck(self::executableCode(
+            "{\n    if (\$r = \$this->guardCsrf(\$request)) { return \$r; }\n}"
+        )));
+    }
+
+    private static function callsACheck(string $code): bool
+    {
+        return preg_match(self::CHECK, $code) === 1;
+    }
+
+    /** The source without its comments and with its string literals emptied. */
+    private static function executableCode(string $source): string
+    {
+        $code = '';
+        foreach (token_get_all('<?php ' . $source) as $token) {
+            if (!is_array($token)) {
+                $code .= $token;
+                continue;
+            }
+            $code .= match ($token[0]) {
+                T_OPEN_TAG, T_COMMENT, T_DOC_COMMENT, T_ENCAPSED_AND_WHITESPACE => '',
+                T_CONSTANT_ENCAPSED_STRING => "''",
+                default => $token[1],
+            };
+        }
+
+        return $code;
     }
 }

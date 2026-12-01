@@ -37,7 +37,17 @@ use Core\Security\SessionManager;
  * **Bounded per pass**: a directory that already holds hundreds of
  * thousands of files is not walked in one go — the scheduler pass would
  * stall on it. A pass that reaches the bound comes back in a few minutes
- * rather than a day, until the backlog is gone.
+ * rather than a day, until the backlog is gone, and carries in its payload
+ * how many session files it kept: the next pass skips that many before
+ * judging any. Reopening the directory starts again in the same order, so
+ * without that offset a first stretch of live sessions larger than the
+ * bound would take every pass and never let one reach the files after it.
+ * Skipping a name costs no `stat()`, so the bound on the work still holds.
+ *
+ * **Never a file in use**: PHP holds an exclusive lock on a session file
+ * while a request uses it. A file is deleted only under that same lock,
+ * after its age and size are read again — a request that wrote to it since
+ * keeps it, and one that holds it right now makes the purge pass it by.
  */
 class PurgeSessionFilesHandler implements TaskHandlerInterface
 {
@@ -61,9 +71,10 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
 
     public function handle(array $payload, TaskContext $context): void
     {
-        $result = ['deleted' => 0, 'complete' => true];
+        $result = ['deleted' => 0, 'complete' => true, 'skip' => 0];
         try {
-            $result = $this->purge(time());
+            $skip = $payload['skip'] ?? 0;
+            $result = $this->purge(time(), self::MAX_ENTRIES_PER_PASS, is_int($skip) ? max(0, $skip) : 0);
             if ($result['deleted'] > 0) {
                 // A count, never a session id: an id is a credential.
                 $context->journal->log(
@@ -80,28 +91,34 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
                 'core',
                 self::TASK_KEY,
                 self::REFERENCE,
-                $result['complete'] ? self::INTERVAL_SECONDS : self::CATCH_UP_SECONDS
+                $result['complete'] ? self::INTERVAL_SECONDS : self::CATCH_UP_SECONDS,
+                $result['complete'] ? [] : ['skip' => $result['skip']]
             );
         }
     }
 
     /**
-     * @return array{deleted: int, complete: bool} how many files went, and
-     *   whether the whole directory was looked at
+     * @param int $skip session files a previous pass kept, passed over
+     *   without being judged
+     * @return array{deleted: int, complete: bool, skip: int} how many files
+     *   went, whether the directory was looked at to its end, and the offset
+     *   the next pass starts from when it was not
      */
-    public function purge(int $now, int $maxEntries = self::MAX_ENTRIES_PER_PASS): array
+    public function purge(int $now, int $maxEntries = self::MAX_ENTRIES_PER_PASS, int $skip = 0): array
     {
         $directory = $this->directory ?? SessionManager::savePath();
         if (!is_dir($directory)) {
-            return ['deleted' => 0, 'complete' => true];
+            return ['deleted' => 0, 'complete' => true, 'skip' => 0];
         }
 
         $handle = @opendir($directory);
         if ($handle === false) {
-            return ['deleted' => 0, 'complete' => true];
+            return ['deleted' => 0, 'complete' => true, 'skip' => 0];
         }
 
         $deleted = 0;
+        $kept = 0;
+        $passed = 0;
         $seen = 0;
         $complete = true;
         try {
@@ -111,30 +128,65 @@ class PurgeSessionFilesHandler implements TaskHandlerInterface
                 if (!str_starts_with($name, 'sess_')) {
                     continue;
                 }
+                if ($passed < $skip) {
+                    $passed++;
+                    continue;
+                }
                 if (++$seen > $maxEntries) {
                     $complete = false;
                     break;
                 }
 
-                $path = $directory . '/' . $name;
-                clearstatcache(true, $path);
-                $modified = @filemtime($path);
-                $size = @filesize($path);
-                if ($modified === false || $size === false) {
-                    continue;
-                }
-
-                $age = $now - $modified;
-                $stale = $age > SessionManager::COOKIE_LIFETIME_SECONDS
-                    || ($size === 0 && $age > self::EMPTY_FILE_MAX_AGE_SECONDS);
-                if ($stale && @unlink($path)) {
+                if ($this->deleteIfStale($directory . '/' . $name, $now)) {
                     $deleted++;
+                } else {
+                    $kept++;
                 }
             }
         } finally {
             closedir($handle);
         }
 
-        return ['deleted' => $deleted, 'complete' => $complete];
+        return ['deleted' => $deleted, 'complete' => $complete, 'skip' => $complete ? 0 : $passed + $kept];
+    }
+
+    private function deleteIfStale(string $path, int $now): bool
+    {
+        clearstatcache(true, $path);
+        if (!$this->isStale(@filemtime($path), @filesize($path), $now)) {
+            return false;
+        }
+
+        $file = @fopen($path, 'r+');
+        if ($file === false) {
+            return false;
+        }
+        try {
+            // A request using the file holds this lock: leave it alone.
+            if (!flock($file, LOCK_EX | LOCK_NB)) {
+                return false;
+            }
+            clearstatcache(true, $path);
+            $stat = fstat($file);
+            // Read again under the lock: a request may have written since.
+            if ($stat === false || !$this->isStale($stat['mtime'], $stat['size'], $now)) {
+                return false;
+            }
+
+            return @unlink($path);
+        } finally {
+            fclose($file);
+        }
+    }
+
+    private function isStale(int|false $modified, int|false $size, int $now): bool
+    {
+        if ($modified === false || $size === false) {
+            return false;
+        }
+        $age = $now - $modified;
+
+        return $age > SessionManager::COOKIE_LIFETIME_SECONDS
+            || ($size === 0 && $age > self::EMPTY_FILE_MAX_AGE_SECONDS);
     }
 }

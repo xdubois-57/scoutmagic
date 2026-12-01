@@ -156,6 +156,28 @@ class UserAccountRepositoryTest extends TestCase
         $this->assertSame([$active->id], $this->repo->findStaffAndSuperAdminIds([]));
     }
 
+    /** Nor a deactivated chef whose membership is still active. */
+    public function testTheStaffAudienceLeavesOutADeactivatedChef(): void
+    {
+        $this->pdo->exec('CREATE TABLE member_years (id INTEGER PRIMARY KEY, member_id INTEGER, scout_year_id INTEGER,
+            email_blind_index CHAR(64), is_active BOOLEAN NOT NULL DEFAULT 1)');
+        $this->pdo->exec('CREATE TABLE member_functions (member_year_id INTEGER, function_id INTEGER)');
+        $this->pdo->exec('CREATE TABLE functions (id INTEGER PRIMARY KEY, role VARCHAR(20))');
+        $this->pdo->exec("INSERT INTO functions (id, role) VALUES (1, 'chief')");
+        $active = $this->repo->create('chief@test.com');
+        $inactive = $this->repo->create('former-chief@test.com');
+        foreach ([$active, $inactive] as $i => $account) {
+            $this->pdo->prepare(
+                'INSERT INTO member_years (id, member_id, scout_year_id, email_blind_index) VALUES (?, ?, 7, ?)'
+            )->execute([$i + 1, $i + 1, $this->encryption->blindIndex($account->email, 'email')]);
+            $this->pdo->prepare('INSERT INTO member_functions (member_year_id, function_id) VALUES (?, 1)')
+                ->execute([$i + 1]);
+        }
+        $this->repo->deactivate($inactive->id);
+
+        $this->assertSame([$active->id], $this->repo->findStaffAndSuperAdminIds([7]));
+    }
+
     public function testFindFirstSuperAdminReturnsNullWhenNoneExists(): void
     {
         $this->repo->create('regular@test.com', false);

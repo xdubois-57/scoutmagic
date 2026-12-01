@@ -211,9 +211,11 @@ class SuperAdminService
 
         $target = $this->userAccountRepo->findById($userAccountId);
 
+        // Before the account is switched off, like the signatures: a failure
+        // here leaves it active, never deactivated without its journal entry.
         $this->personalSignatures->eraseOnDeactivation($userAccountId, $actorId);
-        $this->userAccountRepo->deactivate($userAccountId);
         $this->pushSubscriptions?->deleteAllForUser($userAccountId);
+        $this->userAccountRepo->deactivate($userAccountId);
 
         $this->journalService->log(
             'core',

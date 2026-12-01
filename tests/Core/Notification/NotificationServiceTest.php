@@ -1361,6 +1361,30 @@ class NotificationServiceTest extends TestCase
         $this->assertSame([$active], array_map('intval', $rows));
     }
 
+    /** Built without RoleResolver, the service still reads whether the account is active. */
+    public function testWithoutARoleResolverADeactivatedAccountStillGetsNothing(): void
+    {
+        $active = $this->createUserAccount();
+        $inactive = $this->createUserAccount();
+        $this->pdo->exec('UPDATE user_accounts SET is_active = 0 WHERE id = ' . $inactive);
+
+        $this->service->dispatch(
+            self::TEST_TYPE,
+            [['userAccountId' => $active, 'memberId' => null], ['userAccountId' => $inactive, 'memberId' => null]],
+            ['title' => 'Titre', 'body' => 'Corps', 'url' => '/']
+        );
+
+        $rows = $this->pdo->query('SELECT user_account_id FROM notifications')->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertSame([$active], array_map('intval', $rows));
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM scheduled_actions WHERE payload LIKE '%\"user_account_id\":{$inactive}%'"
+            )->fetchColumn(),
+            'nothing queued for the deactivated account'
+        );
+    }
+
     /** All three channels on: one centre row, one e-mail, one push — never two of any. */
     public function testWithEveryChannelOnTheAlertDeliversEachChannelExactlyOnce(): void
     {

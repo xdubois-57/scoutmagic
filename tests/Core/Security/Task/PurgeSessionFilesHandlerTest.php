@@ -71,7 +71,7 @@ class PurgeSessionFilesHandlerTest extends TestCase
 
         $result = (new PurgeSessionFilesHandler($this->directory))->purge($this->now);
 
-        $this->assertSame(['deleted' => 2, 'complete' => true], $result);
+        $this->assertSame(['deleted' => 2, 'complete' => true, 'skip' => 0], $result);
         $this->assertFileDoesNotExist($expired);
         $this->assertFileDoesNotExist($abandoned);
         $this->assertFileExists($freshEmpty);
@@ -89,9 +89,71 @@ class PurgeSessionFilesHandlerTest extends TestCase
         $first = $handler->purge($this->now, 3);
         $second = $handler->purge($this->now, 3);
 
-        $this->assertSame(['deleted' => 3, 'complete' => false], $first);
-        $this->assertSame(['deleted' => 2, 'complete' => true], $second);
+        $this->assertSame(['deleted' => 3, 'complete' => false, 'skip' => 0], $first);
+        $this->assertSame(['deleted' => 2, 'complete' => true, 'skip' => 0], $second);
         $this->assertSame([], glob($this->directory . '/sess_*'));
+    }
+
+    /**
+     * More live sessions than one pass looks at must not hide the stale
+     * file behind them: each pass starts where the previous one stopped.
+     */
+    public function testLiveSessionsAheadOfTheBoundDoNotHideTheStaleOnes(): void
+    {
+        for ($i = 0; $i < 10; $i++) {
+            $this->file('sess_live' . $i, 'auth|a:0:{}', 3600);
+        }
+        $stale = $this->file('sess_stale', '', PurgeSessionFilesHandler::EMPTY_FILE_MAX_AGE_SECONDS + 60);
+        $handler = new PurgeSessionFilesHandler($this->directory);
+
+        $skip = 0;
+        $deleted = 0;
+        for ($pass = 1; $pass <= 11; $pass++) {
+            $result = $handler->purge($this->now, 1, $skip);
+            $deleted += $result['deleted'];
+            $skip = $result['skip'];
+            if ($result['complete']) {
+                break;
+            }
+        }
+
+        $this->assertSame(1, $deleted);
+        $this->assertFileDoesNotExist($stale);
+        $this->assertCount(10, glob($this->directory . '/sess_live*') ?: []);
+    }
+
+    public function testTheTaskStartsFromTheOffsetItWasHanded(): void
+    {
+        $stale = $this->file('sess_stale', '', PurgeSessionFilesHandler::EMPTY_FILE_MAX_AGE_SECONDS + 60);
+
+        (new PurgeSessionFilesHandler($this->directory))->handle(['skip' => 1], $this->context);
+
+        $this->assertFileExists($stale, 'the one file was a previous pass\'s, passed over');
+        $scheduled = (new SchedulerService(new SchedulerRepository($this->pdo)))->find(
+            'core',
+            PurgeSessionFilesHandler::TASK_KEY,
+            PurgeSessionFilesHandler::REFERENCE
+        );
+        $this->assertNotNull($scheduled);
+        $this->assertSame([], json_decode((string) $scheduled['payload'], true) ?: [], 'a complete pass starts over');
+    }
+
+    public function testAFileInUseIsLeftAlone(): void
+    {
+        $held = $this->file('sess_held', '', PurgeSessionFilesHandler::EMPTY_FILE_MAX_AGE_SECONDS + 60);
+        $lock = fopen($held, 'r+');
+        $this->assertNotFalse($lock);
+        flock($lock, LOCK_EX);
+
+        try {
+            $result = (new PurgeSessionFilesHandler($this->directory))->purge($this->now);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+
+        $this->assertSame(0, $result['deleted']);
+        $this->assertFileExists($held, 'a request holding the file is using it');
     }
 
     public function testTheTaskJournalsACountAndReschedulesItself(): void
@@ -119,7 +181,7 @@ class PurgeSessionFilesHandlerTest extends TestCase
     {
         $result = (new PurgeSessionFilesHandler($this->directory . '/absent'))->purge($this->now);
 
-        $this->assertSame(['deleted' => 0, 'complete' => true], $result);
+        $this->assertSame(['deleted' => 0, 'complete' => true, 'skip' => 0], $result);
     }
 
     private function file(string $name, string $content, int $ageSeconds): string

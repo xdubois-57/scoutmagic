@@ -4238,16 +4238,6 @@ $schedulerService->seed(
     new DateTimeImmutable()
 );
 
-// Same bootstrap for the purge of stale session files (Core\Security\Task\
-// PurgeSessionFilesHandler, issue #1537): PHP's own collector often never
-// runs, and every cookieless request leaves a file.
-$schedulerService->seed(
-    'core',
-    \Core\Security\Task\PurgeSessionFilesHandler::TASK_KEY,
-    \Core\Security\Task\PurgeSessionFilesHandler::REFERENCE,
-    new DateTimeImmutable()
-);
-
 // Same bootstrap for the purge of the documents the installed
 // application put aside (Core\File\Held\Task\PurgeHeldDocumentsHandler):
 // a member's own files, gone within the hour of their expiry.

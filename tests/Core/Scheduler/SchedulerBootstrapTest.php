@@ -438,6 +438,22 @@ class SchedulerBootstrapTest extends TestCase
     }
 
     /**
+     * The purge of stale session files (issue #1537) is armed by the shared
+     * root, so a site reached only by its crontab runs it too — once.
+     */
+    public function testTheSessionFilePurgeIsSeededByTheSharedRoot(): void
+    {
+        ['context' => $context] = $this->bootstrap([]);
+        $this->bootstrap([], $context->connection->getPdo());
+
+        $this->assertSame(
+            1,
+            self::pendingOf($context, \Core\Security\Task\PurgeSessionFilesHandler::TASK_KEY, 'core'),
+            'armed once, and only once'
+        );
+    }
+
+    /**
      * The discussion groups' rate-limit purge re-arms itself and nothing ever
      * armed its first run (issue #1595): the table only grew. One seeding
      * pass arms it once, a second arms nothing more, and a site without the
