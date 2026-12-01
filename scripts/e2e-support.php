@@ -36,6 +36,7 @@ declare(strict_types=1);
  *                              e2eActivateAllModules() for why all of
  *                              them and not just the default three.
  *   fees-household-fixture <seed|clear> <instance> <stamp>
+ *   fees-invoice-fixture <seed|clear> <instance> <stamp>
  *                              Seed or remove only one synthetic household.
  *   seed-fees-scale-proposal <session-id> <year>
  *                              Put a fictitious federal proposal in an
@@ -142,6 +143,7 @@ function e2eSupportMain(array $argv): void
             }
             exit(e2eRunScheduler($instanceDir));
 
+        case 'fees-invoice-fixture':
         case 'fees-household-fixture':
             require_once $repoRoot . '/vendor/autoload.php';
             $action = $argv[2] ?? '';
@@ -151,7 +153,11 @@ function e2eSupportMain(array $argv): void
                 fwrite(STDERR, "A fixture action and an alphanumeric stamp are required.\n");
                 exit(1);
             }
-            e2eFeesHouseholdFixture($instance, $stamp, $action === 'clear');
+            if ($command === 'fees-invoice-fixture') {
+                e2eFeesInvoiceFixture($stamp, $action === 'clear');
+            } else {
+                e2eFeesHouseholdFixture($instance, $stamp, $action === 'clear');
+            }
             exit(0);
 
         case 'seed-fees-scale-proposal':
@@ -2443,6 +2449,65 @@ function e2eFeesHouseholdYear(PDO $pdo): array
         new Core\Config\SettingService(new Core\Config\SettingRepository($pdo)),
         new Core\Import\MemberYearRepository($pdo)
     ))->getCurrentPublicYear();
+}
+
+/** A document with no snapshot: never touches a real roster, scale or other fixture. */
+function e2eFeesInvoiceFixture(string $stamp, bool $clear): void
+{
+    $config = e2eDatabaseConfig();
+    $connection = new Core\Database\Connection(
+        $config['host'],
+        $config['port'],
+        $config['name'],
+        $config['user'],
+        $config['password']
+    );
+    $pdo = $connection->getPdo();
+    $documentNumber = 'TEST-VERIFY-' . $stamp;
+    if ($clear) {
+        $statement = $pdo->prepare('SELECT id FROM fees_invoices WHERE document_number = ?');
+        $statement->execute([$documentNumber]);
+        foreach ($statement->fetchAll(PDO::FETCH_COLUMN) as $invoiceId) {
+            $lines = $pdo->prepare('SELECT id FROM fees_invoice_lines WHERE invoice_id = ?');
+            $lines->execute([(int) $invoiceId]);
+            foreach ($lines->fetchAll(PDO::FETCH_COLUMN) as $lineId) {
+                $pdo->prepare('DELETE FROM fees_invoice_people WHERE invoice_line_id = ?')->execute([(int) $lineId]);
+            }
+            $pdo->prepare('DELETE FROM fees_invoice_lines WHERE invoice_id = ?')->execute([(int) $invoiceId]);
+            $pdo->prepare('DELETE FROM fees_invoices WHERE id = ?')->execute([(int) $invoiceId]);
+        }
+        return;
+    }
+    $year = e2eFeesHouseholdYear($pdo);
+    $lines = [];
+    foreach (['COT_IAM_LOCAL' => 1900, 'COT_INVITE' => 1100] as $reference => $price) {
+        $lines[] = new Modules\Fees\Invoice\InvoiceLine(
+            $reference,
+            'Cotisation fictive',
+            null,
+            $price,
+            1,
+            $price,
+            []
+        );
+    }
+    (new Modules\Fees\Repository\InvoiceRepository($pdo))->store(
+        new Modules\Fees\Invoice\ParsedInvoice(
+            $documentNumber,
+            substr($year['label'], 0, 4) . '-09-01',
+            $lines,
+            3000,
+            null,
+            null,
+            null,
+            0
+        ),
+        (int) $year['id'],
+        null,
+        null,
+        [],
+        []
+    );
 }
 
 /** A synthetic household; no account, authentication shortcut or HTTP endpoint. */

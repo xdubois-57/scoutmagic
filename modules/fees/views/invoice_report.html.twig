@@ -19,7 +19,7 @@
     <div class="page-wide">
         {% include 'partials/page_header.html.twig' with {
             title: 'Facture ' ~ invoice.documentNumber,
-            subtitle: "Ce que la fédération a compté, ce que le roster contenait le jour de l'émission, et où les deux divergent.",
+            subtitle: "Les quantités, les prix et les personnes que le site peut vérifier, avec les limites de chaque contrôle.",
         } only %}
 
         {% include '@fees/partials/_nav.html.twig' %}
@@ -45,13 +45,25 @@
             </div>
         </div>
 
+        <div class="mb-3">
+            {% include '@fees/partials/_verification_status.html.twig' with {report: report} only %}
+        </div>
+        {% if report.limits is not empty %}
+            <div class="alert alert-secondary">
+                <h2 class="h6">Limites de vérification</h2>
+                <ul class="mb-0">
+                    {% for limit in report.limits %}<li>{{ limit }}</li>{% endfor %}
+                </ul>
+            </div>
+        {% endif %}
+
         {% if invoice.snapshotId is null %}
             <div class="alert alert-secondary" role="alert">
                 <i class="bi bi-camera" aria-hidden="true"></i>
                 <strong>Aucune photographie du roster ne correspond à cette facture.</strong>
-                Le module a été activé après son émission, et le site ne sait pas ce que Desk
-                contenait ce jour-là. La facture est conservée, mais elle ne peut pas être
-                vérifiée ligne par ligne — et ne le sera jamais.
+                Le site ne sait pas ce que Desk contenait ce jour-là : les quantités et les personnes
+                ne peuvent pas être vérifiées. Les prix restent contrôlables si un barème a été
+                confirmé pour l'année scoute de cette facture.
             </div>
         {% elseif snapshot_gap_days is not null and snapshot_gap_days != 0 %}
             {# One day of drift is enough to produce differences that are not
@@ -70,7 +82,7 @@
             <div class="alert alert-warning" role="alert">
                 <i class="bi bi-person-exclamation" aria-hidden="true"></i>
                 <strong>{{ unmatched_people }} personne(s) facturée(s) que le site n'a pas reconnue(s).</strong>
-                Leur nom ne figure nulle part dans la base — ouvrez le PDF pour les identifier.
+                Le rapprochement avec les membres est incomplet — ouvrez le PDF pour les identifier.
                 Elles comptent dans les quantités ci-dessous, mais n'apparaissent dans aucun
                 écart nominatif.
             </div>
@@ -99,15 +111,16 @@
 
         {% if view == 'lignes' %}
             <p class="small text-body-secondary">
-                La quantité attendue vient de la <strong>photographie du roster</strong> — ce que Desk
-                contenait — jamais d'un calcul de tarif. Une ligne que le site ne sait pas juger est
-                affichée sans verdict plutôt qu'avec un faux.
+                Les quantités viennent de la <strong>photographie de Desk</strong>, avec la règle Invités.
+                Les autres tarifs restent ceux choisis dans Desk. Les prix des cinq cotisations sont
+                contrôlés séparément, uniquement avec le barème confirmé pour cette année scoute.
+                Les réductions restent hors de ce barème.
             </p>
 
-            {% set _shown = lines|filter(l => not l.matches()) %}
+            {% set _shown = lines|filter(l => not l.allChecksMatch()) %}
             {% if _shown is empty %}
                 {% include 'partials/empty_state.html.twig' with {
-                    message: 'Toutes les lignes correspondent à la photographie du roster.',
+                    message: 'Tous les contrôles de quantité et de prix applicables aux lignes sont conformes.',
                     icon: 'bi-check2-circle',
                 } only %}
             {% else %}
@@ -123,7 +136,7 @@
                         Afficher les {{ conforming_count }} ligne(s) conforme(s)
                     </button>
                     <div class="collapse mt-3" id="fees-conforming-lines">
-                        {% include '@fees/partials/_report_lines.html.twig' with { lines: lines|filter(l => l.matches()) } only %}
+                        {% include '@fees/partials/_report_lines.html.twig' with { lines: lines|filter(l => l.allChecksMatch()) } only %}
                     </div>
                 </div>
             {% endif %}
@@ -157,7 +170,10 @@
                         <tbody>
                             {% for item in discrepancies %}
                                 <tr>
-                                    <td>{{ kind_labels[item.kind]|default(item.kind) }}</td>
+                                    <td>
+                                        {{ kind_labels[item.kind]|default(item.kind) }}
+                                        {% if item.isInformation() %}<span class="d-block small text-body-secondary">Information, sans erreur de facturation</span>{% endif %}
+                                    </td>
                                     <td>{{ item.nameParts|display_name_full }}</td>
                                     <td class="d-none d-md-table-cell">{{ item.billedSectionLabel ?? '—' }}</td>
                                     <td class="d-none d-md-table-cell">{{ item.rosterSectionLabel ?? '—' }}</td>
@@ -181,7 +197,8 @@
                 </div>
                 <p class="small text-body-secondary">
                     Une incidence positive signifie que l'unité a été facturée plus que le roster
-                    ne le justifie ; négative, qu'elle le sera plus tard.
+                    ne le justifie ; négative, qu'elle le sera plus tard. Les écarts de quantité,
+                    de prix et nominatifs ne doivent pas être additionnés entre eux.
                 </p>
             {% endif %}
         {% endif %}

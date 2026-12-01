@@ -14057,6 +14057,8 @@ if ($isEnabled('fees')) {
         $feesTariffService,
         $sectionService,
         new \Modules\Fees\Repository\HouseholdDetailRepository($pdo, $encryptionService),
+        $feesTariffConfiguration,
+        $scoutYearService,
         // With leadership enabled, a brevet is what that unit decided one
         // is; without it, the detector's own fallback reading (§7.5).
         new \Modules\Fees\Service\BrevetDetector($leadershipFormationLevels)

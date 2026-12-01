@@ -1,0 +1,11 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+<span class="badge {{ report.isConforming() ? 'text-bg-success' : (report.errorCount() > 0 ? 'text-bg-warning' : 'text-bg-secondary') }} text-wrap">{{ report.statusLabel() }}</span>
+{% if report.errorCount() > 0 %}
+    <span class="d-block small">{{ report.errorCount() }} écart(s) constaté(s)</span>
+{% endif %}
+{% if report.limits is not empty %}
+    <span class="d-block small text-body-secondary">{{ report.limits|length }} limite(s) de vérification</span>
+{% endif %}

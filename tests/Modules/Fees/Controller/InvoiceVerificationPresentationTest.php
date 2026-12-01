@@ -1,0 +1,210 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Modules\Fees\Controller;
+
+use Core\Config\SettingRepository;
+use Core\Config\SettingService;
+use Core\File\PdfTextExtractor;
+use Core\Http\Request;
+use Core\Import\MemberYearRepository;
+use Core\Journal\JournalRepository;
+use Core\Journal\JournalService;
+use Core\ScoutYear\ScoutYearResolver;
+use Core\ScoutYear\ScoutYearSession;
+use Core\Security\AuthSession;
+use Core\Security\EncryptionService;
+use Modules\Fees\Controller\InvoiceController;
+use Modules\Fees\Controller\InvoiceReportController;
+use Modules\Fees\FeeTariff;
+use Modules\Fees\Invoice\InvoiceParser;
+use Modules\Fees\Invoice\InvoiceReader;
+use Modules\Fees\Repository\FeesImportRepository;
+use Modules\Fees\Repository\InvoiceMemberMatchRepository;
+use Modules\Fees\Service\InvoiceImportService;
+use Modules\Fees\Service\InvoiceSeasonService;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\TestCase;
+use Tests\Modules\Fees\InvoiceVerificationFixture;
+use Tests\TestTwig;
+
+#[Group('database')]
+final class InvoiceVerificationPresentationTest extends TestCase
+{
+    private InvoiceVerificationFixture $fixture;
+    private InvoiceReportController $reportController;
+    private InvoiceController $listController;
+
+    protected function setUp(): void
+    {
+        $fixture = $this->fixture = new InvoiceVerificationFixture();
+        $settings = new SettingService(new SettingRepository($fixture->pdo));
+        foreach ([ScoutYearResolver::SETTING_PUBLIC_YEAR, ScoutYearResolver::SETTING_STAFF_YEAR] as $key) {
+            $settings->register($key, '0', 'number', 'Année fictive', 'Test', null, '^[0-9]+$', null, false);
+        }
+        $settings->setInternal(ScoutYearResolver::SETTING_PUBLIC_YEAR, (string) $fixture->yearId);
+        $resolver = new ScoutYearResolver($fixture->years, $settings, new MemberYearRepository($fixture->pdo));
+        $journal = new JournalService(new JournalRepository($fixture->pdo));
+        $twig = TestTwig::create(['fees']);
+        foreach ([
+            'site_name' => 'Unité fictive', 'is_authenticated' => true, 'current_user_role' => 'admin',
+            'config_mode' => false, 'cookie_consent_given' => true, 'menus' => null,
+            'current_path' => '/admin/fees/factures', 'csp_nonce' => 'synthetic-nonce',
+        ] as $key => $value) {
+            $twig->addGlobal($key, $value);
+        }
+        $this->reportController = new InvoiceReportController(
+            $twig, $fixture->invoices, $fixture->service(), $resolver, $journal
+        );
+        $this->listController = new InvoiceController(
+            $twig,
+            new InvoiceImportService(
+                new InvoiceReader(new PdfTextExtractor(), new InvoiceParser()),
+                $fixture->invoices,
+                new InvoiceMemberMatchRepository($fixture->pdo, new EncryptionService(str_repeat('e', 32), str_repeat('b', 32))),
+                $fixture->snapshots,
+                $fixture->sections,
+                $journal,
+                $fixture->years
+            ),
+            new InvoiceSeasonService($fixture->invoices),
+            $fixture->service(),
+            $fixture->invoices,
+            $fixture->snapshots,
+            new FeesImportRepository($fixture->pdo),
+            $resolver,
+            [],
+            $journal
+        );
+        ScoutYearSession::clear();
+        AuthSession::login(1, 'fictif@example.invalid', 'admin');
+    }
+
+    protected function tearDown(): void
+    {
+        AuthSession::logout();
+        ScoutYearSession::clear();
+    }
+
+    /** @return iterable<string, array{string, string, bool, bool}> */
+    public static function listStates(): iterable
+    {
+        yield 'unknown reference' => ['unknown', 'Non vérifiable', false, false];
+        yield 'unconfirmed price' => ['unconfirmed', 'Vérification partielle', false, false];
+        yield 'price error without snapshot' => ['price error', 'Vérification partielle', false, true];
+        yield 'complete checks' => ['complete', 'Conforme', true, false];
+    }
+
+    #[DataProvider('listStates')]
+    public function testTheListDistinguishesConformityFromPartialAndUnavailableChecks(
+        string $case,
+        string $label,
+        bool $green,
+        bool $error
+    ): void {
+        $fixture = $this->fixture;
+        $member = $fixture->member();
+        if ($case === 'unconfirmed') {
+            (new SettingService(new SettingRepository($fixture->pdo)))->setInternal('fees_scale_year', '', 'fees');
+        }
+        $fixture->invoice([
+            $fixture->line($case === 'unknown' ? 'FICTIF_INCONNU' : 'COT_NORM', $case === 'price error' ? 4200 : 4100, [$member]),
+        ], $case === 'price error' ? null : 0);
+        $body = (string) $this->listController->index($this->request('/admin/fees/factures'), [])->getBody();
+        $document = \Dom\HTMLDocument::createFromString($body, LIBXML_NOERROR);
+        $badge = $document->querySelector('tbody .badge');
+
+        self::assertSame([$label, $green, $error], [
+            trim($badge?->textContent ?? ''), $badge?->classList->contains('text-bg-success') ?? false,
+            str_contains($body, '1 écart(s) constaté(s)'),
+        ]);
+    }
+
+    public function testAMatchingQuantityWithAnUnknownPriceStaysOutsideTheConformingCollapse(): void
+    {
+        $fixture = $this->fixture;
+        (new SettingService(new SettingRepository($fixture->pdo)))->setInternal('fees_scale_year', '', 'fees');
+        $member = $fixture->member();
+        $invoice = $fixture->invoice([$fixture->line('COT_NORM', 4100, [$member])]);
+        $body = (string) $this->reportController->show($this->request(), ['id' => (string) $invoice->id])->getBody();
+        $document = \Dom\HTMLDocument::createFromString($body, LIBXML_NOERROR);
+
+        self::assertSame([false, true, true], [
+            $document->querySelector('#fees-conforming-lines') !== null,
+            str_contains($body, 'Prix de référence non confirmé pour cette année scoute'),
+            str_contains($body, 'Vérification partielle'),
+        ]);
+    }
+
+    public function testTheDownloadedWorkbookSeparatesUnknownQuantityFromAKnownPriceError(): void
+    {
+        $invoice = $this->fixture->invoice([
+            $this->fixture->line('COT_IAM_LOCAL', 2000, [], null, 1),
+        ], null);
+        $workbook = $this->workbook($invoice->id);
+        $lines = $workbook->getSheet(0);
+        $summary = $workbook->getSheet(2);
+
+        self::assertSame([null, '19,00', '1,00', 'Aucune photographie', null, 'Vérification partielle', '1',
+            'Écart — vérification partielle'], [
+            $lines->getCell('F2')->getValue(), $lines->getCell('J2')->getValue(),
+            $lines->getCell('K2')->getValue(), $lines->getCell('L2')->getValue(), $lines->getCell('M2')->getValue(),
+            $summary->getCell('B1')->getValue(), $summary->getCell('B2')->getValue(), $lines->getCell('I2')->getValue(),
+        ]);
+    }
+
+    public function testEveryExportedCellKeepsUntrustedFormulaPrefixesLiteral(): void
+    {
+        $fixture = $this->fixture;
+        $member = $fixture->member(leaving: true);
+        $encryption = new EncryptionService(str_repeat('e', 32), str_repeat('b', 32));
+        $fixture->pdo->prepare('UPDATE member_years SET first_name_encrypted = ? WHERE id = ?')
+            ->execute([$encryption->encrypt('=Essai', 'member_years.first_name'), $member['year_id']]);
+        $fixture->pdo->prepare('UPDATE sections SET name = ? WHERE id = ?')
+            ->execute(['@SectionFictive', $fixture->sectionId]);
+        $invoice = $fixture->invoice([$fixture->line('COT_NORM', 4100, [$member])]);
+        $fixture->pdo->prepare('UPDATE fees_invoice_lines SET reference = ?, descriptor = ? WHERE invoice_id = ?')
+            ->execute(['=FICTIF', '+Description fictive', $invoice->id]);
+        $workbook = $this->workbook($invoice->id);
+        $types = [];
+        foreach ($workbook->getAllSheets() as $sheet) {
+            foreach ($sheet->getCellCollection()->getCoordinates() as $coordinate) {
+                $cell = $sheet->getCell($coordinate);
+                if ($cell->getValue() !== null && $cell->getValue() !== '') {
+                    $types[] = $cell->getDataType();
+                }
+            }
+        }
+
+        self::assertSame(['=FICTIF', '+Description fictive', '@SectionFictive', '=Essai FictifA', [DataType::TYPE_STRING]], [
+            $workbook->getSheet(0)->getCell('A2')->getValue(), $workbook->getSheet(0)->getCell('B2')->getValue(),
+            $workbook->getSheet(0)->getCell('C2')->getValue(), $workbook->getSheet(1)->getCell('B2')->getValue(),
+            array_values(array_unique($types)),
+        ]);
+    }
+
+    private function request(string $path = '/admin/fees/factures/1'): Request
+    {
+        return new Request('GET', $path, [], [], [], []);
+    }
+
+    private function workbook(int $invoiceId): Spreadsheet
+    {
+        $response = $this->reportController->export($this->request(), ['id' => (string) $invoiceId]);
+        $path = tempnam(sys_get_temp_dir(), 'synthetic-invoice-export-');
+        if ($path === false) {
+            throw new \RuntimeException('Could not create a synthetic workbook file.');
+        }
+        try {
+            file_put_contents($path, (string) $response->getBody());
+            return IOFactory::load($path);
+        } finally {
+            unlink($path);
+        }
+    }
+}

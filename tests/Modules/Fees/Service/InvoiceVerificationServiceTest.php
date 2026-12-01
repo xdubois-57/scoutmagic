@@ -79,15 +79,18 @@ class InvoiceVerificationServiceTest extends TestCase
 
         $this->invoices = new InvoiceRepository($this->pdo);
         $this->snapshots = new RosterSnapshotRepository($this->pdo);
+        $tariffs = new HouseholdTariffService(new HouseholdTariffRepository($this->pdo), $feeCategories);
         $this->service = new InvoiceVerificationService(
             $this->invoices,
             $this->snapshots,
-            new HouseholdTariffService(new HouseholdTariffRepository($this->pdo), $feeCategories),
+            $tariffs,
             new SectionService(
     new SectionRepository(Connection::withPdo($this->pdo)),
     new MemberProfileRepository(Connection::withPdo($this->pdo), $encryption, new MemberBadgeRepository($this->pdo))
 ),
-            new HouseholdDetailRepository($this->pdo, $encryption)
+            new HouseholdDetailRepository($this->pdo, $encryption),
+            FeesTestHelper::configuration($this->pdo, $tariffs, $feeCategories),
+            new \Core\Config\ScoutYearService($this->pdo)
         );
     }
 
@@ -106,7 +109,8 @@ class InvoiceVerificationServiceTest extends TestCase
 
         if ($sectionId !== null) {
             $stmt = $this->pdo->prepare(
-                'INSERT INTO member_functions (member_year_id, function_id, section_id, is_main_function) VALUES (?, ?, ?, 1)'
+                'INSERT INTO member_functions (member_year_id, function_id, section_id, is_main_function, start_date) '
+                . "VALUES (?, ?, ?, 1, '2025-09-01')"
             );
             $stmt->execute([$memberYearId, $this->functionId, $sectionId]);
         }
@@ -243,7 +247,7 @@ class InvoiceVerificationServiceTest extends TestCase
     public function testABrevetReductionIsCountedAgainstTheFormationLevels(): void
     {
         $this->createMemberYear($this->normalFeeId, $this->staffId, "Brevet d'animateur");
-        $this->createMemberYear($this->normalFeeId, $this->staffId, 'Formation en cours');
+        $this->createMemberYear($this->normalFeeId, $this->staffId);
         $snapshot = $this->snapshots->capture($this->scoutYearId, new \DateTimeImmutable('2026-01-05 07:00:00'));
 
         $invoice = $this->storeInvoice(
@@ -267,7 +271,7 @@ class InvoiceVerificationServiceTest extends TestCase
     {
         $this->createMemberYear($this->normalFeeId, $this->staffId, 'BACV');
         $this->createMemberYear($this->normalFeeId, $this->staffId, 'Woodbadge');
-        $this->createMemberYear($this->normalFeeId, $this->staffId, 'Formation en cours');
+        $this->createMemberYear($this->normalFeeId, $this->staffId);
         $snapshot = $this->snapshots->capture($this->scoutYearId, new \DateTimeImmutable('2026-01-05 07:00:00'));
 
         $invoice = $this->storeInvoice(
@@ -313,7 +317,7 @@ class InvoiceVerificationServiceTest extends TestCase
         $snapshot = $this->snapshots->capture($this->scoutYearId, new \DateTimeImmutable('2026-01-05 07:00:00'));
 
         $invoice = $this->storeInvoice(
-            [new InvoiceLine('COT_iAM_LOCAL', 'Cotisation Iam locale', 'SV025L1', 2500, 1, 2500, $this->people(1))],
+            [new InvoiceLine('COT_SPECIAL_TEST', 'Formule fictive hors barème', 'SV025L1', 2500, 1, 2500, $this->people(1))],
             $snapshot->id
         );
 

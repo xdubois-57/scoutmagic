@@ -11,64 +11,65 @@ paths: /admin/fees/factures/*
 related: factures-federation, justesse-des-tarifs, cotisations
 ---
 
-Le rapport compare la facture à la **photographie des données Desk** prise
-au plus près avant son émission. Si toutes les photographies sont postérieures,
-il utilise la première disponible après l'émission et affiche l'écart de dates.
-La comparaison repose sur cette photographie, pas sur la situation actuelle.
+Le rapport compare la facture à la **photographie Desk** la plus proche
+avant son émission, ou à la première après si nécessaire. L'écart de dates
+est affiché ; la situation actuelle ne remplace jamais cette photographie.
 
-## Lignes reconstituées : combien ?
+## État de la vérification
 
-Pour chaque référence et section, le tableau indique le prix unitaire,
-la quantité facturée, la quantité attendue et leur écart chiffré.
+**Conforme** signifie que tous les contrôles applicables sont déterminables
+et sans écart. **Vérifiée avec écarts** indique une vérification complète
+avec des différences. **Vérification partielle** signifie que certains
+contrôles restent possibles ; **Non vérifiable**, qu'aucun ne l'est.
+Les écarts constatés restent visibles même lorsque la vérification est
+partielle. Zéro écart ne prouve pas une conformité.
 
-La quantité attendue vient de la photographie de Desk. Elle ne vient
-jamais d'un calcul de tarif de ménage : cette page vérifie le compte,
-tandis que « Justesse des tarifs » vérifie les catégories encodées.
+## Lignes reconstituées : combien et à quel prix ?
 
-Une ligne est affichée **sans verdict** si les données ne permettent pas
-de la juger : référence inconnue, section absente, photographie absente,
-ajustement global, quantité négative ou tarif réparti sur plusieurs lignes.
-Le compte de toute une section ne peut pas être comparé séparément à
-chacune de ces lignes.
+La quantité attendue utilise les tarifs Desk figés : Normale, Couple,
+Familiale et IAmA. Le tarif Invités est prioritaire pour une personne
+absente l'année précédente dont la première fonction commence pendant
+la période configurée. Une date ou une présence inconnue peut empêcher
+ce contrôle. Le site ne recalcule pas les ménages actuels.
 
-Une cotisation sans noms reste vérifiable en quantité lorsque son tarif
-et sa section sont connus, avec une quantité positive ou nulle. Elle ne
-permet ni de désigner des personnes manquantes ni de chiffrer les écarts
-nominatifs. Le rapport précise ces
-limites ; une absence d'écart ne prouve pas que tout a été comparé.
+Le prix unitaire est contrôlé **séparément**, avec le barème confirmé pour
+l'année scoute de la facture. Un montant nul connu reste un prix ; une
+valeur absente reste inconnue. Le barème actuel ne permet pas de vérifier
+le prix d'une autre saison. Les prix facturés ne sont jamais modifiés.
 
-Les lignes conformes sont repliées et comptées. Vous pouvez les afficher
-pour rapprocher le rapport du document.
+Un prix peut être vérifié même sans photographie, sans section ou sur
+une quantité négative. Une réduction reste hors du barème des cinq
+cotisations. Une référence inconnue ne donne aucun faux verdict.
+
+Une quantité négative, un tarif réparti sur plusieurs lignes ou une
+donnée pertinente inconnue peut empêcher le décompte. Les raisons sont
+indiquées dans le tableau et dans **Limites de vérification**.
+Seules les lignes dont tous les contrôles applicables concordent sont
+repliées et comptées ; elles restent consultables.
 
 ## Écarts nominatifs : qui ?
 
-**Facturé mais parti** : la personne est facturée et marquée partante
-dans Desk. Elle y compte encore ; c'est son encodage qu'il faut vérifier.
+**Facturé mais parti** est une information : vérifiez l'encodage Desk,
+qui contenait encore la personne. Ce n'est pas une erreur de facture.
 
-**Membre absent de la facture** : Desk contient la personne, mais aucune
-ligne ne la nomme dans une section entièrement couverte par des listes.
-Une section contenant aussi des récapitulatifs sans noms n'autorise pas
-cette conclusion.
+**Membre absent de la facture** ne concerne qu'une section et un tarif
+effectivement couverts par une liste nominative non ambiguë. Une facture
+Invités seule n'oublie pas les autres membres. Un récapitulatif, une
+personne non reconnue ou un crédit peut empêcher cette conclusion.
 
-**Section différente** : les sections facturée et encodée diffèrent. Cet
-écart n'est pas chiffré, puisque le tarif ne dépend pas de la section.
+**Section différente** n'a aucune incidence sur le montant.
 
-**Catégorie différente** : le tarif facturé diffère du tarif encodé.
-L'incidence utilise les prix comparables de cette facture.
+**Catégorie différente** compare le tarif facturé au tarif applicable
+certain. L'incidence utilise uniquement un prix non ambigu de cette
+facture, jamais un barème d'une autre saison.
 
-**Réduction breveté non appliquée** : une réduction nominative existe
-pour d'autres personnes de la section, mais omet un breveté. Une facture
-sans réduction, ou avec des réductions récapitulatives, ne suffit pas à
-conclure à un oubli.
+**Réduction breveté non appliquée** nécessite une réduction nominative
+comparable dans la section. Un niveau de formation non reconnu reste
+inconnu ; il ne signifie pas « sans brevet ».
 
-Une incidence positive indique une surfacturation ; négative, une
-régularisation possible ultérieurement.
+Les noms non reconnus sont comptés mais pas conservés. Une ligne sans
+noms limite la vérification nominative, même si sa quantité concorde.
 
-## Limites affichées
-
-L'écart de dates entre photographie et facture peut expliquer un écart.
-Les personnes non reconnues comptent dans les quantités, mais ne peuvent
-pas être nommées dans le rapport. Ouvrez le PDF conservé pour les
-identifier : la vérification ne stocke aucun nom des factures.
-
-L'export tableur reprend les deux vues du rapport.
+L'export reprend les lignes, les écarts nominatifs et les limites sur
+trois feuilles. Les incidences ne s'additionnent pas : plusieurs constats
+peuvent décrire le même écart.

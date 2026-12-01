@@ -55,15 +55,23 @@ final class BrevetDetector
 
     public function isBrevet(?string $formationLevel): bool
     {
+        return $this->qualifiesForDiscount($formationLevel) === true;
+    }
+
+    /** Unknown wording is not evidence of a non-qualified member. */
+    public function qualifiesForDiscount(?string $formationLevel): ?bool
+    {
         if ($formationLevel === null || trim($formationLevel) === '') {
             return false;
         }
 
         if ($this->formationLevels !== null) {
-            return $this->formationLevels->resolve($formationLevel)->countsForFederationDiscount;
+            $resolved = $this->formationLevels->resolve($formationLevel);
+
+            return $resolved->recognised ? $resolved->countsForFederationDiscount : null;
         }
 
-        return self::mentionsBrevet($formationLevel);
+        return self::mentionsBrevet($formationLevel) ? true : null;
     }
 
     /**

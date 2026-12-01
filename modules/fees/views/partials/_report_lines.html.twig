@@ -25,26 +25,24 @@
                         <td class="font-monospace small">{{ line.reference }}</td>
                         <td class="d-none d-lg-table-cell small">{{ line.descriptor }}</td>
                         <td>{{ line.sectionLabel ?? '—' }}</td>
-                        <td class="text-end">{{ line.unitPriceCents|money_cents }}</td>
+                        <td class="text-end">
+                            {{ line.unitPriceCents|money_cents }}
+                            {% if line.expectedUnitPriceCents is not null %}
+                                <span class="d-block small text-body-secondary">Attendu : {{ line.expectedUnitPriceCents|money_cents }}</span>
+                                {% if line.unitPriceDifferenceCents() != 0 %}
+                                    <span class="d-block small text-danger">Écart de prix : {{ line.unitPriceDifferenceCents() > 0 ? '+' }}{{ line.unitPriceDifferenceCents()|money_cents }}</span>
+                                {% endif %}
+                            {% elseif line.priceCheckRequired %}
+                                <span class="d-block small text-body-secondary" title="{{ line.priceLimitLabel() }}">Prix inconnu</span>
+                            {% endif %}
+                        </td>
                         <td class="text-end">{{ line.billedQuantity }}</td>
                         <td class="text-end">
                             {% if line.isDetermined() %}
                                 {{ line.expectedQuantity }}
                             {% else %}
                                 <span class="text-body-secondary small">
-                                    {% if line.undeterminedReason == 'unknown_reference' %}
-                                        Référence inconnue
-                                    {% elseif line.undeterminedReason == 'no_section' %}
-                                        Sans section
-                                    {% elseif line.undeterminedReason == 'global_adjustment' %}
-                                        Ajustement global
-                                    {% elseif line.undeterminedReason == 'multiple_lines' %}
-                                        Tarif réparti sur plusieurs lignes
-                                    {% elseif line.undeterminedReason == 'negative_quantity' %}
-                                        Quantité négative
-                                    {% else %}
-                                        Aucune photographie
-                                    {% endif %}
+                                    {{ line.quantityLimitLabel() }}
                                 </span>
                             {% endif %}
                         </td>
@@ -52,13 +50,14 @@
                             {% if line.difference() is null %}
                                 <span class="text-body-secondary">—</span>
                             {% elseif line.difference() == 0 %}
-                                <span class="text-success"><i class="bi bi-check2" aria-hidden="true"></i></span>
+                                0
                             {% else %}
                                 <span class="{{ line.difference() > 0 ? 'text-danger' : 'text-warning' }}">
                                     {{ line.difference() > 0 ? '+' }}{{ line.difference() }}
                                     <span class="d-block small">{{ line.differenceCents()|money_cents }}</span>
                                 </span>
                             {% endif %}
+                            <span class="d-block small {{ line.allChecksMatch() ? 'text-success' : (line.hasDiscrepancy() ? 'text-danger' : 'text-body-secondary') }}">{{ line.verdictLabel() }}</span>
                         </td>
                     </tr>
                 {% endfor %}

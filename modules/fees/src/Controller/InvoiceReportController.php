@@ -23,7 +23,6 @@ use Modules\Fees\Value\ReconstitutedLine;
 use Modules\Fees\Value\StoredInvoice;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
-use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Twig\Environment;
 
 /**
@@ -86,23 +85,28 @@ class InvoiceReportController extends AbstractController
             $view = 'lignes';
         }
 
-        $lines = $this->verification->reconstitutedLines($invoice);
-        $discrepancies = $this->verification->nominativeDiscrepancies($invoice);
+        $report = $this->verification->report($invoice);
+        $lines = $report->lines;
+        $discrepancies = $report->nominativeDiscrepancies;
 
         return $this->render('@fees/invoice_report.html.twig', [
             'invoice' => $invoice,
             'view' => $view,
             'views' => self::VIEWS,
+            'report' => $report,
             'view_counts' => [
-                'lignes' => count(array_filter($lines, static fn(ReconstitutedLine $l): bool => !$l->matches())),
+                'lignes' => count(array_filter($lines, static fn(ReconstitutedLine $l): bool => !$l->allChecksMatch())),
                 'nominatif' => count($discrepancies),
             ],
             'lines' => $lines,
-            'conforming_count' => count(array_filter($lines, static fn(ReconstitutedLine $l): bool => $l->matches())),
+            'conforming_count' => count(array_filter(
+                $lines,
+                static fn(ReconstitutedLine $l): bool => $l->allChecksMatch()
+            )),
             'discrepancies' => $discrepancies,
             'kind_labels' => self::KIND_LABELS,
-            'unmatched_people' => $this->verification->unmatchedPeopleCount($invoice),
-            'has_unnamed_lines' => $this->verification->hasUnnamedLines($invoice),
+            'unmatched_people' => $report->unmatchedPeopleCount,
+            'has_unnamed_lines' => $report->hasUnnamedLines,
             'snapshot_gap_days' => $this->verification->snapshotDateGapInDays($invoice),
             'breadcrumb_current' => 'Facture ' . $invoice->documentNumber,
         ]);
@@ -135,12 +139,13 @@ class InvoiceReportController extends AbstractController
     }
 
     /**
-     * Two sheets in the column order of the two tabs, so a treasurer
+     * Two detail sheets and an explicit verification-limits sheet, so a treasurer
      * reading the export recognises the screen they came from rather than
      * having to map one onto the other.
      */
     private function buildXlsx(StoredInvoice $invoice): \PhpOffice\PhpSpreadsheet\Spreadsheet
     {
+        $report = $this->verification->report($invoice);
         $spreadsheet = new Spreadsheet();
 
         $sheet = $spreadsheet->getActiveSheet();
@@ -148,10 +153,11 @@ class InvoiceReportController extends AbstractController
         $this->writeRow($sheet, 1, [
             'Référence', 'Description', 'Section', 'P.U. (€)',
             'Quantité facturée', 'Quantité attendue', 'Écart', 'Écart (€)', 'Verdict',
+            'P.U. attendu (€)', 'Écart de P.U. (€)', 'Limite du contrôle de quantité', 'Limite du contrôle de prix',
         ]);
 
         $rowNum = 2;
-        foreach ($this->verification->reconstitutedLines($invoice) as $line) {
+        foreach ($report->lines as $line) {
             $this->writeRow($sheet, $rowNum, [
                 $line->reference,
                 $line->descriptor,
@@ -161,7 +167,11 @@ class InvoiceReportController extends AbstractController
                 $line->expectedQuantity === null ? '' : (string) $line->expectedQuantity,
                 $line->difference() === null ? '' : self::signed($line->difference()),
                 $line->differenceCents() === null ? '' : self::euros($line->differenceCents()),
-                self::lineVerdict($line),
+                $line->verdictLabel(),
+                $line->expectedUnitPriceCents === null ? '' : self::euros($line->expectedUnitPriceCents),
+                $line->unitPriceDifferenceCents() === null ? '' : self::euros($line->unitPriceDifferenceCents()),
+                $line->quantityLimitLabel() ?? '',
+                $line->priceLimitLabel() ?? '',
             ]);
             $rowNum++;
         }
@@ -174,7 +184,7 @@ class InvoiceReportController extends AbstractController
         ]);
 
         $rowNum = 2;
-        foreach ($this->verification->nominativeDiscrepancies($invoice) as $item) {
+        foreach ($report->nominativeDiscrepancies as $item) {
             $this->writeRow($nominative, $rowNum, [
                 self::KIND_LABELS[$item->kind] ?? $item->kind,
                 trim($item->firstName . ' ' . $item->lastName),
@@ -188,6 +198,18 @@ class InvoiceReportController extends AbstractController
             ]);
             $rowNum++;
         }
+
+        $summary = $spreadsheet->createSheet();
+        $summary->setTitle('Limites de vérification');
+        $this->writeRow($summary, 1, ['État', $report->statusLabel()]);
+        $this->writeRow($summary, 2, ['Écarts constatés', (string) $report->errorCount()]);
+        $this->writeRow($summary, 3, ['Personnes non reconnues', (string) $report->unmatchedPeopleCount]);
+        foreach ($report->limits as $index => $limit) {
+            $this->writeRow($summary, $index + 4, ['Limite', $limit]);
+        }
+        $this->writeRow($summary, count($report->limits) + 4, [
+            'Incidences', 'Les écarts de quantité, de prix et nominatifs ne doivent pas être additionnés entre eux.',
+        ]);
 
         $spreadsheet->setActiveSheetIndex(0);
         return $spreadsheet;
@@ -208,23 +230,6 @@ class InvoiceReportController extends AbstractController
         foreach ($values as $index => $value) {
             $sheet->setCellValueExplicit([$index + 1, $rowNum], $value, DataType::TYPE_STRING);
         }
-    }
-
-    private static function lineVerdict(ReconstitutedLine $line): string
-    {
-        if (!$line->isDetermined()) {
-            return match ($line->undeterminedReason) {
-                ReconstitutedLine::UNDETERMINED_UNKNOWN_REFERENCE => 'Référence inconnue — non vérifiée',
-                ReconstitutedLine::UNDETERMINED_NO_SECTION => 'Sans section — non vérifiée',
-                ReconstitutedLine::UNDETERMINED_GLOBAL_ADJUSTMENT => 'Ajustement global — non vérifié',
-                ReconstitutedLine::UNDETERMINED_NO_SNAPSHOT => 'Aucune photographie — non vérifiée',
-                ReconstitutedLine::UNDETERMINED_MULTIPLE_LINES => 'Tarif réparti sur plusieurs lignes — non vérifié',
-                ReconstitutedLine::UNDETERMINED_NEGATIVE_QUANTITY => 'Quantité négative — non vérifiée',
-                default => 'Non vérifiée',
-            };
-        }
-
-        return $line->matches() ? 'Conforme' : 'Écart';
     }
 
     private static function euros(int $cents): string

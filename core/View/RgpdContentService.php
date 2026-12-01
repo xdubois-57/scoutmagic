@@ -1154,7 +1154,9 @@ rapprochement par les règles, sans IA.
 
 32. **Module Cotisations (module fees)** : Si "fees" ne figure PAS dans la liste des modules actifs ({$modulesText}),
 retire entièrement la sous-section "Module Cotisations" de la section 2.4. Si "fees" est actif, conserve-la
-intégralement et sans l'édulcorer. Précise les deux finalités du barème : les montants chiffrent les écarts en euros ;
+intégralement et sans l'édulcorer. Précise les deux finalités du barème :
+les montants chiffrent les écarts en euros et
+contrôlent les prix des cotisations pour l'année scoute confirmée ;
 les dates déterminent le tarif Invités et le décompte retenu pour Couple/Familial.
 Conserve en particulier : (a) que la photographie du roster prise à chaque import
 Desk ne contient **aucun nom ni aucune date de naissance**, uniquement un identifiant interne de membre et des codes

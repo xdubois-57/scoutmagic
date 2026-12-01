@@ -91,15 +91,18 @@ class InvoiceNominativeDiscrepancyTest extends TestCase
 
         $this->invoices = new InvoiceRepository($this->pdo);
         $this->snapshots = new RosterSnapshotRepository($this->pdo);
+        $tariffs = new HouseholdTariffService(new HouseholdTariffRepository($this->pdo), $feeCategories);
         $this->service = new InvoiceVerificationService(
             $this->invoices,
             $this->snapshots,
-            new HouseholdTariffService(new HouseholdTariffRepository($this->pdo), $feeCategories),
+            $tariffs,
             new SectionService(
     new SectionRepository(Connection::withPdo($this->pdo)),
     new MemberProfileRepository(Connection::withPdo($this->pdo), $this->encryption, new MemberBadgeRepository($this->pdo))
 ),
-            new HouseholdDetailRepository($this->pdo, $this->encryption)
+            new HouseholdDetailRepository($this->pdo, $this->encryption),
+            FeesTestHelper::configuration($this->pdo, $tariffs, $feeCategories),
+            new \Core\Config\ScoutYearService($this->pdo)
         );
     }
 
@@ -139,7 +142,8 @@ class InvoiceNominativeDiscrepancyTest extends TestCase
 
         if ($sectionId !== null) {
             $stmt = $this->pdo->prepare(
-                'INSERT INTO member_functions (member_year_id, function_id, section_id, is_main_function) VALUES (?, ?, ?, 1)'
+                'INSERT INTO member_functions (member_year_id, function_id, section_id, is_main_function, start_date) '
+                . "VALUES (?, ?, ?, 1, '2025-09-01')"
             );
             $stmt->execute([$memberYearId, $this->functionId, $sectionId]);
         }
