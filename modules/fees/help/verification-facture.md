@@ -65,7 +65,7 @@ facture, jamais un barème d'une autre saison.
 
 **Réduction breveté non appliquée** nécessite une réduction nominative
 comparable dans la section. Un niveau de formation non reconnu reste
-inconnu ; il ne signifie pas « sans brevet ».
+inconnu ; il ne prouve pas une absence de brevet.
 
 Les noms non reconnus sont comptés mais pas conservés. Une ligne sans
 noms limite la vérification nominative, même si sa quantité concorde.

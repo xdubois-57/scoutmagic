@@ -83,6 +83,8 @@ class E2eOverlayGestureRatchetTest extends TestCase
         // toggle follows a navigation to 'domcontentloaded' — after the
         // bundle has run.
         'tests/e2e/specs/camps-place-and-review.spec.js' => ['camps-map-panel via const' => 2],
+        // An invoice with unknown checks arrives without the conforming-lines panel.
+        'tests/e2e/specs/fees-invoices.spec.js' => ['fees-conforming-lines toHaveCount' => 1],
         // Pages that must serve NO tip at all — behind the cookie banner,
         // once either the ordinary delay or a week-long snooze is running,
         // on the help itself: a count of zero,
