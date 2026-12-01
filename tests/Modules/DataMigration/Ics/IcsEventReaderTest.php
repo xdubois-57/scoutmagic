@@ -115,6 +115,60 @@ final class IcsEventReaderTest extends TestCase
     }
 
     /**
+     * The night summer time ends the clock repeats 02:00–03:00 (issue
+     * #1623). An event that starts in the first pass and ends in the second
+     * is in order as instants and reads 02:45 then 02:15 the same day,
+     * which the calendar refuses on write: the preview lists it as
+     * unreadable instead of counting it to import.
+     */
+    public function testAnEventEndingInTheRepeatedHourBeforeItsStartOnTheClockIsUnreadable(): void
+    {
+        $events = $this->convert('heure-repetee.ics');
+
+        $this->assertSame(IcsEventReader::STATE_UNREADABLE, $events[0]['state']);
+        $this->assertSame(
+            'la fin précède le début à l\'heure de Bruxelles (heure répétée du passage à l\'heure d\'hiver)',
+            $events[0]['reason']
+        );
+    }
+
+    /** What the check must leave alone: the same day in the normal order, and an end on another day. */
+    public function testEventsAroundTheChangeOfHourKeepBeingRead(): void
+    {
+        $events = $this->convert('heure-repetee.ics');
+
+        $this->assertSame(IcsEventReader::STATE_EVENT, $events[1]['state']);
+        $this->assertSame(['2026-10-25', null, '09:00', '10:00'], self::when($events[1]));
+        // 23:00 (summer time) to 02:00 (winter time) the next day: another
+        // day, so no same-day comparison applies.
+        $this->assertSame(IcsEventReader::STATE_EVENT, $events[2]['state']);
+        $this->assertSame(['2026-10-24', '2026-10-25', '23:00', '02:00'], self::when($events[2]));
+    }
+
+    /** The same hour in March goes forward: nothing is repeated, nothing changes. */
+    public function testTheSpringChangeOfHourIsNotConcerned(): void
+    {
+        $lines = $this->convertText(
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:printemps\nDTSTART:20260329T003000Z\nDTEND:20260329T013000Z\n"
+            . "SUMMARY:Printemps\nEND:VEVENT\nEND:VCALENDAR\n"
+        );
+
+        $this->assertSame(IcsEventReader::STATE_EVENT, $lines[0]['state']);
+        $this->assertSame(['2026-03-29', null, '01:30', '03:30'], self::when($lines[0]));
+    }
+
+    /** The two passes can read the same time on the clock: that is not « before », and the calendar accepts it. */
+    public function testAnEventWhoseEndReadsTheSameTimeAsItsStartIsStillAnEvent(): void
+    {
+        $lines = $this->convertText(
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:egal\nDTSTART:20261025T003000Z\nDTEND:20261025T013000Z\n"
+            . "SUMMARY:Une heure pile\nEND:VEVENT\nEND:VCALENDAR\n"
+        );
+
+        $this->assertSame(IcsEventReader::STATE_EVENT, $lines[0]['state']);
+    }
+
+    /**
      * A line that is no property at all makes the event unparseable even
      * in vobject's forgiving mode: that event is reported, the next one is
      * still read.
