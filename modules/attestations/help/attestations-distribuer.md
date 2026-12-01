@@ -66,8 +66,8 @@ endroit.
 
 ## Les compteurs d'envoi
 
-**Envoyée** : le message est parti vers les adresses actuelles du membre
-(dernière fiche Desk et adresses confirmées), une par une.
+**Envoyée** : le message est parti vers au moins une adresse actuelle du
+membre (dernière fiche Desk et adresses confirmées).
 
 **Aucune adresse connue** : le membre n'a aucune adresse actuelle. Rien
 n'est parti par e-mail.

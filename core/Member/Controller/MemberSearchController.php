@@ -380,6 +380,7 @@ class MemberSearchController extends AbstractController
         // One message per address, never one to all of them: the Desk
         // address and a secondary one are often two separated parents.
         $sent = 0;
+        $refused = 0;
         $suppression = null;
         foreach ($addresses as $address) {
             try {
@@ -398,16 +399,17 @@ class MemberSearchController extends AbstractController
                 // « réessayez » cannot work while the suspension holds.
                 $suppression ??= $e;
             } catch (\Throwable) {
-                // Counted below; the exception's text may name the address.
+                // Counted; the exception's text may name the address.
+                $refused++;
             }
         }
 
         if ($sent === 0) {
-            // The exception writes its own sentence when every address is
-            // suspended, which is why it is user-facing.
+            // Every address suspended: the exception writes its own sentence,
+            // which is why it is user-facing — « réessayez » cannot work.
             FlashMessage::set(
                 'error',
-                $suppression !== null && count($addresses) === 1
+                $suppression !== null && $refused === 0
                     ? $suppression->getMessage()
                     : 'L\'envoi a échoué. Vérifiez les adresses du membre, puis réessayez.'
             );

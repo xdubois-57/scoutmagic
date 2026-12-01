@@ -1129,6 +1129,23 @@ class MemberSearchControllerTest extends TestCase
         $this->assertSame(1, $context['unreached_count'] ?? null);
     }
 
+    /** Every address suspended: the suspension is said, not « réessayez » (review of #1543). */
+    public function testAResendWhoseAddressesAreAllSuspendedSaysWhy(): void
+    {
+        [$memberYearId, $documentId] = $this->seedMemberWithDocument();
+        $this->secondaryAddress($this->memberIdOf($memberYearId), 'co-parent@ex.be');
+        $this->suspend('jean@ex.be');
+        $this->suspend('co-parent@ex.be');
+
+        $this->resend($memberYearId, $documentId);
+
+        $this->assertSame([], $this->mailTransport->delivered);
+        $flash = \Core\Http\FlashMessage::get();
+        $this->assertSame('error', $flash['type'] ?? null);
+        $this->assertStringContainsString('suspendue', (string) ($flash['message'] ?? ''));
+        $this->assertStringNotContainsString('réessayez', (string) ($flash['message'] ?? ''));
+    }
+
     private function memberIdOf(int $memberYearId): int
     {
         return (int) $this->pdo->query('SELECT member_id FROM member_years WHERE id = ' . $memberYearId)->fetchColumn();
