@@ -107,9 +107,17 @@ appliquées, mots de passe et clés gérés par l'unité déployante.
   set `Core\Security\PasskeyRejection` — `malformed_request`, `no_pending_challenge`, `challenge_expired`,
   `unknown_credential`, `wrong_ceremony_type`, `challenge_mismatch`, `origin_mismatch`, `relying_party_mismatch`,
   `user_not_verified`, `bad_signature`, `counter_regression`, `account_not_found` — and the account the credential
-  belongs to once it is found; never an address, nor the credential id. The visitor's answer is the one it always
-  was, whichever check failed. A body that is not even JSON, answered 400 by the controller before the service reads
-  it, is journaled as `malformed_request` too, without the body. **The record is best-effort; the login is not.**
+  belongs to once it is found; never an address, nor the credential id. **The route has an hourly ceiling per source**
+  (issue #1610, `Core\Security\PasskeyVerifyThrottle`): 30 requests an hour from one client network (an IPv4 address, an
+  IPv6 /64, hashed like the other human-check counters, `form_key` `passkey_verify`), asked **before the body is read**
+  so that a flood of unreadable bodies is refused rather than journaled one request at a time. Past it the answer is a
+  `429` with « Trop de tentatives de connexion. Veuillez réessayer plus tard. », the request reaches neither
+  `WebAuthnService` nor `passkey_assertion_rejected`, and the refusal writes `login_request_throttled` (mechanism
+  `passkey`) **once per source and per hour**, aggregated like the sign-in e-mails'. The figure is wide on purpose
+  (§16): a legitimate sign-in is one request, and a hall behind one connection shares one address. The visitor's answer
+  is the one it always was, whichever check failed. A body that is not even JSON, answered 400 by the controller
+  before the service reads it, is journaled as `malformed_request` too, without the body. **The record is
+  best-effort; the login is not.**
   `admit()` writes the line once the session is open, so a journal or `last_login_at` write that fails is reported to
   the PHP error log (the exception's class, never its message) and the visitor is answered as usual: a sign-in never
   fails on a journal hiccup, and an error page over a session that is in fact open would be worse than a missing

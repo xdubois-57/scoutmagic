@@ -7079,6 +7079,14 @@ $authController = new AuthController(
 $authController->setPasswordAuth($passwordAuthMethod);
 $authController->setWebAuthnService($webAuthnService);
 $authController->setHumanCheck($humanCheckService);
+// The hourly ceiling on the passkey verification route (issue #1610), kept
+// in the human-check counters and reported once an hour per source.
+$authController->setPasskeyThrottle(new \Core\Security\PasskeyVerifyThrottle(
+    new \Core\Security\HumanCheck\HumanCheckRateLimitRepository($pdo),
+    $encryptionService,
+    new \Core\Security\LoginRequestThrottleJournal(new \Core\Security\LoginRequestThrottleRepository($pdo)),
+    $journalService
+));
 $authController->setNotificationService($notificationService);
 $frontController->registerController(AuthController::class, $authController);
 // Tells an account's holder, by e-mail and in-app, whenever a way into

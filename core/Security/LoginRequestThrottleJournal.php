@@ -32,6 +32,8 @@ final class LoginRequestThrottleJournal
     public const EVENT = 'login_request_throttled';
     public const MECHANISM_MAGIC_LINK = 'magic_link';
     public const MECHANISM_PASSWORD_RESET = 'password_reset';
+    /** `POST /login/passkey/verify`, per source rather than per address (issue #1610). */
+    public const MECHANISM_PASSKEY = 'passkey';
 
     /** The window a line covers, the same hour the limits count over. */
     public const WINDOW_SECONDS = 3600;
@@ -63,9 +65,15 @@ final class LoginRequestThrottleJournal
                 'core',
                 self::EVENT,
                 'security',
-                $mechanism === self::MECHANISM_MAGIC_LINK
-                    ? 'Demandes de lien magique refusées pour une adresse : limite horaire atteinte'
-                    : 'Demandes de réinitialisation de mot de passe refusées pour une adresse : limite horaire atteinte',
+                match ($mechanism) {
+                    self::MECHANISM_MAGIC_LINK
+                        => 'Demandes de lien magique refusées pour une adresse : limite horaire atteinte',
+                    self::MECHANISM_PASSKEY
+                        => 'Vérifications de passkey refusées pour une source : limite horaire atteinte',
+                    default
+                        => 'Demandes de réinitialisation de mot de passe refusées pour une adresse : '
+                            . 'limite horaire atteinte',
+                },
                 ['mechanism' => $mechanism],
                 null
             );
