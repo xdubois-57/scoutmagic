@@ -82,6 +82,9 @@ final class DeferredDeliveryTest extends TestCase
     /** @var list<string> who the relay stand-in delivered to */
     private array $delivered = [];
 
+    /** Run once, by the relay stand-in, while the batch is in the middle of its lot. */
+    private ?\Closure $whileSending = null;
+
     protected function setUp(): void
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
@@ -506,6 +509,124 @@ final class DeferredDeliveryTest extends TestCase
     }
 
     /**
+     * **A lot that had already read the re-queued row** (issue #1565). The
+     * first case of the ticket: a « Renvoyer » put the message back, the
+     * batch read it in its lot, and the drain's call back settled it 'sent'
+     * while the batch was still sending the messages ahead of it. The batch
+     * asks again right before each message, finds it settled, and sends
+     * nothing: one copy reached the relay (the first message's), what the
+     * message is owed was written once, by the call back.
+     */
+    public function testALotThatReadTheRequeuedRowDoesNotSendItOnceTheCallBackSettledIt(): void
+    {
+        $resent = $this->messageTo('parent@exemple.test', withAccount: true);
+        (new SendBatchHandler())->handle([], $this->batchContext());
+        $this->pdo->exec('DELETE FROM mail_deferred_messages');
+        SendBatchHandler::buildMassMailService($this->batchContext())->resendDelivery($resent, null);
+        $first = $this->messageTo('autre@exemple.test');
+        // The lot reads the first message first and the re-queued one second.
+        $this->pdo->exec("UPDATE mass_mail_deliveries SET created_at = '2030-01-01 00:00:00' WHERE id = {$resent}");
+
+        $this->laneExhausted = false;
+        $this->whileSending = function () use ($resent): void {
+            (new DeferredDeliveryListener())->deferredMailSent(
+                DeferredDeliveryListener::originFor($resent),
+                $this->batchContext()
+            );
+        };
+        (new SendBatchHandler())->handle([], $this->batchContext());
+
+        $this->assertSame(['autre@exemple.test'], $this->delivered, 'the re-queued message is not sent again');
+        $this->assertSame(Delivery::STATUS_SENT, $this->deliveries->findById($resent)?->status);
+        $this->assertSame(Delivery::STATUS_SENT, $this->deliveries->findById($first)?->status);
+        $this->assertSame(Email::STATUS_SENT, $this->emailStatus());
+        $this->assertSame(2, $this->journalCount('delivery_sent'), 'one line per message, none twice');
+        $this->assertSame(1, $this->notificationCount(), 'the settled message notified its member once');
+        $this->assertSame(
+            [['email_id' => $this->emailId, 'delivery_id' => $resent]],
+            $this->journalContexts('delivery_skipped_moved')
+        );
+    }
+
+    /**
+     * The second case: the batch read the row, and a second « Renvoyer »
+     * moved it before the batch got there. The batch leaves it — the row
+     * reads 'pending' for the next one, which sends it exactly once.
+     */
+    public function testALotLeavesAMessageThatAResendMovedAfterItWasRead(): void
+    {
+        $resent = $this->messageTo('parent@exemple.test');
+        (new SendBatchHandler())->handle([], $this->batchContext());
+        $this->pdo->exec('DELETE FROM mail_deferred_messages');
+        SendBatchHandler::buildMassMailService($this->batchContext())->resendDelivery($resent, null);
+        $this->messageTo('autre@exemple.test');
+        $this->pdo->exec("UPDATE mass_mail_deliveries SET created_at = '2030-01-01 00:00:00' WHERE id = {$resent}");
+
+        $this->laneExhausted = false;
+        $this->whileSending = function () use ($resent): void {
+            $this->pdo->exec("UPDATE mass_mail_deliveries SET attempts = attempts + 1 WHERE id = {$resent}");
+        };
+        (new SendBatchHandler())->handle([], $this->batchContext());
+
+        $this->assertSame(['autre@exemple.test'], $this->delivered);
+        $this->assertSame(Delivery::STATUS_PENDING, $this->deliveries->findById($resent)?->status);
+
+        (new SendBatchHandler())->handle([], $this->batchContext());
+        $this->assertSame(['autre@exemple.test', 'parent@exemple.test'], $this->delivered, 'once, by the next lot');
+        $this->assertSame(Delivery::STATUS_SENT, $this->deliveries->findById($resent)?->status);
+    }
+
+    /**
+     * The question comes before the failure writes too (review of #1646): a
+     * message the call back settled 'sent' whose address is then found
+     * unsubscribed keeps its 'sent', and no line says it was not sent.
+     */
+    public function testAMovedMessageIsNotTurnedIntoAnErrorByAnEarlyFailure(): void
+    {
+        $resent = $this->messageTo('parent@exemple.test', withAccount: true);
+        (new SendBatchHandler())->handle([], $this->batchContext());
+        $this->pdo->exec('DELETE FROM mail_deferred_messages');
+        SendBatchHandler::buildMassMailService($this->batchContext())->resendDelivery($resent, null);
+        $this->messageTo('autre@exemple.test');
+        $this->pdo->exec("UPDATE mass_mail_deliveries SET created_at = '2030-01-01 00:00:00' WHERE id = {$resent}");
+
+        $this->laneExhausted = false;
+        $this->whileSending = function () use ($resent): void {
+            (new DeferredDeliveryListener())->deferredMailSent(
+                DeferredDeliveryListener::originFor($resent),
+                $this->batchContext()
+            );
+            (new SuppressedAddressRepository($this->pdo))->suppress('parent@exemple.test');
+        };
+        (new SendBatchHandler())->handle([], $this->batchContext());
+
+        $delivery = $this->deliveries->findById($resent);
+        $this->assertSame(Delivery::STATUS_SENT, $delivery?->status, 'what left stays sent');
+        $this->assertNull($delivery->errorMessage);
+        $this->assertSame(0, $this->journalCount('delivery_skipped_unsubscribed'));
+        $this->assertSame(1, $this->journalCount('delivery_skipped_moved'));
+    }
+
+    /** What the question is made of: still 'pending', and still the attempt that was read. */
+    public function testAMessageIsOnlyStillPendingWhileItIsTheRowThatWasRead(): void
+    {
+        $id = $this->messageTo('parent@exemple.test');
+        $read = $this->deliveries->findOldestPending(1)[0];
+        $this->assertSame($id, $read->id);
+        $this->assertTrue($this->deliveries->isStillPending($read));
+
+        $this->pdo->exec("UPDATE mass_mail_deliveries SET attempts = attempts + 1 WHERE id = {$id}");
+        $this->assertFalse($this->deliveries->isStillPending($read), 'moved by another resend');
+
+        $stale = $this->deliveries->findOldestPending(1)[0];
+        $this->pdo->exec("UPDATE mass_mail_deliveries SET status = 'sent' WHERE id = {$id}");
+        $this->assertFalse($this->deliveries->isStillPending($stale), 'settled');
+
+        $this->pdo->exec("DELETE FROM mass_mail_deliveries WHERE id = {$id}");
+        $this->assertFalse($this->deliveries->isStillPending($stale), 'gone');
+    }
+
+    /**
      * **An abandonment a resend reclaimed is not recorded** (#1561 review).
      * The resend lands between the listener's read and its write: the row
      * stays 'pending' for the batch — somebody asked for it to be sent —
@@ -659,6 +780,12 @@ final class DeferredDeliveryTest extends TestCase
 
         foreach ($mail->getToAddresses() as $to) {
             $this->delivered[] = (string) $to[0];
+        }
+
+        $hook = $this->whileSending;
+        $this->whileSending = null;
+        if ($hook !== null) {
+            $hook();
         }
     }
 
