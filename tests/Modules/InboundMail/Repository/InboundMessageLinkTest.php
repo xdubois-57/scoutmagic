@@ -834,10 +834,9 @@ class InboundMessageLinkTest extends TestCase
 
         $this->assertSame(1, $this->messages->backfillReceivedAt());
         $this->assertSame(0, $this->messages->backfillReceivedAt(), 'A second run finds nothing left to date.');
-        $this->assertSame(
-            '2027-10-03 08:15:00',
-            $this->pdo->query('SELECT received_at FROM inbound_messages WHERE id = ' . $id)->fetchColumn()
-        );
+        $stmt = $this->pdo->prepare('SELECT received_at FROM inbound_messages WHERE id = ?');
+        $stmt->execute([$id]);
+        $this->assertSame('2027-10-03 08:15:00', $stmt->fetchColumn());
     }
 
     private function storeMessageWithHtml(string $html): int
