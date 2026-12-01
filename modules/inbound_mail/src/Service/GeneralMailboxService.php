@@ -44,11 +44,12 @@ class GeneralMailboxService
         private InboundMailboxRepository $mailboxes,
         private MessageConsumerRegistry $consumers,
         /**
-         * What « Supprimer ce message » goes through (issue #1534). Null
-         * removes the rows and leaves the files' bytes — the composition
-         * root passes one wired with the file storage.
+         * What « Supprimer ce message » goes through (issue #1534), wired
+         * by the composition root with the file storage — which is what
+         * removes the bytes and hands a shared file to the message that
+         * still holds it. Required, so no path here can build one without.
          */
-        private ?StoredMessageRemover $remover = null
+        private StoredMessageRemover $remover
     ) {
     }
 
@@ -144,7 +145,7 @@ class GeneralMailboxService
      */
     public function deleteUnclaimed(int $messageId): bool
     {
-        return ($this->remover ?? new StoredMessageRemover($this->messages))->removeUnclaimed($messageId);
+        return $this->remover->removeUnclaimed($messageId);
     }
 
     public function find(int $messageId): ?InboundMessage

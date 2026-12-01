@@ -64,7 +64,12 @@ class InboundMailboxControllerTest extends TestCase
         $registry = new MessageConsumerRegistry();
         $registry->register(new FakeMessageConsumer('rental'));
 
-        $this->mailbox = new GeneralMailboxService($this->messages, $mailboxes, $registry);
+        $this->mailbox = new GeneralMailboxService(
+            $this->messages,
+            $mailboxes,
+            $registry,
+            new StoredMessageRemover($this->messages)
+        );
 
         $this->controller = new InboundMailboxController(
             $this->twig(),
@@ -262,7 +267,12 @@ class InboundMailboxControllerTest extends TestCase
 
         $controller = new InboundMailboxController(
             $this->twig(),
-            new GeneralMailboxService($this->messages, $mailboxes, $registry),
+            new GeneralMailboxService(
+                $this->messages,
+                $mailboxes,
+                $registry,
+                new StoredMessageRemover($this->messages)
+            ),
             new InboundMailService($this->messages, $mailboxes, new FileRepository($this->pdo), $registry),
             $registry,
             new JournalService(new JournalRepository($this->pdo))
@@ -921,7 +931,12 @@ class InboundMailboxControllerTest extends TestCase
 
         return new InboundMailboxController(
             $this->twig(),
-            new GeneralMailboxService($this->messages, $this->mailboxes, $registry),
+            new GeneralMailboxService(
+                $this->messages,
+                $this->mailboxes,
+                $registry,
+                new StoredMessageRemover($this->messages)
+            ),
             new InboundMailService($this->messages, $this->mailboxes, new FileRepository($this->pdo), $registry),
             $registry,
             new JournalService(new JournalRepository($this->pdo))

@@ -14,6 +14,7 @@ use Modules\InboundMail\Mailbox\ProviderType;
 use Modules\InboundMail\Repository\InboundMailboxRepository;
 use Modules\InboundMail\Repository\InboundMessageRepository;
 use Modules\InboundMail\Service\GeneralMailboxService;
+use Modules\InboundMail\Service\StoredMessageRemover;
 use Modules\InboundMail\Service\InboundMailAttentionProvider;
 use Modules\InboundMail\Service\MessageConsumerRegistry;
 use PHPUnit\Framework\TestCase;
@@ -56,7 +57,12 @@ class GeneralMailboxTest extends TestCase
         $registry = new MessageConsumerRegistry();
         $this->consumer = new FakeMessageConsumer('rental');
         $registry->register($this->consumer);
-        $this->mailbox = new GeneralMailboxService($this->messages, $mailboxes, $registry);
+        $this->mailbox = new GeneralMailboxService(
+            $this->messages,
+            $mailboxes,
+            $registry,
+            new StoredMessageRemover($this->messages)
+        );
 
         $this->mailboxId = $mailboxes->create(ProviderType::FAKE, 'h', 993, 'ssl', 'a@b.be', 's', [], true);
         $this->otherMailboxId = $mailboxes->create(ProviderType::FAKE, 'h', 993, 'ssl', 'c@b.be', 's', [], true);
@@ -269,7 +275,8 @@ class GeneralMailboxTest extends TestCase
         $mailbox = new GeneralMailboxService(
             $this->messages,
             new InboundMailboxRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))),
-            $registry
+            $registry,
+            new StoredMessageRemover($this->messages)
         );
         $id = $this->store('m@x');
         $this->addCandidate($id);

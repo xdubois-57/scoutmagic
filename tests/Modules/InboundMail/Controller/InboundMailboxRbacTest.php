@@ -18,6 +18,7 @@ use Modules\InboundMail\Mailbox\ProviderType;
 use Modules\InboundMail\Repository\InboundMailboxRepository;
 use Modules\InboundMail\Repository\InboundMessageRepository;
 use Modules\InboundMail\Service\GeneralMailboxService;
+use Modules\InboundMail\Service\StoredMessageRemover;
 use Modules\InboundMail\Service\InboundMailService;
 use Modules\InboundMail\Service\MessageConsumerRegistry;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -63,7 +64,12 @@ final class InboundMailboxRbacTest extends TestCase
 
         $this->controller = new InboundMailboxController(
             $twig,
-            new GeneralMailboxService($this->messages, $mailboxes, $registry),
+            new GeneralMailboxService(
+                $this->messages,
+                $mailboxes,
+                $registry,
+                new StoredMessageRemover($this->messages)
+            ),
             new InboundMailService($this->messages, $mailboxes, new FileRepository($this->pdo), $registry),
             $registry,
             new JournalService(new JournalRepository($this->pdo))
