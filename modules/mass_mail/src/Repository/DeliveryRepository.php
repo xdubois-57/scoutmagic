@@ -400,13 +400,28 @@ class DeliveryRepository
     /**
      * $errorMessage must never contain the address or any other personal
      * data — Task\SendBatchHandler only ever passes a fixed French reason.
+     *
+     * **Only the row the batch read** (issue #1647): still 'pending', with
+     * the `attempts` it was read with, as isStillPending() asks. The batch
+     * asks that question before each message, but a call back of the
+     * core's deferred queue can settle the row 'sent' in the few reads
+     * between the question and this write — and an unconditional write
+     * turned a message that left into an 'error'. `attempts` always
+     * changes here, so MySQL's changed-rows count is the matched count.
+     *
+     * @return bool whether the failure was recorded — false when the row
+     *         was settled, moved by a resend, or is gone; the caller then
+     *         writes no failure line and counts no failure
      */
-    public function recordSendFailure(int $id, string $errorMessage): void
+    public function recordSendFailure(Delivery $read, string $errorMessage): bool
     {
         $stmt = $this->pdo->prepare(
-            "UPDATE mass_mail_deliveries SET status = 'error', error_message = ?, attempts = attempts + 1 WHERE id = ?"
+            "UPDATE mass_mail_deliveries SET status = 'error', error_message = ?, attempts = attempts + 1 "
+                . "WHERE id = ? AND status = 'pending' AND attempts = ?"
         );
-        $stmt->execute([$errorMessage, $id]);
+        $stmt->execute([$errorMessage, $read->id, $read->attempts]);
+
+        return $stmt->rowCount() === 1;
     }
 
     /**

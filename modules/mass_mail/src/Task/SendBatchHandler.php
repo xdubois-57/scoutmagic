@@ -404,7 +404,9 @@ class SendBatchHandler implements TaskHandlerInterface
             // person, and so would be any of the failure writes below — an
             // unsubscribed address would turn a message that left into an
             // 'error'. Asked first, one question covers them all: what
-            // follows is a few reads, not a relay's cadence. The row is left
+            // follows is a few reads, not a relay's cadence — and each
+            // failure write below repeats it in its own WHERE (#1647), for a
+            // call back that lands within those few reads. The row is left
             // as it now reads: the call back that moved it owns its
             // follow-up, and a message put back again is read by the next
             // lot.
@@ -422,7 +424,10 @@ class SendBatchHandler implements TaskHandlerInterface
             $email = $emailRepository->findById($delivery->emailId);
             if ($email === null) {
                 // Defensive: the email cascades its messages away.
-                $deliveryRepository->recordSendFailure($delivery->id, 'Email introuvable');
+                if (!$deliveryRepository->recordSendFailure($delivery, 'Email introuvable')) {
+                    $massMailService->journalDeliverySkippedMoved($delivery->emailId, $delivery->id);
+                    continue;
+                }
                 $massMailService->journalDeliveryNotSendable(
                     $delivery->emailId,
                     $delivery->id,
@@ -438,7 +443,10 @@ class SendBatchHandler implements TaskHandlerInterface
             // is refused, so a pending one can only be a fault. Failing it
             // explicitly keeps it from leaving AND from blocking the queue.
             if ($email->isImported()) {
-                $deliveryRepository->recordSendFailure($delivery->id, 'Courriel importé, jamais envoyé');
+                if (!$deliveryRepository->recordSendFailure($delivery, 'Courriel importé, jamais envoyé')) {
+                    $massMailService->journalDeliverySkippedMoved($delivery->emailId, $delivery->id);
+                    continue;
+                }
                 $massMailService->journalDeliveryNotSendable(
                     $email->id,
                     $delivery->id,
@@ -459,7 +467,10 @@ class SendBatchHandler implements TaskHandlerInterface
             // leave, with the reason the freeze gives. A reactivated
             // address (#1032) is off the list and goes out as usual.
             if ($suppressedAddresses->isSuppressed($delivery->emailAddress)) {
-                $deliveryRepository->recordSendFailure($delivery->id, MassMailService::REASON_UNSUBSCRIBED);
+                if (!$deliveryRepository->recordSendFailure($delivery, MassMailService::REASON_UNSUBSCRIBED)) {
+                    $massMailService->journalDeliverySkippedMoved($delivery->emailId, $delivery->id);
+                    continue;
+                }
                 $massMailService->journalDeliverySkippedUnsubscribed($email->id, $delivery->id);
                 $errorCount++;
                 continue;
@@ -483,7 +494,10 @@ class SendBatchHandler implements TaskHandlerInterface
                     ? $audienceRepository->findRowById($delivery->audienceRowId)
                     : null;
                 if ($mergeRow === null) {
-                    $deliveryRepository->recordSendFailure($delivery->id, 'Données de publipostage purgées');
+                    if (!$deliveryRepository->recordSendFailure($delivery, 'Données de publipostage purgées')) {
+                        $massMailService->journalDeliverySkippedMoved($delivery->emailId, $delivery->id);
+                        continue;
+                    }
                     $massMailService->journalDeliveryNotSendable(
                         $email->id,
                         $delivery->id,
@@ -738,10 +752,14 @@ class SendBatchHandler implements TaskHandlerInterface
                 // batches later. The exception's own message is written
                 // for the MEMBER — it names their address page — and this
                 // column is read by staff.
-                $deliveryRepository->recordSendFailure(
-                    $delivery->id,
+                $recorded = $deliveryRepository->recordSendFailure(
+                    $delivery,
                     'Adresse suspendue après des refus répétés'
                 );
+                if (!$recorded) {
+                    $massMailService->journalDeliverySkippedMoved($delivery->emailId, $delivery->id);
+                    continue;
+                }
                 $errorCount++;
                 continue;
             } catch (MailException $e) {
@@ -752,10 +770,16 @@ class SendBatchHandler implements TaskHandlerInterface
                 // tracking page. The sanitising happens HERE, at the write:
                 // the value is stored now and rendered much later, with no
                 // catch block in between to route it through.
-                $deliveryRepository->recordSendFailure(
-                    $delivery->id,
+                $recorded = $deliveryRepository->recordSendFailure(
+                    $delivery,
                     UserFacingMessage::from($e, "Échec de l'envoi — voir le journal pour le détail technique.")
                 );
+                if (!$recorded) {
+                    // Settled or moved while the relay answered (#1647):
+                    // what the row now reads is not this failure.
+                    $massMailService->journalDeliverySkippedMoved($delivery->emailId, $delivery->id);
+                    continue;
+                }
                 // The real transport error still has to reach someone, and
                 // the journal is where it belongs. Written through the
                 // service so this entry carries the same identifying keys

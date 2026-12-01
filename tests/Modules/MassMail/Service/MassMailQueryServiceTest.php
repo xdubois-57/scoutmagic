@@ -251,7 +251,9 @@ class MassMailQueryServiceTest extends TestCase
             if ($status === Delivery::STATUS_SENT) {
                 $deliveries->recordSendSuccess($deliveryId);
             } elseif ($status === Delivery::STATUS_ERROR) {
-                $deliveries->recordSendFailure($deliveryId, 'Boîte pleine');
+                $read = $deliveries->findById($deliveryId);
+                \assert($read !== null);
+                $deliveries->recordSendFailure($read, 'Boîte pleine');
             }
             $deliveries->linkTargets($deliveryId, [$targetId]);
         }
