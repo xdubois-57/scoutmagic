@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Groups\Task;
 
 use Core\Config\ScoutYearService;
+use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
 
@@ -30,6 +31,22 @@ use Core\Scheduler\TaskHandlerInterface;
 class EnsureSectionGroupsHandler implements TaskHandlerInterface
 {
     public const TASK_KEY = 'ensure_section_groups';
+
+    /**
+     * An hour: creating the section groups of the current and future years
+     * is additive, and the module's own page already does it on load.
+     */
+    private const FIRST_RUN_DELAY_SECONDS = 3600;
+
+    /**
+     * Seed the chain — from the shared scheduler bootstrap, inside the
+     * module's enabled block (issue #1649). The handler only re-arms its
+     * successor; without this first occurrence nothing ever started it.
+     */
+    public static function bootstrap(SchedulerService $scheduler): void
+    {
+        GroupsTaskFactory::seedDaily($scheduler, self::TASK_KEY, self::FIRST_RUN_DELAY_SECONDS);
+    }
 
     /**
      * @param array<string, mixed> $payload
