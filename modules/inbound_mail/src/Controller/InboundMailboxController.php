@@ -470,7 +470,7 @@ class InboundMailboxController extends AbstractController
         // Already gone — a double click, or another chief first: say so,
         // rather than a refusal that names an association there is not.
         if ($this->mailbox->find($messageId) === null) {
-            FlashMessage::set('info', 'Ce message a déjà été supprimé.');
+            FlashMessage::set('warning', 'Ce message a déjà été supprimé.');
 
             return $this->redirect('/courrier');
         }
