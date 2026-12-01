@@ -76,12 +76,19 @@ final class TemporaryDirectory
             @unlink($path);
             return;
         }
-        $items = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($path, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST
-        );
-        foreach ($items as $item) {
-            $item->isDir() && !$item->isLink() ? @rmdir((string) $item) : @unlink((string) $item);
+        // Never throws, as sweepOlderThan() promises: opening a directory that
+        // a concurrent sweep has just removed raises, and neither caller
+        // (a download, a video worker) may fail over a leftover.
+        try {
+            $items = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($path, \FilesystemIterator::SKIP_DOTS),
+                \RecursiveIteratorIterator::CHILD_FIRST
+            );
+            foreach ($items as $item) {
+                $item->isDir() && !$item->isLink() ? @rmdir((string) $item) : @unlink((string) $item);
+            }
+        } catch (\Throwable) {
+            // Gone or unreadable: the next sweep tries again.
         }
         @rmdir($path);
     }

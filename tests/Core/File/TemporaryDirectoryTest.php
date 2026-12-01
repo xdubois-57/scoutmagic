@@ -107,4 +107,24 @@ final class TemporaryDirectoryTest extends TestCase
 
         $this->assertDirectoryDoesNotExist($this->root . '/absent');
     }
+
+    public function testSweepNeverThrowsOverAnUnreadableLeftover(): void
+    {
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            $this->markTestSkipped('root can read any directory.');
+        }
+        mkdir($this->root, 0700, true);
+        $locked = $this->root . '/gallery_zip_locked';
+        mkdir($locked, 0700);
+        touch($locked, time() - 7200);
+        chmod($locked, 0000);
+
+        try {
+            TemporaryDirectory::sweepOlderThan($this->root, 'gallery_zip_', 3600);
+            $this->assertDirectoryExists($locked, 'left for the next sweep');
+        } finally {
+            chmod($locked, 0700);
+            @rmdir($locked);
+        }
+    }
 }
