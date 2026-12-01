@@ -14446,7 +14446,8 @@ if (isset(
             ),
             $journalService,
             $galleryDelegatedAlbumAccessRegistry,
-            $linkedMemberIds
+            $linkedMemberIds,
+            $storagePath . '/temp'
         )
     );
 }

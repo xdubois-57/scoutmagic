@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Modules\Gallery\Controller;
 
+use Core\File\TemporaryDirectory;
+use Core\File\TemporaryFile;
 use Core\Config\ScoutYearService;
 use Core\Http\Controller\AbstractController;
 use Core\Http\Request;
@@ -70,6 +72,9 @@ class GalleryController extends AbstractController
      */
     private const MAX_ZIP_BYTES = 512 * 1024 * 1024;
 
+    /** Age past which an album archive left in the temporary directory is stale. */
+    private const TEMP_LEFTOVER_MAX_AGE = 6 * 3600;
+
     /**
      * Said when Service\ZipDownloadLimiter refuses the next whole-album
      * ZIP: what happened and when it will work again, nothing about the
@@ -105,7 +110,12 @@ class GalleryController extends AbstractController
         // album is denied, never accidentally allowed, until both are
         // actually wired.
         private DelegatedAlbumAccessRegistry $delegatedAlbumAccessRegistry = new DelegatedAlbumAccessRegistry(),
-        private array $linkedMemberIds = []
+        private array $linkedMemberIds = [],
+        // Where the album ZIP is assembled (issue #1581): `storage/temp`, a
+        // directory only this account can read. Null — a test, a degraded
+        // wiring — falls back to the system's temporary directory, as
+        // before.
+        private ?string $temporaryDirectory = null
     ) {
     }
 
@@ -247,9 +257,20 @@ class GalleryController extends AbstractController
             return new Response('Not Found', 404);
         }
 
-        $spoolDir = $this->makeTempDir('gallery_zip_spool_');
-        $tempZipPath = (string) tempnam(sys_get_temp_dir(), 'gallery_zip_');
         $storage = $this->storageBackendFactory->create($location);
+
+        // Both are allocated INSIDE the try below: the allocation can throw
+        // (TemporaryDirectory / TemporaryFile refuse rather than fall back to
+        // a shared directory), and the finally must then still remove
+        // whichever of the two was already created.
+        $spoolDir = null;
+        $tempZipPath = null;
+
+        // A download the client aborted never reached the code that deletes
+        // its archive; `storage/temp` is no longer reaped by the system, so
+        // what is hours old is swept here (`gallery_zip_` also covers the
+        // `gallery_zip_spool_` directories).
+        TemporaryDirectory::sweepOlderThan($this->temporaryDirectory(), 'gallery_zip_', self::TEMP_LEFTOVER_MAX_AGE);
 
         // Set once the finished archive is handed to the Response to stream —
         // it then owns the temp file's deletion, so finally must not remove it
@@ -258,6 +279,13 @@ class GalleryController extends AbstractController
         $handedOff = false;
 
         try {
+            try {
+                $spoolDir = $this->makeTempDir('gallery_zip_spool_');
+                $tempZipPath = TemporaryFile::createIn($this->temporaryDirectory(), 'gallery_zip_');
+            } catch (\RuntimeException) {
+                return new Response('Archive indisponible.', 500);
+            }
+
             $zip = new \ZipArchive();
             if ($zip->open($tempZipPath, \ZipArchive::OVERWRITE | \ZipArchive::CREATE) !== true) {
                 return new Response('Archive indisponible.', 500);
@@ -324,10 +352,12 @@ class GalleryController extends AbstractController
         } finally {
             // Runs on every exit path above, including the early refusals. The
             // temp zip is left for the Response only on the success path.
-            if (!$handedOff) {
+            if (!$handedOff && $tempZipPath !== null) {
                 @unlink($tempZipPath);
             }
-            $this->removeDirectory($spoolDir);
+            if ($spoolDir !== null) {
+                $this->removeDirectory($spoolDir);
+            }
         }
     }
 
@@ -881,12 +911,15 @@ class GalleryController extends AbstractController
         return ($slug !== '' ? $slug : 'album-' . $album->id) . '.zip';
     }
 
+    /** Where the album ZIP is assembled: `storage/temp` when it was wired (issue #1581). */
+    private function temporaryDirectory(): string
+    {
+        return $this->temporaryDirectory ?? sys_get_temp_dir();
+    }
+
     private function makeTempDir(string $prefix): string
     {
-        $dir = sys_get_temp_dir() . '/' . $prefix . bin2hex(random_bytes(6));
-        mkdir($dir, 0700, true);
-
-        return $dir;
+        return TemporaryDirectory::createIn($this->temporaryDirectory(), $prefix);
     }
 
     private function removeDirectory(string $dir): void
