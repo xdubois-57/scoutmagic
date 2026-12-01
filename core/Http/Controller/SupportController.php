@@ -411,13 +411,18 @@ class SupportController extends AbstractController
         return $record !== null ? $record->sizeBytes : null;
     }
 
+    /** Whether this ticket's archive is still being generated for it (issue #1613). */
+    private function archiveIsBeingGeneratedFor(string $reference): bool
+    {
+        return SendTicketArchiveHandler::isWaitingFor($this->schedulerService, $this->settingService, $reference);
+    }
+
     /** Whether the latest ticket's archive is still being generated for it (issue #1613). */
     private function archiveWaitingForLastTicket(): bool
     {
         $last = $this->ticketSender?->lastSent();
 
-        return $last !== null
-            && SendTicketArchiveHandler::isWaitingFor($this->schedulerService, $last['reference']);
+        return $last !== null && $this->archiveIsBeingGeneratedFor($last['reference']);
     }
 
     /** Whether the archive of the ticket currently displayed has left. */
@@ -458,7 +463,7 @@ class SupportController extends AbstractController
         // new one on its own. The button is not offered either, but a form
         // left open on the page, or a hand-made POST, comes here all the
         // same. Once the task has given up, this is open again.
-        if (SendTicketArchiveHandler::isWaitingFor($this->schedulerService, $last['reference'])) {
+        if ($this->archiveIsBeingGeneratedFor($last['reference'])) {
             FlashMessage::set(
                 'error',
                 "L'archive de ce ticket est en cours de génération : elle sera jointe automatiquement dès qu'elle "

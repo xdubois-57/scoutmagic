@@ -76,20 +76,26 @@ class SendTicketArchiveHandler implements TaskHandlerInterface
     public const OVERDUE_GRACE_SECONDS = 1800;
 
     /**
-     * Whether this ticket's archive is still being waited for: the task that
-     * joins it to the ticket is queued or running, so a package is being
-     * generated and will leave on its own (issue #1613).
+     * Whether this ticket's archive is still being GENERATED for it: the task
+     * that joins it to the ticket is queued or running, and the package in
+     * place is still too old for the ticket (issue #1613).
      *
      * Asked by the support page before it offers « Réessayer la
-     * transmission »: until the generation has either delivered or been
-     * given up on (MAX_ATTEMPTS, then `support_ticket_archive_not_sent`),
-     * the package in place is the OLD one — too old to describe the
-     * incident, which is why a new one is being built — and a hand
-     * resending it would be the very archive the ticket was careful not to
-     * send. Once the task has given up, the answer turns false and the
-     * manual retry is back.
+     * transmission »: until the new package exists, the one in place is the
+     * OLD one — too old to describe the incident, which is why a new one is
+     * being built — and a hand resending it would be the very archive the
+     * ticket was careful not to send.
+     *
+     * **Both halves matter.** The task also stays queued while it retries a
+     * SEND that failed after the new package was built (a network hiccup,
+     * a 5xx): there the archive is fresh, a hand resend sends the right one,
+     * and « en cours de génération » would be false. So a live task counts
+     * only while the package is older than the `generated_after` its payload
+     * carries — or missing — and not once it has been replaced. When the
+     * task has given up (MAX_ATTEMPTS, then `support_ticket_archive_not_sent`)
+     * there is no live row and the manual retry is back.
      */
-    public static function isWaitingFor(SchedulerService $scheduler, string $reference): bool
+    public static function isWaitingFor(SchedulerService $scheduler, SettingService $settings, string $reference): bool
     {
         if ($reference === '') {
             return false;
@@ -99,13 +105,22 @@ class SendTicketArchiveHandler implements TaskHandlerInterface
         if ($live === null) {
             return false;
         }
-        if (($live['status'] ?? '') === 'processing') {
-            return true;
+
+        if (($live['status'] ?? '') !== 'processing') {
+            $dueAt = DateInput::fromStorage(is_string($live['run_at'] ?? null) ? $live['run_at'] : null);
+            if ($dueAt === null || $dueAt->getTimestamp() < time() - self::OVERDUE_GRACE_SECONDS) {
+                return false;
+            }
         }
 
-        $dueAt = DateInput::fromStorage(is_string($live['run_at'] ?? null) ? $live['run_at'] : null);
+        $payload = json_decode(is_string($live['payload'] ?? null) ? $live['payload'] : '', true);
+        $generatedAfter = is_array($payload) && is_int($payload['generated_after'] ?? null)
+            ? $payload['generated_after']
+            : null;
+        $fileId = (int) ($settings->get(SupportPackageState::FILE_ID) ?? '0');
 
-        return $dueAt !== null && $dueAt->getTimestamp() >= time() - self::OVERDUE_GRACE_SECONDS;
+        return $fileId <= 0
+            || !self::isRecentEnough($settings->get(SupportPackageState::GENERATED_AT), $generatedAfter);
     }
 
     /**
@@ -152,6 +167,12 @@ class SendTicketArchiveHandler implements TaskHandlerInterface
             $context->journal,
             \Core\Maintenance\VersionFile::read(StatisticsServiceFactory::projectRoot($context))
         );
+
+        // Already on its way — a hand resend got there first (issue #1613:
+        // once the new package exists the page offers one): sent once.
+        if ($sender->wasTransmittedFor($reference)) {
+            return;
+        }
 
         // The acknowledgement travelled with the form that queued this
         // task; the handler carries it rather than inventing one, and

@@ -1121,6 +1121,27 @@ class SupportControllerTest extends TestCase
         $this->assertStringContainsString('Le ticket est intact', $flash);
     }
 
+    /**
+     * The new archive was built and the SEND is what keeps failing: the task
+     * re-queues itself, but the archive in place is the right one. The page
+     * says nothing about a generation, and a hand resend goes (review of
+     * #1653).
+     */
+    public function testOnceTheNewArchiveExistsTheResendIsOfferedWhileTheTaskRetriesItsSend(): void
+    {
+        $this->ticketWhoseArchiveIsBeingRegenerated();
+        $this->archiveGeneratedAt(new \DateTimeImmutable('+30 seconds'));
+
+        $page = $this->supportPage();
+        $this->assertStringNotContainsString('Archive en cours de génération', $page);
+        $this->assertStringContainsString("Réessayer la transmission de l'archive", $page);
+
+        $this->resendArchiveByHand();
+
+        $this->assertCount(1, $this->archiveTransport->calls, 'the fresh archive goes by hand');
+        $this->assertSame('SUP-7KQ4F2', (string) $this->settings->get(SupportArchiveSender::ARCHIVE_REFERENCE_SETTING));
+    }
+
     /** The generation failed and the task gave up: the way out the page promised is back. */
     public function testOnceTheTaskHasGivenUpTheResendIsOfferedAgainAndWorks(): void
     {
