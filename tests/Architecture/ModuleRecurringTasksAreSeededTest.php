@@ -62,19 +62,14 @@ final class ModuleRecurringTasksAreSeededTest extends TestCase
      * `module_id::task_key` => why. Adding a line here is deciding that a
      * chain may never start; the reason has to say who starts it instead.
      *
-     * The entry below is not design: it is the same defect as issue #1445,
-     * found by this test when it was written and left out of that change,
-     * which is Finance's. It is a line to delete, together with a seed in
-     * its module's block, not a precedent to copy. (The news digest, its
-     * sister, was seeded by issue #1594.)
+     * Empty, and meant to stay so: the entries this list ever held were
+     * defects found by this test, not designs. `groups::purge_rate_limits`,
+     * the last of them, is seeded since issue #1595 (the news digest,
+     * before it, by issue #1594).
      *
      * @var array<string, string>
      */
-    private const UNSEEDED_ALLOWLIST = [
-        // Armed by nothing at all: the rate-limit rows are only ever read
-        // for the last hour, so the cost is a table that grows.
-        'groups::purge_rate_limits' => 'known defect: never armed',
-    ];
+    private const UNSEEDED_ALLOWLIST = [];
 
     public function testEveryRecurringModuleTaskIsSeededByACompositionRoot(): void
     {
