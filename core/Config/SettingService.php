@@ -287,7 +287,6 @@ class SettingService
                 $this->repository->updatePresentation($moduleId, $key, $label, $description, $sortOrder);
                 $this->presentation[$cacheKey] = $declared;
             }
-            $this->syncRule($cacheKey, $moduleId, $key, $type, $validationRegex, $selectOptions);
             if ($this->defaults[$cacheKey] !== $defaultValue) {
                 // May move the value too, when it was never customised
                 // (SettingRepository::updateDefaultValue()) — which the
@@ -297,6 +296,12 @@ class SettingService
                 $this->repository->updateDefaultValue($moduleId, $key, $defaultValue);
                 $this->clearCache();
             }
+            // AFTER the default, never before: whether a value follows its
+            // default depends on the row's type (only `url` does), and a
+            // `text` row re-declared as `url` must be judged as the `text`
+            // it still was, or the value an administrator saved would be
+            // overwritten by the very release that was meant to leave it.
+            $this->syncRule($cacheKey, $moduleId, $key, $type, $validationRegex, $selectOptions);
             return;
         }
 
@@ -367,6 +372,8 @@ class SettingService
         ?string $validationRegex,
         ?array $selectOptions
     ): void {
+        // The default's update above may have dropped the cache.
+        $this->loadCache();
         $declared = [$type, (string) $validationRegex, $selectOptions];
         if (($this->rules[$cacheKey] ?? null) === $declared) {
             return;
@@ -386,8 +393,23 @@ class SettingService
             return;
         }
 
-        $this->repository->updateRule($moduleId, $key, $type, $validationRegex, $optionsJson ?: null);
-        $this->rules[$cacheKey] = $declared;
+        // Conditional on the value still being the one that was checked: an
+        // administrator saving in the meantime must not be left with a value
+        // the new rule refuses. Not applied then, and the next boot looks
+        // again — no journal line, nothing was wrong with the value.
+        $applied = $this->repository->updateRule(
+            $moduleId,
+            $key,
+            $type,
+            $validationRegex,
+            $optionsJson ?: null,
+            $stored
+        );
+        if ($applied) {
+            $this->rules[$cacheKey] = $declared;
+        } else {
+            $this->clearCache();
+        }
     }
 
     /**
@@ -406,7 +428,10 @@ class SettingService
         // (JournalRepository::existsEventWithDescription()).
         $subject = ($moduleId ?? 'core') . '::' . $key;
         $description = 'La valeur enregistrée du réglage « ' . $subject . ' » ne respecte pas sa nouvelle '
-            . 'règle de saisie : corrigez-la dans les Réglages, la règle s\'appliquera ensuite.';
+            . ($type === 'select'
+                ? 'liste de choix : l\'ancienne liste reste proposée tant que cette valeur n\'est pas l\'un des '
+                    . 'nouveaux choix.'
+                : 'règle de saisie : corrigez-la dans les Réglages, la règle s\'appliquera ensuite.');
         try {
             if ($this->journalService->hasEventWithDescription('core', 'setting_rule_not_applied', $description)) {
                 return;

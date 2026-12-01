@@ -930,10 +930,19 @@ class SettingServiceTest extends TestCase
                 string $key,
                 string $type,
                 ?string $validationRegex,
-                ?string $selectOptionsJson
-            ): void {
+                ?string $selectOptionsJson,
+                string $expectedValue
+            ): bool {
                 $this->ruleWrites++;
-                parent::updateRule($moduleId, $key, $type, $validationRegex, $selectOptionsJson);
+
+                return parent::updateRule(
+                    $moduleId,
+                    $key,
+                    $type,
+                    $validationRegex,
+                    $selectOptionsJson,
+                    $expectedValue
+                );
             }
         };
 
@@ -950,5 +959,87 @@ class SettingServiceTest extends TestCase
         (new SettingService($this->repo))->register('quiet', '10', 'number', 'L', 'D');
 
         $this->assertSame('text', $this->ruleOf('quiet')['setting_type']);
+    }
+
+    public function testATextSettingMadeUrlKeepsTheValueAnAdministratorSavedWhenItsDefaultMovesToo(): void
+    {
+        $this->service->register('portal', 'https://old.example', 'text', 'L', 'D');
+        // The stored value equals the default being replaced — exactly what a
+        // `url` row would follow, and what a `text` row never does.
+
+        $this->freshService()->register('portal', 'https://new.example', 'url', 'L', 'D');
+
+        $row = $this->ruleOf('portal');
+        $this->assertSame('url', $row['setting_type']);
+        $this->assertSame('https://old.example', $row['setting_value'], 'judged as the text row it still was');
+        $this->assertSame('https://new.example', $row['default_value']);
+    }
+
+    public function testAnUrlSettingStillFollowsItsDefaultWhenItMoves(): void
+    {
+        $this->service->register('portal', 'https://old.example', 'url', 'L', 'D');
+
+        $this->freshService()->register('portal', 'https://new.example', 'url', 'L', 'D');
+
+        $this->assertSame('https://new.example', $this->ruleOf('portal')['setting_value']);
+    }
+
+    public function testTheRuleIsNotWrittenWhenTheValueChangedSinceItWasChecked(): void
+    {
+        $this->service->register('retention_years', '10', 'text', 'L', 'D');
+        $this->repo->updateValue(null, 'retention_years', '7');
+
+        $racing = new class ($this->pdo) extends SettingRepository {
+            public function updateRule(
+                ?string $moduleId,
+                string $key,
+                string $type,
+                ?string $validationRegex,
+                ?string $selectOptionsJson,
+                string $expectedValue
+            ): bool {
+                // An administrator saves between the check and the write.
+                $this->updateValue($moduleId, $key, 'cinq');
+
+                return parent::updateRule($moduleId, $key, $type, $validationRegex, $selectOptionsJson, $expectedValue);
+            }
+        };
+
+        (new SettingService($racing))->register('retention_years', '10', 'number', 'L', 'D', null, '^[1-9]$');
+
+        $row = $this->ruleOf('retention_years');
+        $this->assertSame('text', $row['setting_type'], 'the new rule must not sit next to a value it refuses');
+        $this->assertSame('cinq', $row['setting_value']);
+
+        // Nothing was wrong with the value checked, so nothing is said; the
+        // next boot looks again.
+        $this->assertSame(0, $this->ruleNotAppliedLines());
+    }
+
+    public function testUpdateRuleComparesTheValueAsBytesAndReadsNullAsEmpty(): void
+    {
+        $this->service->register('k', 'x', 'text', 'L', 'D');
+
+        $this->assertFalse($this->repo->updateRule(null, 'k', 'number', null, null, 'y'));
+        $this->assertSame('text', $this->ruleOf('k')['setting_type']);
+
+        $this->pdo->exec("UPDATE settings SET setting_value = NULL WHERE setting_key = 'k'");
+        $this->assertTrue($this->repo->updateRule(null, 'k', 'number', null, null, ''));
+        $this->assertSame('number', $this->ruleOf('k')['setting_type']);
+    }
+
+    public function testASelectWhoseNewOptionsDoNotOfferTheStoredValueSaysSoWithoutPointingAtTheSettingsScreen(): void
+    {
+        $this->service->register('mode', 'a', 'select', 'L', 'D', null, null, ['a', 'b']);
+
+        // Disjoint sets: no value the old list offers satisfies the new one.
+        $this->freshService()->register('mode', 'c', 'select', 'L', 'D', null, null, ['c', 'd']);
+
+        $this->assertSame(['a', 'b'], json_decode((string) $this->ruleOf('mode')['select_options'], true));
+        $line = (string) $this->pdo->query(
+            "SELECT description FROM event_log WHERE event_type = 'setting_rule_not_applied'"
+        )->fetchColumn();
+        $this->assertStringContainsString('liste de choix', $line);
+        $this->assertStringNotContainsString('corrigez-la dans les Réglages', $line);
     }
 }

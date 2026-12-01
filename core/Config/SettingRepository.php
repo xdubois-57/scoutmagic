@@ -178,24 +178,41 @@ class SettingRepository
      * Never the value: SettingService::register() only calls this when the
      * stored value already satisfies the new rule (issue #1593).
      *
+     * **Conditional on the value being `$expectedValue` still**, compared as
+     * bytes where the engine's collation would call « A » and « a » equal,
+     * so that a save landing between the check and this write cannot leave
+     * a value the new rule refuses. A NULL value reads as `''`, the way the
+     * service reads it.
+     *
      * @param string|null $selectOptionsJson JSON list, null when none
+     *
+     * @return bool whether the rule was written (false: the value moved)
      */
     public function updateRule(
         ?string $moduleId,
         string $key,
         string $type,
         ?string $validationRegex,
-        ?string $selectOptionsJson
-    ): void {
-        $sql = 'UPDATE settings SET setting_type = ?, validation_regex = ?, select_options = ? '
-            . 'WHERE setting_key = ? AND ' . ($moduleId === null ? 'module_id IS NULL' : 'module_id = ?');
+        ?string $selectOptionsJson,
+        string $expectedValue
+    ): bool {
+        $sameBytes = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql'
+            ? 'CAST(setting_value AS BINARY) = CAST(? AS BINARY)'
+            : 'setting_value = ?';
 
-        $parameters = [$type, $validationRegex, $selectOptionsJson, $key];
+        $sql = 'UPDATE settings SET setting_type = ?, validation_regex = ?, select_options = ? '
+            . "WHERE setting_key = ? AND ({$sameBytes} OR (? = '' AND setting_value IS NULL)) AND "
+            . ($moduleId === null ? 'module_id IS NULL' : 'module_id = ?');
+
+        $parameters = [$type, $validationRegex, $selectOptionsJson, $key, $expectedValue, $expectedValue];
         if ($moduleId !== null) {
             $parameters[] = $moduleId;
         }
 
-        $this->pdo->prepare($sql)->execute($parameters);
+        $statement = $this->pdo->prepare($sql);
+        $statement->execute($parameters);
+
+        return $statement->rowCount() > 0;
     }
 
     /**
