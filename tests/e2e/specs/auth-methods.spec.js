@@ -170,7 +170,12 @@ test('a magic link signs in the device that asked for it, and says nothing about
         await expect(otherPage.getByText('Ce code ne correspond pas')).toBeVisible();
 
         await otherPage.getByLabel('Code de connexion').fill(code);
-        await otherPage.getByRole('button', { name: 'Me connecter' }).click();
+        // Observe the brief success state before confirming: the asking window
+        // redirects while the other device checks that it is still anonymous.
+        await Promise.all([
+            expect(page.getByRole('heading', { name: 'Connecté' })).toBeVisible({ timeout: scaled(20_000) }),
+            otherPage.getByRole('button', { name: 'Me connecter' }).click(),
+        ]);
         await expect(otherPage.getByRole('heading', { name: 'Connexion confirmée' })).toBeVisible();
         // …and THIS device is not signed in by the click. A link travels
         // by email and an email is read wherever it is convenient — a
@@ -190,7 +195,6 @@ test('a magic link signs in the device that asked for it, and says nothing about
     // where the navigation offers the logout control to a session that
     // really exists.
     // ---------------------------------------------------------------
-    await expect(page.getByRole('heading', { name: 'Connecté' })).toBeVisible({ timeout: scaled(20_000) });
     await page.waitForURL('**/', { waitUntil: 'domcontentloaded' });
     await expect(logoutControl(page)).toBeVisible();
 
