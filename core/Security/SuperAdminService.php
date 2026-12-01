@@ -45,7 +45,14 @@ class SuperAdminService
          * entries, which are the parts that must never depend on a mail
          * server being reachable.
          */
-        private ?SuperAdminMailer $mailer = null
+        private ?SuperAdminMailer $mailer = null,
+        /**
+         * The account's push subscriptions go with its access (issue
+         * #1537): a deactivated operator's phone must stop receiving the
+         * unit's alerts, whatever any sender asks. Null in a caller that
+         * has no push store to hand.
+         */
+        private ?\Core\Notification\PushSubscriptionRepository $pushSubscriptions = null
     ) {
     }
 
@@ -206,6 +213,7 @@ class SuperAdminService
 
         $this->personalSignatures->eraseOnDeactivation($userAccountId, $actorId);
         $this->userAccountRepo->deactivate($userAccountId);
+        $this->pushSubscriptions?->deleteAllForUser($userAccountId);
 
         $this->journalService->log(
             'core',

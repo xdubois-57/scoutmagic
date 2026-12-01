@@ -146,6 +146,16 @@ class UserAccountRepositoryTest extends TestCase
         $this->assertSame('first-admin@test.com', $found->email);
     }
 
+    /** A deactivated super admin is not in the staff audience (issue #1537). */
+    public function testTheStaffAudienceLeavesOutADeactivatedSuperAdmin(): void
+    {
+        $active = $this->repo->create('super@test.com', true);
+        $inactive = $this->repo->create('former@test.com', true);
+        $this->repo->deactivate($inactive->id);
+
+        $this->assertSame([$active->id], $this->repo->findStaffAndSuperAdminIds([]));
+    }
+
     public function testFindFirstSuperAdminReturnsNullWhenNoneExists(): void
     {
         $this->repo->create('regular@test.com', false);

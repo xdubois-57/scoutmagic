@@ -271,6 +271,17 @@ final class SectionAccountRepositoryTest extends TestCase
         $this->assertSame([$admin, $super], $admins);
     }
 
+    /** A deactivated super admin is no cadre to notify (issue #1537). */
+    public function testADeactivatedSuperAdminIsNoCadre(): void
+    {
+        $active = $this->account('super@test.be');
+        $inactive = $this->account('former@test.be');
+        $this->pdo->prepare('UPDATE user_accounts SET is_super_admin = 1 WHERE id IN (?, ?)')->execute([$active, $inactive]);
+        $this->pdo->prepare('UPDATE user_accounts SET is_active = 0 WHERE id = ?')->execute([$inactive]);
+
+        $this->assertSame([$active], $this->resolver->cadreAccountIds([$this->year]));
+    }
+
     /**
      * An explicitly `inactive` override of a Desk address excludes that exact
      * (member, address) pair, as RoleResolver does at login: the account is not

@@ -52,6 +52,29 @@ class SuperAdminServiceTest extends TestCase
     }
 
     /**
+     * The phones of a deactivated operator stop receiving the unit's
+     * alerts (issue #1537): the account's push subscriptions go with its
+     * access, and nobody else's.
+     */
+    public function testDeactivatingAnAccountRemovesItsPushSubscriptionsAndOnlyItsOwn(): void
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $push = new \Core\Notification\PushSubscriptionRepository($this->pdo, $encryption);
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        $service = new SuperAdminService($this->userRepo, $journal, $this->signatures, null, $push);
+        $account = $this->userRepo->create('admin@test.com', true);
+        $other = $this->userRepo->create('other@test.com', true);
+        $actor = $this->userRepo->create('actor@test.com', true);
+        $push->create($account->id, 'https://93.184.216.34/send/a', 'auth', 'p256dh', 'Téléphone');
+        $push->create($account->id, 'https://93.184.216.34/send/b', 'auth', 'p256dh', 'Tablette');
+        $push->create($other->id, 'https://93.184.216.34/send/c', 'auth', 'p256dh', 'Téléphone');
+
+        $service->deactivate($account->id, $actor->id);
+
+        $this->assertSame([$other->id], array_keys($push->findUserAccountIdsWithSubscription()));
+    }
+
+    /**
      * The signature is erased before the access is withdrawn (#926): an
      * erasure that fails stops the deactivation, so no step failing in
      * between leaves a deactivated account still holding a signature.

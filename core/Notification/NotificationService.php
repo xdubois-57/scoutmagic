@@ -303,7 +303,16 @@ class NotificationService
             // Fetched once for a type that must leave the site, whose
             // e-mail only counts when the account has an address to send
             // it to; the role resolution below reuses it.
-            $account = $type->mustLeaveSite ? $this->findAccountSafely($userAccountId) : null;
+            $account = $type->mustLeaveSite || $this->roleResolver !== null
+                ? $this->findAccountSafely($userAccountId)
+                : null;
+            // A deactivated account (issue #1537) cannot pass the login
+            // gate, and gets nothing: no row, no push, no e-mail. The
+            // super-admin shortcut of RoleResolver does not read is_active,
+            // so the role check below would have let one through.
+            if ($account !== null && !$account->isActive) {
+                continue;
+            }
             $role = $this->resolveRole($userAccountId, $authorizationYears, $account);
             if (!$this->isRoleAllowed($role, $type->roleMin)) {
                 continue;

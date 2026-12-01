@@ -1334,6 +1334,33 @@ class NotificationServiceTest extends TestCase
         );
     }
 
+    /**
+     * Sent to a deactivated account by name — not only through a broadcast
+     * audience — a notification reaches it by no channel (issue #1537): no
+     * centre row, no push, no e-mail. RoleResolver's super-admin shortcut
+     * does not read is_active, so the role check alone let it through.
+     */
+    public function testADeactivatedAccountNamedAsRecipientGetsNothing(): void
+    {
+        $mailed = new \ArrayObject();
+        $pushed = new \ArrayObject();
+        $service = $this->alertService($mailed, $pushed);
+        $active = $this->createSuperAdmin();
+        $inactive = $this->createSuperAdmin(active: false);
+        foreach ([$active, $inactive] as $id) {
+            $this->setChannels($id, 'core.update_installed', true, true, true);
+        }
+
+        $service->dispatch(
+            'core.update_installed',
+            [['userAccountId' => $active], ['userAccountId' => $inactive]],
+            ['title' => 'Mise à jour', 'body' => 'Installée.']
+        );
+
+        $rows = $this->pdo->query('SELECT user_account_id FROM notifications')->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertSame([$active], array_map('intval', $rows));
+    }
+
     /** All three channels on: one centre row, one e-mail, one push — never two of any. */
     public function testWithEveryChannelOnTheAlertDeliversEachChannelExactlyOnce(): void
     {

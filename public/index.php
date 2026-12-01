@@ -2642,7 +2642,8 @@ $superAdminService = new SuperAdminService(
         $emailTemplateRenderer,
         (string) $settingService->get('site_name'),
         (string) $settingService->get('base_url')
-    )
+    ),
+    $pushSubscriptionRepo
 );
 // Single-implementation CORE hooks (§7.4) register here, before their
 // consumers are constructed. Modules register their implementations far

@@ -238,7 +238,9 @@ class UserAccountRepository
             $ids = array_map(static fn (array $row): int => (int) $row['id'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
         }
 
-        $superAdmins = $this->pdo->query('SELECT id FROM user_accounts WHERE is_super_admin = 1');
+        // Active ones only (issue #1537): a deactivated super admin cannot log
+        // in, and must not go on being told about the unit either.
+        $superAdmins = $this->pdo->query('SELECT id FROM user_accounts WHERE is_super_admin = 1 AND is_active = 1');
         \assert($superAdmins !== false);
 
         return array_values(array_unique([
