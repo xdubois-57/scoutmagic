@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Maintenance\Task;
 
+use Core\File\TemporaryDirectory;
 use Core\Maintenance\BackupException;
 use Core\Maintenance\BackupPasswords;
 use Core\Maintenance\BackupService;
@@ -161,8 +162,13 @@ class FullResetHandler implements TaskHandlerInterface
                 $dbDumpPath = null;
             }
 
-            $preserveDir = sys_get_temp_dir() . '/scoutmagic_reset_preserve_' . bin2hex(random_bytes(8));
-            mkdir($preserveDir, 0755, true);
+            // Under `storage/temp`, not the system's temporary directory
+            // (issue #1581): this directory holds the safety archive and,
+            // on a host without AES, the database in clear — in a shared
+            // /tmp, with the default mode, for as long as the tables are
+            // being emptied. Mode 0700 here, and NOT swept by step 4 below,
+            // which empties `storage/` but for what it is told to keep.
+            $preserveDir = TemporaryDirectory::createIn($context->storagePath . '/temp', 'reset_preserve_');
             $preservedDbDump = $dbDumpPath !== null ? $preserveDir . '/' . basename($dbDumpPath) : null;
             $preservedZip = $preserveDir . '/' . basename($filesZipPath);
             if ($dbDumpPath !== null) {
@@ -193,7 +199,7 @@ class FullResetHandler implements TaskHandlerInterface
             // install (`config/maintenance/reinitialisation.html.twig` says which folders stay).
             $this->removeTreeExcept(
                 $context->storagePath,
-                [$context->storagePath . '/keys/master.key', ...$declaredLocations->all()]
+                [$context->storagePath . '/keys/master.key', $preserveDir, ...$declaredLocations->all()]
             );
 
             // Step 5: recreate the empty directory structure, and move the

@@ -15,6 +15,7 @@ use Core\Database\SchemaComparator;
 use Core\Database\SchemaIntrospector;
 use Core\Database\SqlParser;
 use Core\File\FileRepository;
+use Core\File\TemporaryFile;
 use Core\Maintenance\Backup;
 use Core\Maintenance\BackupException;
 use Core\Maintenance\BackupPasswords;
@@ -98,6 +99,15 @@ class RestoreBackupHandler implements TaskHandlerInterface
     private const ENCRYPTED_BACKUP_TYPES = ['full_config', 'full_no_gallery', 'full_with_gallery', 'database'];
 
     /**
+     * The file a database dump extracted from an uploaded archive is written
+     * to, under `storage/temp` (issue #1581).
+     */
+    private const EXTRACTED_DUMP_PREFIX = 'restore_upload_';
+
+    /** How old an extracted dump left by an earlier restore must be to be swept. */
+    private const LEFTOVER_MAX_AGE_SECONDS = 3600;
+
+    /**
      * @param array<string, mixed> $payload
      */
     public function handle(array $payload, TaskContext $context): void
@@ -105,6 +115,10 @@ class RestoreBackupHandler implements TaskHandlerInterface
         $requestedBy = isset($payload['requested_by_user_account_id'])
             ? (int) $payload['requested_by_user_account_id']
             : null;
+
+        // First thing, before any refusal below: what an earlier restore
+        // killed half way left in clear under storage/temp (issue #1581).
+        self::sweepInterruptedExtractions($context->storagePath);
 
         $pdo = $context->connection->getPdo();
         $backupRepository = new BackupRepository($pdo);
@@ -1782,14 +1796,7 @@ class RestoreBackupHandler implements TaskHandlerInterface
             if ($password !== null) {
                 $zip->setPassword($password);
             }
-            $dbSql = $zip->getFromName(RestoreArchiveCheck::DATABASE_MEMBER);
-            $zip->close();
-            if ($dbSql === false) {
-                throw new BackupException('La base de données de cette sauvegarde est illisible.');
-            }
-
-            $extractedDbDump = sys_get_temp_dir() . '/scoutmagic_restore_upload_' . bin2hex(random_bytes(8)) . '.sql';
-            file_put_contents($extractedDbDump, $dbSql);
+            $extractedDbDump = self::extractDatabaseDump($zip, $storagePath);
 
             return [$extractedDbDump, $zipPath, $password, $extractedDbDump];
         }
@@ -1849,6 +1856,79 @@ class RestoreBackupHandler implements TaskHandlerInterface
         }
 
         return [$dbDumpPath, $filesZipPath, $needsPassword ? $password : null, null];
+    }
+
+    /**
+     * The archive's database dump, extracted to a file only this account can
+     * read (issue #1581).
+     *
+     * The member of an ENCRYPTED archive is clear text once extracted, so
+     * where it goes matters as much as the encryption it came out of: it
+     * used to be written to `sys_get_temp_dir()` with the default mode, a
+     * shared directory on a shared host, for as long as the restore ran. It
+     * now goes to `storage/temp` (no archive contains it, the web does not
+     * serve it), in a file of mode 0600, and **in a stream**: the member
+     * was read whole into memory first, which a large database could not
+     * survive.
+     *
+     * Closes `$zip` whatever happens (once the stream, which reads from it,
+     * is done with), and removes the file it was writing
+     * when it fails: the caller only learns the path of one that was
+     * completed.
+     *
+     * @throws BackupException
+     */
+    private static function extractDatabaseDump(\ZipArchive $zip, string $storagePath): string
+    {
+        $source = $zip->getStream(RestoreArchiveCheck::DATABASE_MEMBER);
+        if ($source === false) {
+            $zip->close();
+            throw new BackupException('La base de données de cette sauvegarde est illisible.');
+        }
+
+        $path = null;
+        $target = null;
+        try {
+            try {
+                $path = TemporaryFile::createIn($storagePath . '/temp', self::EXTRACTED_DUMP_PREFIX);
+            } catch (\RuntimeException) {
+                throw new BackupException('Le dossier temporaire du site n\'a pas pu être créé.');
+            }
+            $target = fopen($path, 'wb');
+            if ($target === false || stream_copy_to_stream($source, $target) === false) {
+                throw new BackupException('La base de données de cette sauvegarde n\'a pas pu être extraite.');
+            }
+
+            return $path;
+        } catch (\Throwable $e) {
+            if ($path !== null) {
+                @unlink($path);
+            }
+            throw $e;
+        } finally {
+            fclose($source);
+            if (is_resource($target)) {
+                fclose($target);
+            }
+            // After the copy, not before: the stream reads from the archive.
+            $zip->close();
+        }
+    }
+
+    /**
+     * What a restore killed half way left behind: a dump extracted from an
+     * uploaded archive, in clear (issue #1581). Swept when the next restore
+     * starts, past an hour — a restore that is still reading its own dump
+     * is never that old, and nothing else would ever look.
+     */
+    private static function sweepInterruptedExtractions(string $storagePath): void
+    {
+        $limit = time() - self::LEFTOVER_MAX_AGE_SECONDS;
+        foreach (glob($storagePath . '/temp/' . self::EXTRACTED_DUMP_PREFIX . '*') ?: [] as $leftover) {
+            if (is_file($leftover) && (int) @filemtime($leftover) < $limit) {
+                @unlink($leftover);
+            }
+        }
     }
 
     /**

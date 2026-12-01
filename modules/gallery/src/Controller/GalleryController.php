@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Modules\Gallery\Controller;
 
+use Core\File\TemporaryDirectory;
+use Core\File\TemporaryFile;
 use Core\Config\ScoutYearService;
 use Core\Http\Controller\AbstractController;
 use Core\Http\Request;
@@ -105,7 +107,12 @@ class GalleryController extends AbstractController
         // album is denied, never accidentally allowed, until both are
         // actually wired.
         private DelegatedAlbumAccessRegistry $delegatedAlbumAccessRegistry = new DelegatedAlbumAccessRegistry(),
-        private array $linkedMemberIds = []
+        private array $linkedMemberIds = [],
+        // Where the album ZIP is assembled (issue #1581): `storage/temp`, a
+        // directory only this account can read. Null — a test, a degraded
+        // wiring — falls back to the system's temporary directory, as
+        // before.
+        private ?string $temporaryDirectory = null
     ) {
     }
 
@@ -248,7 +255,7 @@ class GalleryController extends AbstractController
         }
 
         $spoolDir = $this->makeTempDir('gallery_zip_spool_');
-        $tempZipPath = (string) tempnam(sys_get_temp_dir(), 'gallery_zip_');
+        $tempZipPath = TemporaryFile::createIn($this->temporaryDirectory(), 'gallery_zip_');
         $storage = $this->storageBackendFactory->create($location);
 
         // Set once the finished archive is handed to the Response to stream —
@@ -881,12 +888,15 @@ class GalleryController extends AbstractController
         return ($slug !== '' ? $slug : 'album-' . $album->id) . '.zip';
     }
 
+    /** Where the album ZIP is assembled: `storage/temp` when it was wired (issue #1581). */
+    private function temporaryDirectory(): string
+    {
+        return $this->temporaryDirectory ?? sys_get_temp_dir();
+    }
+
     private function makeTempDir(string $prefix): string
     {
-        $dir = sys_get_temp_dir() . '/' . $prefix . bin2hex(random_bytes(6));
-        mkdir($dir, 0700, true);
-
-        return $dir;
+        return TemporaryDirectory::createIn($this->temporaryDirectory(), $prefix);
     }
 
     private function removeDirectory(string $dir): void

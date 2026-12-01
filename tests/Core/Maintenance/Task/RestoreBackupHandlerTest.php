@@ -330,6 +330,132 @@ class RestoreBackupHandlerTest extends TestCase
         $this->assertFileDoesNotExist($tempPath);
     }
 
+    // ── The dump extracted from an uploaded archive (issue #1581) ──────
+
+    /**
+     * An archive whose database member is `$sql`, encrypted with
+     * `$password` when one is given.
+     */
+    private function uploadedArchive(string $sql, ?string $password = null): string
+    {
+        $path = $this->storagePath . '/archive_' . bin2hex(random_bytes(4)) . '.zip';
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) === true);
+        $zip->addFromString('database.sql', $sql);
+        if ($password !== null) {
+            $this->assertTrue($zip->setEncryptionName('database.sql', \ZipArchive::EM_AES_256, $password));
+        }
+        $zip->close();
+
+        return $path;
+    }
+
+    private function extractDatabaseDump(string $archive, ?string $password = null): string
+    {
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($archive) === true);
+        if ($password !== null) {
+            $zip->setPassword($password);
+        }
+
+        return (new \ReflectionMethod(RestoreBackupHandler::class, 'extractDatabaseDump'))
+            ->invoke(null, $zip, $this->storagePath);
+    }
+
+    /**
+     * Where the clear text of an ENCRYPTED archive's database goes: under
+     * `storage/temp`, in a file only this account reads — not in the
+     * system's temporary directory, with the default mode, for everybody
+     * on a shared host to read.
+     */
+    public function testTheExtractedDumpIsAPrivateFileUnderStorageTemp(): void
+    {
+        $archive = $this->uploadedArchive("INSERT INTO t VALUES ('secret');", 'mot de passe');
+
+        $dump = $this->extractDatabaseDump($archive, 'mot de passe');
+
+        $this->assertStringStartsWith($this->storagePath . '/temp/restore_upload_', $dump);
+        $this->assertSame(0600, fileperms($dump) & 0777);
+        $this->assertSame("INSERT INTO t VALUES ('secret');", file_get_contents($dump));
+        $this->assertSame([], glob(sys_get_temp_dir() . '/scoutmagic_restore_upload_*') ?: []);
+    }
+
+    public function testAnArchiveWithoutPasswordIsExtractedTheSameWay(): void
+    {
+        $dump = $this->extractDatabaseDump($this->uploadedArchive('SELECT 1;'));
+
+        $this->assertSame('SELECT 1;', file_get_contents($dump));
+        $this->assertSame(0600, fileperms($dump) & 0777);
+    }
+
+    /** The wrong password leaves no file: the caller only learns the path of a completed dump. */
+    public function testAnUnreadableMemberLeavesNoFileBehind(): void
+    {
+        $archive = $this->uploadedArchive('SELECT 1;', 'le bon');
+
+        try {
+            $this->extractDatabaseDump($archive, 'un autre');
+            $this->fail('A wrong password must not extract anything.');
+        } catch (\Core\Maintenance\BackupException $e) {
+            $this->assertSame('La base de données de cette sauvegarde est illisible.', $e->getMessage());
+        }
+
+        $this->assertSame([], glob($this->storagePath . '/temp/*') ?: []);
+    }
+
+    /**
+     * The member is read in a stream: a dump of tens of megabytes is
+     * extracted with the memory of a buffer, not of the dump.
+     */
+    public function testALargeDumpIsExtractedWithoutBeingHeldInMemory(): void
+    {
+        $line = "INSERT INTO t VALUES (1, '" . str_repeat('x', 900) . "');\n";
+        $path = $this->storagePath . '/large.zip';
+        $source = $this->storagePath . '/large_source.sql';
+        $handle = fopen($source, 'wb');
+        for ($i = 0; $i < 40000; $i++) {
+            fwrite($handle, $line);
+        }
+        fclose($handle);
+        $zip = new \ZipArchive();
+        $zip->open($path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE);
+        $zip->addFile($source, 'database.sql');
+        $zip->close();
+        $this->assertGreaterThan(30 * 1048576, filesize($source));
+
+        gc_collect_cycles();
+        $before = memory_get_usage();
+        $dump = $this->extractDatabaseDump($path);
+        $held = memory_get_peak_usage() - $before;
+
+        $this->assertSame(filesize($source), filesize($dump));
+        $this->assertLessThan(12 * 1048576, $held, 'the dump was not read whole into memory');
+    }
+
+    /** What an earlier restore killed half way left: swept when the next one starts, past an hour. */
+    public function testALeftoverDumpOfAnInterruptedRestoreIsSweptAtTheNextOne(): void
+    {
+        mkdir($this->storagePath . '/temp', 0700, true);
+        $old = $this->storagePath . '/temp/restore_upload_old';
+        $recent = $this->storagePath . '/temp/restore_upload_recent';
+        $other = $this->storagePath . '/temp/something_else';
+        foreach ([$old, $recent, $other] as $file) {
+            file_put_contents($file, "INSERT INTO t VALUES ('en clair');");
+        }
+        touch($old, time() - 7200);
+        touch($other, time() - 7200);
+
+        $this->handler->handle([
+            'source' => 'upload',
+            'uploaded_temp_path' => $this->uploadedArchive('-- dump'),
+            'requested_by_user_account_id' => $this->userId,
+        ], $this->context);
+
+        $this->assertFileDoesNotExist($old);
+        $this->assertFileExists($recent, 'a restore may still be reading it');
+        $this->assertFileExists($other, 'only what this handler wrote is swept');
+    }
+
     /**
      * **A portable archive with the wrong passphrase is refused before the
      * safety backup**, which is the expensive half.

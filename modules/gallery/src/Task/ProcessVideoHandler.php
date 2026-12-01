@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Gallery\Task;
 
+use Core\File\TemporaryDirectory;
 use Core\File\FileRepository;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
@@ -73,8 +74,10 @@ class ProcessVideoHandler implements TaskHandlerInterface
 
         $mediaRepository->markProcessing($mediaId);
 
-        $tempDir = sys_get_temp_dir() . '/gallery_video_' . $mediaId . '_' . bin2hex(random_bytes(4));
-        mkdir($tempDir, 0755, true);
+        // Under `storage/temp`, mode 0700 (issue #1581): the working copies
+        // are the member's video and its renditions, which a shared
+        // /tmp — default mode 0755 — handed to the other accounts of the host.
+        $tempDir = TemporaryDirectory::createIn($context->storagePath . '/temp', 'gallery_video_' . $mediaId . '_');
         $sourceTempPath = $tempDir . '/source';
 
         try {

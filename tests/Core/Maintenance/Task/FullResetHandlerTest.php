@@ -168,6 +168,89 @@ class FullResetHandlerTest extends TestCase
         $this->assertSame('0', (string) $this->pdo->query('SELECT COUNT(*) FROM user_accounts')->fetchColumn());
     }
 
+    /**
+     * **Where the safety copy waits while the tables are emptied** (issue
+     * #1581): under `storage/temp`, in a directory only this account can
+     * enter — not in the system's temporary directory, in a 0755 directory
+     * any other account of a shared host can list and read, with the
+     * database in clear in it on a host that cannot encrypt.
+     *
+     * Observed from inside the reset: a SQLite function a trigger calls on
+     * the first row it empties, the moment the directory is the only copy.
+     */
+    public function testTheSafetyCopyWaitsInAPrivateDirectoryUnderStorageTemp(): void
+    {
+        if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
+            $this->markTestSkipped('The probe is a SQLite function.');
+        }
+        $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)')
+            ->execute(['enc', 'idx']);
+        $seen = null;
+        $storage = $this->storagePath;
+        $this->pdo->sqliteCreateFunction('probe_preserve_dir', static function () use (&$seen, $storage): int {
+            $directories = glob($storage . '/temp/reset_preserve_*') ?: [];
+            $seen ??= [
+                'directories' => $directories,
+                'mode' => $directories !== [] ? fileperms($directories[0]) & 0777 : null,
+                'files' => $directories !== []
+                    ? array_map('basename', glob($directories[0] . '/*') ?: [])
+                    : [],
+            ];
+
+            return 1;
+        });
+        $this->pdo->exec(
+            'CREATE TRIGGER probe_before_erase BEFORE DELETE ON user_accounts BEGIN SELECT probe_preserve_dir(); END'
+        );
+        $systemTemp = glob(sys_get_temp_dir() . '/scoutmagic_reset_preserve_*') ?: [];
+
+        (new FullResetHandler($this->fakeBackupService()))->handle([], $this->context);
+
+        $this->assertNotNull($seen, 'the tables were emptied');
+        $this->assertCount(1, $seen['directories'], 'the safety copy waits under storage/temp');
+        $this->assertSame(0700, $seen['mode']);
+        $this->assertCount(1, $seen['files'], 'the archive, with the dump sealed inside it: no dump in clear');
+        $this->assertMatchesRegularExpression('/^files_[0-9a-f]+\.zip$/', $seen['files'][0]);
+        $this->assertSame($systemTemp, glob(sys_get_temp_dir() . '/scoutmagic_reset_preserve_*') ?: []);
+        // And it is not what the wipe of storage/ swept away: the copy
+        // reaches storage/maintenance, the working directory is gone.
+        $this->assertNotEmpty(glob($this->storagePath . '/maintenance/files_*.zip') ?: []);
+        $this->assertSame([], glob($this->storagePath . '/temp/reset_preserve_*') ?: []);
+    }
+
+    /** On a host without AES the dump stays in clear: in that private directory, then in maintenance/. */
+    public function testAClearDumpWaitsInThePrivateDirectoryToo(): void
+    {
+        if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
+            $this->markTestSkipped('The probe is a SQLite function.');
+        }
+        $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)')
+            ->execute(['enc', 'idx']);
+        $seen = null;
+        $storage = $this->storagePath;
+        $this->pdo->sqliteCreateFunction('probe_preserve_dir', static function () use (&$seen, $storage): int {
+            $directories = glob($storage . '/temp/reset_preserve_*') ?: [];
+            $seen ??= $directories !== []
+                ? [
+                    'mode' => fileperms($directories[0]) & 0777,
+                    'files' => array_map('basename', glob($directories[0] . '/*') ?: []),
+                ]
+                : null;
+
+            return 1;
+        });
+        $this->pdo->exec(
+            'CREATE TRIGGER probe_before_erase BEFORE DELETE ON user_accounts BEGIN SELECT probe_preserve_dir(); END'
+        );
+
+        (new FullResetHandler($this->fakeBackupService(false)))->handle([], $this->context);
+
+        $this->assertNotNull($seen);
+        $this->assertSame(0700, $seen['mode']);
+        $this->assertCount(2, $seen['files'], 'the archive and the dump');
+        $this->assertNotEmpty(glob($this->storagePath . '/maintenance/database_*.sql') ?: []);
+    }
+
     public function testHandleDeletesSecretsEncButKeepsMasterKey(): void
     {
         $handler = new FullResetHandler($this->fakeBackupService());
