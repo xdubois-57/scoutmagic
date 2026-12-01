@@ -517,6 +517,31 @@ class RetentionAndQuotaTest extends TestCase
         );
     }
 
+    /**
+     * The same document resent to several people costs the disk once,
+     * and its copies charge nobody's budget.
+     */
+    public function testADeduplicatedCopyIsNotChargedAgainToTheBudget(): void
+    {
+        $this->storeHeavy('a@example.be', '-2 hours', 0.6, 1, null, 'one@example.org');
+        $copy = $this->storeMessage('b@example.be', '-1 hour', null, 'two@example.org');
+        $this->messages->addAttachment($copy, 1, 'f.pdf', 'application/pdf', (int) (0.6 * 1024 * 1024), 'hash-1');
+        $quota = $this->budgetsWith('1', '1');
+
+        $this->assertTrue($quota->withinIntakeBudget(1, 'two@example.org', $this->now, 300 * 1024, $this->now));
+        $this->assertTrue($quota->withinIntakeBudget(1, 'three@example.org', $this->now, 300 * 1024, $this->now));
+    }
+
+    public function testMailTheBoxSentIsNotChargedToItsIncomingBudget(): void
+    {
+        $sent = $this->storeHeavy('sent@example.be', '-1 hour', 0.9, 1, null, 'contact@unite.be');
+        $this->pdo->prepare("UPDATE inbound_messages SET direction = 'sent' WHERE id = ?")->execute([$sent]);
+
+        $this->assertTrue(
+            $this->budgetsWith('1', '1')->withinIntakeBudget(1, 'jeanne@example.be', $this->now, 500 * 1024, $this->now)
+        );
+    }
+
     public function testTheBudgetCountsTheLastDayOnly(): void
     {
         $this->storeHeavy('a@example.be', '-25 hours', 0.9, 1, null, 'flood@example.org');

@@ -469,6 +469,10 @@ CREATE TABLE IF NOT EXISTS inbound_message_attachments (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_attachment_message (message_id),
     INDEX idx_attachment_hash (content_hash),
+    -- Who else holds a file (issue #1534): the emergency purge takes only
+    -- what frees bytes, and the intake budget charges a file to the
+    -- message that first wrote it.
+    INDEX idx_attachment_file (file_id),
     CONSTRAINT fk_attachment_message FOREIGN KEY (message_id) REFERENCES inbound_messages(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

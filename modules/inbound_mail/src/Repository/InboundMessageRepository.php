@@ -2148,11 +2148,14 @@ class InboundMessageRepository
      * sender in that box (issue #1534) — what the intake budget compares
      * against before a write.
      *
-     * Counted per kept attachment row: a file deduplicated against one the
-     * box already held cost nothing, and is not counted. The sender is
-     * matched on the blind index of its `From:`, the same one the message
-     * row carries; an address the sender changes at will, which is why the
-     * box has a budget of its own as well.
+     * Each kept file counts once, against the message that first wrote it:
+     * a later row deduplicated onto a file the box already held cost no
+     * disk, and is not counted — so a document resent to several
+     * recipients is not charged once per copy. Only received mail counts:
+     * what the box sent is the unit's own, and is not held to the budget
+     * either. The sender is matched on the blind index of its `From:`, the
+     * same one the message row carries; an address the sender changes at
+     * will, which is why the box has a budget of its own as well.
      */
     public function storedBytesReceivedSince(
         int $mailboxId,
@@ -2164,7 +2167,9 @@ class InboundMessageRepository
                   JOIN inbound_message_attachments a ON a.message_id = m.id
                  WHERE m.mailbox_id = ?
                    AND m.received_at >= ?
-                   AND a.file_id IS NOT NULL';
+                   AND m.direction = \'received\'
+                   AND a.file_id IS NOT NULL
+                   AND a.id = (SELECT MIN(f.id) FROM inbound_message_attachments f WHERE f.file_id = a.file_id)';
         $params = [$mailboxId, $since->format('Y-m-d H:i:s')];
         if ($fromEmail !== null) {
             $sql .= ' AND m.from_email_blind_index = ?';

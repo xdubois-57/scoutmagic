@@ -150,6 +150,37 @@ final class ReceptionDateOnMysqlTest extends TestCase
         $this->assertSame(6 * 1024 * 1024, $this->messages->storedBytesReceivedSince($this->mailboxId, $since));
     }
 
+    /**
+     * A file deduplicated onto one the box already held cost no disk: it
+     * is charged once, to the message that first wrote it. And what the
+     * box sent is not held to the budget of its incoming mail.
+     */
+    public function testTheBudgetChargesAFileOnceAndIgnoresSentMail(): void
+    {
+        $first = $this->store('-2 hours', 2, null, 'flood@example.org');
+        $copy = $this->store('-1 hour', 0, null, 'jeanne@example.be');
+        $this->pdo->prepare(
+            'INSERT INTO inbound_message_attachments (message_id, file_id, filename_encrypted, mime_type, size_bytes,
+                content_hash)
+             SELECT ?, file_id, filename_encrypted, mime_type, size_bytes, content_hash
+               FROM inbound_message_attachments WHERE message_id = ?'
+        )->execute([$copy, $first]);
+        $sent = $this->store('-1 hour', 3, null, 'contact@unite.be');
+        $this->pdo->prepare("UPDATE inbound_messages SET direction = 'sent' WHERE id = ?")->execute([$sent]);
+
+        $since = $this->now->modify('-1 day');
+        $this->assertSame(2 * 1024 * 1024, $this->messages->storedBytesReceivedSince($this->mailboxId, $since));
+        $this->assertSame(
+            0,
+            $this->messages->storedBytesReceivedSince($this->mailboxId, $since, 'jeanne@example.be'),
+            'the copy cost its sender nothing'
+        );
+        $this->assertSame(
+            0,
+            $this->messages->storedBytesReceivedSince($this->mailboxId, $since, 'contact@unite.be')
+        );
+    }
+
     public function testTheRepriseDatesEveryOldRowWithItsStoringTimeOnce(): void
     {
         $id = $this->store('-1 day', 0, '2090-01-01 00:00:00');
