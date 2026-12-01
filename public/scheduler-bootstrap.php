@@ -1139,6 +1139,16 @@ function scoutmagicBootstrapScheduler(
     // off the context, so the web path and the crontab now produce the
     // SAME reminders — including the money ones a real crontab used to
     // silently omit.
+    // The purge of stale session files (Core\Security\Task\
+    // PurgeSessionFilesHandler, issue #1537): PHP's own collector often never
+    // runs, and every cookieless request leaves a file.
+    $schedulerService->seed(
+        'core',
+        \Core\Security\Task\PurgeSessionFilesHandler::TASK_KEY,
+        \Core\Security\Task\PurgeSessionFilesHandler::REFERENCE,
+        new \DateTimeImmutable()
+    );
+
     if (in_array('rental', $enabledModuleIds, true)) {
         \Modules\Rental\Task\SendRentalRemindersHandler::bootstrap($schedulerService);
         \Modules\Rental\Task\PurgeRentalBookingsHandler::bootstrap($schedulerService);

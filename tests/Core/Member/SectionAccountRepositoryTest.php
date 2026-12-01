@@ -271,6 +271,44 @@ final class SectionAccountRepositoryTest extends TestCase
         $this->assertSame([$admin, $super], $admins);
     }
 
+    /** A deactivated super admin is no cadre to notify (issue #1537). */
+    public function testADeactivatedSuperAdminIsNoCadre(): void
+    {
+        $active = $this->account('super@test.be');
+        $inactive = $this->account('former@test.be');
+        $this->pdo->prepare('UPDATE user_accounts SET is_super_admin = 1 WHERE id IN (?, ?)')->execute([$active, $inactive]);
+        $this->pdo->prepare('UPDATE user_accounts SET is_active = 0 WHERE id = ?')->execute([$inactive]);
+
+        $this->assertSame([$active], $this->resolver->cadreAccountIds([$this->year]));
+    }
+
+    /** Nor is a deactivated chef, reached by the Desk address or a secondary one. */
+    public function testADeactivatedChefIsNoCadreByEitherAddress(): void
+    {
+        $this->pdo->exec(
+            "INSERT INTO functions (desk_code, label, role, confirmed) VALUES ('CHE', 'Chef', 'chief', 1)"
+        );
+        $chiefFunction = (int) $this->pdo->lastInsertId();
+        $active = $this->account('active-chief@test.be');
+        $this->member('active-chief@test.be', $this->goelands, function: $chiefFunction);
+        $desk = $this->account('desk-chief@test.be');
+        $this->member('desk-chief@test.be', $this->goelands, function: $chiefFunction);
+        $viaSecondary = $this->account('secondary-chief@test.be');
+        $chiefMember = $this->member('family-chief@test.be', $this->goelands, function: $chiefFunction);
+        $this->secondary->create(
+            $chiefMember['member'],
+            'secondary-chief@test.be',
+            MemberEmail::SOURCE_MANUAL,
+            MemberEmail::STATUS_VALID,
+            null,
+            null
+        );
+        $this->pdo->prepare('UPDATE user_accounts SET is_active = 0 WHERE id IN (?, ?)')
+            ->execute([$desk, $viaSecondary]);
+
+        $this->assertSame([$active], $this->resolver->cadreAccountIds([$this->year]));
+    }
+
     /**
      * An explicitly `inactive` override of a Desk address excludes that exact
      * (member, address) pair, as RoleResolver does at login: the account is not

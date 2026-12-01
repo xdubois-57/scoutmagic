@@ -300,10 +300,18 @@ class NotificationService
             // re-check below and, further down, whether a type declaring
             // default_on_role_min counts this recipient as one of the
             // audiences its "default_on" channels are on for.
-            // Fetched once for a type that must leave the site, whose
-            // e-mail only counts when the account has an address to send
-            // it to; the role resolution below reuses it.
-            $account = $type->mustLeaveSite ? $this->findAccountSafely($userAccountId) : null;
+            // Fetched once, whatever this service was built with: whether
+            // the account is still active, whether it has an address for a
+            // type that must leave the site, and the role resolution below
+            // all read it.
+            $account = $this->findAccountSafely($userAccountId);
+            // A deactivated account (issue #1537) cannot pass the login
+            // gate, and gets nothing: no row, no push, no e-mail. The
+            // super-admin shortcut of RoleResolver does not read is_active,
+            // so the role check below would have let one through.
+            if ($account !== null && !$account->isActive) {
+                continue;
+            }
             $role = $this->resolveRole($userAccountId, $authorizationYears, $account);
             if (!$this->isRoleAllowed($role, $type->roleMin)) {
                 continue;
