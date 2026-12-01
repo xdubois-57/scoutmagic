@@ -82,6 +82,18 @@ class SessionRevalidator
             return true;
         }
 
+        // A session older than its cookie's lifetime is over (issue #1537),
+        // whether or not its file is still on disk. The browser drops the
+        // cookie after 30 days; a copy of the session id kept elsewhere,
+        // on a host where PHP never collects old session files, would
+        // otherwise stay valid until the account's next revocation. Counted
+        // from when the cookie was last issued, the same clock the cookie
+        // itself runs on — so nobody still within it is signed out.
+        if ($this->hasExpired(time())) {
+            $this->revoke('expired', $userAccountId);
+            return false;
+        }
+
         $generation = AuthSession::getGeneration();
         if ($generation === null || !hash_equals($this->sessionGeneration->current(), $generation)) {
             $this->revoke('installation_changed', $userAccountId);
@@ -159,6 +171,18 @@ class SessionRevalidator
         }
 
         return $issuedAt < $account->sessionsValidFrom->getTimestamp();
+    }
+
+    /**
+     * Whether this session's cookie lifetime is spent. A session with no
+     * time at all to count from predates both stamps, and cannot be shown
+     * to be younger than the lifetime: it is over too.
+     */
+    private function hasExpired(int $now): bool
+    {
+        $issuedAt = AuthSession::cookieIssuedAt();
+
+        return $issuedAt === null || SessionManager::cookieExpiresAt($issuedAt, $now) <= $now;
     }
 
     private function revoke(string $reason, int $userAccountId): void

@@ -9,6 +9,7 @@ use Core\Import\MemberYearRepository;
 use Core\Security\AuthSession;
 use Core\Security\EncryptionService;
 use Core\Security\RoleResolver;
+use Core\Security\SessionManager;
 use Core\Security\SessionRevalidator;
 use Core\Security\UserAccountRepository;
 use PHPUnit\Framework\TestCase;
@@ -251,6 +252,50 @@ class SessionRevalidatorTest extends TestCase
 
         $this->assertFalse($this->revalidator->revalidate(fn(): AuthorizationYears => $this->authorizationYears()));
         $this->assertFalse(AuthSession::isAuthenticated());
+    }
+
+    /**
+     * The cookie lives 30 days in the browser; a copy of the session id
+     * must not outlive it on the server, where PHP may never collect the
+     * file (issue #1537).
+     */
+    public function testASessionOlderThanItsCookieLifetimeIsRevoked(): void
+    {
+        $account = $this->userRepo->create('ancien@test.com', true);
+        AuthSession::login($account->id, $account->email, 'superadmin', \Tests\SessionGenerationFixture::forPdo($this->pdo)->current());
+        $_SESSION['_auth']['authenticated_at'] = time() - SessionManager::COOKIE_LIFETIME_SECONDS - 1;
+
+        $this->assertFalse($this->revalidator->revalidate(fn(): AuthorizationYears => $this->authorizationYears()));
+        $this->assertFalse(AuthSession::isAuthenticated());
+    }
+
+    /**
+     * Counted from the cookie, not from the last request or the last
+     * revocation stamp: a session within its 30 days survives, one whose
+     * revocation stamp was refreshed does not get a longer life from it.
+     */
+    public function testASessionWithinItsCookieLifetimeSurvivesAndARefreshedStampDoesNotExtendIt(): void
+    {
+        $account = $this->userRepo->create('recent@test.com', true);
+        AuthSession::login($account->id, $account->email, 'superadmin', \Tests\SessionGenerationFixture::forPdo($this->pdo)->current());
+        $_SESSION['_auth']['authenticated_at'] = time() - SessionManager::COOKIE_LIFETIME_SECONDS + 3600;
+
+        $this->assertTrue($this->revalidator->revalidate(fn(): AuthorizationYears => $this->authorizationYears()));
+
+        $_SESSION['_auth']['authenticated_at'] = time() - SessionManager::COOKIE_LIFETIME_SECONDS - 60;
+        $_SESSION['_auth']['issued_at'] = time();
+
+        $this->assertFalse($this->revalidator->revalidate(fn(): AuthorizationYears => $this->authorizationYears()));
+    }
+
+    /** A session carrying neither stamp cannot be shown to be young enough. */
+    public function testASessionWithNoTimeToCountFromIsRevoked(): void
+    {
+        $account = $this->userRepo->create('sans-date@test.com', true);
+        AuthSession::login($account->id, $account->email, 'superadmin', \Tests\SessionGenerationFixture::forPdo($this->pdo)->current());
+        unset($_SESSION['_auth']['authenticated_at'], $_SESSION['_auth']['issued_at']);
+
+        $this->assertFalse($this->revalidator->revalidate(fn(): AuthorizationYears => $this->authorizationYears()));
     }
 
     public function testASessionForADeletedAccountIsRevoked(): void

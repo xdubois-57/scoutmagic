@@ -36,6 +36,17 @@ class SessionManager
     }
 
     /**
+     * Where the session files live. PHP's own collector is not counted on
+     * to empty it (issue #1537): Debian and Ubuntu ship with
+     * `session.gc_probability = 0` and only clean their own directory, so
+     * Task\PurgeSessionFilesHandler does it.
+     */
+    public static function savePath(): string
+    {
+        return dirname(__DIR__, 2) . '/storage/temp/sessions';
+    }
+
+    /**
      * Start the session with secure settings.
      * Called once in the front controller boot sequence.
      */
@@ -48,7 +59,7 @@ class SessionManager
         $isHttps = RequestScheme::enforcesHttps($_SERVER);
 
         // Use a dedicated session save path to avoid OS-level temp cleanup issues
-        $savePath = dirname(__DIR__, 2) . '/storage/temp/sessions';
+        $savePath = self::savePath();
         if (!is_dir($savePath)) {
             mkdir($savePath, 0700, true);
         }
