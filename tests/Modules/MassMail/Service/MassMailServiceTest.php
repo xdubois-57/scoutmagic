@@ -1089,6 +1089,76 @@ class MassMailServiceTest extends TestCase
         $this->assertSame('Nouveau sujet', $updated->subject);
     }
 
+    /**
+     * Issue #1262: the checks above only look at what the form CHANGED, so a
+     * draft left in a section its editor no longer animates was rewritten
+     * without a question. The section the draft is written for is checked
+     * every time, changed or not.
+     */
+    public function testUpdateDraftRefusesAnEditorWhoNoLongerAnimatesTheSectionOfTheDraft(): void
+    {
+        $email = $this->service->createDraft(
+            'Sujet', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_CHIEFS, null, null,
+            [$this->scoutYearId], null, $this->unrestricted
+        );
+        // Animates another section only, nothing of $this->sectionId.
+        $formerAnimateur = new SenderAuthorization(false, [$this->otherSectionId], $this->otherSectionId);
+
+        try {
+            $this->service->updateDraft(
+                $email->id, 'Réécrit', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_CHIEFS, null, null,
+                [$this->scoutYearId], $formerAnimateur
+            );
+            $this->fail('A former animateur rewrote the draft of a section it left.');
+        } catch (MassMailException $e) {
+            $this->assertStringContainsString("n'animez plus la section", $e->getMessage());
+        }
+        $this->assertSame('Sujet', $this->service->findById($email->id)?->subject, 'written before the refusal');
+    }
+
+    /**
+     * Issue #1262, the other end of the same rule: every action on a draft
+     * follows the sections animated today, so a draft may only be CREATED for
+     * one of them. The locked sender section comes from a display helper (the
+     * main function of the highest-role member, or the first section) and
+     * can name a section the account does not staff — it used to create a
+     * draft its own author was then refused.
+     */
+    public function testCreateDraftRefusesASenderSectionTheAccountDoesNotAnimate(): void
+    {
+        $locksOnASectionItDoesNotStaff = new SenderAuthorization(false, [$this->otherSectionId], $this->sectionId);
+        $before = $this->service->findFiltered('', null, null, 1)['total'];
+
+        try {
+            $this->service->createDraft(
+                'Sujet', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_CHIEFS, null, null,
+                [$this->scoutYearId], null, $locksOnASectionItDoesNotStaff
+            );
+            $this->fail('A draft was created for a section the account does not animate.');
+        } catch (MassMailException $e) {
+            $this->assertStringContainsString("n'animez pas la section expéditrice", $e->getMessage());
+        }
+        $this->assertSame($before, $this->service->findFiltered('', null, null, 1)['total'], 'an orphan draft was written');
+    }
+
+    public function testUpdateDraftLetsTheCurrentAnimateurAndTheUnitChiefEditTheDraft(): void
+    {
+        $email = $this->service->createDraft(
+            'Sujet', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_CHIEFS, null, null,
+            [$this->scoutYearId], null, $this->unrestricted
+        );
+
+        $current = new SenderAuthorization(false, [$this->sectionId], $this->sectionId);
+        $this->assertSame('Par l\'animateur', $this->service->updateDraft(
+            $email->id, 'Par l\'animateur', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_CHIEFS, null, null,
+            [$this->scoutYearId], $current
+        )->subject);
+        $this->assertSame('Par le chef d\'unité', $this->service->updateDraft(
+            $email->id, 'Par le chef d\'unité', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_CHIEFS, null, null,
+            [$this->scoutYearId], $this->unrestricted
+        )->subject);
+    }
+
     public function testUpdateDraftRejectsSwitchingToAnOutOfScopeList(): void
     {
         $restrictedAuth = new SenderAuthorization(false, [$this->sectionId], $this->sectionId);

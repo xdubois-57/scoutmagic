@@ -270,7 +270,9 @@ class EmailRepository
         // The sections this session may see mailings of, or null for
         // "every one of them" (a chef d'unité and above). An empty array
         // is not the same thing as null: it means "no section at all",
-        // and only this account's own drafts then show.
+        // and only this account's own mailings that already left then show
+        // (issue #1262: a draft of a section it no longer animates is not
+        // its own any more).
         ?array $visibleSectionIds = null,
         ?int $ownAccountId = null
     ): array {
@@ -287,8 +289,13 @@ class EmailRepository
                 array_push($params, ...array_map('intval', $visibleSectionIds));
             }
             if ($ownAccountId !== null) {
-                $scope[] = 'e.created_by = ?';
+                // The history of what this account sent stays readable
+                // after it leaves the section; a draft does not (issue #1262,
+                // Controller\MassMailController::findReadableEmail()).
+                $scope[] = '(e.created_by = ? AND e.status IN (?, ?))';
                 $params[] = $ownAccountId;
+                $params[] = Email::STATUS_SENDING;
+                $params[] = Email::STATUS_SENT;
             }
             // Nothing visible and no account: a WHERE that matches nothing,
             // never a missing clause.
