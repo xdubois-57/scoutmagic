@@ -237,4 +237,52 @@ final class OfficialDocumentsRgpdCoverageTest extends TestCase
             $section
         );
     }
+
+    /**
+     * **The legal basis of the health sheet is consent, in both documents**
+     * (issue #1671): health data is a special category (GDPR art. 9), which
+     * a legitimate interest — an art. 6 basis — does not lift. The notice
+     * names the explicit consent as the basis, says it is withdrawn at any
+     * time by « Tout effacer », and no longer offers a legitimate interest
+     * for keeping the sheet; the prompt that regenerates the notice carries
+     * the same instruction, so a tailored notice cannot drift back.
+     */
+    public function testBothDocumentsRestTheHealthSheetOnExplicitConsent(): void
+    {
+        foreach ([self::NOTICE, self::PROMPT] as $path) {
+            $section = self::officialDocumentsSectionOf($path);
+
+            $this->assertStringContainsStringIgnoringCase('consentement explicite', $section, $path);
+            $this->assertStringContainsString('« Tout effacer »', $section, $path);
+            $this->assertMatchesRegularExpression('/retir/u', $section, $path);
+        }
+    }
+
+    public function testTheNoticeNamesTheArticleAndNoLongerBasesTheStorageOnALegitimateInterest(): void
+    {
+        $section = self::officialDocumentsSectionOf(self::NOTICE);
+
+        $this->assertStringContainsString('article 9, paragraphe 2, point a', $section);
+        $this->assertStringContainsString(
+            'Consentement explicite (article 9, paragraphe 2, point a, du RGPD) pour la conservation de la fiche santé',
+            $section
+        );
+        // The legitimate interest survives only for the authorization, which stores nothing.
+        $this->assertStringContainsString(
+            'pour le seul pré-remplissage de l\'autorisation parentale, qui ne conserve aucune donnée',
+            $section
+        );
+        $this->assertStringNotContainsString('Base légale** : Intérêt légitime', $section);
+        $this->assertStringContainsString('jamais cochée d\'avance', $section);
+        $this->assertStringContainsString('rien n\'est enregistré', $section);
+    }
+
+    public function testThePromptForbidsALegitimateInterestForTheHealthSheet(): void
+    {
+        $section = self::officialDocumentsSectionOf(self::PROMPT);
+
+        $this->assertStringContainsString('jamais sur l\'intérêt légitime', $section);
+        $this->assertStringContainsString('art. 9.2.a', $section);
+        $this->assertStringContainsString('jamais cochée d\'avance', $section);
+    }
 }

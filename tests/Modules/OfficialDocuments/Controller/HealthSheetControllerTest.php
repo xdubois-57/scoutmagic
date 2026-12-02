@@ -240,6 +240,8 @@ final class HealthSheetControllerTest extends TestCase
             ->with(
                 42, // memberId, not memberYearId (7)
                 $this->callback(static fn(HealthSheet $s): bool => $s->allergies === 'Arachides'),
+                $this->anything(),
+                true,
                 $this->anything()
             );
 
@@ -247,6 +249,7 @@ final class HealthSheetControllerTest extends TestCase
             new Request('POST', '/members/7/fiche-sante', [], [
                 '_csrf_token' => $token,
                 'allergies' => 'Arachides',
+                'consent' => '1',
             ], [], []),
             ['id' => '7']
         );
@@ -263,9 +266,13 @@ final class HealthSheetControllerTest extends TestCase
         $this->memberService->method('canAccess')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
 
+        // A sheet that exists is replaced without the box: the consent was
+        // given when it was created (issue #1671).
+        $this->repository->expects($this->never())->method('save');
         $this->repository->expects($this->once())
-            ->method('save')
-            ->with(42, $this->callback(static fn(HealthSheet $s): bool => $s->isEmpty()), $this->anything());
+            ->method('replace')
+            ->with(42, $this->callback(static fn(HealthSheet $s): bool => $s->isEmpty()), $this->anything())
+            ->willReturn(true);
 
         $response = $this->controller->save(
             new Request('POST', '/members/7/fiche-sante', [], ['_csrf_token' => $token], [], []),
@@ -604,18 +611,133 @@ final class HealthSheetControllerTest extends TestCase
         $token = $this->signIn();
         $this->memberService->method('canAccess')->willReturn(true);
         $this->memberService->method('getMemberProfile')->willReturn(self::profile());
-        $this->repository->expects($this->once())->method('save')->with(
+        $this->repository->expects($this->once())->method('replace')->with(
             42,
             $this->callback(static fn(HealthSheet $s): bool => $s->allergic === 'no'
                 && $s->allergies === 'Arachides'
                 && $s->followsDiet === 'yes'
                 && $s->takesTreatment === ''),
             $this->anything()
-        );
+        )->willReturn(true);
 
         $this->controller->save(new Request('POST', '/members/7/fiche-sante', [], [
             '_csrf_token' => $token,
             'allergic' => 'no', 'allergies' => 'Arachides', 'follows_diet' => 'yes', 'diet' => 'Sans porc',
         ], [], []), ['id' => '7']);
+    }
+
+    // --- the consent to keep the sheet (GDPR art. 9.2.a, issue #1671) ---
+
+    /**
+     * No sheet yet and no box ticked: the repository is asked to replace a
+     * row that is not there, finds none, and nothing is created. The family
+     * gets the screen again — with the answers they typed, and the box
+     * flagged — not a redirect that would throw a long sheet away over one
+     * missing tick.
+     */
+    public function testAFirstSaveWithoutTheBoxIsRefusedAndWritesNothing(): void
+    {
+        $token = $this->signIn();
+        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('getMemberProfile')->willReturn(self::profile());
+        $this->repository->method('replace')->willReturn(false);
+        $this->repository->method('exists')->willReturn(false);
+        $this->repository->expects($this->never())->method('save');
+
+        $context = null;
+        $this->twig->method('render')->willReturnCallback(
+            static function (string $template, array $given) use (&$context): string {
+                $context = $given;
+
+                return '<html></html>';
+            }
+        );
+
+        $response = $this->controller->save(
+            new Request('POST', '/members/7/fiche-sante', [], [
+                '_csrf_token' => $token,
+                'allergies' => 'Arachides',
+            ], [], []),
+            ['id' => '7']
+        );
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertArrayNotHasKey('Location', $response->getHeaders(), 'no redirect: the form is shown again');
+        $this->assertIsArray($context);
+        $this->assertTrue($context['consent_missing']);
+        $this->assertTrue($context['needs_consent']);
+        $this->assertSame('Arachides', $context['sheet']['allergies'], 'what was typed is not lost');
+    }
+
+    /** Any other value than the box's own is not a consent: it is `1` or nothing. */
+    public function testOnlyTheBoxItselfCountsAsTheConsent(): void
+    {
+        $token = $this->signIn();
+        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('getMemberProfile')->willReturn(self::profile());
+        $this->repository->method('replace')->willReturn(false);
+        $this->repository->expects($this->never())->method('save');
+
+        foreach (['', '0', 'on', 'true'] as $value) {
+            $response = $this->controller->save(
+                new Request('POST', '/members/7/fiche-sante', [], [
+                    '_csrf_token' => $token,
+                    'consent' => $value,
+                ], [], []),
+                ['id' => '7']
+            );
+
+            $this->assertSame(422, $response->getStatusCode(), 'consent=' . $value);
+        }
+    }
+
+    /** The consent goes with the account that saved, not with the member the sheet is about. */
+    public function testTheConsentIsRecordedForTheAccountThatSaved(): void
+    {
+        $token = $this->signIn();
+        $accountId = AuthSession::getUserAccountId();
+        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('getMemberProfile')->willReturn(self::profile());
+        $this->repository->expects($this->once())
+            ->method('save')
+            ->with(42, $this->anything(), $this->anything(), true, $accountId)
+            ->willReturn(true);
+
+        $response = $this->controller->save(
+            new Request('POST', '/members/7/fiche-sante', [], ['_csrf_token' => $token, 'consent' => '1'], [], []),
+            ['id' => '7']
+        );
+
+        $this->assertSame(302, $response->getStatusCode());
+    }
+
+    /** The box is asked for while there is no sheet, and only then. */
+    public function testTheBoxIsAskedForOnlyWhileThereIsNoSheet(): void
+    {
+        $this->signIn();
+        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('getMemberProfile')->willReturn(self::profile());
+        $this->repository->method('findForMember')->willReturn(null);
+        $exists = false;
+        $this->repository->method('exists')->willReturnCallback(static function () use (&$exists): bool {
+            return $exists;
+        });
+
+        $context = null;
+        $this->twig->method('render')->willReturnCallback(
+            static function (string $template, array $given) use (&$context): string {
+                $context = $given;
+
+                return '<html></html>';
+            }
+        );
+
+        $this->controller->show(new Request('GET', '/members/7/fiche-sante', [], [], [], []), ['id' => '7']);
+        $this->assertTrue($context['needs_consent']);
+        $this->assertFalse($context['consent_missing'], 'a plain visit is not a refusal');
+
+        $exists = true;
+        $this->controller->show(new Request('GET', '/members/7/fiche-sante', [], [], [], []), ['id' => '7']);
+        $this->assertFalse($context['needs_consent']);
     }
 }

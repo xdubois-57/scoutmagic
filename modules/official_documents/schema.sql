@@ -64,11 +64,26 @@ CREATE TABLE IF NOT EXISTS official_documents_health_sheets (
     -- does not model (same note as member_notes.updated_at).
     updated_at DATETIME NULL,
 
+    -- The explicit consent to KEEP this sheet (GDPR art. 9.2.a, issue
+    -- #1671): when the box was ticked, and by which account. Written once,
+    -- when the row is created, and never moved by a later save — the box is
+    -- asked again only when there is no row, so « Tout effacer » (which
+    -- deletes the row, and with it this consent) and the retention purge
+    -- both withdraw it.
+    --
+    -- NULL on a sheet saved before the box existed: those are left as they
+    -- are (no retroactive request, no deletion), readable and editable.
+    -- NULL in consent_given_by on a consenting row means the account was
+    -- deleted since (ON DELETE SET NULL) — the date still says when.
+    consent_given_at DATETIME NULL,
+    consent_given_by INT UNSIGNED NULL,
+
     UNIQUE KEY uq_odhs_member (member_id),
 
     -- The purge (IT-05) reads nothing but this column to decide what to
     -- delete, over the whole table, so it is indexed on its own.
     INDEX idx_odhs_last_used (last_used_at),
 
-    CONSTRAINT fk_odhs_member FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+    CONSTRAINT fk_odhs_member FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
+    CONSTRAINT fk_odhs_consent_by FOREIGN KEY (consent_given_by) REFERENCES user_accounts(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

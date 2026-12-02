@@ -74,14 +74,30 @@ class HealthSheetRepository
     }
 
     /**
-     * Write this member's sheet, replacing whatever was there.
+     * Write this member's sheet, replacing whatever was there, creating the
+     * row when there is none.
      *
      * `last_used_at` moves on every save, because saving IS using it. It
      * also moves when a document is generated from it (IT-04), which is
      * what `touch()` is for.
+     *
+     * **The consent is recorded only when the row is created** (issue
+     * #1671): `$consented` writes `consent_given_at` and `consent_given_by`
+     * on the INSERT, and a row that already exists keeps whatever it had —
+     * a later save never moves a consent, and never invents one on a sheet
+     * saved before the box existed. A caller that has no consent to record
+     * and must not create anything uses `replace()`.
+     *
+     * @return bool whether a row was created (and so whether a consent, if
+     *              there was one, was recorded)
      */
-    public function save(int $memberId, HealthSheet $sheet, \DateTimeImmutable $now): void
-    {
+    public function save(
+        int $memberId,
+        HealthSheet $sheet,
+        \DateTimeImmutable $now,
+        bool $consented = false,
+        ?int $consentedBy = null
+    ): bool {
         $content = $this->encryption->encrypt(
             (string) json_encode($sheet->toArray(), JSON_UNESCAPED_UNICODE),
             self::ENCRYPTION_CONTEXT
@@ -93,14 +109,78 @@ class HealthSheetRepository
         // a duplicate-key error on the unique index.
         $stmt = $this->pdo->prepare(
             'INSERT INTO official_documents_health_sheets
-                 (member_id, content_encrypted, last_used_at, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?)
+                 (member_id, content_encrypted, last_used_at, created_at, updated_at,
+                  consent_given_at, consent_given_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                  content_encrypted = VALUES(content_encrypted),
                  last_used_at = VALUES(last_used_at),
                  updated_at = VALUES(updated_at)'
         );
-        $stmt->execute([$memberId, $content, $stamp, $stamp, $stamp]);
+        $stmt->execute([
+            $memberId,
+            $content,
+            $stamp,
+            $stamp,
+            $stamp,
+            $consented ? $stamp : null,
+            $consented ? $consentedBy : null,
+        ]);
+
+        // This application does not set MYSQL_ATTR_FOUND_ROWS: an INSERT …
+        // ON DUPLICATE KEY UPDATE reports 1 for a row it created and 2 (or 0)
+        // for one it updated, on MySQL and MariaDB alike.
+        return $stmt->rowCount() === 1;
+    }
+
+    /**
+     * Replace the content of a sheet that already exists, and create
+     * nothing (issue #1671).
+     *
+     * What a save without the consent box ticked is allowed to do: a family
+     * editing a sheet they already hold may do so, and a request that finds
+     * no row — never consented, or erased since the form was opened — writes
+     * nothing at all. One `UPDATE`, so the « no row, no write » decision is
+     * the engine's and not a read followed by a write another request can
+     * slip between.
+     *
+     * @return bool whether the member has a sheet (and so whether it was written)
+     */
+    public function replace(int $memberId, HealthSheet $sheet, \DateTimeImmutable $now): bool
+    {
+        $content = $this->encryption->encrypt(
+            (string) json_encode($sheet->toArray(), JSON_UNESCAPED_UNICODE),
+            self::ENCRYPTION_CONTEXT
+        );
+        $stamp = $now->format('Y-m-d H:i:s');
+
+        $stmt = $this->pdo->prepare(
+            'UPDATE official_documents_health_sheets
+                SET content_encrypted = ?, last_used_at = ?, updated_at = ?
+              WHERE member_id = ?'
+        );
+        $stmt->execute([$content, $stamp, $stamp, $memberId]);
+
+        // 0 rows changed is also what an identical rewrite reports, so the
+        // answer for « is there a sheet » is asked rather than inferred.
+        return $stmt->rowCount() > 0 || $this->exists($memberId);
+    }
+
+    /**
+     * When the consent to keep this member's sheet was given, or null when
+     * there is no sheet or it predates the consent box.
+     *
+     * Read without decrypting anything, like `lastUsedAt()`.
+     */
+    public function consentGivenAt(int $memberId): ?\DateTimeImmutable
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT consent_given_at FROM official_documents_health_sheets WHERE member_id = ?'
+        );
+        $stmt->execute([$memberId]);
+        $value = $stmt->fetchColumn();
+
+        return ($value === false || $value === null) ? null : DateInput::fromStorage((string) $value);
     }
 
     /**

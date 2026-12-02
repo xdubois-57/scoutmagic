@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\OfficialDocuments\Task;
 
+use Core\Config\SettingService;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -100,7 +101,18 @@ class PurgeHealthSheetsHandler implements TaskHandlerInterface
      */
     public static function retentionMonths(TaskContext $context): int
     {
-        $months = (int) ($context->settings->get(
+        return self::monthsFrom($context->settings);
+    }
+
+    /**
+     * The same reading for a caller that has the settings and no task
+     * context — the health sheet's consent box states this duration to the
+     * person ticking it (issue #1671), and has to state the one the purge
+     * will apply, not a copy of its default.
+     */
+    public static function monthsFrom(?SettingService $settings): int
+    {
+        $months = (int) ($settings?->get(
             self::RETENTION_SETTING,
             'official_documents'
         ) ?: self::DEFAULT_RETENTION_MONTHS);

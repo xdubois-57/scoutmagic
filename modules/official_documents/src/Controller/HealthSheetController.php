@@ -33,9 +33,12 @@ use Twig\Environment;
  * **Nothing in this class puts a health answer in a message.** A refusal
  * names nobody, a save says only that it saved, and there is no validation
  * that could echo a value back: every field is optional, so there is
- * nothing to refuse (`HealthSheet`). That is not an omission to be tidied
- * up later — it is the chantier's rule, and the reason this controller is
- * as dull as it is.
+ * nothing to refuse (`HealthSheet`) — except one thing, which is not a
+ * field: a sheet is kept only with the explicit consent of the person
+ * saving it (issue #1671), and a first save without the box ticked is the
+ * only refusal here. Its message says what to tick, never what was typed.
+ * That is not an omission to be tidied up later — it is the chantier's
+ * rule, and the reason this controller is as dull as it is.
  */
 class HealthSheetController extends AbstractController
 {
@@ -66,10 +69,17 @@ class HealthSheetController extends AbstractController
     /**
      * POST /members/{id}/fiche-sante
      *
-     * Saves whatever was typed, including nothing. A redirect back to the
-     * screen rather than a re-render: there is no refusal to report, so
-     * the only thing a re-render would buy is a page a reload would
-     * re-submit.
+     * Saves whatever was typed, including nothing — once the site is
+     * allowed to keep it. A sheet that does not exist yet is created only
+     * when the consent box is ticked (GDPR art. 9.2.a, issue #1671); a
+     * request without it writes nothing and shows the screen again, with
+     * what was typed still in the form and the reason said where the box is,
+     * because a redirect would throw away a long sheet over one missing tick.
+     * A sheet that exists is saved as before: the consent was given when it
+     * was created and is not asked again at every edit.
+     *
+     * A redirect back to the screen otherwise rather than a re-render: a
+     * page a reload would re-submit buys nothing.
      *
      * @param array<string, string> $params
      */
@@ -86,11 +96,19 @@ class HealthSheetController extends AbstractController
             return $guard;
         }
 
-        $this->sheets->save(
+        $body = $request->getBodyAll();
+        $sheet = HealthSheet::fromBody($body);
+        $saved = $this->sheets->save(
             $member->memberId,
-            HealthSheet::fromBody($request->getBodyAll()),
-            new \DateTimeImmutable('now')
+            $sheet,
+            new \DateTimeImmutable('now'),
+            (string) ($body['consent'] ?? '') === '1',
+            AuthSession::getUserAccountId()
         );
+
+        if (!$saved) {
+            return $this->screen($member, null, $sheet, true)->setStatusCode(422);
+        }
 
         FlashMessage::set('success', 'Fiche santé enregistrée.');
 
@@ -217,10 +235,16 @@ class HealthSheetController extends AbstractController
      * warning has to be there before somebody clicks, not after. It costs
      * one in-memory render of a two-page PDF and writes nothing anywhere.
      */
-    private function screen(MemberProfile $member, ?string $error): Response
-    {
+    private function screen(
+        MemberProfile $member,
+        ?string $error,
+        ?HealthSheet $draft = null,
+        bool $consentMissing = false
+    ): Response {
         // Read once: every read of a sheet is a pass through the cipher.
-        $sheet = $this->sheets->forMember($member->memberId);
+        // A refused save shows what was typed rather than what is stored
+        // (nothing, in that case): the family lost nothing by forgetting a tick.
+        $sheet = $draft ?? $this->sheets->forMember($member->memberId);
 
         $overflowing = [];
         if ($error === null) {
@@ -251,6 +275,12 @@ class HealthSheetController extends AbstractController
             'identity' => HealthSheetFilling::identity($member, $sheet),
             'conditions' => HealthSheet::CONDITIONS,
             'last_used_at' => $this->sheets->lastUsedAt($member->memberId),
+            // The box is asked for while there is no sheet to keep: first
+            // save, or the first one after « Tout effacer » or the purge.
+            'needs_consent' => !$this->sheets->hasSheet($member->memberId),
+            'consent_missing' => $consentMissing,
+            'consent_given_at' => $this->sheets->consentGivenAt($member->memberId),
+            'retention_months' => $this->sheets->retentionMonths(),
             'overflowing' => $overflowing,
             'document_error' => $error,
             'breadcrumb_trail' => [
