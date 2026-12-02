@@ -95,6 +95,18 @@ class PushSubscriptionControllerTest extends TestCase
         return $token;
     }
 
+    /** A browser's `auth` secret: 16 octets, unpadded base64url. */
+    private static function authKey(): string
+    {
+        return \Base64Url\Base64Url::encode(str_repeat("\x01", 16));
+    }
+
+    /** A browser's `p256dh` key: an uncompressed point, 65 octets from `0x04`. */
+    private static function p256dhKey(): string
+    {
+        return \Base64Url\Base64Url::encode("\x04" . str_repeat("\x02", 64));
+    }
+
     /**
      * @param array<string, mixed> $data
      */
@@ -126,12 +138,63 @@ class PushSubscriptionControllerTest extends TestCase
         $this->assertSame(400, $response->getStatusCode());
     }
 
+    /**
+     * Keys the library cannot decode would not fail this device alone — it
+     * prepares a whole batch before sending any request of it, so they fail
+     * every notification sent alongside (issue #1313). They are refused when
+     * the device subscribes, each key on its own, and nothing is stored.
+     *
+     * @return array<string, array{string, string}>
+     */
+    public static function unusableKeys(): array
+    {
+        $auth = \Base64Url\Base64Url::encode(str_repeat("\x01", 16));
+        $point = \Base64Url\Base64Url::encode("\x04" . str_repeat("\x02", 64));
+
+        return [
+            'auth is not base64url' => ['not base64 !!', $point],
+            'p256dh is not base64url' => [$auth, 'not base64 !!'],
+            'auth is too short' => [\Base64Url\Base64Url::encode(str_repeat("\x01", 15)), $point],
+            'auth is too long' => [\Base64Url\Base64Url::encode(str_repeat("\x01", 17)), $point],
+            'p256dh is too short' => [$auth, \Base64Url\Base64Url::encode("\x04" . str_repeat("\x02", 63))],
+            'p256dh is too long' => [$auth, \Base64Url\Base64Url::encode("\x04" . str_repeat("\x02", 65))],
+            'p256dh is not an uncompressed point' => [
+                $auth,
+                \Base64Url\Base64Url::encode("\x03" . str_repeat("\x02", 64)),
+            ],
+            'the keys are the old placeholders' => ['auth', 'p256dh'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('unusableKeys')]
+    public function testSubscribeRefusesKeysTheLibraryCouldNotDecode(string $auth, string $p256dh): void
+    {
+        $token = $this->csrfToken();
+
+        $response = $this->controller->subscribe($this->jsonRequest('POST', [
+            'endpoint' => 'https://93.184.216.34/device',
+            'auth_key' => $auth,
+            'p256dh_key' => $p256dh,
+            '_csrf_token' => $token,
+        ]), []);
+
+        $decoded = json_decode($response->getBody(), true);
+        $this->assertSame(400, $response->getStatusCode());
+        $this->assertFalse($decoded['success']);
+        $this->assertSame('Clés de notification invalides.', $decoded['error']);
+        $this->assertSame([], $this->subscriptionRepository->findByUserAccountId($this->userId), 'nothing is stored');
+        $this->assertStringNotContainsString($auth, $response->getBody(), 'a key is never echoed');
+    }
+
     public function testSubscribeSucceeds(): void
     {
         $token = $this->csrfToken();
 
         $response = $this->controller->subscribe($this->jsonRequest('POST', [
-            'endpoint' => 'https://93.184.216.34/device', 'auth_key' => 'auth', 'p256dh_key' => 'p256dh', '_csrf_token' => $token,
+            'endpoint' => 'https://93.184.216.34/device',
+            'auth_key' => self::authKey(),
+            'p256dh_key' => self::p256dhKey(),
+            '_csrf_token' => $token,
         ]), []);
 
         $decoded = json_decode($response->getBody(), true);
@@ -149,7 +212,10 @@ class PushSubscriptionControllerTest extends TestCase
         // must never be stored — otherwise the delete-on-404/410 behaviour
         // becomes a port/path oracle (audit M4).
         $response = $this->controller->subscribe($this->jsonRequest('POST', [
-            'endpoint' => $endpoint, 'auth_key' => 'auth', 'p256dh_key' => 'p256dh', '_csrf_token' => $this->csrfToken(),
+            'endpoint' => $endpoint,
+            'auth_key' => self::authKey(),
+            'p256dh_key' => self::p256dhKey(),
+            '_csrf_token' => $this->csrfToken(),
         ]), []);
 
         $this->assertSame(400, $response->getStatusCode());
@@ -232,8 +298,8 @@ class PushSubscriptionControllerTest extends TestCase
     {
         return $this->controller->subscribe($this->jsonRequest('POST', [
             'endpoint' => $endpoint,
-            'auth_key' => 'auth',
-            'p256dh_key' => 'p256dh',
+            'auth_key' => self::authKey(),
+            'p256dh_key' => self::p256dhKey(),
             '_csrf_token' => $this->csrfToken(),
         ]), []);
     }
@@ -314,8 +380,8 @@ class PushSubscriptionControllerTest extends TestCase
     {
         return [
             'endpoint' => $endpoint,
-            'auth_key' => 'auth',
-            'p256dh_key' => 'p256dh',
+            'auth_key' => self::authKey(),
+            'p256dh_key' => self::p256dhKey(),
             '_csrf_token' => $this->csrfToken(),
         ];
     }
@@ -615,7 +681,10 @@ class PushSubscriptionControllerTest extends TestCase
         $token = $this->csrfToken();
 
         $response = $this->buildFrontController()->handle($this->jsonRequest('POST', [
-            'endpoint' => 'https://93.184.216.34/device', 'auth_key' => 'auth', 'p256dh_key' => 'p256dh', '_csrf_token' => $token,
+            'endpoint' => 'https://93.184.216.34/device',
+            'auth_key' => self::authKey(),
+            'p256dh_key' => self::p256dhKey(),
+            '_csrf_token' => $token,
         ]));
 
         $this->assertSame(200, $response->getStatusCode());

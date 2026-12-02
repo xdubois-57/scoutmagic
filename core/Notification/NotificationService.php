@@ -1364,25 +1364,132 @@ class NotificationService
         // the last report read never leave. The library has already
         // emptied its own queue, which is why the devices not reported are
         // handed back to the caller rather than left to it.
-        $reported = [];
-        foreach ($this->webPush->flush(self::PUSH_BATCH_SIZE) as $report) {
-            $endpoint = $report->getEndpoint();
-            $subscription = $queued[$endpoint] ?? null;
-            if ($subscription === null) {
-                continue;
-            }
-            $reported[$endpoint] = true;
-            $this->recordPushReport($report, $subscription->id);
+        //
+        // It also PREPARES a whole batch — encrypts every message of it —
+        // before sending the first request of that batch, so one device whose
+        // keys cannot be decoded makes flush() throw and takes every device
+        // of the batch and of the batches after it with it (issue #1313).
+        // The device that broke it is found by its keys, is counted a failure
+        // (so it reaches FAILURE_THRESHOLD and is purged like any device that
+        // never works) and left out; the others are queued again and sent
+        // — once, so an exception that is not about a key cannot loop.
+        $retried = false;
+        while (true) {
+            $reported = [];
+            // True while a report is being taken on, false while the library
+            // advances: only an exception raised BY the library is a refused
+            // batch. One from the bookkeeping (a database that fails under
+            // recordSuccess()) or from the budget callback keeps its own way
+            // out — up to deliverNow(), which reschedules — and is never
+            // taken for the library's, which would drop the devices after it.
+            $takingOn = false;
+            try {
+                foreach ($this->webPush->flush(self::PUSH_BATCH_SIZE) as $report) {
+                    $takingOn = true;
+                    $endpoint = $report->getEndpoint();
+                    $subscription = $queued[$endpoint] ?? null;
+                    if ($subscription === null) {
+                        $takingOn = false;
+                        continue;
+                    }
+                    $reported[$endpoint] = true;
+                    $this->recordPushReport($report, $subscription->id);
 
-            if (count($reported) < count($queued) && !$shouldContinue()) {
-                return new OwedDevices(array_values(array_map(
-                    static fn (PushSubscription $unsent): string => $unsent->endpointBlindIndex,
-                    array_diff_key($queued, $reported)
-                )));
+                    if (count($reported) < count($queued) && !$shouldContinue()) {
+                        return new OwedDevices(array_values(array_map(
+                            static fn (PushSubscription $unsent): string => $unsent->endpointBlindIndex,
+                            array_diff_key($queued, $reported)
+                        )));
+                    }
+                    $takingOn = false;
+                }
+
+                return null;
+            } catch (\Throwable $failure) {
+                if ($takingOn) {
+                    throw $failure;
+                }
+
+                $unreported = array_diff_key($queued, $reported);
+                $unusable = array_filter(
+                    $unreported,
+                    static fn (PushSubscription $device): bool => !PushSubscriptionKeys::areUsable(
+                        $device->authKey,
+                        $device->p256dhKey
+                    )
+                );
+                if ($unusable === [] || $retried) {
+                    $this->journalPushFlushFailed($failure);
+
+                    return null;
+                }
+
+                foreach ($unusable as $device) {
+                    $this->pushSubscriptionRepository->recordFailure($device->id);
+                    $this->journalPushSubscriptionUnusable($device, $failure);
+                }
+                $queued = array_diff_key($unreported, $unusable);
+                if (!$this->queueAgain($queued, $payload)) {
+                    return null;
+                }
+                $retried = true;
+            }
+        }
+    }
+
+    /**
+     * Puts the devices back in the library's queue after a batch failed.
+     *
+     * @param array<string, PushSubscription> $devices
+     * @return bool whether there is something to send
+     */
+    private function queueAgain(array $devices, string $payload): bool
+    {
+        $any = false;
+        foreach ($devices as $device) {
+            try {
+                $this->webPush->queueNotification(
+                    Subscription::create([
+                        'endpoint' => $device->endpoint,
+                        'keys' => ['p256dh' => $device->p256dhKey, 'auth' => $device->authKey],
+                    ]),
+                    $payload
+                );
+                $any = true;
+            } catch (\Throwable) {
+                // @catch-unreachable the same call queued this device a moment ago.
             }
         }
 
-        return null;
+        return $any;
+    }
+
+    /**
+     * Said, with the device and the kind of error — never a key, an
+     * endpoint or a word of what was pushed.
+     */
+    private function journalPushSubscriptionUnusable(PushSubscription $device, \Throwable $failure): void
+    {
+        $this->journalService->log(
+            'core',
+            'push_subscription_unusable',
+            'warning',
+            'Notification push non envoyée : les clés de cet appareil ne se déchiffrent pas',
+            ['subscription_id' => $device->id, 'error' => $failure::class],
+            $device->userAccountId
+        );
+    }
+
+    /** A batch the library refused and no device's keys explain: said once, nothing sent again. */
+    private function journalPushFlushFailed(\Throwable $failure): void
+    {
+        $this->journalService->log(
+            'core',
+            'push_flush_failed',
+            'warning',
+            'Notifications push non envoyées : la bibliothèque a refusé le lot',
+            ['error' => $failure::class]
+        );
     }
 
     private function recordPushReport(MessageSentReport $report, int $subscriptionId): void
