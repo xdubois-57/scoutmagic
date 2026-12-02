@@ -1,0 +1,823 @@
+# Chantier — RGPD : notice, registre, demandes et effacement
+
+Roadmap d'exécution en **12 itérations séquentielles**, issue **#1672**. Traite-les dans l'ordre.
+N'entame pas la suivante avant que la précédente soit fusionnée sur `main`.
+
+Elle remplace **#724** (RGPD Partie 1), **#740** (RGPD Partie 2), **#1471** (purge des anciens
+membres) et l'ancienne roadmap `CHANTIER-rgpd-acceptations.md` (#626, jamais réalisée), dont elle
+reprend le contenu utile. Elle ferme aussi **#616** en chemin. Voir « Clôture ».
+
+Relevé sur `main` `3fb9002`.
+
+**Limite.** L'analyse juridique de ce fichier vient d'une revue du code et des textes, pas d'un
+juriste. Les points de la section « À faire valider » sont à confirmer, par exemple auprès de la
+fédération, avant la publication de la notice (IT-05).
+
+---
+
+## Le besoin
+
+1. **Une page RGPD qu'on peut lire.** Celle d'aujourd'hui fait 32 500 mots et contient des mentions
+   légales fausses ou manquantes.
+2. **Tenir ce que la page promet.** Elle annonce une suppression des anciens membres que rien ne
+   fait.
+3. **Pouvoir répondre à une personne** qui demande ses données ou leur effacement, dans le mois.
+4. **Savoir ce que le site traite**, module par module, sans le réécrire à la main à trois endroits.
+
+## Ce que le code fait aujourd'hui
+
+- **La page** est un fichier statique, `core/View/rgpd_default.html`, de 32 500 mots et 228 Ko.
+  ARCHITECTURE.md §8.7ter la mesurait à 135 Ko. Les modules en font 55 % ; Locations pèse 4 100
+  mots, Inscriptions 3 000, Courrier entrant 2 500.
+- **Elle décrit tout, actif ou non.** `PageController::rgpd()` sert le fichier tel quel en mode
+  `default`. Une unité sans Locations publie quand même sa section.
+- **Trois modes** (`rgpd_generation_mode`) : `default`, `custom`, `ai`. Le texte des deux derniers
+  vit dans l'entrée modifiable `rgpd.text`.
+- **Le prompt de génération par IA** (`RgpdContentService::buildSystemPrompt()`) fait 18 000 mots
+  et une soixantaine de règles numérotées. Il embarque en plus le fichier entier. Plusieurs règles
+  imposent des mentions fautives : règle 2 « Acceptation par participation », règle 4 « Photos et
+  consentement », règle 7 « Délai raisonnable bénévoles », règle 13 « Conservation 5 ans ».
+- **Une trentaine de fichiers de test** épinglent environ 280 assertions sur la page et le prompt,
+  dont les `*RgpdCoverageTest`. Trois tests d'architecture s'appuient sur le fichier :
+  `EncryptedCoreColumnsAreAccountedForTest`, `ExternalSourcesAreRegisteredTest`
+  (`DEFAULTS_READ_LIVE`), `CrossReferenceResolutionRatchetTest`.
+- **AGENTS.md** impose de compléter la page à chaque donnée, module ou flux sortant (§ « RGPD page
+  maintenance » et § « a new outbound flow is a documentation change »). C'est ce qui la fait
+  grossir.
+- **Les sous-traitants** sont déjà déclarés par les modules, depuis leur configuration réelle, par
+  `Core\Module\SubProcessorProvider`. Aujourd'hui ce crochet ne nourrit que le prompt.
+- **« J'accepte la politique »** est une case à trois endroits de `auth/login.html.twig`, lue par
+  `AuthController::hasRgpdConsent()`, qui bloque la connexion sans rien enregistrer. Le formulaire
+  public d'inscription a la sienne (`rgpd_accepted`).
+- **Le texte n'est archivé nulle part**, et la date affichée en mode `default` est le `filemtime()`
+  du fichier, donc la date du dernier déploiement.
+- **La location hache un texte vide.** `RentalRequestController::privacyText()` lit une clé que
+  rien n'écrit ; toutes les réservations portent `privacy_version = e3b0c44298fc`.
+- **Rien n'efface une personne.** Aucun `DELETE` sur `members`, `member_years` ni `user_accounts` :
+  même la fusion de doublons ne supprime rien, elle repointe les clés étrangères et marque la ligne
+  absorbée (`merged_into_member_id`). Les purges existantes visent des objets (imports,
+  notifications, groupes, réservations), jamais une personne.
+
+### Où sont les données personnelles — point de départ de l'IT-01
+
+Tables par zone, comptées par script sur les `schema.sql`. « Réf. membre » : la table porte
+`member_id`, `member_year_id` ou `owner_member_id`. « Réf. compte » : une colonne de compte ou
+d'auteur. Ce tableau amorce l'inventaire ; il ne le remplace pas.
+
+| Zone | Tables | Réf. membre | Réf. compte | Avec colonnes chiffrées |
+|---|---|---|---|---|
+| cœur | 78 | 15 | 34 | 19 |
+| rental | 30 | 1 | 5 | 8 |
+| groups | 19 | 6 | 5 | 0 |
+| mass_mail | 16 | 2 | 5 | 4 |
+| finance | 15 | 2 | 9 | 5 |
+| registration | 13 | 4 | 4 | 6 |
+| inbound_mail | 9 | 0 | 3 | 4 |
+| camps | 8 | 0 | 0 | 3 |
+| support_dashboard | 8 | 0 | 0 | 4 |
+| fees | 5 | 1 | 2 | 1 |
+| news | 5 | 1 | 3 | 2 |
+| calendar, covoiturage, retro, social, sos_staff | 4 chacun | 0 à 1 | 0 à 3 | 1 à 3 |
+| attestations, gallery | 3 chacun | 0 à 2 | 1 à 2 | 0 à 1 |
+| data_migration, documents, presences, llm_connector, test_tools | 2 chacun | 0 à 1 | 0 à 2 | 0 à 1 |
+| official_documents, leadership, banner, trombinoscope, usage_stats | 1 chacun | 0 à 1 | 0 à 1 | 0 à 1 |
+
+Plusieurs modules tiennent des données personnelles sans référence à un membre : le locataire
+d'une réservation, l'expéditeur d'un courrier reçu, le demandeur d'une inscription, un contact
+externe d'une liste de diffusion. L'inventaire doit les trouver par leur contenu, pas par leurs
+clés.
+
+---
+
+## Analyse juridique
+
+### Ce que les articles 13 et 14 exigent de la notice
+
+| Exigence | État actuel |
+|---|---|
+| Identité et coordonnées du responsable | À corriger |
+| Coordonnées du délégué à la protection des données, s'il y en a un | Absent |
+| Finalités et base légale de chaque traitement | Présent ; bases à revoir |
+| Intérêts légitimes poursuivis | Présent |
+| Destinataires ou catégories de destinataires | Présent, trop détaillé |
+| Transferts hors EEE et garanties | Présent ; manque le moyen d'en obtenir copie |
+| Durée de conservation ou critères | Présent, en partie faux |
+| Droits des personnes | Présent et correct |
+| Retrait du consentement | Présent |
+| Réclamation auprès de l'Autorité de protection des données | Présent ; ajouter les coordonnées |
+| Caractère obligatoire ou facultatif des données | Absent |
+| Existence de décisions automatisées | Absent |
+| Source des données non collectées auprès de la personne | Présent, dispersé |
+| Mineurs | Absent |
+
+L'article 12 veut en plus une information « concise, transparente, compréhensible et aisément
+accessible ». Le registre des traitements (article 30) est un autre document, détaillé et interne.
+La page actuelle est un registre publié comme une notice.
+
+### Ce qui sort de la notice sans risque
+
+Aucun de ces éléments n'est exigé : formation des animateurs (1.4), logiciel et dépendances (1.5),
+GitHub et contrôle de l'hébergement (1.6, 1.7), détail de la sécurité (6.1 à 6.5), paraphrase de
+l'article 28 (4.3), détail champ par champ des modules, les 28 lignes de durées, les sections
+techniques 2.9 à 2.15. Rien n'est jeté : ce contenu va dans les fichiers par module (IT-05).
+
+---
+
+## Les décisions — **Décidé**
+
+| Sujet | Décision |
+|---|---|
+| Responsable du traitement | « L'unité scoute [nom], représentée par son Staff d'unité », avec l'adresse de contact écrite dans la page (`site_name`, `contact_email`). Jamais une personne physique, jamais ScoutMagic. |
+| Photos | **Intérêt légitime** pour le partage dans les espaces réservés, avec droit d'opposition et retrait sur demande. **Accord** pour toute publication publique. La page ne promet aucune case que le site n'a pas. Une case obligatoire à l'inscription ne vaudrait pas consentement (articles 4.11 et 7.4). |
+| Fiche santé | Consentement explicite (article 9.2.a). Déjà livré par #1671. |
+| « Acceptation de la politique » | Supprimée. Une notice informe. Les cases deviennent « J'ai pris connaissance de la politique de protection des données ». |
+| Délai de réponse | Un mois, prolongeable de deux mois si la demande est complexe, la personne en étant informée dans le premier mois. Plus de « dans la mesure de nos moyens ». |
+| Violations de données | Une phrase dans la notice, sans module ni registre d'incidents : « En cas de violation de données devant être notifiée, l'unité en informe l'Autorité de protection des données dans les meilleurs délais et, si possible, dans les 72 heures après en avoir pris connaissance. » |
+| Anciens membres | La purge est livrée **avant** la notice (IT-04), pour que la durée annoncée soit vraie dès la sortie. |
+| Notice | **Vivante tant qu'elle n'est pas modifiée** : elle se remplit avec les modules actifs et les sous-traitants réels. Dès que l'unité la modifie, le texte devient le sien ; « Réinitialiser » revient à la notice vivante. |
+| Modes | Les trois modes disparaissent. Un seul document courant, toujours modifiable. |
+| Génération par IA | **Gardée et revue.** Une action « Personnaliser avec l'IA », jamais un mode ; son résultat est proposé à la relecture et reste modifiable. |
+| Détail des traitements | **Dans le dépôt, pas dans le site** : un fichier Markdown par module, un pour le cœur, un sommaire. La notice y renvoie, à la version installée. |
+| Une seule source par fait | Les faits structurés (finalité, données, base légale, durée, destinataires) vivent dans la **déclaration en code** de chaque module. Le fichier Markdown garde le récit : le pourquoi et le comment. |
+| Accès | Tout l'espace Configuration › RGPD reste **`superadmin`**. Là où #724 écrivait « Staff d'unité », lire superadmin. |
+| Prise de connaissance | Chaque connexion enregistre la version dont la personne a pris connaissance, visible sur la fiche du membre. **Ni liste filtrable, ni e-mail de rappel** : la case est présentée à chaque connexion. |
+| Versions de la politique | Chaque texte publié est archivé et servi à `/rgpd/{version}`. Un changement de faits de la notice vivante crée une version. |
+| Effacement | Jamais un bouton global. Assisté : le superadmin voit ce qui sera supprimé, anonymisé ou conservé, et pourquoi, avant d'exécuter. |
+| Statistiques | Ce qui survit à un effacement est réellement anonymisé (agrégats), jamais une fiche pseudonymisée. |
+| Règle de documentation | Obligatoire : la déclaration du module, vérifiée par un test. Le fichier du module est complété quand il y a quelque chose à expliquer. La notice ne change que pour une nouvelle catégorie de données, de finalité ou de destinataire. |
+
+### Ce qui n'est pas demandé
+
+- un bouton « supprimer toutes mes données » ;
+- un module de gestion des violations de données ;
+- une checklist qui déciderait si l'unité a besoin d'un délégué ou d'une analyse d'impact ;
+- un nouveau système de rectification : Desk et les écrans existants le font ;
+- un e-mail automatique à la modification du registre ou de la politique ;
+- une nouvelle prise de connaissance forcée à chaque modification de la politique ;
+- une entrée RGPD dans le menu de l'Espace chefs d'U ;
+- une refonte de la page Paramètres : les réglages nouveaux s'y ajoutent par le mécanisme habituel ;
+- une case de droit à l'image dans le formulaire d'inscription ;
+- une demande créée par un membre ou un parent depuis son espace : le superadmin la saisit après
+  l'avoir reçue.
+
+---
+
+## Conventions de travail
+
+**Avant d'écrire la moindre ligne**, lis intégralement `README.md`, `ARCHITECTURE.md`,
+`SECURITY.md`, `AGENTS.md`, `CONTRIBUTING.md`, `design.md` et `docs/module-development.md`. Ils
+priment sur ce fichier sur toute règle générale ; si tu découvres qu'ils décrivent une réalité que
+le code contredit, **mets-les à jour dans la même PR**.
+
+- Une itération = une branche, une PR. **Corrige #1672** sur la dernière seulement ; les autres
+  écrivent « Fait avancer #1672 (IT-nn) ».
+- **Relis d'abord ce fichier contre le code.** Il a été relevé sur `3fb9002` ; une hypothèse qui ne
+  tient plus se corrige ici, dans la PR de l'itération.
+- Tests obligatoires : PHPUnit, PHPStan, et `npm run typecheck` + Vitest dès que tu touches
+  `public/assets/js/`. Couverture RBAC explicite sur chaque nouvelle route de `/config/rgpd/*` :
+  autorisée à `superadmin`, refusée à `admin`. Les routes publiques de la notice (`/rgpd`,
+  `/rgpd/{version}`) restent accessibles sans connexion, ce qu'un test prouve aussi ; la carte de
+  la fiche membre (IT-06) garde le rôle de sa page, `admin`.
+- Toute requête qui repose sur le moteur (index unique rattrapé en 23000, suppression en cascade,
+  longueur de colonne) a sa classe `…OnMysqlTest` sur `Tests\UsesProductionEngine`.
+- **Ce chantier supprime des données.** Toute écriture destructrice est dans une transaction, a un
+  aperçu qui compte ce qu'elle touchera, et un test qui prouve qu'elle ne touche rien d'autre.
+- Code, commentaires, identifiants, tables et colonnes en anglais ; interface, commits et PR en
+  français. Les fichiers `PRIVACY.md` sont lus par des familles : leur contenu est en français.
+- Chaque page vue par un utilisateur livre son sujet d'aide dans la même PR (`docs/help/`).
+- Aucun nom, aucune adresse dans le journal, les messages d'erreur ou les traces : identifiants
+  internes seulement (ARCHITECTURE.md §8.6). Cela vaut d'autant plus pour une demande d'effacement.
+- Un problème réel que tu décides de ne pas corriger devient une issue GitHub, jamais un
+  commentaire de PR.
+- Tu avances seul, sauf aux deux points d'arrêt marqués **Validation du mainteneur** (IT-01 et
+  IT-05).
+
+---
+
+## IT-01 — Inventaire et analyse
+
+**Aucun code.** Le livrable est un document, `docs/privacy/inventory.md`, et une mise à jour de ce
+fichier. **Validation du mainteneur avant l'IT-02.**
+
+### À faire
+
+Pour le cœur et pour chaque module, table par table :
+
+- quelles données personnelles sont détenues, et sur qui (membre, parent, animateur, locataire,
+  expéditeur d'un courrier, contact externe) ;
+- la finalité, la base légale, la source, les destinataires ;
+- la durée de conservation réelle : la tâche ou le réglage qui l'applique, avec `fichier:ligne`.
+  Une durée sans tâche est notée « non appliquée » ;
+- le sort de chaque donnée à l'effacement : **supprimée**, **anonymisée**, ou **conservée** avec la
+  raison (obligation comptable, preuve d'un contrat, sécurité) et la durée ;
+- ce qui est utile aux statistiques, et sous quelle forme agrégée.
+
+Et, en propre :
+
+- **La définition d'un « ancien membre »** et le point de départ du délai : dernière année scoute
+  active, marquage de départ (`Core\Member\DepartureService`), autre.
+- **La durée par défaut** de conservation après le départ, et le réglage qui la porte. La page
+  actuelle dit 5 ans ; à confirmer ou à changer.
+- **Les statistiques à garder** : année scoute, section, tranche de naissance, ancienneté. Fixer le
+  seuil sous lequel une combinaison n'est pas conservée, pour qu'une petite section ne permette pas
+  de reconnaître quelqu'un.
+- **La forme du contrat de l'IT-02**, confrontée à trois modules très différents : `presences`
+  (simple), `finance` (obligations comptables), `inbound_mail` (données de tiers).
+- **Les durées du tableau de la notice** (IT-05), recoupées une à une.
+- **La durée de conservation des demandes closes** (IT-10) : assez pour prouver que l'unité a
+  répondu, pas davantage.
+
+### Pièges
+
+- **Une fiche fusionnée.** Depuis #1462, chaque module suit la fusion par un
+  `Core\Member\Duplicate\MemberMergeListener`, ou déclare ce qu'il laisse. Ce qui a été fusionné
+  avant, et ce qu'un module déclare laisser, peut rester sous l'identifiant absorbé : effacer une
+  personne, c'est effacer aussi cela. Ce crochet est un modèle pour le contrat de l'IT-02.
+- **Le compte n'est pas le membre.** Un parent a un compte et aucun `member_id` ; un compte peut
+  être lié à plusieurs enfants. L'inventaire distingue les deux.
+- **Les sauvegardes** contiennent les données effacées jusqu'à leur propre expiration. La notice
+  doit pouvoir le dire en une phrase.
+- **La désinscription des envois groupés** est gardée sous forme d'empreinte, exprès : l'effacer
+  ferait réécrire à quelqu'un qui a dit non.
+- **Le journal** ne porte que des identifiants. Décider s'il est purgé, ou si l'identifiant d'une
+  personne effacée y reste comme un numéro qui ne mène plus à rien.
+- **Finances.** La purge des mouvements effaçait les imputations (#1442, corrigé). L'effacement
+  d'une personne ne doit pas rejouer ce défaut.
+
+---
+
+## IT-02 — Le contrat RGPD des modules
+
+### À faire
+
+- Un contrat dans `core/Module/`, sur le modèle de `SubProcessorProvider`, avec trois capacités :
+  1. **décrire ses traitements** : nom, finalité, personnes concernées, catégories de données,
+     source, destinataires, base légale, règle de conservation, sous-traitants, et le chemin de son
+     fichier `PRIVACY.md` ;
+  2. **fournir les données d'une personne** : pour un sujet donné (membre, compte, ou adresse),
+     des blocs lisibles et des données structurées, plus les fichiers concernés ;
+  3. **effacer ou anonymiser** : d'abord un **aperçu** (ce qui sera supprimé, anonymisé, conservé,
+     avec le nombre de lignes et la raison), puis l'exécution dans la transaction du cœur.
+- La forme exacte (une interface ou trois) est celle retenue à l'IT-01.
+- Un orchestrateur du cœur, `Core\Privacy\…`, qui interroge les fournisseurs et assemble les
+  résultats. **Deux sélections distinctes** : la notice et le registre ne montrent que les modules
+  **actifs** ; la copie des données et l'effacement interrogent **tous les modules installés**,
+  actifs ou non, parce qu'un module éteint garde ses tables. Le cœur ne lit jamais les tables d'un
+  module (ARCHITECTURE.md §7.4).
+- L'implémentation du cœur lui-même : comptes, membres, adresses, photos, documents privés, notes
+  internes, notifications, contacts.
+- `docs/module-development.md` : une section « Déclarer ses traitements ».
+
+### Décidé
+
+- **Le contrat est enregistré dans les deux racines de composition.** La purge de l'IT-04 tourne
+  par le cron : un fournisseur enregistré seulement dans `public/index.php` y serait absent, sans
+  erreur. Un test de parité compare les fournisseurs vus par la page et par la tâche.
+- La description des traitements est **statique** pour un module donné ; seuls les sous-traitants
+  dépendent de la configuration, et ils restent déclarés par `SubProcessorProvider`.
+- Un fournisseur ne rend jamais une donnée à un appelant qui n'est pas l'orchestrateur du cœur, et
+  la copie et l'effacement ne sont appelés que depuis une route `superadmin` ou une tâche. La
+  description des traitements, elle, ne porte aucune donnée de personne : la page publique `/rgpd`
+  la lit sans connexion.
+
+### Pièges
+
+- `TaskContext::getOptional()` rend `null` pour une interface non enregistrée, en silence. C'est
+  ainsi que les billets de rattrapage ont perdu leur `.ics` (#1476).
+- La capacité 3 ne décide pas seule. Elle exécute ce que l'aperçu a montré, et rien de plus.
+
+---
+
+## IT-03 — Les modules répondent
+
+### À faire
+
+- Chaque module qui détient des données personnelles implémente le contrat, d'après l'inventaire
+  validé à l'IT-01.
+- Un test d'architecture : tout module dont le `schema.sql` contient une colonne chiffrée, ou une
+  référence à un membre ou à un compte, a un fournisseur ; sinon il figure dans une liste
+  d'exceptions commentées.
+- Pour chaque module, trois tests : sa description est complète ; les données d'une personne sont
+  rendues, et celles d'une autre ne le sont pas ; l'aperçu d'effacement compte juste.
+
+### Décidé
+
+- Si l'itération est trop grosse pour une PR, elle se découpe par groupes de modules, dans cet
+  ordre : ceux qui référencent un membre, puis ceux qui référencent un compte, puis les autres. Le
+  test d'architecture n'est activé qu'à la dernière.
+- Un module **désactivé** garde ses données. Son fournisseur doit répondre quand même : une personne
+  effacée ne reste pas dans les tables d'un module éteint.
+
+### Pièges
+
+- `inbound_mail`, `rental`, `registration`, `mass_mail` : les données d'un tiers qui n'est ni
+  membre ni compte. Le sujet d'une demande peut n'être qu'une adresse.
+- Un contenu libre (message d'un groupe, commentaire d'une rétro) peut nommer quelqu'un d'autre.
+  Le fournisseur rend le contenu ; c'est la relecture de l'IT-11 qui protège les tiers.
+
+---
+
+## IT-04 — Effacement, anonymisation et purge des anciens membres
+
+Reprend #1471 et le moteur de #740.
+
+### À faire
+
+- Le moteur : pour un sujet, il demande l'aperçu à chaque fournisseur, puis exécute, dans une
+  transaction, ce que l'aperçu a montré.
+- Les **statistiques anonymisées** : une table d'agrégats du cœur, alimentée au moment de
+  l'effacement, avec le seuil fixé à l'IT-01.
+- La **purge automatique** : une tâche du cœur, déclarée dans `CoreTaskHandlers::all()`, amorcée
+  par les deux racines de composition, réarmée dans un `finally`. Elle efface les anciens membres
+  au-delà de la durée réglée.
+- Le réglage de durée, numérique, borné (jamais zéro), dans la page Paramètres.
+- Un **aperçu avant la première exécution** : la purge ne tourne pas tant que le superadmin n'a pas
+  vu et confirmé ce que le premier passage effacera. Un point d'attention l'y invite.
+- L'aide, et ARCHITECTURE.md.
+
+### Décidé
+
+- La purge automatique et l'effacement sur demande (IT-11) passent par **le même moteur**.
+- Lot borné par passage, reprise au suivant.
+- Une personne dont une donnée doit être conservée (pièce comptable) est effacée partout ailleurs ;
+  ce qui reste est noté avec sa raison et sa propre échéance.
+
+### Journal
+
+- `core` / `privacy_erasure_previewed`, `info` : `subjects`, `rows_to_delete`, `rows_to_anonymise`,
+  `rows_kept`, avec le compte.
+- `core` / `privacy_erasure_done`, `security` : `member_id` ou `user_account_id`, `origin`
+  (`retention` ou `request`), les trois comptes, par module.
+- `core` / `privacy_retention_pass`, `info` : `erased`, `skipped`, `remaining`. Une ligne par passe
+  qui a effacé quelque chose.
+- `core` / `privacy_erasure_failed`, `error` : `member_id`, `module_id`, `error_class`.
+
+### Pièges
+
+- **Une durée vide, nulle ou non numérique placerait la limite au jour même et effacerait tout au
+  passage suivant.** Elle doit retomber sur la valeur par défaut, jamais sur zéro : c'est le défaut
+  que #1442 a corrigé pour Finances.
+- **`ON DELETE CASCADE`** peut emporter plus que prévu. Chaque cascade touchée a son test sur le
+  moteur de production.
+- **Les fichiers chiffrés ne se suppriment pas dans la transaction.** Un fichier supprimé avant un
+  rollback laisserait une ligne restaurée qui pointe dans le vide. La transaction supprime les
+  lignes et **note les fichiers à supprimer** ; ils le sont après le commit. Une suppression de
+  fichier qui échoue reste notée, est reprise au passage suivant et journalisée : un fichier
+  orphelin est une donnée personnelle encore sur le disque. Un test fait échouer la transaction
+  (rien n'est perdu) et un autre la suppression du fichier (elle est reprise).
+- **Un membre qui revient** après avoir été effacé est une nouvelle personne. Le dire dans l'aide.
+- Ne jamais écrire un nom dans le journal pour dire qui a été effacé.
+
+---
+
+## IT-05 — La notice courte
+
+**Validation du mainteneur** sur les points « À faire valider » avant la fusion.
+
+### À faire
+
+- **La notice** devient un gabarit rempli par le site : nom de l'unité, adresse de contact, modules
+  actifs, sous-traitants réels (`SubProcessorProvider`, plus l'hébergeur et le relais d'envoi
+  déclarés par le cœur), durées lues dans les déclarations de l'IT-02, et, si l'unité en a
+  désigné un, les coordonnées de son délégué à la protection des données : un champ facultatif de
+  la page de configuration RGPD, vide par défaut ; vide, la notice n'en dit rien. Texte de départ
+  en fin de fichier. `RgpdContentService::getDefaultContent()` la rend.
+- **Elle se suffit à elle-même.** Toutes les durées obligatoires y figurent ; aucune n'est renvoyée
+  à un fichier externe.
+- **Le détail déménage dans le dépôt** : `modules/<id>/PRIVACY.md` pour chaque module,
+  `docs/privacy/core.md` pour le cœur, `docs/privacy/README.md` comme sommaire. Premier temps :
+  **déplacement à l'identique** du contenu de chaque section de la page actuelle. Seuls les
+  passages qui contredisent une décision sont corrigés.
+- **Le lien de la notice** vers le sommaire vise la version installée (l'étiquette de version du
+  dépôt), avec une phrase qui dit que ce document décrit le logiciel, tous modules confondus.
+- **Le prompt est réduit dans la même PR** : il ne peut pas survivre au fichier qu'il embarque. Il
+  part de la notice et des faits déclarés, et tombe à une dizaine de règles : nommer l'unité comme
+  responsable, garder chaque mention obligatoire, n'ajouter aucun détail d'implémentation, suivre
+  les instructions de l'administrateur, produire du HTML propre. Les règles 2, 4, 7, 12, 13, 16 et
+  les règles par module disparaissent. Ferme **#616**.
+- **Les tests suivent le contenu.** Les assertions des `*RgpdCoverageTest` sur la page visent le
+  `PRIVACY.md` du module ; celles sur une règle du prompt disparaissent avec la règle.
+  `EncryptedCoreColumnsAreAccountedForTest` garde son fil, son message renvoie à la déclaration du
+  module. `ExternalSourcesAreRegisteredTest` lit la notice et les fichiers.
+  `CrossReferenceResolutionRatchetTest` : les renvois du code vers une section numérotée de la page sont mis à jour.
+- **Les règles du dépôt** : les deux sections RGPD d'AGENTS.md, `docs/module-development.md`,
+  ARCHITECTURE.md §8.7ter.
+
+### Décidé
+
+- La notice rendue avec **tous** les modules actifs reste sous **1 500 mots**. Un test le garde :
+  c'est le garde-fou contre le regonflement.
+- Une ligne propre à un module n'apparaît que si le module est actif.
+- Le paragraphe des transferts hors Europe se déduit de la liste réelle des sous-traitants. La
+  phrase sur les notifications n'apparaît que si elles sont actives, et la première variante ne
+  dit jamais « aucun transfert » : avec des notifications actives, elle se contredirait.
+- À la mise à jour, une installation en mode `default` voit la nouvelle notice ; un texte `custom`
+  ou `ai` enregistré n'est pas touché, et la page de configuration signale la refonte.
+- Les modes existent encore à cette itération ; ils disparaissent à l'IT-07.
+
+### Tests à ajouter
+
+- la taille ; une assertion par mention obligatoire du tableau des articles 13 et 14 ;
+- un module inactif n'apparaît pas ; avec et sans sous-traitant hors Europe, le paragraphe dit vrai ;
+- chaque durée affichée vient d'une déclaration ;
+- le lien vise la version installée ;
+- un texte `custom` existant survit à la mise à jour.
+
+### Pièges
+
+- **Un build de développement** n'a pas d'étiquette de version, et `/api/version` cache exprès son
+  commit (#1271). Le lien vise alors la branche principale ; il n'expose jamais le commit.
+- **La date de « dernière mise à jour »** est aujourd'hui la date du déploiement. Elle n'est
+  corrigée qu'à l'IT-06 ; ne pas inventer ici un mécanisme intermédiaire.
+- **« Les versions précédentes restent consultables »** n'est vrai qu'à partir de l'IT-06, qui
+  les archive et crée `/rgpd/{version}`. Cette phrase n'entre dans la notice qu'à l'IT-06.
+- Ne pas réécrire le contenu des `PRIVACY.md`. C'est un déplacement.
+
+---
+
+## IT-06 — Versions de la politique et prise de connaissance
+
+Reprend les IT-01 à IT-03 de l'ancienne roadmap « acceptations », reformulées.
+
+### À faire
+
+- Table `privacy_policy_versions` : `version CHAR(12)`, `text_hash CHAR(64)` unique,
+  `body_html MEDIUMTEXT`, `created_at`, `created_by_user_account_id` nullable. Insertion seule.
+- `Core\Privacy\PrivacyPolicyService` :
+  - `currentHtml()` : **la seule** lecture du texte en vigueur. Remplace les copies de
+    `PageController::rgpd()` et `RgpdConfigController::index()`.
+  - `current()` : archive si besoin et rend la version en vigueur. **Archivée à la lecture** : le
+    texte arrive par plusieurs portes (notice vivante, enregistrement, IA), une seule passe par un
+    contrôleur.
+  - `find(string $version)`.
+- `GET /rgpd` affiche la version en vigueur ; `GET /rgpd/{version}` affiche la version demandée,
+  404 si elle n'existe pas. La mention « Cette version n'est plus celle en vigueur. » et le lien
+  vers l'actuelle n'apparaissent **que si la version demandée n'est pas la version en vigueur** :
+  celle-ci est archivée elle aussi, et la fiche d'un membre y renvoie.
+- Le hash porte sur le texte **avant** l'injection de la date. La date affichée devient le
+  `created_at` de la version.
+- **La location** : `RentalRequestController::privacyText()` et `privacyVersion()` passent par
+  `PrivacyPolicyService::current()`. Les réservations déjà enregistrées gardent leur hash vide : le
+  dire dans le docblock, ne rien inventer.
+- **Les cases** : « J'ai pris connaissance de la [politique de protection des données] » aux trois
+  endroits de `auth/login.html.twig`, et une formulation équivalente dans le formulaire public
+  d'inscription. Les cases restent obligatoires là où elles le sont.
+- **Le vocabulaire technique** : `rgpd_consent`, `hasRgpdConsent()`, `rgpd_accepted` deviennent
+  des noms de prise de connaissance (`policy_acknowledged`…).
+- Table `privacy_policy_acknowledgements` : `user_account_id` nullable, `email_encrypted`,
+  `email_blind_index` (domaine `email`), `policy_version`, `acknowledged_at`.
+- **Enregistrée quand la session s'ouvre**, pour les trois méthodes. Pour le lien par e-mail, la
+  version cochée voyage dans la ligne `magic_links` jusqu'à l'ouverture de la session.
+- Carte « Protection des données » sur la fiche d'un membre (`admin/members/show.html.twig`) :
+  dernière prise de connaissance, version, lien vers `/rgpd/{version}`.
+
+### Décidé
+
+- **Une version périmée ne bloque pas la connexion.** La case porte la version affichée ; c'est
+  celle-là qui est enregistrée.
+- **Ni liste filtrable, ni e-mail de rappel, ni état « à jour / en retard ».**
+- Un changement de faits de la notice vivante crée une version, et ne demande rien à personne.
+- Rétention : la dernière prise de connaissance de chaque adresse est gardée tant qu'un membre de
+  l'année en cours y est rattaché ; l'historique au-delà de trois ans est purgé. Les versions de la
+  politique sont gardées tant qu'une prise de connaissance ou une réservation les cite.
+- Ces deux tables entrent dans les déclarations de l'IT-02 et dans l'effacement de l'IT-04.
+
+### Journal
+
+- `core` / `privacy_policy_version_created`, `info` : `version`, `origin` (`notice`, `edit`, `ai`).
+- Pas de ligne par prise de connaissance : ce serait une ligne par connexion, et la table la porte.
+
+### Pièges
+
+- **La notice vivante change quand un module est activé.** Archiver à la lecture suffit, mais deux
+  requêtes simultanées peuvent archiver le même texte : insérer sur l'index unique, rattraper le
+  23000, relire la ligne gagnante. Test sur le moteur de production.
+- Le rendu de la notice ne doit rien contenir de variable d'une requête à l'autre (date, jeton),
+  sinon chaque lecture crée une version.
+
+---
+
+## IT-07 — L'espace Configuration › RGPD et la personnalisation par IA
+
+### À faire
+
+- Rail `partials/page_picker.html.twig`, comme `modules/finance/views/_nav.html.twig`. Une sous-page
+  à cette itération, **Politique** ; les suivantes s'y ajoutent (Registre à l'IT-08, Demandes à
+  l'IT-10). Toutes les routes `/config/rgpd/*` restent `superadmin`.
+- **Suppression des modes.** `rgpd_generation_mode` disparaît. La page affiche le document courant :
+  la notice vivante, ou le texte de l'unité si elle l'a modifiée, avec une mention claire de l'état.
+- **Réinitialiser** supprime le texte de l'unité et revient à la notice vivante.
+- **Personnaliser avec l'IA**, quand l'IA est disponible : part de la notice vivante, des faits
+  déclarés et des instructions de l'administrateur ; produit un brouillon présenté **à côté** du
+  texte courant ; rien n'est publié avant « Enregistrer ».
+- La génération reste une tâche de fond (`RgpdGenerationRunner`, ARCHITECTURE.md §8.7ter), et le
+  garde `hasClearControllerDesignation()` est conservé.
+- Reprise des installations : `default` devient « notice vivante » ; `custom` et `ai` deviennent
+  « texte de l'unité », inchangé.
+- L'aide de la sous-page.
+
+### Décidé
+
+- Sans IA, la page reste pleinement utilisable : notice vivante, puis édition à la main.
+- Le résultat de l'IA est un texte comme un autre : il devient le texte de l'unité, et cesse donc
+  d'être vivant. La page le dit avant l'enregistrement.
+- **Quand les faits changent sous un texte modifié** (module activé, nouveau sous-traitant), un
+  point d'attention invite à revoir la politique. Le texte n'est jamais modifié automatiquement.
+- Une génération vise la taille de la notice ; au-delà d'un plafond, le brouillon est signalé.
+
+### Pièges
+
+- Le prompt réduit à l'IT-05 ne doit pas regrossir ici. Un test compte ses mots.
+- Les instructions de l'administrateur priment sur le texte de départ, pas sur les mentions
+  obligatoires.
+
+---
+
+## IT-08 — Le registre
+
+### À faire
+
+- Sous-page **Registre** : les traitements déclarés par le cœur et les modules actifs (IT-02), plus
+  ceux de l'unité.
+- Tables du cœur pour les **compléments** de l'unité à un traitement déclaré, et pour les
+  **traitements propres à l'unité** (un stockage partagé, un fichier papier, un service externe).
+- Exports : **Excel** (format principal, par `TabularSpreadsheet`) et **PDF** (photographie datée).
+
+### Décidé
+
+- Ce que le site sait n'est pas modifiable ; l'unité ajoute, elle ne corrige pas une déclaration.
+- Le registre vivant dans le site est la source de vérité ; le PDF ne l'est pas.
+- Le registre n'est pas public.
+
+### Pièges
+
+- Un texte saisi par l'unité peut nommer une personne. Il est chiffré au repos et n'entre jamais
+  dans le journal.
+- Export Excel : SECURITY.md §23 (injection de formules).
+
+---
+
+## IT-09 — Revue annuelle et lien registre → politique
+
+### À faire
+
+- Point d'attention annuel « Revoir le registre et la politique RGPD », par
+  `Core\Attention\AttentionPointProvider`. Janvier par défaut ; le mois est un réglage ordinaire de
+  la page Paramètres. Il reste affiché jusqu'à la confirmation de l'année.
+- Dans l'espace RGPD : la date de la dernière revue, et une confirmation explicite, « Le registre
+  des activités de traitement et la politique RGPD ont été revus et, si nécessaire, mis à jour. »
+- Quand un ajout ou une modification du registre touche une finalité, une catégorie de données, un
+  destinataire, un transfert ou une durée, un point d'attention invite à revoir la politique, en
+  citant ce qui a changé.
+
+### Décidé
+
+- Aucune modification ni publication automatique de la politique. Aucun e-mail.
+- La confirmation garde sa date et son auteur.
+
+### Journal
+
+- `core` / `privacy_review_confirmed`, `info` : `year`, avec le compte.
+
+---
+
+## IT-10 — Les demandes
+
+### À faire
+
+- Sous-page **Demandes** : créer et suivre une demande reçue par un autre canal.
+- Pour chaque demande : la personne concernée (un membre, un compte, ou une adresse), le demandeur
+  s'il diffère, le type (accès, effacement, rectification, opposition, limitation, portabilité), la
+  date de réception, l'échéance à un mois, la prolongation éventuelle de deux mois avec sa date
+  d'information, le statut, des notes de suivi.
+- Un point d'attention quand une échéance approche ou est dépassée.
+
+### Décidé
+
+- Le contenu d'une demande est chiffré au repos.
+- Une demande de rectification renvoie aux écrans existants et à Desk ; elle n'a pas d'outil propre.
+- Rétention des demandes closes : la durée fixée à l'IT-01, pour pouvoir prouver qu'on a répondu.
+
+### Journal
+
+- `core` / `privacy_request_created`, `privacy_request_status_changed`, `info` : `request_id`,
+  `type`, `status`, avec le compte. Ni nom, ni adresse, ni note.
+
+---
+
+## IT-11 — Copie des données et effacement sur demande
+
+### À faire
+
+- Depuis une demande d'accès : préparer le dossier par la capacité 2 du contrat. Un écran de
+  **relecture** montre chaque bloc et permet d'en écarter un ou de masquer un passage qui concerne
+  un tiers.
+- Le dossier final : un **ZIP chiffré**, avec un document lisible, les données structurées (CSV ou
+  JSON) et les pièces. Le mot de passe est affiché à part, pour être transmis par un autre canal.
+- Génération en tâche de fond ; archive temporaire, supprimée après téléchargement ou après un
+  délai court.
+- Depuis une demande d'effacement : l'aperçu puis l'exécution, par le moteur de l'IT-04.
+
+### Décidé
+
+- Les notes internes sur un membre ne sont pas exclues d'office d'une demande d'accès.
+- L'effacement sur demande exige une confirmation renforcée, qui cite les comptes de l'aperçu.
+- Une demande d'effacement d'un membre encore actif est possible, et l'écran dit ce qu'elle
+  implique : le prochain import Desk le recréera s'il y figure toujours.
+
+### Journal
+
+- `core` / `privacy_export_prepared`, `privacy_export_downloaded`, `security` : `request_id`, avec
+  le compte.
+- L'effacement écrit les lignes de l'IT-04, avec `origin: request` et `request_id`.
+
+### Pièges
+
+- **Le chiffrement du ZIP dépend de l'hébergeur.** `Core\Maintenance\BackupPasswords` connaît le
+  cas d'un libzip qui ne sait pas chiffrer. Ici il n'y a pas de repli en clair : sans chiffrement,
+  l'export est refusé avec un message.
+- L'archive ne doit jamais être servie depuis une adresse publique, ni survivre à la demande.
+- Le dossier d'un parent ne contient pas les données de ses enfants, sauf demande faite pour eux.
+
+---
+
+## IT-12 — Règles, documentation et clôture
+
+### À faire
+
+- AGENTS.md : la règle finale. Obligatoire, la déclaration du module ; le `PRIVACY.md` quand il y a
+  quelque chose à expliquer ; la notice seulement pour une nouvelle catégorie. Dire que la notice
+  ne doit pas regrossir, et nommer le test qui la garde.
+- `docs/module-development.md`, ARCHITECTURE.md, SECURITY.md, l'aide.
+- Relire la notice contre le registre : chaque durée, chaque destinataire, chaque base légale.
+- Supprimer ce qui ne sert plus : l'ancien fichier `rgpd_default.html` s'il en reste une trace, les
+  réglages des modes.
+
+---
+
+## Récapitulatif
+
+| # | Itération | Schéma | Risque |
+|---|---|---|---|
+| IT-01 | Inventaire et analyse | — | décisions ; **validation du mainteneur** |
+| IT-02 | Contrat RGPD des modules | — | moyen : la forme engage 28 modules |
+| IT-03 | Les modules répondent | — | volume |
+| IT-04 | Effacement et purge | agrégats, réglage | **élevé : suppression de données** |
+| IT-05 | Notice courte | — | moyen : 280 assertions à déplacer ; **validation du mainteneur** |
+| IT-06 | Versions et prise de connaissance | deux tables, `magic_links` | moyen : touche la connexion de tous |
+| IT-07 | Espace RGPD et IA | réglages | faible |
+| IT-08 | Registre | deux tables | faible |
+| IT-09 | Revue annuelle | réglages | faible |
+| IT-10 | Demandes | une table | faible |
+| IT-11 | Copie et effacement sur demande | — | **élevé : données d'une personne hors du site** |
+| IT-12 | Règles et clôture | — | faible |
+
+**Le prix de cet ordre.** La page actuelle, avec ses mentions fausses, reste en ligne jusqu'à
+l'IT-05, donc pendant une analyse et un passage sur chaque module. C'est accepté parce que les
+installations sont en test. Si une unité entre en production avant l'IT-05, livrer d'abord la
+notice, avec pour les anciens membres la phrase « conservées tant que l'unité ne les supprime
+pas ; effacées sur demande ».
+
+---
+
+## À faire valider avant la fusion de l'IT-05
+
+1. Le statut de l'unité (association de fait ou ASBL) et son rapport à la fédération pour les
+   données venues de Desk : responsables distincts, ou conjoints au sens de l'article 26.
+2. La base légale des photos, au regard de ce que la fédération fait signer.
+3. Qu'aucun refus d'inscription n'est automatique (`AutomaticAcceptancePolicy` n'accepte que).
+4. L'âge de 13 ans pour la création d'un compte par un enfant (loi du 30 juillet 2018, article 7).
+5. Une relecture d'ensemble par un juriste ou par la fédération, qui a peut-être un modèle pour
+   ses unités.
+
+---
+
+## Texte de départ de la notice
+
+Les passages entre crochets sont remplis par le site. Une ligne marquée « si actif » n'apparaît que
+si le module l'est. Les durées sont celles de la page actuelle : l'IT-01 les recoupe une à une.
+
+> **Protection de vos données personnelles**
+> *Dernière mise à jour : [date de la version]*
+>
+> **1. Qui est responsable de vos données**
+> L'unité scoute [nom de l'unité], affiliée à la fédération Les Scouts ASBL et représentée par son
+> Staff d'unité, est responsable du traitement de vos données sur ce site.
+> Pour toute question ou pour exercer vos droits : [adresse de contact].
+> [si l'unité a désigné un délégué à la protection des données : ses coordonnées. Sinon, la
+> notice n'en dit rien : la mention n'est due que s'il y en a un.]
+>
+> **2. D'où viennent vos données**
+> - De Desk, la plateforme de la fédération, où l'unité inscrit ses membres : identité,
+>   coordonnées, section, fonction. La fédération les traite selon [sa propre politique].
+> - De vous, quand vous créez un compte, remplissez un formulaire ou complétez votre espace
+>   personnel.
+> - De l'usage du site : connexions et actions sensibles, pour la sécurité.
+>
+> **3. Pourquoi nous les utilisons**
+>
+> | Finalité | Données | Base légale |
+> |---|---|---|
+> | Gérer l'unité : membres, sections, présences | Identité, coordonnées, date de naissance, section, fonction | Intérêt légitime de l'unité à organiser ses activités |
+> | Vous donner accès au site | Adresse e-mail, mot de passe ou clé d'accès | Intérêt légitime |
+> | Communiquer avec les familles | Adresse e-mail, téléphone | Intérêt légitime ; vous pouvez vous désinscrire des envois groupés |
+> | Traiter une demande d'inscription (si actif) | Identité de l'enfant et des parents, coordonnées | Mesures prises à votre demande avant l'inscription |
+> | Percevoir les cotisations et les paiements (si actif) | Identité, montants, références de paiement | Intérêt légitime ; obligations comptables |
+> | Louer nos locaux (si actif) | Identité et coordonnées du locataire, contrat, paiements | Exécution du contrat ; obligations comptables |
+> | Conserver une fiche santé (si actif) | Allergies, traitements, personnes à prévenir, médecin | Votre consentement explicite |
+> | Partager les photos des activités dans des espaces réservés (si actif) | Photos et vidéos | Intérêt légitime ; vous pouvez vous y opposer ou demander un retrait |
+> | Publier une photo publiquement | Photos | Votre accord |
+> | Protéger le site | Adresse IP, journal des actions sensibles | Intérêt légitime |
+>
+> **4. Ce qui est obligatoire**
+> L'identité et les coordonnées sont nécessaires pour inscrire un membre. La fiche santé, la photo
+> de compte, la signature enregistrée et les notifications sont facultatives : le site fonctionne
+> sans elles.
+>
+> **5. Enfants**
+> La plupart des membres sont mineurs. Leurs données sont fournies par leurs parents ou
+> représentants légaux, qui exercent leurs droits pour eux. À partir de 13 ans, un enfant peut
+> créer son propre compte.
+>
+> **6. Qui reçoit vos données**
+> - Les animateurs et le Staff d'unité, selon leur rôle : un animateur voit sa section, un
+>   trésorier les comptes dont il a la charge.
+> - La fédération Les Scouts, pour l'affiliation et l'assurance.
+> - Nos prestataires techniques, qui agissent sur nos instructions : [liste réelle des
+>   sous-traitants configurés].
+>
+> Vos données ne sont ni vendues ni utilisées à des fins publicitaires.
+>
+> **7. Hors de l'Union européenne**
+> [Nos prestataires traitent vos données dans l'Espace économique européen.]
+> [ou : Certaines données sont traitées aux États-Unis par [prestataire]. Ces transferts sont
+> encadrés par les clauses contractuelles types de la Commission européenne ou par le cadre de
+> protection des données UE–États-Unis. Vous pouvez en demander une copie à l'adresse ci-dessus.]
+> [si les notifications sont actives : Si vous activez les notifications sur votre appareil,
+> elles transitent, chiffrées, par le service de votre navigateur (Google, Apple ou Mozilla), qui
+> peut se trouver hors d'Europe.]
+>
+> **8. Combien de temps**
+>
+> | Données | Durée |
+> |---|---|
+> | Fiche d'un membre | Tant qu'il est membre, puis [durée réglée] après son départ ; elle est alors effacée, et seules des statistiques anonymes sont gardées, hors les pièces comptables citées plus bas |
+> | Compte | Tant qu'il est utilisé ; supprimé sur demande |
+> | Demande d'inscription (si actif) | 2 ans |
+> | Fiche santé (si actif) | 18 mois sans usage, ou dès que vous l'effacez |
+> | Pièces comptables, locations (si actif) | 7 ans après la clôture de l'exercice |
+> | Messages et discussions (si actif) | 24 mois après la dernière activité |
+> | Photos des activités (si actif) | [règle déclarée par le module] |
+> | Journal de sécurité | 2 ans |
+> | Liens de connexion | 15 minutes |
+> | Sauvegardes | [durée de rétention des sauvegardes] ; une donnée effacée y subsiste jusque-là |
+>
+> **9. Décisions automatisées**
+> Si l'unité l'active, le site peut accepter automatiquement une demande d'inscription qui remplit
+> les critères. Il ne refuse jamais automatiquement : un refus est toujours décidé par une
+> personne. Quand une intelligence artificielle est utilisée, elle propose et une personne décide.
+>
+> **10. Sécurité**
+> Les données personnelles sont chiffrées dans la base de données, les échanges avec le site sont
+> chiffrés, et l'accès dépend du rôle de chacun. En cas de violation de données devant être
+> notifiée, l'unité en informe l'Autorité de protection des données dans les meilleurs délais et,
+> si possible, dans les 72 heures après en avoir pris connaissance.
+>
+> **11. Vos droits**
+> Vous pouvez à tout moment obtenir une copie de vos données, les faire corriger ou effacer, en
+> limiter l'usage ou vous y opposer, les recevoir dans un format réutilisable, et retirer un
+> consentement que vous avez donné.
+> Écrivez à [adresse de contact]. Nous répondons dans un délai d'un mois, qui peut être prolongé de
+> deux mois si la demande est complexe ; nous vous en informons alors.
+> Si vous estimez que vos droits ne sont pas respectés, vous pouvez introduire une réclamation
+> auprès de l'Autorité de protection des données, rue de la Presse 35, 1000 Bruxelles,
+> www.autoriteprotectiondonnees.be.
+>
+> **12. Cookies**
+> Le site utilise des cookies nécessaires à son fonctionnement. Les autres ne sont déposés qu'avec
+> votre accord. La liste et vos choix se trouvent sur [la page des préférences cookies].
+>
+> **13. Pour aller plus loin**
+> Le fonctionnement détaillé du logiciel, tous modules confondus, est documenté publiquement :
+> [lien vers le sommaire, à la version installée]. Cette page est mise à jour quand nos pratiques
+> changent. [à partir de l'IT-06 : Les versions précédentes restent consultables.]
+
+---
+
+## Clôture
+
+**Dès que ce fichier est fusionné sur `main` et que #1672 y renvoie** :
+
+- Fermer **#724**, **#740** et **#1471** comme remplacés par #1672. Leur contenu est repris ici :
+  #724 dans les IT-05 à IT-11, #740 dans les IT-01, IT-04 et IT-11, #1471 dans l'IT-04.
+- L'ancienne roadmap `CHANTIER-rgpd-acceptations.md` et sa maquette sont supprimées par la PR qui
+  ajoute ce fichier. #626 est déjà fermé.
+
+**À la fin de l'IT-05** : fermer **#616**.
+
+**À la fin de l'IT-12, et pas avant** : fermer **#1672**.
+
+Ce chantier écarte délibérément deux choses que les tickets remplacés demandaient ou supposaient,
+et qui deviennent des tickets à part si elles sont souhaitées : le suivi par membre des prises de
+connaissance sous forme de liste filtrable avec rappel par e-mail (#626), et une case de droit à
+l'image dans le formulaire d'inscription.
