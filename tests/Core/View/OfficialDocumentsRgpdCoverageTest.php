@@ -272,7 +272,13 @@ final class OfficialDocumentsRgpdCoverageTest extends TestCase
             'pour le seul pré-remplissage de l\'autorisation parentale, qui ne conserve aucune donnée',
             $section
         );
-        $this->assertStringNotContainsString('Base légale** : Intérêt légitime', $section);
+        // The notice is HTML: read what a family reads, not the markup around it.
+        $this->assertStringNotContainsString(
+            'Base légale : Intérêt légitime (fournir à une famille',
+            (string) preg_replace('/\s+/u', ' ', strip_tags($section))
+        );
+        // The sheets that predate the box are disclosed, not left implied.
+        $this->assertStringContainsString('enregistrées avant l\'introduction de cette case', $section);
         $this->assertStringContainsString('jamais cochée d\'avance', $section);
         $this->assertStringContainsString('rien n\'est enregistré', $section);
     }
@@ -284,5 +290,6 @@ final class OfficialDocumentsRgpdCoverageTest extends TestCase
         $this->assertStringContainsString('jamais sur l\'intérêt légitime', $section);
         $this->assertStringContainsString('art. 9.2.a', $section);
         $this->assertStringContainsString('jamais cochée d\'avance', $section);
+        $this->assertStringContainsString('avant l\'introduction de la case', $section);
     }
 }

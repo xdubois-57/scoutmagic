@@ -669,6 +669,36 @@ final class HealthSheetControllerTest extends TestCase
         $this->assertSame('Arachides', $context['sheet']['allergies'], 'what was typed is not lost');
     }
 
+    /**
+     * Another request created the sheet between the refused save and the
+     * screen: the box stays, because it carries the reason for the 422.
+     */
+    public function testTheBoxStaysWhenARefusedSaveRacesASheetCreatedMeanwhile(): void
+    {
+        $token = $this->signIn();
+        $this->memberService->method('canAccess')->willReturn(true);
+        $this->memberService->method('getMemberProfile')->willReturn(self::profile());
+        $this->repository->method('replace')->willReturn(false);
+        $this->repository->method('exists')->willReturn(true);
+
+        $context = null;
+        $this->twig->method('render')->willReturnCallback(
+            static function (string $template, array $given) use (&$context): string {
+                $context = $given;
+
+                return '<html></html>';
+            }
+        );
+
+        $this->controller->save(
+            new Request('POST', '/members/7/fiche-sante', [], ['_csrf_token' => $token], [], []),
+            ['id' => '7']
+        );
+
+        $this->assertTrue($context['needs_consent']);
+        $this->assertTrue($context['consent_missing']);
+    }
+
     /** Any other value than the box's own is not a consent: it is `1` or nothing. */
     public function testOnlyTheBoxItselfCountsAsTheConsent(): void
     {

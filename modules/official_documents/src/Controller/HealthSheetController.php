@@ -277,7 +277,10 @@ class HealthSheetController extends AbstractController
             'last_used_at' => $this->sheets->lastUsedAt($member->memberId),
             // The box is asked for while there is no sheet to keep: first
             // save, or the first one after « Tout effacer » or the purge.
-            'needs_consent' => !$this->sheets->hasSheet($member->memberId),
+            // Always when a save was just refused for lack of it: a sheet
+            // another request created in between must not take the box, and
+            // with it the reason for the 422, off the screen.
+            'needs_consent' => $consentMissing || !$this->sheets->hasSheet($member->memberId),
             'consent_missing' => $consentMissing,
             'consent_given_at' => $this->sheets->consentGivenAt($member->memberId),
             'retention_months' => $this->sheets->retentionMonths(),

@@ -118,14 +118,17 @@ test('the health sheet shows the details of an OUI only, keeps what was typed, a
     // box is, and what was answered is still in the form.
     await page.getByRole('button', { name: 'Enregistrer' }).click();
     await expect(page.getByText('La fiche n\'a pas été enregistrée')).toBeVisible();
-    await expect(page.locator('#health-sheet-consent-box')).not.toBeChecked();
+    await expect(page.getByRole('checkbox', { name: /J'accepte que ce site conserve/ })).not.toBeChecked();
     await page.getByRole('button', { name: 'Informations confidentielles concernant la santé de la personne' }).click();
     await expect(page.locator('#allergic'), 'a refused save keeps what was answered').toHaveValue('no');
 
-    await page.locator('#health-sheet-consent-box').check();
+    await page.getByRole('checkbox', { name: /J'accepte que ce site conserve/ }).check();
     await page.getByRole('button', { name: 'Enregistrer' }).click();
     await expect(page.getByText('Fiche santé enregistrée.')).toBeVisible();
-    await expect(page.locator('#health-sheet-consent-box'), 'the box is gone once the sheet exists').toHaveCount(0);
+    await expect(
+        page.getByRole('checkbox', { name: /J'accepte que ce site conserve/ }),
+        'the box is gone once the sheet exists'
+    ).toHaveCount(0);
     await page.getByRole('button', { name: 'Informations confidentielles concernant la santé de la personne' }).click();
 
     await expect(page.locator('#allergic'), 'a saved NON reopens as NON, not as « Non précisé »').toHaveValue('no');
