@@ -336,6 +336,69 @@ describe('finance-accounts.js: saving an account', () => {
     });
 });
 
+describe('finance-accounts.js: changing bank details (issue #1544)', () => {
+    const confirmRequired = () => jsonResponse(
+        {
+            success: false,
+            confirm_required: true,
+            open_payment_requests: 3,
+            error: 'Ce compte a 3 demande(s) de paiement encore ouverte(s).',
+        },
+        { ok: false, status: 409 }
+    );
+
+    it('asks once more when payment requests are open, then resends with the confirmation', async () => {
+        await boot();
+        editBtn(7).click();
+        el('account-iban').value = 'BE71 0961 2345 6769';
+
+        fetch.mockReturnValueOnce(confirmRequired()).mockReturnValueOnce(jsonResponse({ success: true }));
+        submitForm();
+        await settle();
+
+        expect(window.ScoutMagicConfirm.ask).toHaveBeenCalledWith(
+            expect.objectContaining({ message: 'Ce compte a 3 demande(s) de paiement encore ouverte(s).' })
+        );
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(JSON.parse(fetch.mock.calls[0][1].body).confirm_payment_details).toBeUndefined();
+        expect(JSON.parse(fetch.mock.calls[1][1].body).confirm_payment_details).toBe(true);
+        expect(window.location.reload).toHaveBeenCalled();
+    });
+
+    it('sends nothing more when the confirmation is declined', async () => {
+        await boot();
+        editBtn(7).click();
+        window.ScoutMagicConfirm.ask = vi.fn(() => Promise.resolve(false));
+
+        fetch.mockReturnValueOnce(confirmRequired());
+        submitForm();
+        await settle();
+
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(window.location.reload).not.toHaveBeenCalled();
+        expect(submitBtn().disabled).toBe(false);
+    });
+
+    it('offers to log in again when the server asks for a recent login', async () => {
+        await boot();
+        editBtn(7).click();
+
+        fetch.mockReturnValueOnce(jsonResponse(
+            { success: false, error: 'Pour votre sécurité…', reauth_url: '/login?return=%2Fconfig&reauth=1' },
+            { ok: false, status: 403 }
+        ));
+        submitForm();
+        await settle();
+
+        expect(el('account-form-error').textContent).toBe('Pour votre sécurité…');
+        expect(window.ScoutMagicConfirm.ask).toHaveBeenCalledWith(
+            expect.objectContaining({ confirmLabel: 'Me reconnecter' })
+        );
+        await settle();
+        expect(window.location.href).toBe('/login?return=%2Fconfig&reauth=1');
+    });
+});
+
 describe('finance-accounts.js: the activate/deactivate toggle', () => {
     it('deactivates an active account', async () => {
         await boot();

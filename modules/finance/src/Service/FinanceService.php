@@ -533,6 +533,61 @@ class FinanceService
     }
 
     /**
+     * $work holding the account's row — Repository\AccountRepository::
+     * withAccountLocked(), for an update whose comparison, write and
+     * journal line must be one (issue #1544).
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public function withAccountLocked(int $id, callable $work): mixed
+    {
+        return $this->accountRepository->withAccountLocked($id, $work);
+    }
+
+    /**
+     * Whether an update would change where the account's payments go
+     * (issue #1544): its IBAN or its holder, compared normalized, as
+     * updateAccount() would store them. A first IBAN or holder given to a
+     * DRAFT account is its setup, not a change: a draft never asked for a
+     * payment. Any other account counts every difference, an empty value
+     * included — an active account whose IBAN was cleared, or a cash
+     * account turned bank, receives a new IBAN its requests will follow.
+     * Every QR code of a payment request is drawn from the account as it
+     * is when displayed, so a changed IBAN re-routes the requests already
+     * in families' mailboxes.
+     *
+     * @return array{iban: bool, holder: bool}
+     * @throws FinanceException for an unknown account or an invalid IBAN
+     */
+    public function paymentDetailsChanges(int $id, string $accountType, ?string $iban, ?string $holderName): array
+    {
+        $existing = $this->accountRepository->findById($id);
+        if ($existing === null) {
+            throw new FinanceException('Compte introuvable.');
+        }
+        if ($existing->isDefault) {
+            $accountType = $existing->accountType;
+        }
+        [$iban, $holderName] = $this->normalizeBankFields($accountType, $iban, $holderName);
+
+        $oldIban = $existing->iban !== null && $existing->iban !== ''
+            ? IbanNormalizer::normalize($existing->iban)
+            : null;
+        $oldHolder = $existing->holderName !== null && trim($existing->holderName) !== ''
+            ? trim($existing->holderName)
+            : null;
+        $newHolder = $holderName !== null ? trim($holderName) : null;
+        $setup = $existing->status === Account::STATUS_DRAFT;
+
+        return [
+            'iban' => $oldIban !== $iban && !($setup && $oldIban === null),
+            'holder' => $oldHolder !== $newHolder && !($setup && $oldHolder === null),
+        ];
+    }
+
+    /**
      * A draft account activates itself the moment it no longer has
      * anything to wait for: a cash account has no bank details to
      * collect at all, and a bank account is ready as soon as it has both

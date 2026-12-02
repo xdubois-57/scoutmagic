@@ -691,7 +691,7 @@ class PassageControllerTest extends TestCase
         $body = json_decode($response->getBody(), true);
         $this->assertTrue($body['success']);
         $this->assertSame(1, $body['reviewed']);
-        $this->assertSame(['Avec les copains.'], $connector->prompts);
+        $this->assertSame(["<commentaire_famille>\nAvec les copains.\n</commentaire_famille>"], $connector->prompts);
         $this->assertNotNull($this->passageNoteRepository->find($arriving['member_id'], $this->targetYearId));
     }
 

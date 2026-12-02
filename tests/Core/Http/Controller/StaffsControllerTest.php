@@ -1070,6 +1070,7 @@ class StaffsControllerTest extends TestCase
     {
         $branchId = $this->createBranch('LOU', 'Louveteaux', 1);
         $sectionId = $this->createSection('LOU01', $branchId, 'Meute');
+        $this->createMemberInSection($sectionId, 'Alice', 'chief', 'chief@test.be');
         $memberYearId = $this->createMemberInSection($sectionId, 'Élie', 'chief');
         $totems = new \Core\Member\Repository\MemberSectionTotemRepository($this->pdo, $this->encryption);
 
@@ -1092,6 +1093,8 @@ class StaffsControllerTest extends TestCase
         $branchId = $this->createBranch('LOU', 'Louveteaux', 1);
         $meute = $this->createSection('LOU01', $branchId, 'Meute');
         $autre = $this->createSection('LOU02', $branchId, 'Autre meute');
+        $caller = $this->createMemberInSection($meute, 'Alice', 'chief', 'chief@test.be');
+        $this->addFunction($caller, $autre);
         $memberYearId = $this->createMemberInSection($meute, 'Élie', 'chief');
 
         $response = $this->controller->saveSectionTotem($this->sectionTotemRequest($memberYearId, $autre, 'Akela'), []);
@@ -1104,6 +1107,7 @@ class StaffsControllerTest extends TestCase
     {
         $branchId = $this->createBranch('LOU', 'Louveteaux', 1);
         $meute = $this->createSection('LOU01', $branchId, 'Meute');
+        $this->createMemberInSection($meute, 'Alice', 'chief', 'chief@test.be');
         $anime = $this->createMemberInSection($meute, 'Lou', 'identified', 'lou@test.be');
 
         $response = $this->controller->saveSectionTotem($this->sectionTotemRequest($anime, $meute, 'Akela'), []);
@@ -1116,6 +1120,7 @@ class StaffsControllerTest extends TestCase
     {
         $branchId = $this->createBranch('LOU', 'Louveteaux', 1);
         $meute = $this->createSection('LOU01', $branchId, 'Meute');
+        $this->createMemberInSection($meute, 'Alice', 'chief', 'chief@test.be');
         $memberYearId = $this->createMemberInSection($meute, 'Élie', 'chief');
         $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date) VALUES ('2010-2011', '2010-09-01', '2011-08-31')");
         $pastYear = (int) $this->pdo->lastInsertId();
@@ -1125,6 +1130,47 @@ class StaffsControllerTest extends TestCase
 
         $this->assertSame(422, $response->getStatusCode());
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM member_section_totems')->fetchColumn());
+    }
+
+    /**
+     * Issue #1544: a chief of another section can neither set nor clear the
+     * totem of this section's staff, and the page offers no input there.
+     */
+    public function testAChiefOfAnotherSectionCannotSetASectionTotem(): void
+    {
+        $branchId = $this->createBranch('LOU', 'Louveteaux', 1);
+        $meute = $this->createSection('LOU01', $branchId, 'Meute');
+        $autre = $this->createSection('LOU02', $branchId, 'Autre meute');
+        $this->createMemberInSection($autre, 'Alice', 'chief', 'chief@test.be');
+        $memberYearId = $this->createMemberInSection($meute, 'Élie', 'chief');
+        $totems = new \Core\Member\Repository\MemberSectionTotemRepository($this->pdo, $this->encryption);
+        $totems->set($memberYearId, $meute, 'Akela');
+
+        $set = $this->controller->saveSectionTotem($this->sectionTotemRequest($memberYearId, $meute, 'Baloo'), []);
+        $clear = $this->controller->saveSectionTotem($this->sectionTotemRequest($memberYearId, $meute, ''), []);
+
+        $this->assertSame(403, $set->getStatusCode());
+        $this->assertSame(403, $clear->getStatusCode());
+        $this->assertSame([$memberYearId => [$meute => 'Akela']], $totems->forMemberYears([$memberYearId]));
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM event_log')->fetchColumn());
+
+        $body = $this->controller
+            ->index(new Request('GET', '/chefs/staffs', ['section' => (string) $meute], [], [], []), [])
+            ->getBody();
+        $this->assertStringContainsString('Élie (Akela)', $body);
+        $this->assertStringNotContainsString('section-totem-input', $body, 'no input that could only be refused');
+    }
+
+    /** A chef d'unité (admin) animates every section, as everywhere on this page. */
+    public function testAChefDUniteSetsASectionTotemInAnySection(): void
+    {
+        AuthSession::login(3, 'admin@test.be', 'admin');
+        $meute = $this->createSection('LOU01', $this->createBranch('LOU', 'Louveteaux', 1), 'Meute');
+        $memberYearId = $this->createMemberInSection($meute, 'Élie', 'chief');
+
+        $response = $this->controller->saveSectionTotem($this->sectionTotemRequest($memberYearId, $meute, 'Akela'), []);
+
+        $this->assertSame(200, $response->getStatusCode());
     }
 
     public function testSaveSectionTotemRefusesATooLongTotemAndABadToken(): void
@@ -1147,6 +1193,7 @@ class StaffsControllerTest extends TestCase
     {
         $branchId = $this->createBranch('LOU', 'Louveteaux', 1);
         $sectionId = $this->createSection('LOU01', $branchId, 'Meute');
+        $this->createMemberInSection($sectionId, 'Alice', 'chief', 'chief@test.be');
         $memberYearId = $this->createMemberInSection($sectionId, 'Élie', 'chief');
         (new \Core\Member\Repository\MemberSectionTotemRepository($this->pdo, $this->encryption))->set($memberYearId, $sectionId, 'Akela');
 

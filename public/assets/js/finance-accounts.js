@@ -151,14 +151,55 @@
         );
         await api.withDisabled(submitBtn, async () => {
             var res = await api.postJson('/config/finance/accounts', payload);
+            // A change of IBAN or holder on an account with payment
+            // requests still open (issue #1544): their QR codes follow the
+            // account, even in mails already sent, so the server asks once
+            // more before saving.
+            if (res.data?.confirm_required) {
+                var confirmed = await window.ScoutMagicConfirm.ask({
+                    title: 'Changer les coordonnées bancaires ?',
+                    message: res.data.error,
+                    confirmLabel: 'Changer quand même'
+                });
+                if (!confirmed) {
+                    return;
+                }
+                payload.confirm_payment_details = true;
+                res = await api.postJson('/config/finance/accounts', payload);
+            }
             if (res.data?.success) {
                 window.location.reload();
-            } else {
-                errorBox.textContent = errorMessage(res);
-                errorBox.classList.remove('d-none');
+                return;
             }
+            errorBox.textContent = errorMessage(res);
+            errorBox.classList.remove('d-none');
+            offerReauthentication(res.data);
         });
     });
+
+    /**
+     * A change of IBAN or holder asks for a recent login (issue #1544): the
+     * server answers `{error, reauth_url}`. The error box already says why;
+     * this offers to go and log in again — the account-passkeys.js pattern.
+     *
+     * @param {any} data
+     */
+    function offerReauthentication(data) {
+        var url = data?.reauth_url;
+        if (typeof url !== 'string' || !url.startsWith('/login?')) {
+            return;
+        }
+        void window.ScoutMagicConfirm.ask({
+            title: 'Confirmez votre identité',
+            message: data.error || 'Pour votre sécurité, confirmez votre identité en vous reconnectant.',
+            confirmLabel: 'Me reconnecter',
+            variant: 'primary'
+        }).then(function (confirmed) {
+            if (confirmed) {
+                window.location.href = url;
+            }
+        });
+    }
 
     /**
      * @param {string} action

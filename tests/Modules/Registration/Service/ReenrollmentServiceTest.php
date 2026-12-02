@@ -171,6 +171,47 @@ class ReenrollmentServiceTest extends TestCase
         );
     }
 
+    /**
+     * The service's own backstop (issue #1544): a caller that skipped the
+     * controller's French refusal still cannot store an over-long comment
+     * or friend name, and nothing is written. The limits themselves pass.
+     */
+    public function testAnOverLongCommentOrFriendNameIsRefusedByTheServiceItself(): void
+    {
+        $memberId = $this->members['Sacha Petit'];
+        $tooLong = [
+            [str_repeat('a', ReenrollmentService::FAMILY_COMMENT_MAX_LENGTH + 1), []],
+            ['Avis.', [str_repeat('b', ReenrollmentService::FRIEND_NAME_MAX_LENGTH + 1)]],
+        ];
+        foreach ($tooLong as [$comment, $friends]) {
+            try {
+                $this->service->recordAnswer(
+                    $memberId,
+                    $this->targetYearId,
+                    'reenrolled',
+                    $this->sectionId,
+                    $comment,
+                    $friends,
+                    $this->currentYearId
+                );
+                $this->fail('an over-long value is refused');
+            } catch (\InvalidArgumentException) {
+            }
+        }
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM registration_reenrollments')->fetchColumn());
+
+        $answer = $this->service->recordAnswer(
+            $memberId,
+            $this->targetYearId,
+            'reenrolled',
+            $this->sectionId,
+            str_repeat('é', ReenrollmentService::FAMILY_COMMENT_MAX_LENGTH),
+            [str_repeat('é', ReenrollmentService::FRIEND_NAME_MAX_LENGTH)],
+            $this->currentYearId
+        );
+        $this->assertSame(ReenrollmentService::FAMILY_COMMENT_MAX_LENGTH, mb_strlen((string) $answer->familyComment));
+    }
+
     public function testAFamilyWhoIsLeavingIsNotAskedWhereOrWithWhom(): void
     {
         $answer = $this->service->recordAnswer(
