@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\News\Service;
 
+use Core\Journal\JournalService;
 use Core\Mail\MailService;
 use Core\Mail\Template\EmailTemplateRenderer;
 use Modules\News\Repository\ArticleRepository;
@@ -42,13 +43,37 @@ class DigestService
         private MailService $mailService,
         private EmailTemplateRenderer $emailTemplateRenderer,
         private string $siteName,
-        private string $baseUrl
+        private string $baseUrl,
+        private ?JournalService $journal = null
     ) {
     }
 
+    /**
+     * Mails every form's digest, one form at a time.
+     *
+     * **A refused send costs that form its digest, not the others theirs**
+     * (issue #1446). A recipient the relay refuses is not queued for later,
+     * `MailService::send()` raises — and the loop used to leave with it, so
+     * the forms after the failing one were never looked at, the task ended
+     * failed and, since it re-armed after this call, never ran again until
+     * somebody opened the management page. Now each send is its own
+     * `try`: the failure is counted, the form is NOT marked as sent (its
+     * responses go out in the next digest, with the ones that come after),
+     * and the next form is taken.
+     *
+     * Journaled, with no address and no article title:
+     * `digest_email_failed` (`warning`, the form and the class of the
+     * error) for each form that failed, and one `digest_pass_summary`
+     * (`info`) when at least one digest was due.
+     */
     public function sendPendingDigests(): void
     {
+        $forms = 0;
+        $sent = 0;
+        $failed = 0;
+
         foreach ($this->formRepository->findAllWithDigestEmail() as $form) {
+            $forms++;
             // '1970-01-01' (not $form->createdAt) as the first-run
             // baseline: a response submitted the same second the form was
             // created would tie with createdAt under a strict ">"
@@ -71,10 +96,58 @@ class DigestService
             // send to.
             $to = trim((string) $form->digestEmail);
             if ($article !== null && $to !== '') {
-                $this->sendDigestEmail($to, $article->title, $article->id, count($newResponses));
+                try {
+                    $this->sendDigestEmail($to, $article->title, $article->id, count($newResponses));
+                } catch (\Throwable $failure) {
+                    $failed++;
+                    $this->journalSafely(
+                        'digest_email_failed',
+                        'warning',
+                        'Résumé des réponses non envoyé : l\'envoi a échoué',
+                        ['form_id' => $form->id, 'error_class' => $failure::class]
+                    );
+
+                    continue;
+                }
+                $sent++;
             }
 
             $this->formRepository->markDigestSent($form->id, $now);
+        }
+
+        if ($sent + $failed > 0) {
+            $this->journalSafely(
+                'digest_pass_summary',
+                'info',
+                'Résumés des réponses : passe terminée',
+                ['forms' => $forms, 'sent' => $sent, 'failed' => $failed]
+            );
+        }
+    }
+
+    /**
+     * A journal line that cannot be written must not end the pass.
+     *
+     * `JournalService::log()` lets a database failure reach its caller on
+     * purpose, and a caller that must carry on regardless catches it — as
+     * `SchedulerRunner::journalSafely()` does. Called bare in the `catch` of
+     * a failed send, a journal that is down would escape it, leave the loop
+     * and skip every form after, which is the abort this method exists to
+     * prevent, moved into the journal. The line goes to the PHP error log.
+     *
+     * @param array<string, mixed> $context
+     */
+    private function journalSafely(string $type, string $level, string $description, array $context): void
+    {
+        try {
+            $this->journal?->log('news', $type, $level, $description, $context);
+        } catch (\Throwable $e) {
+            error_log(sprintf(
+                'ScoutMagic news digest: could not journal %s %s (%s)',
+                $type,
+                json_encode($context, JSON_PARTIAL_OUTPUT_ON_ERROR) ?: '{}',
+                $e::class
+            ));
         }
     }
 
