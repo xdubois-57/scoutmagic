@@ -65,12 +65,12 @@ d'auteur. Ce tableau amorce l'inventaire ; il ne le remplace pas.
 
 | Zone | Tables | Réf. membre | Réf. compte | Avec colonnes chiffrées |
 |---|---|---|---|---|
-| cœur | 74 | 14 | 32 | 19 |
+| cœur | 78 | 15 | 34 | 19 |
 | rental | 30 | 1 | 5 | 8 |
 | groups | 19 | 6 | 5 | 0 |
 | mass_mail | 16 | 2 | 5 | 4 |
-| finance | 14 | 2 | 8 | 5 |
-| registration | 12 | 4 | 2 | 6 |
+| finance | 15 | 2 | 9 | 5 |
+| registration | 13 | 4 | 4 | 6 |
 | inbound_mail | 9 | 0 | 3 | 4 |
 | camps | 8 | 0 | 0 | 3 |
 | support_dashboard | 8 | 0 | 0 | 4 |
@@ -79,7 +79,7 @@ d'auteur. Ce tableau amorce l'inventaire ; il ne le remplace pas.
 | calendar, covoiturage, retro, social, sos_staff | 4 chacun | 0 à 1 | 0 à 3 | 1 à 3 |
 | attestations, gallery | 3 chacun | 0 à 2 | 1 à 2 | 0 à 1 |
 | data_migration, documents, presences, llm_connector, test_tools | 2 chacun | 0 à 1 | 0 à 2 | 0 à 1 |
-| official_documents, leadership, banner, trombinoscope, usage_stats | 1 chacun | 0 à 1 | 0 | 0 à 1 |
+| official_documents, leadership, banner, trombinoscope, usage_stats | 1 chacun | 0 à 1 | 0 à 1 | 0 à 1 |
 
 Plusieurs modules tiennent des données personnelles sans référence à un membre : le locataire
 d'une réservation, l'expéditeur d'un courrier reçu, le demandeur d'une inscription, un contact
