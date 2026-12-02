@@ -34,7 +34,7 @@ use Core\Storage\Location\WebServedArea;
  * fails when the two differ, by upgrading the previous file and comparing it
  * with a freshly written one.
  */
-final class RootHtaccessUpgrader
+class RootHtaccessUpgrader
 {
     /** The directory rule as every installation before issue #1271 has it. */
     public const PREVIOUS_DIRECTORY_RULE
@@ -99,11 +99,14 @@ HTACCESS;
             $current
         );
 
-        return self::replace($path, $upgraded) ? self::UPGRADED : self::UNWRITABLE;
+        return static::replace($path, $upgraded) ? self::UPGRADED : self::UNWRITABLE;
     }
 
-    /** Written beside the file and renamed over it, so a reader never sees half of it. */
-    private static function replace(string $path, string $content): bool
+    /**
+     * Written beside the file and renamed over it, so a reader never sees half of it.
+     * `protected` so a test can make the write fail: a suite run as root cannot.
+     */
+    protected static function replace(string $path, string $content): bool
     {
         $temporary = $path . '.tmp-' . bin2hex(random_bytes(4));
         if (@file_put_contents($temporary, $content) === false) {

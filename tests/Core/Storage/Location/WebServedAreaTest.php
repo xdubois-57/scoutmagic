@@ -42,6 +42,37 @@ final class WebServedAreaTest extends TestCase
         file_put_contents($this->root . '/index.php', '<?php');
     }
 
+    // ————— docs/ and types/ follow the file that is really there (issue #1271) —————
+
+    /**
+     * `docs/` and `types/` are refused by the root `.htaccess`, not by this
+     * release: a site installed before the rules existed, or whose file the
+     * update could not edit, still serves them, and a storage location under
+     * them would be downloadable by URL.
+     */
+    public function testDocsAndTypesAreRefusedOnlyWhereTheRootHtaccessRefusesThem(): void
+    {
+        $this->makeLayoutB();
+        $previous = 'RewriteRule ^(storage|core|modules|config|schema|vendor|tests|scripts)(/|$) - [F,L]';
+        $current = 'RewriteRule ^(storage|core|modules|config|schema|vendor|tests|scripts|docs|types)(/|$) - [F,L]';
+
+        file_put_contents($this->root . '/.htaccess', "RewriteEngine On\n" . $previous . "\n");
+        $area = WebServedArea::of($this->root);
+        $this->assertTrue($area->serves($this->root . '/docs/exports'), 'an old file serves docs/');
+        $this->assertTrue($area->serves($this->root . '/types/exports'), 'an old file serves types/');
+        $this->assertFalse($area->serves($this->root . '/storage/exports'), 'what it always refused still is');
+        $this->assertFalse($area->serves($this->root . '/vendor/exports'));
+
+        file_put_contents($this->root . '/.htaccess', "RewriteEngine On\n" . $current . "\n");
+        $area = WebServedArea::of($this->root);
+        $this->assertFalse($area->serves($this->root . '/docs/exports'));
+        $this->assertFalse($area->serves($this->root . '/types/exports'));
+
+        // No file at all: the install gate has already refused such a host.
+        unlink($this->root . '/.htaccess');
+        $this->assertFalse(WebServedArea::of($this->root)->serves($this->root . '/docs/exports'));
+    }
+
     // ————— Layout A —————
 
     public function testInLayoutAOnlyThePublicDirectoryIsServed(): void

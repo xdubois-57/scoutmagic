@@ -118,6 +118,22 @@ final class RootHtaccessUpgraderTest extends TestCase
         $this->assertSame($this->previousFile(), (string) file_get_contents($this->root . '/.htaccess'));
     }
 
+    /** A suite run as root cannot make a write fail by permissions; the write is a seam. */
+    public function testAWriteThatFailsLeavesTheFileAsItWasAndSaysSo(): void
+    {
+        $failing = new class extends RootHtaccessUpgrader {
+            protected static function replace(string $path, string $content): bool
+            {
+                return false;
+            }
+        };
+        $before = $this->previousFile();
+        file_put_contents($this->root . '/.htaccess', $before);
+
+        $this->assertSame(RootHtaccessUpgrader::UNWRITABLE, $failing::upgrade($this->root));
+        $this->assertSame($before, (string) file_get_contents($this->root . '/.htaccess'));
+    }
+
     public function testTheModeOfTheFileIsKeptAndNoTemporaryFileIsLeft(): void
     {
         file_put_contents($this->root . '/.htaccess', $this->previousFile());
