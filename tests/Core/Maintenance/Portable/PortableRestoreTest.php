@@ -131,18 +131,16 @@ final class PortableRestoreTest extends TestCase
      * An origin whose own `secrets.enc` no longer matches its key still
      * writes an archive — creating one only carries the bytes — and that
      * archive's two halves cannot read each other. The restore says so in
-     * a sentence the operator can act on.
-     *
-     * What it pins as well is where the target is left, which is current
-     * behaviour and not a promise: by the time the mismatch is found, both
-     * of the origin's files have been written over the target's, so the
-     * target holds a key and a blob that open nothing and its own database
-     * credentials are no longer on the disk.
+     * a sentence the operator can act on, and **before it has written
+     * anything** (issue #1228): the target is left exactly as it was — its
+     * key, its secrets, so its own database credentials — not holding a key
+     * and a blob that open nothing.
      */
     public function testAnArchiveWhoseOwnKeyCannotReadItsSecretsIsRefusedAsUnusable(): void
     {
-        $corrupted = 'des octets qui ne veulent rien dire';
-        file_put_contents($this->originBase . '/storage/config/secrets.enc', $corrupted);
+        $targetKey = (string) file_get_contents($this->targetBase . '/storage/keys/master.key');
+        $targetSecrets = (string) file_get_contents($this->targetBase . '/storage/config/secrets.enc');
+        file_put_contents($this->originBase . '/storage/config/secrets.enc', 'des octets qui ne veulent rien dire');
 
         try {
             $this->restoreOntoTarget();
@@ -156,8 +154,40 @@ final class PortableRestoreTest extends TestCase
             $this->assertInstanceOf(\Core\Security\DecryptionException::class, $e->getPrevious());
         }
 
-        $this->assertSame($corrupted, file_get_contents($this->targetBase . '/storage/config/secrets.enc'));
-        $this->assertSame($this->originMasterKey, file_get_contents($this->targetBase . '/storage/keys/master.key'));
+        $this->assertSame($targetKey, file_get_contents($this->targetBase . '/storage/keys/master.key'));
+        $this->assertSame($targetSecrets, file_get_contents($this->targetBase . '/storage/config/secrets.enc'));
+        $this->assertSame(
+            $this->targetOwnedSecrets()['db_password'],
+            $this->readSecrets($this->targetBase)['db_password'] ?? null,
+            'the target still opens its own secrets, database credentials included'
+        );
+    }
+
+    /**
+     * The other way the two halves can disagree: a well-formed `secrets.enc`
+     * sealed by ANOTHER key. Just as unusable, and just as refused before a
+     * write.
+     */
+    public function testAnArchiveWhoseKeyIsNotTheOneThatSealedItsSecretsLeavesTheTargetAlone(): void
+    {
+        $targetKey = (string) file_get_contents($this->targetBase . '/storage/keys/master.key');
+        $targetSecrets = (string) file_get_contents($this->targetBase . '/storage/config/secrets.enc');
+        // The origin's blob, re-sealed under a key its master.key is not.
+        $this->makeFile($this->originBase, 'storage/keys/other.key', random_bytes(32));
+        (new SecretManager(
+            $this->originBase . '/storage/keys/other.key',
+            $this->originBase . '/storage/config/secrets.enc'
+        ))->writeSecrets(['encryption_key' => 'x']);
+
+        try {
+            $this->restoreOntoTarget();
+            $this->fail('An archive whose key did not seal its secrets was installed.');
+        } catch (BackupException $e) {
+            $this->assertStringContainsString('inutilisable', $e->getMessage());
+        }
+
+        $this->assertSame($targetKey, file_get_contents($this->targetBase . '/storage/keys/master.key'));
+        $this->assertSame($targetSecrets, file_get_contents($this->targetBase . '/storage/config/secrets.enc'));
     }
 
     /**
@@ -566,6 +596,51 @@ final class PortableRestoreTest extends TestCase
         }
 
         $this->assertSame($intact, $this->readSetting($connection->getPdo(), 'site_name'));
+    }
+
+    /**
+     * An archive whose key cannot read its own secrets is refused before the
+     * DATABASE is replaced, not only before the keys are written (issue
+     * #1228): it used to be found by the very last step, by an installation
+     * that no longer had its own data.
+     */
+    public function testAnArchiveWhoseKeyCannotReadItsSecretsIsRefusedBeforeTheDatabaseIsReplaced(): void
+    {
+        file_put_contents($this->originBase . '/storage/config/secrets.enc', 'des octets qui ne veulent rien dire');
+
+        $connection = $this->realDbConnection();
+        $service = new BackupService($connection, $this->originBase . '/storage', $this->originBase);
+        if (!$service->supportsZipEncryption()) {
+            $this->markTestSkipped('This PHP build has no AES zip encryption, which this feature refuses without.');
+        }
+
+        $result = $service->createPortableBackup(self::PASSPHRASE, PortableHints::sample(), self::ORIGIN_ID);
+        $this->zipPath = $result['zipPath'];
+        $this->dbDumpPath = $result['dbDumpPath'];
+
+        $intact = 'cible-intacte-' . bin2hex(random_bytes(4));
+        $this->seedSetting($connection->getPdo(), 'site_name', $intact);
+        $targetSecrets = (string) file_get_contents($this->targetBase . '/storage/config/secrets.enc');
+
+        $archive = PortableArchive::open($this->zipPath, self::PASSPHRASE);
+
+        try {
+            (new PortableRestore($this->targetBase, $this->targetBase . '/storage'))->apply(
+                $archive,
+                new BackupService($connection, $this->targetBase . '/storage', $this->targetBase),
+                $this->targetOwnedSecrets(),
+                $connection->getPdo()
+            );
+            $this->fail('An archive whose key cannot read its secrets was applied.');
+        } catch (BackupException $e) {
+            $this->assertStringContainsString('inutilisable', $e->getMessage());
+        } finally {
+            $archive->close();
+        }
+
+        $this->assertSame($intact, $this->readSetting($connection->getPdo(), 'site_name'), 'the database is the target\'s');
+        $this->assertSame($targetSecrets, file_get_contents($this->targetBase . '/storage/config/secrets.enc'));
+        $this->assertFileDoesNotExist($this->targetBase . '/core/App.php', 'no file of the archive was extracted');
     }
 
     /**
