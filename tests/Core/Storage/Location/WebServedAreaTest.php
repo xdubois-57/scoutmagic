@@ -72,6 +72,13 @@ final class WebServedAreaTest extends TestCase
         file_put_contents($this->root . '/.htaccess', "RewriteEngine On\n" . $previous . "\n# " . $current . "\n");
         $this->assertTrue(WebServedArea::of($this->root)->serves($this->root . '/docs/exports'));
 
+        // The same text without the refusal (`[L]` alone) refuses nothing.
+        file_put_contents(
+            $this->root . '/.htaccess',
+            "RewriteEngine On\n" . str_replace('[F,L]', '[L]', $current) . "\n"
+        );
+        $this->assertTrue(WebServedArea::of($this->root)->serves($this->root . '/docs/exports'));
+
         // No file at all: the install gate has already refused such a host.
         unlink($this->root . '/.htaccess');
         $this->assertFalse(WebServedArea::of($this->root)->serves($this->root . '/docs/exports'));

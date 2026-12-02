@@ -257,8 +257,11 @@ final class WebServedArea
     }
 
     /**
-     * Whether the root `.htaccess` that is actually there carries an ACTIVE
-     * rule naming `docs/` and `types/` — a commented line does not count.
+     * Whether the root `.htaccess` that is actually there carries the
+     * installer's rule naming `docs/` and `types/`, as an active line — a
+     * commented one, or one that no longer refuses (`[L]` without `F`), does
+     * not count. What goes beyond a line (a condition added by hand) is not
+     * read: that is Apache's configuration language, not this check's.
      *
      * No file at all is read as refusing: it is the case of a host that
      * ignores the file, which the install gate (B3-B6, B9, B10) already
@@ -277,8 +280,10 @@ final class WebServedArea
             return false;
         }
 
+        // The line the installer writes, whole: with `- [L]` instead of
+        // `- [F,L]` the same text refuses nothing.
         foreach (explode("\n", $content) as $line) {
-            if (!str_starts_with(ltrim($line), '#') && str_contains($line, '|scripts|docs|types)')) {
+            if (trim($line) === \Core\Maintenance\RootHtaccessUpgrader::DIRECTORY_RULE) {
                 return true;
             }
         }
