@@ -55,6 +55,9 @@ use Core\Member\Repository\SectionRepository;
  */
 final class GroupsTaskFactory
 {
+    /** The reference of the four daily lifecycle chains. */
+    public const DAILY_REFERENCE = 'daily';
+
     public static function lifecycle(
         TaskContext $context,
         ?DelegatedAlbumManager $albumManager = null
@@ -169,7 +172,25 @@ final class GroupsTaskFactory
      */
     public static function rescheduleDaily(TaskContext $context, string $taskKey): void
     {
+        // Guarded (`rearmAfter`, not `scheduleAfter`): a successor already
+        // queued — by a seeder that ran in the meantime, or by a run that was
+        // started by hand — is the chain, and a second one would double the
+        // work every night from then on. The row this very run claimed is
+        // `processing`, so the guard does not see it and queues the successor.
         $scheduler = new SchedulerService(new SchedulerRepository($context->connection->getPdo()));
-        $scheduler->scheduleAfter('groups', $taskKey, 86400, [], 'daily');
+        $scheduler->rearmAfter('groups', $taskKey, self::DAILY_REFERENCE, 86400);
+    }
+
+    /**
+     * Queues the FIRST run of one of the four daily lifecycle chains, from
+     * the shared scheduler bootstrap (issue #1649): the handlers only re-arm
+     * their successor, and nothing ever started them. `seedAfter()`, not a
+     * re-arm: a chain already alive — running included — is left alone, and
+     * one that was doubled collapses to one (SchedulerService::seed()). The
+     * reference is the one `rescheduleDaily()` re-arms under.
+     */
+    public static function seedDaily(SchedulerService $scheduler, string $taskKey, int $firstRunDelaySeconds): void
+    {
+        $scheduler->seedAfter('groups', $taskKey, self::DAILY_REFERENCE, $firstRunDelaySeconds);
     }
 }

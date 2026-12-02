@@ -58,6 +58,18 @@ final class ModuleRecurringTasksAreSeededTest extends TestCase
     private const SEEDER_SIGNATURES = ['bootstrap', 'ensureScheduled'];
 
     /**
+     * Static helpers a handler re-arms itself THROUGH, as `Class::method` =>
+     * the fixed reference they re-arm under (issue #1649). The four lifecycle
+     * handlers of the Groups module never call `rearm()` themselves — they
+     * call `GroupsTaskFactory::rescheduleDaily()` — so the scan above saw no
+     * chain and let all four go unseeded. `testEveryReArmingHelperReArmsUnderAFixedReference()`
+     * keeps this list honest: a helper that stops re-arming fails there.
+     */
+    private const REARMING_HELPERS = [
+        'GroupsTaskFactory::rescheduleDaily' => 'daily',
+    ];
+
+    /**
      * Recurring module tasks NOT seeded by a composition root, as
      * `module_id::task_key` => why. Adding a line here is deciding that a
      * chain may never start; the reason has to say who starts it instead.
@@ -143,6 +155,37 @@ final class ModuleRecurringTasksAreSeededTest extends TestCase
         );
     }
 
+    /**
+     * The helper list is only worth anything while each helper really
+     * re-arms its successor under a fixed reference: otherwise a task that
+     * calls it would be taken for a recurring chain it is not (or, worse,
+     * the day the helper changes, stop being seen as one).
+     */
+    public function testEveryReArmingHelperReArmsUnderAFixedReference(): void
+    {
+        foreach (array_keys(self::REARMING_HELPERS) as $helper) {
+            [$class, $method] = explode('::', $helper);
+            $matches = glob(self::root() . '/modules/*/src/**/' . $class . '.php') ?: [];
+            $this->assertNotSame([], $matches, "{$class} was not found under modules/");
+
+            $source = (string) file_get_contents($matches[0]);
+            $this->assertTrue(
+                self::rearmsUnderAFixedReference(self::methodSource($source, $method)),
+                "{$helper}() no longer re-arms under a fixed reference: remove it from REARMING_HELPERS."
+            );
+        }
+    }
+
+    /** The four Groups lifecycle chains are recognised as recurring through their helper. */
+    public function testTheGroupsLifecycleChainsAreSeenAsRecurring(): void
+    {
+        $recurring = self::recurringModuleTasks();
+
+        foreach (['ensure_section_groups', 'close_inactive_groups', 'purge_posts', 'purge_closed_groups'] as $key) {
+            $this->assertArrayHasKey('groups::' . $key, $recurring, $key . ' re-arms through a helper');
+        }
+    }
+
     /** A seed whose key this scan cannot read would slip past the rule above. */
     public function testEveryModuleSeedKeyIsReadable(): void
     {
@@ -186,7 +229,7 @@ final class ModuleRecurringTasksAreSeededTest extends TestCase
                 }
                 $file = (new \ReflectionClass($class))->getFileName();
                 $source = $file !== false ? (string) file_get_contents($file) : '';
-                if (self::rearmsUnderAFixedReference($source)) {
+                if (self::rearmsUnderAFixedReference($source) || self::callsAReArmingHelper($source)) {
                     $recurring[$moduleId . '::' . $task['key']] = $class;
                 }
             }
@@ -463,6 +506,53 @@ final class ModuleRecurringTasksAreSeededTest extends TestCase
         }
 
         return false;
+    }
+
+    /**
+     * Whether the handler calls one of REARMING_HELPERS as `Class::method(`.
+     */
+    private static function callsAReArmingHelper(string $source): bool
+    {
+        $tokens = token_get_all($source);
+        foreach (array_keys($tokens) as $i) {
+            if (!is_array($tokens[$i]) || $tokens[$i][0] !== T_DOUBLE_COLON) {
+                continue;
+            }
+            $class = self::previousMeaningful($tokens, $i - 1);
+            $method = self::nextMeaningful($tokens, $i + 1);
+            if ($class === null || $method === null || !is_array($tokens[$class]) || !is_array($tokens[$method])) {
+                continue;
+            }
+            $name = basename(str_replace('\\', '/', $tokens[$class][1])) . '::' . $tokens[$method][1];
+            if (isset(self::REARMING_HELPERS[$name])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** The source of one method, braces included, or the whole source when it is not found. */
+    private static function methodSource(string $source, string $method): string
+    {
+        if (preg_match('/function\s+' . preg_quote($method, '/') . '\s*\(/', $source, $m, PREG_OFFSET_CAPTURE) !== 1) {
+            return $source;
+        }
+        $start = (int) $m[0][1];
+        $open = strpos($source, '{', $start);
+        if ($open === false) {
+            return $source;
+        }
+        $depth = 0;
+        for ($i = $open, $n = strlen($source); $i < $n; $i++) {
+            if ($source[$i] === '{') {
+                $depth++;
+            } elseif ($source[$i] === '}' && --$depth === 0) {
+                return '<?php ' . substr($source, $start, $i - $start + 1);
+            }
+        }
+
+        return $source;
     }
 
     /**
