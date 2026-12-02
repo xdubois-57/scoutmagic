@@ -292,6 +292,10 @@ final class PortableRestore
         // that cannot give up its keys cannot serve a restore: it is refused
         // here, while the target is still whole.
         $secrets = $archive->unsealSecrets();
+        // And the two halves must open EACH OTHER (#1228): a key that cannot
+        // read its own secrets is an archive nothing can run from, and it is
+        // found here, while the database and the files are still the site's.
+        $this->assertTheKeyOpensTheSecrets($secrets);
 
         $dumpPath = $this->writeDump($archive);
 
@@ -525,6 +529,12 @@ final class PortableRestore
     ): void {
         $secrets = $unsealed ?? $archive->unsealSecrets();
 
+        // Before the first byte reaches the disk: a direct caller (the
+        // installation wizard) has no rollback to fall back on, and would be
+        // left with a key and a blob that open nothing and without its own
+        // database credentials (#1228).
+        $this->assertTheKeyOpensTheSecrets($secrets);
+
         foreach ($secrets as $relativeTarget => $plaintext) {
             // Belt and braces over {@see PortableArchive::unsealSecrets()},
             // which already derives these paths locally rather than reading
@@ -564,6 +574,41 @@ final class PortableRestore
         }
 
         $this->putBackTargetCredentials($targetOwnedSecrets);
+    }
+
+    /**
+     * Refuses an archive whose master key does not open its own secrets,
+     * without anything having been written (issue #1228).
+     *
+     * Both are in memory by now — unsealed from the archive — so the answer
+     * costs no file on the site's disk. What was found only AFTER the
+     * writing (`putBackTargetCredentials()` re-opens what it just wrote) is
+     * now found before; that later check stays, as the last word on what
+     * actually reached the disk.
+     *
+     * @param array<string, string> $secrets restore target => plaintext bytes
+     * @throws BackupException
+     */
+    private function assertTheKeyOpensTheSecrets(array $secrets): void
+    {
+        $key = $secrets['storage/keys/master.key'] ?? null;
+        $blob = $secrets['storage/config/secrets.enc'] ?? null;
+        if ($key === null || $blob === null) {
+            // Nothing to compare: the caller's own vocabulary check names
+            // what is missing or refused.
+            return;
+        }
+
+        try {
+            SecretManager::open($key, $blob);
+        } catch (\Throwable $e) {
+            throw new BackupException(
+                'Les clés de cette sauvegarde ne permettent pas de lire ses propres secrets — l\'archive est '
+                . 'inutilisable.',
+                0,
+                $e
+            );
+        }
     }
 
     /**

@@ -232,6 +232,45 @@ class SecretManagerTest extends TestCase
         $manager->readSecrets();
     }
 
+    // ---- open(): the same decryption, from memory (issue #1228) ----
+
+    public function testOpenReadsWhatWriteSecretsSealedWithTheSameKey(): void
+    {
+        $manager = new SecretManager($this->masterKeyPath, $this->secretsPath);
+        $manager->generateMasterKey();
+        $manager->writeSecrets(['db_password' => 'secret', 'n' => 3]);
+
+        $opened = SecretManager::open(
+            (string) file_get_contents($this->masterKeyPath),
+            (string) file_get_contents($this->secretsPath)
+        );
+
+        $this->assertSame(['db_password' => 'secret', 'n' => 3], $opened);
+        $this->assertSame($manager->readSecrets(), $opened, 'what the file-based read answers');
+    }
+
+    public function testOpenRefusesAKeyThatDidNotSealTheSecrets(): void
+    {
+        $manager = new SecretManager($this->masterKeyPath, $this->secretsPath);
+        $manager->generateMasterKey();
+        $manager->writeSecrets(['a' => 'b']);
+
+        $this->expectException(DecryptionException::class);
+        SecretManager::open(random_bytes(32), (string) file_get_contents($this->secretsPath));
+    }
+
+    public function testOpenRefusesBytesThatAreNotASealedFile(): void
+    {
+        $this->expectException(DecryptionException::class);
+        SecretManager::open(random_bytes(32), 'des octets qui ne veulent rien dire');
+    }
+
+    public function testOpenRefusesAKeyOfTheWrongLength(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        SecretManager::open('trop-court', 'AAAA');
+    }
+
     private function removeDirectory(string $dir): void
     {
         if (!is_dir($dir)) {

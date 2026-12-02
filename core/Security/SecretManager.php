@@ -77,6 +77,30 @@ class SecretManager
             throw new \RuntimeException('Cannot read secrets file.');
         }
 
+        return self::open($key, $encoded);
+    }
+
+    /**
+     * Decrypts the bytes of a `secrets.enc` with a master key, both held in
+     * memory — whether THIS key opens THESE secrets, asked without either
+     * file being on the disk of the site (issue #1228: a portable restore
+     * must know that the two halves of an archive belong together BEFORE it
+     * writes them over the site's own).
+     *
+     * @param string $masterKey the 32 key bytes
+     * @param string $encoded   the content of the secrets file
+     * @return array<string, mixed>
+     * @throws \RuntimeException when the key is not 32 bytes
+     * @throws DecryptionException when the data is not a sealed secrets file
+     *         this key opens
+     */
+    public static function open(string $masterKey, string $encoded): array
+    {
+        if (strlen($masterKey) !== self::KEY_LENGTH) {
+            throw new \RuntimeException('Master key is invalid (must be exactly 32 bytes).');
+        }
+        $key = $masterKey;
+
         $raw = base64_decode($encoded, true);
 
         if ($raw === false || strlen($raw) < self::IV_LENGTH + self::TAG_LENGTH + 1) {
