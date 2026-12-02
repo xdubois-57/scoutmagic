@@ -839,7 +839,7 @@ section 8) ; le tableau de la section 8 ci-dessous en tient compte.
 > | Messages des groupes de discussion (si actif) | [durée réglée] après la dernière activité, sauf message épinglé |
 > | Photos des activités (si actif) | Tant que l'unité ne les supprime pas ; retirées sur demande |
 > | Journal de sécurité | [durée réglée] ; il contient l'adresse IP |
-> | Liens de connexion | Valables 15 minutes ; leur trace est supprimée dans la journée qui suit |
+> | Liens de connexion | Valables 15 minutes ; leur trace est supprimée par la purge quotidienne, au plus tard le surlendemain |
 > | Sauvegardes | Quelques exemplaires, remplacés au fil des nouvelles sauvegardes ; une donnée effacée peut y subsister jusqu'au remplacement de la dernière qui la contient |
 >
 > Valeurs par défaut aujourd'hui : fiche d'un membre et compte, 5 ans ; demande d'inscription,
