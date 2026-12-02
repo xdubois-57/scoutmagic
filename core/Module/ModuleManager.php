@@ -18,7 +18,7 @@ use Core\Notification\NotificationService;
 use Core\Offline\OfflineWhitelist;
 use Core\View\MenuBuilder;
 
-class ModuleManager
+class ModuleManager implements \Core\Privacy\ModulePrivacySource
 {
     /** @var array<string, string> module_id::task_key => handler class */
     private array $taskHandlers = [];
@@ -624,6 +624,68 @@ class ModuleManager
     public function getEnabledModuleIds(): array
     {
         return $this->enabledModuleIds;
+    }
+
+    /**
+     * Every module on disk with its RGPD providers (Core\Privacy, chantier
+     * #1672 IT-02) — the source the core's PrivacyProviderRegistry reads.
+     *
+     * Deliberately NOT discoverModules(): that one drops a module hidden by
+     * `visible_when` on this installation, and a hidden module may still
+     * hold a person's data from the time it was shown — its tables do not
+     * go away with its menu. Every directory under modules/ answers, and
+     * so does a module the registry knows whose code is gone: its tables
+     * may still be there, and nobody can say what they hold, which is
+     * reported rather than skipped (`unreadable`).
+     *
+     * "Enabled" is the loaded set, the same answer TaskCapabilities gives.
+     *
+     * @return list<\Core\Privacy\ModulePrivacyEntry>
+     */
+    public function modulePrivacyEntries(): array
+    {
+        $entries = [];
+        $dirs = is_dir($this->modulesDir) ? scandir($this->modulesDir) : false;
+        foreach ($dirs === false ? [] : $dirs as $dir) {
+            if ($dir === '.' || $dir === '..' || !is_dir($this->modulesDir . '/' . $dir)) {
+                continue;
+            }
+            $enabled = in_array($dir, $this->enabledModuleIds, true);
+            try {
+                $manifest = $this->manifestFromFileCached($this->modulesDir . '/' . $dir . '/module.json');
+                if ($manifest->id !== $dir) {
+                    throw new ModuleException("Module id '{$manifest->id}' does not match directory name '{$dir}'");
+                }
+            } catch (ModuleException) {
+                $entries[$dir] = new \Core\Privacy\ModulePrivacyEntry($dir, $dir, $enabled, null, null, true);
+                continue;
+            }
+            $entries[$dir] = new \Core\Privacy\ModulePrivacyEntry(
+                $dir,
+                $manifest->name,
+                $enabled,
+                $manifest->privacyDeclarations,
+                $manifest->privacyDataProvider
+            );
+        }
+
+        foreach ($this->registryRepo->findAll() as $registered) {
+            $moduleId = $registered['module_id'];
+            if (!isset($entries[$moduleId])) {
+                $entries[$moduleId] = new \Core\Privacy\ModulePrivacyEntry(
+                    $moduleId,
+                    $moduleId,
+                    false,
+                    null,
+                    null,
+                    true
+                );
+            }
+        }
+
+        ksort($entries);
+
+        return array_values($entries);
     }
 
     /**

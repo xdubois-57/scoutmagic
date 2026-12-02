@@ -1,0 +1,173 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Core\Privacy\CoreProvider;
+
+use Core\Privacy\DataSubjectCategory;
+use Core\Privacy\LegalBasis;
+use Core\Privacy\ProcessingDeclaration;
+use Core\Privacy\ProcessingDeclarationProvider;
+use Core\Privacy\PrivacyProviderRegistry;
+use Core\Privacy\RetentionRule;
+use Core\Privacy\RetentionUnit;
+
+/**
+ * What the core itself processes (docs/privacy/inventory.md, section 2),
+ * in the words of the notice. Always part of the notice: the core is never
+ * disabled.
+ *
+ * The durations are those the code applies today, each under the setting
+ * that carries it. Two are declared as they are rather than as promised:
+ * no task deletes a former member nor an account yet, so both say so
+ * (`enforced` false) until the purge of IT-04 turns them into the D1/D2
+ * rules — under `privacy_former_member_retention_years`, already named
+ * here so the notice reads it from the day it exists.
+ */
+final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
+{
+    public function moduleId(): string
+    {
+        return PrivacyProviderRegistry::CORE_MODULE_ID;
+    }
+
+    public function privacyDocument(): ?string
+    {
+        // docs/privacy/core.md arrives with IT-05, which moves the text there.
+        return null;
+    }
+
+    public function processingDeclarations(): array
+    {
+        $staff = 'Les animateurs et le Staff d\'unité, selon leur rôle';
+
+        return [
+            new ProcessingDeclaration(
+                'member_records',
+                'Gestion des membres',
+                'Organiser l\'unité : ses membres, leurs sections et leurs fonctions, année scoute par année scoute.',
+                [DataSubjectCategory::Member],
+                [
+                    'Identité : nom, prénom, totem, genre, date de naissance',
+                    'Coordonnées : adresse, téléphones, adresse e-mail',
+                    'Section, fonction, badges et qualifications',
+                    'Informations reçues de la fédération : assurance complémentaire, handicap',
+                    'Départ annoncé et son commentaire',
+                ],
+                'Desk, la plateforme de la fédération Les Scouts, lors de l\'import fait par l\'unité ; '
+                    . 'le staff pour les compléments',
+                [$staff],
+                [LegalBasis::LegitimateInterest],
+                RetentionRule::fromSetting(
+                    'privacy_former_member_retention_years',
+                    5,
+                    RetentionUnit::Years,
+                    'Tant que la personne est membre, puis {duration} après la fin de sa dernière année scoute.',
+                    enforced: false
+                )
+            ),
+            new ProcessingDeclaration(
+                'member_notes',
+                'Notes internes sur un membre',
+                'Garder le suivi d\'un membre au sein du Staff d\'unité.',
+                [DataSubjectCategory::Member],
+                ['Notes rédigées par le staff'],
+                'Le Staff d\'unité',
+                ['Le Staff d\'unité'],
+                [LegalBasis::LegitimateInterest],
+                RetentionRule::described('Avec la fiche du membre.', false)
+            ),
+            new ProcessingDeclaration(
+                'member_photos_documents',
+                'Photos et documents des membres',
+                'Reconnaître les membres d\'une année et remettre à chaque famille les documents qui la concernent.',
+                [DataSubjectCategory::Member],
+                ['Photo de l\'année', 'Documents privés, comme les attestations'],
+                'Le staff ; la fédération pour les attestations',
+                ['Le membre et sa famille', $staff],
+                [LegalBasis::LegitimateInterest],
+                RetentionRule::described('Avec la fiche du membre.', false)
+            ),
+            new ProcessingDeclaration(
+                'user_accounts',
+                'Comptes d\'accès au site',
+                'Vous donner accès au site et à ce qui vous concerne.',
+                [DataSubjectCategory::AccountHolder],
+                [
+                    'Adresse e-mail, nom et prénom',
+                    'Mot de passe (sous forme protégée) ou clé d\'accès',
+                    'Photo et signature, si vous en enregistrez',
+                    'Préférences de notification',
+                ],
+                'Desk pour l\'adresse ; vous-même pour le reste',
+                ['Le Staff d\'unité'],
+                [LegalBasis::LegitimateInterest],
+                RetentionRule::described('Tant que le compte existe.', false)
+            ),
+            new ProcessingDeclaration(
+                'notifications',
+                'Notifications',
+                'Vous informer de ce qui vous concerne sur le site.',
+                [DataSubjectCategory::AccountHolder, DataSubjectCategory::Member],
+                ['Titre et texte des notifications'],
+                'Le site',
+                ['Vous-même'],
+                [LegalBasis::LegitimateInterest],
+                RetentionRule::fromSetting(
+                    'notifications_retention_days',
+                    90,
+                    RetentionUnit::Days,
+                    'Notifications lues : {duration} ; non lues : avec le compte.'
+                ),
+                'Vous choisissez les notifications que vous recevez.'
+            ),
+            new ProcessingDeclaration(
+                'desk_imports',
+                'Fichiers d\'import Desk',
+                'Garder la trace des imports pour pouvoir les vérifier ou les rejouer.',
+                [DataSubjectCategory::Member],
+                ['Le fichier exporté de Desk, complet'],
+                'Desk, la plateforme de la fédération Les Scouts',
+                ['Le Staff d\'unité'],
+                [LegalBasis::LegitimateInterest],
+                RetentionRule::fromSetting(
+                    'import_retention_scout_years',
+                    2,
+                    RetentionUnit::ScoutYears,
+                    'Les {duration} les plus récentes.'
+                )
+            ),
+            new ProcessingDeclaration(
+                'sign_in',
+                'Connexion au site',
+                'Vous permettre de vous connecter par un lien envoyé par e-mail.',
+                [DataSubjectCategory::AccountHolder],
+                ['Adresse e-mail, sous forme d\'empreinte'],
+                'Vous-même',
+                ['Personne d\'autre'],
+                [LegalBasis::LegitimateInterest],
+                RetentionRule::fixed(15, RetentionUnit::Minutes, 'Liens de connexion : valables {duration}.')
+            ),
+            new ProcessingDeclaration(
+                'security',
+                'Sécurité du site',
+                'Protéger le site et les comptes : garder la trace des actions sensibles.',
+                [DataSubjectCategory::AccountHolder, DataSubjectCategory::Staff],
+                ['Adresse IP', 'Journal des actions sensibles, sans nom ni adresse'],
+                'L\'usage du site',
+                ['L\'administrateur du site'],
+                [LegalBasis::LegitimateInterest],
+                RetentionRule::fromSetting(
+                    'journal_retention_days',
+                    730,
+                    RetentionUnit::Days,
+                    'Journal de sécurité : {duration} ; il contient l\'adresse IP.'
+                )
+            ),
+        ];
+    }
+}

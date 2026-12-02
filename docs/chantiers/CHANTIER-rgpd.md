@@ -276,7 +276,48 @@ Et, en propre :
 
 ## IT-02 — Le contrat RGPD des modules
 
-### À faire
+### Résultat (livré)
+
+Le contrat est dans `core/Privacy/`, tel que D4 l'a fixé :
+
+- **Les deux interfaces** `ProcessingDeclarationProvider` et `PersonalDataProvider`, et leurs
+  valeurs : `ProcessingDeclaration` (avec `RetentionRule`, qui retombe sur sa durée par défaut et
+  jamais sur zéro, et dit `enforced: false` tant que rien ne purge), `PersonalDataExport`,
+  `ErasurePreview` (lignes supprimer / anonymiser / conserver, compte `null` possible, raison
+  obligatoire pour ce qui est conservé, échéance), `ErasurePlan` (n'exécute que les lignes montrées,
+  jamais une ligne « conservé »), `ErasureContext` et `BusinessReference`.
+- **Déclarées dans `module.json`** (`"privacy": {"declarations": …, "data_provider": …}`, classes
+  de l'espace de noms du module, validées au chargement) et **instanciées par le cœur** avec le
+  `TaskContext` : `ModuleManager` liste tous les modules du disque, cachés et éteints compris,
+  `scheduler-bootstrap.php` le donne au seul `TaskContext` que partagent les deux racines, et
+  `TaskContext::privacy()` rend l'orchestrateur. Rien à câbler par module.
+- **L'orchestrateur** (`PrivacyOrchestrator`) : `processings()` pour les modules actifs,
+  `export()` et `erasurePreview()` pour tous, l'aperçu par tours jusqu'à ce que les références
+  métier cessent de grandir. Un fournisseur absent, mal typé, qui échoue à sa construction ou en
+  répondant, un manifeste illisible : chacun devient un `ProviderFailure` dans le rapport, qui se dit
+  alors incomplet — réponse au piège de `getOptional()`. Pas d'`erase()` orchestré : c'est le moteur
+  de l'IT-04.
+- **Le cœur répond par le même contrat** (`core/Privacy/CoreProvider/`) : huit déclarations, et
+  fiche, années, adresses, fonctions, adresses ajoutées, notes, photos, documents, notifications,
+  compte, traces de connexion. Il garde, en le disant, les fichiers d'import Desk et le journal
+  (D6). Il doit être effacé **en dernier**.
+- **Le sujet** se résout depuis une fiche (fiches absorbées comprises, clés nom + naissance, sans
+  adresse : celle d'un enfant est souvent celle d'un parent), un compte ou une adresse
+  (`PrivacySubjectResolver`).
+- Tests : `tests/Core/Privacy/`, `tests/Core/Module/ModulePrivacyManifestTest.php`,
+  `tests/Architecture/PrivacyContractIsKeptTest.php`. Parité des racines :
+  `PrivacyCompositionParityTest`. Documentation : `docs/module-development.md`, « Declaring your
+  processing », et ARCHITECTURE.md §7.4.
+
+**Écart à D4** : le sujet porte les **adresses** normalisées, pas l'index `email` du cœur. Chaque
+module indexe sous sa propre finalité (`camp_contacts.email`, `registration_email`…) : un index du
+cœur ne lui servirait à rien, et il dérive le sien par
+`$subject->emailBlindIndexes($context->encryption, '<finalité>')`. Le sujet n'est jamais sérialisé
+ni affiché.
+
+**Pour l'IT-03** : l'effacement d'un compte par le cœur échouera tant que `gallery_albums.created_by`
+et `news_articles.created_by` (`NOT NULL`, sans cascade) n'auront pas été traités par leurs modules —
+c'est attendu, la transaction est annulée entière.
 
 - Un contrat sur le modèle de `SubProcessorProvider` et de `MemberMergeListener`, avec trois
   capacités :
