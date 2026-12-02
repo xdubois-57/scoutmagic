@@ -13,6 +13,7 @@ use Core\Http\Response;
 use Core\Journal\JournalService;
 use Core\Notification\NotificationService;
 use Core\Notification\PushDeviceRegistration;
+use Core\Notification\PushSubscriptionKeys;
 use Core\Notification\PushSubscriptionThrottle;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
@@ -80,6 +81,13 @@ class PushSubscriptionController extends AbstractController
 
         if ($endpoint === '' || $authKey === '' || $p256dhKey === '') {
             return $this->json(['success' => false, 'error' => 'Données de souscription incomplètes.'], 400);
+        }
+
+        // Keys the library could not decode would not fail this device: it
+        // prepares a whole batch before sending any request of it, so they
+        // would fail every notification sent alongside (issue #1313).
+        if (!PushSubscriptionKeys::areUsable($authKey, $p256dhKey)) {
+            return $this->json(['success' => false, 'error' => 'Clés de notification invalides.'], 400);
         }
 
         $userId = AuthSession::getUserAccountId();
