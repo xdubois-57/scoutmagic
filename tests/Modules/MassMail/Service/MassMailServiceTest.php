@@ -1116,6 +1116,31 @@ class MassMailServiceTest extends TestCase
         $this->assertSame('Sujet', $this->service->findById($email->id)?->subject, 'written before the refusal');
     }
 
+    /**
+     * Issue #1262, the other end of the same rule: every action on a draft
+     * follows the sections animated today, so a draft may only be CREATED for
+     * one of them. The locked sender section comes from a display helper (the
+     * main function of the highest-role member, or the first section) and
+     * can name a section the account does not staff — it used to create a
+     * draft its own author was then refused.
+     */
+    public function testCreateDraftRefusesASenderSectionTheAccountDoesNotAnimate(): void
+    {
+        $locksOnASectionItDoesNotStaff = new SenderAuthorization(false, [$this->otherSectionId], $this->sectionId);
+        $before = $this->service->findFiltered('', null, null, 1)['total'];
+
+        try {
+            $this->service->createDraft(
+                'Sujet', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_CHIEFS, null, null,
+                [$this->scoutYearId], null, $locksOnASectionItDoesNotStaff
+            );
+            $this->fail('A draft was created for a section the account does not animate.');
+        } catch (MassMailException $e) {
+            $this->assertStringContainsString("n'animez pas la section expéditrice", $e->getMessage());
+        }
+        $this->assertSame($before, $this->service->findFiltered('', null, null, 1)['total'], 'an orphan draft was written');
+    }
+
     public function testUpdateDraftLetsTheCurrentAnimateurAndTheUnitChiefEditTheDraft(): void
     {
         $email = $this->service->createDraft(

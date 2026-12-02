@@ -2099,6 +2099,18 @@ class MassMailService
             throw new MassMailException("Vous ne pouvez envoyer que depuis votre propre section — seul un chef "
                 . "d'unité peut choisir une autre section expéditrice.");
         }
+        // And the section must be one this account animates: everything done
+        // to the draft afterwards — open it, save it, send it, delete it — is
+        // allowed on the sections animated TODAY (issue #1262), so a draft
+        // written for any other section would be refused to its own author
+        // the moment it exists. The locked sender section comes from the
+        // composer's display helper, which can name a section the account
+        // does not staff (no main function, or a main function that is not a
+        // chief's): that is refused here, in words, rather than after.
+        if (!in_array($sectionId, $authorization->allowedListSectionIds, true)) {
+            throw new MassMailException("Vous n'animez pas la section expéditrice choisie : "
+                . "seul un chef d'unité peut envoyer depuis une section qu'il n'anime pas.");
+        }
     }
 
     /**
