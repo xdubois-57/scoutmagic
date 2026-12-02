@@ -273,10 +273,15 @@ final class OfficialDocumentsRgpdCoverageTest extends TestCase
             $section
         );
         // The notice is HTML: read what a family reads, not the markup around it.
-        $this->assertStringNotContainsString(
-            'Base légale : Intérêt légitime (fournir à une famille',
-            (string) preg_replace('/\s+/u', ' ', strip_tags($section))
-        );
+        // Every sentence that names a legitimate interest must be about the
+        // authorization, which stores nothing — whatever its wording, and
+        // never about keeping the health sheet.
+        $text = (string) preg_replace('/\s+/u', ' ', strip_tags($section));
+        $this->assertSame(1, preg_match_all('/[^.]*intérêt légitime[^.]*\./iu', $text, $sentences));
+        foreach ($sentences[0] as $sentence) {
+            $this->assertStringContainsString('autorisation parentale', $sentence);
+            $this->assertStringNotContainsString('fiche santé', $sentence);
+        }
         // The sheets that predate the box are disclosed, not left implied.
         $this->assertStringContainsString('enregistrées avant l\'introduction de cette case', $section);
         $this->assertStringContainsString('jamais cochée d\'avance', $section);
