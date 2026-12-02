@@ -20,7 +20,9 @@ est affiché ; la situation actuelle ne remplace jamais cette photographie.
 **Conforme** signifie que tous les contrôles applicables sont déterminables
 et sans écart. **Vérifiée avec écarts** indique une vérification complète
 avec des différences. **Vérification partielle** signifie que certains
-contrôles restent possibles ; **Non vérifiable**, qu'aucun ne l'est.
+contrôles restent possibles ou qu'un écart nominatif est établi ;
+**Non vérifiable** signifie qu'aucun contrôle n'est possible et qu'aucun
+écart certain n'est établi.
 Les écarts constatés restent visibles même lorsque la vérification est
 partielle. Zéro écart ne prouve pas une conformité.
 
@@ -44,6 +46,9 @@ cotisations. Une référence inconnue ne donne aucun faux verdict.
 Une quantité négative, un tarif réparti sur plusieurs lignes ou une
 donnée pertinente inconnue peut empêcher le décompte. Les raisons sont
 indiquées dans le tableau et dans **Limites de vérification**.
+Une ligne positive dont la section ou le tarif est inconnu peut aussi
+empêcher le décompte d'une autre ligne de portée compatible, sans bloquer
+le contrôle indépendant de son prix ni les autres cohortes.
 Seules les lignes dont tous les contrôles applicables concordent sont
 repliées et comptées ; elles restent consultables.
 
@@ -59,9 +64,11 @@ personne non reconnue ou un crédit peut empêcher cette conclusion.
 
 **Section différente** n'a aucune incidence sur le montant.
 
-**Catégorie différente** compare le tarif facturé au tarif applicable
-certain. L'incidence utilise uniquement un prix non ambigu de cette
-facture, jamais un barème d'une autre saison.
+**Catégorie différente** signale un tarif facturé impossible pour cette
+personne, même si plusieurs tarifs restent possibles. Dans ce cas, le
+tarif attendu et l'incidence restent inconnus. Une incidence déterminable
+utilise uniquement un prix non ambigu de cette facture, jamais un barème
+d'une autre saison.
 
 **Réduction breveté non appliquée** nécessite une réduction nominative
 comparable dans la section. Un niveau de formation non reconnu reste

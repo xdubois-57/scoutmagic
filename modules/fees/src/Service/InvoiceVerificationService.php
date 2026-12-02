@@ -181,10 +181,35 @@ class InvoiceVerificationService
             fn(StoredInvoiceLine $line): ReconstitutedLine => $this->reconstitute(
                 $line,
                 $context,
-                ($groupCounts[self::quantityGroup($line)] ?? 0) > 1
+                ($groupCounts[self::quantityGroup($line)] ?? 0) > 1,
+                self::hasAmbiguousQuantityScope($line, $context->lines)
             ),
             $context->lines
         );
+    }
+
+    /** @param list<StoredInvoiceLine> $lines */
+    private static function hasAmbiguousQuantityScope(StoredInvoiceLine $line, array $lines): bool
+    {
+        return array_any($lines, static fn(StoredInvoiceLine $other): bool => $other->id !== $line->id
+            && $other->quantity > 0 && $other->nature === $line->nature
+            && ($other->sectionId === null || $other->sectionId === $line->sectionId)
+            && self::hasCompatibleUnknownAxis($line, $other));
+    }
+
+    private static function hasCompatibleUnknownAxis(StoredInvoiceLine $line, StoredInvoiceLine $other): bool
+    {
+        if ($line->nature === InvoiceLine::NATURE_REDUCTION) {
+            return self::mentionsBrevet($line) && self::mentionsBrevet($other) && $other->sectionId === null;
+        }
+        if ($line->nature !== InvoiceLine::NATURE_FEE) {
+            return false;
+        }
+        $category = FeeCategoryClassifier::classifyTariff($line->reference, $line->descriptor);
+        $otherCategory = FeeCategoryClassifier::classifyTariff($other->reference, $other->descriptor);
+
+        return $category !== null && ($otherCategory === null
+            || ($other->sectionId === null && $otherCategory === $category));
     }
 
     private static function quantityGroup(StoredInvoiceLine $line): string
@@ -266,8 +291,8 @@ class InvoiceVerificationService
                         null
                     );
                 }
-                if ($billedCategory !== null && $rosterCategory !== null && $billedCategory !== $rosterCategory) {
-                    $expectedPrice = $prices[$rosterCategory->value] ?? null;
+                if ($billedCategory !== null && !in_array($billedCategory, $possible, true)) {
+                    $expectedPrice = $rosterCategory === null ? null : ($prices[$rosterCategory->value] ?? null);
                     $found[] = $this->discrepancy(
                         NominativeDiscrepancy::DIFFERENT_CATEGORY,
                         $memberId,
@@ -378,7 +403,13 @@ class InvoiceVerificationService
                 continue;
             }
             if ($line->sectionId === null) {
-                $unlocatedReduction = $unlocatedReduction || $line->unmatchedPeopleCount > 0;
+                $unlocatedReduction = $unlocatedReduction || $line->unmatchedPeopleCount > 0
+                    || ($line->quantity > 0 && !$line->hasNominativeList());
+                if ($line->quantity > 0) {
+                    foreach ($line->memberIds as $memberId) {
+                        $reduced[$memberId] = true;
+                    }
+                }
                 continue;
             }
             if (!$line->hasNominativeList() || $line->quantity < 0 || $line->unmatchedPeopleCount > 0) {
@@ -451,7 +482,8 @@ class InvoiceVerificationService
             if ($line->nature !== InvoiceLine::NATURE_FEE) {
                 continue;
             }
-            if ($line->unmatchedPeopleCount > 0) {
+            if ($line->unmatchedPeopleCount > 0
+                || ($line->quantity > 0 && $line->sectionId === null && !$line->hasNominativeList())) {
                 $category = FeeCategoryClassifier::classifyTariff($line->reference, $line->descriptor);
                 $unmatchedCohorts[] = [$line->sectionId, $category?->value];
             }
@@ -618,7 +650,8 @@ class InvoiceVerificationService
     private function reconstitute(
         StoredInvoiceLine $line,
         InvoiceVerificationContext $context,
-        bool $multipleLines
+        bool $multipleLines,
+        bool $ambiguousScope
     ): ReconstitutedLine {
         $sectionLabel = $line->sectionId === null
             ? null : ($context->sectionLabels[$line->sectionId] ?? $line->sectionCode);
@@ -637,6 +670,9 @@ class InvoiceVerificationService
             if ($multipleLines) {
                 $expected = null;
                 $reason = ReconstitutedLine::UNDETERMINED_MULTIPLE_LINES;
+            } elseif ($ambiguousScope) {
+                $expected = null;
+                $reason = ReconstitutedLine::UNDETERMINED_LINE_SCOPE;
             }
         }
         $priceRequired = $line->nature === InvoiceLine::NATURE_FEE;

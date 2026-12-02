@@ -136,7 +136,7 @@ final class InvoiceNominativeScopeTest extends TestCase
     public function testUnknownEligibilityDoesNotInventAnExactExpectedCategory(): void
     {
         $fixture = new InvoiceVerificationFixture();
-        $member = $fixture->member(FeeTariff::IAMA, [null]);
+        $member = $fixture->member(FeeTariff::NORMAL, [null]);
         $invoice = $fixture->invoice([$fixture->line('COT_NORM', 4100, [$member])]);
 
         self::assertSame([], $fixture->service()->nominativeDiscrepancies($invoice));

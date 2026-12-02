@@ -30,6 +30,7 @@ final class ReconstitutedLine
     public const UNDETERMINED_GLOBAL_ADJUSTMENT = 'global_adjustment';
     public const UNDETERMINED_NO_SNAPSHOT = 'no_snapshot';
     public const UNDETERMINED_MULTIPLE_LINES = 'multiple_lines';
+    public const UNDETERMINED_LINE_SCOPE = 'line_scope_unknown';
     public const UNDETERMINED_NEGATIVE_QUANTITY = 'negative_quantity';
     public const UNDETERMINED_MEMBERSHIP = 'membership_unknown';
     public const UNDETERMINED_TARIFF = 'tariff_unknown';
@@ -116,6 +117,7 @@ final class ReconstitutedLine
             self::UNDETERMINED_GLOBAL_ADJUSTMENT => 'Ajustement global',
             self::UNDETERMINED_NO_SNAPSHOT => 'Aucune photographie',
             self::UNDETERMINED_MULTIPLE_LINES => 'Tarif réparti sur plusieurs lignes',
+            self::UNDETERMINED_LINE_SCOPE => 'Portée d’une autre ligne inconnue',
             self::UNDETERMINED_NEGATIVE_QUANTITY => 'Quantité négative',
             self::UNDETERMINED_MEMBERSHIP => 'Éligibilité Invités inconnue',
             self::UNDETERMINED_TARIFF => 'Tarif Desk non reconnu',

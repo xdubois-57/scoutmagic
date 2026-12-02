@@ -186,7 +186,7 @@ class InvoiceReportController extends AbstractController
         $rowNum = 2;
         foreach ($report->nominativeDiscrepancies as $item) {
             $this->writeRow($nominative, $rowNum, [
-                self::KIND_LABELS[$item->kind] ?? $item->kind,
+                ($item->isInformation() ? 'Information — ' : '') . (self::KIND_LABELS[$item->kind] ?? $item->kind),
                 trim($item->firstName . ' ' . $item->lastName),
                 $item->billedSectionLabel ?? '',
                 $item->rosterSectionLabel ?? '',

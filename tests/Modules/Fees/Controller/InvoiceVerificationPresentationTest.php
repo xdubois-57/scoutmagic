@@ -188,6 +188,19 @@ final class InvoiceVerificationPresentationTest extends TestCase
         ]);
     }
 
+    public function testTheExportIdentifiesDeparturesAsInformationAndKeepsTheirAmount(): void
+    {
+        $member = $this->fixture->member(leaving: true);
+        $invoice = $this->fixture->invoice([$this->fixture->line('COT_NORM', 4100, [$member])]);
+        $workbook = $this->workbook($invoice->id);
+
+        self::assertSame(['Information — Facturé mais parti', '41,00', '0'], [
+            $workbook->getSheet(1)->getCell('A2')->getValue(),
+            $workbook->getSheet(1)->getCell('G2')->getValue(),
+            $workbook->getSheet(2)->getCell('B2')->getValue(),
+        ]);
+    }
+
     private function request(string $path = '/admin/fees/factures/1'): Request
     {
         return new Request('GET', $path, [], [], [], []);

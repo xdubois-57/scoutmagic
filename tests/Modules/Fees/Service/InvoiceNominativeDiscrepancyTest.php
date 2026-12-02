@@ -255,7 +255,7 @@ class InvoiceNominativeDiscrepancyTest extends TestCase
         self::assertSame([], $this->service->nominativeDiscrepancies($invoice));
     }
 
-    public function testASummaryHasAQuantityVerdictOnlyForAKnownTariffAndSection(): void
+    public function testAnUnknownSummaryTariffMayShareTheKnownSectionsCohort(): void
     {
         $this->member('Ada', 'Solis', $this->normalFeeId, $this->louveteauxId);
         $this->member('Iris', 'Vega', $this->normalFeeId, $this->louveteauxId);
@@ -264,7 +264,7 @@ class InvoiceNominativeDiscrepancyTest extends TestCase
             new InvoiceLine('NEW_TARIFF', 'Autre tarif', 'ZX777L1', 800, 1, 800),
         ], $this->snapshot());
 
-        self::assertSame([true, [[2, null], [null, 'unknown_reference']]], [
+        self::assertSame([true, [[null, 'line_scope_unknown'], [null, 'unknown_reference']]], [
             $this->service->hasUnnamedLines($invoice),
             array_map(static fn(\Modules\Fees\Value\ReconstitutedLine $line): array =>
                 [$line->expectedQuantity, $line->undeterminedReason], $this->service->reconstitutedLines($invoice)),

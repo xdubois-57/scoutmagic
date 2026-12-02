@@ -63,6 +63,6 @@ final readonly class InvoiceVerificationReport
             return $this->errorCount() === 0 ? 'Conforme' : 'Vérifiée avec écarts';
         }
 
-        return $this->checkedCount() === 0 ? 'Non vérifiable' : 'Vérification partielle';
+        return $this->checkedCount() === 0 && $this->errorCount() === 0 ? 'Non vérifiable' : 'Vérification partielle';
     }
 }

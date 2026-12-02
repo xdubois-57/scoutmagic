@@ -73,9 +73,13 @@ final class GitHubUrlValidator
      *
      * Only the two shapes a release really has are accepted, as a FIRST URL:
      *
-     *  - a release asset, `github.com/{o}/{r}/releases/download/…` — a path
-     *    that GitHub serves only for files attached to a release of that
-     *    repository;
+     *  - a release asset, `github.com/{o}/{r}/releases/download/{tag}/{file}` — a
+     *    path that GitHub serves only for files attached to a release of that
+     *    repository. When $tag is given the `{tag}` segment must BE that tag
+     *    (exactly, one segment, followed by a file name): the prefix alone
+     *    accepts the asset of ANY release of the repository, an older, known
+     *    vulnerable one included, so an event announcing `v2.0.0` could be
+     *    paired with the archive of `v1.0.0` (issue #1261);
      *  - the API zipball of a release, `api.github.com/repos/{o}/{r}/zipball/{ref}`,
      *    whose ref is exactly ONE path segment AND looks like a version tag
      *    (RELEASE_TAG_PATTERN). A longer ref is how GitHub names a pull
@@ -110,7 +114,7 @@ final class GitHubUrlValidator
         $path = (string) $parts['path'];
 
         return match (strtolower((string) ($parts['host'] ?? ''))) {
-            'github.com' => str_starts_with(strtolower($path), "/{$owner}/{$repo}/releases/download/"),
+            'github.com' => self::isReleaseAsset($path, $owner, $repo, $tag),
             'api.github.com' => self::isReleaseZipball($path, $owner, $repo, $tag),
             default => false,
         };
@@ -149,6 +153,23 @@ final class GitHubUrlValidator
         $parts['path'] = $path;
 
         return $parts;
+    }
+
+    private static function isReleaseAsset(string $path, string $owner, string $repo, ?string $tag): bool
+    {
+        $prefix = "/{$owner}/{$repo}/releases/download/";
+        if (!str_starts_with(strtolower($path), $prefix)) {
+            return false;
+        }
+        if ($tag === null) {
+            return true;
+        }
+
+        // Tags are case-sensitive, and a tag never holds a slash, so the
+        // segment after the prefix is the whole tag and a file name follows.
+        $segments = explode('/', substr($path, strlen($prefix)));
+
+        return count($segments) === 2 && $tag !== '' && $segments[0] === $tag && $segments[1] !== '';
     }
 
     private static function isReleaseZipball(string $path, string $owner, string $repo, ?string $tag): bool

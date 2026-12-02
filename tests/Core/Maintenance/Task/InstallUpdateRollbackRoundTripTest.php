@@ -184,6 +184,46 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         );
     }
 
+    /**
+     * Issue #1261: an archive that is not the announced release is refused
+     * before a file is replaced. Nothing was changed, so nothing is restored:
+     * a restore would put the database back to its state from before the
+     * refusal was journaled and the `security` line would disappear with it.
+     */
+    public function testAnArchiveOfAnotherReleaseIsRefusedWithoutARollbackAndTheJournalKeepsIt(): void
+    {
+        $history = new UpdateHistoryRepository($this->pdo());
+        $historyId = $history->create('1.0.0', '1.1.0', false, null);
+        $due = (new \DateTimeImmutable('-1 minute'))->format('Y-m-d H:i:s');
+        $this->row('install_update', null, 'pending', $due, $this->installPayload($historyId));
+
+        $olderRelease = new class extends InstallUpdateHandler {
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                $zip = new \ZipArchive();
+                $zip->open($destPath, \ZipArchive::CREATE);
+                $zip->addFromString('VERSION', "1.0.5\n");
+                $zip->addFromString('public/index.php', "<?php // the older release\n");
+                $zip->close();
+
+                return [true, 200, ''];
+            }
+        };
+        $this->runner($olderRelease)->processOverdue();
+
+        $row = $history->findById($historyId);
+        $this->assertSame('failed', $row?->status, 'refused, not rolled back');
+        $this->assertStringContainsString('ne correspond pas à la version annoncée', (string) $row?->errorMessage);
+        $this->assertSame(
+            "<?php // fixture\n",
+            file_get_contents(dirname($this->storagePath) . '/public/index.php'),
+            'no file of the archive was installed'
+        );
+        $line = $this->journalLine('update_failed');
+        $this->assertSame('security', $line['level'], 'the refusal survives: nothing restored the database');
+        $this->assertSame('1.0.5', json_decode((string) $line['context'], true)['archive_version']);
+    }
+
     // ── fixture ───────────────────────────────────────────────────────
 
     private function runner(InstallUpdateHandler $install): SchedulerRunner
