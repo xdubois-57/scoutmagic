@@ -256,8 +256,11 @@ Et, en propre :
   3. **effacer ou anonymiser** : d'abord un **aperçu** (ce qui sera supprimé, anonymisé, conservé,
      avec le nombre de lignes et la raison), puis l'exécution dans la transaction du cœur.
 - La forme exacte (une interface ou trois) est celle retenue à l'IT-01.
-- Un orchestrateur du cœur, `Core\Privacy\…`, qui interroge les fournisseurs des modules actifs et
-  assemble les résultats. Le cœur ne lit jamais les tables d'un module (ARCHITECTURE.md §7.4).
+- Un orchestrateur du cœur, `Core\Privacy\…`, qui interroge les fournisseurs et assemble les
+  résultats. **Deux sélections distinctes** : la notice et le registre ne montrent que les modules
+  **actifs** ; la copie des données et l'effacement interrogent **tous les modules installés**,
+  actifs ou non, parce qu'un module éteint garde ses tables. Le cœur ne lit jamais les tables d'un
+  module (ARCHITECTURE.md §7.4).
 - L'implémentation du cœur lui-même : comptes, membres, adresses, photos, documents privés, notes
   internes, notifications, contacts.
 - `docs/module-development.md` : une section « Déclarer ses traitements ».
@@ -351,8 +354,12 @@ Reprend #1471 et le moteur de #740.
   que #1442 a corrigé pour Finances.
 - **`ON DELETE CASCADE`** peut emporter plus que prévu. Chaque cascade touchée a son test sur le
   moteur de production.
-- **Les fichiers chiffrés** se suppriment du disque avec leur ligne, dans l'ordre « fichier puis
-  référence ».
+- **Les fichiers chiffrés ne se suppriment pas dans la transaction.** Un fichier supprimé avant un
+  rollback laisserait une ligne restaurée qui pointe dans le vide. La transaction supprime les
+  lignes et **note les fichiers à supprimer** ; ils le sont après le commit. Une suppression de
+  fichier qui échoue reste notée, est reprise au passage suivant et journalisée : un fichier
+  orphelin est une donnée personnelle encore sur le disque. Un test fait échouer la transaction
+  (rien n'est perdu) et un autre la suppression du fichier (elle est reprise).
 - **Un membre qui revient** après avoir été effacé est une nouvelle personne. Le dire dans l'aide.
 - Ne jamais écrire un nom dans le journal pour dire qui a été effacé.
 
@@ -432,8 +439,10 @@ Reprend les IT-01 à IT-03 de l'ancienne roadmap « acceptations », reformulée
     texte arrive par plusieurs portes (notice vivante, enregistrement, IA), une seule passe par un
     contrôleur.
   - `find(string $version)`.
-- `GET /rgpd` affiche la version en vigueur ; `GET /rgpd/{version}` une version archivée, avec
-  « Cette version n'est plus celle en vigueur. » et un lien vers l'actuelle ; 404 sinon.
+- `GET /rgpd` affiche la version en vigueur ; `GET /rgpd/{version}` affiche la version demandée,
+  404 si elle n'existe pas. La mention « Cette version n'est plus celle en vigueur. » et le lien
+  vers l'actuelle n'apparaissent **que si la version demandée n'est pas la version en vigueur** :
+  celle-ci est archivée elle aussi, et la fiche d'un membre y renvoie.
 - Le hash porte sur le texte **avant** l'injection de la date. La date affichée devient le
   `created_at` de la version.
 - **La location** : `RentalRequestController::privacyText()` et `privacyVersion()` passent par
@@ -751,10 +760,9 @@ si le module l'est. Les durées sont celles de la page actuelle : l'IT-01 les re
 > | Sauvegardes | [durée de rétention des sauvegardes] ; une donnée effacée y subsiste jusque-là |
 >
 > **9. Décisions automatisées**
-> Aucune décision qui vous concerne n'est prise par une machine seule. Si l'unité l'active, le site
-> peut accepter automatiquement une demande d'inscription qui remplit les critères ; il ne refuse
-> jamais automatiquement. Quand une intelligence artificielle est utilisée, elle propose et une
-> personne décide.
+> Si l'unité l'active, le site peut accepter automatiquement une demande d'inscription qui remplit
+> les critères. Il ne refuse jamais automatiquement : un refus est toujours décidé par une
+> personne. Quand une intelligence artificielle est utilisée, elle propose et une personne décide.
 >
 > **10. Sécurité**
 > Les données personnelles sont chiffrées dans la base de données, les échanges avec le site sont
