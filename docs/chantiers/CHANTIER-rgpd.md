@@ -173,8 +173,10 @@ le code contredit, **mets-les à jour dans la même PR**.
 - **Relis d'abord ce fichier contre le code.** Il a été relevé sur `3fb9002` ; une hypothèse qui ne
   tient plus se corrige ici, dans la PR de l'itération.
 - Tests obligatoires : PHPUnit, PHPStan, et `npm run typecheck` + Vitest dès que tu touches
-  `public/assets/js/`. Couverture RBAC explicite sur chaque nouvelle route : autorisée à
-  `superadmin`, refusée à `admin`.
+  `public/assets/js/`. Couverture RBAC explicite sur chaque nouvelle route de `/config/rgpd/*` :
+  autorisée à `superadmin`, refusée à `admin`. Les routes publiques de la notice (`/rgpd`,
+  `/rgpd/{version}`) restent accessibles sans connexion, ce qu'un test prouve aussi ; la carte de
+  la fiche membre (IT-06) garde le rôle de sa page, `admin`.
 - Toute requête qui repose sur le moteur (index unique rattrapé en 23000, suppression en cascade,
   longueur de colonne) a sa classe `…OnMysqlTest` sur `Tests\UsesProductionEngine`.
 - **Ce chantier supprime des données.** Toute écriture destructrice est dans une transaction, a un
@@ -344,7 +346,9 @@ Reprend #1471 et le moteur de #740.
 
 ### Pièges
 
-- **Une durée vide ou nulle ne purge rien.** C'est le défaut que #1442 a corrigé pour Finances.
+- **Une durée vide, nulle ou non numérique placerait la limite au jour même et effacerait tout au
+  passage suivant.** Elle doit retomber sur la valeur par défaut, jamais sur zéro : c'est le défaut
+  que #1442 a corrigé pour Finances.
 - **`ON DELETE CASCADE`** peut emporter plus que prévu. Chaque cascade touchée a son test sur le
   moteur de production.
 - **Les fichiers chiffrés** se suppriment du disque avec leur ligne, dans l'ordre « fichier puis
