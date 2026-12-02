@@ -224,8 +224,10 @@ Et, en propre :
 
 ### Pièges
 
-- **Une fiche fusionnée.** Les modules ne suivent pas tous `merged_into_member_id` (#1462). Effacer
-  une personne, c'est effacer aussi ce qui est resté sous l'identifiant absorbé.
+- **Une fiche fusionnée.** Depuis #1462, chaque module suit la fusion par un
+  `Core\Member\Duplicate\MemberMergeListener`, ou déclare ce qu'il laisse. Ce qui a été fusionné
+  avant, et ce qu'un module déclare laisser, peut rester sous l'identifiant absorbé : effacer une
+  personne, c'est effacer aussi cela. Ce crochet est un modèle pour le contrat de l'IT-02.
 - **Le compte n'est pas le membre.** Un parent a un compte et aucun `member_id` ; un compte peut
   être lié à plusieurs enfants. L'inventaire distingue les deux.
 - **Les sauvegardes** contiennent les données effacées jusqu'à leur propre expiration. La notice
@@ -234,7 +236,7 @@ Et, en propre :
   ferait réécrire à quelqu'un qui a dit non.
 - **Le journal** ne porte que des identifiants. Décider s'il est purgé, ou si l'identifiant d'une
   personne effacée y reste comme un numéro qui ne mène plus à rien.
-- **Finances.** La purge des mouvements efface aujourd'hui les imputations (#1442). L'effacement
+- **Finances.** La purge des mouvements effaçait les imputations (#1442, corrigé). L'effacement
   d'une personne ne doit pas rejouer ce défaut.
 
 ---
@@ -342,7 +344,7 @@ Reprend #1471 et le moteur de #740.
 
 ### Pièges
 
-- **Une durée vide ou nulle ne purge rien.** C'est le défaut que #1442 corrige pour Finances.
+- **Une durée vide ou nulle ne purge rien.** C'est le défaut que #1442 a corrigé pour Finances.
 - **`ON DELETE CASCADE`** peut emporter plus que prévu. Chaque cascade touchée a son test sur le
   moteur de production.
 - **Les fichiers chiffrés** se suppriment du disque avec leur ligne, dans l'ordre « fichier puis
