@@ -109,7 +109,10 @@ HTACCESS;
     protected static function replace(string $path, string $content): bool
     {
         $temporary = $path . '.tmp-' . bin2hex(random_bytes(4));
-        if (@file_put_contents($temporary, $content) === false) {
+        // The byte count, not `=== false`: a disk that fills up mid-write
+        // returns a short count, and renaming that over the real file would
+        // replace the site's rules with half of them.
+        if (@file_put_contents($temporary, $content) !== strlen($content)) {
             @unlink($temporary);
 
             return false;
