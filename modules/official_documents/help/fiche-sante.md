@@ -8,12 +8,18 @@ discovery: 1
 question: Comment remplir la fiche santé de mon enfant ?
 question: Qui peut voir les informations médicales que je saisis ?
 paths: /members/*/fiche-sante
-related: imprimer-fiche-sante, effacer-fiche-sante, autorisation-parentale
+related: consentement-fiche-sante, imprimer-fiche-sante, effacer-fiche-sante, autorisation-parentale
 ---
 
 Depuis la page de votre enfant, le bloc « Documents officiels » mène à cet
 écran. Il rassemble ce que la fiche santé de la fédération demande, pour
 que vous ne le retapiez pas chaque année.
+
+## Votre accord pour que le site la conserve
+
+La toute première fois, une case d'accord apparaît au-dessus de « Enregistrer » :
+sans elle, rien n'est enregistré. Voir « Accepter que le site conserve la
+fiche santé ».
 
 ## Tout est facultatif
 

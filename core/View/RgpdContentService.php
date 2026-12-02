@@ -1229,13 +1229,24 @@ jamais le module comme ne conservant rien — c'était vrai de la seule autorisa
 santé est **effacée automatiquement après dix-huit mois sans usage** (durée réglable par l'unité), que le compteur
 repart aussi bien sur une modification que sur une **impression** du document, et que cet effacement est
 **définitif et silencieux** — pas de corbeille, pas d'avertissement préalable, aucun message envoyé à la famille ;
-n'invente pas de notification de conservation ; (d) que le PDF produit
+n'invente pas de notification de conservation ; (c quater) que la conservation de la fiche santé repose sur le
+**consentement explicite** de la personne qui l'enregistre — le parent ou le membre, art. 9.2.a du RGPD — et **jamais
+sur l'intérêt légitime**, qui ne lève pas l'interdiction de traiter des données de santé : une case, jamais cochée
+d'avance, est recueillie avant le premier enregistrement ; sans elle rien n'est enregistré ; pour une fiche créée avec
+la case, le site garde la date de l'accord et le compte qui l'a donné, et ne le redemande pas à chaque modification ;
+les fiches enregistrées **avant l'introduction de la case** n'ont pas d'accord enregistré : dis-le, elles restent
+lisibles et modifiables sans la case et la personne peut les effacer à tout moment ; l'accord se **retire à tout
+moment** par « Tout effacer », qui supprime la fiche et retire l'accord du même geste, une nouvelle saisie le
+redemandant ;
+l'intérêt légitime ne vaut, dans ce module, que pour le pré-remplissage de l'autorisation parentale, qui ne conserve
+rien — donne ce consentement comme base légale de la fiche santé ; (d) que le PDF produit
 **ne touche jamais le disque** et n'est conservé en aucune copie ;
 (e) que l'accès est réservé aux comptes liés à ce membre, revérifié à chaque action, **sans exception pour un chef
 d'unité ni pour un administrateur**, la seule voie pour un administrateur étant la substitution temporaire de membre,
 visible à l'écran tant qu'elle dure ; (f) que le journal ne porte ni valeur saisie, ni nom, ni contenu de document —
-l'effacement d'une fiche santé y est
-noté, qu'il vienne du bouton ou de la conservation, avec le seul identifiant du membre. Ce
+l'accord à la conservation d'une fiche
+santé et son effacement y sont notés, qu'il vienne du bouton ou de la conservation, avec le seul identifiant du membre
+(et le compte qui a agi pour l'accord et le bouton). Ce
 module n'introduit **aucun sous-traitant** et ne fait **aucun appel à une IA** : ne l'ajoute ni en section 4 ni en
 section 5.2.
 

@@ -8,8 +8,10 @@ declare(strict_types=1);
 
 namespace Modules\OfficialDocuments\Service;
 
+use Core\Config\SettingService;
 use Core\Journal\JournalService;
 use Modules\OfficialDocuments\Repository\HealthSheetRepository;
+use Modules\OfficialDocuments\Task\PurgeHealthSheetsHandler;
 use Modules\OfficialDocuments\Value\HealthSheet;
 
 /**
@@ -30,7 +32,9 @@ use Modules\OfficialDocuments\Value\HealthSheet;
  *
  * Why journal at all, then: « Tout effacer » destroys data irreversibly,
  * and a site that cannot say *that it happened* cannot answer a family
- * asking why their sheet is gone. The id alone answers that.
+ * asking why their sheet is gone. The id alone answers that. The consent to
+ * keep a sheet (issue #1671) is journaled for the mirror reason: a family
+ * asking when they agreed, or the unit asked to show that they did.
  */
 class HealthSheetService
 {
@@ -38,8 +42,19 @@ class HealthSheetService
 
     public function __construct(
         private readonly HealthSheetRepository $repository,
-        private readonly ?JournalService $journal = null
+        private readonly ?JournalService $journal = null,
+        private readonly ?SettingService $settings = null
     ) {
+    }
+
+    /**
+     * How long a sheet is kept after its last use, in months — what the
+     * consent box tells the person ticking it, read from the same setting
+     * the purge applies.
+     */
+    public function retentionMonths(): int
+    {
+        return PurgeHealthSheetsHandler::monthsFrom($this->settings);
     }
 
     /**
@@ -62,16 +77,73 @@ class HealthSheetService
     }
 
     /**
-     * Save what the family typed.
-     *
-     * Not journaled. An ordinary save is not an event anybody needs an
-     * audit trail for, and the only interesting thing to say about it
-     * would be what changed — which is precisely what must never be
-     * written down.
+     * Whether this member has a stored sheet at all — what decides whether
+     * the screen asks for the consent to keep one (issue #1671).
      */
-    public function save(int $memberId, HealthSheet $sheet, \DateTimeImmutable $now): void
+    public function hasSheet(int $memberId): bool
     {
-        $this->repository->save($memberId, $sheet, $now);
+        return $this->repository->exists($memberId);
+    }
+
+    /** When the consent to keep this member's sheet was given, if one was. */
+    public function consentGivenAt(int $memberId): ?\DateTimeImmutable
+    {
+        return $this->repository->consentGivenAt($memberId);
+    }
+
+    /**
+     * Save what the family typed — or refuse, when this would CREATE a sheet
+     * and nobody ticked the consent box (issue #1671).
+     *
+     * A sheet is health data (GDPR art. 9), kept only with the explicit
+     * consent of the person saving it (art. 9.2.a). So:
+     *
+     * - **a sheet that exists** is replaced, with or without the box: the
+     *   consent was given when it was created, and is not asked again at
+     *   every edit. A sheet saved before the box existed is such a sheet.
+     * - **no sheet yet** needs `$consent`: without it nothing is written and
+     *   `false` comes back, which is how the controller knows to say why.
+     *   The check is the engine's (`replace()` is one `UPDATE`), so a sheet
+     *   erased while the form was open is not silently recreated without
+     *   the consent that went with it.
+     * - **the consent is recorded with the row**, on the account that
+     *   saved, and journaled once as `health_sheet_consent_given` with the
+     *   member id and the account — like the erasure, never a value or a
+     *   field name.
+     *
+     * Everything else about a save stays unjournaled: the only interesting
+     * thing to say about it would be what changed, which is precisely what
+     * must never be written down.
+     *
+     * @return bool whether the sheet was written
+     */
+    public function save(
+        int $memberId,
+        HealthSheet $sheet,
+        \DateTimeImmutable $now,
+        bool $consent = false,
+        ?int $userAccountId = null
+    ): bool {
+        if (!$consent) {
+            return $this->repository->replace($memberId, $sheet, $now);
+        }
+
+        $created = $this->repository->save($memberId, $sheet, $now, true, $userAccountId);
+
+        if ($created) {
+            $this->journal?->log(
+                self::JOURNAL_CATEGORY,
+                'health_sheet_consent_given',
+                'info',
+                'Consentement à la conservation de la fiche santé donné',
+                // The id, and nothing else. Never a field name, never a
+                // count of what was in it.
+                ['member_id' => $memberId],
+                $userAccountId
+            );
+        }
+
+        return true;
     }
 
     /**

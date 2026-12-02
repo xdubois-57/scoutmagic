@@ -8019,7 +8019,8 @@ if ($isEnabled('official_documents')) {
     );
     $healthSheetService = new \Modules\OfficialDocuments\Service\HealthSheetService(
         $healthSheetRepository,
-        $journalService
+        $journalService,
+        $settingService
     );
     // A merge brings the child's sheet along (issue #1462).
     $registerMemberMergeListener(new \Modules\OfficialDocuments\Service\HealthSheetMergeListener(
