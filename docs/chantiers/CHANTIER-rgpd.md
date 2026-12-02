@@ -375,8 +375,10 @@ Reprend #1471 et le moteur de #740.
 
 - **La notice** devient un gabarit rempli par le site : nom de l'unité, adresse de contact, modules
   actifs, sous-traitants réels (`SubProcessorProvider`, plus l'hébergeur et le relais d'envoi
-  déclarés par le cœur), durées lues dans les déclarations de l'IT-02. Texte de départ en fin de
-  fichier. `RgpdContentService::getDefaultContent()` la rend.
+  déclarés par le cœur), durées lues dans les déclarations de l'IT-02, et, si l'unité en a
+  désigné un, les coordonnées de son délégué à la protection des données : un champ facultatif de
+  la page de configuration RGPD, vide par défaut ; vide, la notice n'en dit rien. Texte de départ
+  en fin de fichier. `RgpdContentService::getDefaultContent()` la rend.
 - **Elle se suffit à elle-même.** Toutes les durées obligatoires y figurent ; aucune n'est renvoyée
   à un fichier externe.
 - **Le détail déménage dans le dépôt** : `modules/<id>/PRIVACY.md` pour chaque module,
@@ -424,6 +426,8 @@ Reprend #1471 et le moteur de #740.
   commit (#1271). Le lien vise alors la branche principale ; il n'expose jamais le commit.
 - **La date de « dernière mise à jour »** est aujourd'hui la date du déploiement. Elle n'est
   corrigée qu'à l'IT-06 ; ne pas inventer ici un mécanisme intermédiaire.
+- **« Les versions précédentes restent consultables »** n'est vrai qu'à partir de l'IT-06, qui
+  les archive et crée `/rgpd/{version}`. Cette phrase n'entre dans la notice qu'à l'IT-06.
 - Ne pas réécrire le contenu des `PRIVACY.md`. C'est un déplacement.
 
 ---
@@ -793,7 +797,7 @@ si le module l'est. Les durées sont celles de la page actuelle : l'IT-01 les re
 > **13. Pour aller plus loin**
 > Le fonctionnement détaillé du logiciel, tous modules confondus, est documenté publiquement :
 > [lien vers le sommaire, à la version installée]. Cette page est mise à jour quand nos pratiques
-> changent ; les versions précédentes restent consultables.
+> changent. [à partir de l'IT-06 : Les versions précédentes restent consultables.]
 
 ---
 
