@@ -484,6 +484,43 @@ class ReenrollmentControllerTest extends TestCase
         }
     }
 
+    /**
+     * Issue #1544: the limits are the server's. A comment past 1 000
+     * characters or a friend's name past 150 is refused in French and
+     * nothing is recorded — never cut behind the family's back.
+     */
+    public function testATooLongCommentOrFriendNameIsRefusedAndNothingIsRecorded(): void
+    {
+        $memberId = $this->createAnime('Cléo', '2015-06-01', $this->louveteauxA, self::PARENT_EMAIL);
+        AuthSession::login(1, self::PARENT_EMAIL, 'identified');
+
+        foreach ([
+            ['family_comment' => str_repeat('a', 1001)],
+            ['friend_names' => ['Zoé', str_repeat('b', 151)]],
+        ] as $tooLong) {
+            $this->controller->save($this->post([
+                'member_id' => (string) $memberId,
+                'decision' => 'reenrolled',
+            ] + $tooLong), []);
+
+            $flash = \Core\Http\FlashMessage::get();
+            $this->assertSame('error', $flash['type'] ?? null);
+            $this->assertStringContainsString('Rien n\'a été enregistré', $flash['message'] ?? '');
+            $this->assertNull($this->repository->findAnswer($memberId, $this->targetYearId));
+        }
+
+        $this->controller->save($this->post([
+            'member_id' => (string) $memberId,
+            'decision' => 'reenrolled',
+            'family_comment' => str_repeat('a', 1000),
+            'friend_names' => [str_repeat('b', 150)],
+        ]), []);
+        $this->assertNotNull(
+            $this->repository->findAnswer($memberId, $this->targetYearId),
+            'exactly at the limits is kept'
+        );
+    }
+
     // ── the campaign window ───────────────────────────────────────────
 
     public function testACampaignNotYetOpenHasItsOwnMessageAndKeepsThePageReadOnly(): void

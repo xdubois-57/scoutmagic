@@ -154,6 +154,17 @@ class ReenrollmentController extends AbstractController
             }
         }
 
+        $familyComment = $request->getBody('family_comment', '');
+        $familyComment = is_scalar($familyComment) ? (string) $familyComment : '';
+        // The limits are the server's (issue #1544): the form's maxlength is
+        // a convenience a crafted request skips. Refused, never cut.
+        $violations = ReenrollmentService::lengthViolations($familyComment, $friends);
+        if ($violations !== []) {
+            FlashMessage::set('error', implode(' ', $violations) . ' Rien n\'a été enregistré.');
+
+            return $this->redirect(self::PAGE_URL);
+        }
+
         $this->reenrollmentService->recordAnswer(
             $memberId,
             (int) $targetYear['id'],
@@ -161,7 +172,7 @@ class ReenrollmentController extends AbstractController
             // null is « Peu importe » — a real answer, and the same "no
             // section" the field's absence would mean.
             $preferred,
-            (string) $request->getBody('family_comment', ''),
+            $familyComment,
             $friends,
             (int) $publicYear['id'],
             AuthSession::getUserAccountId(),

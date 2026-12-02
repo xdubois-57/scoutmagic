@@ -679,6 +679,33 @@ class PublicRegistrationControllerTest extends TestCase
     }
 
     /**
+     * Issue #1544: this form is anonymous and its `maxlength` is the
+     * browser's — a friend's name past what the server keeps is refused
+     * with the other refusals, and nothing is recorded.
+     */
+    public function testATooLongFriendNameIsRefusedAndNothingIsRecorded(): void
+    {
+        $this->settingService->set('human_check_min_delay_seconds', '0');
+        $hcFields = $this->humanCheckFields();
+
+        $response = $this->withFriendWishes->submit(new Request('POST', '/inscriptions', [], array_merge(
+            $this->baseFields(['friend_names' => ['Zoé Martin', str_repeat('x', 151)]]),
+            $hcFields
+        ), [], []), []);
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString(
+            htmlspecialchars("Un nom d'ami ne peut pas dépasser 150 caractères.", ENT_QUOTES),
+            $response->getBody()
+        );
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM registration_requests')->fetchColumn());
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM registration_request_friend_wishes')->fetchColumn()
+        );
+    }
+
+    /**
      * A wish that cannot be filed never sinks the inscription it came
      * with: the request is recorded and the family is sent to the
      * confirmation, exactly as without the question — and no half-written

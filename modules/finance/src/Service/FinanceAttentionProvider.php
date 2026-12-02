@@ -18,6 +18,13 @@ use Modules\InboundMail\Api\InboundMailInterface;
  */
 class FinanceAttentionProvider implements AttentionPointProvider
 {
+    /**
+     * The journal line of a change to an account's IBAN or holder (issue
+     * #1544), written by Controller\ConfigAccountController and read by
+     * PaymentDetailsChangeAttentionProvider.
+     */
+    public const PAYMENT_DETAILS_CHANGED = 'account_payment_details_changed';
+
     public function __construct(private InboundMailInterface $inboundMail)
     {
     }

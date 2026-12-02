@@ -67,6 +67,47 @@ class ReenrollmentService
     }
 
     /**
+     * The longest family comment the server keeps (issue #1544) — the
+     * form's own `maxlength`, which a browser enforces and a crafted
+     * request does not. The whole comment is what a chief may later send
+     * to the AI provider (PassageCommentReviewService).
+     */
+    public const FAMILY_COMMENT_MAX_LENGTH = 1000;
+
+    /** The longest friend's name kept, on this form and on the public registration form. */
+    public const FRIEND_NAME_MAX_LENGTH = 150;
+
+    /**
+     * What is too long in an answer, as French sentences for the form —
+     * refused rather than cut, so a family never sees a comment shortened
+     * behind their back (issue #1544).
+     *
+     * @param array<int, string> $friendNames
+     * @return list<string>
+     */
+    public static function lengthViolations(?string $familyComment, array $friendNames): array
+    {
+        $violations = [];
+        if ($familyComment !== null && mb_strlen($familyComment) > self::FAMILY_COMMENT_MAX_LENGTH) {
+            $violations[] = sprintf(
+                'Le commentaire ne peut pas dépasser %s caractères.',
+                number_format(self::FAMILY_COMMENT_MAX_LENGTH, 0, ',', "\u{202F}")
+            );
+        }
+        foreach ($friendNames as $name) {
+            if (mb_strlen(trim($name)) > self::FRIEND_NAME_MAX_LENGTH) {
+                $violations[] = sprintf(
+                    "Un nom d'ami ne peut pas dépasser %d caractères.",
+                    self::FRIEND_NAME_MAX_LENGTH
+                );
+                break;
+            }
+        }
+
+        return $violations;
+    }
+
+    /**
      * How many friends a family may name today.
      *
      * Never negative and never absurd: a setting somebody typed a word
@@ -101,6 +142,12 @@ class ReenrollmentService
         ?int $answeredByUserAccountId = null,
         ?int $arrivalBranchId = null
     ): ReenrollmentAnswer {
+        // The controller says it in French first; this is the backstop for
+        // any other caller (issue #1544).
+        if (self::lengthViolations($familyComment, $friendNames) !== []) {
+            throw new \InvalidArgumentException('A family comment or a friend name is too long.');
+        }
+
         $decision = $decision === ReenrollmentAnswer::DECISION_LEAVING
             ? ReenrollmentAnswer::DECISION_LEAVING
             : ReenrollmentAnswer::DECISION_REENROLLED;

@@ -533,6 +533,38 @@ class FinanceService
     }
 
     /**
+     * Whether an update would change where the account's payments go
+     * (issue #1544): its IBAN or its holder, compared normalized, as
+     * updateAccount() would store them. Only a value the account already
+     * had counts — a first IBAN given to a draft account is its setup,
+     * not a change: nothing was ever sent with an IBAN it did not have.
+     * Every QR code of a payment request is drawn from the account as it
+     * is when displayed, so a changed IBAN re-routes the requests already
+     * in families' mailboxes.
+     *
+     * @return array{iban: bool, holder: bool}
+     * @throws FinanceException for an unknown account or an invalid IBAN
+     */
+    public function paymentDetailsChanges(int $id, string $accountType, ?string $iban, ?string $holderName): array
+    {
+        $existing = $this->accountRepository->findById($id);
+        if ($existing === null) {
+            throw new FinanceException('Compte introuvable.');
+        }
+        if ($existing->isDefault) {
+            $accountType = $existing->accountType;
+        }
+        [$iban, $holderName] = $this->normalizeBankFields($accountType, $iban, $holderName);
+
+        return [
+            'iban' => $existing->iban !== null && $existing->iban !== ''
+                && IbanNormalizer::normalize($existing->iban) !== $iban,
+            'holder' => $existing->holderName !== null && trim($existing->holderName) !== ''
+                && trim($existing->holderName) !== trim((string) $holderName),
+        ];
+    }
+
+    /**
      * A draft account activates itself the moment it no longer has
      * anything to wait for: a cash account has no bank details to
      * collect at all, and a bank account is ready as soon as it has both
