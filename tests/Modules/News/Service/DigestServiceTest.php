@@ -132,6 +132,34 @@ class DigestServiceTest extends TestCase
         }
     }
 
+    /**
+     * A journal that cannot be written is not a reason to leave the loop: the
+     * failure of the first form is logged to the PHP error log instead, and
+     * the next forms are still sent (the very abort issue #1446 removes,
+     * which a bare `log()` in the `catch` would bring back).
+     */
+    public function testAJournalThatCannotBeWrittenDoesNotEndThePass(): void
+    {
+        $first = $this->formWithAResponse('Camp', 'refusee@unite.test');
+        $second = $this->formWithAResponse('Weekend', 'deux@unite.test');
+        $this->mailService->method('send')->willReturnCallback(function (string $to): void {
+            if ($to === 'refusee@unite.test') {
+                throw new MailException('recipient refused');
+            }
+        });
+        $this->pdo->exec('DROP TABLE event_log');
+        $previous = ini_set('error_log', sys_get_temp_dir() . '/digest-journal-' . uniqid() . '.log');
+
+        try {
+            $this->service(null, true)->sendPendingDigests();
+        } finally {
+            ini_set('error_log', (string) $previous);
+        }
+
+        $this->assertNull($this->formRepository->findById($first)->lastDigestSentAt);
+        $this->assertNotNull($this->formRepository->findById($second)->lastDigestSentAt, 'The pass went on.');
+    }
+
     /** What failed is sent by the next pass, once the address works, together with what came after. */
     public function testAFormWhoseDigestFailedIsSentByTheNextPass(): void
     {

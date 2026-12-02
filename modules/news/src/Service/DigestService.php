@@ -100,8 +100,7 @@ class DigestService
                     $this->sendDigestEmail($to, $article->title, $article->id, count($newResponses));
                 } catch (\Throwable $failure) {
                     $failed++;
-                    $this->journal?->log(
-                        'news',
+                    $this->journalSafely(
                         'digest_email_failed',
                         'warning',
                         'Résumé des réponses non envoyé : le message a été refusé',
@@ -117,13 +116,38 @@ class DigestService
         }
 
         if ($sent + $failed > 0) {
-            $this->journal?->log(
-                'news',
+            $this->journalSafely(
                 'digest_pass_summary',
                 'info',
                 'Résumés des réponses : passe terminée',
                 ['forms' => $forms, 'sent' => $sent, 'failed' => $failed]
             );
+        }
+    }
+
+    /**
+     * A journal line that cannot be written must not end the pass.
+     *
+     * `JournalService::log()` lets a database failure reach its caller on
+     * purpose, and a caller that must carry on regardless catches it — as
+     * `SchedulerRunner::journalSafely()` does. Called bare in the `catch` of
+     * a failed send, a journal that is down would escape it, leave the loop
+     * and skip every form after, which is the abort this method exists to
+     * prevent, moved into the journal. The line goes to the PHP error log.
+     *
+     * @param array<string, mixed> $context
+     */
+    private function journalSafely(string $type, string $level, string $description, array $context): void
+    {
+        try {
+            $this->journal?->log('news', $type, $level, $description, $context);
+        } catch (\Throwable $e) {
+            error_log(sprintf(
+                'ScoutMagic news digest: could not journal %s %s (%s)',
+                $type,
+                json_encode($context, JSON_PARTIAL_OUTPUT_ON_ERROR) ?: '{}',
+                $e::class
+            ));
         }
     }
 
