@@ -53,9 +53,10 @@ fédération, avant la publication de la notice (IT-05).
   du fichier, donc la date du dernier déploiement.
 - **La location hache un texte vide.** `RentalRequestController::privacyText()` lit une clé que
   rien n'écrit ; toutes les réservations portent `privacy_version = e3b0c44298fc`.
-- **Rien n'efface une personne.** Aucun `DELETE` sur `members`, `member_years` ni `user_accounts`
-  hors fusion de doublons. Les purges existantes visent des objets (imports, notifications, groupes,
-  réservations), jamais une personne.
+- **Rien n'efface une personne.** Aucun `DELETE` sur `members`, `member_years` ni `user_accounts` :
+  même la fusion de doublons ne supprime rien, elle repointe les clés étrangères et marque la ligne
+  absorbée (`merged_into_member_id`). Les purges existantes visent des objets (imports,
+  notifications, groupes, réservations), jamais une personne.
 
 ### Où sont les données personnelles — point de départ de l'IT-01
 
