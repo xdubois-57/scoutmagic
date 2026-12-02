@@ -494,10 +494,11 @@ class MailSandboxPageTest extends TestCase
 
     /**
      * The row outlived its file (a manual deletion, a restored backup): the
-     * page still opens, and the text tab reads as if the message had no
-     * text part — it does not say the file is gone. Pinned as it is.
+     * page still opens, and the text tab says the file is gone (issue #1243)
+     * rather than that the message had no text part — which is a different
+     * thing, and the one a message captured without text still says.
      */
-    public function testATextHalfWhoseFileIsGoneStillOpensThePage(): void
+    public function testATextHalfWhoseFileIsGoneIsReportedAsMissingNotAsAbsent(): void
     {
         $id = $this->capture('[25SV] Convocation', 'chef@example.be', '2026-03-01 09:00:00', text: 'Bonjour en texte');
         $email = $this->repository->findById($id);
@@ -509,8 +510,49 @@ class MailSandboxPageTest extends TestCase
         $body = $this->detail($id);
 
         $this->assertStringNotContainsString('Bonjour en texte', $body);
-        $this->assertStringContainsString('Ce message ne comporte pas de partie texte.', $body);
+        $this->assertStringContainsString('La partie texte de ce message est introuvable sur le disque.', $body);
+        $this->assertStringNotContainsString('Ce message ne comporte pas de partie texte.', $body);
         $this->assertStringContainsString('[25SV] Convocation', $body);
+    }
+
+    public function testAHtmlHalfWhoseFileIsGoneIsReportedAsMissingNotAsAbsent(): void
+    {
+        $id = $this->capture('[25SV] Convocation', 'chef@example.be', '2026-03-01 09:00:00', html: '<p>Bonjour</p>');
+        $email = $this->repository->findById($id);
+        $this->assertNotNull($email);
+        $file = (new FileRepository($this->pdo))->findById((int) $email->bodyHtmlFileId);
+        $this->assertNotNull($file);
+        unlink($this->tempDir . '/' . $file->relativePath);
+
+        $body = $this->detail($id);
+
+        $this->assertStringContainsString('La partie HTML de ce message est introuvable sur le disque.', $body);
+        $this->assertStringNotContainsString('Ce message ne comporte pas de partie HTML.', $body);
+    }
+
+    /**
+     * `"0"` is a body like any other: PHP and Twig call it false, and a page
+     * that tested the body for truth would report it as missing (issue #1243).
+     */
+    public function testABodyThatIsJustZeroIsShownNotReportedMissing(): void
+    {
+        $id = $this->capture('[25SV] Convocation', 'chef@example.be', '2026-03-01 09:00:00', html: '0', text: '0');
+
+        $body = $this->detail($id);
+
+        $this->assertStringNotContainsString('introuvable sur le disque', $body);
+        $this->assertStringNotContainsString('Ce message ne comporte pas de partie', $body);
+        $this->assertStringContainsString('<pre class="mb-0 small overflow-x-auto" style="white-space:pre-wrap;">0</pre>', $body);
+    }
+
+    public function testAMessageCapturedWithoutATextHalfStillSaysItHasNone(): void
+    {
+        $id = $this->capture('[25SV] Convocation', 'chef@example.be', '2026-03-01 09:00:00', html: '<p>Bonjour</p>');
+
+        $body = $this->detail($id);
+
+        $this->assertStringContainsString('Ce message ne comporte pas de partie texte.', $body);
+        $this->assertStringNotContainsString('introuvable sur le disque', $body);
     }
 
     public function testTheHeadersTabShowsOnlyTheHeaderBlock(): void

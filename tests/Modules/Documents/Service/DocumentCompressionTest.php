@@ -234,10 +234,11 @@ final class DocumentCompressionTest extends TestCase
     /**
      * A compression that fails after rewriting the file — here the size
      * cannot be recorded — never costs the upload: the document is shared.
-     * The size column then keeps the uploaded size while the disk holds the
-     * compressed copy; pinned as it is.
+     * And the disk and the row stay in step (issue #1243): the original goes
+     * back, so `files.size_bytes` — which the ETag served by `FileController`
+     * is built from — still describes the file, and the journal says so.
      */
-    public function testACompressionThatFailsNeverCostsTheUpload(): void
+    public function testACompressionThatFailsNeverCostsTheUploadAndLeavesTheOriginalInPlace(): void
     {
         $this->pdo->exec(
             'CREATE TRIGGER refuse_size BEFORE UPDATE OF size_bytes ON files '
@@ -257,7 +258,14 @@ final class DocumentCompressionTest extends TestCase
         $file = (new \Core\File\FileRepository($this->pdo))->findById($document->fileId);
         $this->assertNotNull($file);
         $this->assertSame('public', DocumentsTestHelper::fileRoleMin($this->pdo, $document->fileId));
-        $this->assertSame("%PDF-1.4\n%%EOF\n", file_get_contents($this->storage . '/' . $file->relativePath));
-        $this->assertSame(strlen($original), $file->sizeBytes);
+        $this->assertSame($original, file_get_contents($this->storage . '/' . $file->relativePath));
+        $this->assertSame(strlen($original), $file->sizeBytes, 'the row describes the file on the disk');
+
+        $line = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'document_compression_undone'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($line, 'the undone compression is journaled');
+        $this->assertSame('warning', $line['level']);
+        $this->assertTrue(json_decode((string) $line['context'], true)['restored']);
     }
 }

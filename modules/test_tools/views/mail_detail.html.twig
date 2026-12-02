@@ -102,7 +102,7 @@
     {# Twig's auto-escaping handles the attribute itself.               #}
     {# --------------------------------------------------------------- #}
     <div class="tab-pane fade show active" id="pane-html" role="tabpanel" aria-labelledby="tab-html">
-        {% if html_body %}
+        {% if html_body is not null %}
             <p class="small text-body-secondary">
                 Rendu dans un cadre isolé : aucun script ne s'exécute et les images distantes
                 ne sont pas chargées.
@@ -111,14 +111,20 @@
                     title="Aperçu du message"
                     class="w-100 border rounded"
                     style="height:60vh;"></iframe>
+        {% elseif email.bodyHtmlFileId is not null %}
+            {# A file was recorded for this half and is gone from the disk (issue #1243): not the same as « none ». #}
+            {% include 'partials/empty_state.html.twig' with { message: 'La partie HTML de ce message est introuvable sur le disque.', compact: true } only %}
         {% else %}
             {% include 'partials/empty_state.html.twig' with { message: 'Ce message ne comporte pas de partie HTML.', compact: true } only %}
         {% endif %}
     </div>
 
     <div class="tab-pane fade" id="pane-text" role="tabpanel" aria-labelledby="tab-text">
-        {% if text_body %}
+        {% if text_body is not null %}
             <pre class="mb-0 small overflow-x-auto" style="white-space:pre-wrap;">{{ text_body }}</pre>
+        {% elseif email.bodyTextFileId is not null %}
+            {# A file was recorded for this half and is gone from the disk (issue #1243): not the same as « none ». #}
+            {% include 'partials/empty_state.html.twig' with { message: 'La partie texte de ce message est introuvable sur le disque.', compact: true } only %}
         {% else %}
             {% include 'partials/empty_state.html.twig' with { message: 'Ce message ne comporte pas de partie texte.', compact: true } only %}
         {% endif %}

@@ -554,12 +554,47 @@ class DocumentService
             if ($compressed === null || strlen($compressed) >= strlen($content)) {
                 return;
             }
-            if (@file_put_contents($path, $compressed) === false) {
+            if (!AtomicFileReplacer::replace($path, $compressed)) {
                 return;
             }
-            $this->fileRepository->updateSizeBytes($fileId, strlen($compressed));
+            try {
+                $this->fileRepository->updateSizeBytes($fileId, strlen($compressed));
+            } catch (\Throwable $e) {
+                $this->undoCompression($fileId, $path, $content, $e);
+            }
         } catch (\Throwable) {
             // The uncompressed file is a perfectly good file.
+        }
+    }
+
+    /**
+     * The size could not be recorded, so the compressed copy on the disk and
+     * `files.size_bytes` would disagree — and that size is part of the ETag
+     * `FileController` serves, so a browser would keep revalidating against
+     * a size that is not the file's (issue #1243). The original goes back
+     * instead: it is a perfectly good file and what the row describes. The
+     * journal says so, at `error` when even that failed and the disagreement
+     * stays.
+     */
+    private function undoCompression(int $fileId, string $path, string $original, \Throwable $cause): void
+    {
+        // Atomically: a larger original that does not fit must not truncate
+        // the valid compressed file it was meant to replace.
+        $restored = AtomicFileReplacer::replace($path, $original);
+
+        try {
+            $this->journalService->log(
+                'documents',
+                'document_compression_undone',
+                $restored ? 'warning' : 'error',
+                $restored
+                    ? 'Compression d\'un document annulée : sa taille n\'a pas pu être enregistrée.'
+                    : 'Compression d\'un document : sa taille n\'a pas pu être enregistrée et le fichier d\'origine '
+                        . 'n\'a pas pu être remis en place.',
+                ['file_id' => $fileId, 'restored' => $restored, 'cause' => $cause::class]
+            );
+        } catch (\Throwable) {
+            // The journal is not a reason to fail an upload.
         }
     }
 
