@@ -401,7 +401,9 @@ Reprend #1471 et le moteur de #740.
 - La notice rendue avec **tous** les modules actifs reste sous **1 500 mots**. Un test le garde :
   c'est le garde-fou contre le regonflement.
 - Une ligne propre à un module n'apparaît que si le module est actif.
-- Le paragraphe des transferts hors Europe se déduit de la liste réelle des sous-traitants.
+- Le paragraphe des transferts hors Europe se déduit de la liste réelle des sous-traitants. La
+  phrase sur les notifications n'apparaît que si elles sont actives, et la première variante ne
+  dit jamais « aucun transfert » : avec des notifications actives, elle se contredirait.
 - À la mise à jour, une installation en mode `default` voit la nouvelle notice ; un texte `custom`
   ou `ai` enregistré n'est pas touché, et la page de configuration signale la refonte.
 - Les modes existent encore à cette itération ; ils disparaissent à l'IT-07.
@@ -737,12 +739,13 @@ si le module l'est. Les durées sont celles de la page actuelle : l'IT-01 les re
 > Vos données ne sont ni vendues ni utilisées à des fins publicitaires.
 >
 > **7. Hors de l'Union européenne**
-> [Aucun transfert n'a lieu hors de l'Espace économique européen.]
+> [Nos prestataires traitent vos données dans l'Espace économique européen.]
 > [ou : Certaines données sont traitées aux États-Unis par [prestataire]. Ces transferts sont
 > encadrés par les clauses contractuelles types de la Commission européenne ou par le cadre de
 > protection des données UE–États-Unis. Vous pouvez en demander une copie à l'adresse ci-dessus.]
-> Si vous activez les notifications sur votre appareil, elles transitent chiffrées par le service
-> de votre navigateur (Google, Apple ou Mozilla).
+> [si les notifications sont actives : Si vous activez les notifications sur votre appareil,
+> elles transitent, chiffrées, par le service de votre navigateur (Google, Apple ou Mozilla), qui
+> peut se trouver hors d'Europe.]
 >
 > **8. Combien de temps**
 >
