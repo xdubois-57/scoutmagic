@@ -116,7 +116,14 @@ branche × genre → branche × genre → branche, tranche d'ancienneté → tou
 rôle suit la même règle : sous 5, il est fondu dans le total annuel de l'unité tous rôles
 confondus, pour qu'un animateur seul dans son rôle ne soit pas reconnaissable ; et ce total-là
 n'est gardé que s'il atteint 5. Un effacement isolé (une demande) ne crée donc qu'un +1 sur un
-total déjà grand, ou rien. 5 plutôt que 3 parce qu'une section scoute compte souvent moins de
+total déjà grand, ou rien.
+
+**Pas de déduction par soustraction.** Le total d'un niveau et ses cases sont lisibles ensemble :
+si une seule case est fondue, elle se retrouve en soustrayant les autres du total. À chaque niveau,
+quand une seule case est fondue, la plus petite des cases restantes l'est donc aussi ; pour les
+rôles, qui ne sont que trois, cela revient à ne garder le détail par rôle que si chaque rôle
+atteint 5, et sinon le seul total tous rôles confondus. Un test de l'IT-04 le garde : aucune case
+fondue ne se recalcule à partir de ce qui est conservé. 5 plutôt que 3 parce qu'une section scoute compte souvent moins de
 trente membres : la case « louvettes de 2e année en 2019 » y désigne vite quelqu'un.
 
 Ni date de naissance, ni code postal, ni nom de section d'une seule personne : rien de ce qui est
