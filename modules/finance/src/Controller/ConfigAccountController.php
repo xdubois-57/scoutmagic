@@ -16,11 +16,14 @@ use Core\Journal\JournalService;
 use Core\Member\SectionService;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
+use Core\Security\RecentAuthentication;
 use Modules\Finance\Repository\Account;
 use Modules\Finance\Repository\AttachmentRepository;
 use Modules\Finance\Repository\CampaignRepository;
 use Modules\Finance\Api\FinanceException;
+use Modules\Finance\Service\FinanceAttentionProvider;
 use Modules\Finance\Service\FinanceService;
+use Modules\Finance\Service\OpenPaymentRequests;
 
 /**
  * GET+POST /config/finance/accounts — same auto-save-list pattern as the
@@ -30,6 +33,8 @@ use Modules\Finance\Service\FinanceService;
  */
 class ConfigAccountController extends AbstractController
 {
+    private const PAGE_PATH = '/config/finance/accounts';
+
     public function __construct(
         protected \Twig\Environment $twig,
         private FinanceService $financeService,
@@ -37,7 +42,8 @@ class ConfigAccountController extends AbstractController
         private AttachmentRepository $attachmentRepository,
         private FileRepository $fileRepository,
         private JournalService $journalService,
-        private CampaignRepository $campaignRepository
+        private CampaignRepository $campaignRepository,
+        private ?OpenPaymentRequests $openPaymentRequests = null
     ) {
     }
 
@@ -96,25 +102,92 @@ class ConfigAccountController extends AbstractController
 
                 case 'update':
                     $id = (int) ($data['id'] ?? 0);
-                    $account = $this->financeService->updateAccount(
+                    $accountType = (string) ($data['account_type'] ?? '');
+                    $iban = !empty($data['iban']) ? (string) $data['iban'] : null;
+                    $holderName = !empty($data['holder_name']) ? (string) $data['holder_name'] : null;
+                    // The comparison, the write and the journal line under the
+                    // account's row lock, as one transaction: a concurrent
+                    // update cannot slip an old IBAN back in unseen, and a
+                    // journal line that cannot be written undoes the change, so
+                    // a retry sees it again (issue #1544).
+                    return $this->financeService->withAccountLocked($id, function () use (
                         $id,
-                        (string) ($data['name'] ?? ''),
-                        (string) ($data['account_type'] ?? ''),
-                        isset($data['section_id']) && $data['section_id'] !== '' ? (int) $data['section_id'] : null,
-                        !empty($data['iban']) ? (string) $data['iban'] : null,
-                        !empty($data['holder_name']) ? (string) $data['holder_name'] : null,
-                        (string) ($data['role_min_view'] ?? 'intendant')
-                    );
-                    $this->syncReceiptFilesRoleMin($account->id, $account->roleMinView);
-                    $this->journalService->log(
-                        'finance',
-                        'account_updated',
-                        'info',
-                        "Compte « {$account->name} » modifié",
-                        ['account_id' => $account->id],
-                        AuthSession::getUserAccountId()
-                    );
-                    return $this->json(['success' => true]);
+                        $data,
+                        $accountType,
+                        $iban,
+                        $holderName
+                    ): Response {
+                        // Where the payments go (issue #1544): every QR code of a
+                        // payment request is drawn from the account as it is when
+                        // displayed, so a new IBAN re-routes the requests already
+                        // in families' mailboxes. Such a change asks for a recent
+                        // login, a second confirmation when requests are still
+                        // open, and leaves a `security` line and an attention point.
+                        $changes = $this->financeService->paymentDetailsChanges($id, $accountType, $iban, $holderName);
+                        $paymentDetailsChanged = $changes['iban'] || $changes['holder'];
+                        $openRequests = 0;
+                        if ($paymentDetailsChanged) {
+                            if (!RecentAuthentication::isRecent()) {
+                                return $this->json(RecentAuthentication::jsonRefusal(self::PAGE_PATH), 403);
+                            }
+                            $openRequests = $this->openPaymentRequests?->countOnAccount($id) ?? 0;
+                            if ($openRequests > 0 && ($data['confirm_payment_details'] ?? false) !== true) {
+                                return $this->json([
+                                    'success' => false,
+                                    'confirm_required' => true,
+                                    'open_payment_requests' => $openRequests,
+                                    'error' => sprintf(
+                                        'Ce compte a %d demande(s) de paiement encore ouverte(s). Leur code QR suivra '
+                                            . 'les nouvelles coordonnées, y compris dans les e-mails déjà envoyés.',
+                                        $openRequests
+                                    ),
+                                ], 409);
+                            }
+                        }
+
+                        $account = $this->financeService->updateAccount(
+                            $id,
+                            (string) ($data['name'] ?? ''),
+                            $accountType,
+                            isset($data['section_id']) && $data['section_id'] !== '' ? (int) $data['section_id'] : null,
+                            $iban,
+                            $holderName,
+                            (string) ($data['role_min_view'] ?? 'intendant')
+                        );
+                        $this->syncReceiptFilesRoleMin($account->id, $account->roleMinView);
+                        if ($paymentDetailsChanged) {
+                            // Whether each changed, never the values (SECURITY.md §11).
+                            $this->journalService->log(
+                                'finance',
+                                FinanceAttentionProvider::PAYMENT_DETAILS_CHANGED,
+                                'security',
+                                sprintf(
+                                    'Coordonnées bancaires du compte « %s » modifiées '
+                                        . '(IBAN modifié : %s, titulaire modifié : %s)',
+                                    $account->name,
+                                    $changes['iban'] ? 'oui' : 'non',
+                                    $changes['holder'] ? 'oui' : 'non'
+                                ),
+                                [
+                                    'account_id' => $account->id,
+                                    'iban_changed' => $changes['iban'],
+                                    'holder_changed' => $changes['holder'],
+                                    'open_payment_requests' => $openRequests,
+                                ],
+                                AuthSession::getUserAccountId()
+                            );
+                        } else {
+                            $this->journalService->log(
+                                'finance',
+                                'account_updated',
+                                'info',
+                                "Compte « {$account->name} » modifié",
+                                ['account_id' => $account->id],
+                                AuthSession::getUserAccountId()
+                            );
+                        }
+                        return $this->json(['success' => true]);
+                    });
 
                 case 'activate':
                     $id = (int) ($data['id'] ?? 0);

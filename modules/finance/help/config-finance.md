@@ -23,6 +23,12 @@ de » décide qui voit le compte et ses justificatifs : intendant, chef
 ou chef d'unité — changer ce niveau se répercute sur les
 justificatifs déjà déposés.
 
+Changer l'IBAN ou le titulaire d'un compte change aussi les codes QR
+des demandes de paiement déjà envoyées : ils suivent le compte, même
+dans les e-mails reçus avant. Le site demande donc une connexion
+récente, et une seconde confirmation s'il reste des demandes ouvertes.
+Le changement apparaît pendant 30 jours dans les points d'attention.
+
 On ne supprime pas un compte utilisé : on le désactive, l'historique
 reste consultable.
 

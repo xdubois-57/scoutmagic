@@ -113,9 +113,10 @@ jobs:
       - name: Install dependencies
         run: composer install --prefer-dist --no-progress
 
+      # Cold analysis exceeds 512 MiB on the current codebase; keep the same scope and baseline.
       - name: Run PHPStan
         if: ${{ !inputs.evidence }}
-        run: vendor/bin/phpstan analyse --memory-limit=512M
+        run: vendor/bin/phpstan analyse --memory-limit=1G
 
       # The same command, with what makes its output evidence. A clean
       # PHPStan run prints "[OK] No errors" and nothing else — a line a
@@ -143,12 +144,12 @@ jobs:
             sed -n '/^  paths:/,/^  [a-z]/p' phpstan.neon | grep -E '^\s+- ' || true
             echo "baseline entries (phpstan-baseline.neon): $(grep -c 'message:' phpstan-baseline.neon || true)"
           } > evidence/phpstan-scope.txt
-          vendor/bin/phpstan analyse --memory-limit=512M --debug --no-progress 2>/dev/null \
+          vendor/bin/phpstan analyse --memory-limit=1G --debug --no-progress 2>/dev/null \
             | grep -E '\.php$' | sed "s#^${PWD}/##" | sort \
             > evidence/phpstan-files.txt || true
           echo "files analysed: $(grep -c '' evidence/phpstan-files.txt)" >> evidence/phpstan-scope.txt
           cat evidence/phpstan-scope.txt
-          vendor/bin/phpstan analyse --memory-limit=512M | tee evidence/phpstan.txt
+          vendor/bin/phpstan analyse --memory-limit=1G | tee evidence/phpstan.txt
 
       - name: Run tests
         # The complete suite, with no group excluded — coverage (Clover XML)

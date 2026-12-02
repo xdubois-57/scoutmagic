@@ -521,4 +521,138 @@ final class HealthSheetRepositoryTest extends TestCase
         $this->assertSame([], $this->repository->deleteUnusedSince(self::now()));
         $this->assertTrue($this->repository->exists($this->otherMemberId));
     }
+
+    // --- the consent to keep the sheet (GDPR art. 9.2.a, issue #1671) ---
+
+    private function account(): int
+    {
+        $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)')
+            ->execute(['x', bin2hex(random_bytes(8))]);
+
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    /** The consent is written with the row it is the consent for: date and account. */
+    public function testTheConsentIsRecordedWhenTheRowIsCreated(): void
+    {
+        $account = $this->account();
+
+        $created = $this->repository->save($this->memberId, self::sheet(), self::now(), true, $account);
+
+        $this->assertTrue($created);
+        $this->assertEquals(self::now(), $this->repository->consentGivenAt($this->memberId));
+        $this->assertSame(
+            $account,
+            (int) $this->pdo->query('SELECT consent_given_by FROM official_documents_health_sheets')->fetchColumn()
+        );
+    }
+
+    /**
+     * A later save never moves the consent, and a sheet saved before the box
+     * existed never acquires one by being saved: the consent is exactly what
+     * was recorded when the row was created.
+     */
+    public function testALaterSaveNeverMovesOrInventsAConsent(): void
+    {
+        $this->repository->save($this->memberId, self::sheet(), self::now(), true, $this->account());
+        $this->repository->save($this->memberId, self::sheet(), self::now('2027-01-01 10:00:00'), true, $this->account());
+        $this->repository->save($this->memberId, self::sheet(), self::now('2027-02-01 10:00:00'));
+
+        $this->assertEquals(self::now(), $this->repository->consentGivenAt($this->memberId));
+
+        // A sheet from before the box: no consent recorded, and none is added.
+        $this->repository->save($this->otherMemberId, self::sheet(), self::now());
+        $this->repository->save($this->otherMemberId, self::sheet(), self::now('2027-01-01 10:00:00'), true, 1);
+
+        $this->assertNull($this->repository->consentGivenAt($this->otherMemberId));
+        $this->assertTrue($this->repository->exists($this->otherMemberId), 'and it is still readable and editable');
+    }
+
+    /** `save()` says whether it created the row: what decides whether a consent was recorded. */
+    public function testSaveSaysWhetherItCreatedTheRow(): void
+    {
+        $this->assertTrue($this->repository->save($this->memberId, self::sheet(), self::now()));
+        $this->assertFalse($this->repository->save($this->memberId, self::sheet(), self::now('2026-10-01 10:00:00')));
+    }
+
+    /**
+     * `replace()` is what a save without the consent box does: it rewrites a
+     * sheet that exists and creates nothing — the whole point of the box.
+     */
+    public function testReplaceWritesToAnExistingSheetAndCreatesNothing(): void
+    {
+        $this->assertFalse($this->repository->replace($this->memberId, self::sheet(), self::now()));
+        $this->assertFalse($this->repository->exists($this->memberId), 'no row, and no write');
+
+        $this->repository->save($this->memberId, HealthSheet::fromArray(['allergies' => 'avant']), self::now(), true, null);
+
+        $this->assertTrue($this->repository->replace(
+            $this->memberId,
+            HealthSheet::fromArray(['allergies' => 'après']),
+            self::now('2026-10-01 10:00:00')
+        ));
+        $this->assertSame('après', $this->repository->findForMember($this->memberId)?->allergies);
+        $this->assertEquals(self::now(), $this->repository->consentGivenAt($this->memberId), 'the consent stays');
+        $this->assertEquals(
+            self::now('2026-10-01 10:00:00'),
+            $this->repository->lastUsedAt($this->memberId),
+            'saving is using the sheet'
+        );
+    }
+
+    /**
+     * Rewriting a sheet with exactly the same answers still reports a write:
+     * every ciphertext starts with a fresh IV, so the row always changes and
+     * `replace()` can answer from the engine alone, with no read afterwards
+     * that a concurrent creation could turn into a false « saved ».
+     */
+    public function testReplacingWithTheSameAnswersStillReportsAWrite(): void
+    {
+        $this->repository->save($this->memberId, self::sheet(), self::now(), true, null);
+
+        $this->assertTrue($this->repository->replace($this->memberId, self::sheet(), self::now()));
+        $this->assertTrue($this->repository->replace($this->memberId, self::sheet(), self::now()));
+    }
+
+    /**
+     * « Tout effacer » and the retention purge delete the row, and the
+     * consent with it: nothing is left saying the site may keep a sheet that
+     * is no longer there, and the next save has to ask again.
+     */
+    public function testErasingTheSheetWithdrawsTheConsent(): void
+    {
+        $this->repository->save($this->memberId, self::sheet(), self::now(), true, $this->account());
+        $this->repository->save($this->otherMemberId, self::sheet(), self::now('2024-01-01 10:00:00'), true, null);
+
+        $this->repository->delete($this->memberId);
+        $this->repository->deleteUnusedSince(self::now());
+
+        $this->assertNull($this->repository->consentGivenAt($this->memberId));
+        $this->assertNull($this->repository->consentGivenAt($this->otherMemberId));
+        $this->assertFalse($this->repository->replace($this->memberId, self::sheet(), self::now()));
+    }
+
+    /** A merge brings the sheet along with the consent that was given for it. */
+    public function testAMergeKeepsTheConsentOfTheSheetItMoves(): void
+    {
+        $this->repository->save($this->otherMemberId, self::sheet(), self::now(), true, $this->account());
+
+        $this->repository->mergeMember($this->memberId, $this->otherMemberId);
+
+        $this->assertEquals(self::now(), $this->repository->consentGivenAt($this->memberId));
+    }
+
+    /** Deleting the account that consented keeps the date and loses only the account (ON DELETE SET NULL). */
+    public function testDeletingTheAccountKeepsTheDateOfTheConsent(): void
+    {
+        $account = $this->account();
+        $this->repository->save($this->memberId, self::sheet(), self::now(), true, $account);
+
+        $this->pdo->prepare('DELETE FROM user_accounts WHERE id = ?')->execute([$account]);
+
+        $this->assertEquals(self::now(), $this->repository->consentGivenAt($this->memberId));
+        $this->assertNull(
+            $this->pdo->query('SELECT consent_given_by FROM official_documents_health_sheets')->fetchColumn() ?: null
+        );
+    }
 }

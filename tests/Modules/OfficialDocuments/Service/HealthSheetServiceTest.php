@@ -56,6 +56,105 @@ final class HealthSheetServiceTest extends TestCase
         $service->save(self::MEMBER_ID, self::sheet(), new \DateTimeImmutable('2026-09-20'));
     }
 
+    // --- the consent to keep the sheet (GDPR art. 9.2.a, issue #1671) ---
+
+    /**
+     * No consent given: the service never creates a sheet. It asks the
+     * repository to replace one that exists and writes nothing otherwise —
+     * and says so, so the controller can tell the family why.
+     */
+    public function testWithoutTheConsentNothingIsCreated(): void
+    {
+        $repository = $this->createMock(HealthSheetRepository::class);
+        $repository->expects($this->never())->method('save');
+        $repository->expects($this->once())->method('replace')->willReturn(false);
+        $journal = $this->createMock(JournalService::class);
+        $journal->expects($this->never())->method('log');
+
+        $this->assertFalse(
+            (new HealthSheetService($repository, $journal))
+                ->save(self::MEMBER_ID, self::sheet(), new \DateTimeImmutable('2026-09-20'))
+        );
+    }
+
+    /** A sheet that exists is saved with or without the box: the consent was given when it was created. */
+    public function testAnExistingSheetIsSavedWithoutAskingAgain(): void
+    {
+        $repository = $this->createMock(HealthSheetRepository::class);
+        $repository->expects($this->once())->method('replace')->willReturn(true);
+        $repository->expects($this->never())->method('save');
+        $journal = $this->createMock(JournalService::class);
+        $journal->expects($this->never())->method('log');
+
+        $this->assertTrue(
+            (new HealthSheetService($repository, $journal))
+                ->save(self::MEMBER_ID, self::sheet(), new \DateTimeImmutable('2026-09-20'))
+        );
+    }
+
+    /**
+     * The consent is journaled once, when it is recorded, with the member
+     * id and the account that gave it — and, like the erasure, nothing
+     * about what the sheet holds.
+     */
+    public function testTheConsentIsJournaledWithTheMemberIdAndTheAccountOnly(): void
+    {
+        $repository = $this->createMock(HealthSheetRepository::class);
+        $repository->expects($this->once())->method('save')
+            ->with(self::MEMBER_ID, $this->anything(), $this->anything(), true, 7)
+            ->willReturn(true);
+
+        $journal = $this->createMock(JournalService::class);
+        $journal->expects($this->once())
+            ->method('log')
+            ->with(
+                'official_documents',
+                'health_sheet_consent_given',
+                'info',
+                $this->callback(static fn(string $description): bool => self::saysNothingAboutHealth($description)),
+                $this->callback(static fn(array $context): bool => $context === ['member_id' => self::MEMBER_ID]),
+                7
+            );
+
+        $this->assertTrue(
+            (new HealthSheetService($repository, $journal))
+                ->save(self::MEMBER_ID, self::sheet(), new \DateTimeImmutable('2026-09-20'), true, 7)
+        );
+    }
+
+    /**
+     * A stale form ticked its box while the sheet already existed: it is
+     * saved, and no second consent is journaled for a row that was not
+     * created.
+     */
+    public function testTheConsentIsNotJournaledAgainForASheetThatAlreadyExisted(): void
+    {
+        $repository = $this->createStub(HealthSheetRepository::class);
+        $repository->method('save')->willReturn(false);
+        $journal = $this->createMock(JournalService::class);
+        $journal->expects($this->never())->method('log');
+
+        $this->assertTrue(
+            (new HealthSheetService($repository, $journal))
+                ->save(self::MEMBER_ID, self::sheet(), new \DateTimeImmutable('2026-09-20'), true, 7)
+        );
+    }
+
+    /** The duration the box announces is the one the purge applies — the unit's setting, or 18. */
+    public function testTheAnnouncedRetentionIsTheSettingTheSweepReads(): void
+    {
+        $repository = $this->createStub(HealthSheetRepository::class);
+        $this->assertSame(18, (new HealthSheetService($repository))->retentionMonths());
+
+        $settings = $this->createStub(\Core\Config\SettingService::class);
+        $settings->method('get')->willReturn('24');
+        $this->assertSame(24, (new HealthSheetService($repository, null, $settings))->retentionMonths());
+
+        $zero = $this->createStub(\Core\Config\SettingService::class);
+        $zero->method('get')->willReturn('0');
+        $this->assertSame(18, (new HealthSheetService($repository, null, $zero))->retentionMonths());
+    }
+
     /**
      * « Tout effacer » IS journaled — it destroys data irreversibly, and a
      * site that cannot say *that it happened* cannot answer a family asking

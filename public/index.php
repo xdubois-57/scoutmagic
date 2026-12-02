@@ -8019,7 +8019,8 @@ if ($isEnabled('official_documents')) {
     );
     $healthSheetService = new \Modules\OfficialDocuments\Service\HealthSheetService(
         $healthSheetRepository,
-        $journalService
+        $journalService,
+        $settingService
     );
     // A merge brings the child's sheet along (issue #1462).
     $registerMemberMergeListener(new \Modules\OfficialDocuments\Service\HealthSheetMergeListener(
@@ -9394,6 +9395,11 @@ if ($isEnabled('finance')) {
 
     // « Des comptes de section n'ont pas de trésorier » (issue #1107):
     // without a treasurer, only the chefs d'unité reach them.
+    // « Les coordonnées bancaires d'un compte ont changé » (issue #1544),
+    // thirty days, read from the journal.
+    $attentionProviders[] = new \Modules\Finance\Service\PaymentDetailsChangeAttentionProvider(
+        new \Core\Journal\JournalRepository($pdo)
+    );
     $attentionProviders[] = new \Modules\Finance\Service\TreasurerCoverageAttentionProvider(
         $financeAccountRepo,
         $financeTreasurerScopeService
@@ -9474,7 +9480,16 @@ if ($isEnabled('finance')) {
             $financeAttachmentRepo,
             $fileRepository,
             $journalService,
-            new \Modules\Finance\Repository\CampaignRepository($pdo)
+            new \Modules\Finance\Repository\CampaignRepository($pdo),
+            // What a change of IBAN would re-route (issue #1544).
+            new \Modules\Finance\Service\OpenPaymentRequests(
+                $financeExpectedReceivableRepo,
+                $financeAllocationService,
+                new \Modules\Finance\Service\ReceivableCampaigns(
+                    new \Modules\Finance\Repository\CampaignRowRepository($pdo, $encryptionService),
+                    new \Modules\Finance\Repository\CampaignRepository($pdo)
+                )
+            )
         )
     );
     $frontController->registerController(

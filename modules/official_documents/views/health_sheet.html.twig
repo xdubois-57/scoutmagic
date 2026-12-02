@@ -8,9 +8,10 @@
   a family that fills in half of it and saves loses nothing — which several
   pages would not give them.
 
-  Every field is optional and nothing here can be refused, so there is no
-  error state to draw. The only messages this screen shows are the flash
-  from a save or a clear.
+  Every field is optional, so there is no validation error to draw. The
+  messages this screen shows are the flash from a save or a clear, and the
+  one refusal that is not about a field: a first save without the consent
+  box ticked (GDPR art. 9.2.a, issue #1671).
 
   Nothing on this page says « Desk », « année de membre » or any other word
   from the inside of the site: it is read by parents.
@@ -434,6 +435,52 @@
             </div>
         </div>
 
+        {#
+          The consent to KEEP the sheet (GDPR art. 9.2.a, issue #1671), asked
+          while there is no sheet: the first save, and the first one after
+          « Tout effacer » or the retention purge — both of which withdraw
+          it. Never ticked in advance, and the screen says it again, where
+          the box is, when a save was refused for lack of it. A sheet saved
+          before the box existed is left as it was: no box, no request.
+
+          The sentence names what is kept, what it is for, how long, and the
+          way out; the duration is the unit's setting, the one the purge
+          applies.
+        #}
+        {% if needs_consent %}
+            <div class="card mb-3{% if consent_missing %} border-danger{% endif %}" id="health-sheet-consent">
+                <div class="card-body">
+                    <div class="form-check">
+                        <input class="form-check-input{% if consent_missing %} is-invalid{% endif %}"
+                               type="checkbox" name="consent" id="health-sheet-consent-box" value="1"
+                               aria-describedby="health-sheet-consent-help{% if consent_missing %} health-sheet-consent-error{% endif %}"
+                               {% if consent_missing %}aria-invalid="true"{% endif %}>
+                        <label class="form-check-label" for="health-sheet-consent-box">
+                            J'accepte que ce site conserve, de façon chiffrée, les informations de santé saisies
+                            ici, pour pré-remplir la fiche santé officielle de la fédération. Elles sont gardées
+                            jusqu'à {{ retention_months }} mois après leur dernier usage, puis effacées. Je peux tout
+                            effacer à tout moment avec le bouton « Tout effacer », ce qui retire aussi mon accord.
+                        </label>
+                        {% if consent_missing %}
+                            <div class="invalid-feedback d-block" id="health-sheet-consent-error" role="alert">
+                                La fiche n'a pas été enregistrée : cochez la case ci-dessus pour que le site
+                                puisse la conserver. Sans votre accord, rien n'est enregistré.
+                            </div>
+                        {% endif %}
+                    </div>
+                    <p class="small text-body-secondary mt-2 mb-0" id="health-sheet-consent-help">
+                        Cet accord est facultatif. Sans lui, vous pouvez toujours télécharger l'autorisation
+                        parentale, qui ne conserve rien, et le site ne garde aucune information de santé.
+                    </p>
+                </div>
+            </div>
+        {% elseif consent_given_at %}
+            <p class="small text-body-secondary">
+                Vous avez accepté la conservation de cette fiche le {{ consent_given_at|date_fr }}.
+                « Tout effacer », plus bas, la supprime et retire cet accord.
+            </p>
+        {% endif %}
+
         <div class="d-flex flex-column flex-sm-row gap-2">
             <button type="submit" class="btn btn-primary">
                 <i class="bi bi-check-lg me-1" aria-hidden="true"></i>Enregistrer
@@ -466,7 +513,8 @@
       (issue #1346): these are explanations of the document to complete and
       sign — they create no consent box and no electronic signature, and they
       do not replace this site's own notes on access, encryption and
-      retention, which are kept above and in the help.
+      retention, which are kept above and in the help. The consent to keep the
+      sheet on this site is the box above « Enregistrer », not these lines.
     #}
     <div class="card mt-3" id="health-sheet-paper-instructions">
         <div class="card-body small">

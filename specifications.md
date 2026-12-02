@@ -3188,7 +3188,8 @@ temporaire est un fichier que le processus de quelqu'un d'autre peut lire.
 ### 44.9 La fiche santé : une ligne par membre, remplacée sur place
 
 `official_documents_health_sheets` : `member_id` unique en `ON DELETE CASCADE`, un `content_encrypted`
-MEDIUMBLOB, `last_used_at`, `created_at`, `updated_at`.
+MEDIUMBLOB, `last_used_at`, `created_at`, `updated_at`, et le consentement à la conservation
+`consent_given_at` / `consent_given_by` (§44.21).
 
 **Un seul BLOB chiffré portant un document JSON**, et non une colonne par champ. Ce contenu n'est
 jamais cherché, jamais filtré, jamais trié : il est lu pour un membre à la fois, par son propre
@@ -3257,7 +3258,8 @@ Un enregistrement ordinaire **n'est pas journalisé du tout** : la seule chose i
 serait ce qui a changé, c'est-à-dire exactement ce qui ne doit pas être écrit. « Tout effacer » l'est
 — détruire des données sans pouvoir dire *que* c'est arrivé empêcherait de répondre à une famille
 demandant pourquoi sa fiche a disparu — mais avec **l'identifiant numérique du membre et rien
-d'autre** : pas un nom de rubrique, pas un décompte de champs remplis.
+d'autre** : pas un nom de rubrique, pas un décompte de champs remplis. Le consentement à la conservation
+(`health_sheet_consent_given`, §44.21) l'est de la même façon, avec en plus le compte qui l'a donné.
 
 Violer cette règle ne produit aucun symptôme : rien ne devient rouge, le journal se met simplement à
 contenir ce qu'il ne devrait pas. Elle est donc tenue par un test qui lit chaque argument dont
@@ -3273,7 +3275,8 @@ signe — et, depuis la fiche santé, parce qu'il en **conserve**.
 Les faits y sont tenus par un test plutôt que par la bonne volonté : **seule la version signée
 compte**, **aucune vue staff et aucun contournement chef**, **aucun sous-traitant ni appel à une
 IA** ; côté autorisation parentale **rien de ce que le parent tape n'est enregistré**, et côté fiche
-santé **elle est conservée, chiffrée au repos, effaçable d'un bouton, et invisible à toute l'unité**.
+santé **elle est conservée, chiffrée au repos, effaçable d'un bouton, et invisible à toute l'unité** — et
+sa base légale est le **consentement explicite** de la personne qui l'enregistre (§44.21), non l'intérêt légitime.
 
 Ce test a déjà servi une fois : la notice disait « rien de ce que le parent tape n'est enregistré »
 du module entier, ce qui était vrai de la seule autorisation parentale et que la table de la fiche
@@ -3457,6 +3460,44 @@ qu'elle a sauté une année.
 Le site ne corrige pas cet écart — il n'a pas à imposer le calendrier de la fédération — mais **l'aide le dit**, et le
 parent voit les valeurs à l'écran avant de produire le document. C'est là que se repère une taille qui n'est plus la
 bonne ou un traitement terminé depuis.
+
+### 44.21 Le consentement explicite à la conserver — **Décidé** (issue #1671)
+
+La fiche santé conserve des données de santé : une catégorie particulière au sens de l'article 9 du RGPD,
+dont le traitement est interdit sauf exception. Pour un site comme celui-ci, l'exception est le **consentement
+explicite** de la personne (art. 9.2.a). L'intérêt légitime, que la page RGPD annonçait, est une base de
+l'article 6 : il ne lève pas cette interdiction. Cette lecture vient d'une revue du code et non d'un juriste ;
+elle est à faire confirmer, par la fédération par exemple.
+
+**Une case, et non un changement de texte.** Tant qu'**aucune fiche n'existe**, l'écran porte, juste avant
+« Enregistrer », une case **jamais cochée d'avance** : la personne accepte que le site conserve, chiffrées, les
+informations saisies, pour pré-remplir la fiche de la fédération, jusqu'à N mois après leur dernier usage (le
+réglage de l'unité, celui que la purge applique — §44.19) ; elle peut tout effacer à tout moment. Sans la case,
+**rien n'est enregistré** : l'écran revient (422) avec ce qui a été tapé, le message dit pourquoi à l'endroit de
+la case, et ne nomme aucune rubrique.
+
+- **Qui consent.** Le compte qui enregistre — le parent ou le membre. Pas d'accord distinct pour le jeune de
+  13 ans et plus.
+- **La trace.** `consent_given_at` et `consent_given_by` sont écrits **à la création de la ligne** et jamais
+  déplacés par un enregistrement ultérieur ; `consent_given_by` passe à NULL si le compte est supprimé (la date
+  reste). Une fiche qui existe s'enregistre sans la case : l'accord a été donné à sa création et n'est pas
+  redemandé à chaque modification.
+- **Le retrait.** « Tout effacer » supprime la ligne, donc l'accord avec elle ; la purge de conservation de même.
+  Une nouvelle saisie **redemande** l'accord, puisqu'il n'y a plus de ligne.
+- **Les fiches déjà enregistrées** sont laissées telles quelles : pas de reprise, pas de demande rétroactive, pas
+  de suppression. Elles ont un accord NULL, restent lisibles et modifiables, et l'écran ne leur montre pas de case.
+- **L'atomicité.** Un enregistrement sans la case est un `UPDATE` (`HealthSheetRepository::replace()`) : s'il ne
+  trouve pas de ligne — jamais consentie, ou effacée pendant que le formulaire était ouvert — il n'écrit rien. Seule
+  la voie avec la case crée la ligne (`save()`), et dit si elle l'a créée, ce qui décide de la ligne de journal.
+- **Le journal.** `official_documents` / `health_sheet_consent_given`, niveau `info`, contexte `member_id`, avec le
+  compte qui agit : aucune valeur, aucun nom de rubrique, comme pour l'effacement (§44.11), qui n'est pas modifié.
+- **Produire le document sans rien conserver** n'est pas offert : le PDF est tiré de la fiche **enregistrée**
+  (§44.5), il n'existe pas de voie « imprimer sans enregistrer ». Ce qui reste sans accord : l'autorisation
+  parentale, qui ne conserve rien, et le formulaire vide.
+- **Les textes.** La page RGPD par défaut donne le consentement explicite (art. 9.2.a) pour base légale, dit
+  comment le retirer, et ne réserve plus l'intérêt légitime qu'au pré-remplissage de l'autorisation parentale ; le
+  prompt de régénération (règle 33bis) dit la même chose ; l'aide du module décrit la case. Tout cela est tenu par
+  `OfficialDocumentsRgpdCoverageTest`.
 
 ## 45. Covoiturage (module covoiturage)
 

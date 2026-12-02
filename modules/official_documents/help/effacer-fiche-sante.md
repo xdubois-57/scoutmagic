@@ -21,6 +21,10 @@ Le bouton « Tout effacer », en bas de l'écran de la fiche santé, supprime
 définitivement du site tout ce que vous avez saisi. Une confirmation vous
 est demandée, et l'opération est sans retour : il n'y a pas de corbeille.
 
+Effacer la fiche **retire aussi l'accord** que vous aviez donné pour qu'elle
+soit conservée : si vous saisissez une nouvelle fiche, la case d'accord vous
+est redemandée.
+
 Le site conserve la trace que la fiche a été effacée — la date et
 l'identifiant de votre enfant, jamais son contenu.
 
@@ -38,7 +42,7 @@ aux lettres que le site ne maîtrise pas, pour éviter une suppression qu'il
 suffit d'ouvrir la page pour repousser.
 
 Rien n'est perdu de votre côté : vous ressaisissez la fiche quand vous en
-avez besoin.
+avez besoin, en cochant de nouveau la case d'accord.
 
 Votre chef d'unité peut changer ce délai pour toute l'unité.
 

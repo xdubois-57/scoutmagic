@@ -1,5 +1,5 @@
 // Isolated JavaScript unit test — jsdom with Node's own fetch primitives
-// (Request, Response, Headers), no real network and no real service-worker
+// (Request, Response, Headers, Blob), no real network and no real service-worker
 // runtime. Exercises the REAL public/sw.js through the
 // `globalThis.ScoutMagicServiceWorkerInternals` hook: the pass that keeps
 // the installed app's offline copies in line with the exact list (#883),
@@ -8,7 +8,8 @@
 //
 // A file of its own because tests/js/sw.test.js replaces `Response` with a
 // stub for its own needs, and this pass reads and rebuilds real bodies.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Blob as NodeBlob } from 'node:buffer';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../../public/sw.js';
 
 const sw = globalThis.ScoutMagicServiceWorkerInternals;
@@ -96,7 +97,13 @@ function manifest(pages, last = [], headers = {}) {
 
 beforeEach(() => {
     vi.restoreAllMocks();
+    // Keep bodies in the same realm as Node's native Response on Node 22 and 24.
+    vi.stubGlobal('Blob', NodeBlob);
     global.caches = createCacheStorage();
+});
+
+afterEach(() => {
+    vi.unstubAllGlobals();
 });
 
 describe('sw.js: refreshOfflineCopies() — the pass (#883)', () => {

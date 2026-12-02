@@ -17,6 +17,9 @@ use Core\Journal\JournalService;
 use Core\Member\SectionService;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
+use Core\Security\RecentAuthentication;
+use Modules\Finance\Service\OpenPaymentRequests;
+use Modules\Finance\Service\PaymentDetailsChangeAttentionProvider;
 use Core\Security\EncryptionService;
 use Modules\Finance\Controller\ConfigAccountController;
 use Modules\Finance\Repository\Account;
@@ -334,6 +337,235 @@ class ConfigAccountControllerTest extends TestCase
             ->getBody();
 
         $this->assertStringContainsString('Compte unité', $body);
+    }
+
+    // ── where the payments go (issue #1544) ───────────────────────────
+
+    private const IBAN = 'BE68539007547034';
+    private const OTHER_IBAN = 'BE71096123456769';
+
+    /** A new IBAN: a `security` line that never carries the value, and the attention point. */
+    public function testChangingTheIbanIsJournaledAtSecurityLevelWithoutTheValue(): void
+    {
+        $accountId = $this->accountWithIban('Compte unité');
+
+        $response = $this->save($this->update($accountId, 'Compte unité', self::OTHER_IBAN, 'Unité Saint-Jean'));
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(self::OTHER_IBAN, $this->accountRepository->findById($accountId)?->iban);
+        $row = $this->pdo->query(
+            "SELECT level, description, context FROM event_log WHERE event_type = 'account_payment_details_changed'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+        $this->assertSame('security', $row['level']);
+        $this->assertStringContainsString('IBAN modifié : oui', $row['description']);
+        $this->assertStringContainsString('titulaire modifié : non', $row['description']);
+        foreach ([self::IBAN, self::OTHER_IBAN, '0961', '5390'] as $value) {
+            $this->assertStringNotContainsString($value, $row['description'] . $row['context']);
+        }
+        $this->assertSame(0, $this->countEvents('account_updated'));
+
+        $points = $this->attentionPoints();
+        $this->assertCount(1, $points);
+        $this->assertStringContainsString("L'IBAN d'un compte de finances a été modifié", $points[0]->title);
+    }
+
+    /** A new holder alone is the same kind of change. */
+    public function testChangingTheHolderIsAChangeOfPaymentDetailsToo(): void
+    {
+        $accountId = $this->accountWithIban('Compte unité');
+
+        $this->save($this->update($accountId, 'Compte unité', self::IBAN, 'Quelqu\'un d\'autre'));
+
+        $this->assertSame(1, $this->countEvents('account_payment_details_changed'));
+        $points = $this->attentionPoints();
+        $this->assertStringStartsWith('Le titulaire', $points[0]->title);
+    }
+
+    /** Renaming the account, or the same IBAN written with spaces, stays an ordinary line. */
+    public function testANameChangeAloneStaysAnOrdinaryLine(): void
+    {
+        $accountId = $this->accountWithIban('Compte unité');
+        $_SESSION['_auth']['authenticated_at'] = time() - RecentAuthentication::WINDOW_SECONDS - 1;
+
+        $response = $this->save(
+            $this->update($accountId, 'Compte de l\'unité', 'BE68 5390 0754 7034', 'Unité Saint-Jean')
+        );
+
+        $this->assertSame(200, $response->getStatusCode(), 'no recent login needed');
+        $this->assertSame(1, $this->countEvents('account_updated'));
+        $this->assertSame(0, $this->countEvents('account_payment_details_changed'));
+        $this->assertSame([], $this->attentionPoints());
+    }
+
+    /** A first IBAN given to a draft account is its setup, not a change. */
+    public function testAFirstIbanIsNotAChange(): void
+    {
+        $accountId = $this->createAccount('Compte neuf', 'intendant');
+
+        $this->save($this->update($accountId, 'Compte neuf', self::IBAN, 'Unité Saint-Jean'));
+
+        $this->assertSame(0, $this->countEvents('account_payment_details_changed'));
+    }
+
+    /**
+     * Only a DRAFT's first IBAN is its setup (claude[bot] on #1669): an
+     * active account whose IBAN was cleared, then given a new one, is
+     * asked for a recent login and leaves a `security` line like any change.
+     */
+    public function testANewIbanOnAnActiveAccountWithoutOneIsAChange(): void
+    {
+        $accountId = $this->createAccount('Compte vidé', 'intendant');
+        $this->accountRepository->updateStatus($accountId, Account::STATUS_ACTIVE);
+        $_SESSION['_auth']['authenticated_at'] = time() - RecentAuthentication::WINDOW_SECONDS - 1;
+
+        $stale = $this->save($this->update($accountId, 'Compte vidé', self::OTHER_IBAN, 'Unité Saint-Jean'));
+
+        $this->assertSame(403, $stale->getStatusCode());
+        $this->assertNull($this->accountRepository->findById($accountId)?->iban);
+
+        $_SESSION['_auth']['authenticated_at'] = time();
+        $fresh = $this->save($this->update($accountId, 'Compte vidé', self::OTHER_IBAN, 'Unité Saint-Jean'));
+
+        $this->assertSame(200, $fresh->getStatusCode());
+        $this->assertSame(1, $this->countEvents('account_payment_details_changed'));
+        $this->assertStringStartsWith("L'IBAN et le titulaire", $this->attentionPoints()[0]->title);
+    }
+
+    /** A login older than the window is sent to log in again, and nothing changes. */
+    public function testChangingTheIbanAsksForARecentLogin(): void
+    {
+        $accountId = $this->accountWithIban('Compte unité');
+        $_SESSION['_auth']['authenticated_at'] = time() - RecentAuthentication::WINDOW_SECONDS - 1;
+
+        $response = $this->save($this->update($accountId, 'Compte unité', self::OTHER_IBAN, 'Unité Saint-Jean'));
+
+        $this->assertSame(403, $response->getStatusCode());
+        $this->assertArrayHasKey('reauth_url', json_decode($response->getBody(), true));
+        $this->assertSame(self::IBAN, $this->accountRepository->findById($accountId)?->iban);
+        $this->assertSame(0, $this->countEvents('account_payment_details_changed'));
+    }
+
+    /**
+     * With payment requests still open, the server asks once more and says
+     * how many follow the new IBAN; only the confirmed request saves.
+     */
+    public function testChangingTheIbanWithOpenRequestsNeedsASecondConfirmation(): void
+    {
+        $accountId = $this->accountWithIban('Compte unité');
+        $open = $this->createStub(OpenPaymentRequests::class);
+        $open->method('countOnAccount')->willReturn(3);
+        (new \ReflectionProperty(ConfigAccountController::class, 'openPaymentRequests'))
+            ->setValue($this->controller, $open);
+
+        $first = $this->save($this->update($accountId, 'Compte unité', self::OTHER_IBAN, 'Unité Saint-Jean'));
+
+        $this->assertSame(409, $first->getStatusCode());
+        $answer = json_decode($first->getBody(), true);
+        $this->assertTrue($answer['confirm_required']);
+        $this->assertSame(3, $answer['open_payment_requests']);
+        $this->assertStringContainsString('3 demande(s) de paiement', $answer['error']);
+        $this->assertSame(self::IBAN, $this->accountRepository->findById($accountId)?->iban);
+
+        $confirmed = $this->save(
+            $this->update($accountId, 'Compte unité', self::OTHER_IBAN, 'Unité Saint-Jean')
+                + ['confirm_payment_details' => true]
+        );
+
+        $this->assertSame(200, $confirmed->getStatusCode());
+        $this->assertSame(self::OTHER_IBAN, $this->accountRepository->findById($accountId)?->iban);
+        $context = json_decode((string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'account_payment_details_changed'"
+        )->fetchColumn(), true);
+        $this->assertSame(3, $context['open_payment_requests']);
+    }
+
+    /**
+     * A journal line that cannot be written undoes the change it reports
+     * (CodeRabbit on #1669): the IBAN stays as it was, so the retry still
+     * sees a change and leaves both the `security` line and the point.
+     */
+    public function testAJournalFailureUndoesTheChangeAndTheRetryIsStillTraced(): void
+    {
+        $accountId = $this->accountWithIban('Compte unité');
+        $failingOnce = new class ($this->pdo) extends JournalRepository {
+            public bool $failed = false;
+
+            public function insert(
+                string $category,
+                string $type,
+                string $level,
+                string $description,
+                ?string $contextJson,
+                ?int $userId,
+                ?string $ipAddress = null
+            ): void {
+                if (!$this->failed) {
+                    $this->failed = true;
+                    throw new \PDOException('event_log indisponible');
+                }
+                parent::insert($category, $type, $level, $description, $contextJson, $userId, $ipAddress);
+            }
+        };
+        (new \ReflectionProperty(ConfigAccountController::class, 'journalService'))
+            ->setValue($this->controller, new JournalService($failingOnce));
+
+        try {
+            $this->save($this->update($accountId, 'Compte unité', self::OTHER_IBAN, 'Unité Saint-Jean'));
+            $this->fail('the journal failure reaches the caller');
+        } catch (\PDOException) {
+        }
+
+        $this->assertFalse($this->pdo->inTransaction(), 'nothing left open');
+        $this->assertSame(self::IBAN, $this->accountRepository->findById($accountId)?->iban, 'rolled back');
+        $this->assertSame(0, $this->countEvents('account_payment_details_changed'));
+
+        $retry = $this->save($this->update($accountId, 'Compte unité', self::OTHER_IBAN, 'Unité Saint-Jean'));
+
+        $this->assertSame(200, $retry->getStatusCode());
+        $this->assertSame(self::OTHER_IBAN, $this->accountRepository->findById($accountId)?->iban);
+        $this->assertSame(1, $this->countEvents('account_payment_details_changed'));
+        $this->assertCount(1, $this->attentionPoints());
+    }
+
+    private function accountWithIban(string $name): int
+    {
+        return $this->accountRepository->create(
+            $name,
+            Account::TYPE_BANK,
+            null,
+            self::IBAN,
+            'Unité Saint-Jean',
+            'intendant'
+        );
+    }
+
+    /** @return list<\Core\Attention\AttentionPoint> */
+    private function attentionPoints(): array
+    {
+        return array_values((new PaymentDetailsChangeAttentionProvider(new JournalRepository($this->pdo)))->collect(1));
+    }
+
+    /** @return array<string, mixed> */
+    private function update(int $id, string $name, string $iban, string $holder): array
+    {
+        return [
+            'action' => 'update',
+            'id' => $id,
+            'name' => $name,
+            'account_type' => Account::TYPE_BANK,
+            'iban' => $iban,
+            'holder_name' => $holder,
+            'role_min_view' => 'intendant',
+        ];
+    }
+
+    private function countEvents(string $type): int
+    {
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM event_log WHERE event_type = ?');
+        $stmt->execute([$type]);
+
+        return (int) $stmt->fetchColumn();
     }
 
     // ── harness ───────────────────────────────────────────────────────

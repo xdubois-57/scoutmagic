@@ -26,8 +26,9 @@ final class HealthSheetPageTest extends TestCase
 {
     /**
      * @param array<string, mixed> $answers
+     * @param array<string, mixed> $context what the controller adds on top (the consent box, issue #1671)
      */
-    private function page(array $answers = []): string
+    private function page(array $answers = [], array $context = []): string
     {
         $member = HealthSheetFillingTest::member(addresses: [
             new \Core\Member\MemberAddress('home', null, null, null, null, '1000', 'Bruxelles', 'Belgique'),
@@ -47,7 +48,7 @@ final class HealthSheetPageTest extends TestCase
             'overflowing' => [],
             'document_error' => null,
             'breadcrumb_trail' => [],
-        ]);
+        ] + $context);
     }
 
     /**
@@ -273,5 +274,89 @@ final class HealthSheetPageTest extends TestCase
         $this->assertStringContainsString('Le document imprimé n\'a aucune valeur tant qu\'il n\'est pas signé', html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
         $this->assertStringContainsString('Enregistrez d', $html);
         $this->assertStringContainsString('/fiche-sante/effacer', $html);
+    }
+
+    // --- the consent to keep the sheet (GDPR art. 9.2.a, issue #1671) ---
+
+    /**
+     * While there is no sheet the box is on the form, in front of the
+     * Enregistrer button, never ticked in advance, and says what is kept,
+     * what for, for how long (the unit's setting) and the way out.
+     */
+    public function testTheBoxIsAskedForWhileThereIsNoSheet(): void
+    {
+        $html = html_entity_decode(
+            $this->page([], ['needs_consent' => true, 'consent_missing' => false, 'retention_months' => 24]),
+            ENT_QUOTES | ENT_HTML5,
+            'UTF-8'
+        );
+
+        $this->assertMatchesRegularExpression(
+            '/<input[^>]*type="checkbox"[^>]*name="consent"[^>]*value="1"[^>]*>/',
+            $html
+        );
+        $this->assertStringNotContainsString('checked', (string) preg_replace('/<script.*?<\/script>/s', '', $html));
+        foreach ([
+            'conserve, de façon chiffrée, les informations de santé',
+            'pour pré-remplir la fiche santé officielle de la fédération',
+            'jusqu\'à 24 mois après leur dernier usage',
+            'Tout effacer',
+            'retire aussi mon accord',
+        ] as $fact) {
+            $this->assertStringContainsString($fact, (string) preg_replace('/\s+/', ' ', $html), $fact);
+        }
+        $this->assertSame(1, preg_match('/Enregistrer\s*<\/button>/', $html, $button, PREG_OFFSET_CAPTURE));
+        $this->assertLessThan(
+            $button[0][1],
+            (int) strpos($html, 'name="consent"'),
+            'the box comes before the button it conditions'
+        );
+        $this->assertStringNotContainsString('La fiche n\'a pas été enregistrée', $html);
+    }
+
+    /** A refused save says why, where the box is — and does not blame a field. */
+    public function testARefusedSaveSaysWhyWhereTheBoxIs(): void
+    {
+        $html = html_entity_decode(
+            $this->page(['allergies' => 'Arachides'], [
+                'needs_consent' => true, 'consent_missing' => true, 'retention_months' => 18,
+            ]),
+            ENT_QUOTES | ENT_HTML5,
+            'UTF-8'
+        );
+
+        $this->assertStringContainsString('La fiche n\'a pas été enregistrée : cochez la case', $html);
+        $this->assertStringContainsString('aria-invalid="true"', $html);
+        $this->assertStringContainsString('Arachides', $html, 'what was typed is still in the form');
+    }
+
+    /** Once the sheet exists the box is gone; the date of the agreement is shown instead. */
+    public function testOnceTheSheetExistsTheBoxIsGoneAndTheDateIsShown(): void
+    {
+        $html = html_entity_decode(
+            $this->page([], [
+                'needs_consent' => false,
+                'consent_given_at' => new \DateTimeImmutable('2026-09-20 10:00:00'),
+                'retention_months' => 18,
+            ]),
+            ENT_QUOTES | ENT_HTML5,
+            'UTF-8'
+        );
+
+        $this->assertStringNotContainsString('name="consent"', $html);
+        $this->assertStringContainsString('Vous avez accepté la conservation de cette fiche le', $html);
+    }
+
+    /** A sheet saved before the box existed: no box, no date, no request — left as it was. */
+    public function testASheetFromBeforeTheBoxIsLeftAsItWas(): void
+    {
+        $html = html_entity_decode(
+            $this->page(['allergies' => 'Arachides'], ['needs_consent' => false, 'consent_given_at' => null]),
+            ENT_QUOTES | ENT_HTML5,
+            'UTF-8'
+        );
+
+        $this->assertStringNotContainsString('name="consent"', $html);
+        $this->assertStringNotContainsString('Vous avez accepté', $html);
     }
 }

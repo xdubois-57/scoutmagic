@@ -131,6 +131,57 @@ class AccountRepository
         ]);
     }
 
+    /**
+     * $work holding the account's row (issue #1544): the comparison of its
+     * payment details, the write and the journal line that says what
+     * changed happen as one. Two updates racing — a rename that read the
+     * old IBAN while another request saved a new one — would otherwise let
+     * the rename put the old IBAN back unseen; and a journal line that
+     * could not be written would leave a changed IBAN with no trace that a
+     * retry would no longer see as a change.
+     *
+     * One transaction at READ COMMITTED, the row taken with `SELECT … FOR
+     * UPDATE` so the reads under it see what was committed before (SQLite,
+     * the suite's engine, serialises writers on its own and has no `FOR
+     * UPDATE`). Whatever $work throws rolls everything back. Joins a
+     * transaction already open rather than nesting one.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public function withAccountLocked(int $id, callable $work): mixed
+    {
+        $isSqlite = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite';
+        $ownTransaction = !$this->pdo->inTransaction();
+        if ($ownTransaction) {
+            if (!$isSqlite) {
+                $this->pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+            }
+            $this->pdo->beginTransaction();
+        }
+
+        try {
+            if (!$isSqlite) {
+                $lock = $this->pdo->prepare('SELECT id FROM finance_accounts WHERE id = ? FOR UPDATE');
+                $lock->execute([$id]);
+                $lock->fetchAll();
+            }
+
+            $result = $work();
+            if ($ownTransaction) {
+                $this->pdo->commit();
+            }
+
+            return $result;
+        } catch (\Throwable $e) {
+            if ($ownTransaction) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
     public function updateStatus(int $id, string $status): void
     {
         $stmt = $this->pdo->prepare('UPDATE finance_accounts SET status = ? WHERE id = ?');

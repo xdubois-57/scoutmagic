@@ -148,7 +148,7 @@ class PublicRegistrationController extends AbstractController
         }
 
         $fields = $this->extractFields($request);
-        $errors = $this->validate($fields, $request);
+        $errors = [...$this->validate($fields, $request), ...$this->friendNameViolations($request)];
         if ($errors !== []) {
             return $this->render(
                 '@registration/public.html.twig',
@@ -458,6 +458,29 @@ class PublicRegistrationController extends AbstractController
             $request->getBody('rgpd_accepted') !== null,
             true
         ));
+    }
+
+    /**
+     * A friend's name longer than the server keeps (issue #1544), said with
+     * the form's other refusals: this form is anonymous, and its browser
+     * `maxlength` is no boundary.
+     *
+     * @return list<string>
+     */
+    private function friendNameViolations(Request $request): array
+    {
+        $submitted = $request->getBody('friend_names', []);
+        if (!is_array($submitted)) {
+            return [];
+        }
+        $names = [];
+        foreach ($submitted as $name) {
+            if (is_scalar($name)) {
+                $names[] = (string) $name;
+            }
+        }
+
+        return ReenrollmentService::lengthViolations(null, $names);
     }
 
     /**

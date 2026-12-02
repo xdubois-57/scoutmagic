@@ -236,7 +236,10 @@ class StaffsController extends AbstractController
             // A totem is written in the authorization year only
             // (saveSectionTotem(), #1124), so a previewed year's staff
             // shows its totems without an input that could only be refused.
-            'totems_editable' => $isChief && $scoutYearId === $this->scoutYearResolver->getAuthorizationYear()->id,
+            // And only on a section the account animates (issue #1544), the
+            // rule saveSectionTotem() applies.
+            'totems_editable' => $canEditSection
+                && $scoutYearId === $this->scoutYearResolver->getAuthorizationYear()->id,
             'can_edit_section' => $canEditSection,
             // An animateur the Desk import left without a single section
             // can edit no documents anywhere, and nothing on screen would
@@ -451,9 +454,10 @@ class StaffsController extends AbstractController
      * POST /chefs/staffs/totem-de-section — the totem a staff member carries
      * in the section shown, this year (« Akela », issue #722).
      *
-     * Same people as the badges: the route is `chief`, like
-     * /chefs/staffs/badge-toggle, and a chief sees every section on this
-     * page. What is checked here is that the pair makes sense — the member
+     * Only an animateur of that section, or an admin, like the section's
+     * text and documents (mayEditSection(), issue #1544): a chief sees
+     * every section on this page, and could rename or clear the totem of
+     * another section's staff. Then the pair must make sense — the member
      * really holds a function in that section — so a hand-made request
      * cannot give anybody a totem in a section they are not in. A blank
      * totem removes it.
@@ -478,6 +482,12 @@ class StaffsController extends AbstractController
         }
         if (mb_strlen($totem) > 100) {
             return $this->json(['success' => false, 'error' => 'Ce totem de section est trop long.'], 422);
+        }
+        if (!$this->mayEditSection($sectionId)) {
+            return $this->json(
+                ['success' => false, 'error' => "Vous n'animez pas cette section : son totem ne vous revient pas."],
+                403
+            );
         }
 
         $section = $this->sectionService->getSection($sectionId);
