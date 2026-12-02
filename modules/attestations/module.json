@@ -3,6 +3,10 @@
   "name": "Attestations",
   "description": "Distribue à chaque famille son attestation fiscale et de mutuelle.",
   "version": "1.5.5",
+  "privacy": {
+    "declarations": "Modules\\Attestations\\Privacy\\AttestationsProcessingDeclarations",
+    "data_provider": "Modules\\Attestations\\Privacy\\AttestationsPersonalDataProvider"
+  },
   "routes": [
     {
       "path": "/admin/attestations",

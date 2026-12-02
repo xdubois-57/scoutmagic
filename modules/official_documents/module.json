@@ -3,6 +3,10 @@
   "name": "Documents officiels",
   "description": "Autorisation parentale et fiche santé, pré-remplies.",
   "version": "1.3.2",
+  "privacy": {
+    "declarations": "Modules\\OfficialDocuments\\Privacy\\OfficialDocumentsProcessingDeclarations",
+    "data_provider": "Modules\\OfficialDocuments\\Privacy\\OfficialDocumentsPersonalDataProvider"
+  },
   "enabled_by_default": true,
   "routes": [
     {
