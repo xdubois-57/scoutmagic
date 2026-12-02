@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Groups\Task;
 
+use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
 
@@ -28,6 +29,27 @@ use Core\Scheduler\TaskHandlerInterface;
 class PurgePostsHandler implements TaskHandlerInterface
 {
     public const TASK_KEY = 'purge_posts';
+
+    /**
+     * A week, not an hour. This is the one pass of the four that deletes
+     * for good, and on a unit where it never ran it meets a backlog: every
+     * message past the retention window starts going, a batch per night. The week is the
+     * margin between the chain being armed by an update and the first
+     * deletion — time for the archive pass to run, for the journal to show
+     * what the module does, and for a unit that wants longer retention to
+     * raise the setting first (issue #1649).
+     */
+    private const FIRST_RUN_DELAY_SECONDS = 7 * 86400;
+
+    /**
+     * Seed the chain — from the shared scheduler bootstrap, inside the
+     * module's enabled block (issue #1649). The handler only re-arms its
+     * successor; without this first occurrence nothing ever started it.
+     */
+    public static function bootstrap(SchedulerService $scheduler): void
+    {
+        GroupsTaskFactory::seedDaily($scheduler, self::TASK_KEY, self::FIRST_RUN_DELAY_SECONDS);
+    }
 
     /**
      * @param array<string, mixed> $payload

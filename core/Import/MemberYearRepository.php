@@ -193,8 +193,12 @@ class MemberYearRepository
     }
 
     /**
-     * The member's own (Desk-imported) email blind index, from their most
-     * recent scout year that actually has one — "which user_accounts row
+     * The member's own (Desk-imported) email blind index, from their LATEST
+     * record — read even when that record carries none (issue #1543, the
+     * rule of issue #1101 and SECURITY.md §3): Desk removing a family's
+     * address is never undone by an older record's, so the account behind
+     * a removed address is told nothing more about the member. Null then,
+     * as for a member who never had one. "Which user_accounts row
      * does this member's primary address belong to", for the notification
      * senders that start from a member and need the account behind them
      * (Modules\Groups\Service\GroupRecipientResolver, Modules\Rental\
@@ -216,13 +220,13 @@ class MemberYearRepository
         $stmt = $this->pdo->prepare(
             'SELECT my.email_blind_index FROM member_years my
              JOIN scout_years sy ON sy.id = my.scout_year_id
-             WHERE my.member_id = ? AND my.email_blind_index IS NOT NULL
+             WHERE my.member_id = ?
              ORDER BY sy.start_date DESC LIMIT 1'
         );
         $stmt->execute([$memberId]);
         $value = $stmt->fetchColumn();
 
-        return $value !== false ? (string) $value : null;
+        return is_string($value) && $value !== '' ? $value : null;
     }
 
     /**
@@ -271,8 +275,9 @@ class MemberYearRepository
      * caller holding a whole page of members rather than one.
      *
      * "Most recent" means the same thing it does there: the address on the
-     * member's newest scout year that has one, which is what makes a
-     * member who changed address still resolve to their current account.
+     * member's LATEST record, absent when that record carries none (issue
+     * #1543) — a member Desk gave a new address resolves to their current
+     * account, and one whose address Desk removed resolves to none.
      *
      * @param int[] $memberIds
      * @return array<int, string> member id => email blind index
@@ -288,21 +293,23 @@ class MemberYearRepository
         // Ordered oldest year first so the loop below keeps overwriting
         // with newer ones: one pass, no window function, and the same
         // answer per member as the singular query's own ORDER BY … LIMIT 1.
+        // Every record is read, those without an address included: the
+        // latest one decides, even empty (issue #1543).
         $stmt = $this->pdo->prepare(
             "SELECT my.member_id, my.email_blind_index
              FROM member_years my
              JOIN scout_years sy ON sy.id = my.scout_year_id
-             WHERE my.member_id IN ({$placeholders}) AND my.email_blind_index IS NOT NULL
+             WHERE my.member_id IN ({$placeholders})
              ORDER BY sy.start_date ASC"
         );
         $stmt->execute($memberIds);
 
-        $indexes = [];
+        $latest = [];
         foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
-            $indexes[(int) $row['member_id']] = (string) $row['email_blind_index'];
+            $latest[(int) $row['member_id']] = is_string($row['email_blind_index']) ? $row['email_blind_index'] : '';
         }
 
-        return $indexes;
+        return array_filter($latest, static fn (string $index): bool => $index !== '');
     }
 
     /**

@@ -15,6 +15,8 @@ use Core\Import\MemberYearRepository;
 use Core\Member\MemberAccountResolver;
 use Core\Member\MemberDocumentMailer;
 use Core\Member\MemberEmailRepository;
+use Core\Member\MemberService;
+use Core\Member\Repository\MemberProfileRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
@@ -121,6 +123,12 @@ class SendCertificatesHandler implements TaskHandlerInterface
             new BatchRepository($context->connection),
             new BatchLineRepository($context->connection, $context->encryption),
             new MemberNameRepository($context->connection, $context->encryption),
+            new MemberService(
+                new MemberYearRepository($pdo),
+                new MemberProfileRepository($context->connection, $context->encryption),
+                null,
+                new MemberEmailRepository($pdo, $context->encryption)
+            ),
             new MemberDocumentMailer($context->mailService, $fileStorage, $context->storagePath),
             new MemberAccountResolver(
                 new MemberYearRepository($pdo),

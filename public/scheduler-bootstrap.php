@@ -1219,6 +1219,17 @@ function scoutmagicBootstrapScheduler(
     // the table only grew. The handler is auto-resolved from the manifest.
     if (in_array('groups', $enabledModuleIds, true)) {
         \Modules\Groups\Task\PurgeRateLimitHandler::bootstrap($schedulerService);
+
+        // The four lifecycle chains (issue #1649): the handlers re-arm their
+        // successor through GroupsTaskFactory::rescheduleDaily() and nothing
+        // ever armed the first run, so inactive groups never closed, nothing
+        // was purged at the end of its retention, and the section groups
+        // came only from the module's page. The two that delete for good
+        // wait a week for their first pass (their handlers say why).
+        \Modules\Groups\Task\EnsureSectionGroupsHandler::bootstrap($schedulerService);
+        \Modules\Groups\Task\CloseInactiveGroupsHandler::bootstrap($schedulerService);
+        \Modules\Groups\Task\PurgePostsHandler::bootstrap($schedulerService);
+        \Modules\Groups\Task\PurgeClosedGroupsHandler::bootstrap($schedulerService);
     }
 
     // The mailing queue's chain, started again when messages wait and no

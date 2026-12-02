@@ -480,6 +480,41 @@ class SchedulerBootstrapTest extends TestCase
     }
 
     /**
+     * The four lifecycle chains of the discussion groups re-arm themselves
+     * and nothing ever armed their first run (issue #1649): inactive groups
+     * never closed and nothing was purged at the end of its retention. One
+     * seeding pass arms each of them once, a second arms nothing more, and a
+     * site without the module gets none. The two passes that delete for good
+     * wait a week; the two that only create or archive, an hour.
+     */
+    public function testTheGroupsLifecycleChainsAreSeededOnceWithTheModule(): void
+    {
+        $delays = [
+            \Modules\Groups\Task\EnsureSectionGroupsHandler::TASK_KEY => 3600,
+            \Modules\Groups\Task\CloseInactiveGroupsHandler::TASK_KEY => 3600,
+            \Modules\Groups\Task\PurgePostsHandler::TASK_KEY => 7 * 86400,
+            \Modules\Groups\Task\PurgeClosedGroupsHandler::TASK_KEY => 7 * 86400,
+        ];
+
+        ['context' => $with] = $this->bootstrap(['gallery', 'groups']);
+        $this->bootstrap(['gallery', 'groups'], $with->connection->getPdo());
+        ['context' => $without] = $this->bootstrap([]);
+
+        foreach ($delays as $key => $delay) {
+            $this->assertSame(1, self::pendingOf($with, $key, 'groups'), $key . ': armed once, and only once');
+            $this->assertSame(0, self::pendingOf($without, $key, 'groups'), $key . ': not armed without the module');
+
+            $run = $with->connection->getPdo()->query(
+                "SELECT reference, run_at FROM scheduled_actions WHERE module_id = 'groups' AND task_key = '{$key}'"
+            )->fetch(\PDO::FETCH_ASSOC);
+            $this->assertSame('daily', $run['reference'], $key . ': the reference its handler re-arms under');
+            $runAt = strtotime((string) $run['run_at']);
+            $this->assertGreaterThan(time() + $delay - 120, $runAt, $key . ': not before its first-run delay');
+            $this->assertLessThanOrEqual(time() + $delay + 120, $runAt, $key . ': not long after it');
+        }
+    }
+
+    /**
      * Finance's three recurring chains used to be armed by « Configuration >
      * Finances » alone, a superadmin page a unit may never open (issue
      * #1445). On an installation where nobody ever opened it, one seeding

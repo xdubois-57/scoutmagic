@@ -13,6 +13,7 @@ use Core\Journal\JournalService;
 use Core\Member\MemberAccountResolver;
 use Core\Mail\SuppressedRecipientException;
 use Core\Member\MemberDocumentMailer;
+use Core\Member\MemberService;
 use Core\Notification\NotificationService;
 use Modules\Attestations\Repository\BatchLineRepository;
 use Modules\Attestations\Repository\BatchRepository;
@@ -52,6 +53,7 @@ class BatchDistributionService
         private BatchRepository $batches,
         private BatchLineRepository $lines,
         private MemberNameRepository $members,
+        private MemberService $memberAddresses,
         private MemberDocumentMailer $mailer,
         private MemberAccountResolver $accounts,
         private JournalService $journal,
@@ -90,7 +92,17 @@ class BatchDistributionService
                 $memberIds[] = $line->memberId;
             }
         }
-        $addresses = $this->members->findMostRecentEmails($memberIds);
+        // The member's addresses as they are NOW (issue #1543, the rule of
+        // #1101 and SECURITY.md §3): the Desk address of the LATEST record,
+        // read even when that record carries none — Desk removing a
+        // family's address is never undone by an older record's — and every
+        // confirmed secondary address, which already opens the member's
+        // whole record, this certificate included. One rule, owned by
+        // MemberService, for the access and for the sending.
+        $addresses = [];
+        foreach (array_unique($memberIds) as $memberId) {
+            $addresses[$memberId] = $this->memberAddresses->currentAddressesOf($memberId);
+        }
         // The name of the member each certificate BELONGS to, from the line
         // itself, never from the address it goes to: several children share
         // one parent's address (issue #1096). Their most recent year, so a
@@ -102,13 +114,16 @@ class BatchDistributionService
         $unreachable = 0;
         $suppressed = 0;
 
-        foreach ($pending as $line) {
-            $address = $line->memberId !== null ? ($addresses[$line->memberId] ?? null) : null;
+        $unreachedAddresses = 0;
 
-            if ($address === null) {
-                // The site holds no address for this member, in any year.
-                // Settled rather than left pending: a line nothing can be
-                // done about must not make the slice loop forever.
+        foreach ($pending as $line) {
+            $lineAddresses = $line->memberId !== null ? ($addresses[$line->memberId] ?? []) : [];
+
+            if ($lineAddresses === []) {
+                // No current address for this member: none on the latest
+                // record, no confirmed secondary one. Settled rather than
+                // left pending: a line nothing can be done about must not
+                // make the slice loop forever.
                 $this->lines->recordDelivery($line->id, DeliveryState::NoAddress, null);
                 $unreachable++;
                 continue;
@@ -122,34 +137,34 @@ class BatchDistributionService
                 continue;
             }
 
-            try {
-                $this->mailer->send(
-                    $batch->label,
-                    $line->fileId,
-                    $address,
-                    $unitName,
-                    $summaries[$line->memberId]->fullName ?? null
-                );
-            } catch (SuppressedRecipientException) {
-                // The site declined to write, because this address is
-                // suspended after repeated bounces. Recorded apart from
-                // `Failed` on purpose: « Envoi refusé » would send a chef
-                // d'unité after the family's mail server, which is fine —
-                // what is needed is the « Rebonds » page.
+            // One message per address, never one message to all of them:
+            // the Desk address and a secondary one are often two separated
+            // parents, and neither is to learn the other's address here.
+            $outcomes = ['sent' => 0, 'suppressed' => 0, 'failed' => 0];
+            $memberName = $summaries[$line->memberId]->fullName ?? null;
+            foreach ($lineAddresses as $address) {
+                $outcomes[$this->sendTo($batch->label, $line->fileId, $address, $unitName, $memberName)]++;
+            }
+            if ($outcomes['sent'] > 0) {
+                // Reached: at least one of the family's addresses has it. The
+                // copies that did not leave are counted apart — a line none of
+                // whose copies left is counted once, as `failed` or
+                // `suppressed`, never twice.
+                $unreachedAddresses += $outcomes['suppressed'] + $outcomes['failed'];
+                $this->lines->recordDelivery($line->id, DeliveryState::Sent, AppClock::now()->format('Y-m-d H:i:s'));
+                $sent++;
+            } elseif ($outcomes['failed'] > 0) {
+                // Never retried, and the reason is in sendTo(). The claim
+                // already left the line `failed`.
+                $failed++;
+            } else {
+                // Every address suspended: recorded apart from `Failed` on
+                // purpose — « Envoi refusé » would send a chef d'unité after
+                // the family's mail server, which is fine; what is needed is
+                // the « Rebonds » page.
                 $this->lines->recordDelivery($line->id, DeliveryState::Suppressed, null);
                 $suppressed++;
-                continue;
-            } catch (\Throwable) {
-                // Never retried, and the reason is above. The claim already
-                // left the line `failed`. The exception's own text is a
-                // library's and may name the recipient, so only the count
-                // is recorded (SECURITY.md §11).
-                $failed++;
-                continue;
             }
-
-            $this->lines->recordDelivery($line->id, DeliveryState::Sent, AppClock::now()->format('Y-m-d H:i:s'));
-            $sent++;
         }
 
         $this->journal->log(
@@ -170,10 +185,35 @@ class BatchDistributionService
                 'no_address_count' => $unreachable,
                 'suppressed_count' => $suppressed,
                 'failed_count' => $failed,
+                // Copies refused or suppressed on a line another of its
+                // addresses still reached (issue #1543): counted, never named.
+                'unreached_address_count' => $unreachedAddresses,
             ]
         );
 
         return true;
+    }
+
+    /**
+     * One copy of one certificate to one address.
+     *
+     * @return 'sent'|'suppressed'|'failed'
+     */
+    private function sendTo(string $label, int $fileId, string $address, string $unitName, ?string $memberName): string
+    {
+        try {
+            $this->mailer->send($label, $fileId, $address, $unitName, $memberName);
+        } catch (SuppressedRecipientException) {
+            // The site declined to write: this address is suspended after
+            // repeated bounces.
+            return 'suppressed';
+        } catch (\Throwable) {
+            // The exception's own text is a library's and may name the
+            // recipient, so only the count is recorded (SECURITY.md §11).
+            return 'failed';
+        }
+
+        return 'sent';
     }
 
     /**

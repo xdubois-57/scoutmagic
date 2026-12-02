@@ -189,4 +189,39 @@ final class CompressDocumentHandlerTest extends TestCase
         $this->assertSame(self::big(), file_get_contents($this->pathOf($fileId)), 'no gain');
         $this->assertSame(strlen(self::big()), $this->files->findById($fileId)?->sizeBytes);
     }
+
+    /**
+     * The size cannot be recorded after the file was replaced (issue #1243):
+     * the original goes back, so the disk and the size the ETag is built from
+     * agree, and the journal says it.
+     */
+    public function testASizeThatCannotBeRecordedPutsTheOriginalBack(): void
+    {
+        $fileId = $this->upload('r.pdf', self::big());
+        $this->pdo->exec(
+            'CREATE TRIGGER refuse_size BEFORE UPDATE OF size_bytes ON files '
+            . "BEGIN SELECT RAISE(ABORT, 'size refused'); END"
+        );
+        $directory = dirname($this->pathOf($fileId));
+        $before = scandir($directory);
+
+        $this->compress($fileId, $this->compressor('ghostscript', static fn(): string => self::SMALL));
+
+        $this->assertSame(self::big(), file_get_contents($this->pathOf($fileId)));
+        $this->assertSame(strlen(self::big()), $this->files->findById($fileId)?->sizeBytes);
+        $this->assertSame($before, scandir($directory), 'no temporary file is left behind');
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM event_log WHERE event_type = 'document_compression_undone' AND level = 'warning'"
+            )->fetchColumn()
+        );
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM event_log WHERE event_type = 'document_compressed'"
+            )->fetchColumn(),
+            'a compression that did not stand is not reported as done'
+        );
+    }
 }

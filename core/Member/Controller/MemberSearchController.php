@@ -334,9 +334,11 @@ class MemberSearchController extends AbstractController
      *   request body is a request, never an authority (SECURITY.md §3):
      *   without this check the route would mail any private document in the
      *   site to any address the staff can reach through a member sheet.
-     * - **The address is the member's own, read from their record.** The
-     *   form carries none, so there is nothing to tamper with and no way to
-     *   turn this into a send-anywhere endpoint.
+     * - **The addresses are the member's own as they are now** (issue
+     *   #1543): the Desk address of the latest record and every confirmed
+     *   secondary address, one message each. The form carries none, so
+     *   there is nothing to tamper with and no way to turn this into a
+     *   send-anywhere endpoint.
      * - **It is journaled at `security` level**, like the opening itself,
      *   with identifiers only — a copy of a nominative document leaving the
      *   site is worth the same trace as one being read.
@@ -360,8 +362,12 @@ class MemberSearchController extends AbstractController
             return $this->notFound();
         }
 
-        $address = trim((string) $profile->email);
-        if ($address === '') {
+        // The member's addresses as they are NOW (issue #1543, the rule of
+        // #1101 and SECURITY.md §3), as the batch sends them: the Desk
+        // address of the latest record, read even when it carries none,
+        // and every confirmed secondary address.
+        $addresses = $this->memberService->currentAddressesOf($profile->memberId);
+        if ($addresses === []) {
             FlashMessage::set(
                 'error',
                 'Le site ne connaît aucune adresse e-mail pour ce membre. Corrigez-la dans Desk, '
@@ -371,29 +377,41 @@ class MemberSearchController extends AbstractController
             return $this->redirect($path);
         }
 
-        try {
-            $this->memberDocumentMailer->send(
-                $document->title,
-                $document->fileId,
-                $address,
-                (string) $this->settingService->get('site_name', null, 'Votre unité'),
-                // The member of THIS sheet, whom the document was just
-                // checked to belong to (issue #1096).
-                $profile->firstName . ' ' . $profile->lastName
-            );
-        } catch (SuppressedRecipientException $e) {
-            // Caught before the general case because the general message is
-            // wrong twice over here: nothing failed, and « réessayez » is
-            // advice that cannot work — every attempt will be suppressed
-            // until the suspension is lifted. The exception writes its own
-            // sentence, which is why it is user-facing.
-            FlashMessage::set('error', $e->getMessage());
+        // One message per address, never one to all of them: the Desk
+        // address and a secondary one are often two separated parents.
+        $sent = 0;
+        $refused = 0;
+        $suppression = null;
+        foreach ($addresses as $address) {
+            try {
+                $this->memberDocumentMailer->send(
+                    $document->title,
+                    $document->fileId,
+                    $address,
+                    (string) $this->settingService->get('site_name', null, 'Votre unité'),
+                    // The member of THIS sheet, whom the document was just
+                    // checked to belong to (issue #1096).
+                    $profile->firstName . ' ' . $profile->lastName
+                );
+                $sent++;
+            } catch (SuppressedRecipientException $e) {
+                // Kept apart from the general case: nothing failed, and
+                // « réessayez » cannot work while the suspension holds.
+                $suppression ??= $e;
+            } catch (\Throwable) {
+                // Counted; the exception's text may name the address.
+                $refused++;
+            }
+        }
 
-            return $this->redirect($path);
-        } catch (\Throwable $e) {
+        if ($sent === 0) {
+            // Every address suspended: the exception writes its own sentence,
+            // which is why it is user-facing — « réessayez » cannot work.
             FlashMessage::set(
                 'error',
-                'L\'envoi a échoué. Vérifiez l\'adresse du membre, puis réessayez.'
+                $suppression !== null && $refused === 0
+                    ? $suppression->getMessage()
+                    : 'L\'envoi a échoué. Vérifiez les adresses du membre, puis réessayez.'
             );
 
             return $this->redirect($path);
@@ -404,11 +422,29 @@ class MemberSearchController extends AbstractController
             'member_document_resent',
             'security',
             'Document privé d\'un membre renvoyé par e-mail',
-            ['member_document_id' => $document->id, 'member_id' => $document->memberId, 'file_id' => $document->fileId],
+            [
+                'member_document_id' => $document->id,
+                'member_id' => $document->memberId,
+                'file_id' => $document->fileId,
+                // Counts, never addresses (SECURITY.md §11).
+                'sent_count' => $sent,
+                'unreached_count' => count($addresses) - $sent,
+            ],
             AuthSession::getUserAccountId()
         );
 
-        FlashMessage::set('success', 'Document renvoyé par e-mail.');
+        if ($sent < count($addresses)) {
+            FlashMessage::set(
+                'warning',
+                sprintf(
+                    'Document renvoyé à %d adresse(s) du membre sur %d : les autres n\'ont pas pu être atteintes.',
+                    $sent,
+                    count($addresses)
+                )
+            );
+        } else {
+            FlashMessage::set('success', 'Document renvoyé par e-mail.');
+        }
 
         return $this->redirect($path);
     }

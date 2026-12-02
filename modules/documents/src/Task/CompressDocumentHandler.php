@@ -13,6 +13,7 @@ use Core\Pdf\PdfCompressor;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
 use Modules\Documents\Repository\DocumentVersionRepository;
+use Modules\Documents\Service\AtomicFileReplacer;
 
 /**
  * Background PDF compression of a shared document's file
@@ -83,10 +84,29 @@ class CompressDocumentHandler implements TaskHandlerInterface
         if ($compressed === null || strlen($compressed) >= strlen($content)) {
             return;
         }
-        if (!self::replaceAtomically($path, $compressed)) {
+        if (!AtomicFileReplacer::replace($path, $compressed)) {
             return;
         }
-        $files->updateSizeBytes($fileId, strlen($compressed));
+        try {
+            $files->updateSizeBytes($fileId, strlen($compressed));
+        } catch (\Throwable $e) {
+            // The disk would hold the compressed copy while the row — and the
+            // ETag built from it — keeps the original size (issue #1243): the
+            // original goes back, and the journal says so.
+            $restored = AtomicFileReplacer::replace($path, $content);
+            $context->journal->log(
+                'documents',
+                'document_compression_undone',
+                $restored ? 'warning' : 'error',
+                $restored
+                    ? 'Compression d\'un document annulée : sa taille n\'a pas pu être enregistrée.'
+                    : 'Compression d\'un document : sa taille n\'a pas pu être enregistrée et le fichier d\'origine '
+                        . 'n\'a pas pu être remis en place.',
+                ['file_id' => $fileId, 'restored' => $restored, 'cause' => $e::class]
+            );
+
+            return;
+        }
 
         $context->journal->log(
             'documents',
@@ -95,21 +115,5 @@ class CompressDocumentHandler implements TaskHandlerInterface
             'Document partagé compressé',
             ['file_id' => $fileId, 'size_before' => strlen($content), 'size_after' => strlen($compressed)]
         );
-    }
-
-    /** Written next to the file, then renamed over it: never a half-written file. */
-    private static function replaceAtomically(string $path, string $content): bool
-    {
-        $temporary = @tempnam(dirname($path), '.compress_');
-        if ($temporary === false) {
-            return false;
-        }
-        if (@file_put_contents($temporary, $content) === false || !@rename($temporary, $path)) {
-            @unlink($temporary);
-
-            return false;
-        }
-
-        return true;
     }
 }

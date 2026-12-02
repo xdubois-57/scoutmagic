@@ -49,9 +49,9 @@ Les attestations déposées sur la page du membre, **toutes années
 confondues** : une famille qui réclame la sienne parle presque toujours
 de l'année passée.
 
-Vous pouvez ouvrir un document, ou le **renvoyer par e-mail** à l'adresse
-que le site connaît pour ce membre — la réponse à « nous n'avons rien
-reçu », sans redéposer le fichier de la fédération.
+Vous pouvez ouvrir un document, ou le **renvoyer par e-mail** aux adresses
+actuelles du membre — la réponse à « nous n'avons rien reçu », sans
+redéposer le fichier de la fédération.
 
 Ces documents appartiennent au membre. Chaque ouverture et chaque renvoi
 sont consignés au journal du site. Un animateur de section n'y a pas
