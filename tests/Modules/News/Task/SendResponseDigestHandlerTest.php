@@ -129,6 +129,7 @@ class SendResponseDigestHandlerTest extends TestCase
         (new FormResponseRepository($this->pdo, $this->encryption))->create($this->formId, null, null, 'parent@test.com', [], null, null);
         $mailService = $this->createMock(MailService::class);
         $mailService->expects($this->once())->method('send')
+            ->with($this->identicalTo('resume@unite.test'))
             ->willThrowException(new \Core\Mail\MailException('refused'));
 
         (new SendResponseDigestHandler())->handle([], $this->buildContext($mailService));
