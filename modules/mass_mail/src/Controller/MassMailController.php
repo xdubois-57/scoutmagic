@@ -150,7 +150,7 @@ class MassMailController extends AbstractController
      */
     public function show(Request $request, array $params): Response
     {
-        $email = $this->findVisibleEmail((int) $params['id']);
+        $email = $this->findReadableEmail((int) $params['id']);
         if ($email === null) {
             return $this->notFound();
         }
@@ -179,7 +179,7 @@ class MassMailController extends AbstractController
             return $guard;
         }
 
-        $email = $this->findVisibleEmail($id);
+        $email = $this->findWritableEmail($id);
         if ($email === null) {
             return $this->notFound();
         }
@@ -229,7 +229,7 @@ class MassMailController extends AbstractController
     public function recipients(Request $request, array $params): Response
     {
         $id = (int) $params['id'];
-        $email = $this->findVisibleEmail($id);
+        $email = $this->findReadableEmail($id);
         if ($email === null) {
             return $this->notFound();
         }
@@ -302,7 +302,7 @@ class MassMailController extends AbstractController
      */
     public function recipientCount(Request $request, array $params): Response
     {
-        if ($this->findVisibleEmail((int) $params['id']) === null) {
+        if ($this->findWritableEmail((int) $params['id']) === null) {
             return $this->json(['success' => false, 'error' => 'Email introuvable.'], 404);
         }
 
@@ -473,7 +473,7 @@ class MassMailController extends AbstractController
      */
     public function mergePreview(Request $request, array $params): Response
     {
-        if ($this->findVisibleEmail((int) $params['id']) === null) {
+        if ($this->findReadableEmail((int) $params['id']) === null) {
             return $this->json(['success' => false, 'error' => 'Email introuvable.'], 404);
         }
 
@@ -503,7 +503,7 @@ class MassMailController extends AbstractController
             return $guard;
         }
 
-        if ($this->findVisibleEmail($id) === null) {
+        if ($this->findWritableEmail($id) === null) {
             return $this->notFound();
         }
 
@@ -555,7 +555,7 @@ class MassMailController extends AbstractController
             return $guard;
         }
 
-        if ($this->findVisibleEmail($id) === null) {
+        if ($this->findWritableEmail($id) === null) {
             return $this->notFound();
         }
 
@@ -585,7 +585,7 @@ class MassMailController extends AbstractController
             return $guard;
         }
 
-        if ($this->findVisibleEmail($id) === null) {
+        if ($this->findWritableEmail($id) === null) {
             return $this->notFound();
         }
 
@@ -635,7 +635,7 @@ class MassMailController extends AbstractController
         }
 
         $emailId = (int) $params['id'];
-        if ($this->findVisibleEmail($emailId) === null) {
+        if ($this->findWritableEmail($emailId) === null) {
             return $this->notFound();
         }
 
@@ -687,7 +687,7 @@ class MassMailController extends AbstractController
         // is resolved here — never taken from the body, which the caller
         // also writes.
         $owningEmailId = $this->massMailService->findEmailIdForAttachment((int) $params['id']);
-        if ($owningEmailId === null || $this->findVisibleEmail($owningEmailId) === null) {
+        if ($owningEmailId === null || $this->findWritableEmail($owningEmailId) === null) {
             return $this->notFound();
         }
 
@@ -718,7 +718,7 @@ class MassMailController extends AbstractController
      */
     public function tracking(Request $request, array $params): Response
     {
-        if ($this->findVisibleEmail((int) $params['id']) === null) {
+        if ($this->findReadableEmail((int) $params['id']) === null) {
             return $this->notFound();
         }
 
@@ -726,7 +726,7 @@ class MassMailController extends AbstractController
             $data = $this->massMailService->getTrackingData((int) $params['id']);
         } catch (MassMailException) {
             // @catch-unreachable getTrackingData() throws only when the email row is missing, and
-            // findVisibleEmail() read that same row two lines up in this request: only a delete
+            // findReadableEmail() read that same row two lines up in this request: only a delete
             // landing between the two reads ends here (issue #449).
             return $this->notFound();
         }
@@ -767,7 +767,7 @@ class MassMailController extends AbstractController
         }
 
         $owningEmailId = $this->massMailService->findEmailIdForDelivery((int) $params['id']);
-        if ($owningEmailId === null || $this->findVisibleEmail($owningEmailId) === null) {
+        if ($owningEmailId === null || $this->findWritableEmail($owningEmailId) === null) {
             return $this->json(['success' => false, 'error' => 'Message introuvable.'], 404);
         }
 
@@ -1126,8 +1126,8 @@ class MassMailController extends AbstractController
      * they are today, not a hypothetical future assignment.
      */
     /**
-     * The email behind an {id}, or null when this session has no business
-     * with it — it does not exist, or it belongs to another section.
+     * The email behind an {id} for READING, or null when this session has no
+     * business with it — it does not exist, or it belongs to another section.
      *
      * `role_min: chief` on every route here proves the caller animates
      * SOMETHING; Service\MassMailAccessService only ever guarded the
@@ -1135,32 +1135,65 @@ class MassMailController extends AbstractController
      * every animateur of the unit: read, rewritten, moved to test, sent
      * for real, its recipients and its tracking listed. The boundary is
      * the one the composer already computes — the sections this account
-     * may send from — plus the drafts this account itself created (a
-     * mail-merge draft made from a form's responses carries the section
-     * of its author).
+     * may send from — and nothing else gives access to a DRAFT.
+     *
+     * One exception, for reading only (issue #1262): the mailing this
+     * account itself sent. An animateur who moved to another section keeps
+     * the history of what they sent. It is the history only — the author of
+     * a draft, a test or a mail-merge draft loses it with the section.
      *
      * Absent and out-of-scope answer the same way, deliberately: two
      * different answers let a caller walk the ids and map the unit's
      * mailings (Core\Http\Controller\AuditController::page()).
      */
-    private function findVisibleEmail(int $id): ?Email
+    private function findReadableEmail(int $id): ?Email
     {
         $email = $this->massMailService->findById($id);
         if ($email === null) {
             return null;
         }
 
-        $authorization = $this->buildAuthorization();
-        if ($authorization->isChefDUniteOrAbove) {
+        if (self::holdsCurrentRights($email, $this->buildAuthorization()) || $this->isOwnSentEmail($email)) {
             return $email;
         }
 
+        return null;
+    }
+
+    /**
+     * The email behind an {id} for any ACTION on it — save, test, send,
+     * attach, delete, resend — or null.
+     *
+     * The same boundary as reading, without the author's exception: what an
+     * account may do to an email follows the sections it animates TODAY, not
+     * the fact that it once wrote the draft (issue #1262). The check is made
+     * on every request, never remembered from the request that created it.
+     */
+    private function findWritableEmail(int $id): ?Email
+    {
+        $email = $this->massMailService->findById($id);
+        if ($email === null) {
+            return null;
+        }
+
+        return self::holdsCurrentRights($email, $this->buildAuthorization()) ? $email : null;
+    }
+
+    private static function holdsCurrentRights(Email $email, SenderAuthorization $authorization): bool
+    {
+        return $authorization->isChefDUniteOrAbove
+            || in_array($email->sectionId, $authorization->allowedListSectionIds, true);
+    }
+
+    /** A mailing this session's account wrote and that has already left (or is leaving). */
+    private function isOwnSentEmail(Email $email): bool
+    {
         $accountId = AuthSession::getUserAccountId();
-        if ($email->createdBy !== null && $accountId !== null && $email->createdBy === $accountId) {
-            return $email;
-        }
 
-        return in_array($email->sectionId, $authorization->allowedListSectionIds, true) ? $email : null;
+        return $email->createdBy !== null
+            && $accountId !== null
+            && $email->createdBy === $accountId
+            && in_array($email->status, [Email::STATUS_SENDING, Email::STATUS_SENT], true);
     }
 
     private function buildAuthorization(): SenderAuthorization

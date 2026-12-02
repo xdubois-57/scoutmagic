@@ -552,6 +552,7 @@ class MassMailPageTest extends TestCase
 
     public function testAChiefMayUseTheDeleteRoute(): void
     {
+        $this->makeCurrentAccountAChiefOfItsSection();
         $email = $this->createDraft('RBAC');
         $path = '/mass-mail/' . $email->id . '/delete';
 
@@ -687,6 +688,7 @@ class MassMailPageTest extends TestCase
     /** With its token, « Renvoyer » puts the message back in the queue. */
     public function testAChiefResendsAMessageInErrorWithItsToken(): void
     {
+        $this->makeCurrentAccountAChiefOfItsSection();
         $deliveryId = $this->aDeliveryInError();
 
         AuthSession::login($this->accountId, 'chief@test.com', 'chief');
@@ -719,6 +721,7 @@ class MassMailPageTest extends TestCase
      */
     public function testASectionChiefGetsTheSenderSectionLockedAndStillPostsIt(): void
     {
+        $this->makeCurrentAccountAChiefOfItsSection();
         $email = $this->createDraft('Verrou');
         AuthSession::login($this->accountId, 'chief@test.com', 'chief');
 
@@ -738,6 +741,7 @@ class MassMailPageTest extends TestCase
      */
     public function testAListASectionChiefMayNotTargetIsShownDisabledRatherThanHidden(): void
     {
+        $this->makeCurrentAccountAChiefOfItsSection();
         $email = $this->createDraft('Listes');
         AuthSession::login($this->accountId, 'chief@test.com', 'chief');
 
@@ -1021,6 +1025,196 @@ class MassMailPageTest extends TestCase
             'Brouillon de la Meute B',
             (string) $this->controller->index($this->get('/mass-mail'), [])->getBody(),
         );
+    }
+
+    // -----------------------------------------------------------------
+    // The author who left the section (issue #1262)
+    //
+    // The fixture's chief animates nothing: the account that wrote the draft
+    // no longer animates the section it was written for.
+    // -----------------------------------------------------------------
+
+    /** @return array<string, array{string}> */
+    public static function statusesOfAnUnsentEmail(): array
+    {
+        return ['a draft' => [Email::STATUS_DRAFT], 'an email moved to test' => [Email::STATUS_TEST]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('statusesOfAnUnsentEmail')]
+    public function testAnAuthorWhoLeftTheSectionLosesEveryActionOnItsUnsentEmail(string $status): void
+    {
+        $email = $this->createDraft('Brouillon de la Meute A');
+        $this->pdo->prepare('UPDATE mass_mail_emails SET status = ? WHERE id = ?')->execute([$status, $email->id]);
+        AuthSession::login($this->accountId, 'chief@test.com', 'chief');
+        $params = ['id' => (string) $email->id];
+        $csrf = ['_csrf_token' => CsrfGuard::generateToken()];
+
+        // Not 403: the answer an unknown id gets, so ids cannot be walked.
+        $this->assertSame(404, $this->controller->show($this->get('/mass-mail/' . $email->id), $params)->getStatusCode());
+        $this->assertSame(404, $this->controller->recipients($this->get('/x'), $params)->getStatusCode());
+        $this->assertSame(404, $this->controller->recipientCount($this->get('/x'), $params)->getStatusCode());
+        $this->assertSame(404, $this->controller->mergePreview($this->get('/x'), $params)->getStatusCode());
+        $this->assertSame(404, $this->controller->tracking($this->get('/x'), $params)->getStatusCode());
+
+        $this->assertSame(404, $this->controller->save($this->post([
+            'subject' => 'Réécrit',
+            'body_html' => '<p>Réécrit</p>',
+            'section_id' => (string) $this->sectionId,
+            'list' => 'default_section:' . $this->sectionId,
+            'scout_year_ids' => [(string) $this->scoutYearId],
+        ] + $csrf), $params)->getStatusCode());
+        foreach (['to_test', 'to_draft', 'start_sending'] as $action) {
+            $this->assertSame(
+                404,
+                $this->controller->changeStatus($this->post(['action' => $action] + $csrf), $params)->getStatusCode(),
+                $action
+            );
+        }
+        $this->assertSame(404, $this->controller->testSend($this->post(['to' => 'moi@example.test'] + $csrf), $params)->getStatusCode());
+        $this->assertSame(404, $this->controller->delete($this->post($csrf), $params)->getStatusCode());
+
+        $after = $this->massMailService->findById($email->id);
+        $this->assertNotNull($after, 'deleted by its former author');
+        $this->assertSame('Brouillon de la Meute A', $after->subject, 'rewritten by its former author');
+        $this->assertSame($status, $after->status, 'moved or sent by its former author');
+        $this->assertStringNotContainsString(
+            'Brouillon de la Meute A',
+            (string) $this->controller->index($this->get('/mass-mail'), [])->getBody(),
+            'the list names a draft its author can no longer open'
+        );
+    }
+
+    public function testAMailMergeDraftFollowsTheSameRule(): void
+    {
+        $audienceId = $this->audienceRepository->createAudience('camp.xlsx', 'Feuille1', ['Email', 'Prénom'], 1, $this->accountId);
+        $this->audienceRepository->createRow($audienceId, 2, null, 'kaa@example.test', ['Email' => 'kaa@example.test', 'Prénom' => 'Kaa']);
+        $email = $this->createMergeDraft('Publipostage de la Meute A', $audienceId);
+        AuthSession::login($this->accountId, 'chief@test.com', 'chief');
+
+        $this->assertSame(404, $this->controller->show(
+            $this->get('/mass-mail/' . $email->id),
+            ['id' => (string) $email->id]
+        )->getStatusCode());
+        $this->assertSame(404, $this->controller->delete(
+            $this->post(['_csrf_token' => CsrfGuard::generateToken()]),
+            ['id' => (string) $email->id]
+        )->getStatusCode());
+        $this->assertNotNull($this->massMailService->findById($email->id));
+    }
+
+    /**
+     * What the author keeps is the history: reading what left, never acting
+     * on it — not even « Renvoyer », which writes to the families.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('statusesOfAnEmailThatLeft')]
+    public function testAnAuthorWhoLeftTheSectionStillReadsTheHistoryOfWhatItSent(string $status): void
+    {
+        $email = $this->createDraft('Envoyé depuis la Meute A');
+        $this->pdo->prepare('UPDATE mass_mail_emails SET status = ? WHERE id = ?')->execute([$status, $email->id]);
+        $deliveryId = (new DeliveryRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))
+            ->create($email->id, 'x@example.test', 'error', 'Erreur');
+        AuthSession::login($this->accountId, 'chief@test.com', 'chief');
+        $params = ['id' => (string) $email->id];
+        $csrf = ['_csrf_token' => CsrfGuard::generateToken()];
+
+        $this->assertSame(200, $this->controller->show($this->get('/mass-mail/' . $email->id), $params)->getStatusCode());
+        $this->assertSame(200, $this->controller->tracking($this->get('/x'), $params)->getStatusCode());
+        $this->assertSame(200, $this->controller->recipients($this->get('/x'), $params)->getStatusCode());
+        $this->assertStringContainsString(
+            'Envoyé depuis la Meute A',
+            (string) $this->controller->index($this->get('/mass-mail'), [])->getBody()
+        );
+
+        $this->assertSame(404, $this->controller->delete($this->post($csrf), $params)->getStatusCode());
+        $this->assertSame(404, $this->controller->changeStatus(
+            $this->post(['action' => 'to_draft'] + $csrf),
+            $params
+        )->getStatusCode());
+        $this->assertSame(404, $this->controller->save($this->post([
+            'subject' => 'Réécrit', 'body_html' => '<p>x</p>', 'section_id' => (string) $this->sectionId,
+            'list' => 'default_section:' . $this->sectionId, 'scout_year_ids' => [(string) $this->scoutYearId],
+        ] + $csrf), $params)->getStatusCode());
+        $resend = $this->controller->resend(
+            new \Tests\RequestWithInput('POST', '/x', [], [], [], [], (string) json_encode($csrf)),
+            ['id' => (string) $deliveryId]
+        );
+        $this->assertSame(404, $resend->getStatusCode());
+        $this->assertSame(
+            'error',
+            (new DeliveryRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))
+                ->findById($deliveryId)?->status,
+            'a message was sent again by a former author'
+        );
+        $this->assertSame('Envoyé depuis la Meute A', $this->massMailService->findById($email->id)?->subject);
+    }
+
+    /** @return array<string, array{string}> */
+    public static function statusesOfAnEmailThatLeft(): array
+    {
+        return ['sent' => [Email::STATUS_SENT], 'being sent' => [Email::STATUS_SENDING]];
+    }
+
+    /** Someone else's sent mailing is not the author's history. */
+    public function testASentEmailOfAnotherAuthorStaysInvisibleToAnAccountOutsideTheSection(): void
+    {
+        $this->pdo->exec("INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES ('x', 'blind-author-" . uniqid() . "')");
+        $otherAccountId = (int) $this->pdo->lastInsertId();
+        $email = $this->massMailService->createDraft(
+            'Envoi de quelqu\'un d\'autre',
+            '<p>Message</p>',
+            $this->sectionId,
+            Email::LIST_TYPE_DEFAULT_SECTION,
+            null,
+            $this->sectionId,
+            [$this->scoutYearId],
+            $otherAccountId,
+            new SenderAuthorization(true, [], null),
+            null
+        );
+        $this->pdo->exec("UPDATE mass_mail_emails SET status = 'sent' WHERE id = {$email->id}");
+        AuthSession::login($this->accountId, 'chief@test.com', 'chief');
+
+        $this->assertSame(404, $this->controller->show(
+            $this->get('/mass-mail/' . $email->id),
+            ['id' => (string) $email->id]
+        )->getStatusCode());
+    }
+
+    /**
+     * The other half of the rule: the section's CURRENT animateurs and the
+     * chef d'unité take the draft over, whoever wrote it.
+     */
+    public function testTheCurrentAnimateursOfTheSectionAndTheUnitChiefTakeTheDraftOver(): void
+    {
+        $this->pdo->exec("INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES ('x', 'blind-former-" . uniqid() . "')");
+        $formerAuthorId = (int) $this->pdo->lastInsertId();
+        $email = $this->massMailService->createDraft(
+            'Brouillon repris',
+            '<p>Message</p>',
+            $this->sectionId,
+            Email::LIST_TYPE_DEFAULT_SECTION,
+            null,
+            $this->sectionId,
+            [$this->scoutYearId],
+            $formerAuthorId,
+            new SenderAuthorization(true, [], null),
+            null
+        );
+        $params = ['id' => (string) $email->id];
+
+        $this->makeCurrentAccountAChiefOfItsSection();
+        AuthSession::login($this->accountId, 'chief@test.com', 'chief');
+        $this->assertSame(200, $this->controller->show($this->get('/mass-mail/' . $email->id), $params)->getStatusCode());
+        $saved = $this->controller->save($this->post([
+            'subject' => 'Brouillon repris et réécrit', 'body_html' => '<p>x</p>',
+            'section_id' => (string) $this->sectionId, 'list' => 'default_section:' . $this->sectionId,
+            'scout_year_ids' => [(string) $this->scoutYearId], '_csrf_token' => CsrfGuard::generateToken(),
+        ]), $params);
+        $this->assertSame(302, $saved->getStatusCode());
+        $this->assertSame('Brouillon repris et réécrit', $this->massMailService->findById($email->id)?->subject);
+
+        AuthSession::login($this->accountId, 'admin@test.com', 'admin');
+        $this->assertSame(200, $this->controller->show($this->get('/mass-mail/' . $email->id), $params)->getStatusCode());
     }
 
     // -----------------------------------------------------------------
@@ -1440,13 +1634,13 @@ class MassMailPageTest extends TestCase
 
     /**
      * Makes the signed-in account a chief OF THE EMAIL'S SECTION, which is
-     * how it can see somebody else's email at all: Controller\MassMail
-     * Controller::findVisibleEmail() admits a non-unit-chief either as the
-     * email's creator or through allowedListSectionIds, and those come from
-     * MassMailAccessService::getUserSectionIds() — a linked member with a
-     * function carrying that section's desk code. Built here rather than
-     * asserted, because without it the page under test answers 404 and the
-     * branch is never reached.
+     * how a non-unit-chief reaches an email to act on it at all: Controller\
+     * MassMailController admits one through allowedListSectionIds (and, to
+     * READ the history of a mailing it sent, as its creator — never to act,
+     * issue #1262). Those ids come from MassMailAccessService::
+     * getUserSectionIds() — a linked member with a function carrying that
+     * section's desk code. Built here rather than asserted, because without
+     * it the page under test answers 404 and the branch is never reached.
      */
     private function makeCurrentAccountAChiefOfItsSection(): void
     {

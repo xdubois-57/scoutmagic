@@ -1089,6 +1089,51 @@ class MassMailServiceTest extends TestCase
         $this->assertSame('Nouveau sujet', $updated->subject);
     }
 
+    /**
+     * Issue #1262: the checks above only look at what the form CHANGED, so a
+     * draft left in a section its editor no longer animates was rewritten
+     * without a question. The section the draft is written for is checked
+     * every time, changed or not.
+     */
+    public function testUpdateDraftRefusesAnEditorWhoNoLongerAnimatesTheSectionOfTheDraft(): void
+    {
+        $email = $this->service->createDraft(
+            'Sujet', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_CHIEFS, null, null,
+            [$this->scoutYearId], null, $this->unrestricted
+        );
+        // Animates another section only, nothing of $this->sectionId.
+        $formerAnimateur = new SenderAuthorization(false, [$this->otherSectionId], $this->otherSectionId);
+
+        try {
+            $this->service->updateDraft(
+                $email->id, 'Réécrit', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_CHIEFS, null, null,
+                [$this->scoutYearId], $formerAnimateur
+            );
+            $this->fail('A former animateur rewrote the draft of a section it left.');
+        } catch (MassMailException $e) {
+            $this->assertStringContainsString("n'animez plus la section", $e->getMessage());
+        }
+        $this->assertSame('Sujet', $this->service->findById($email->id)?->subject, 'written before the refusal');
+    }
+
+    public function testUpdateDraftLetsTheCurrentAnimateurAndTheUnitChiefEditTheDraft(): void
+    {
+        $email = $this->service->createDraft(
+            'Sujet', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_CHIEFS, null, null,
+            [$this->scoutYearId], null, $this->unrestricted
+        );
+
+        $current = new SenderAuthorization(false, [$this->sectionId], $this->sectionId);
+        $this->assertSame('Par l\'animateur', $this->service->updateDraft(
+            $email->id, 'Par l\'animateur', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_CHIEFS, null, null,
+            [$this->scoutYearId], $current
+        )->subject);
+        $this->assertSame('Par le chef d\'unité', $this->service->updateDraft(
+            $email->id, 'Par le chef d\'unité', '<p>Corps</p>', $this->sectionId, Email::LIST_TYPE_DEFAULT_CHIEFS, null, null,
+            [$this->scoutYearId], $this->unrestricted
+        )->subject);
+    }
+
     public function testUpdateDraftRejectsSwitchingToAnOutOfScopeList(): void
     {
         $restrictedAuth = new SenderAuthorization(false, [$this->sectionId], $this->sectionId);

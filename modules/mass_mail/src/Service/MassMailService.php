@@ -688,6 +688,19 @@ class MassMailService
         if (!$email->isEditable()) {
             throw new MassMailException('Cet email ne peut plus être modifié.');
         }
+        // Whoever edits must animate the section the draft is written for
+        // TODAY, whether or not the form changes it (issue #1262): the checks
+        // below only look at what the form changed, so a draft left in a
+        // section its author quit would otherwise be rewritten unquestioned.
+        // The controller refuses the request first; this is the same rule
+        // for any other caller.
+        if (
+            !$authorization->isChefDUniteOrAbove
+            && !in_array($email->sectionId, $authorization->allowedListSectionIds, true)
+        ) {
+            throw new MassMailException("Vous n'animez plus la section de cet email : "
+                . "seuls ses animateurs actuels et le chef d'unité peuvent le modifier.");
+        }
 
         [
             $subject,
