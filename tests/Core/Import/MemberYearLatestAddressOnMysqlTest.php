@@ -52,11 +52,13 @@ final class MemberYearLatestAddressOnMysqlTest extends TestCase
         $this->assertSame('left', $this->repository->findMostRecentEmailBlindIndexForMember($kept), 'left the unit');
         $this->assertSame('new', $this->repository->findMostRecentEmailBlindIndexForMember($replaced), 'replaced');
 
-        $this->assertSame(
-            [$kept => 'left', $replaced => 'new'],
-            $this->repository->findMostRecentEmailBlindIndexesForMembers([$removed, $kept, $replaced]),
-            'the batched twin answers as the singular query does'
-        );
+        // Keyed by member, in no promised order: the engine returns rows of
+        // equal start dates as it likes.
+        $batched = $this->repository->findMostRecentEmailBlindIndexesForMembers([$removed, $kept, $replaced]);
+        ksort($batched);
+        $expected = [$kept => 'left', $replaced => 'new'];
+        ksort($expected);
+        $this->assertSame($expected, $batched, 'the batched twin answers as the singular query does');
     }
 
     private function year(string $label, string $start): int

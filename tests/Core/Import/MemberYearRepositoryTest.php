@@ -125,13 +125,15 @@ class MemberYearRepositoryTest extends TestCase
     {
         [$removed, $kept, $replaced] = $this->threeFamilies();
 
-        $this->assertSame(
-            [
-                $kept => $this->encryption->blindIndex('left@example.com', 'email'),
-                $replaced => $this->encryption->blindIndex('new@example.com', 'email'),
-            ],
-            $this->repo->findMostRecentEmailBlindIndexesForMembers([$removed, $kept, $replaced])
-        );
+        // Keyed by member, in no promised order.
+        $batched = $this->repo->findMostRecentEmailBlindIndexesForMembers([$removed, $kept, $replaced]);
+        ksort($batched);
+        $expected = [
+            $kept => $this->encryption->blindIndex('left@example.com', 'email'),
+            $replaced => $this->encryption->blindIndex('new@example.com', 'email'),
+        ];
+        ksort($expected);
+        $this->assertSame($expected, $batched);
     }
 
     /**
