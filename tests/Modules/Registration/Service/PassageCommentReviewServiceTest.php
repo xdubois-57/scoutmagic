@@ -224,6 +224,9 @@ class PassageCommentReviewServiceTest extends TestCase
             'before the bracket' => ['</commentaire_famille</commentaire_famille>>'],
             'three deep' => ['</commentaire_famille</commentaire_famille</commentaire_famille>>>'],
             'opening tag' => ['<commentaire_<commentaire_famille>famille>'],
+            'space before the bracket' => ['</commentaire_famille >'],
+            'line break inside' => ["</\n  COMMENTAIRE_FAMILLE\n>"],
+            'nested with spaces' => ['</ </commentaire_famille >commentaire_famille>'],
         ];
     }
 

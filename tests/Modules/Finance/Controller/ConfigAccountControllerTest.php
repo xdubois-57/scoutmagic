@@ -408,6 +408,30 @@ class ConfigAccountControllerTest extends TestCase
         $this->assertSame(0, $this->countEvents('account_payment_details_changed'));
     }
 
+    /**
+     * Only a DRAFT's first IBAN is its setup (claude[bot] on #1669): an
+     * active account whose IBAN was cleared, then given a new one, is
+     * asked for a recent login and leaves a `security` line like any change.
+     */
+    public function testANewIbanOnAnActiveAccountWithoutOneIsAChange(): void
+    {
+        $accountId = $this->createAccount('Compte vidé', 'intendant');
+        $this->accountRepository->updateStatus($accountId, Account::STATUS_ACTIVE);
+        $_SESSION['_auth']['authenticated_at'] = time() - RecentAuthentication::WINDOW_SECONDS - 1;
+
+        $stale = $this->save($this->update($accountId, 'Compte vidé', self::OTHER_IBAN, 'Unité Saint-Jean'));
+
+        $this->assertSame(403, $stale->getStatusCode());
+        $this->assertNull($this->accountRepository->findById($accountId)?->iban);
+
+        $_SESSION['_auth']['authenticated_at'] = time();
+        $fresh = $this->save($this->update($accountId, 'Compte vidé', self::OTHER_IBAN, 'Unité Saint-Jean'));
+
+        $this->assertSame(200, $fresh->getStatusCode());
+        $this->assertSame(1, $this->countEvents('account_payment_details_changed'));
+        $this->assertStringStartsWith("L'IBAN et le titulaire", $this->attentionPoints()[0]->title);
+    }
+
     /** A login older than the window is sent to log in again, and nothing changes. */
     public function testChangingTheIbanAsksForARecentLogin(): void
     {

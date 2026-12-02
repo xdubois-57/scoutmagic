@@ -549,9 +549,11 @@ class FinanceService
     /**
      * Whether an update would change where the account's payments go
      * (issue #1544): its IBAN or its holder, compared normalized, as
-     * updateAccount() would store them. Only a value the account already
-     * had counts — a first IBAN given to a draft account is its setup,
-     * not a change: nothing was ever sent with an IBAN it did not have.
+     * updateAccount() would store them. A first IBAN or holder given to a
+     * DRAFT account is its setup, not a change: a draft never asked for a
+     * payment. Any other account counts every difference, an empty value
+     * included — an active account whose IBAN was cleared, or a cash
+     * account turned bank, receives a new IBAN its requests will follow.
      * Every QR code of a payment request is drawn from the account as it
      * is when displayed, so a changed IBAN re-routes the requests already
      * in families' mailboxes.
@@ -570,11 +572,18 @@ class FinanceService
         }
         [$iban, $holderName] = $this->normalizeBankFields($accountType, $iban, $holderName);
 
+        $oldIban = $existing->iban !== null && $existing->iban !== ''
+            ? IbanNormalizer::normalize($existing->iban)
+            : null;
+        $oldHolder = $existing->holderName !== null && trim($existing->holderName) !== ''
+            ? trim($existing->holderName)
+            : null;
+        $newHolder = $holderName !== null ? trim($holderName) : null;
+        $setup = $existing->status === Account::STATUS_DRAFT;
+
         return [
-            'iban' => $existing->iban !== null && $existing->iban !== ''
-                && IbanNormalizer::normalize($existing->iban) !== $iban,
-            'holder' => $existing->holderName !== null && trim($existing->holderName) !== ''
-                && trim($existing->holderName) !== trim((string) $holderName),
+            'iban' => $oldIban !== $iban && !($setup && $oldIban === null),
+            'holder' => $oldHolder !== $newHolder && !($setup && $oldHolder === null),
         ];
     }
 
