@@ -1235,8 +1235,9 @@ sur l'intérêt légitime**, qui ne lève pas l'interdiction de traiter des donn
 d'avance, est recueillie avant le premier enregistrement ; sans elle rien n'est enregistré ; pour une fiche créée avec
 la case, le site garde la date de l'accord et le compte qui l'a donné, et ne le redemande pas à chaque modification ;
 les fiches enregistrées **avant l'introduction de la case** n'ont pas d'accord enregistré : dis-le, elles restent
-lisibles et modifiables sans la case et la personne peut les effacer à tout moment ; l'accord se **retire à tout moment**
-par « Tout effacer », qui supprime la fiche et retire l'accord du même geste, une nouvelle saisie le redemandant ;
+lisibles et modifiables sans la case et la personne peut les effacer à tout moment ; l'accord se **retire à tout
+moment** par « Tout effacer », qui supprime la fiche et retire l'accord du même geste, une nouvelle saisie le
+redemandant ;
 l'intérêt légitime ne vaut, dans ce module, que pour le pré-remplissage de l'autorisation parentale, qui ne conserve
 rien — donne ce consentement comme base légale de la fiche santé ; (d) que le PDF produit
 **ne touche jamais le disque** et n'est conservé en aucune copie ;
