@@ -3,6 +3,10 @@
   "name": "Discussions",
   "description": "Groupes de discussion privés, un par section.",
   "version": "1.18.0",
+  "privacy": {
+    "declarations": "Modules\\Groups\\Privacy\\GroupsProcessingDeclarations",
+    "data_provider": "Modules\\Groups\\Privacy\\GroupsPersonalDataProvider"
+  },
   "enabled_by_default": false,
   "requires": [
     "gallery"
