@@ -601,6 +601,20 @@ final class HealthSheetRepositoryTest extends TestCase
     }
 
     /**
+     * Rewriting a sheet with exactly the same answers still reports a write:
+     * every ciphertext starts with a fresh IV, so the row always changes and
+     * `replace()` can answer from the engine alone, with no read afterwards
+     * that a concurrent creation could turn into a false « saved ».
+     */
+    public function testReplacingWithTheSameAnswersStillReportsAWrite(): void
+    {
+        $this->repository->save($this->memberId, self::sheet(), self::now(), true, null);
+
+        $this->assertTrue($this->repository->replace($this->memberId, self::sheet(), self::now()));
+        $this->assertTrue($this->repository->replace($this->memberId, self::sheet(), self::now()));
+    }
+
+    /**
      * « Tout effacer » and the retention purge delete the row, and the
      * consent with it: nothing is left saying the site may keep a sheet that
      * is no longer there, and the next save has to ask again.

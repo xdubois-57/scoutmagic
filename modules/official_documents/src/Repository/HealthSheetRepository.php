@@ -144,7 +144,7 @@ class HealthSheetRepository
      * the engine's and not a read followed by a write another request can
      * slip between.
      *
-     * @return bool whether the member has a sheet (and so whether it was written)
+     * @return bool whether a row was written (true only for a sheet that exists)
      */
     public function replace(int $memberId, HealthSheet $sheet, \DateTimeImmutable $now): bool
     {
@@ -161,9 +161,13 @@ class HealthSheetRepository
         );
         $stmt->execute([$content, $stamp, $stamp, $memberId]);
 
-        // 0 rows changed is also what an identical rewrite reports, so the
-        // answer for « is there a sheet » is asked rather than inferred.
-        return $stmt->rowCount() > 0 || $this->exists($memberId);
+        // The engine's own answer, and nothing asked afterwards: encrypt()
+        // starts every ciphertext with a fresh random IV, so a row that
+        // matches is ALWAYS changed and « 0 rows » can only mean « no row ».
+        // A follow-up exists() would reopen the race this method closes — a
+        // row created in between would make a write that stored nothing
+        // report success, and the family's typed sheet would be lost.
+        return $stmt->rowCount() > 0;
     }
 
     /**
