@@ -276,7 +276,9 @@ Et, en propre :
 - La description des traitements est **statique** pour un module donné ; seuls les sous-traitants
   dépendent de la configuration, et ils restent déclarés par `SubProcessorProvider`.
 - Un fournisseur ne rend jamais une donnée à un appelant qui n'est pas l'orchestrateur du cœur, et
-  l'orchestrateur n'est appelé que depuis une route `superadmin` ou une tâche.
+  la copie et l'effacement ne sont appelés que depuis une route `superadmin` ou une tâche. La
+  description des traitements, elle, ne porte aucune donnée de personne : la page publique `/rgpd`
+  la lit sans connexion.
 
 ### Pièges
 
