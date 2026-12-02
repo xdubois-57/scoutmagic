@@ -78,6 +78,53 @@ final class RootHtaccessUpgraderTest extends TestCase
         $this->assertSame(1, substr_count($once, 'RewriteRule ^(VERSION|'));
     }
 
+    /** A rule that is only a comment refuses nothing: not found as current, not replaced as previous. */
+    public function testACommentedRuleIsNeitherTakenForTheRuleNorReplacedInsteadOfIt(): void
+    {
+        $commentedCurrent = $this->previousFile("# " . RootHtaccessUpgrader::DIRECTORY_RULE . "\n");
+        file_put_contents($this->root . '/.htaccess', $commentedCurrent);
+
+        $this->assertSame(RootHtaccessUpgrader::UPGRADED, RootHtaccessUpgrader::upgrade($this->root));
+        $after = (string) file_get_contents($this->root . '/.htaccess');
+        $this->assertStringContainsString("\n" . RootHtaccessUpgrader::DIRECTORY_RULE . "\n", $after);
+        $this->assertStringContainsString(
+            '# ' . RootHtaccessUpgrader::DIRECTORY_RULE . "\n",
+            $after,
+            'the comment stays'
+        );
+        $this->assertStringNotContainsString("\n" . RootHtaccessUpgrader::PREVIOUS_DIRECTORY_RULE . "\n", $after);
+
+        // Only a COMMENTED previous rule: there is no active rule to replace.
+        $onlyCommented = "RewriteEngine On\n# " . RootHtaccessUpgrader::PREVIOUS_DIRECTORY_RULE . "\n";
+        file_put_contents($this->root . '/.htaccess', $onlyCommented);
+        $this->assertSame(RootHtaccessUpgrader::UNRECOGNISED, RootHtaccessUpgrader::upgrade($this->root));
+        $this->assertSame($onlyCommented, (string) file_get_contents($this->root . '/.htaccess'));
+    }
+
+    /**
+     * The directory rule alone — what an administrator who followed half of the
+     * guide, or an earlier partial upgrade, leaves — is not « current »: the
+     * root files are still served. The missing rules are added; a file with
+     * only some of them is not guessed at.
+     */
+    public function testTheDirectoryRuleWithoutTheRootFileRulesGetsThem(): void
+    {
+        $half = "RewriteEngine On\n" . RootHtaccessUpgrader::DIRECTORY_RULE . "\n# Deny dotfiles\n";
+        file_put_contents($this->root . '/.htaccess', $half);
+
+        $this->assertSame(RootHtaccessUpgrader::UPGRADED, RootHtaccessUpgrader::upgrade($this->root));
+        $after = (string) file_get_contents($this->root . '/.htaccess');
+        $this->assertStringContainsString('RewriteRule ^(VERSION|LICENSE|NOTICE|', $after);
+        $this->assertSame(1, substr_count($after, RootHtaccessUpgrader::DIRECTORY_RULE));
+        $this->assertSame(RootHtaccessUpgrader::CURRENT, RootHtaccessUpgrader::upgrade($this->root));
+
+        $partial = "RewriteEngine On\n" . RootHtaccessUpgrader::DIRECTORY_RULE . "\n"
+            . "RewriteRule ^(VERSION|LICENSE|NOTICE|composer\\.(json|lock)|package(-lock)?\\.json)$ - [F,L]\n";
+        file_put_contents($this->root . '/.htaccess', $partial);
+        $this->assertSame(RootHtaccessUpgrader::UNRECOGNISED, RootHtaccessUpgrader::upgrade($this->root));
+        $this->assertSame($partial, (string) file_get_contents($this->root . '/.htaccess'));
+    }
+
     public function testAFileOfANewInstallationIsLeftAlone(): void
     {
         $fresh = \bootstrapHtaccessContent();

@@ -86,20 +86,50 @@ HTACCESS;
         if (!is_string($current)) {
             return self::ABSENT;
         }
-        if (str_contains($current, self::DIRECTORY_RULE)) {
+
+        // ACTIVE lines only, whole: a rule in a comment, or the same text
+        // inside a longer line, refuses nothing and is neither found nor
+        // replaced.
+        $lines = explode("\n", $current);
+        $active = [];
+        foreach ($lines as $index => $line) {
+            if (!str_starts_with(ltrim($line), '#')) {
+                $active[$index] = trim($line);
+            }
+        }
+
+        $rootRules = self::rootRuleLines();
+        $present = count(array_intersect($rootRules, $active));
+        $directory = array_keys($active, self::DIRECTORY_RULE, true);
+        $previous = array_keys($active, self::PREVIOUS_DIRECTORY_RULE, true);
+
+        if ($directory !== [] && $present === count($rootRules)) {
             return self::CURRENT;
         }
-        if (substr_count($current, self::PREVIOUS_DIRECTORY_RULE) !== 1) {
+        // Half of it done by hand, or a file edited into something else:
+        // never guessed at.
+        if ($present !== 0) {
             return self::UNRECOGNISED;
         }
 
-        $upgraded = str_replace(
-            self::PREVIOUS_DIRECTORY_RULE,
-            self::DIRECTORY_RULE . "\n" . self::ROOT_FILE_RULES,
-            $current
-        );
+        if (count($directory) === 1 && $previous === []) {
+            $lines[$directory[0]] .= "\n" . self::ROOT_FILE_RULES;
+        } elseif (count($previous) === 1 && $directory === []) {
+            $lines[$previous[0]] = self::DIRECTORY_RULE . "\n" . self::ROOT_FILE_RULES;
+        } else {
+            return self::UNRECOGNISED;
+        }
 
-        return static::replace($path, $upgraded) ? self::UPGRADED : self::UNWRITABLE;
+        return static::replace($path, implode("\n", $lines)) ? self::UPGRADED : self::UNWRITABLE;
+    }
+
+    /** @return list<string> the `RewriteRule` lines of the root-file block */
+    private static function rootRuleLines(): array
+    {
+        return array_values(array_filter(
+            array_map('trim', explode("\n", self::ROOT_FILE_RULES)),
+            static fn (string $line): bool => str_starts_with($line, 'RewriteRule ')
+        ));
     }
 
     /**
