@@ -688,6 +688,19 @@ class MassMailService
         if (!$email->isEditable()) {
             throw new MassMailException('Cet email ne peut plus être modifié.');
         }
+        // Whoever edits must animate the section the draft is written for
+        // TODAY, whether or not the form changes it (issue #1262): the checks
+        // below only look at what the form changed, so a draft left in a
+        // section its author quit would otherwise be rewritten unquestioned.
+        // The controller refuses the request first; this is the same rule
+        // for any other caller.
+        if (
+            !$authorization->isChefDUniteOrAbove
+            && !in_array($email->sectionId, $authorization->allowedListSectionIds, true)
+        ) {
+            throw new MassMailException("Vous n'animez plus la section de cet email : "
+                . "seuls ses animateurs actuels et le chef d'unité peuvent le modifier.");
+        }
 
         [
             $subject,
@@ -2085,6 +2098,18 @@ class MassMailService
         if ($authorization->forcedSenderSectionId === null || $sectionId !== $authorization->forcedSenderSectionId) {
             throw new MassMailException("Vous ne pouvez envoyer que depuis votre propre section — seul un chef "
                 . "d'unité peut choisir une autre section expéditrice.");
+        }
+        // And the section must be one this account animates: everything done
+        // to the draft afterwards — open it, save it, send it, delete it — is
+        // allowed on the sections animated TODAY (issue #1262), so a draft
+        // written for any other section would be refused to its own author
+        // the moment it exists. The locked sender section comes from the
+        // composer's display helper, which can name a section the account
+        // does not staff (no main function, or a main function that is not a
+        // chief's): that is refused here, in words, rather than after.
+        if (!in_array($sectionId, $authorization->allowedListSectionIds, true)) {
+            throw new MassMailException("Vous n'animez pas la section expéditrice choisie : "
+                . "seul un chef d'unité peut envoyer depuis une section qu'il n'anime pas.");
         }
     }
 

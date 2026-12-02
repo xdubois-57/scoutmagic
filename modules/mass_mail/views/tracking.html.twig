@@ -159,7 +159,7 @@
                             {# A deferred message only once the core's queue no longer
                                holds it (issue #1454): its outcome was lost on the
                                way back, and nothing else will ever settle it. #}
-                            {% if not imported and (d.status in ['error', 'sent'] or (d.status == 'deferred' and item.outcome_lost)) %}
+                            {% if can_resend and not imported and (d.status in ['error', 'sent'] or (d.status == 'deferred' and item.outcome_lost)) %}
                                 <button type="button" class="btn btn-sm btn-outline-secondary mmt-resend-btn"
                                         data-id="{{ d.id }}" data-recipient="{{ d.emailAddress }}">Renvoyer</button>
                             {% endif %}
