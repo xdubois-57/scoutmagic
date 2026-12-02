@@ -456,6 +456,54 @@ class ConfigAccountControllerTest extends TestCase
         $this->assertSame(3, $context['open_payment_requests']);
     }
 
+    /**
+     * A journal line that cannot be written undoes the change it reports
+     * (CodeRabbit on #1669): the IBAN stays as it was, so the retry still
+     * sees a change and leaves both the `security` line and the point.
+     */
+    public function testAJournalFailureUndoesTheChangeAndTheRetryIsStillTraced(): void
+    {
+        $accountId = $this->accountWithIban('Compte unité');
+        $failingOnce = new class ($this->pdo) extends JournalRepository {
+            public bool $failed = false;
+
+            public function insert(
+                string $category,
+                string $type,
+                string $level,
+                string $description,
+                ?string $contextJson,
+                ?int $userId,
+                ?string $ipAddress = null
+            ): void {
+                if (!$this->failed) {
+                    $this->failed = true;
+                    throw new \PDOException('event_log indisponible');
+                }
+                parent::insert($category, $type, $level, $description, $contextJson, $userId, $ipAddress);
+            }
+        };
+        (new \ReflectionProperty(ConfigAccountController::class, 'journalService'))
+            ->setValue($this->controller, new JournalService($failingOnce));
+
+        try {
+            $this->save($this->update($accountId, 'Compte unité', self::OTHER_IBAN, 'Unité Saint-Jean'));
+            $this->fail('the journal failure reaches the caller');
+        } catch (\PDOException) {
+        }
+
+        $this->assertFalse($this->pdo->inTransaction(), 'nothing left open');
+        $this->assertSame(self::IBAN, $this->accountRepository->findById($accountId)?->iban, 'rolled back');
+        $this->assertSame(0, $this->countEvents('account_payment_details_changed'));
+
+        $retry = $this->save($this->update($accountId, 'Compte unité', self::OTHER_IBAN, 'Unité Saint-Jean'));
+
+        $this->assertSame(200, $retry->getStatusCode());
+        $this->assertSame(self::OTHER_IBAN, $this->accountRepository->findById($accountId)?->iban);
+        $this->assertSame(1, $this->countEvents('account_payment_details_changed'));
+        $this->assertCount(1, $this->attentionPoints());
+    }
+
     private function accountWithIban(string $name): int
     {
         return $this->accountRepository->create(

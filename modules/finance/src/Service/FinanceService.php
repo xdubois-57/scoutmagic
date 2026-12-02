@@ -533,6 +533,20 @@ class FinanceService
     }
 
     /**
+     * $work holding the account's row — Repository\AccountRepository::
+     * withAccountLocked(), for an update whose comparison, write and
+     * journal line must be one (issue #1544).
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public function withAccountLocked(int $id, callable $work): mixed
+    {
+        return $this->accountRepository->withAccountLocked($id, $work);
+    }
+
+    /**
      * Whether an update would change where the account's payments go
      * (issue #1544): its IBAN or its holder, compared normalized, as
      * updateAccount() would store them. Only a value the account already

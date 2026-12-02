@@ -287,7 +287,13 @@ class PassageCommentReviewService
     private static function framed(string $comment): string
     {
         $comment = mb_substr($comment, 0, ReenrollmentService::FAMILY_COMMENT_MAX_LENGTH);
-        $comment = str_ireplace(['<' . self::FRAME_TAG . '>', '</' . self::FRAME_TAG . '>'], '', $comment);
+        // Until nothing is left: one pass over « </</tag>tag> » would
+        // rebuild the very closing tag it removed.
+        $tags = ['<' . self::FRAME_TAG . '>', '</' . self::FRAME_TAG . '>'];
+        do {
+            $before = $comment;
+            $comment = str_ireplace($tags, '', $comment);
+        } while ($comment !== $before);
 
         return '<' . self::FRAME_TAG . ">\n" . $comment . "\n</" . self::FRAME_TAG . '>';
     }
