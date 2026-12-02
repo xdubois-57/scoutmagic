@@ -235,7 +235,7 @@ SECURITY.md section 11) et sa durée est bornée. Le réécrire ferait disparaî
 l'effacement lui-même.
 
 **`entity_changes` (historique d'une réservation ou d'un lieu de camp) n'est pas un journal :** ses
-valeurs chiffrées peuvent porter un nom (`schema/core.sql:1720-1797`). Il suit l'entité : supprimé
+valeurs chiffrées peuvent porter un nom (`schema/core.sql:1720-1764`). Il suit l'entité : supprimé
 avec elle (`core/Audit/AuditRepository.php:93`), et effacé par le fournisseur du module propriétaire
 de l'entité (`rental`, `camps`).
 
@@ -308,7 +308,8 @@ Statistiques : D3.
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
 | `user_accounts` | C · e-mail, nom, prénom chiffrés, mot de passe haché, préférences, dernière connexion | **non appliquée** : jamais supprimé ; seule la désactivation existe, pour les superadmins (`core/Security/SuperAdminService.php:207-231`) | supprimée (D2) ; bloquée par `gallery_albums.created_by` et `news_articles.created_by` (`NOT NULL`, sans cascade, `modules/gallery/schema.sql:104,114`, `modules/news/schema.sql:81,102`) |
-| `webauthn_credentials`, `device_credentials`, `push_subscriptions`, `push_subscription_request_log`, `notification_preferences`, `help_topics_seen`, `security_alert_slots` | C · clés d'accès, appareils, abonnements push, préférences | tant que le compte ; push effacés à la désactivation (`SuperAdminService.php:217`) | supprimées (cascades `schema/core.sql:799`, `:847`, `:1297`, `:1413`, `:1705`) |
+| `webauthn_credentials`, `device_credentials`, `push_subscriptions`, `notification_preferences`, `help_topics_seen` | C · clés d'accès, appareils, abonnements push, préférences | tant que le compte ; push effacés à la désactivation (`SuperAdminService.php:217`) | supprimées (cascades `schema/core.sql:799`, `:847`, `:1297`, `:1413`, `:1705`) |
+| `push_subscription_request_log`, `security_alert_slots` | C · id du compte, horodatage, sans adresse | journal des demandes push : purgé à chaque requête, lu sur une heure (`core/Notification/PushSubscriptionRequestLogRepository.php:47`) ; créneaux d'alerte : quelques lignes par compte, **non appliquée** | **aucune clé étrangère** (`schema/core.sql:1308-1313`, `:1327-1333`) : rien ne les emporte avec le compte, l'effacement les supprime explicitement (section 5) |
 | `user_account_photos`, `user_account_signatures` | C · photo du compte, signature chiffrée | tant que le compte ; signature effacée à la désactivation (SECURITY.md section 5) | supprimées ; la cascade de `user_account_photos` (`schema/core.sql:943`) laisse le fichier |
 
 ### Connexion et sécurité
@@ -330,7 +331,7 @@ Base : IL (protéger le site). Rien de lisible : des index aveugles et des empre
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
 | `mail_deferred_messages` | C, T · message entier chiffré (destinataire, contenu) | parti : supprimé aussitôt ; abandonné : 30 jours (`core/Mail/Transport/DeferredMailQueue.php:42-43`, `core/Mail/Transport/Task/DrainDeferredMailHandler.php:518-519`) | laissée à sa règle (non recherchable sans déchiffrer) |
-| `mail_bounce_states` | C, T · adresse chiffrée + index, état de rebond | effacée au premier envoi qui passe (`core/Mail/Feedback/Bounce/BounceStateRepository.php:466`) ; sinon **non appliquée** | supprimée par l'index |
+| `mail_bounce_states` | C, T · adresse chiffrée + index, état de rebond | effacée par un envoi réussi au moins 2 jours après le premier envoi qui suit le rebond (`core/Mail/Feedback/Bounce/BounceStateRepository.php:308-326`, `BounceState.php:28`) ; jamais pour une adresse bloquée, qu'un envoi ne débloque pas ; sinon **non appliquée** | supprimée par l'index |
 | `mail_send_receipts` | index d'adresse, date du dernier envoi | **non appliquée** | supprimée par l'index |
 | `sent_email_claims` | ids de membre ou de réponse, jamais d'adresse | 180 jours (`core/Mail/Task/PurgeSentEmailClaimsHandler.php:41`) | laissée à sa purge |
 | `mail_probes`, `mail_return_probes`, `mail_seed_copies`, `mail_domain_providers` | adresses saisies par un administrateur (boîtes de test), domaines | sondes : **non appliquée** ; témoins : 90 jours (`core/Mail/Feedback/Seed/Task/PurgeSeedCopiesHandler.php:68`) ; domaines : 180 jours après le dernier envoi (rgpd_default, non vérifié) | hors périmètre d'un membre |
@@ -439,7 +440,7 @@ staff. Destinataires : selon la visibilité de l'album.
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `gallery_albums`, `gallery_media` + fichiers (variantes) | M, A visibles sur les photos ; auteur (C) | **non appliquée** ; un album de groupe de discussion part avec le groupe | photos **conservées** (non rattachées à une fiche) ; retrait sur demande à la main ; auteur `NOT NULL` sans cascade (`modules/gallery/schema.sql:104`, `:114`) |
+| `gallery_albums`, `gallery_media` + fichiers (variantes) | M, A visibles sur les photos ; auteur de l'album (C) | **non appliquée** ; un album de groupe de discussion part avec le groupe | photos **conservées** (non rattachées à une fiche) ; retrait sur demande à la main ; `gallery_albums.created_by` `NOT NULL` sans cascade (`modules/gallery/schema.sql:104`, `:114`) ; `gallery_media` n'a pas de colonne d'auteur |
 | `gallery_zip_downloads` | C · id, horodatage | 2 heures (`modules/gallery/src/Task/PurgeZipDownloadsHandler.php:34`) | supprimée (cascade `modules/gallery/schema.sql:182`) |
 
 ### groups
@@ -522,7 +523,7 @@ relecture des commentaires, s'il est configuré.
 |---|---|---|---|
 | `registration_requests`, `_siblings`, `_secondary_emails`, `_confirmation_sends`, `_decision_emails`, `_request_friend_wishes` | **T** · parent, enfant (identité, naissance, genre), adresse, e-mails, téléphones, remarques, notes internes, motif de refus | clôturée : **2 ans** après `final_at`, `registration_purge_retention_years` (`modules/registration/src/Task/PurgeRegistrationRequestsHandler.php:40-45`, `modules/registration/src/Repository/RegistrationRequestRepository.php:1260-1286`, `modules/registration/module.json:1004-1008`) ; **en cours : jamais** | supprimées par l'index de l'adresse, la clé nom + naissance, ou `linked_member_id` ; `linked_member_id` et `siblings.member_id` sans cascade (`modules/registration/schema.sql:181`, `:206-208`) |
 | `registration_reenrollments`, `registration_friend_wishes` | M · décision, commentaire de la famille, noms cités (chiffrés) ; C (auteur) | **non appliquée** — la page actuelle promet le contraire | supprimées (cascade `modules/registration/schema.sql:426`) ; un vœu qui cite la personne : anonymisé (`:460`, `:484`) |
-| `registration_passage_notes`, `registration_section_transfers` | M · note du staff, lecture IA chiffrées ; destination | **non appliquée** | supprimées (cascades `modules/registration/schema.sql:372`, `:543`) |
+| `registration_passage_notes`, `registration_section_transfers` | M · note du staff, lecture IA chiffrées ; destination | **non appliquée** | supprimées (cascades `modules/registration/schema.sql:543`, `:372`) |
 | `registration_existing_member_refusals` | C · id, empreinte d'IP | 2 heures (`modules/registration/src/Task/PurgeConfirmationSendsHandler.php:42`) | laissée à sa purge |
 | `registration_slot_capacities`, `registration_year_codes` | aucune personne | — | — |
 
@@ -633,12 +634,17 @@ concerné doit agir avant que le cœur ne supprime `members` :
 | `schema/core.sql:714` | `fees_roster_snapshot_members.member_id` | supprimer |
 | `modules/fees/schema.sql:184` | `fees_invoice_people.member_id` (nullable) | anonymiser |
 | `modules/finance/schema.sql:635` | `finance_campaign_rows.member_id` (`NOT NULL`) | rendre nullable puis anonymiser |
-| `modules/mass_mail/schema.sql:67`, `:439` | `audience_rows.member_id`, `targets.member_id` (`NOT NULL`) | supprimer |
+| `modules/mass_mail/schema.sql:67`, `:439` | `audience_rows.member_id` (nullable), `targets.member_id` (`NOT NULL`) | supprimer : la ligne d'audience porte aussi l'adresse et les données chiffrées de la personne |
 | `modules/registration/schema.sql:181`, `:208` | `linked_member_id`, `siblings.member_id` | supprimer la demande ou la ligne |
 
 **Clés qui bloquent la suppression d'un compte** : `gallery_albums.created_by` et
 `news_articles.created_by`, `NOT NULL` sans cascade (`modules/gallery/schema.sql:104,114`,
 `modules/news/schema.sql:81,102`).
+
+**Lignes d'un compte que rien n'emporte** : `push_subscription_request_log` et
+`security_alert_slots` n'ont aucune clé étrangère vers `user_accounts`
+(`schema/core.sql:1308-1313`, `:1327-1333`). L'effacement d'un compte les supprime explicitement,
+par `user_account_id`.
 
 **Cascades qui emportent trop** :
 
@@ -683,14 +689,16 @@ Trois seulement. Chacune a une réponse par défaut, appliquée si rien n'est di
 
 ## 7. Écarts constatés en chemin
 
-Pas dans le périmètre de l'IT-01 ; chacun devient une issue (convention de la roadmap), une fois
-approuvé par le mainteneur.
+Pas dans le périmètre de l'IT-01, et corrigés par aucune itération de ce chantier sauf mention
+contraire. Ils sont remontés au mainteneur dans le compte rendu de l'IT-01 : c'est lui qui ouvre
+ou fait ouvrir l'issue de chacun, ce qui ne retarde aucune itération.
 
 - **La page actuelle promet ce que le code ne fait pas** : suppression des anciens membres après
   5 ans ; suppression des réponses de réinscription « au plus tard lors de la suppression
   définitive » (`core/View/rgpd_default.html`, section 2.4, module Inscriptions) ; journal
   d'audit « 2 ans » (vrai) mais sauvegardes non mentionnées ; liens de connexion « supprimés après
-  15 minutes » (invalides après 15 minutes, supprimés à la passe quotidienne).
+  15 minutes » (invalides après 15 minutes, trace supprimée par la purge quotidienne, au plus tard
+  le surlendemain).
 - **La purge des gardes SOS ne tourne que quand un administrateur enregistre un mois**
   (`SosAdminController.php:812`).
 - **Le courrier rattaché à une réservation purgée n'est pas supprimé si `inbound_mail` est
@@ -712,7 +720,7 @@ La section 8 du texte de départ de la notice, ligne par ligne.
 | Messages et discussions : 24 mois après la dernière activité | 24 mois, épinglés exemptés ; groupe archivé supprimé 12 mois après ; jamais l'année en cours | `GroupLifecycleService.php:59-67`, `:163-232` | **vrai**, à compléter de l'exception des messages épinglés |
 | Photos des activités : [règle déclarée] | aucune purge | aucune tâche dans `modules/gallery/src/Task/` hormis les téléchargements | **« conservées tant que l'unité ne les supprime pas ; retirées sur demande »** |
 | Journal de sécurité : 2 ans | 730 jours, réglable, à chaque passe du cron | `public/cron.php:577-578` ; `public/index.php:920-932` | **vrai** ; il contient l'adresse IP |
-| Liens de connexion : 15 minutes | valables 15 minutes, supprimés à la passe quotidienne suivante | `AuthService.php:21` ; `MagicLinkRepository.php:169-178` | **vrai pour la validité** ; écrire « valables 15 minutes » |
+| Liens de connexion : 15 minutes | valables 15 minutes ; trace supprimée par la purge quotidienne, au plus tard le surlendemain | `AuthService.php:21` ; `MagicLinkRepository.php:169-178` | **vrai pour la validité** ; écrire « valables 15 minutes ; leur trace est supprimée par la purge quotidienne, au plus tard le surlendemain » |
 | Sauvegardes : [durée] | un nombre d'exemplaires, pas un délai | `public/index.php:1138-1176` ; `RemoteRetention.php:46-54` | voir D7 et l'ambiguïté 2 |
 
 Lignes vraies que la notice pourra ajouter si elle veut (toutes appliquées) : notifications lues,
