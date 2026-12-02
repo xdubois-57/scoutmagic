@@ -182,7 +182,7 @@ class InstallUpdateHandlerTest extends TestCase
             }
         };
         $probing->handle(
-            ['history_id' => $id, 'download_url' => $url, 'artifact_wait_until' => time() + 600],
+            ['history_id' => $id, 'download_url' => $url, 'wait_for_artifact_until' => time() + 600],
             $this->context
         );
 
@@ -865,6 +865,140 @@ class InstallUpdateHandlerTest extends TestCase
         $this->assertStringContainsString('journal des événements', (string) $after->errorMessage);
     }
 
+    /**
+     * Issue #1261: the address is bound to the release the history row
+     * announces. The asset of an OLDER release of the very same repository —
+     * a genuine address, on GitHub, of the configured repository — is refused
+     * before any work is done, exactly like a foreign one.
+     */
+    public function testHandleRefusesTheAssetOfAnotherReleaseOfTheConfiguredRepository(): void
+    {
+        $id = $this->updateHistoryRepository->create('1.0.0', '2.0.0', false, $this->userId);
+
+        $probing = new class extends InstallUpdateHandler {
+            public int $probes = 0;
+
+            protected function probeArtifactStatus(string $url): ?int
+            {
+                $this->probes++;
+
+                return 200;
+            }
+        };
+        $probing->handle(
+            [
+                'history_id' => $id,
+                'download_url' => 'https://github.com/owner/repo/releases/download/v1.0.5/scoutmagic.zip',
+                'wait_for_artifact_until' => time() + 600,
+            ],
+            $this->context
+        );
+
+        $history = $this->updateHistoryRepository->findById($id);
+        $this->assertSame('failed', $history->status);
+        $this->assertStringContainsString('dépôt configuré', (string) $history->errorMessage);
+        $this->assertSame(0, $probing->probes);
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM event_log WHERE event_type = 'update_failed' AND level = 'security'"
+            )->fetchColumn()
+        );
+    }
+
+    /**
+     * @return array<string, array{string, string, bool}> version announced, URL, accepted
+     */
+    public static function announcedVersionsAndAddresses(): array
+    {
+        $asset = 'https://github.com/owner/repo/releases/download/';
+
+        return [
+            'its own tag, v-prefixed' => ['2.0.0', $asset . 'v2.0.0/x.zip', true],
+            'its own tag, bare' => ['2.0.0', $asset . '2.0.0/x.zip', true],
+            'its own tag, upper-case V' => ['2.0.0', $asset . 'V2.0.0/x.zip', true],
+            'the version written with a v' => ['v2.0.0', $asset . 'v2.0.0/x.zip', true],
+            'another release' => ['2.0.0', $asset . 'v1.0.0/x.zip', false],
+            'a development build, rolling release' => ['dev-a1b2c3d', $asset . 'dev-latest/x.zip', true],
+            'a development build, foreign repository' => [
+                'dev-a1b2c3d',
+                'https://github.com/other/depot/releases/download/dev-latest/x.zip',
+                false,
+            ],
+            'a release announced as a development build' => ['2.0.0', $asset . 'dev-latest/x.zip', false],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('announcedVersionsAndAddresses')]
+    public function testDownloadAcceptsOnlyTheAssetOfTheAnnouncedVersion(
+        string $versionTo,
+        string $url,
+        bool $accepted
+    ): void {
+        $handler = new class extends InstallUpdateHandler {
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                return [true, 200, ''];
+            }
+        };
+        $method = new \ReflectionMethod(InstallUpdateHandler::class, 'download');
+        $method->setAccessible(true);
+
+        if (!$accepted) {
+            $this->expectException(UpdateException::class);
+            $this->expectExceptionMessage('dépôt configuré');
+        }
+        $method->invoke($handler, $url, $this->storagePath . '/temp/a.zip', $this->context, $versionTo);
+        $this->addToAssertionCount(1);
+    }
+
+    /**
+     * @return array<string, array{string, string, string, bool}> VERSION in the archive, announced, source type, refused
+     */
+    public static function archiveVersions(): array
+    {
+        return [
+            'the announced release' => ['2.0.0', '2.0.0', 'release', false],
+            'announced with a v' => ['2.0.0', 'v2.0.0', 'release', false],
+            'an older release under a newer number' => ['1.0.5', '2.0.0', 'release', true],
+            'an archive without a VERSION' => ['', '2.0.0', 'release', true],
+            'a development build is not compared' => ['1.0.5', 'dev-a1b2c3d', 'release', false],
+            'a branch archive is not compared' => ['1.0.5', '2.0.0', 'branch', false],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('archiveVersions')]
+    public function testAnArchiveThatIsNotTheAnnouncedReleaseIsRefusedBeforeInstalling(
+        string $contained,
+        string $announced,
+        string $sourceType,
+        bool $refused
+    ): void {
+        $root = $this->storagePath . '/extracted_' . uniqid();
+        mkdir($root, 0755, true);
+        if ($contained !== '') {
+            file_put_contents($root . '/VERSION', $contained . "\n");
+        }
+        $id = $this->updateHistoryRepository->create('1.0.0', $announced, false, $this->userId);
+        $history = $this->updateHistoryRepository->findById($id);
+        $method = new \ReflectionMethod(InstallUpdateHandler::class, 'assertArchiveIsTheAnnouncedRelease');
+        $method->setAccessible(true);
+
+        if ($refused) {
+            $this->expectException(UpdateException::class);
+            $this->expectExceptionMessage('ne correspond pas à la version annoncée');
+        }
+        try {
+            $method->invoke($this->handler, $root, $sourceType, $history, $this->context);
+            $this->addToAssertionCount(1);
+        } finally {
+            $logged = (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM event_log WHERE event_type = 'update_failed' AND level = 'security'"
+            )->fetchColumn();
+            $this->assertSame($refused ? 1 : 0, $logged);
+        }
+    }
+
     public function testDownloadRefusesANonGitHubUrlBeforeFetching(): void
     {
         $method = new \ReflectionMethod(InstallUpdateHandler::class, 'download');
@@ -878,7 +1012,7 @@ class InstallUpdateHandlerTest extends TestCase
         $this->expectException(UpdateException::class);
         $this->expectExceptionMessage('URL de mise à jour refusée');
         try {
-            $method->invoke($this->handler, 'https://evil.example/artifact.zip', $dest, $this->context);
+            $method->invoke($this->handler, 'https://evil.example/artifact.zip', $dest, $this->context, '1.1.0');
         } finally {
             $this->assertFileDoesNotExist($dest, 'a refused URL must never write the destination file');
         }
@@ -912,7 +1046,7 @@ class InstallUpdateHandlerTest extends TestCase
         $this->expectException(UpdateException::class);
         $this->expectExceptionMessage('dépôt configuré');
         try {
-            $method->invoke($this->handler, $url, $dest, $this->context);
+            $method->invoke($this->handler, $url, $dest, $this->context, '1.1.0');
         } finally {
             $this->assertFileDoesNotExist($dest);
         }
@@ -933,7 +1067,8 @@ class InstallUpdateHandlerTest extends TestCase
             $this->handler,
             'https://github.com/owner/repo/releases/download/v1/x.zip',
             $this->storagePath . '/temp/never.zip',
-            $this->context
+            $this->context,
+            '1'
         );
     }
 
@@ -954,7 +1089,8 @@ class InstallUpdateHandlerTest extends TestCase
             $handler,
             'https://github.com/owner/repo/releases/download/v1/x.zip',
             $this->storagePath . '/temp/ok.zip',
-            $this->context
+            $this->context,
+            '1'
         );
         $this->addToAssertionCount(1);
     }

@@ -157,8 +157,14 @@ class GitHubWebhookServiceTest extends TestCase
      * @param array<string, mixed> $overrides
      * @return array<string, mixed>
      */
-    /** A genuine GitHub release-asset download URL (host on the allowlist). */
-    private const RELEASE_ASSET_URL = 'https://github.com/owner/repo/releases/download/asset/scoutmagic.zip';
+    /**
+     * A genuine GitHub release-asset download URL: the asset of the release
+     * tagged $tag (issue #1261 binds the address to the tag announced).
+     */
+    private static function assetUrl(string $tag): string
+    {
+        return 'https://github.com/owner/repo/releases/download/' . $tag . '/scoutmagic.zip';
+    }
 
     private function releasePayload(string $tag, array $overrides = []): array
     {
@@ -169,7 +175,7 @@ class GitHubWebhookServiceTest extends TestCase
                 'tag_name' => $tag,
                 'body' => 'Notes',
                 'html_url' => 'https://github.com/owner/repo/releases/tag/' . $tag,
-                'assets' => [['name' => 'scoutmagic.zip', 'browser_download_url' => self::RELEASE_ASSET_URL]],
+                'assets' => [['name' => 'scoutmagic.zip', 'browser_download_url' => self::assetUrl($tag)]],
             ], $overrides),
         ];
     }
@@ -335,7 +341,7 @@ class GitHubWebhookServiceTest extends TestCase
         $first = $this->service()->handleReleaseEvent($this->releasePayload('v2.5.0'));
         $this->assertSame('auto_update_disabled', $first['reason']);
         $this->settings->clearCache();
-        $this->assertSame(self::RELEASE_ASSET_URL, (string) $this->settings->get('update_download_url'));
+        $this->assertSame(self::assetUrl('v2.5.0'), (string) $this->settings->get('update_download_url'));
 
         // A newer release whose link is refused moves the version cache on.
         // The address of the OLD archive must not stay behind, or the button
@@ -360,7 +366,7 @@ class GitHubWebhookServiceTest extends TestCase
         $this->settings->clearCache();
         $this->service()->handleReleaseEvent($this->releasePayload('v2.5.0'));
         $this->settings->clearCache();
-        $this->assertSame(self::RELEASE_ASSET_URL, (string) $this->settings->get('update_download_url'));
+        $this->assertSame(self::assetUrl('v2.5.0'), (string) $this->settings->get('update_download_url'));
 
         $result = $this->service()->handleReleaseEvent($this->releasePayload('v2.6.0', ['assets' => []]));
 
@@ -380,7 +386,7 @@ class GitHubWebhookServiceTest extends TestCase
         $this->assertSame('ok', $result['status']);
         $scheduled = $this->schedulerRepository->findByModuleAndKey('core', 'install_update', 'scheduled_install');
         $payload = json_decode((string) $scheduled['payload'], true);
-        $this->assertSame(self::RELEASE_ASSET_URL, $payload['download_url']);
+        $this->assertSame(self::assetUrl('v9.9.9'), $payload['download_url']);
     }
 
     public function testHandleReleaseEventUpdatesTheSettingsCacheEvenWhenNotNewer(): void
@@ -522,7 +528,7 @@ class GitHubWebhookServiceTest extends TestCase
         $this->assertNotNull($scheduled);
         $payload = json_decode((string) $scheduled['payload'], true);
         $this->assertSame('release', $payload['source_type']);
-        $this->assertSame(self::RELEASE_ASSET_URL, $payload['download_url']);
+        $this->assertSame(self::assetUrl('v2.4.2'), $payload['download_url']);
     }
 
     public function testHandleReleaseEventSchedulesInstallWhenMinorBumpAllowedAtMinorLevel(): void
@@ -648,7 +654,7 @@ class GitHubWebhookServiceTest extends TestCase
         $this->settings->set('auto_update_level', 'minor');
         $this->settings->clearCache();
 
-        $release = new ReleaseInfo('v2.5.0', 'Notes', 'https://github.com/owner/repo/releases/tag/v2.5.0', self::RELEASE_ASSET_URL);
+        $release = new ReleaseInfo('v2.5.0', 'Notes', 'https://github.com/owner/repo/releases/tag/v2.5.0', self::assetUrl('v2.5.0'));
         $result = $this->service($this->fakeClient(false, null, $release))->checkForNewRelease();
 
         $this->assertSame('ok', $result['status']);
@@ -662,7 +668,7 @@ class GitHubWebhookServiceTest extends TestCase
         $this->settings->set('auto_update_level', 'dev');
         $this->settings->clearCache();
 
-        $release = new ReleaseInfo('v2.5.0', 'Notes', 'https://github.com/owner/repo/releases/tag/v2.5.0', self::RELEASE_ASSET_URL);
+        $release = new ReleaseInfo('v2.5.0', 'Notes', 'https://github.com/owner/repo/releases/tag/v2.5.0', self::assetUrl('v2.5.0'));
         $result = $this->service($this->fakeClient(false, null, $release))->checkForNewRelease();
 
         $this->assertSame(['status' => 'ignored', 'reason' => 'dev_mode_active'], $result);

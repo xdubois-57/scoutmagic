@@ -199,11 +199,61 @@ class GitHubUrlValidatorTest extends TestCase
         $this->assertFalse(GitHubUrlValidator::isAllowedForRepository($url, 'owner', 'repo', 'v1.2.3'));
     }
 
-    public function testTheTagOnlyConstrainsTheApiZipball(): void
+    public function testAReleaseAssetMustBelongToTheAnnouncedTag(): void
     {
-        $asset = 'https://github.com/owner/repo/releases/download/asset/scoutmagic.zip';
+        $asset = 'https://github.com/owner/repo/releases/download/v1.2.3/scoutmagic.zip';
 
         $this->assertTrue(GitHubUrlValidator::isAllowedForRepository($asset, 'owner', 'repo', 'v1.2.3'));
+        $this->assertFalse(
+            GitHubUrlValidator::isAllowedForRepository($asset, 'owner', 'repo', 'v2.0.0'),
+            'the asset of another release of the repository is not the announced one (issue #1261)'
+        );
+        $this->assertFalse(
+            GitHubUrlValidator::isAllowedForRepository($asset, 'owner', 'repo', 'V1.2.3'),
+            'tags are case-sensitive'
+        );
+        $this->assertTrue(
+            GitHubUrlValidator::isAllowedForRepository($asset, 'OWNER', 'Repo', 'v1.2.3'),
+            'owner and repository still compare case-insensitively'
+        );
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function assetsThatAreNotOfTheAnnouncedTag(): array
+    {
+        return [
+            'older release' => ['https://github.com/owner/repo/releases/download/v1.0.0/scoutmagic.zip'],
+            'tag as a prefix of the real one' => ['https://github.com/owner/repo/releases/download/v1.2.30/x.zip'],
+            'tag hidden deeper in the path' => ['https://github.com/owner/repo/releases/download/other/v1.2.3/x.zip'],
+            'no file after the tag' => ['https://github.com/owner/repo/releases/download/v1.2.3/'],
+            'no slash after the tag' => ['https://github.com/owner/repo/releases/download/v1.2.3'],
+            'a nested file path' => ['https://github.com/owner/repo/releases/download/v1.2.3/a/b.zip'],
+            'the rolling development release' => ['https://github.com/owner/repo/releases/download/dev-latest/x.zip'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('assetsThatAreNotOfTheAnnouncedTag')]
+    public function testAnAssetOfAnotherTagOrShapeIsRefusedWhenATagIsGiven(string $url): void
+    {
+        $this->assertFalse(GitHubUrlValidator::isAllowedForRepository($url, 'owner', 'repo', 'v1.2.3'));
+    }
+
+    public function testWithoutATagAnyReleaseAssetOfTheRepositoryStillPasses(): void
+    {
+        // The rolling development release has no tag to be bound to.
+        $this->assertTrue(GitHubUrlValidator::isAllowedForRepository(
+            'https://github.com/owner/repo/releases/download/dev-latest/x.zip',
+            'owner',
+            'repo'
+        ));
+        $this->assertFalse(GitHubUrlValidator::isAllowedForRepository(
+            'https://github.com/owner/repo/releases/download/v1.2.3/x.zip',
+            'owner',
+            'repo',
+            ''
+        ), 'an empty tag binds nothing and must not be read as « no tag »');
     }
 
     /**

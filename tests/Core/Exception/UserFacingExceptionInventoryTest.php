@@ -56,6 +56,7 @@ final class UserFacingExceptionInventoryTest extends TestCase
         \Core\Mail\SuppressedRecipientException::class,
         \Core\Maintenance\BackupException::class,
         \Core\Maintenance\UpdateException::class,
+        \Core\Maintenance\UpdateRefusedException::class,
         \Core\Member\Duplicate\MergeException::class,
         \Core\Member\MemberEmailException::class,
         \Core\Member\MemberNoteException::class,
