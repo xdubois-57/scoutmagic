@@ -761,7 +761,7 @@ si le module l'est. Les durées sont celles de la page actuelle : l'IT-01 les re
 >
 > | Données | Durée |
 > |---|---|
-> | Fiche d'un membre | Tant qu'il est membre, puis [durée réglée] après son départ ; elle est alors effacée, et seules des statistiques anonymes sont gardées |
+> | Fiche d'un membre | Tant qu'il est membre, puis [durée réglée] après son départ ; elle est alors effacée, et seules des statistiques anonymes sont gardées, hors les pièces comptables citées plus bas |
 > | Compte | Tant qu'il est utilisé ; supprimé sur demande |
 > | Demande d'inscription (si actif) | 2 ans |
 > | Fiche santé (si actif) | 18 mois sans usage, ou dès que vous l'effacez |
