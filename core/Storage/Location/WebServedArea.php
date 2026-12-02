@@ -41,8 +41,18 @@ final class WebServedArea
      * The top-level directories layout B's root `.htaccess` refuses for
      * every existing file or directory under them. Kept equal to that rule
      * by a test that reads `bootstrap.php`.
+     *
+     * The project's own files lying in the root (`VERSION`, `*.md`…) are
+     * refused by other rules of the same file, but those are gated on a
+     * real FILE: a DIRECTORY of the same name — `<root>/archive.md/` — and
+     * what is under it are served, so it is not in this list (issue #1271).
      */
-    public const PROTECTED_TOP_LEVEL = ['storage', 'core', 'modules', 'config', 'schema', 'vendor', 'tests', 'scripts'];
+    public const PROTECTED_TOP_LEVEL = [
+        'storage', 'core', 'modules', 'config', 'schema', 'vendor', 'tests', 'scripts', 'docs', 'types',
+    ];
+
+    /** The directories added to the root `.htaccess`'s rule by issue #1271. */
+    private const REFUSED_SINCE_1271 = ['docs', 'types'];
 
     /** The form's refusal, unchanged since before #1129. */
     public const DECLARATION_REFUSED = 'Ce dossier est dans la partie du site servie directement par le serveur web : '
@@ -66,11 +76,16 @@ final class WebServedArea
      * @param list<string> $projectRoots the installation's root
      * @param list<string> $servedRoots  directories served whole (layout A's
      *                                   public directory, the reported document root)
+     * @param bool $refusesDocsAndTypes  whether the root `.htaccess` of THIS installation
+     *                                   refuses `docs/` and `types/`, which it does not on a
+     *                                   site installed before issue #1271 until an update
+     *                                   has rewritten it
      */
     private function __construct(
         private array $projectRoots,
         private bool $layoutB,
-        private array $servedRoots
+        private array $servedRoots,
+        private bool $refusesDocsAndTypes = true
     ) {
     }
 
@@ -117,7 +132,8 @@ final class WebServedArea
             array_values(array_unique(array_filter(
                 $servedForms,
                 static fn (string $dir): bool => $dir !== '' && $dir !== '/'
-            )))
+            ))),
+            !$layoutB || self::htaccessRefusesDocsAndTypes($root)
         );
     }
 
@@ -160,7 +176,7 @@ final class WebServedArea
         if ($this->layoutB) {
             foreach ($this->projectRoots as $root) {
                 if (self::isUnder($candidate, $root)) {
-                    return !self::isProtectedInLayoutB($candidate, $root);
+                    return !$this->isProtectedInLayoutB($candidate, $root);
                 }
             }
         }
@@ -174,7 +190,7 @@ final class WebServedArea
         return false;
     }
 
-    private static function isProtectedInLayoutB(string $candidate, string $root): bool
+    private function isProtectedInLayoutB(string $candidate, string $root): bool
     {
         if ($candidate === $root) {
             return false;
@@ -182,7 +198,11 @@ final class WebServedArea
         $segments = explode('/', substr($candidate, strlen(rtrim($root, '/')) + 1));
 
         if (in_array($segments[0], self::PROTECTED_TOP_LEVEL, true)) {
-            return true;
+            // `docs/` and `types/` are refused by what the root `.htaccess`
+            // SAYS, not by what this release ships: an installation whose
+            // file predates them, or could not be edited by the update,
+            // serves them.
+            return $this->refusesDocsAndTypes || !in_array($segments[0], self::REFUSED_SINCE_1271, true);
         }
         // The `.htaccess` refuses any dot-segment at any depth — except
         // under a top-level `.well-known` (RFC 8615): its condition skips
@@ -236,7 +256,47 @@ final class WebServedArea
         return ($absolute ? '/' : '') . implode('/', $kept);
     }
 
-    private static function isLayoutB(string $root): bool
+    /**
+     * Whether the root `.htaccess` that is actually there carries the
+     * installer's rule naming `docs/` and `types/`, as an active line — a
+     * commented one, or one that no longer refuses (`[L]` without `F`), does
+     * not count. What goes beyond a line (a condition added by hand) is not
+     * read: that is Apache's configuration language, not this check's.
+     *
+     * No file at all is read as refusing: it is the case of a host that
+     * ignores the file, which the install gate (B3-B6, B9, B10) already
+     * refuses for every other directory. A file that is there but cannot
+     * be read is the opposite case: the web server may read what PHP cannot,
+     * and the refusal is not established, so the directories are served.
+     */
+    private static function htaccessRefusesDocsAndTypes(string $root): bool
+    {
+        $path = rtrim($root, '/') . '/.htaccess';
+        if (!is_file($path)) {
+            return true;
+        }
+        $content = @file_get_contents($path);
+        if (!is_string($content)) {
+            return false;
+        }
+
+        // The line the installer writes, whole: with `- [L]` instead of
+        // `- [F,L]` the same text refuses nothing.
+        foreach (explode("\n", $content) as $line) {
+            if (trim($line) === \Core\Maintenance\RootHtaccessUpgrader::DIRECTORY_RULE) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the installation rooted at $root is layout B — the whole tree
+     * in the document root. Read from the install report, else from the
+     * `index.php` stub layout B puts beside `public/index.php`.
+     */
+    public static function isLayoutB(string $root): bool
     {
         $report = $root . '/storage/config/install-report.json';
         if (is_readable($report)) {

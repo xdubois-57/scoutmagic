@@ -73,6 +73,7 @@ class BootstrapStepsTest extends TestCase
         file_put_contents($path . '/public/index.php', "<?php // front controller\n");
         file_put_contents($path . '/schema/core.sql', "-- core schema\n");
         file_put_contents($path . '/config/app.php.dist', "<?php return [];\n");
+        file_put_contents($path . '/composer.lock', "{\"packages\": []}\n");
 
         return $path;
     }
@@ -345,9 +346,10 @@ class BootstrapStepsTest extends TestCase
 
         $ids = array_column($state['probes'], 'id');
         // B1 is the positive control, B2 the token that must execute
-        // rather than be served, B3-B8 the layout-B protections, F1 the
+        // rather than be served, B3-B10 the layout-B protections (B9 and B10
+        // the project's own VERSION and composer.lock, issue #1271), F1 the
         // wizard itself.
-        $this->assertSame(['B1', 'B2', 'B7', 'B3', 'B4', 'B5', 'B6', 'B8', 'F1'], $ids);
+        $this->assertSame(['B1', 'B2', 'B7', 'B3', 'B4', 'B5', 'B6', 'B9', 'B10', 'B8', 'F1'], $ids);
         foreach ($state['probes'] as $probe) {
             if (!empty($probe['file'])) {
                 $this->assertFileExists($probe['file'], $probe['id'] . ' must have written its canary');
@@ -448,6 +450,51 @@ class BootstrapStepsTest extends TestCase
         $this->assertSame(['B3'], array_column($failed, 'id'));
         // A failed gate takes the install with it.
         $this->assertFileDoesNotExist($this->tempDir . '/vendor/autoload.php');
+    }
+
+    /**
+     * Issue #1271: a host that ignores the `.htaccess` serves VERSION and
+     * composer.lock — which say which build and which libraries, hence
+     * which known flaws, the site runs — and the gate says so.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('projectFilesTheGateProbes')]
+    public function testEvaluateGateReportFailsWhenAProjectFileInTheRootWasServed(string $probeId): void
+    {
+        $state = $this->installedLayoutB();
+        $this->removeDirectory($state['temp_dir']);
+        $state = \bootstrapStepGatePrepare($this->tempDir, $state);
+
+        $results = $this->passingResults($state);
+        foreach ($results as $index => $result) {
+            if ($result['id'] === $probeId) {
+                $results[$index] = ['id' => $probeId, 'status' => 200, 'body' => \bootstrapProbeExpected($state, $probeId)];
+            }
+        }
+
+        $state = \bootstrapEvaluateGateReport($this->tempDir, $state, $results);
+
+        $this->assertFalse($state['gate_passed']);
+        $failed = array_values(array_filter($state['b_checks'], static fn (array $c): bool => !$c['ok']));
+        $this->assertSame([$probeId], array_column($failed, 'id'));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function projectFilesTheGateProbes(): array
+    {
+        return ['VERSION' => ['B9'], 'composer.lock' => ['B10']];
+    }
+
+    public function testTheGateProbesTheRootFilesTheInstallActuallyHolds(): void
+    {
+        $state = $this->installedLayoutB();
+        $this->removeDirectory($state['temp_dir']);
+        $state = \bootstrapStepGatePrepare($this->tempDir, $state);
+
+        $byId = array_column($state['probes'], null, 'id');
+        $this->assertSame('/VERSION', $byId['B9']['url']);
+        $this->assertSame((string) file_get_contents($this->tempDir . '/VERSION'), $byId['B9']['expected']);
+        $this->assertSame('/composer.lock', $byId['B10']['url']);
+        $this->assertSame((string) file_get_contents($this->tempDir . '/composer.lock'), $byId['B10']['expected']);
     }
 
     public function testEvaluateGateReportFailsWhenTheControlProbeItselfDidNotAnswer(): void
