@@ -12,6 +12,7 @@ use Core\Attention\AttentionPoint;
 use Core\Attention\AttentionPointProvider;
 use Core\Config\AppClock;
 use Core\Journal\JournalRepository;
+use Core\Service\DateInput;
 
 /**
  * « Les coordonnées bancaires d'un compte ont changé » on the attention
@@ -65,14 +66,14 @@ class PaymentDetailsChangeAttentionProvider implements AttentionPointProvider
                 $iban => "L'IBAN",
                 default => 'Le titulaire',
             };
-            $at = \DateTimeImmutable::createFromFormat('Y-m-d H:i:s', (string) ($row['logged_at'] ?? ''));
+            $at = DateInput::fromStorage(isset($row['logged_at']) ? (string) $row['logged_at'] : null);
             $points[] = new AttentionPoint(
                 title: sprintf(
                     "%s d'un compte de finances %s modifié%s%s",
                     $what,
                     $what === "L'IBAN et le titulaire" ? 'ont été' : 'a été',
                     $what === "L'IBAN et le titulaire" ? 's' : '',
-                    $at !== false ? ' le ' . $at->format('d/m/Y') : ''
+                    $at !== null ? ' le ' . $at->format('d/m/Y') : ''
                 ),
                 why: 'Les codes QR des demandes de paiement suivent ce compte, y compris dans les e-mails déjà '
                     . 'envoyés aux familles. Vérifiez que ce changement était voulu ; le journal du site dit qui '
