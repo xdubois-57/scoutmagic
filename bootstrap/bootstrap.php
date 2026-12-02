@@ -731,7 +731,28 @@ DirectoryIndex index.php
 # correspond to a real path on disk (only config/app.php itself does).
 RewriteCond %{REQUEST_FILENAME} -f [OR]
 RewriteCond %{REQUEST_FILENAME} -d
-RewriteRule ^(storage|core|modules|config|schema|vendor|tests|scripts)(/|$) - [F,L]
+RewriteRule ^(storage|core|modules|config|schema|vendor|tests|scripts|docs|types)(/|$) - [F,L]
+
+# Deny the project's own files lying directly in the document root. Layout B
+# puts the whole tree there, and the rule below ("a real file is served
+# as-is") would otherwise hand them to anybody: VERSION (a development
+# build's is `dev-<commit>`, which /api/version hides on purpose),
+# composer.lock (the exact version of every library, a map of the known
+# flaws), the Markdown documentation, the tooling configuration. Nothing
+# reads them over the web — the updater reads VERSION from the disk.
+#
+# Root level only (anchored, no slash) and gated on a real file, so no route
+# is ever caught, and a file a host or an administrator puts there — a
+# robots.txt, a domain-verification file — is still served. The list is
+# pinned to Core\Storage\Location\WebServedArea::PROTECTED_ROOT_FILES (the
+# three rules together) by a test, and another test fails when a new entry
+# appears at the root of the repository that nothing has classified.
+RewriteCond %{REQUEST_FILENAME} -f
+RewriteRule ^(VERSION|LICENSE|NOTICE|composer\.(json|lock)|package(-lock)?\.json)$ - [F,L]
+RewriteCond %{REQUEST_FILENAME} -f
+RewriteRule ^(phpunit\.xml|phpstan[^/]*\.neon|tsconfig\.json|vitest\.config\.js)$ - [F,L]
+RewriteCond %{REQUEST_FILENAME} -f
+RewriteRule ^(sonar-project\.properties|js-typecheck-baseline\.json|[^/]+\.(md|dist))$ - [F,L]
 
 # Deny dotfiles anywhere in the tree — except /.well-known/, which is a
 # standardised public namespace (RFC 8615) and only looks like a dotfile.
@@ -1561,6 +1582,23 @@ function bootstrapWriteGateProbes(string $docRoot, array $state): array
             'file' => null
         ];
 
+        // B9, B10 — the project's own files lying in the document root
+        // (issue #1271): VERSION and composer.lock, the two that tell a
+        // visitor which build and which libraries — hence which known
+        // flaws — an installation has. A host that ignores .htaccess is
+        // caught here, like B3-B6.
+        foreach (['B9' => 'VERSION', 'B10' => 'composer.lock'] as $probeId => $rootFile) {
+            if (is_file($basePath . '/' . $rootFile)) {
+                $probes[] = [
+                    'id' => $probeId,
+                    'kind' => 'protection',
+                    'url' => '/' . $rootFile,
+                    'expected' => (string) file_get_contents($basePath . '/' . $rootFile),
+                    'file' => null
+                ];
+            }
+        }
+
         // B8 — storage/ directory listing.
         $probes[] = ['id' => 'B8', 'kind' => 'listing', 'url' => '/storage/', 'expected' => null, 'file' => null];
     }
@@ -1715,7 +1753,7 @@ function bootstrapEvaluateGateReport(string $docRoot, array $state, array $resul
     );
 
     if (!$b1Pass) {
-        foreach (['B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8'] as $id) {
+        foreach (['B2', 'B3', 'B4', 'B5', 'B6', 'B9', 'B10', 'B7', 'B8'] as $id) {
             if (bootstrapFindProbe($state, $id) !== null) {
                 $bChecks[] = bootstrapGateResult($id, false, $id, 'Non vérifié — le témoin positif (B1) a échoué.');
             }
@@ -1745,7 +1783,7 @@ function bootstrapEvaluateGateReport(string $docRoot, array $state, array $resul
     );
 
     $allProtectionsPass = true;
-    foreach (['B3', 'B4', 'B5', 'B6', 'B7'] as $id) {
+    foreach (['B3', 'B4', 'B5', 'B6', 'B9', 'B10', 'B7'] as $id) {
         $probeDef = bootstrapFindProbe($state, $id);
         if ($probeDef === null) {
             continue; // not applicable in this layout — skipped by construction.

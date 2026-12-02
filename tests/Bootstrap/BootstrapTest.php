@@ -1192,7 +1192,7 @@ PHP;
     public function testHtaccessContentOnlyDeniesInternalDirectoriesThatActuallyExistOnDisk(): void
     {
         $content = \bootstrapHtaccessContent();
-        $denyRulePos = strpos($content, 'RewriteRule ^(storage|core|modules|config|schema|vendor|tests|scripts)(/|$) - [F,L]');
+        $denyRulePos = strpos($content, 'RewriteRule ^(storage|core|modules|config|schema|vendor|tests|scripts|docs|types)(/|$) - [F,L]');
         $this->assertIsInt($denyRulePos, 'the internal-directory deny rule must exist verbatim');
 
         $precedingLines = substr($content, 0, $denyRulePos);
