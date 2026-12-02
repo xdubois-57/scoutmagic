@@ -126,6 +126,21 @@ class JournalService
     }
 
     /**
+     * Whether an event of this type was already journaled with exactly this
+     * description — see JournalRepository::existsEventWithDescription().
+     * The description is compared as stored, which is cut to fit
+     * (`DESCRIPTION_MAX`): the caller's text is cut the same way first.
+     */
+    public function hasEventWithDescription(string $category, string $type, string $description): bool
+    {
+        return $this->repository->existsEventWithDescription(
+            self::fit($category, self::CATEGORY_MAX),
+            self::fit($type, self::TYPE_MAX),
+            self::fit($description, self::DESCRIPTION_MAX)
+        );
+    }
+
+    /**
      * How many $type entries were journaled for $userAccountId since
      * $since ('Y-m-d H:i:s'), optionally at one $level.
      */

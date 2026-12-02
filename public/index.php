@@ -659,6 +659,9 @@ if (!empty($secrets['admin_email'])) {
 // Create Setting service and register core settings
 $settingRepo = new SettingRepository($pdo);
 $settingService = new SettingService($settingRepo);
+// Where a declared rule that an existing row's value cannot satisfy is said once
+// (SettingService::register(), issue #1593).
+$settingService->setJournalService($migrationJournal);
 
 $settingService->register(
     'site_name',
