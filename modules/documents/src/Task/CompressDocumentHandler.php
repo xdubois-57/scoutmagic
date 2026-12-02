@@ -86,7 +86,26 @@ class CompressDocumentHandler implements TaskHandlerInterface
         if (!self::replaceAtomically($path, $compressed)) {
             return;
         }
-        $files->updateSizeBytes($fileId, strlen($compressed));
+        try {
+            $files->updateSizeBytes($fileId, strlen($compressed));
+        } catch (\Throwable $e) {
+            // The disk would hold the compressed copy while the row — and the
+            // ETag built from it — keeps the original size (issue #1243): the
+            // original goes back, and the journal says so.
+            $restored = self::replaceAtomically($path, $content);
+            $context->journal->log(
+                'documents',
+                'document_compression_undone',
+                $restored ? 'warning' : 'error',
+                $restored
+                    ? 'Compression d\'un document annulée : sa taille n\'a pas pu être enregistrée.'
+                    : 'Compression d\'un document : sa taille n\'a pas pu être enregistrée et le fichier d\'origine '
+                        . 'n\'a pas pu être remis en place.',
+                ['file_id' => $fileId, 'restored' => $restored, 'cause' => $e::class]
+            );
+
+            return;
+        }
 
         $context->journal->log(
             'documents',
