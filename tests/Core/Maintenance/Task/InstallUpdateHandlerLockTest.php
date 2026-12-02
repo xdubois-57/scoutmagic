@@ -149,7 +149,7 @@ class InstallUpdateHandlerLockTest extends TestCase
     {
         $this->assertTrue(InstallLock::acquire($this->rival), 'guard: the rival must really hold the lock');
 
-        $historyId = $this->history->create('1.0.0', 'dev-loser', false, null);
+        $historyId = $this->history->create('1.0.0', '1.1.0', false, null);
         (new InstallUpdateHandler())->handle(
             ['history_id' => $historyId, 'download_url' => self::ARTIFACT_URL, 'source_type' => 'branch'],
             $this->context
@@ -173,7 +173,7 @@ class InstallUpdateHandlerLockTest extends TestCase
      */
     public function testTheLockIsAvailableAgainOnceTheHandlerReturns(): void
     {
-        $historyId = $this->history->create('1.0.0', 'dev-first', false, null);
+        $historyId = $this->history->create('1.0.0', '1.1.0', false, null);
         (new InstallUpdateHandler())->handle(
             ['history_id' => $historyId, 'download_url' => self::ARTIFACT_URL, 'source_type' => 'branch'],
             $this->context

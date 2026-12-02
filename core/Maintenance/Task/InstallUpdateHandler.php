@@ -155,7 +155,7 @@ class InstallUpdateHandler implements TaskHandlerInterface
         // the lock, the closing of other rows and the safety backup are
         // work that a refusal must not cost. An address cached before the
         // repository binding existed is exactly the case this stops.
-        if (!$this->downloadUrlBelongsToConfiguredRepository($downloadUrl, $context)) {
+        if (!$this->downloadUrlBelongsToConfiguredRepository($downloadUrl, $context, $history->versionTo)) {
             $this->refuseForeignDownloadUrl($historyId, $history, $downloadUrl, $context, $updateHistoryRepository);
             return;
         }
@@ -322,7 +322,7 @@ class InstallUpdateHandler implements TaskHandlerInterface
                     throw new UpdateException('Impossible de créer le dossier temporaire de mise à jour.');
                 }
                 $artifactPath = $tempDir . '/artifact.zip';
-                $this->download($downloadUrl, $artifactPath, $context);
+                $this->download($downloadUrl, $artifactPath, $context, $history->versionTo);
 
                 $extractedDir = $tempDir . '/extracted';
                 mkdir($extractedDir, 0755, true);
@@ -332,6 +332,7 @@ class InstallUpdateHandler implements TaskHandlerInterface
                 $sourceRoot = $sourceType === 'branch'
                     ? $this->resolveBranchArchiveRoot($extractedDir)
                     : $extractedDir;
+                $this->assertArchiveIsTheAnnouncedRelease($sourceRoot, $sourceType, $history, $context);
                 $this->installFiles($sourceRoot, $basePath);
                 $this->clearCompiledTemplateCache($context->storagePath);
                 $this->dropStaleCompiledCode();
@@ -1168,13 +1169,31 @@ class InstallUpdateHandler implements TaskHandlerInterface
      * checked, and one cached by an earlier version of this code was never
      * bound to a repository at all.
      */
-    private function downloadUrlBelongsToConfiguredRepository(string $url, TaskContext $context): bool
-    {
-        return \Core\Maintenance\GitHubUrlValidator::isAllowedForRepository(
-            $url,
-            (string) ($context->settings->get('update_github_owner') ?: ''),
-            (string) ($context->settings->get('update_github_repo') ?: '')
-        );
+    private function downloadUrlBelongsToConfiguredRepository(
+        string $url,
+        TaskContext $context,
+        string $versionTo
+    ): bool {
+        $owner = (string) ($context->settings->get('update_github_owner') ?: '');
+        $repo = (string) ($context->settings->get('update_github_repo') ?: '');
+
+        // A development build comes from the rolling `dev-latest` release,
+        // whose tag says nothing about the commit: only the repository is
+        // checked there. A numbered release must come from ITS OWN tag
+        // (issue #1261) — the version the history row announces, with or
+        // without the `v` the tag carries.
+        if (\Core\Maintenance\VersionFile::isDevBuild($versionTo) || trim($versionTo) === '') {
+            return \Core\Maintenance\GitHubUrlValidator::isAllowedForRepository($url, $owner, $repo);
+        }
+
+        $bare = ltrim($versionTo, 'vV');
+        foreach (['v' . $bare, $bare] as $tag) {
+            if (\Core\Maintenance\GitHubUrlValidator::isAllowedForRepository($url, $owner, $repo, $tag)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1219,7 +1238,56 @@ class InstallUpdateHandler implements TaskHandlerInterface
         );
     }
 
-    private function download(string $url, string $destPath, TaskContext $context): void
+    /**
+     * Refuses, before a single file is replaced, an archive that is not the
+     * release the history row announces (issue #1261).
+     *
+     * The URL check binds the address to the tag, but the address is only a
+     * name: what the archive contains is what gets unpacked over the live
+     * tree, and VERSION is written from the announced number afterwards. An
+     * older release's archive, installed under a newer number, would be
+     * recorded as up to date while running code with known flaws. Every
+     * release is built from a commit whose VERSION reads its own number
+     * (scripts/release.sh), so the one in the archive must equal it.
+     *
+     * Not applied to a development build (its VERSION is the branch's, the
+     * history row says `dev-{sha}`) nor to a source zipball of a branch.
+     */
+    private function assertArchiveIsTheAnnouncedRelease(
+        string $sourceRoot,
+        string $sourceType,
+        UpdateHistory $history,
+        TaskContext $context
+    ): void {
+        if ($sourceType === 'branch' || \Core\Maintenance\VersionFile::isDevBuild($history->versionTo)) {
+            return;
+        }
+
+        $announced = ltrim($history->versionTo, 'vV');
+        $contained = \Core\Maintenance\VersionFile::read($sourceRoot);
+        if ($contained === $announced) {
+            return;
+        }
+
+        $context->journal->log(
+            'core',
+            'update_failed',
+            'security',
+            'Installation de mise à jour refusée : l\'archive ne contient pas la version annoncée',
+            [
+                'history_id' => $history->id,
+                'version_to' => $history->versionTo,
+                'archive_version' => $contained,
+            ],
+            $history->requestedBy
+        );
+
+        throw new UpdateException(
+            'L\'archive téléchargée ne correspond pas à la version annoncée : aucune mise à jour n\'a été installée.'
+        );
+    }
+
+    private function download(string $url, string $destPath, TaskContext $context, string $versionTo): void
     {
         // The artifact is unpacked over the live PHP tree, so it must come
         // from GitHub over https and nowhere else — refuse before the first
@@ -1231,7 +1299,7 @@ class InstallUpdateHandler implements TaskHandlerInterface
         // handle() has already refused a foreign address before doing any
         // work; this is the same question asked again at the one place that
         // fetches, so no path that reaches download() can skip it.
-        if (!$this->downloadUrlBelongsToConfiguredRepository($url, $context)) {
+        if (!$this->downloadUrlBelongsToConfiguredRepository($url, $context, $versionTo)) {
             throw new UpdateException('URL de mise à jour refusée : elle ne pointe pas vers le dépôt configuré.');
         }
 
