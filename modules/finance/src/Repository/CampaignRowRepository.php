@@ -181,7 +181,7 @@ class CampaignRowRepository
         return new CampaignRow(
             id: (int) $row['id'],
             campaignId: (int) $row['campaign_id'],
-            memberId: (int) $row['member_id'],
+            memberId: $row['member_id'] !== null ? (int) $row['member_id'] : null,
             amountCents: (int) $row['amount_cents'],
             sourceLine: (int) ($row['source_line'] ?? 0),
             mergeData: $mergeData,

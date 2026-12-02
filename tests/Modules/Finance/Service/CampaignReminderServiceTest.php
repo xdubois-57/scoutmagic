@@ -419,6 +419,25 @@ class CampaignReminderServiceTest extends TestCase
         );
     }
 
+    /**
+     * A line whose person was erased under the RGPD (IT-03) keeps its
+     * amount and nobody behind it: there is no one left to remind, and the
+     * others still are.
+     */
+    public function testALineWhosePersonWasErasedIsLeftOut(): void
+    {
+        $campaign = $this->campaignWith([['Lucie', 4500], ['Antoine', 4500]]);
+        $this->pdo->prepare('UPDATE finance_campaign_rows SET member_id = NULL WHERE member_id = ?')
+            ->execute([$this->memberIds['Antoine']]);
+
+        $this->service()->createDraft($campaign, 'intendant', 'tresorier@test.be', 7);
+
+        $this->assertSame(
+            [$this->memberIds['Lucie']],
+            array_map(static fn(array $row): ?int => $row['member_id'] ?? null, $this->draft->rows)
+        );
+    }
+
     public function testACampaignWhereEverythingIsSettledRefusesToBuildADraft(): void
     {
         $campaign = $this->campaignWith([['Timeo', 3825]]);

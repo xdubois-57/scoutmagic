@@ -597,9 +597,14 @@ CREATE TABLE IF NOT EXISTS finance_campaigns (
 -- the same shape as the federation's own invoice, which is nominative
 -- too, and it is what makes a payment identifiable when it arrives.
 --
--- member_id is MANDATORY here, unlike on finance_expected_receivables:
--- a campaign line that resolves to nobody is refused at import, and the
--- whole import fails rather than landing partially. There is no
+-- member_id is MANDATORY at import, unlike on finance_expected_receivables:
+-- a campaign line that resolves to nobody is refused, and the whole
+-- import fails rather than landing partially. The column is nullable for
+-- one reason only: a person erased under the RGPD (chantier #1672, IT-03,
+-- Privacy\FinancePersonalDataProvider) leaves their line behind with its
+-- amount and its receivable, and nobody behind it. There is no foreign-key
+-- cascade on purpose — the provider lets go of the member before the core
+-- deletes them, and a delete that skipped it fails loudly. There is no
 -- fall-back matching on a name — the identifier column produced by the
 -- site's own member export is what ties an amount to a person, and a
 -- file rebuilt by hand without it is rejected with that sentence.
@@ -621,7 +626,7 @@ CREATE TABLE IF NOT EXISTS finance_campaigns (
 CREATE TABLE IF NOT EXISTS finance_campaign_rows (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     campaign_id INT UNSIGNED NOT NULL,
-    member_id INT UNSIGNED NOT NULL,
+    member_id INT UNSIGNED NULL,
     amount_cents INT UNSIGNED NOT NULL,
     source_line INT UNSIGNED NOT NULL DEFAULT 0,
     merge_data BLOB NULL,

@@ -13,6 +13,7 @@ use Core\Member\MemberAccountResolver;
 use Core\Member\MemberService;
 use Core\Notification\NotificationService;
 use Modules\Finance\Repository\Campaign;
+use Modules\Finance\Repository\CampaignRow;
 use Modules\Finance\Repository\CampaignRowRepository;
 use Modules\Finance\Repository\ExpectedReceivableRepository;
 
@@ -144,7 +145,12 @@ class CampaignNotificationService
      */
     private function demandsByAccount(Campaign $campaign): array
     {
-        $rows = $this->rows->findByCampaignId($campaign->id);
+        // A line whose person was erased (RGPD) has nobody left to ask:
+        // its amount stays in the campaign's totals, not in this list.
+        $rows = array_values(array_filter(
+            $this->rows->findByCampaignId($campaign->id),
+            static fn(CampaignRow $row): bool => $row->memberId !== null
+        ));
         if ($rows === []) {
             return [];
         }
@@ -166,7 +172,7 @@ class CampaignNotificationService
         // deliberately does not carry (it is keyed on the persistent id).
         $memberYearIdByMemberId = [];
         foreach ($this->memberYears->findAllByMemberIds(
-            array_map(static fn($row): int => $row->memberId, $rows),
+            array_map(static fn(CampaignRow $row): int => (int) $row->memberId, $rows),
             $campaign->scoutYearId
         ) as $memberYearRow) {
             $memberYearIdByMemberId[(int) $memberYearRow['member_id']] = (int) $memberYearRow['id'];
@@ -196,7 +202,7 @@ class CampaignNotificationService
                 'amount_cents' => $settlement->amountRemainingCents(),
             ];
 
-            foreach ($this->memberAccounts->accountIdsForMember($row->memberId) as $accountId) {
+            foreach ($this->memberAccounts->accountIdsForMember((int) $row->memberId) as $accountId) {
                 $byAccount[$accountId][] = $demand;
             }
         }

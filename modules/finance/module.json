@@ -3,6 +3,10 @@
   "name": "Finances",
   "description": "Comptes, mouvements et justificatifs.",
   "version": "1.32.0",
+  "privacy": {
+    "declarations": "Modules\\Finance\\Privacy\\FinanceProcessingDeclarations",
+    "data_provider": "Modules\\Finance\\Privacy\\FinancePersonalDataProvider"
+  },
   "enabled_by_default": false,
   "routes": [
     {

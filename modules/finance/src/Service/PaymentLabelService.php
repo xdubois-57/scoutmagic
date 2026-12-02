@@ -14,6 +14,7 @@ use Core\Service\TextNormalizerService;
 use Modules\Finance\Api\FinanceException;
 use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\Campaign;
+use Modules\Finance\Repository\CampaignRow;
 use Modules\Finance\Repository\CampaignRowRepository;
 use Modules\Finance\Repository\ExpectedReceivableRepository;
 use Twig\Environment;
@@ -196,7 +197,12 @@ class PaymentLabelService
      */
     public function labelsFor(Campaign $campaign): array
     {
-        $rows = $this->rows->findByCampaignId($campaign->id);
+        // A line whose person was erased (RGPD) has nobody left to ask:
+        // its amount stays in the campaign's totals, not in this list.
+        $rows = array_values(array_filter(
+            $this->rows->findByCampaignId($campaign->id),
+            static fn(CampaignRow $row): bool => $row->memberId !== null
+        ));
         if ($rows === []) {
             return [];
         }

@@ -62,7 +62,7 @@ use Modules\Finance\Service\TreasurerScope;
  */
 class PurgeOldMovementsHandler implements TaskHandlerInterface
 {
-    private const SETTING_KEY = 'finance_retention_years';
+    public const SETTING_KEY = 'finance_retention_years';
     private const REFERENCE = 'monthly';
     public const DEFAULT_RETENTION_YEARS = 5;
 
