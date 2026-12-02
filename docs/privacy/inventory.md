@@ -59,7 +59,13 @@ Pourquoi ce critère et pas un autre :
   importée : c'est le comportement attendu.
 
 Conséquence pour l'IT-04 : la sélection est une seule requête sur `member_years` ⨝ `scout_years`,
-regroupée par personne (en remontant `merged_into_member_id`), sans lire aucune table de module.
+regroupée par personne, sans lire aucune table de module.
+
+**Une fiche absorbée par une fusion n'a plus aucune ligne `member_years`** : la fusion les a
+repointées vers la fiche gardée (`core/Member/Duplicate/MemberMergeRepository.php:43`). Cette
+requête ne la trouve donc pas. Elle **suit la fiche qui l'a absorbée** (`merged_into_member_id`)
+et est effacée dans la même passe ; l'IT-04 l'écrit comme une seconde sélection, et un test le
+garde.
 
 ### D2 — Durée par défaut : 5 ans, réglage `privacy_former_member_retention_years`
 
@@ -91,8 +97,10 @@ dernier enfant, et un compte orphelin (adresse changée dans Desk) ne survit pas
 ### D3 — Statistiques qui survivent à un effacement, seuil de 5
 
 Ce qui est gardé est un **agrégat**, jamais une ligne par personne. Une table du cœur (IT-04),
-incrémentée au moment de l'effacement, **une fois par ligne `member_years` de la personne** (sa
-présence dans chaque année), avant que les données nécessaires ne disparaissent. Trois comptages
+incrémentée au moment de l'effacement, avant que les données nécessaires ne disparaissent. Les
+effectifs et la pyramide comptent **une fois par ligne `member_years` de la personne** (sa présence
+dans chaque année) ; l'ancienneté compte **une seule fois par personne**, dans l'année de son
+départ. Trois comptages
 indépendants par année scoute — des marges, pas un tableau croisé, pour que les cases restent
 grandes :
 
@@ -104,9 +112,11 @@ grandes :
 
 **Seuil : 5.** À la fin de chaque passe d'effacement, une case qui compte moins de 5 personnes est
 **fusionnée dans son niveau supérieur** au lieu d'être gardée : section → unité, année dans la
-branche × genre → branche × genre → branche, tranche d'ancienneté → tout. Seul le total annuel de
-l'unité par rôle est gardé quel que soit son effectif. Un effacement isolé (une demande) ne crée
-donc qu'un +1 sur ce total. 5 plutôt que 3 parce qu'une section scoute compte souvent moins de
+branche × genre → branche × genre → branche, tranche d'ancienneté → tout. Le total annuel de l'unité par
+rôle suit la même règle : sous 5, il est fondu dans le total annuel de l'unité tous rôles
+confondus, pour qu'un animateur seul dans son rôle ne soit pas reconnaissable ; et ce total-là
+n'est gardé que s'il atteint 5. Un effacement isolé (une demande) ne crée donc qu'un +1 sur un
+total déjà grand, ou rien. 5 plutôt que 3 parce qu'une section scoute compte souvent moins de
 trente membres : la case « louvettes de 2e année en 2019 » y désigne vite quelqu'un.
 
 Ni date de naissance, ni code postal, ni nom de section d'une seule personne : rien de ce qui est

@@ -831,7 +831,7 @@ section 8) ; le tableau de la section 8 ci-dessous en tient compte.
 > | Données | Durée |
 > |---|---|
 > | Fiche d'un membre | Tant qu'il est membre, puis [durée réglée] après la fin de sa dernière année scoute ; elle est alors effacée, et seules des statistiques anonymes sont gardées, hors les pièces comptables citées plus bas |
-> | Compte | Tant qu'une fiche de membre conservée porte son adresse ; sinon [durée réglée] après la dernière connexion ; supprimé sur demande |
+> | Compte | Tant qu'une fiche de membre conservée porte son adresse ; sinon [durée réglée] après la dernière connexion ; supprimé sur demande. Le compte d'un administrateur du site est gardé tant qu'il a ce rôle |
 > | Demande d'inscription (si actif) | [durée réglée] après sa clôture |
 > | Fiche santé (si actif) | [durée réglée] sans usage, ou dès que vous l'effacez |
 > | Comptes et justificatifs (si actif) | [durée réglée] après la clôture de l'exercice |
@@ -839,12 +839,14 @@ section 8) ; le tableau de la section 8 ci-dessous en tient compte.
 > | Messages des groupes de discussion (si actif) | [durée réglée] après la dernière activité, sauf message épinglé |
 > | Photos des activités (si actif) | Tant que l'unité ne les supprime pas ; retirées sur demande |
 > | Journal de sécurité | [durée réglée] ; il contient l'adresse IP |
-> | Liens de connexion | Valables 15 minutes |
+> | Liens de connexion | Valables 15 minutes ; leur trace est supprimée dans la journée qui suit |
 > | Sauvegardes | Quelques exemplaires, remplacés au fil des nouvelles sauvegardes ; une donnée effacée peut y subsister jusqu'au remplacement de la dernière qui la contient |
 >
-> Valeurs par défaut aujourd'hui : 5 ans, 2 ans, 18 mois, 5 ans (Finances), 7 ans (Locations),
-> 24 mois, 2 ans. Chaque « [durée réglée] » est lue dans la déclaration du module (IT-02) et dans
-> son réglage, jamais recopiée.
+> Valeurs par défaut aujourd'hui : fiche d'un membre et compte, 5 ans ; demande d'inscription,
+> 2 ans ; fiche santé, 18 mois ; comptes et justificatifs, 5 ans ; locations, 7 ans ; messages des
+> groupes, 24 mois ; journal de sécurité, 2 ans. Aucune « [durée réglée] » n'est recopiée : celles
+> du cœur (fiche, compte, journal) sont lues dans les réglages du cœur, celles d'un module dans sa
+> déclaration (IT-02) et son réglage.
 >
 > **9. Décisions automatisées**
 > Si l'unité l'active, le site peut accepter automatiquement une demande d'inscription qui remplit
