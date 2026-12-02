@@ -864,6 +864,7 @@ class InstallUpdateHandler implements TaskHandlerInterface
         $basePath = dirname($context->storagePath);
         VersionFile::write($basePath, $history->versionTo);
         $context->settings->setInternal('site_version', $history->versionTo);
+        $this->refreshRootHtaccess($basePath, $context, $history);
 
         $updateHistoryRepository->markCompleted($historyId);
         $context->journal->log(
@@ -889,6 +890,56 @@ class InstallUpdateHandler implements TaskHandlerInterface
             'core.update_installed',
             'Mise à jour terminée',
             "La mise à jour vers la version {$history->versionTo} est terminée."
+        );
+    }
+
+    /**
+     * Gives a layout-B site's root `.htaccess` the rules the new release
+     * needs (issue #1271). Runs here, in the resumed pass, because that is
+     * where the NEW code is loaded: the pass that replaced the files still
+     * runs the previous release's classes, which do not know the rules.
+     *
+     * Never fails an update that is otherwise done: the files are installed
+     * and the schema migrated, and a site that cannot have its `.htaccess`
+     * edited is told so in the journal instead, with what to do.
+     */
+    private function refreshRootHtaccess(string $basePath, TaskContext $context, UpdateHistory $history): void
+    {
+        try {
+            $outcome = \Core\Maintenance\RootHtaccessUpgrader::upgrade($basePath);
+        } catch (\Throwable $e) {
+            $outcome = \Core\Maintenance\RootHtaccessUpgrader::UNWRITABLE;
+        }
+
+        $level = 'warning';
+        $message = match ($outcome) {
+            \Core\Maintenance\RootHtaccessUpgrader::UPGRADED
+                => 'Le fichier .htaccess de la racine du site a été mis à jour : les fichiers du projet '
+                    . '(VERSION, composer.lock, documentation…) ne sont plus servis par le serveur web',
+            \Core\Maintenance\RootHtaccessUpgrader::UNRECOGNISED
+                => 'Le fichier .htaccess de la racine du site n\'a pas la forme attendue : il n\'a pas été modifié. '
+                    . 'VERSION, composer.lock et la documentation y restent téléchargeables par le serveur web ; '
+                    . 'reportez-vous au guide d\'installation (type « arborescence unique »)',
+            \Core\Maintenance\RootHtaccessUpgrader::UNWRITABLE
+                => 'Le fichier .htaccess de la racine du site n\'a pas pu être mis à jour (droits d\'écriture) : '
+                    . 'VERSION, composer.lock et la documentation y restent téléchargeables par le serveur web ; '
+                    . 'reportez-vous au guide d\'installation (type « arborescence unique »)',
+            default => null,
+        };
+        if ($message === null) {
+            return;
+        }
+        if ($outcome === \Core\Maintenance\RootHtaccessUpgrader::UPGRADED) {
+            $level = 'info';
+        }
+
+        $context->journal->log(
+            'core',
+            'update_htaccess_' . $outcome,
+            $level,
+            $message,
+            ['version_to' => $history->versionTo],
+            $history->requestedBy
         );
     }
 

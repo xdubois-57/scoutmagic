@@ -999,6 +999,81 @@ class InstallUpdateHandlerTest extends TestCase
         }
     }
 
+    /**
+     * Issue #1271: an update gives a layout-B site's root `.htaccess` the
+     * rules of the new release, and says so — and a site whose file cannot
+     * be edited is told in the journal, never failed.
+     */
+    public function testAnUpdateRefreshesTheRootHtaccessOfALayoutBSiteAndJournalsIt(): void
+    {
+        $root = sys_get_temp_dir() . '/install_update_htaccess_' . uniqid();
+        mkdir($root . '/public', 0755, true);
+        mkdir($root . '/storage', 0755, true);
+        file_put_contents($root . '/index.php', "<?php // stub\n");
+        file_put_contents($root . '/public/index.php', "<?php // front controller\n");
+        file_put_contents(
+            $root . '/.htaccess',
+            "RewriteEngine On\n" . \Core\Maintenance\RootHtaccessUpgrader::PREVIOUS_DIRECTORY_RULE . "\n"
+        );
+        $id = $this->updateHistoryRepository->create('1.0.0', '1.1.0', false, $this->userId);
+        $history = $this->updateHistoryRepository->findById($id);
+        $context = new TaskContext(
+            $this->context->connection,
+            $this->context->encryption,
+            $this->context->mailService,
+            $this->context->journal,
+            $this->context->settings,
+            $this->context->userAccounts,
+            $root . '/storage'
+        );
+        $method = new \ReflectionMethod(InstallUpdateHandler::class, 'refreshRootHtaccess');
+        $method->setAccessible(true);
+
+        try {
+            $method->invoke($this->handler, $root, $context, $history);
+
+            $this->assertStringContainsString(
+                \Core\Maintenance\RootHtaccessUpgrader::DIRECTORY_RULE,
+                (string) file_get_contents($root . '/.htaccess')
+            );
+            $line = $this->pdo->query(
+                "SELECT level FROM event_log WHERE event_type = 'update_htaccess_upgraded'"
+            )->fetchColumn();
+            $this->assertSame('info', $line);
+
+            // Edited by hand into something unrecognisable: untouched, and a warning says what to do.
+            file_put_contents($root . '/.htaccess', "RewriteEngine On\n");
+            $method->invoke($this->handler, $root, $context, $history);
+            $this->assertSame("RewriteEngine On\n", (string) file_get_contents($root . '/.htaccess'));
+            $this->assertSame(
+                'warning',
+                $this->pdo->query(
+                    "SELECT level FROM event_log WHERE event_type = 'update_htaccess_unrecognised'"
+                )->fetchColumn()
+            );
+        } finally {
+            @unlink($root . '/.htaccess');
+            @unlink($root . '/index.php');
+            @unlink($root . '/public/index.php');
+            @rmdir($root . '/public');
+            @rmdir($root . '/storage');
+            @rmdir($root);
+        }
+    }
+
+    public function testAnUpdateOfALayoutASiteWritesNothingToTheJournalAboutTheHtaccess(): void
+    {
+        $id = $this->updateHistoryRepository->create('1.0.0', '1.1.0', false, $this->userId);
+        $history = $this->updateHistoryRepository->findById($id);
+        $method = new \ReflectionMethod(InstallUpdateHandler::class, 'refreshRootHtaccess');
+        $method->setAccessible(true);
+
+        $method->invoke($this->handler, $this->storagePath, $this->context, $history);
+
+        $logged = $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type LIKE 'update_htaccess_%'");
+        $this->assertSame(0, (int) $logged->fetchColumn());
+    }
+
     public function testDownloadRefusesANonGitHubUrlBeforeFetching(): void
     {
         $method = new \ReflectionMethod(InstallUpdateHandler::class, 'download');
