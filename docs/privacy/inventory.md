@@ -392,7 +392,7 @@ Organiser les trajets. IL. Source : les familles.
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `carpools`, `carpool_events` | A (créateur) · lieu de l'activité, en clair (`modules/covoiturage/schema.sql:16-17`), dates | **30 jours** après la dernière date, `covoiturage` réglable (`modules/covoiturage/src/Service/CarpoolBoard.php:39`, `modules/covoiturage/src/Task/PurgeCarpoolsHandler.php:41-51`, `modules/covoiturage/src/Repository/CarpoolRepository.php:179-181`) | créateur → NULL (`modules/covoiturage/schema.sql:52-53`) |
+| `carpools`, `carpool_events` | A (créateur) · lieu de l'activité (`carpools.address`, `modules/covoiturage/schema.sql:22`, un lieu de sortie, jamais celui d'une personne), dates ; `carpool_events` : titre de l'évènement et section, sans lieu | **30 jours** après la dernière date, `covoiturage` réglable (`modules/covoiturage/src/Service/CarpoolBoard.php:39`, `modules/covoiturage/src/Task/PurgeCarpoolsHandler.php:41-51`, `modules/covoiturage/src/Repository/CarpoolRepository.php:179-181`) | créateur → NULL (`modules/covoiturage/schema.sql:52-53`) |
 | `carpool_offers`, `carpool_requests` | C · conducteur, demandeur, noms des passagers (souvent des enfants), téléphones, note, chiffrés | même règle (cascades) | supprimées (cascades sur le compte, `modules/covoiturage/schema.sql:106-107`, `:140-141`) |
 
 ### data_migration
