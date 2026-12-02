@@ -51,7 +51,10 @@ la personne.
 
 **Membre absent de la facture** nécessite une liste nominative non ambiguë
 couvrant sa section et son tarif. Un résumé, une personne non reconnue ou
-un crédit peut empêcher cette conclusion.
+un crédit peut empêcher cette conclusion. Une ligne positive sans identités
+complètes peut cacher une personne sous un mauvais tarif ou une mauvaise
+section : aucune absence nominative de même nature n'est alors déduite.
+Les contrôles de quantité et de prix restent disponibles selon leurs limites.
 
 **Section différente** est sans incidence financière.
 

@@ -99,7 +99,7 @@ class InvoiceVerificationService
             }
         }
         if ($unmatched > 0) {
-            $limits[] = 'Personnes non reconnues : aucune absence nominative ne peut être déduite dans leur cohorte';
+            $limits[] = 'Personnes non reconnues : les personnes manquantes ne peuvent pas être identifiées';
         }
 
         return [$unmatched, $unnamed, $limits];
@@ -402,9 +402,11 @@ class InvoiceVerificationService
             ) {
                 continue;
             }
+            if (self::hasUnidentifiedPeople($line)) {
+                return [];
+            }
             if ($line->sectionId === null) {
-                $unlocatedReduction = $unlocatedReduction || $line->unmatchedPeopleCount > 0
-                    || ($line->quantity > 0 && !$line->hasNominativeList());
+                $unlocatedReduction = $unlocatedReduction || $line->unmatchedPeopleCount > 0;
                 if ($line->quantity > 0) {
                     foreach ($line->memberIds as $memberId) {
                         $reduced[$memberId] = true;
@@ -482,8 +484,10 @@ class InvoiceVerificationService
             if ($line->nature !== InvoiceLine::NATURE_FEE) {
                 continue;
             }
-            if ($line->unmatchedPeopleCount > 0
-                || ($line->quantity > 0 && $line->sectionId === null && !$line->hasNominativeList())) {
+            if (self::hasUnidentifiedPeople($line)) {
+                return [];
+            }
+            if ($line->unmatchedPeopleCount > 0) {
                 $category = FeeCategoryClassifier::classifyTariff($line->reference, $line->descriptor);
                 $unmatchedCohorts[] = [$line->sectionId, $category?->value];
             }
@@ -524,6 +528,12 @@ class InvoiceVerificationService
             },
             ARRAY_FILTER_USE_KEY
         );
+    }
+
+    /** A positive line can hide a missing person even if its declared tariff or section is wrong. */
+    private static function hasUnidentifiedPeople(StoredInvoiceLine $line): bool
+    {
+        return $line->quantity > 0 && (!$line->hasNominativeList() || $line->unmatchedPeopleCount > 0);
     }
 
     /**

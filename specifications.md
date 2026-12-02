@@ -1996,7 +1996,10 @@ sur Desk, pas une erreur de facture. Une absence nécessite une liste
 nominative non ambiguë couvrant effectivement la section **et le tarif**.
 Une facture Invités seule ne signale donc pas les membres ordinaires.
 Récapitulatifs, personnes non reconnues, crédits et cohortes réparties
-limitent ces conclusions. Un crédit n'est pas une nouvelle accusation
+limitent ces conclusions. Une ligne positive dont les identités sont
+incomplètes peut cacher une personne sous un mauvais tarif ou une mauvaise
+section : aucune absence nominative de même nature n'est alors déduite.
+Les contrôles de quantité et de prix restent indépendants. Un crédit n'est pas une nouvelle accusation
 sur la catégorie, la section ou le départ d'une personne.
 
 Le brevet dépend du module Leadership s'il est actif, en respectant

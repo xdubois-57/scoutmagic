@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Modules\Fees\Service;
 
 use Modules\Fees\FeeTariff;
+use Modules\Fees\Invoice\InvoiceLine;
+use Modules\Fees\Invoice\InvoicePerson;
 use Modules\Fees\Value\NominativeDiscrepancy;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
@@ -75,7 +77,7 @@ final class InvoiceAmbiguousScopeTest extends TestCase
     }
 
     #[DataProvider('unlocatedFees')]
-    public function testAnUnlocatedSummaryLimitsOnlyCompatiblePositiveFeeCohorts(int $quantity): void
+    public function testAnUnlocatedSummaryKeepsKnownCountsAndPricesWithoutInventingMissingPeople(int $quantity): void
     {
         $fixture = new InvoiceVerificationFixture();
         $one = $fixture->member(previous: true);
@@ -90,12 +92,65 @@ final class InvoiceAmbiguousScopeTest extends TestCase
 
         self::assertSame([$quantity > 0 ? null : 2,
             $quantity > 0 ? 'Portée d’une autre ligne inconnue' : null, 4100, 100, 2,
-            $quantity > 0 ? [$missingIama['id']] : [$missingNormal['id'], $missingIama['id']]], [
+            $quantity > 0 ? [] : [$missingNormal['id'], $missingIama['id']]], [
             $report->lines[0]->expectedQuantity, $report->lines[0]->quantityLimitLabel(),
             $report->lines[0]->expectedUnitPriceCents,
             $report->lines[0]->unitPriceDifferenceCents(), $report->lines[2]->expectedQuantity,
             array_map(static fn(NominativeDiscrepancy $item): int => $item->memberId,
                 $report->nominativeDiscrepancies),
+        ]);
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function opaqueLists(): iterable
+    {
+        yield 'unnamed summary' => [false];
+        yield 'unmatched person' => [true];
+    }
+
+    #[DataProvider('opaqueLists')]
+    public function testAnUnidentifiedChargeCanHideAnIamaMemberBilledAtTheWrongTariff(bool $unmatched): void
+    {
+        $fixture = new InvoiceVerificationFixture();
+        $normal = $fixture->member(previous: true);
+        $missingNormal = $fixture->member(previous: true);
+        $iama = $fixture->member(FeeTariff::IAMA, previous: true);
+        $misbilled = $fixture->member(FeeTariff::IAMA, previous: true);
+        $normalLine = $fixture->line('COT_NORM', 4100, [$normal]);
+        $iamaLine = $fixture->line('COT_IAM_LOCAL', 1900, [$iama]);
+        $opaqueLine = new InvoiceLine('COT_NORM', 'Cotisation fictive', null, 4100, 1, 4100,
+            $unmatched ? [new InvoicePerson('FictifAbsent', 'EssaiAbsent', '2000-01-01', null)] : []);
+        $identifiedLine = $fixture->line('COT_NORM', 4100, [$misbilled], null);
+        $before = $fixture->service()->report($fixture->invoice([$normalLine, $opaqueLine, $iamaLine]));
+        $after = $fixture->service()->report($fixture->invoice([$normalLine, $identifiedLine, $iamaLine]));
+
+        self::assertSame([[], [
+            [NominativeDiscrepancy::NOT_ON_INVOICE, $missingNormal['id'], -4100],
+            [NominativeDiscrepancy::DIFFERENT_CATEGORY, $misbilled['id'], 2200],
+        ]], array_map(static fn($report): array => array_map(
+            static fn(NominativeDiscrepancy $item): array => [$item->kind, $item->memberId, $item->costCents],
+            $report->nominativeDiscrepancies
+        ), [$before, $after]));
+    }
+
+    #[DataProvider('opaqueLists')]
+    public function testAnUnidentifiedReductionCanCoverAMemberInADifferentSection(bool $unmatched): void
+    {
+        $fixture = new InvoiceVerificationFixture();
+        $one = $fixture->member(formation: 'Breveté');
+        $two = $fixture->member(formation: 'Breveté');
+        $fee = $fixture->line('COT_NORM', 4100, [$one, $two]);
+        $reduction = $fixture->line('RED_ANIM_BREV', -700, [$one]);
+        $opaqueLine = new InvoiceLine('RED_ANIM_BREV', 'Réduction animateur breveté', 'ZX777B1', -700, 1, -700,
+            $unmatched ? [new InvoicePerson('FictifAbsent', 'EssaiAbsent', '2000-01-01', null)] : []);
+        $identifiedLine = $fixture->line('RED_ANIM_BREV', -700, [$two], 'ZX777B1');
+        $before = $fixture->service()->report($fixture->invoice([$fee, $reduction, $opaqueLine]));
+        $after = $fixture->service()->report($fixture->invoice([$fee, $reduction, $identifiedLine]));
+
+        self::assertSame([[], [], [2, 0], [2, 0]], [
+            $before->nominativeDiscrepancies, $after->nominativeDiscrepancies,
+            array_column(array_slice($before->lines, 1), 'expectedQuantity'),
+            array_column(array_slice($after->lines, 1), 'expectedQuantity'),
         ]);
     }
 
