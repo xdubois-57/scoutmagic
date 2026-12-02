@@ -380,7 +380,7 @@ Répertoire des lieux de camp. IL. Source : le staff, le courrier reçu (`camp_f
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `camp_contacts` | **T** · nom, rôle, e-mail, téléphone d'un propriétaire, chiffrés + index | non appliquée | supprimée par l'index de l'adresse |
+| `camp_contacts` | **T** · nom, rôle, e-mail, téléphone d'un propriétaire, chiffrés + index | non appliquée | anonymisée par l'index de l'adresse, comme le bouton « Anonymiser » du module (IT-03 ; le rôle reste) |
 | `camp_places` | adresse d'un lieu — peut être le domicile d'un particulier | non appliquée | non recherchable par personne |
 | `camp_camps` | M · réservé par (`booked_by_member_id`), nom chiffré | non appliquée | anonymisée (`ON DELETE SET NULL`, `modules/camps/schema.sql:135`) ; nom chiffré à effacer par le fournisseur |
 | `camp_reviews` | M · avis | non appliquée | anonymisée (`modules/camps/schema.sql:290`) |
@@ -633,7 +633,7 @@ concerné doit agir avant que le cœur ne supprime `members` :
 | `schema/core.sql:442` | `member_years.member_id` | le cœur supprime les années (leurs cascades suivent) |
 | `schema/core.sql:714` | `fees_roster_snapshot_members.member_id` | supprimer |
 | `modules/fees/schema.sql:184` | `fees_invoice_people.member_id` (nullable) | anonymiser |
-| `modules/finance/schema.sql:635` | `finance_campaign_rows.member_id` (`NOT NULL`) | rendre nullable puis anonymiser |
+| `modules/finance/schema.sql:635` | `finance_campaign_rows.member_id` (`NOT NULL`) | rendre nullable puis anonymiser — **fait à l'IT-03** (`FinancePersonalDataProvider`) |
 | `modules/mass_mail/schema.sql:67`, `:439` | `audience_rows.member_id` (nullable), `targets.member_id` (`NOT NULL`) | supprimer : la ligne d'audience porte aussi l'adresse et les données chiffrées de la personne |
 | `modules/registration/schema.sql:181`, `:208` | `linked_member_id`, `siblings.member_id` | supprimer la demande ou la ligne |
 
