@@ -68,6 +68,10 @@ final class WebServedAreaTest extends TestCase
         $this->assertFalse($area->serves($this->root . '/docs/exports'));
         $this->assertFalse($area->serves($this->root . '/types/exports'));
 
+        // A rule that is only a comment refuses nothing.
+        file_put_contents($this->root . '/.htaccess', "RewriteEngine On\n" . $previous . "\n# " . $current . "\n");
+        $this->assertTrue(WebServedArea::of($this->root)->serves($this->root . '/docs/exports'));
+
         // No file at all: the install gate has already refused such a host.
         unlink($this->root . '/.htaccess');
         $this->assertFalse(WebServedArea::of($this->root)->serves($this->root . '/docs/exports'));

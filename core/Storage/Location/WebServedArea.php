@@ -257,10 +257,14 @@ final class WebServedArea
     }
 
     /**
-     * Whether the root `.htaccess` that is actually there carries the rule
-     * naming `docs/` and `types/`. No file at all is read as refusing: it
-     * is the case of a host that ignores the file, which the install gate
-     * (B3-B6, B9, B10) already refuses for every other directory.
+     * Whether the root `.htaccess` that is actually there carries an ACTIVE
+     * rule naming `docs/` and `types/` — a commented line does not count.
+     *
+     * No file at all is read as refusing: it is the case of a host that
+     * ignores the file, which the install gate (B3-B6, B9, B10) already
+     * refuses for every other directory. A file that is there but cannot
+     * be read is the opposite case: the web server may read what PHP cannot,
+     * and the refusal is not established, so the directories are served.
      */
     private static function htaccessRefusesDocsAndTypes(string $root): bool
     {
@@ -269,8 +273,17 @@ final class WebServedArea
             return true;
         }
         $content = @file_get_contents($path);
+        if (!is_string($content)) {
+            return false;
+        }
 
-        return !is_string($content) || str_contains($content, '|scripts|docs|types)');
+        foreach (explode("\n", $content) as $line) {
+            if (!str_starts_with(ltrim($line), '#') && str_contains($line, '|scripts|docs|types)')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
