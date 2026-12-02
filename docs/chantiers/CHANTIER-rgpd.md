@@ -378,6 +378,44 @@ c'est attendu, la transaction est annulée entière.
 
 ## IT-03 — Les modules répondent
 
+### Résultat (livré) — premier groupe : les modules qui référencent un membre
+
+Dix modules répondent au contrat, chacun par un bloc `"privacy"` de son `module.json`, une classe
+de déclarations et un fournisseur dans son espace de noms, un dépôt dédié et trois ou quatre tests
+sur MariaDB (`tests/Modules/<Module>/Privacy/`) :
+
+- `presences`, `official_documents`, `sos_staff`, `attestations`, `fees` ;
+- `camps` : les contacts d'un lieu, retrouvés par l'index de l'adresse, sont **anonymisés** comme
+  le fait le bouton « Anonymiser » du module (et non supprimés comme le disait l'inventaire), leurs
+  valeurs retirées de l'historique des séjours ; le réservant et l'auteur d'un avis ne sont plus
+  nommés ;
+- `finance` : **`finance_campaign_rows.member_id` devient nullable** (`schema.sql`, comparé par
+  `SchemaComparator`) ; la ligne garde son montant et sa créance, perd le membre, les colonnes du
+  fichier et la note ; les créances perdent membre et libellé, jamais une imputation ; mouvements et
+  justificatifs restent (ligne « conservé », compte inconnu). Rappels, notifications et étiquettes
+  ignorent une ligne sans membre, la vue de campagne l'affiche « Personne effacée » ;
+- `mass_mail` : un message envoyé à l'adresse d'une famille qui suit aussi le mail d'un frère ou
+  d'une sœur reste, sans le lien de la personne ; les désinscriptions sont gardées (ligne
+  « conservé ») ;
+- `registration` : une demande est retrouvée par `linked_member_id`, par l'index d'une adresse
+  (principale ou secondaire) ou par la clé nom + naissance ; les vœux d'autres enfants qui nomment
+  la personne sont anonymisés ;
+- `groups` : `created_by_member_id` (en cascade) passe à NULL **avant** la suppression du membre ;
+  les réponses des autres sous les messages de la personne, emportées par la cascade, ont leur ligne
+  dans l'aperçu ; les photos jointes restent dans l'album du groupe (ligne « conservé »).
+
+Outils communs : `Core\Privacy\PrivacyRows` (requêtes sur la liste des identifiants du sujet,
+déchiffrement qui rend « (illisible) » plutôt que d'échouer) et
+`Tests\Support\Privacy\ModulePrivacyTestCase` (fixtures, vérification d'une déclaration
+complète, effacement tel que l'aperçu l'a montré). Les tests qui comptent vérifient aussi que le
+fournisseur du cœur supprime ensuite le membre sans erreur de clé étrangère.
+
+**Reste à faire dans cette itération** : `news` (`news_form_responses.member_year_id`,
+`news_articles.created_by`) et `rental` (gestionnaires, `*_member_id` sans clé étrangère) parmi les
+modules qui référencent un membre ; puis le groupe des comptes, puis les autres, puis le test
+d'architecture. `documents`, `leadership` et `trombinoscope` ne référencent aucun membre : ils vont
+avec les comptes ou les autres.
+
 ### À faire
 
 - Chaque module qui détient des données personnelles implémente le contrat, d'après l'inventaire

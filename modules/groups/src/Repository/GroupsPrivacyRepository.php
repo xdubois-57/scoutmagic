@@ -20,18 +20,30 @@ use Core\Security\EncryptionService;
 class GroupsPrivacyRepository
 {
     /**
-     * The person's activity rows, by member, and the account-keyed ballots.
-     * Each is `[table, member column]`.
+     * The person's activity rows keyed on the member — reactions, reports,
+     * reads, memberships, rate-limit traces — as counted, then deleted.
+     * Full literal statements, so no table name is ever assembled.
      */
-    private const MEMBER_ACTIVITY = [
-        ['discussion_group_post_reactions', 'member_id'],
-        ['discussion_group_reply_reactions', 'member_id'],
-        ['discussion_group_post_reports', 'reporter_member_id'],
-        ['discussion_group_reply_reports', 'reporter_member_id'],
-        ['discussion_group_reads', 'member_id'],
-        ['discussion_group_members', 'member_id'],
-        ['discussion_group_rate_limits', 'member_id'],
-        ['discussion_group_link_fetch_log', 'member_id'],
+    private const COUNT_ACTIVITY = [
+        'SELECT COUNT(*) FROM discussion_group_post_reactions WHERE member_id IN ({in})',
+        'SELECT COUNT(*) FROM discussion_group_reply_reactions WHERE member_id IN ({in})',
+        'SELECT COUNT(*) FROM discussion_group_post_reports WHERE reporter_member_id IN ({in})',
+        'SELECT COUNT(*) FROM discussion_group_reply_reports WHERE reporter_member_id IN ({in})',
+        'SELECT COUNT(*) FROM discussion_group_reads WHERE member_id IN ({in})',
+        'SELECT COUNT(*) FROM discussion_group_members WHERE member_id IN ({in})',
+        'SELECT COUNT(*) FROM discussion_group_rate_limits WHERE member_id IN ({in})',
+        'SELECT COUNT(*) FROM discussion_group_link_fetch_log WHERE member_id IN ({in})',
+    ];
+
+    private const DELETE_ACTIVITY = [
+        'DELETE FROM discussion_group_post_reactions WHERE member_id IN ({in})',
+        'DELETE FROM discussion_group_reply_reactions WHERE member_id IN ({in})',
+        'DELETE FROM discussion_group_post_reports WHERE reporter_member_id IN ({in})',
+        'DELETE FROM discussion_group_reply_reports WHERE reporter_member_id IN ({in})',
+        'DELETE FROM discussion_group_reads WHERE member_id IN ({in})',
+        'DELETE FROM discussion_group_members WHERE member_id IN ({in})',
+        'DELETE FROM discussion_group_rate_limits WHERE member_id IN ({in})',
+        'DELETE FROM discussion_group_link_fetch_log WHERE member_id IN ({in})',
     ];
 
     private PrivacyRows $rows;
@@ -65,11 +77,15 @@ class GroupsPrivacyRepository
      */
     public function replyIdsOf(array $memberIds, array $accountIds, array $ownPostIds): array
     {
-        $notOwn = self::notIn('post_id', $ownPostIds);
-
         return array_values(array_unique([
-            ...$this->rows->ids('SELECT id FROM discussion_group_replies WHERE author_member_id IN ({in})' . $notOwn, $memberIds),
-            ...$this->rows->ids('SELECT id FROM discussion_group_replies WHERE author_user_account_id IN ({in})' . $notOwn, $accountIds),
+            ...$this->rows->ids(
+                'SELECT id FROM discussion_group_replies WHERE author_member_id IN ({in})' . self::notIn('post_id', $ownPostIds),
+                $memberIds
+            ),
+            ...$this->rows->ids(
+                'SELECT id FROM discussion_group_replies WHERE author_user_account_id IN ({in})' . self::notIn('post_id', $ownPostIds),
+                $accountIds
+            ),
         ]));
     }
 
@@ -182,8 +198,8 @@ class GroupsPrivacyRepository
     public function countActivityOf(array $memberIds, array $accountIds): int
     {
         $count = 0;
-        foreach (self::MEMBER_ACTIVITY as [$table, $column]) {
-            $count += $this->rows->count("SELECT COUNT(*) FROM {$table} WHERE {$column} IN ({in})", $memberIds);
+        foreach (self::COUNT_ACTIVITY as $sql) {
+            $count += $this->rows->count($sql, $memberIds);
         }
 
         return $count + count($this->ballotIdsOf($memberIds, $accountIds));
@@ -199,8 +215,8 @@ class GroupsPrivacyRepository
             'DELETE FROM discussion_group_poll_ballots WHERE id IN ({in})',
             $this->ballotIdsOf($memberIds, $accountIds)
         );
-        foreach (self::MEMBER_ACTIVITY as [$table, $column]) {
-            $deleted += $this->rows->execute("DELETE FROM {$table} WHERE {$column} IN ({in})", $memberIds);
+        foreach (self::DELETE_ACTIVITY as $sql) {
+            $deleted += $this->rows->execute($sql, $memberIds);
         }
 
         return $deleted;

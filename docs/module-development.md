@@ -845,7 +845,28 @@ The core's own implementation is the example to read:
 badges and section totems, accounts and their notification choices,
 addresses, photos — replaced ones included —, private documents, staff
 notes, notifications, sign-in and mail traces) and
-`CoreProcessingDeclarations`.
+`CoreProcessingDeclarations`. Among the modules,
+`Modules\Fees\Privacy\` is the short one and `Modules\Groups\Privacy\` the
+one with a cascade to defuse.
+
+**Things the core deletes after you.** The core's provider runs last: it
+deletes the member's own `files`, then their `member_years`, then the
+`members` row. A column of yours that points at `members` **without** a
+cascade blocks that delete — let go of the member in `erase()` (delete the
+row, or set the column to NULL where the row must survive; a NOT NULL
+column then becomes nullable in `schema.sql`). A column **with** a
+cascade can be worse: `ON DELETE CASCADE` on a « created by » takes
+everyone else's rows with it — set it to NULL first. Count what a cascade
+takes along on a line of its own, so the person approving sees it.
+
+**Helpers.** `Core\Privacy\PrivacyRows` runs your queries over the
+subject's id list (`{in}` in the SQL, an empty list answers 0 or [] without
+a query) and decrypts without failing (« (illisible) »). Test with
+`Tests\Support\Privacy\ModulePrivacyTestCase` — database-backed, so the
+tests run on MariaDB/MySQL and *skip* without one: it checks a declaration
+is complete, builds members, merges, accounts and files, and erases exactly
+what a preview showed; erase with the core's provider afterwards to prove
+nothing of yours blocks the member's deletion.
 
 ## Filling a block on a member's page (`Core\Module\…Provider`)
 
