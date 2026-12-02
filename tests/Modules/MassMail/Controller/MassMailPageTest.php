@@ -1118,7 +1118,14 @@ class MassMailPageTest extends TestCase
         $csrf = ['_csrf_token' => CsrfGuard::generateToken()];
 
         $this->assertSame(200, $this->controller->show($this->get('/mass-mail/' . $email->id), $params)->getStatusCode());
-        $this->assertSame(200, $this->controller->tracking($this->get('/x'), $params)->getStatusCode());
+        $tracking = $this->controller->tracking($this->get('/x'), $params);
+        $this->assertSame(200, $tracking->getStatusCode());
+        $this->assertStringContainsString('x@example.test', (string) $tracking->getBody(), 'the history is there');
+        $this->assertStringNotContainsString(
+            'mmt-resend-btn',
+            (string) $tracking->getBody(),
+            'a « Renvoyer » button that the server would answer with a 404'
+        );
         $this->assertSame(200, $this->controller->recipients($this->get('/x'), $params)->getStatusCode());
         $this->assertStringContainsString(
             'Envoyé depuis la Meute A',
@@ -1215,6 +1222,22 @@ class MassMailPageTest extends TestCase
 
         AuthSession::login($this->accountId, 'admin@test.com', 'admin');
         $this->assertSame(200, $this->controller->show($this->get('/mass-mail/' . $email->id), $params)->getStatusCode());
+    }
+
+    /** The other side of the tracking page's button: whoever may resend is offered it. */
+    public function testACurrentAnimateurOfTheSectionIsOfferedTheResendButton(): void
+    {
+        $email = $this->createDraft('Suivi');
+        $this->pdo->exec("UPDATE mass_mail_emails SET status = 'sent' WHERE id = {$email->id}");
+        (new DeliveryRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))
+            ->create($email->id, 'x@example.test', 'error', 'Erreur');
+        $this->makeCurrentAccountAChiefOfItsSection();
+        AuthSession::login($this->accountId, 'chief@test.com', 'chief');
+
+        $tracking = $this->controller->tracking($this->get('/x'), ['id' => (string) $email->id]);
+
+        $this->assertSame(200, $tracking->getStatusCode());
+        $this->assertStringContainsString('mmt-resend-btn', (string) $tracking->getBody());
     }
 
     // -----------------------------------------------------------------

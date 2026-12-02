@@ -738,6 +738,11 @@ class MassMailController extends AbstractController
             'targets_without_message' => $data['targets_without_message'],
             'messages' => $data['messages'],
             'unsent' => $data['unsent'],
+            // « Renvoyer » writes to a family: only whoever resend() lets act
+            // on this email is offered it (issue #1262) — the former author
+            // of a mailing reads its history, and a button that answers 404
+            // would not say why.
+            'can_resend' => $this->findWritableEmail((int) $params['id']) !== null,
             // The email itself is a page now, so it is a real ancestor —
             // dynamic, hence a controller trail rather than the route's
             // static `breadcrumb.ancestors` (which cannot carry an id).
