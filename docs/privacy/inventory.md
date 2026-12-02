@@ -419,7 +419,7 @@ Vérifier la facture de cotisations de la fédération. IL. Source : PDF de la f
 ### finance
 
 Comptes de l'unité, justificatifs, sommes attendues des familles. OL si l'unité y est tenue, sinon
-IL (voir « Points juridiques »). Source : relevés bancaires, reçus, fichier de campagne. Destinataires :
+IL (voir le point 1 des « Points juridiques à faire valider » de la roadmap). Source : relevés bancaires, reçus, fichier de campagne. Destinataires :
 trésoriers selon leurs comptes ; le fournisseur d'IA pour la lecture des reçus et la catégorisation,
 s'il est configuré.
 
@@ -675,7 +675,7 @@ Trois seulement. Chacune a une réponse par défaut, appliquée si rien n'est di
    (`RentalRetentionService.php:56`) et **5 pour Finances** (`PurgeOldMovementsHandler.php:67`).
    **Par défaut** : on ne change aucune valeur ; la notice affiche la durée réelle de chaque module
    (« Comptes et justificatifs : 5 ans… ; Locations : 7 ans… »), lue dans les déclarations. La
-   bonne durée dépend du statut juridique de l'unité, déjà en « Points juridiques ».
+   bonne durée dépend du statut juridique de l'unité, déjà au point 1 des « Points juridiques à faire valider » de la roadmap.
 2. **Sauvegardes sans échéance.** Une sauvegarde manuelle reste tant qu'on n'en fait pas trois
    autres (D7). La notice ne peut donc pas donner de durée. **Par défaut** : pas de nouveau code ;
    la notice dit le mécanisme (phrase de D7) et non une durée. L'autre choix serait d'ajouter un âge
