@@ -223,6 +223,8 @@ Et, en propre :
 - **La forme du contrat de l'IT-02**, confrontée à trois modules très différents : `presences`
   (simple), `finance` (obligations comptables), `inbound_mail` (données de tiers).
 - **Les durées du tableau de la notice** (IT-05), recoupées une à une.
+- **La durée de conservation des demandes closes** (IT-10) : assez pour prouver que l'unité a
+  répondu, pas davantage.
 
 ### Pièges
 
@@ -695,7 +697,8 @@ si le module l'est. Les durées sont celles de la page actuelle : l'IT-01 les re
 > L'unité scoute [nom de l'unité], affiliée à la fédération Les Scouts ASBL et représentée par son
 > Staff d'unité, est responsable du traitement de vos données sur ce site.
 > Pour toute question ou pour exercer vos droits : [adresse de contact].
-> L'unité n'a pas désigné de délégué à la protection des données.
+> [si l'unité a désigné un délégué à la protection des données : ses coordonnées. Sinon, la
+> notice n'en dit rien : la mention n'est due que s'il y en a un.]
 >
 > **2. D'où viennent vos données**
 > - De Desk, la plateforme de la fédération, où l'unité inscrit ses membres : identité,
