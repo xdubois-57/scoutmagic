@@ -145,10 +145,12 @@ class BatchDistributionService
             foreach ($lineAddresses as $address) {
                 $outcomes[$this->sendTo($batch->label, $line->fileId, $address, $unitName, $memberName)]++;
             }
-            $unreachedAddresses += $outcomes['suppressed'] + $outcomes['failed'];
-
             if ($outcomes['sent'] > 0) {
-                // Reached: at least one of the family's addresses has it.
+                // Reached: at least one of the family's addresses has it. The
+                // copies that did not leave are counted apart — a line none of
+                // whose copies left is counted once, as `failed` or
+                // `suppressed`, never twice.
+                $unreachedAddresses += $outcomes['suppressed'] + $outcomes['failed'];
                 $this->lines->recordDelivery($line->id, DeliveryState::Sent, AppClock::now()->format('Y-m-d H:i:s'));
                 $sent++;
             } elseif ($outcomes['failed'] > 0) {

@@ -630,6 +630,11 @@ class BatchDistributionServiceTest extends TestCase
         $this->service->sendSlice($this->batchId, 'Unité de test');
 
         $this->assertSame(DeliveryState::Failed, $this->lines->findById($this->lineIds['sacha'])?->deliveryState);
+        $context = json_decode((string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'attestation_slice_sent'"
+        )->fetchColumn(), true);
+        $this->assertSame(1, $context['failed_count'] ?? null);
+        $this->assertSame(0, $context['unreached_address_count'] ?? null, 'a failed line is counted once, not twice');
     }
 
     /** A record of the member's in an earlier year, with this Desk address. */
