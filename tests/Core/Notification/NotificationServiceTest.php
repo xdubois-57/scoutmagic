@@ -780,6 +780,54 @@ class NotificationServiceTest extends TestCase
         $this->assertSame(0, $this->subscriptionRepository->findById($device)?->failureCount, 'No device is blamed.');
     }
 
+    /**
+     * **Only the library's own refusal is recovered from.** An exception from
+     * what the service does with a report (here the budget callback, in the
+     * same spot as a database failing under `recordSuccess()`) is not a
+     * refused batch: it goes up to the caller, which reschedules, exactly as
+     * before — it is neither swallowed nor journaled as the library's, which
+     * would drop the devices after it without a word.
+     */
+    public function testAFailureOfTheBookkeepingIsNotTakenForTheLibrarys(): void
+    {
+        $userId = $this->createUserAccount();
+        foreach (['a', 'b'] as $name) {
+            $this->subscriptionRepository->create(
+                $userId,
+                'https://93.184.216.34/' . $name,
+                self::validAuthKey(),
+                self::validP256dhKey()
+            );
+        }
+        $notificationId = $this->notificationRepository->create($userId, null, 'core.system', 'A', 'B', null);
+        $this->webPush->method('flush')->willReturnCallback(function (): \Generator {
+            foreach (['a', 'b'] as $name) {
+                $report = $this->createStub(MessageSentReport::class);
+                $report->method('getEndpoint')->willReturn('https://93.184.216.34/' . $name);
+                $report->method('isSuccess')->willReturn(true);
+                yield $report;
+            }
+        });
+        $polls = 0;
+
+        try {
+            $this->service->sendPushForNotifications([$notificationId], function () use (&$polls): bool {
+                // Polled before the notification, then after the first device.
+                if (++$polls === 2) {
+                    throw new \RuntimeException('bookkeeping failed');
+                }
+
+                return true;
+            });
+            $this->fail('The failure must reach the caller.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('bookkeeping failed', $e->getMessage());
+        }
+
+        $this->assertSame([], $this->journalContexts('push_flush_failed'), 'Not blamed on the library.');
+        $this->assertSame([], $this->journalContexts('push_subscription_unusable'));
+    }
+
     /** If the library refuses the second try as well, it is said and left there. */
     public function testAFailureThatSurvivesTheRetryIsJournaledAndStops(): void
     {

@@ -1376,11 +1376,20 @@ class NotificationService
         $retried = false;
         while (true) {
             $reported = [];
+            // True while a report is being taken on, false while the library
+            // advances: only an exception raised BY the library is a refused
+            // batch. One from the bookkeeping (a database that fails under
+            // recordSuccess()) or from the budget callback keeps its own way
+            // out — up to deliverNow(), which reschedules — and is never
+            // taken for the library's, which would drop the devices after it.
+            $takingOn = false;
             try {
                 foreach ($this->webPush->flush(self::PUSH_BATCH_SIZE) as $report) {
+                    $takingOn = true;
                     $endpoint = $report->getEndpoint();
                     $subscription = $queued[$endpoint] ?? null;
                     if ($subscription === null) {
+                        $takingOn = false;
                         continue;
                     }
                     $reported[$endpoint] = true;
@@ -1392,10 +1401,15 @@ class NotificationService
                             array_diff_key($queued, $reported)
                         )));
                     }
+                    $takingOn = false;
                 }
 
                 return null;
             } catch (\Throwable $failure) {
+                if ($takingOn) {
+                    throw $failure;
+                }
+
                 $unreported = array_diff_key($queued, $reported);
                 $unusable = array_filter(
                     $unreported,
