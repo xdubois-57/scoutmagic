@@ -35,6 +35,7 @@ use Tests\Modules\Registration\RegistrationTestHelper;
 class TrackingControllerTest extends TestCase
 {
     private \PDO $pdo;
+    private int $expiringRequests = 0;
     private TrackingController $controller;
     private array $created;
     private EncryptionService $encryption;
@@ -137,20 +138,42 @@ class TrackingControllerTest extends TestCase
     }
 
     /**
+     * A request whose link expires $modifier from now, written on the row
+     * itself (issue #1648).
+     *
+     * The tests used to file the request « 18 months ago, plus an hour » and
+     * let the repository add the 18 months back. Calendar months are not a
+     * fixed length: on 30 November at 23:22 that is 31 May 00:22, and
+     * 31 May + 18 months clamps to 30 November 00:22 — already past, so
+     * « just before its expiry » answered 404. What these tests mean is
+     * « expires in an hour » and « expired an hour ago », which no month
+     * arithmetic can get wrong. TrackingLinkValidity::expiresAt() has its own
+     * tests.
+     *
+     * @return array{id: int, tracking_token: string}
+     */
+    private function requestExpiringAt(string $modifier): array
+    {
+        $request = $this->requestRepository->create(
+            $this->scoutYearIdOf($this->created['id']),
+            $this->fields('expiry' . $this->expiringRequests++ . '@example.com'),
+            null,
+            []
+        );
+        $this->pdo->prepare('UPDATE registration_requests SET tracking_expires_at = ? WHERE id = ?')
+            ->execute([(new \DateTimeImmutable($modifier))->format('Y-m-d H:i:s'), $request['id']]);
+
+        return $request;
+    }
+
+    /**
      * Issue #932: past its expiry the link answers exactly what a wrong
      * token or an unknown request answers — the same 404, the same body —
      * so nothing tells an expired link from one that never existed.
      */
     public function testAnExpiredLinkAnswersTheSame404AsAWrongTokenOrAnUnknownRequest(): void
     {
-        $expired = $this->requestRepository->create(
-            $this->scoutYearIdOf($this->created['id']),
-            $this->fields('expire@example.com'),
-            null,
-            [],
-            18,
-            new \DateTimeImmutable('-19 months')
-        );
+        $expired = $this->requestExpiringAt('-1 hour');
 
         $answers = [
             'expired' => $this->showByToken($expired['id'], $expired['tracking_token']),
@@ -167,14 +190,7 @@ class TrackingControllerTest extends TestCase
 
     public function testTheLinkStillWorksJustBeforeItsExpiry(): void
     {
-        $almost = $this->requestRepository->create(
-            $this->scoutYearIdOf($this->created['id']),
-            $this->fields('presque@example.com'),
-            null,
-            [],
-            18,
-            new \DateTimeImmutable('-18 months +1 hour')
-        );
+        $almost = $this->requestExpiringAt('+1 hour');
 
         $this->assertSame(200, $this->showByToken($almost['id'], $almost['tracking_token'])->getStatusCode());
     }
