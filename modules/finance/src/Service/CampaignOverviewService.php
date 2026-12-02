@@ -178,7 +178,7 @@ class CampaignOverviewService
                 'first_name' => $entry !== null ? $entry->firstName : '',
                 'display_name' => $entry !== null
                     ? trim($entry->lastName . ' ' . $entry->firstName)
-                    : ('Membre #' . $row->memberId),
+                    : self::nameWithoutDirectoryEntry($row->memberId),
                 'section' => $entry?->sectionName,
                 'communication' => $receivable->communication,
                 'amount_due' => $settlement->amountDueCents,
@@ -276,7 +276,7 @@ class CampaignOverviewService
             'first_name' => $entry !== null ? $entry->firstName : '',
             'display_name' => $entry !== null
                 ? trim($entry->lastName . ' ' . $entry->firstName)
-                : ('Membre #' . $row->memberId),
+                : self::nameWithoutDirectoryEntry($row->memberId),
             'section' => $entry?->sectionName,
             'communication' => null,
             'amount_due' => $row->amountCents,
@@ -291,6 +291,16 @@ class CampaignOverviewService
             'note_author' => $this->authorLabel($row->noteAuthorId, $authorNames),
             'note_updated_at' => $row->noteUpdatedAt,
         ];
+    }
+
+    /**
+     * What a line shows when the year's roster does not name its member: the
+     * id, or — once the person was erased under the RGPD — that nobody is
+     * behind the amount any more.
+     */
+    private static function nameWithoutDirectoryEntry(?int $memberId): string
+    {
+        return $memberId === null ? 'Personne effacée' : 'Membre #' . $memberId;
     }
 
     /**

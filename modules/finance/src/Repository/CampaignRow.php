@@ -12,11 +12,13 @@ final class CampaignRow
 {
     /**
      * @param array<string, string> $mergeData the spreadsheet's other columns, header => value
+     * @param ?int $memberId null once the person was erased (RGPD): the line
+     *   and its amount stay, nobody is behind them any more
      */
     public function __construct(
         public readonly int $id,
         public readonly int $campaignId,
-        public readonly int $memberId,
+        public readonly ?int $memberId,
         public readonly int $amountCents,
         public readonly int $sourceLine,
         public readonly array $mergeData,

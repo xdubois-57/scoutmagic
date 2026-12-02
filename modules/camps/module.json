@@ -3,6 +3,10 @@
   "name": "Camps",
   "description": "Les lieux de camp de l'unité et les séjours qui s'y sont tenus.",
   "version": "1.20.0",
+  "privacy": {
+    "declarations": "Modules\\Camps\\Privacy\\CampsProcessingDeclarations",
+    "data_provider": "Modules\\Camps\\Privacy\\CampsPersonalDataProvider"
+  },
   "enabled_by_default": false,
   "routes": [
     {
