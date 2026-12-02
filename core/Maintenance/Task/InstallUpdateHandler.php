@@ -380,6 +380,19 @@ class InstallUpdateHandler implements TaskHandlerInterface
                 // hop is one moving part fewer on the path that has broken
                 // production most often.
                 return;
+            } catch (\Core\Maintenance\UpdateRefusedException $refused) {
+                // Refused before anything was replaced: no rollback, which
+                // would restore the database to before the security line
+                // was journaled and erase it (issue #1261). The workspace
+                // and the lock are released by the finally below.
+                $updateHistoryRepository->markFailed($historyId, $refused->getMessage());
+                $this->announce(
+                    $context,
+                    $history,
+                    'core.update_failed',
+                    'Échec de la mise à jour',
+                    $refused->getMessage()
+                );
             } catch (\Throwable $installError) {
                 $this->rollbackToSafetyBackup(
                     $historyId,
@@ -1187,7 +1200,7 @@ class InstallUpdateHandler implements TaskHandlerInterface
         }
 
         $bare = ltrim($versionTo, 'vV');
-        foreach (['v' . $bare, $bare] as $tag) {
+        foreach (['v' . $bare, 'V' . $bare, $bare] as $tag) {
             if (\Core\Maintenance\GitHubUrlValidator::isAllowedForRepository($url, $owner, $repo, $tag)) {
                 return true;
             }
@@ -1282,7 +1295,7 @@ class InstallUpdateHandler implements TaskHandlerInterface
             $history->requestedBy
         );
 
-        throw new UpdateException(
+        throw new \Core\Maintenance\UpdateRefusedException(
             'L\'archive téléchargée ne correspond pas à la version annoncée : aucune mise à jour n\'a été installée.'
         );
     }

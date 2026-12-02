@@ -182,7 +182,7 @@ class InstallUpdateHandlerTest extends TestCase
             }
         };
         $probing->handle(
-            ['history_id' => $id, 'download_url' => $url, 'artifact_wait_until' => time() + 600],
+            ['history_id' => $id, 'download_url' => $url, 'wait_for_artifact_until' => time() + 600],
             $this->context
         );
 
@@ -889,7 +889,7 @@ class InstallUpdateHandlerTest extends TestCase
             [
                 'history_id' => $id,
                 'download_url' => 'https://github.com/owner/repo/releases/download/v1.0.5/scoutmagic.zip',
-                'artifact_wait_until' => time() + 600,
+                'wait_for_artifact_until' => time() + 600,
             ],
             $this->context
         );
@@ -916,6 +916,7 @@ class InstallUpdateHandlerTest extends TestCase
         return [
             'its own tag, v-prefixed' => ['2.0.0', $asset . 'v2.0.0/x.zip', true],
             'its own tag, bare' => ['2.0.0', $asset . '2.0.0/x.zip', true],
+            'its own tag, upper-case V' => ['2.0.0', $asset . 'V2.0.0/x.zip', true],
             'the version written with a v' => ['v2.0.0', $asset . 'v2.0.0/x.zip', true],
             'another release' => ['2.0.0', $asset . 'v1.0.0/x.zip', false],
             'a development build, rolling release' => ['dev-a1b2c3d', $asset . 'dev-latest/x.zip', true],
