@@ -191,10 +191,13 @@ class InvoiceVerificationService
     /** @param list<StoredInvoiceLine> $lines */
     private static function hasAmbiguousQuantityScope(StoredInvoiceLine $line, array $lines): bool
     {
-        return array_any($lines, static fn(StoredInvoiceLine $other): bool => $other->id !== $line->id
-            && $other->quantity > 0 && $other->nature === $line->nature
-            && ($other->sectionId === null || $other->sectionId === $line->sectionId)
-            && self::hasCompatibleUnknownAxis($line, $other));
+        return array_any(
+            $lines,
+            static fn(StoredInvoiceLine $other): bool => $other->id !== $line->id
+                && $other->quantity > 0 && $other->nature === $line->nature
+                && ($other->sectionId === null || $other->sectionId === $line->sectionId)
+                && self::hasCompatibleUnknownAxis($line, $other)
+        );
     }
 
     private static function hasCompatibleUnknownAxis(StoredInvoiceLine $line, StoredInvoiceLine $other): bool
