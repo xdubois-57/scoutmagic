@@ -21,8 +21,7 @@ namespace Core\Storage\Location;
  * - **Layout B**: the whole tree sits IN the document root, and its root
  *   `.htaccess` (`bootstrap.php`'s `bootstrapHtaccessContent()`) serves
  *   every existing file as-is — except under the directories it refuses by
- *   name ({@see PROTECTED_TOP_LEVEL}), the project's own files lying in the
- *   root ({@see PROTECTED_ROOT_FILES}) and any dot-directory. Served:
+ *   name ({@see PROTECTED_TOP_LEVEL}) and any dot-directory. Served:
  *   everything else under the project root. A location at `<root>/photos`
  *   is therefore every photo downloadable by URL, which the `public/`-only
  *   check let through.
@@ -42,23 +41,14 @@ final class WebServedArea
      * The top-level directories layout B's root `.htaccess` refuses for
      * every existing file or directory under them. Kept equal to that rule
      * by a test that reads `bootstrap.php`.
+     *
+     * The project's own files lying in the root (`VERSION`, `*.md`…) are
+     * refused by other rules of the same file, but those are gated on a
+     * real FILE: a DIRECTORY of the same name — `<root>/archive.md/` — and
+     * what is under it are served, so it is not in this list (issue #1271).
      */
     public const PROTECTED_TOP_LEVEL = [
         'storage', 'core', 'modules', 'config', 'schema', 'vendor', 'tests', 'scripts', 'docs', 'types',
-    ];
-
-    /**
-     * The files directly in the project root that layout B's `.htaccess`
-     * refuses (issue #1271): the project's own files — VERSION,
-     * composer.lock, the documentation, the tooling configuration — which
-     * it would otherwise serve as any other real file. The alternations
-     * between the parentheses of its three rules, kept equal to them by a
-     * test.
-     */
-    public const PROTECTED_ROOT_FILES = [
-        'VERSION|LICENSE|NOTICE|composer\.(json|lock)|package(-lock)?\.json',
-        'phpunit\.xml|phpstan[^/]*\.neon|tsconfig\.json|vitest\.config\.js',
-        'sonar-project\.properties|js-typecheck-baseline\.json|[^/]+\.(md|dist)',
     ];
 
     /** The form's refusal, unchanged since before #1129. */
@@ -201,10 +191,6 @@ final class WebServedArea
         if (in_array($segments[0], self::PROTECTED_TOP_LEVEL, true)) {
             return true;
         }
-        $rootFiles = '#^(?:' . implode('|', self::PROTECTED_ROOT_FILES) . ')$#';
-        if (count($segments) === 1 && preg_match($rootFiles, $segments[0]) === 1) {
-            return true;
-        }
         // The `.htaccess` refuses any dot-segment at any depth — except
         // under a top-level `.well-known` (RFC 8615): its condition skips
         // the whole `/.well-known/` URI, dot-segments below it included, and
@@ -257,7 +243,12 @@ final class WebServedArea
         return ($absolute ? '/' : '') . implode('/', $kept);
     }
 
-    private static function isLayoutB(string $root): bool
+    /**
+     * Whether the installation rooted at $root is layout B — the whole tree
+     * in the document root. Read from the install report, else from the
+     * `index.php` stub layout B puts beside `public/index.php`.
+     */
+    public static function isLayoutB(string $root): bool
     {
         $report = $root . '/storage/config/install-report.json';
         if (is_readable($report)) {

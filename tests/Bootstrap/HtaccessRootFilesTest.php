@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Bootstrap;
 
+use Core\Maintenance\RootHtaccessUpgrader;
 use Core\Storage\Location\WebServedArea;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -52,6 +53,7 @@ class HtaccessRootFilesTest extends TestCase
 
     protected function tearDown(): void
     {
+        @unlink($this->root . '/.htaccess');
         @unlink($this->root . '/index.php');
         @unlink($this->root . '/public/index.php');
         @rmdir($this->root . '/public');
@@ -160,30 +162,63 @@ class HtaccessRootFilesTest extends TestCase
     }
 
     /**
-     * The check that stores a file on a location of the storage form is
-     * WebServedArea's, and it must say what the `.htaccess` says (#1129).
+     * The storage check (#1129) asks where a DIRECTORY may be, and the
+     * root-file rules are gated on a real FILE: a directory named like a
+     * refused file — `archive.md` — and what is under it are served, so
+     * WebServedArea must say so, and must agree with the directory and
+     * dotfile rules on every other path.
      */
-    public function testTheStorageAreaCheckAgreesWithTheHtaccessOnEveryPath(): void
+    public function testTheStorageAreaCheckAgreesWithTheHtaccessOnDirectories(): void
     {
         $area = WebServedArea::of($this->root);
-        $paths = array_merge(
-            array_column(self::projectFilesInTheRoot(), 0),
-            array_column(self::whatIsStillServed(), 0),
-            ['storage/photos', 'core/Foo', 'docs', 'types', 'photos', 'public/photos']
-        );
+        $directories = [
+            'storage/photos', 'core/Foo', 'docs', 'docs/help', 'types', 'types/global', 'photos', 'public/photos',
+            '.hidden', '.well-known/photos', 'archive.md', 'archive.md/2026', 'VERSION', 'composer.lock',
+        ];
 
-        foreach ($paths as $path) {
+        foreach ($directories as $directory) {
             $this->assertSame(
-                !self::refusedByTheHtaccess($path),
-                $area->serves($this->root . '/' . $path),
-                'WebServedArea and the .htaccess disagree on ' . $path
+                !self::refusedAsADirectory($directory),
+                $area->serves($this->root . '/' . $directory),
+                'WebServedArea and the .htaccess disagree on the directory ' . $directory
             );
         }
+        $this->assertTrue($area->serves($this->root . '/archive.md'), 'a directory is not a refused FILE');
+        $this->assertTrue($area->serves($this->root . '/archive.md/report.pdf'));
     }
 
-    public function testTheListOfProtectedRootFilesIsTheOneTheHtaccessRefuses(): void
+    /** What the generated file does with a request under a DIRECTORY: only the directory and dotfile rules. */
+    private static function refusedAsADirectory(string $path): bool
     {
-        $this->assertSame(WebServedArea::PROTECTED_ROOT_FILES, self::rootFileAlternations());
+        if (preg_match('#^(' . self::directoryAlternation() . ')(/|$)#', $path) === 1) {
+            return true;
+        }
+
+        return !str_starts_with($path, '.well-known/') && preg_match('#(^|/)\.#', $path) === 1;
+    }
+
+    /**
+     * An installation made before the rules existed keeps the file it was
+     * given (the installer writes it once). Upgrading that file must give
+     * exactly what a new installation gets, nothing more and nothing less:
+     * the previous content is rebuilt from the current one by undoing the
+     * change, then upgraded, then compared.
+     */
+    public function testUpgradingThePreviousFileGivesWhatANewInstallationGets(): void
+    {
+        $current = \bootstrapHtaccessContent();
+        $this->assertStringContainsString(RootHtaccessUpgrader::ROOT_FILE_RULES, $current);
+        $previous = str_replace(
+            RootHtaccessUpgrader::DIRECTORY_RULE . "\n" . RootHtaccessUpgrader::ROOT_FILE_RULES,
+            RootHtaccessUpgrader::PREVIOUS_DIRECTORY_RULE,
+            $current
+        );
+        $this->assertNotSame($current, $previous);
+        file_put_contents($this->root . '/.htaccess', $previous);
+
+        $this->assertSame(RootHtaccessUpgrader::UPGRADED, RootHtaccessUpgrader::upgrade($this->root));
+
+        $this->assertSame($current, (string) file_get_contents($this->root . '/.htaccess'));
     }
 
     /**

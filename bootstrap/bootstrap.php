@@ -733,20 +733,12 @@ RewriteCond %{REQUEST_FILENAME} -f [OR]
 RewriteCond %{REQUEST_FILENAME} -d
 RewriteRule ^(storage|core|modules|config|schema|vendor|tests|scripts|docs|types)(/|$) - [F,L]
 
-# Deny the project's own files lying directly in the document root. Layout B
-# puts the whole tree there, and the rule below ("a real file is served
-# as-is") would otherwise hand them to anybody: VERSION (a development
-# build's is `dev-<commit>`, which /api/version hides on purpose),
-# composer.lock (the exact version of every library, a map of the known
-# flaws), the Markdown documentation, the tooling configuration. Nothing
-# reads them over the web — the updater reads VERSION from the disk.
-#
-# Root level only (anchored, no slash) and gated on a real file, so no route
-# is ever caught, and a file a host or an administrator puts there — a
-# robots.txt, a domain-verification file — is still served. The list is
-# pinned to Core\Storage\Location\WebServedArea::PROTECTED_ROOT_FILES (the
-# three rules together) by a test, and another test fails when a new entry
-# appears at the root of the repository that nothing has classified.
+# Deny the project's own files lying in the document root (VERSION,
+# composer.lock, the documentation, the tooling configuration; issue #1271).
+# Root level only, and gated on a real FILE: no route is ever caught, a
+# directory is left to the rule above, and a robots.txt or a verification
+# file put there keeps being served. An update applies it to a site that
+# already has this file: Core\Maintenance\RootHtaccessUpgrader.
 RewriteCond %{REQUEST_FILENAME} -f
 RewriteRule ^(VERSION|LICENSE|NOTICE|composer\.(json|lock)|package(-lock)?\.json)$ - [F,L]
 RewriteCond %{REQUEST_FILENAME} -f
