@@ -103,7 +103,7 @@ class DigestService
                     $this->journalSafely(
                         'digest_email_failed',
                         'warning',
-                        'Résumé des réponses non envoyé : le message a été refusé',
+                        'Résumé des réponses non envoyé : l\'envoi a échoué',
                         ['form_id' => $form->id, 'error_class' => $failure::class]
                     );
 
