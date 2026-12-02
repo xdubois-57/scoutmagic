@@ -43,8 +43,38 @@ class TaskContext
          * handler is auto-resolved with `new $class()` and receives only
          * this object — the same reason `MailService` is here.
          */
-        public readonly ?\Core\Mail\Transport\BulkCadence $bulkCadence = null
+        public readonly ?\Core\Mail\Transport\BulkCadence $bulkCadence = null,
+        /**
+         * Where the modules declare their RGPD providers (chantier #1672,
+         * IT-02): the module manager, handed over by
+         * `public/scheduler-bootstrap.php` — the one place both composition
+         * roots build this context — so the providers are the same under
+         * cron as on a page, by construction. Null in a test double or a
+         * fallback context; {@see privacy()} then answers for the core
+         * alone and SAYS so in every report, rather than skipping the
+         * modules in silence.
+         */
+        ?\Core\Privacy\ModulePrivacySource $privacySource = null
     ) {
+        // Built here so it can be readonly like everything else on the
+        // context; it costs two objects — the registry reads no manifest
+        // and builds no provider until it is first asked.
+        $this->privacy = new \Core\Privacy\PrivacyOrchestrator(
+            new \Core\Privacy\PrivacyProviderRegistry($privacySource, $this),
+            $settings
+        );
+    }
+
+    private readonly \Core\Privacy\PrivacyOrchestrator $privacy;
+
+    /**
+     * The RGPD orchestrator (Core\Privacy): what the site processes, what
+     * it holds on a person, what erasing them would do — every provider
+     * instantiated from this context, on first use.
+     */
+    public function privacy(): \Core\Privacy\PrivacyOrchestrator
+    {
+        return $this->privacy;
     }
 
     /**

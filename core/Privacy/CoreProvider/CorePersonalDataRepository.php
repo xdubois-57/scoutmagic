@@ -1,0 +1,485 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Core\Privacy\CoreProvider;
+
+use Core\Security\DecryptionException;
+use Core\Security\EncryptionService;
+
+/**
+ * The SQL and the decryption behind {@see CorePersonalDataProvider}: the
+ * core's own tables that hold a member, an account or an address
+ * (docs/privacy/inventory.md, section 2). No module table, ever (§7.4).
+ *
+ * Counting and deleting go through one whitelist, {@see TARGETS}: a kind of
+ * row is a table and the columns that point at the subject, written here
+ * once, so the preview counts exactly what the erasure deletes.
+ */
+class CorePersonalDataRepository
+{
+    /** The shared identity purpose of every core address index (EncryptionService::blindIndex()). */
+    public const EMAIL_PURPOSE = 'email';
+
+    /**
+     * kind => [table, columns pointing at the subject, what they hold].
+     * `member` columns take member ids, `account` columns account ids,
+     * `email` columns the core's `email` blind index of an address.
+     */
+    public const TARGETS = [
+        'member_duplicate_candidates' => ['member_duplicate_candidates', ['kept_member_id', 'duplicate_member_id'], 'member'],
+        'fees_roster_snapshot_members' => ['fees_roster_snapshot_members', ['member_id'], 'member'],
+        'member_notes' => ['member_notes', ['member_id'], 'member'],
+        'member_emails' => ['member_emails', ['member_id'], 'member'],
+        'member_email_alert_log' => ['member_email_alert_log', ['member_id'], 'member'],
+        'member_desk_id_aliases' => ['member_desk_id_aliases', ['member_id'], 'member'],
+        'member_section_periods' => ['member_section_periods', ['member_id'], 'member'],
+        'member_notifications' => ['notifications', ['member_id'], 'member'],
+        'member_photos' => ['member_photos', ['member_id'], 'member'],
+        'member_documents' => ['member_documents', ['member_id'], 'member'],
+        'member_years' => ['member_years', ['member_id'], 'member'],
+        'members' => ['members', ['id'], 'member'],
+        'account_notifications' => ['notifications', ['user_account_id'], 'account'],
+        'user_account_photos' => ['user_account_photos', ['user_account_id'], 'account'],
+        'user_accounts' => ['user_accounts', ['id'], 'account'],
+        'magic_links' => ['magic_links', ['email_blind_index'], 'email'],
+        'password_reset_tokens' => ['password_reset_tokens', ['email_blind_index'], 'email'],
+        'mail_bounce_states' => ['mail_bounce_states', ['email_blind_index'], 'email'],
+        'mail_send_receipts' => ['mail_send_receipts', ['email_blind_index'], 'email'],
+    ];
+
+    /** Shown in a copy for a value that no longer decrypts, rather than failing the whole copy. */
+    public const UNREADABLE = '(illisible)';
+
+    public function __construct(
+        private readonly \PDO $pdo,
+        private readonly EncryptionService $encryption
+    ) {
+    }
+
+    /**
+     * The core's `email` blind index of each address.
+     *
+     * @param list<string> $emailAddresses normalised
+     * @return list<string>
+     */
+    public function emailIndexes(array $emailAddresses): array
+    {
+        return array_map(
+            fn(string $email): string => $this->encryption->blindIndex($email, self::EMAIL_PURPOSE),
+            $emailAddresses
+        );
+    }
+
+    /**
+     * @param list<int|string> $keys member ids, account ids or email
+     *        indexes, as {@see TARGETS} says for $kind
+     */
+    public function count(string $kind, array $keys): int
+    {
+        if ($keys === []) {
+            return 0;
+        }
+        [$sql, $parameters] = $this->where($kind, $keys);
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM ' . self::TARGETS[$kind][0] . $sql);
+        $statement->execute($parameters);
+
+        return (int) $statement->fetchColumn();
+    }
+
+    /**
+     * @param list<int|string> $keys
+     * @return int rows deleted
+     */
+    public function delete(string $kind, array $keys): int
+    {
+        if ($keys === []) {
+            return 0;
+        }
+        [$sql, $parameters] = $this->where($kind, $keys);
+        $statement = $this->pdo->prepare('DELETE FROM ' . self::TARGETS[$kind][0] . $sql);
+        $statement->execute($parameters);
+
+        return $statement->rowCount();
+    }
+
+    /**
+     * Unlink every record from the record it was merged into, so the rows
+     * of one person can be deleted in any order (`fk_members_merged_into`
+     * has no cascade). Only these records: a record of somebody else is
+     * never merged into one of them, the subject holding every absorbed one.
+     *
+     * @param list<int> $memberIds
+     */
+    public function unlinkMerges(array $memberIds): void
+    {
+        if ($memberIds === []) {
+            return;
+        }
+        $statement = $this->pdo->prepare(
+            'UPDATE members SET merged_into_member_id = NULL WHERE id IN (' . self::placeholders($memberIds) . ')'
+        );
+        $statement->execute($memberIds);
+    }
+
+    /**
+     * The files of these members: their yearly photos, their private
+     * documents, and any other file owned by them (`files.owner_member_id`).
+     *
+     * @param list<int> $memberIds
+     * @return list<array{id: int, relative_path: string, encrypted: bool, mime_type: string, label: string}>
+     */
+    public function memberFiles(array $memberIds): array
+    {
+        if ($memberIds === []) {
+            return [];
+        }
+        $in = implode(',', array_fill(0, count($memberIds), '?'));
+        $files = [];
+
+        $photos = $this->pdo->prepare(
+            "SELECT f.id, f.relative_path, f.encrypted, f.mime_type, y.label AS year_label
+             FROM member_photos p JOIN files f ON f.id = p.file_id JOIN scout_years y ON y.id = p.scout_year_id
+             WHERE p.member_id IN ({$in}) ORDER BY y.start_date, f.id"
+        );
+        $photos->execute($memberIds);
+        foreach ($photos->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $files[(int) $row['id']] = self::fileRow($row, 'Photo de l\'année ' . $row['year_label']);
+        }
+
+        $documents = $this->pdo->prepare(
+            "SELECT f.id, f.relative_path, f.encrypted, f.mime_type, d.title
+             FROM member_documents d JOIN files f ON f.id = d.file_id
+             WHERE d.member_id IN ({$in}) ORDER BY d.created_at, f.id"
+        );
+        $documents->execute($memberIds);
+        foreach ($documents->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $files[(int) $row['id']] ??= self::fileRow($row, 'Document : ' . $row['title']);
+        }
+
+        $owned = $this->pdo->prepare(
+            "SELECT id, relative_path, encrypted, mime_type, original_name FROM files
+             WHERE owner_member_id IN ({$in}) ORDER BY id"
+        );
+        $owned->execute($memberIds);
+        foreach ($owned->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $files[(int) $row['id']] ??= self::fileRow($row, 'Fichier : ' . $row['original_name']);
+        }
+
+        return array_values($files);
+    }
+
+    /**
+     * The photo of each account (`user_account_photos`).
+     *
+     * @param list<int> $accountIds
+     * @return list<array{id: int, relative_path: string, encrypted: bool, mime_type: string, label: string}>
+     */
+    public function accountFiles(array $accountIds): array
+    {
+        if ($accountIds === []) {
+            return [];
+        }
+        $statement = $this->pdo->prepare(
+            'SELECT f.id, f.relative_path, f.encrypted, f.mime_type FROM user_account_photos p
+             JOIN files f ON f.id = p.file_id WHERE p.user_account_id IN (' . self::placeholders($accountIds) . ')
+             ORDER BY f.id'
+        );
+        $statement->execute($accountIds);
+
+        return array_map(
+            static fn(array $row): array => self::fileRow($row, 'Photo du compte'),
+            $statement->fetchAll(\PDO::FETCH_ASSOC)
+        );
+    }
+
+    /**
+     * The `files` rows themselves — after the rows pointing at them are
+     * gone. The files on disk are the engine's, after the commit.
+     *
+     * @param list<int> $fileIds
+     */
+    public function deleteFileRows(array $fileIds): int
+    {
+        if ($fileIds === []) {
+            return 0;
+        }
+        $statement = $this->pdo->prepare('DELETE FROM files WHERE id IN (' . self::placeholders($fileIds) . ')');
+        $statement->execute($fileIds);
+
+        return $statement->rowCount();
+    }
+
+    // ── Reading, for a copy ────────────────────────────────────────────
+
+    /**
+     * @param list<int> $memberIds
+     * @return list<array<string, string|int|null>>
+     */
+    public function memberRecords(array $memberIds): array
+    {
+        return $this->select(
+            'SELECT id, desk_id, merged_into_member_id, merged_at, created_at FROM members WHERE id IN (%s) ORDER BY id',
+            $memberIds
+        );
+    }
+
+    /**
+     * One row per scout year, decrypted.
+     *
+     * @param list<int> $memberIds
+     * @return list<array<string, string|int|bool|null>>
+     */
+    public function memberYears(array $memberIds): array
+    {
+        $rows = $this->select(
+            'SELECT my.*, y.label AS year_label FROM member_years my JOIN scout_years y ON y.id = my.scout_year_id
+             WHERE my.member_id IN (%s) ORDER BY y.start_date, my.id',
+            $memberIds
+        );
+        $years = [];
+        foreach ($rows as $row) {
+            $years[] = [
+                'year' => (string) $row['year_label'],
+                'first_name' => $this->decrypt($row['first_name_encrypted'] ?? null, 'member_years.first_name'),
+                'last_name' => $this->decrypt($row['last_name_encrypted'] ?? null, 'member_years.last_name'),
+                'totem' => $this->decrypt($row['totem_encrypted'] ?? null, 'member_years.totem'),
+                'quali' => $this->decrypt($row['quali_encrypted'] ?? null, 'member_years.quali'),
+                'gender' => $this->decrypt($row['gender_encrypted'] ?? null, 'member_years.gender'),
+                'birth_date' => $this->decrypt($row['birth_date_encrypted'] ?? null, 'member_years.birth_date'),
+                'phone' => $this->decrypt($row['phone_encrypted'] ?? null, 'member_years.phone'),
+                'mobile' => $this->decrypt($row['mobile_encrypted'] ?? null, 'member_years.mobile'),
+                'email' => $this->decrypt($row['email_encrypted'] ?? null, 'member_years.email'),
+                'patrol' => $this->decrypt($row['patrol_encrypted'] ?? null, 'member_years.patrol'),
+                'handicap' => $this->decrypt($row['handicap_encrypted'] ?? null, 'member_years.handicap'),
+                'formation_level' => $row['formation_level'] ?? null,
+                'supplementary_insurance' => $row['supplementary_insurance'] ?? null,
+                'federation_mail_consent' => (bool) ($row['federation_mail_consent'] ?? false),
+                'unit_mail_consent' => (bool) ($row['unit_mail_consent'] ?? false),
+                'is_active' => (bool) ($row['is_active'] ?? false),
+                'leaving' => (bool) ($row['leaving'] ?? false),
+                'leaving_comment' => $this->decrypt($row['leaving_comment_encrypted'] ?? null, 'member_years.leaving_comment'),
+            ];
+        }
+
+        return $years;
+    }
+
+    /**
+     * @param list<int> $memberIds
+     * @return list<array<string, string|null>>
+     */
+    public function memberAddresses(array $memberIds): array
+    {
+        $rows = $this->select(
+            'SELECT a.*, y.label AS year_label FROM member_addresses a
+             JOIN member_years my ON my.id = a.member_year_id JOIN scout_years y ON y.id = my.scout_year_id
+             WHERE my.member_id IN (%s) ORDER BY y.start_date, a.id',
+            $memberIds
+        );
+        $addresses = [];
+        foreach ($rows as $row) {
+            $address = ['year' => (string) $row['year_label'], 'type' => (string) $row['address_type']];
+            foreach (['street', 'number', 'box', 'complement', 'postal_code', 'city', 'country'] as $field) {
+                $address[$field] = $this->decrypt($row[$field . '_encrypted'] ?? null, 'member_addresses.' . $field);
+            }
+            $addresses[] = $address;
+        }
+
+        return $addresses;
+    }
+
+    /**
+     * @param list<int> $memberIds
+     * @return list<array<string, string|int|null>>
+     */
+    public function memberFunctions(array $memberIds): array
+    {
+        return $this->select(
+            'SELECT y.label AS year_label, fn.label AS function_label, s.name AS section_name,
+                    mf.start_date, mf.end_date
+             FROM member_functions mf JOIN member_years my ON my.id = mf.member_year_id
+             JOIN scout_years y ON y.id = my.scout_year_id JOIN functions fn ON fn.id = mf.function_id
+             LEFT JOIN sections s ON s.id = mf.section_id
+             WHERE my.member_id IN (%s) ORDER BY y.start_date, mf.id',
+            $memberIds
+        );
+    }
+
+    /**
+     * @param list<int> $memberIds
+     * @return list<array<string, string|null>>
+     */
+    public function memberEmails(array $memberIds): array
+    {
+        $rows = $this->select(
+            'SELECT email_encrypted, status, confirmed_at, created_at FROM member_emails WHERE member_id IN (%s) ORDER BY id',
+            $memberIds
+        );
+
+        return array_map(fn(array $row): array => [
+            'email' => $this->decrypt($row['email_encrypted'], 'member_emails.email'),
+            'status' => (string) $row['status'],
+            'confirmed_at' => $row['confirmed_at'] ?? null,
+            'created_at' => (string) $row['created_at'],
+        ], $rows);
+    }
+
+    /**
+     * @param list<int> $memberIds
+     * @return list<array<string, string|null>>
+     */
+    public function memberNotes(array $memberIds): array
+    {
+        $rows = $this->select(
+            'SELECT body, created_at, updated_at FROM member_notes WHERE member_id IN (%s) ORDER BY created_at, id',
+            $memberIds
+        );
+
+        return array_map(fn(array $row): array => [
+            'body' => $this->decrypt($row['body'], 'member_notes.body'),
+            'created_at' => (string) $row['created_at'],
+            'updated_at' => $row['updated_at'] ?? null,
+        ], $rows);
+    }
+
+    /**
+     * The notifications sent about these members or to these accounts.
+     *
+     * @param list<int> $memberIds
+     * @param list<int> $accountIds
+     * @return list<array<string, string|null>>
+     */
+    public function notifications(array $memberIds, array $accountIds): array
+    {
+        $conditions = [];
+        $parameters = [];
+        if ($memberIds !== []) {
+            $conditions[] = 'member_id IN (' . self::placeholders($memberIds) . ')';
+            array_push($parameters, ...$memberIds);
+        }
+        if ($accountIds !== []) {
+            $conditions[] = 'user_account_id IN (' . self::placeholders($accountIds) . ')';
+            array_push($parameters, ...$accountIds);
+        }
+        if ($conditions === []) {
+            return [];
+        }
+        $statement = $this->pdo->prepare(
+            'SELECT title, body, created_at, read_at FROM notifications WHERE ' . implode(' OR ', $conditions)
+            . ' ORDER BY created_at, id'
+        );
+        $statement->execute($parameters);
+
+        return array_map(fn(array $row): array => [
+            'title' => $this->decrypt($row['title'], 'notifications.title'),
+            'body' => $this->decrypt($row['body'], 'notifications.body'),
+            'created_at' => (string) $row['created_at'],
+            'read_at' => $row['read_at'] ?? null,
+        ], $statement->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * @param list<int> $accountIds
+     * @return list<array<string, string|int|bool|null>>
+     */
+    public function accounts(array $accountIds): array
+    {
+        $rows = $this->select(
+            'SELECT a.id, a.email_encrypted, a.first_name_encrypted, a.last_name_encrypted, a.password_hash,
+                    a.is_active, a.created_at, a.last_login_at,
+                    (SELECT COUNT(*) FROM webauthn_credentials w WHERE w.user_account_id = a.id) AS passkeys,
+                    (SELECT COUNT(*) FROM device_credentials d WHERE d.user_account_id = a.id) AS devices,
+                    (SELECT COUNT(*) FROM push_subscriptions p WHERE p.user_account_id = a.id) AS push_subscriptions
+             FROM user_accounts a WHERE a.id IN (%s) ORDER BY a.id',
+            $accountIds
+        );
+
+        return array_map(fn(array $row): array => [
+            'email' => $this->decrypt($row['email_encrypted'], 'user_accounts.email'),
+            'first_name' => $this->decrypt($row['first_name_encrypted'] ?? null, 'user_accounts.first_name'),
+            'last_name' => $this->decrypt($row['last_name_encrypted'] ?? null, 'user_accounts.last_name'),
+            'has_password' => ($row['password_hash'] ?? null) !== null,
+            'is_active' => (bool) $row['is_active'],
+            'created_at' => (string) $row['created_at'],
+            'last_login_at' => $row['last_login_at'] ?? null,
+            'passkeys' => (int) $row['passkeys'],
+            'devices' => (int) $row['devices'],
+            'push_subscriptions' => (int) $row['push_subscriptions'],
+        ], $rows);
+    }
+
+    // ── Helpers ────────────────────────────────────────────────────────
+
+    /**
+     * @param list<int|string> $keys
+     * @return array{string, list<int|string>}
+     */
+    private function where(string $kind, array $keys): array
+    {
+        if (!isset(self::TARGETS[$kind])) {
+            throw new \InvalidArgumentException('Unknown kind of core row: ' . $kind);
+        }
+        $in = self::placeholders($keys);
+        $conditions = [];
+        $parameters = [];
+        foreach (self::TARGETS[$kind][1] as $column) {
+            $conditions[] = "{$column} IN ({$in})";
+            array_push($parameters, ...$keys);
+        }
+
+        return [' WHERE ' . implode(' OR ', $conditions), $parameters];
+    }
+
+    /**
+     * @param list<int> $ids
+     * @return list<array<string, mixed>>
+     */
+    private function select(string $sql, array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        $statement = $this->pdo->prepare(sprintf($sql, self::placeholders($ids)));
+        $statement->execute($ids);
+
+        return $statement->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    private function decrypt(mixed $encrypted, string $context): ?string
+    {
+        if ($encrypted === null || $encrypted === '') {
+            return null;
+        }
+        try {
+            return $this->encryption->decrypt((string) $encrypted, $context);
+        } catch (DecryptionException) {
+            return self::UNREADABLE;
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array{id: int, relative_path: string, encrypted: bool, mime_type: string, label: string}
+     */
+    private static function fileRow(array $row, string $label): array
+    {
+        return [
+            'id' => (int) $row['id'],
+            'relative_path' => (string) $row['relative_path'],
+            'encrypted' => (bool) $row['encrypted'],
+            'mime_type' => (string) $row['mime_type'],
+            'label' => $label,
+        ];
+    }
+
+    /** @param array<mixed> $values */
+    private static function placeholders(array $values): string
+    {
+        return implode(',', array_fill(0, count($values), '?'));
+    }
+}

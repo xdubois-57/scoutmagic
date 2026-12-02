@@ -1,0 +1,258 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Core\Privacy;
+
+use Core\Privacy\CoreProvider\CorePersonalDataProvider;
+use Core\Privacy\CoreProvider\CoreProcessingDeclarations;
+use Core\Scheduler\TaskContext;
+
+/**
+ * The RGPD providers, built by the core from the manifests (D4).
+ *
+ * **Two selections, and they differ on purpose** (roadmap IT-02):
+ *
+ * - {@see declarationProviders()} — the core and the ENABLED modules: the
+ *   notice and the register describe what the site does;
+ * - {@see dataProviders()} — the core and EVERY module on disk, enabled or
+ *   not, shown on this installation or not: a disabled module keeps its
+ *   tables (the whole declared schema is migrated, AGENTS.md § Database),
+ *   and a person erased must not survive in one.
+ *
+ * **One list in every composition root, by construction.** The registry is
+ * reached through the scheduler's `TaskContext`
+ * ({@see TaskContext::privacy()}), which `public/scheduler-bootstrap.php`
+ * builds identically for `public/index.php` and `public/cron.php`, handing
+ * it the module manager as {@see ModulePrivacySource}. No module block adds
+ * a line anywhere, so the purge of IT-04, which runs under cron, cannot miss
+ * a provider the page has. `Tests\Core\Privacy\PrivacyCompositionParityTest`
+ * pins it.
+ *
+ * Every provider is instantiated with that `TaskContext` as its sole
+ * constructor argument — connection, encryption, settings, storage path —
+ * the way a task handler is resolved from its manifest. Instantiation is
+ * lazy: nothing is built until a selection is asked for, so the pages that
+ * never touch the RGPD pay nothing.
+ *
+ * Nothing here is silent: a declared class that is missing, does not
+ * implement its interface, throws when built or answers under another
+ * module id, and a manifest that cannot be read, each become a
+ * {@see ProviderFailure}.
+ *
+ * @internal reached through {@see PrivacyOrchestrator} only — a provider
+ *           hands a person's data to the orchestrator and to nobody else
+ */
+final class PrivacyProviderRegistry
+{
+    public const CORE_MODULE_ID = 'core';
+
+    public const CORE_MODULE_NAME = 'Cœur du site';
+
+    /** @var list<ProcessingDeclarationProvider>|null */
+    private ?array $declarationProviders = null;
+
+    /** @var list<ProviderFailure> */
+    private array $declarationFailures = [];
+
+    /** @var list<PersonalDataProvider>|null */
+    private ?array $dataProviders = null;
+
+    /** @var list<ProviderFailure> */
+    private array $dataFailures = [];
+
+    /** @var array<string, string> module id => name */
+    private array $moduleNames = [self::CORE_MODULE_ID => self::CORE_MODULE_NAME];
+
+    /** @var list<ModulePrivacyEntry>|null */
+    private ?array $entries = null;
+
+    /**
+     * @param ModulePrivacySource|null $source null only for a context built
+     *        without one (a test double, a fallback context): only the core
+     *        answers then, and the report says so
+     *        ({@see ProviderFailure::NO_MODULE_SOURCE})
+     * @param ProcessingDeclarationProvider|null $coreDeclarations the core's
+     *        own, built from the context when omitted (tests replace it)
+     * @param PersonalDataProvider|null $coreData likewise
+     */
+    public function __construct(
+        private readonly ?ModulePrivacySource $source,
+        private readonly TaskContext $context,
+        private readonly ?ProcessingDeclarationProvider $coreDeclarations = null,
+        private readonly ?PersonalDataProvider $coreData = null
+    ) {
+    }
+
+    /**
+     * The core's declarations, then each enabled module's, in module id order.
+     *
+     * @return list<ProcessingDeclarationProvider>
+     */
+    public function declarationProviders(): array
+    {
+        if ($this->declarationProviders !== null) {
+            return $this->declarationProviders;
+        }
+
+        $providers = [$this->coreDeclarations ?? new CoreProcessingDeclarations()];
+        $failures = $this->sourceFailures();
+        foreach ($this->entries() as $entry) {
+            if (!$entry->enabled) {
+                continue;
+            }
+            if ($entry->unreadable) {
+                $failures[] = self::unreadable($entry);
+                continue;
+            }
+            if ($entry->declarationsClass === null) {
+                continue;
+            }
+            $provider = $this->instantiate(
+                $entry,
+                $entry->declarationsClass,
+                ProcessingDeclarationProvider::class,
+                $failures
+            );
+            if ($provider instanceof ProcessingDeclarationProvider) {
+                $providers[] = $provider;
+            }
+        }
+
+        $this->declarationFailures = $failures;
+
+        return $this->declarationProviders = $providers;
+    }
+
+    /**
+     * The core's data provider, then every module's on disk, enabled or not.
+     *
+     * @return list<PersonalDataProvider>
+     */
+    public function dataProviders(): array
+    {
+        if ($this->dataProviders !== null) {
+            return $this->dataProviders;
+        }
+
+        $providers = [$this->coreData ?? CorePersonalDataProvider::fromContext($this->context)];
+        $failures = $this->sourceFailures();
+        foreach ($this->entries() as $entry) {
+            if ($entry->unreadable) {
+                $failures[] = self::unreadable($entry);
+                continue;
+            }
+            if ($entry->dataProviderClass === null) {
+                continue;
+            }
+            $provider = $this->instantiate($entry, $entry->dataProviderClass, PersonalDataProvider::class, $failures);
+            if ($provider instanceof PersonalDataProvider) {
+                $providers[] = $provider;
+            }
+        }
+
+        $this->dataFailures = $failures;
+
+        return $this->dataProviders = $providers;
+    }
+
+    /** @return list<ProviderFailure> what {@see declarationProviders()} could not build */
+    public function declarationFailures(): array
+    {
+        $this->declarationProviders();
+
+        return $this->declarationFailures;
+    }
+
+    /** @return list<ProviderFailure> what {@see dataProviders()} could not build */
+    public function dataFailures(): array
+    {
+        $this->dataProviders();
+
+        return $this->dataFailures;
+    }
+
+    /** The name a module's manifest gives it, for the screens; its id when unknown. */
+    public function moduleName(string $moduleId): string
+    {
+        $this->entries();
+
+        return $this->moduleNames[$moduleId] ?? $moduleId;
+    }
+
+    /** @return list<ModulePrivacyEntry> */
+    private function entries(): array
+    {
+        if ($this->entries === null) {
+            $this->entries = $this->source?->modulePrivacyEntries() ?? [];
+            usort(
+                $this->entries,
+                static fn(ModulePrivacyEntry $a, ModulePrivacyEntry $b): int => $a->moduleId <=> $b->moduleId
+            );
+            foreach ($this->entries as $entry) {
+                $this->moduleNames[$entry->moduleId] = $entry->moduleName;
+            }
+        }
+
+        return $this->entries;
+    }
+
+    private static function unreadable(ModulePrivacyEntry $entry): ProviderFailure
+    {
+        return new ProviderFailure($entry->moduleId, $entry->moduleName, ProviderFailure::UNREADABLE_MANIFEST);
+    }
+
+    /** @return list<ProviderFailure> */
+    private function sourceFailures(): array
+    {
+        return $this->source === null
+            ? [new ProviderFailure('*', 'Modules', ProviderFailure::NO_MODULE_SOURCE)]
+            : [];
+    }
+
+    /**
+     * @param class-string<ProcessingDeclarationProvider>|class-string<PersonalDataProvider> $interface
+     * @param list<ProviderFailure> $failures
+     */
+    private function instantiate(
+        ModulePrivacyEntry $entry,
+        string $class,
+        string $interface,
+        array &$failures
+    ): ProcessingDeclarationProvider|PersonalDataProvider|null
+    {
+        if (!class_exists($class)) {
+            $failures[] = new ProviderFailure($entry->moduleId, $entry->moduleName, ProviderFailure::MISSING_CLASS);
+
+            return null;
+        }
+        if (!is_subclass_of($class, $interface)) {
+            $failures[] = new ProviderFailure($entry->moduleId, $entry->moduleName, ProviderFailure::WRONG_INTERFACE);
+
+            return null;
+        }
+        try {
+            $provider = new $class($this->context);
+        } catch (\Throwable $e) {
+            $failures[] = new ProviderFailure(
+                $entry->moduleId,
+                $entry->moduleName,
+                ProviderFailure::CONSTRUCTION_FAILED,
+                $e::class
+            );
+
+            return null;
+        }
+        if ($provider->moduleId() !== $entry->moduleId) {
+            $failures[] = new ProviderFailure($entry->moduleId, $entry->moduleName, ProviderFailure::MODULE_MISMATCH);
+
+            return null;
+        }
+
+        return $provider;
+    }
+}

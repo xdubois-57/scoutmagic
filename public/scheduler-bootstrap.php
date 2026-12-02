@@ -330,7 +330,14 @@ function scoutmagicBootstrapScheduler(
                 new \Core\Mail\Transport\SendCounterRepository($pdo),
                 new \Core\Mail\Transport\LaneChainRepository($pdo)
             )
-        )
+        ),
+        // Where the modules declare their RGPD providers (Core\Privacy,
+        // chantier #1672 IT-02). Here and nowhere else, so a page and a
+        // cron run see the same providers — a provider wired in one root
+        // only is how the export of an access request silently stops
+        // covering a module (§8.17). Pinned by
+        // Tests\Core\Privacy\PrivacyCompositionParityTest.
+        privacySource: $moduleManager
     );
     $runner->setModuleManager($moduleManager);
     $runner->setTaskContext($context);

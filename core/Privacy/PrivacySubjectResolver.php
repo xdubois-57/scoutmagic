@@ -1,0 +1,69 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Core\Privacy;
+
+use Core\Security\EncryptionService;
+
+/**
+ * Builds the {@see PrivacySubject} every provider receives — the core's
+ * job, never a module's (D4).
+ *
+ * Three starting points, matching what a request (IT-10) may name:
+ *
+ * - **a member** — the persistent record and everything merged into it,
+ *   and their name + birth date keys. **No address and no account**: the
+ *   address Desk carries for a child is usually a parent's, and the account
+ *   behind it is the parent's. Erasing a child must not erase their
+ *   parent's account or mail; whether a member's own account goes with
+ *   them is decided by whoever composes the subject — the purge applies D2,
+ *   a request names the account as well — with {@see PrivacySubject::with()};
+ * - **an account** — the account and the address it signs in with;
+ * - **an address** — the address, and the accounts that sign in with it.
+ *   The subject of a third party (a renter, a sender) is only this.
+ */
+final class PrivacySubjectResolver
+{
+    public function __construct(private readonly PrivacySubjectRepository $repository)
+    {
+    }
+
+    /** Null when no member $memberId exists. */
+    public function forMember(int $memberId): ?PrivacySubject
+    {
+        $rootId = $this->repository->persistentMemberId($memberId);
+        if ($rootId === null) {
+            return null;
+        }
+        $memberIds = $this->repository->memberWithAbsorbed($rootId);
+
+        return new PrivacySubject($memberIds, [], [], $this->repository->nameDobKeys($memberIds));
+    }
+
+    /** Null when no account $userAccountId exists. */
+    public function forUserAccount(int $userAccountId): ?PrivacySubject
+    {
+        $email = $this->repository->accountEmail($userAccountId);
+        if ($email === null) {
+            return null;
+        }
+
+        return new PrivacySubject([], [$userAccountId], [$email]);
+    }
+
+    /** Null for an empty address. */
+    public function forEmailAddress(string $email): ?PrivacySubject
+    {
+        $normalized = EncryptionService::normalizeEmailForIndex($email);
+        if ($normalized === '') {
+            return null;
+        }
+
+        return new PrivacySubject([], $this->repository->accountIdsForEmail($normalized), [$normalized]);
+    }
+}
