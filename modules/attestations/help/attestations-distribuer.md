@@ -66,10 +66,10 @@ endroit.
 
 ## Les compteurs d'envoi
 
-**Envoyée** : le message est parti à la dernière adresse que le site connaît
-pour ce membre.
+**Envoyée** : le message est parti vers au moins une adresse actuelle du
+membre (dernière fiche Desk et adresses confirmées).
 
-**Aucune adresse connue** : le site n'a pas d'adresse pour ce membre. Rien
+**Aucune adresse connue** : le membre n'a aucune adresse actuelle. Rien
 n'est parti par e-mail.
 
 **Envoi refusé** : l'adresse existe mais n'a pas fonctionné cette fois. Le
