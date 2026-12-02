@@ -619,9 +619,6 @@ N'existe que sur une installation de test.
 | cache des PDF de section, miniatures de PDF | noms, pages | non | 7 jours (`core/Member/SectionRosterPdfService.php:64`) ; 30 jours (`core/File/PdfThumbnailCache.php:35`) |
 | sauvegardes | tout | chiffrées par un mot de passe généré (`core/Maintenance/Task/AutoBackupHandler.php:125-133`), sauf chez un hébergeur dont libzip ne sait pas chiffrer ; l'en-tête de `core/Maintenance/Task/SendRemoteBackupHandler.php:30-35`, qui dit la sauvegarde planifiée non chiffrée, semble périmé ; le vidage de base séparé : non vérifié | D7 |
 
-SECURITY.md (section 5, « Files on disk ») écrit « Personal data files: encrypted at rest or
-strictly temporary ». Les photos et la galerie contredisent cette phrase : voir section 7.
-
 ---
 
 ## 5. Ce que l'effacement doit traverser (pour l'IT-03 et l'IT-04)
