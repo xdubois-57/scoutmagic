@@ -611,6 +611,199 @@ class NotificationServiceTest extends TestCase
         $this->assertSame([$id1], $progress->attempted);
     }
 
+    // --- keys the library cannot decode (issue #1313) ---
+
+    /** A browser's `auth` secret: 16 octets, unpadded base64url. */
+    private static function validAuthKey(): string
+    {
+        return \Base64Url\Base64Url::encode(str_repeat("\x01", 16));
+    }
+
+    /** A browser's `p256dh` key: an uncompressed point, 65 octets from `0x04`. */
+    private static function validP256dhKey(): string
+    {
+        return \Base64Url\Base64Url::encode("\x04" . str_repeat("\x02", 64));
+    }
+
+    /**
+     * What the library does with a batch holding one device whose keys
+     * cannot be decoded: it prepares the whole batch before sending the
+     * first request, so flush() throws and nothing of the batch leaves.
+     * Queued endpoints are recorded; a flush with a bad one throws, one
+     * without sends every queued device and reports success.
+     *
+     * @param list<string> $badEndpoints
+     * @param list<string> $sent filled with the endpoints that were sent
+     * @param list<string> $queued the library's queue
+     */
+    private function libraryThatCannotDecode(array $badEndpoints, array &$sent, array &$queued): void
+    {
+        $this->webPush->method('queueNotification')
+            ->willReturnCallback(function ($subscription) use (&$queued): void {
+                $queued[] = $subscription->getEndpoint();
+            });
+        $this->webPush->method('flush')->willReturnCallback(
+            function () use (&$queued, &$sent, $badEndpoints): \Generator {
+                $batch = $queued;
+                $queued = [];
+                if (array_intersect($batch, $badEndpoints) !== []) {
+                    throw new \InvalidArgumentException('Invalid data provided');
+                }
+                foreach ($batch as $endpoint) {
+                    $sent[] = $endpoint;
+                    $report = $this->createStub(MessageSentReport::class);
+                    $report->method('getEndpoint')->willReturn($endpoint);
+                    $report->method('isSuccess')->willReturn(true);
+                    yield $report;
+                }
+            }
+        );
+    }
+
+    /** The journal lines of one type, as [context] rows. @return list<array<string, mixed>> */
+    private function journalContexts(string $type): array
+    {
+        $stmt = $this->pdo->prepare('SELECT context FROM event_log WHERE event_type = ?');
+        $stmt->execute([$type]);
+
+        return array_map(
+            static fn (string $json): array => (array) json_decode($json, true),
+            $stmt->fetchAll(\PDO::FETCH_COLUMN)
+        );
+    }
+
+    /**
+     * **One device with undecodable keys no longer takes the batch with
+     * it.** The batch fails, the device whose keys do not decode is found,
+     * counted a failure and journaled — the subscription id and the kind of
+     * error, never a key — and the others are sent in the same run.
+     */
+    public function testADeviceWhoseKeysCannotBeDecodedDoesNotStopTheOthers(): void
+    {
+        $userId = $this->createUserAccount();
+        $bad = $this->subscriptionRepository->create($userId, 'https://93.184.216.34/bad', 'auth1', 'p256dh1');
+        $good = $this->subscriptionRepository->create(
+            $userId,
+            'https://93.184.216.34/good',
+            self::validAuthKey(),
+            self::validP256dhKey()
+        );
+        $notificationId = $this->notificationRepository->create($userId, null, 'core.system', 'A', 'B', null);
+        $sent = [];
+        $queued = [];
+        $this->libraryThatCannotDecode(['https://93.184.216.34/bad'], $sent, $queued);
+
+        $progress = $this->service->sendPushForNotifications([$notificationId], fn() => true);
+
+        $this->assertSame(['https://93.184.216.34/good'], $sent, 'The valid device is sent its push.');
+        $this->assertSame([$notificationId], $progress->attempted);
+        $this->assertSame(1, $this->subscriptionRepository->findById($bad)?->failureCount, 'Counted a failure.');
+        $this->assertSame(0, $this->subscriptionRepository->findById($good)?->failureCount);
+        $this->assertNotNull($this->subscriptionRepository->findById($good)?->lastSuccessAt);
+
+        $contexts = $this->journalContexts('push_subscription_unusable');
+        $this->assertSame([['subscription_id' => $bad, 'error' => \InvalidArgumentException::class]], $contexts);
+        $this->assertSame([], $this->journalContexts('push_flush_failed'));
+        $log = (string) $this->pdo->query('SELECT GROUP_CONCAT(context) FROM event_log')->fetchColumn();
+        foreach (['auth1', 'p256dh1', 'bad', self::validAuthKey()] as $secret) {
+            $this->assertStringNotContainsString($secret, $log, 'No key and no endpoint in the journal.');
+        }
+    }
+
+    /** The device that never works is purged like any other, at the existing threshold. */
+    public function testADeviceWhoseKeysCannotBeDecodedIsPurgedAtTheThreshold(): void
+    {
+        $userId = $this->createUserAccount();
+        $bad = $this->subscriptionRepository->create($userId, 'https://93.184.216.34/bad', 'auth1', 'p256dh1');
+        $this->subscriptionRepository->create(
+            $userId,
+            'https://93.184.216.34/good',
+            self::validAuthKey(),
+            self::validP256dhKey()
+        );
+        $sent = [];
+        $queued = [];
+        $this->libraryThatCannotDecode(['https://93.184.216.34/bad'], $sent, $queued);
+
+        for ($i = 0; $i < PushSubscriptionRepository::FAILURE_THRESHOLD; $i++) {
+            $notificationId = $this->notificationRepository->create($userId, null, 'core.system', 'A', 'B', null);
+            $this->service->sendPushForNotifications([$notificationId], fn() => true);
+        }
+
+        $this->assertNull($this->subscriptionRepository->findById($bad), 'Gone once it has failed often enough.');
+        $this->assertCount(PushSubscriptionRepository::FAILURE_THRESHOLD, $sent, 'The other device got every push.');
+    }
+
+    /** A batch with nothing but a bad device: counted, nothing sent, and not reported as a library failure. */
+    public function testALoneDeviceWithUndecodableKeysIsCountedAndNothingIsSent(): void
+    {
+        $userId = $this->createUserAccount();
+        $bad = $this->subscriptionRepository->create($userId, 'https://93.184.216.34/bad', 'auth1', 'p256dh1');
+        $notificationId = $this->notificationRepository->create($userId, null, 'core.system', 'A', 'B', null);
+        $sent = [];
+        $queued = [];
+        $this->libraryThatCannotDecode(['https://93.184.216.34/bad'], $sent, $queued);
+
+        $this->service->sendPushForNotifications([$notificationId], fn() => true);
+
+        $this->assertSame([], $sent);
+        $this->assertSame(1, $this->subscriptionRepository->findById($bad)?->failureCount);
+        $this->assertCount(1, $this->journalContexts('push_subscription_unusable'));
+        $this->assertSame([], $this->journalContexts('push_flush_failed'));
+    }
+
+    /**
+     * A refusal no device's keys explain is journaled once, with the kind of
+     * error, and nothing is sent again: an exception that is not about a key
+     * must not loop, and no device is blamed for it.
+     */
+    public function testAFailureNoKeyExplainsIsJournaledOnceAndNotRetried(): void
+    {
+        $userId = $this->createUserAccount();
+        $device = $this->subscriptionRepository->create(
+            $userId,
+            'https://93.184.216.34/good',
+            self::validAuthKey(),
+            self::validP256dhKey()
+        );
+        $notificationId = $this->notificationRepository->create($userId, null, 'core.system', 'A', 'B', null);
+        $this->webPush->expects($this->once())->method('flush')
+            ->willReturnCallback(function (): \Generator {
+                throw new \RuntimeException('library refused');
+                yield; // @phpstan-ignore deadCode.unreachable
+            });
+
+        $this->service->sendPushForNotifications([$notificationId], fn() => true);
+
+        $this->assertSame([['error' => \RuntimeException::class]], $this->journalContexts('push_flush_failed'));
+        $this->assertSame([], $this->journalContexts('push_subscription_unusable'));
+        $this->assertSame(0, $this->subscriptionRepository->findById($device)?->failureCount, 'No device is blamed.');
+    }
+
+    /** If the library refuses the second try as well, it is said and left there. */
+    public function testAFailureThatSurvivesTheRetryIsJournaledAndStops(): void
+    {
+        $userId = $this->createUserAccount();
+        $this->subscriptionRepository->create($userId, 'https://93.184.216.34/bad', 'auth1', 'p256dh1');
+        $this->subscriptionRepository->create(
+            $userId,
+            'https://93.184.216.34/good',
+            self::validAuthKey(),
+            self::validP256dhKey()
+        );
+        $notificationId = $this->notificationRepository->create($userId, null, 'core.system', 'A', 'B', null);
+        $this->webPush->expects($this->exactly(2))->method('flush')
+            ->willReturnCallback(function (): \Generator {
+                throw new \RuntimeException('library refused');
+                yield; // @phpstan-ignore deadCode.unreachable
+            });
+
+        $this->service->sendPushForNotifications([$notificationId], fn() => true);
+
+        $this->assertCount(1, $this->journalContexts('push_subscription_unusable'));
+        $this->assertSame([['error' => \RuntimeException::class]], $this->journalContexts('push_flush_failed'));
+    }
+
     public function testFlushMarksAnExpiredSubscriptionDeleted(): void
     {
         $userId = $this->createUserAccount();
