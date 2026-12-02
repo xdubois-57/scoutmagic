@@ -530,6 +530,21 @@ class MailSandboxPageTest extends TestCase
         $this->assertStringNotContainsString('Ce message ne comporte pas de partie HTML.', $body);
     }
 
+    /**
+     * `"0"` is a body like any other: PHP and Twig call it false, and a page
+     * that tested the body for truth would report it as missing (issue #1243).
+     */
+    public function testABodyThatIsJustZeroIsShownNotReportedMissing(): void
+    {
+        $id = $this->capture('[25SV] Convocation', 'chef@example.be', '2026-03-01 09:00:00', html: '0', text: '0');
+
+        $body = $this->detail($id);
+
+        $this->assertStringNotContainsString('introuvable sur le disque', $body);
+        $this->assertStringNotContainsString('Ce message ne comporte pas de partie', $body);
+        $this->assertStringContainsString('<pre class="mb-0 small overflow-x-auto" style="white-space:pre-wrap;">0</pre>', $body);
+    }
+
     public function testAMessageCapturedWithoutATextHalfStillSaysItHasNone(): void
     {
         $id = $this->capture('[25SV] Convocation', 'chef@example.be', '2026-03-01 09:00:00', html: '<p>Bonjour</p>');

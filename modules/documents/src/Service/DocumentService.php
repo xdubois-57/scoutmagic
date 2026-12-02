@@ -554,7 +554,7 @@ class DocumentService
             if ($compressed === null || strlen($compressed) >= strlen($content)) {
                 return;
             }
-            if (@file_put_contents($path, $compressed) === false) {
+            if (!AtomicFileReplacer::replace($path, $compressed)) {
                 return;
             }
             try {
@@ -578,7 +578,9 @@ class DocumentService
      */
     private function undoCompression(int $fileId, string $path, string $original, \Throwable $cause): void
     {
-        $restored = @file_put_contents($path, $original) !== false;
+        // Atomically: a larger original that does not fit must not truncate
+        // the valid compressed file it was meant to replace.
+        $restored = AtomicFileReplacer::replace($path, $original);
 
         try {
             $this->journalService->log(
