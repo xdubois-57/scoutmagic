@@ -121,7 +121,7 @@ that `ci.yml` calls — which is why a pull request shows them as
 
 | CI job | Its distinguishing command |
 |---|---|
-| `Checks / test` | `vendor/bin/phpstan analyse --memory-limit=512M`, then `vendor/bin/phpunit --coverage-clover coverage.xml --log-junit phpunit-report.xml` |
+| `Checks / test` | `vendor/bin/phpstan analyse --memory-limit=1G`, then `vendor/bin/phpunit --coverage-clover coverage.xml --log-junit phpunit-report.xml` |
 | `Checks / database-mariadb (ubuntu-24.04)`, `Checks / database-mariadb (ubuntu-26.04)` | `vendor/bin/phpunit --log-junit phpunit-mariadb.xml` against a MariaDB 10.11 reachable through `TEST_DB_*`, on the named runner image |
 | `Checks / javascript-tests` | `npm run typecheck`, then `npm run test:coverage` |
 | `Checks / End-to-end (browser)` | `E2E_COVERAGE=1 npm run e2e` |
