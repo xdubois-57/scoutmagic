@@ -21,6 +21,7 @@ use Modules\Fees\FeeTariff;
 use Modules\Fees\Invoice\InvoiceParser;
 use Modules\Fees\Invoice\InvoiceReader;
 use Modules\Fees\Repository\FeesImportRepository;
+use Modules\Fees\Repository\HouseholdDetailRepository;
 use Modules\Fees\Repository\InvoiceMemberMatchRepository;
 use Modules\Fees\Service\InvoiceImportService;
 use Modules\Fees\Service\InvoiceSeasonService;
@@ -39,10 +40,27 @@ final class InvoiceVerificationPresentationTest extends TestCase
     private InvoiceVerificationFixture $fixture;
     private InvoiceReportController $reportController;
     private InvoiceController $listController;
+    private int $nameReads = 0;
 
     protected function setUp(): void
     {
         $fixture = $this->fixture = new InvoiceVerificationFixture();
+        $fixture->names = new class (
+            $fixture->pdo,
+            new EncryptionService(str_repeat('e', 32), str_repeat('b', 32)),
+            function (): void { ++$this->nameReads; }
+        ) extends HouseholdDetailRepository {
+            public function __construct(\PDO $pdo, EncryptionService $encryption, private \Closure $onRead)
+            {
+                parent::__construct($pdo, $encryption);
+            }
+
+            public function findNamesByMemberId(array $memberIds, int $scoutYearId): array
+            {
+                ($this->onRead)();
+                return parent::findNamesByMemberId($memberIds, $scoutYearId);
+            }
+        };
         $settings = new SettingService(new SettingRepository($fixture->pdo));
         foreach ([ScoutYearResolver::SETTING_PUBLIC_YEAR, ScoutYearResolver::SETTING_STAFF_YEAR] as $key) {
             $settings->register($key, '0', 'number', 'Année fictive', 'Test', null, '^[0-9]+$', null, false);
@@ -138,6 +156,47 @@ final class InvoiceVerificationPresentationTest extends TestCase
             $document->querySelector('#fees-conforming-lines') !== null,
             str_contains($body, 'Prix de référence non confirmé pour cette année scoute'),
             str_contains($body, 'Vérification partielle'),
+        ]);
+    }
+
+    /** @return iterable<string, array{bool, bool, string, int}> */
+    public static function nominalListStates(): iterable
+    {
+        yield 'known nominal error without line checks' => [false, false, 'Vérification partielle', 1];
+        yield 'informational departure with complete checks' => [true, true, 'Conforme', 0];
+        yield 'informational departure without line checks' => [true, false, 'Non vérifiable', 0];
+    }
+
+    #[DataProvider('nominalListStates')]
+    public function testTheListKeepsNominalFindingsWithoutReadingNamesNeededOnlyByDetailAndExport(
+        bool $leaving,
+        bool $knownReference,
+        string $status,
+        int $errors
+    ): void {
+        $fixture = $this->fixture;
+        $member = $fixture->member(sectionId: $leaving ? 0 : $fixture->otherSectionId, leaving: $leaving);
+        $invoice = $fixture->invoice([
+            $fixture->line($knownReference ? 'COT_NORM' : 'FICTIF_INCONNU', 4100, [$member]),
+        ]);
+        $list = (string) $this->listController->index($this->request('/admin/fees/factures'), [])->getBody();
+        $listNameReads = $this->nameReads;
+        $document = \Dom\HTMLDocument::createFromString($list, LIBXML_NOERROR);
+        $badge = $document->querySelector('tbody .badge');
+        $this->reportController->show($this->request(), ['id' => (string) $invoice->id]);
+        $lineNameReads = $this->nameReads;
+        $detail = (string) $this->reportController->show(
+            new Request('GET', '/admin/fees/factures/' . $invoice->id, ['vue' => 'nominatif'], [], [], []),
+            ['id' => (string) $invoice->id]
+        )->getBody();
+        $detailNameReads = $this->nameReads;
+        $workbook = $this->workbook($invoice->id);
+
+        self::assertSame([0, 0, $status, $errors > 0, false, 1, true, 2, 'EssaiA FictifA', (string) $errors], [
+            $listNameReads, $lineNameReads, trim($badge?->textContent ?? ''), str_contains($list, '1 écart(s) constaté(s)'),
+            str_contains(mb_strtolower($list), 'essaia'), $detailNameReads,
+            str_contains(mb_strtolower($detail), 'essaia fictifa'), $this->nameReads,
+            $workbook->getSheet(1)->getCell('B2')->getValue(), $workbook->getSheet(2)->getCell('B2')->getValue(),
         ]);
     }
 

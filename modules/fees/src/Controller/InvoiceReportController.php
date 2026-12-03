@@ -85,7 +85,7 @@ class InvoiceReportController extends AbstractController
             $view = 'lignes';
         }
 
-        $report = $this->verification->report($invoice);
+        $report = $this->verification->report($invoice, includeNames: $view === 'nominatif');
         $lines = $report->lines;
         $discrepancies = $report->nominativeDiscrepancies;
 

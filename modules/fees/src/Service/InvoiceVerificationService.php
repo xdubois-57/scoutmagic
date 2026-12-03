@@ -55,8 +55,8 @@ class InvoiceVerificationService
         return $this->reconstitutedFor($this->context($invoice));
     }
 
-    /** All production views consume this one read, including its limits. */
-    public function report(StoredInvoice $invoice): InvoiceVerificationReport
+    /** Shared checks and limits; decrypt names only for views that display them. */
+    public function report(StoredInvoice $invoice, bool $includeNames = true): InvoiceVerificationReport
     {
         $context = $this->context($invoice);
         $lines = $this->reconstitutedFor($context);
@@ -65,9 +65,11 @@ class InvoiceVerificationService
             $limits = array_merge($limits, array_filter([$line->quantityLimitLabel(), $line->priceLimitLabel()]));
         }
 
+        $discrepancies = $this->nominativeFor($context);
+
         return new InvoiceVerificationReport(
             $lines,
-            $this->nominativeFor($invoice, $context),
+            $includeNames ? $this->withNames($discrepancies, $invoice->scoutYearId) : $discrepancies,
             $unmatched,
             $unnamed,
             array_values(array_unique($limits))
@@ -242,11 +244,11 @@ class InvoiceVerificationService
     /** @return list<NominativeDiscrepancy> */
     public function nominativeDiscrepancies(StoredInvoice $invoice): array
     {
-        return $this->nominativeFor($invoice, $this->context($invoice));
+        return $this->withNames($this->nominativeFor($this->context($invoice)), $invoice->scoutYearId);
     }
 
     /** @return list<NominativeDiscrepancy> */
-    private function nominativeFor(StoredInvoice $invoice, InvoiceVerificationContext $context): array
+    private function nominativeFor(InvoiceVerificationContext $context): array
     {
         if ($context->members === null) {
             return [];
@@ -332,7 +334,7 @@ class InvoiceVerificationService
             );
         }
 
-        return $this->withNames($found, $invoice->scoutYearId);
+        return $found;
     }
 
     /**
