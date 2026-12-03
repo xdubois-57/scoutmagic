@@ -47,6 +47,21 @@ class SendResponseDigestHandler implements TaskHandlerInterface
     {
         $pdo = $context->connection->getPdo();
 
+        try {
+            $this->sendPendingDigests($pdo, $context);
+        } finally {
+            // In a `finally`: a pass that threw — the templates, the
+            // database, a send nobody caught — must not be a chain that
+            // stops (issue #1446). Every other recurring task of the
+            // application does the same; an unrescheduled digest is a unit
+            // that stops hearing about its registrations, and nothing says so.
+            $schedulerService = new SchedulerService(new SchedulerRepository($pdo));
+            $schedulerService->rearm('news', self::TASK_KEY, self::REFERENCE, new \DateTimeImmutable('+1 day'));
+        }
+    }
+
+    private function sendPendingDigests(\PDO $pdo, TaskContext $context): void
+    {
         $twig = TwigFactory::create(
             dirname(__DIR__, 4) . '/core/View/templates',
             false,
@@ -74,12 +89,10 @@ class SendResponseDigestHandler implements TaskHandlerInterface
                 $context->journal
             ),
             (string) ($context->settings->get('site_name') ?: 'Unité scoute'),
-            (string) ($context->settings->get('base_url') ?: '')
+            (string) ($context->settings->get('base_url') ?: ''),
+            $context->journal
         );
 
         $digestService->sendPendingDigests();
-
-        $schedulerService = new SchedulerService(new SchedulerRepository($pdo));
-        $schedulerService->rearm('news', self::TASK_KEY, self::REFERENCE, new \DateTimeImmutable('+1 day'));
     }
 }

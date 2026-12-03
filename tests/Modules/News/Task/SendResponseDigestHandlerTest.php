@@ -96,4 +96,49 @@ class SendResponseDigestHandlerTest extends TestCase
         $handler = new SendResponseDigestHandler();
         $handler->handle([], $this->buildContext($mailService));
     }
+
+    /**
+     * **The chain is re-armed whatever the pass does** (issue #1446): the
+     * re-arm used to follow the call, so a pass that threw never queued
+     * tomorrow's, and the digest stopped until somebody opened the
+     * management page. A pass that fails here for a reason that is not a
+     * refused send — the settings table is gone — still queues the next one,
+     * and the failure still reaches the scheduler, which records it.
+     */
+    public function testTheChainIsRearmedEvenWhenThePassThrows(): void
+    {
+        $this->pdo->exec('DROP TABLE settings');
+        $mailService = $this->createMock(MailService::class);
+        $mailService->expects($this->never())->method('send');
+
+        try {
+            (new SendResponseDigestHandler())->handle([], $this->buildContext($mailService));
+            $this->fail('The failure of the pass must reach the scheduler.');
+        } catch (\PDOException) {
+            // expected
+        }
+
+        $scheduled = (new SchedulerService(new SchedulerRepository($this->pdo)))
+            ->find('news', 'send_response_digest', SendResponseDigestHandler::REFERENCE);
+        $this->assertNotNull($scheduled, 'Tomorrow\'s digest is queued all the same.');
+    }
+
+    /** A refused send does not make the pass fail, and the chain goes on. */
+    public function testARefusedSendIsJournaledAndTheChainGoesOn(): void
+    {
+        (new FormResponseRepository($this->pdo, $this->encryption))->create($this->formId, null, null, 'parent@test.com', [], null, null);
+        $mailService = $this->createMock(MailService::class);
+        $mailService->expects($this->once())->method('send')
+            ->with($this->identicalTo('resume@unite.test'))
+            ->willThrowException(new \Core\Mail\MailException('refused'));
+
+        (new SendResponseDigestHandler())->handle([], $this->buildContext($mailService));
+
+        $failed = (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'digest_email_failed'")->fetchColumn();
+        $this->assertSame(1, $failed);
+        $this->assertNotNull(
+            (new SchedulerService(new SchedulerRepository($this->pdo)))
+                ->find('news', 'send_response_digest', SendResponseDigestHandler::REFERENCE)
+        );
+    }
 }
