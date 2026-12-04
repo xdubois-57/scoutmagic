@@ -10,8 +10,8 @@ reprend le contenu utile. Elle ferme aussi **#616** en chemin. Voir « Clôture 
 Relevé sur `main` `3fb9002`.
 
 **Limite.** L'analyse juridique de ce fichier vient d'une revue du code et des textes, pas d'un
-juriste. Les points de la section « À faire valider » sont à confirmer, par exemple auprès de la
-fédération, avant la publication de la notice (IT-05).
+juriste. Les « Points juridiques à faire valider » sont à confirmer, par exemple auprès de la
+fédération, avant qu'une unité publie la notice en production ; ils ne bloquent pas les itérations.
 
 ---
 
@@ -189,15 +189,43 @@ le code contredit, **mets-les à jour dans la même PR**.
   internes seulement (ARCHITECTURE.md §8.6). Cela vaut d'autant plus pour une demande d'effacement.
 - Un problème réel que tu décides de ne pas corriger devient une issue GitHub, jamais un
   commentaire de PR.
-- Tu avances seul, sauf aux deux points d'arrêt marqués **Validation du mainteneur** (IT-01 et
-  IT-05).
+- Tu avances seul : les itérations s'enchaînent **sans attendre le mainteneur**. L'IT-01 et l'IT-05
+  se terminent par un **compte rendu au mainteneur**, qui n'est pas bloquant. Seule une ambiguïté
+  réelle (un choix que ni ce fichier ni le code ne tranche, et qui change ce que les familles voient
+  ou ce qui est effacé) lui est posée ; elle porte une réponse par défaut, appliquée tant qu'il ne
+  dit rien. Là où ce fichier propose une valeur, prends-la.
 
 ---
 
 ## IT-01 — Inventaire et analyse
 
 **Aucun code.** Le livrable est un document, `docs/privacy/inventory.md`, et une mise à jour de ce
-fichier. **Validation du mainteneur avant l'IT-02.**
+fichier. **Compte rendu au mainteneur**, non bloquant : l'IT-02 démarre sur les décisions de
+l'inventaire, et les ambiguïtés de sa section 6 s'appliquent avec leur réponse par défaut.
+
+### Résultat (livré)
+
+`docs/privacy/inventory.md` tient l'inventaire table par table, les fichiers hors base, et les
+décisions D1 à D8 que les itérations suivantes appliquent :
+
+- **D1** — Un ancien membre n'a plus de ligne `member_years` dans une année scoute non terminée ; le
+  délai part de la `end_date` de sa dernière année. Le marquage de départ n'est qu'une prévision.
+- **D2** — 5 ans, réglage du cœur `privacy_former_member_retention_years`, retombée sur 5 si la
+  valeur est illisible. Un compte vit tant qu'une fiche conservée porte son adresse (ou qu'il est
+  superadmin), sinon 5 ans après sa dernière connexion.
+- **D3** — Trois comptages agrégés par année scoute (effectifs, pyramide, ancienneté), seuil de 5,
+  une case trop petite fusionnée dans son niveau supérieur.
+- **D4** — Deux interfaces (décrire ; fournir et effacer), déclarées dans `module.json` et
+  instanciées par le cœur.
+- **D5** — Demandes closes gardées 3 ans.
+- **D6** — Le journal n'est pas réécrit ; il s'éteint à sa propre durée.
+- **D7** — Les sauvegardes se comptent en exemplaires ; l'IT-04 rejoue les effacements après une
+  restauration.
+- **D8** — Pas de durée nouvelle pour ce qui part avec la personne.
+
+Hypothèses corrigées par l'inventaire : Finances conserve **5** ans et non 7 ; un compte n'est
+**jamais** supprimé aujourd'hui ; les réponses de réinscription n'ont aucune durée ; la suppression
+d'un créateur de groupe emporte tout le groupe (`modules/groups/schema.sql:99`).
 
 ### À faire
 
@@ -250,7 +278,8 @@ Et, en propre :
 
 ### À faire
 
-- Un contrat dans `core/Module/`, sur le modèle de `SubProcessorProvider`, avec trois capacités :
+- Un contrat sur le modèle de `SubProcessorProvider` et de `MemberMergeListener`, avec trois
+  capacités :
   1. **décrire ses traitements** : nom, finalité, personnes concernées, catégories de données,
      source, destinataires, base légale, règle de conservation, sous-traitants, et le chemin de son
      fichier `PRIVACY.md` ;
@@ -258,7 +287,13 @@ Et, en propre :
      des blocs lisibles et des données structurées, plus les fichiers concernés ;
   3. **effacer ou anonymiser** : d'abord un **aperçu** (ce qui sera supprimé, anonymisé, conservé,
      avec le nombre de lignes et la raison), puis l'exécution dans la transaction du cœur.
-- La forme exacte (une interface ou trois) est celle retenue à l'IT-01.
+- **Forme retenue à l'IT-01 (inventaire, D4) : deux interfaces** dans `Core\Privacy` —
+  `ProcessingDeclarationProvider` (capacité 1, modules actifs) et `PersonalDataProvider`
+  (capacités 2 et 3 : `export()`, `erasurePreview()`, `erase()`, tous les modules du dépôt). Le
+  sujet (`PrivacySubject` : membres, fiches absorbées comprises, comptes, index d'adresse, clé nom +
+  naissance) est construit par le cœur. Une ligne d'aperçu peut avoir un compte `null` (« non
+  dénombrable ») et une échéance. Les références métier qu'un module supprime circulent par
+  `ErasureContext`, pour qu'`inbound_mail` efface le courrier rattaché même éteint.
 - Un orchestrateur du cœur, `Core\Privacy\…`, qui interroge les fournisseurs et assemble les
   résultats. **Deux sélections distinctes** : la notice et le registre ne montrent que les modules
   **actifs** ; la copie des données et l'effacement interrogent **tous les modules installés**,
@@ -272,7 +307,11 @@ Et, en propre :
 
 - **Le contrat est enregistré dans les deux racines de composition.** La purge de l'IT-04 tourne
   par le cron : un fournisseur enregistré seulement dans `public/index.php` y serait absent, sans
-  erreur. Un test de parité compare les fournisseurs vus par la page et par la tâche.
+  erreur. Précisé à l'IT-01 : le module **déclare** sa classe dans `module.json`, comme ses
+  gestionnaires de tâches, et le cœur l'instancie dans les deux racines avec un contexte du type
+  `TaskContext`. La liste est la même partout par construction, et un module désactivé, qui n'a pas
+  de bloc dans la racine, répond quand même. Le test de parité vérifie que chaque classe déclarée
+  implémente l'interface.
 - La description des traitements est **statique** pour un module donné ; seuls les sous-traitants
   dépendent de la configuration, et ils restent déclarés par `SubProcessorProvider`.
 - Un fournisseur ne rend jamais une donnée à un appelant qui n'est pas l'orchestrateur du cœur, et
@@ -293,7 +332,7 @@ Et, en propre :
 ### À faire
 
 - Chaque module qui détient des données personnelles implémente le contrat, d'après l'inventaire
-  validé à l'IT-01.
+  établi à l'IT-01 (`docs/privacy/inventory.md`).
 - Un test d'architecture : tout module dont le `schema.sql` contient une colonne chiffrée, ou une
   référence à un membre ou à un compte, a un fournisseur ; sinon il figure dans une liste
   d'exceptions commentées.
@@ -311,7 +350,13 @@ Et, en propre :
 ### Pièges
 
 - `inbound_mail`, `rental`, `registration`, `mass_mail` : les données d'un tiers qui n'est ni
-  membre ni compte. Le sujet d'une demande peut n'être qu'une adresse.
+  membre ni compte. Le sujet d'une demande peut n'être qu'une adresse. S'y ajoutent `camps`
+  (contacts de propriétaires), `news` (répondants d'un formulaire) et, sur l'installation du
+  mainteneur, `support_dashboard`.
+- **Des clés sans cascade bloquent la suppression** d'un membre ou d'un compte ; l'inventaire
+  (section 5) les liste. Trois demandent un changement de schéma dans cette itération :
+  `finance_campaign_rows.member_id`, `gallery_albums.created_by`, `news_articles.created_by`, toutes
+  `NOT NULL`.
 - Un contenu libre (message d'un groupe, commentaire d'une rétro) peut nommer quelqu'un d'autre.
   Le fournisseur rend le contenu ; c'est la relecture de l'IT-11 qui protège les tiers.
 
@@ -329,8 +374,14 @@ Reprend #1471 et le moteur de #740.
   l'effacement, avec le seuil fixé à l'IT-01.
 - La **purge automatique** : une tâche du cœur, déclarée dans `CoreTaskHandlers::all()`, amorcée
   par les deux racines de composition, réarmée dans un `finally`. Elle efface les anciens membres
-  au-delà de la durée réglée.
-- Le réglage de durée, numérique, borné (jamais zéro), dans la page Paramètres.
+  au-delà de la durée réglée, au sens de l'inventaire (D1) : plus aucune ligne `member_years` dans
+  une année non terminée, délai compté depuis la `end_date` de la dernière année. Elle efface aussi
+  les comptes selon D2.
+- Le réglage de durée, `privacy_former_member_retention_years`, numérique, 5 par défaut, borné
+  (jamais zéro), dans la page Paramètres.
+- La **liste des effacements** (identifiants internes, date, origine, aucun nom), gardée à travers
+  une restauration comme `RestoreStateSnapshot` garde le journal, et **rejouée après une
+  restauration** (inventaire, D7).
 - Un **aperçu avant la première exécution** : la purge ne tourne pas tant que le superadmin n'a pas
   vu et confirmé ce que le premier passage effacera. Un point d'attention l'y invite.
 - L'aide, et ARCHITECTURE.md.
@@ -358,7 +409,14 @@ Reprend #1471 et le moteur de #740.
   passage suivant.** Elle doit retomber sur la valeur par défaut, jamais sur zéro : c'est le défaut
   que #1442 a corrigé pour Finances.
 - **`ON DELETE CASCADE`** peut emporter plus que prévu. Chaque cascade touchée a son test sur le
-  moteur de production.
+  moteur de production. Le cas relevé à l'IT-01 : `discussion_groups.created_by_member_id`
+  (`modules/groups/schema.sql:99`) supprime tout un groupe, messages des autres compris, avec son
+  créateur ; la colonne est mise à `NULL` avant.
+- **Les cascades vers `files`** (`files.owner_member_id`, `user_account_photos`) suppriment la ligne
+  et laissent le fichier sur le disque : les fichiers sont notés avant la suppression.
+- **Les agrégats** (inventaire, D3) sont calculés avant la suppression : genre et date de naissance
+  n'existent plus après. Les pages de statistiques d'une année passée les additionnent aux comptages
+  vivants.
 - **Les fichiers chiffrés ne se suppriment pas dans la transaction.** Un fichier supprimé avant un
   rollback laisserait une ligne restaurée qui pointe dans le vide. La transaction supprime les
   lignes et **note les fichiers à supprimer** ; ils le sont après le commit. Une suppression de
@@ -372,7 +430,8 @@ Reprend #1471 et le moteur de #740.
 
 ## IT-05 — La notice courte
 
-**Validation du mainteneur** sur les points « À faire valider » avant la fusion.
+**Compte rendu au mainteneur**, non bloquant : la PR rappelle les « Points juridiques à faire
+valider » plus bas, qui restent à confirmer avant qu'une unité publie la notice en production.
 
 ### À faire
 
@@ -596,7 +655,8 @@ Reprend les IT-01 à IT-03 de l'ancienne roadmap « acceptations », reformulée
 
 - Le contenu d'une demande est chiffré au repos.
 - Une demande de rectification renvoie aux écrans existants et à Desk ; elle n'a pas d'outil propre.
-- Rétention des demandes closes : la durée fixée à l'IT-01, pour pouvoir prouver qu'on a répondu.
+- Rétention des demandes closes : **3 ans après la clôture**, sans réglage (inventaire, D5), pour
+  pouvoir prouver qu'on a répondu.
 
 ### Journal
 
@@ -659,11 +719,11 @@ Reprend les IT-01 à IT-03 de l'ancienne roadmap « acceptations », reformulée
 
 | # | Itération | Schéma | Risque |
 |---|---|---|---|
-| IT-01 | Inventaire et analyse | — | décisions ; **validation du mainteneur** |
+| IT-01 | Inventaire et analyse | — | décisions ; compte rendu au mainteneur |
 | IT-02 | Contrat RGPD des modules | — | moyen : la forme engage 28 modules |
-| IT-03 | Les modules répondent | — | volume |
+| IT-03 | Les modules répondent | trois colonnes rendues nullables | volume |
 | IT-04 | Effacement et purge | agrégats, réglage | **élevé : suppression de données** |
-| IT-05 | Notice courte | — | moyen : 280 assertions à déplacer ; **validation du mainteneur** |
+| IT-05 | Notice courte | — | moyen : 280 assertions à déplacer ; compte rendu au mainteneur |
 | IT-06 | Versions et prise de connaissance | deux tables, `magic_links` | moyen : touche la connexion de tous |
 | IT-07 | Espace RGPD et IA | réglages | faible |
 | IT-08 | Registre | deux tables | faible |
@@ -680,22 +740,31 @@ pas ; effacées sur demande ».
 
 ---
 
-## À faire valider avant la fusion de l'IT-05
+## Points juridiques à faire valider
+
+Rappelés dans le compte rendu de l'IT-05. Ils ne bloquent pas les itérations ; ils sont à confirmer
+avant qu'une unité publie la notice en production.
 
 1. Le statut de l'unité (association de fait ou ASBL) et son rapport à la fédération pour les
-   données venues de Desk : responsables distincts, ou conjoints au sens de l'article 26.
+   données venues de Desk : responsables distincts, ou conjoints au sens de l'article 26. Il décide
+   aussi de la durée des pièces comptables (5 ans par défaut pour Finances, 7 pour Locations).
 2. La base légale des photos, au regard de ce que la fédération fait signer.
 3. Qu'aucun refus d'inscription n'est automatique (`AutomaticAcceptancePolicy` n'accepte que).
 4. L'âge de 13 ans pour la création d'un compte par un enfant (loi du 30 juillet 2018, article 7).
 5. Une relecture d'ensemble par un juriste ou par la fédération, qui a peut-être un modèle pour
    ses unités.
+6. La base du traitement du handicap reçu de Desk (`member_years.handicap_encrypted`), donnée de
+   santé au sens de l'article 9, reçue sans consentement recueilli par le site.
+7. La justification des 5 ans après le départ : la page actuelle invoque la prescription en
+   responsabilité civile, qui pour un mineur ne court en principe qu'à sa majorité.
 
 ---
 
 ## Texte de départ de la notice
 
 Les passages entre crochets sont remplis par le site. Une ligne marquée « si actif » n'apparaît que
-si le module l'est. Les durées sont celles de la page actuelle : l'IT-01 les recoupe une à une.
+si le module l'est. Les durées ont été recoupées une à une à l'IT-01 (`docs/privacy/inventory.md`,
+section 8) ; le tableau de la section 8 ci-dessous en tient compte.
 
 > **Protection de vos données personnelles**
 > *Dernière mise à jour : [date de la version]*
@@ -761,16 +830,23 @@ si le module l'est. Les durées sont celles de la page actuelle : l'IT-01 les re
 >
 > | Données | Durée |
 > |---|---|
-> | Fiche d'un membre | Tant qu'il est membre, puis [durée réglée] après son départ ; elle est alors effacée, et seules des statistiques anonymes sont gardées, hors les pièces comptables citées plus bas |
-> | Compte | Tant qu'il est utilisé ; supprimé sur demande |
-> | Demande d'inscription (si actif) | 2 ans |
-> | Fiche santé (si actif) | 18 mois sans usage, ou dès que vous l'effacez |
-> | Pièces comptables, locations (si actif) | 7 ans après la clôture de l'exercice |
-> | Messages et discussions (si actif) | 24 mois après la dernière activité |
-> | Photos des activités (si actif) | [règle déclarée par le module] |
-> | Journal de sécurité | 2 ans |
-> | Liens de connexion | 15 minutes |
-> | Sauvegardes | [durée de rétention des sauvegardes] ; une donnée effacée y subsiste jusque-là |
+> | Fiche d'un membre | Tant qu'il est membre, puis [durée réglée] après la fin de sa dernière année scoute ; elle est alors effacée, et seules des statistiques anonymes sont gardées, hors les pièces comptables citées plus bas |
+> | Compte | Tant qu'une fiche de membre conservée porte son adresse ; sinon [durée réglée] après la dernière connexion ; supprimé sur demande. Le compte d'un administrateur du site est gardé tant qu'il a ce rôle |
+> | Demande d'inscription (si actif) | [durée réglée] après sa clôture |
+> | Fiche santé (si actif) | [durée réglée] sans usage, ou dès que vous l'effacez |
+> | Comptes et justificatifs (si actif) | [durée réglée] après la clôture de l'exercice |
+> | Locations (si actif) | [durée réglée] après la clôture de l'exercice du séjour |
+> | Messages des groupes de discussion (si actif) | [durée réglée] après la dernière activité, sauf message épinglé |
+> | Photos des activités (si actif) | Tant que l'unité ne les supprime pas ; retirées sur demande |
+> | Journal de sécurité | [durée réglée] ; il contient l'adresse IP |
+> | Liens de connexion | Valables 15 minutes ; leur trace est supprimée par la purge quotidienne, au plus tard le surlendemain |
+> | Sauvegardes | Quelques exemplaires, remplacés au fil des nouvelles sauvegardes ; une donnée effacée peut y subsister jusqu'au remplacement de la dernière qui la contient |
+>
+> Valeurs par défaut aujourd'hui : fiche d'un membre et compte, 5 ans ; demande d'inscription,
+> 2 ans ; fiche santé, 18 mois ; comptes et justificatifs, 5 ans ; locations, 7 ans ; messages des
+> groupes, 24 mois ; journal de sécurité, 2 ans. Aucune « [durée réglée] » n'est recopiée : celles
+> du cœur (fiche, compte, journal) sont lues dans les réglages du cœur, celles d'un module dans sa
+> déclaration (IT-02) et son réglage.
 >
 > **9. Décisions automatisées**
 > Si l'unité l'active, le site peut accepter automatiquement une demande d'inscription qui remplit
