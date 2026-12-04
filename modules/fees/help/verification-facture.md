@@ -23,6 +23,9 @@ indique une vérification complète avec différences.
 n'est possible et qu'aucun écart certain n'est établi.
 Zéro écart ne prouve pas une conformité.
 
+Les compteurs distinguent les lignes en écart et les constats nominatifs.
+Une même situation peut figurer dans les deux onglets.
+
 ## Lignes reconstituées : combien et à quel prix ?
 
 Les quantités utilisent les tarifs Desk figés : Normale, Couple, Familiale

@@ -25,13 +25,23 @@ final readonly class InvoiceVerificationReport
     ) {
     }
 
+    /** Diagnostic cardinality for zero/non-zero status; findings can share a cause. */
     public function errorCount(): int
     {
-        return count(array_filter($this->lines, static fn(ReconstitutedLine $line): bool => $line->hasDiscrepancy()))
-            + count(array_filter(
-                $this->nominativeDiscrepancies,
-                static fn(NominativeDiscrepancy $item): bool => !$item->isInformation()
-            ));
+        return $this->lineDiscrepancyCount() + $this->nominativeDiscrepancyCount();
+    }
+
+    public function lineDiscrepancyCount(): int
+    {
+        return count(array_filter($this->lines, static fn(ReconstitutedLine $line): bool => $line->hasDiscrepancy()));
+    }
+
+    public function nominativeDiscrepancyCount(): int
+    {
+        return count(array_filter(
+            $this->nominativeDiscrepancies,
+            static fn(NominativeDiscrepancy $item): bool => !$item->isInformation()
+        ));
     }
 
     public function checkedCount(): int

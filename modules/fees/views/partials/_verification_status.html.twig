@@ -2,9 +2,14 @@
  ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
  Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
 #}
-<span class="badge {{ report.isConforming() ? 'text-bg-success' : (report.errorCount() > 0 ? 'text-bg-warning' : 'text-bg-secondary') }} text-wrap">{{ report.statusLabel() }}</span>
-{% if report.errorCount() > 0 %}
-    <span class="d-block small">{{ report.errorCount() }} écart(s) constaté(s)</span>
+{% set line_count = report.lineDiscrepancyCount() %}
+{% set nominative_count = report.nominativeDiscrepancyCount() %}
+<span class="badge {{ report.isConforming() ? 'text-bg-success' : (line_count > 0 or nominative_count > 0 ? 'text-bg-warning' : 'text-bg-secondary') }} text-wrap">{{ report.statusLabel() }}</span>
+{% if line_count > 0 %}
+    <span class="d-block small">{{ line_count }} {{ line_count > 1 ? 'lignes en écart' : 'ligne en écart' }}</span>
+{% endif %}
+{% if nominative_count > 0 %}
+    <span class="d-block small">{{ nominative_count }} {{ nominative_count > 1 ? 'constats nominatifs' : 'constat nominatif' }}</span>
 {% endif %}
 {% if report.limits is not empty %}
     <span class="d-block small text-body-secondary">{{ report.limits|length }} limite(s) de vérification</span>

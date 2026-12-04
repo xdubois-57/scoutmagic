@@ -1989,6 +1989,10 @@ indique « Vérifiée avec écarts », « Vérification partielle » ou « Non
 vérifiable ». Zéro écart ne signifie pas que la facture a été vérifiée.
 Les écarts connus restent visibles avec les limites.
 
+Les compteurs affichent séparément les lignes en écart et les constats
+nominatifs, dans la liste, le rapport et le tableur. Ils ne sont pas additionnés :
+une même situation peut apparaître dans les deux onglets.
+
 **Les cinq constats nominatifs** restent : facturé mais parti, membre
 absent de la facture, section différente, catégorie différente et
 réduction breveté non appliquée. Une personne partante est une information

@@ -202,12 +202,13 @@ class InvoiceReportController extends AbstractController
         $summary = $spreadsheet->createSheet();
         $summary->setTitle('Limites de vérification');
         $this->writeRow($summary, 1, ['État', $report->statusLabel()]);
-        $this->writeRow($summary, 2, ['Écarts constatés', (string) $report->errorCount()]);
-        $this->writeRow($summary, 3, ['Personnes non reconnues', (string) $report->unmatchedPeopleCount]);
+        $this->writeRow($summary, 2, ['Lignes en écart', (string) $report->lineDiscrepancyCount()]);
+        $this->writeRow($summary, 3, ['Constats nominatifs', (string) $report->nominativeDiscrepancyCount()]);
+        $this->writeRow($summary, 4, ['Personnes non reconnues', (string) $report->unmatchedPeopleCount]);
         foreach ($report->limits as $index => $limit) {
-            $this->writeRow($summary, $index + 4, ['Limite', $limit]);
+            $this->writeRow($summary, $index + 5, ['Limite', $limit]);
         }
-        $this->writeRow($summary, count($report->limits) + 4, [
+        $this->writeRow($summary, count($report->limits) + 5, [
             'Incidences', 'Les écarts de quantité, de prix et nominatifs ne doivent pas être additionnés entre eux.',
         ]);
 
