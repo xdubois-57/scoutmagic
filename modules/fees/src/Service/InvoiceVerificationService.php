@@ -8,34 +8,31 @@ declare(strict_types=1);
 
 namespace Modules\Fees\Service;
 
+use Core\Config\ScoutYearService;
+use Core\Import\RosterSnapshotMember;
+use Core\Import\RosterSnapshotRepository;
 use Core\Member\HouseholdFeeCategory;
 use Core\Member\SectionService;
 use Core\Service\DateInput;
+use Modules\Fees\FeeTariff;
 use Modules\Fees\HouseholdCategoryLabel;
 use Modules\Fees\Invoice\InvoiceLine;
 use Modules\Fees\Repository\HouseholdDetailRepository;
 use Modules\Fees\Repository\InvoiceRepository;
-use Core\Import\RosterSnapshotRepository;
+use Modules\Fees\Value\InvoiceVerificationContext;
+use Modules\Fees\Value\InvoiceVerificationReport;
 use Modules\Fees\Value\NominativeDiscrepancy;
 use Modules\Fees\Value\ReconstitutedLine;
-use Core\Import\RosterSnapshotMember;
 use Modules\Fees\Value\StoredInvoice;
 use Modules\Fees\Value\StoredInvoiceLine;
 
 /**
- * "Did the federation count the right number of people?"
+ * Counts use the frozen Desk choice and shared guest eligibility rule.
+ * Ordinary household categories are never recalculated from today's roster.
+ * Prices are independently checked against the scale qualified for this
+ * document's stored season; missing evidence stays explicit in the report.
  *
- * Per (reference, section): what was billed, what the roster snapshot held,
- * and the gap. The expected figure comes from the **snapshot** — what Desk
- * contained on the day — and never from a tariff calculation. That is the
- * line between this report and « Justesse des tarifs »: one verifies the
- * count, the other verifies the categories, and confusing them produces a
- * screen that accuses the federation of an error the unit made.
- *
- * `member_years.leaving` is deliberately ignored here: Desk held those
- * people and the federation billed them, so the expected count includes
- * them. Excluding them would manufacture a discrepancy on every household
- * with a departure announced.
+ * Departures remain in the headcount: Desk held those people when billed.
  */
 class InvoiceVerificationService
 {
@@ -45,26 +42,136 @@ class InvoiceVerificationService
         private HouseholdTariffService $tariffs,
         private SectionService $sections,
         private HouseholdDetailRepository $names,
-        /**
-         * How a Desk formation wording is read. Defaults to the detector's
-         * own fallback reading, which is what a unit without the
-         * leadership module gets (roadmap IT-21).
-         */
+        private TariffConfigurationService $configuration,
+        private ScoutYearService $years,
         private ?BrevetDetector $brevets = null
     ) {
         $this->brevets ??= new BrevetDetector();
     }
 
-    /**
-     * @return ReconstitutedLine[]
-     */
+    /** @return list<ReconstitutedLine> */
     public function reconstitutedLines(StoredInvoice $invoice): array
     {
-        $snapshotMembers = $invoice->snapshotId === null ? null : $this->snapshots->findMembers($invoice->snapshotId);
-        $sectionLabels = $this->sectionLabels();
-        $lines = $this->invoices->findLines($invoice->id);
-        $groupCounts = [];
+        return $this->reconstitutedFor($this->context($invoice));
+    }
+
+    /** Shared checks and limits; decrypt names only for views that display them. */
+    public function report(StoredInvoice $invoice, bool $includeNames = true): InvoiceVerificationReport
+    {
+        $context = $this->context($invoice);
+        $lines = $this->reconstitutedFor($context);
+        [$unmatched, $unnamed, $limits] = $this->nominativeLimits($context);
         foreach ($lines as $line) {
+            $limits = array_merge($limits, array_filter([$line->quantityLimitLabel(), $line->priceLimitLabel()]));
+        }
+
+        $discrepancies = $this->nominativeFor($context);
+
+        return new InvoiceVerificationReport(
+            $lines,
+            $includeNames ? $this->withNames($discrepancies, $invoice->scoutYearId) : $discrepancies,
+            $unmatched,
+            $unnamed,
+            array_values(array_unique($limits))
+        );
+    }
+
+    /** @return array{int, bool, list<string>} */
+    private function nominativeLimits(InvoiceVerificationContext $context): array
+    {
+        $unmatched = 0;
+        $unnamed = false;
+        $limits = [];
+        foreach ($context->lines as $line) {
+            $unmatched += $line->unmatchedPeopleCount;
+            if ($line->nature === InvoiceLine::NATURE_ADJUSTMENT) {
+                continue;
+            }
+            if (!$line->hasNominativeList()) {
+                $unnamed = true;
+                $limits[] = 'Liste nominative absente : les personnes manquantes ne peuvent pas être identifiées';
+            }
+            foreach ($line->memberIds as $id) {
+                $member = $context->members[$id] ?? null;
+                if ($member === null || $member->sectionId === null) {
+                    $limits[] = 'Certaines personnes facturées ne peuvent pas être comparées à la photographie';
+                } elseif ($line->nature === InvoiceLine::NATURE_FEE && count($context->possibleTariffs[$id]) !== 1) {
+                    $limits[] = 'Tarif applicable non déterminable pour certaines personnes facturées';
+                }
+            }
+        }
+        if ($unmatched > 0) {
+            $limits[] = 'Personnes non reconnues : les personnes manquantes ne peuvent pas être identifiées';
+        }
+
+        return [$unmatched, $unnamed, $limits];
+    }
+
+    private function context(StoredInvoice $invoice): InvoiceVerificationContext
+    {
+        $year = (string) ($this->years->findById($invoice->scoutYearId)['label'] ?? '');
+        $period = $this->configuration->periodForYear($year);
+        $members = $invoice->snapshotId === null ? null : $this->indexByMemberId(
+            $this->snapshots->findMembers($invoice->snapshotId)
+        );
+        $possibilities = [];
+        $reasons = [];
+        $qualifications = [];
+        foreach ($members ?? [] as $id => $member) {
+            [$possibilities[$id], $reasons[$id]] = $this->possibleTariffsFor($member, $year, $period);
+            $qualifications[$id] = $this->brevets->qualifiesForDiscount($member->formationLevel);
+        }
+        $prices = [];
+        if ($this->configuration->referenceYear() === $year) {
+            foreach (FeeTariff::cases() as $tariff) {
+                $prices[$tariff->value] = $this->tariffs->amountCentsFor($tariff);
+            }
+        }
+
+        return new InvoiceVerificationContext(
+            $this->invoices->findLines($invoice->id),
+            $members,
+            $possibilities,
+            $reasons,
+            $qualifications,
+            $this->sectionLabels(),
+            $prices
+        );
+    }
+
+    /**
+     * @param array{from: \DateTimeImmutable, until: \DateTimeImmutable}|null $period
+     * @return array{list<FeeTariff>, string}
+     */
+    private function possibleTariffsFor(RosterSnapshotMember $member, string $year, ?array $period): array
+    {
+        $raw = $this->tariffs->tariffForFeeCategoryId($member->feeCategoryId);
+        $guest = GuestTariffRule::evaluate($member->membershipFacts, $year, $period);
+        if ($guest->qualifies === true) {
+            return [[FeeTariff::GUEST], ReconstitutedLine::UNDETERMINED_MEMBERSHIP];
+        }
+        if ($raw !== null && $raw !== FeeTariff::GUEST) {
+            return [$guest->qualifies === null ? [$raw, FeeTariff::GUEST] : [$raw],
+                ReconstitutedLine::UNDETERMINED_MEMBERSHIP];
+        }
+        // An ineligible Desk guest code does not identify an ordinary household tariff.
+        $possible = [FeeTariff::NORMAL, FeeTariff::COUPLE, FeeTariff::FAMILY];
+        if ($raw === null) {
+            $possible[] = FeeTariff::IAMA;
+        }
+        if ($guest->qualifies === null) {
+            $possible[] = FeeTariff::GUEST;
+        }
+
+        return [$possible, $raw === null || $guest->qualifies === false
+            ? ReconstitutedLine::UNDETERMINED_TARIFF : ReconstitutedLine::UNDETERMINED_MEMBERSHIP];
+    }
+
+    /** @return list<ReconstitutedLine> */
+    private function reconstitutedFor(InvoiceVerificationContext $context): array
+    {
+        $groupCounts = [];
+        foreach ($context->lines as $line) {
             if ($line->quantity < 0) {
                 continue;
             }
@@ -75,19 +182,46 @@ class InvoiceVerificationService
         return array_map(
             fn(StoredInvoiceLine $line): ReconstitutedLine => $this->reconstitute(
                 $line,
-                $snapshotMembers,
-                $sectionLabels,
-                ($groupCounts[self::quantityGroup($line)] ?? 0) > 1
+                $context,
+                ($groupCounts[self::quantityGroup($line)] ?? 0) > 1,
+                self::hasAmbiguousQuantityScope($line, $context->lines)
             ),
-            $lines
+            $context->lines
         );
+    }
+
+    /** @param list<StoredInvoiceLine> $lines */
+    private static function hasAmbiguousQuantityScope(StoredInvoiceLine $line, array $lines): bool
+    {
+        return array_any(
+            $lines,
+            static fn(StoredInvoiceLine $other): bool => $other->id !== $line->id
+                && $other->quantity > 0 && $other->nature === $line->nature
+                && ($other->sectionId === null || $other->sectionId === $line->sectionId)
+                && self::hasCompatibleUnknownAxis($line, $other)
+        );
+    }
+
+    private static function hasCompatibleUnknownAxis(StoredInvoiceLine $line, StoredInvoiceLine $other): bool
+    {
+        if ($line->nature === InvoiceLine::NATURE_REDUCTION) {
+            return self::mentionsBrevet($line) && self::mentionsBrevet($other) && $other->sectionId === null;
+        }
+        if ($line->nature !== InvoiceLine::NATURE_FEE) {
+            return false;
+        }
+        $category = FeeCategoryClassifier::classifyTariff($line->reference, $line->descriptor);
+        $otherCategory = FeeCategoryClassifier::classifyTariff($other->reference, $other->descriptor);
+
+        return $category !== null && ($otherCategory === null
+            || ($other->sectionId === null && $otherCategory === $category));
     }
 
     private static function quantityGroup(StoredInvoiceLine $line): string
     {
         $tariff = $line->reference;
         if ($line->nature === InvoiceLine::NATURE_FEE) {
-            $category = FeeCategoryClassifier::classify($line->reference, $line->descriptor);
+            $category = FeeCategoryClassifier::classifyTariff($line->reference, $line->descriptor);
             if ($category !== null) {
                 $tariff = $category->value;
             }
@@ -98,113 +232,77 @@ class InvoiceVerificationService
         return $line->nature . '|' . ($line->sectionId ?? '-') . '|' . strtoupper($tariff);
     }
 
-    /**
-     * How many of an invoice's lines disagree with the snapshot — the
-     * figure the season's list carries next to each document.
-     *
-     * A line the site cannot judge counts as no discrepancy: silence is
-     * not an accusation.
-     */
+    /** Counts known line errors; quantity-only callers never need to decrypt names. */
     public function countDiscrepancies(StoredInvoice $invoice): int
     {
-        $count = 0;
-        foreach ($this->reconstitutedLines($invoice) as $line) {
-            if ($line->isDetermined() && !$line->matches()) {
-                $count++;
-            }
-        }
-
-        return $count;
+        return count(array_filter(
+            $this->reconstitutedLines($invoice),
+            static fn(ReconstitutedLine $line): bool => $line->hasDiscrepancy()
+        ));
     }
 
-
-    /**
-     * Where the invoice and the roster disagree **about a person**.
-     *
-     * The count check ({@see reconstitutedLines()}) says a section is one
-     * short; this says who. Five different things, deliberately kept
-     * apart because each names a different thing to go and do — see
-     * {@see NominativeDiscrepancy}.
-     *
-     * Everything here is read against the snapshot the invoice was tied to
-     * at import, never against today's roster: a member who has since left
-     * was on the invoice legitimately, and reporting them would be an
-     * accusation manufactured by the passage of time.
-     *
-     * @return NominativeDiscrepancy[]
-     */
+    /** @return list<NominativeDiscrepancy> */
     public function nominativeDiscrepancies(StoredInvoice $invoice): array
     {
-        if ($invoice->snapshotId === null) {
+        return $this->withNames($this->nominativeFor($this->context($invoice)), $invoice->scoutYearId);
+    }
+
+    /** @return list<NominativeDiscrepancy> */
+    private function nominativeFor(InvoiceVerificationContext $context): array
+    {
+        if ($context->members === null) {
             return [];
         }
-
-        $lines = $this->invoices->findLines($invoice->id);
-        $snapshot = $this->indexByMemberId($this->snapshots->findMembers($invoice->snapshotId));
-        $sectionLabels = $this->sectionLabels();
-        $prices = $this->pricesByCategory($lines);
-        $billedSections = $this->billedSectionIds($lines);
-
+        $prices = $this->pricesByCategory($context->lines);
+        $billedCohorts = $this->billedCohorts($context->lines);
         $found = [];
         $billed = [];
-
-        foreach ($lines as $line) {
+        foreach ($context->lines as $line) {
             if ($line->nature !== InvoiceLine::NATURE_FEE) {
                 continue;
             }
-            $billedCategory = FeeCategoryClassifier::classify($line->reference, $line->descriptor);
-
+            $billedCategory = FeeCategoryClassifier::classifyTariff($line->reference, $line->descriptor);
             foreach ($line->memberIds as $memberId) {
                 $billed[$memberId] = true;
-                $member = $snapshot[$memberId] ?? null;
-                if ($member === null) {
-                    // Billed, and the roster of the day did not hold them.
-                    // The count check already reports the section as one
-                    // over; naming them here would need a name the site
-                    // does not have, so this stays a counted line rather
-                    // than a nominative one.
+                $member = $context->members[$memberId] ?? null;
+                // A credit reverses an old charge, not a new billing of this person.
+                if ($member === null || $line->quantity < 0) {
                     continue;
                 }
-
+                $possible = $context->possibleTariffs[$memberId];
+                $rosterCategory = count($possible) === 1 ? $possible[0] : null;
+                $billedSection = $context->sectionLabels[$line->sectionId] ?? null;
+                $rosterSection = $context->sectionLabels[$member->sectionId] ?? null;
                 if ($member->leaving) {
                     $found[] = $this->discrepancy(
                         NominativeDiscrepancy::BILLED_BUT_LEAVING,
                         $memberId,
-                        $sectionLabels[$line->sectionId] ?? null,
-                        $sectionLabels[$member->sectionId] ?? null,
+                        $billedSection,
+                        $rosterSection,
                         $billedCategory,
-                        $this->tariffs->categoryForFeeCategoryId($member->feeCategoryId),
+                        $rosterCategory,
                         $line->unitPriceCents
                     );
                 }
-
-                if (
-                    $line->sectionId !== null
-                    && $member->sectionId !== null
-                    && $line->sectionId !== $member->sectionId
-                ) {
-                    // No amount, ever: the tariff is the same on either
-                    // section, so a figure here would put euros on a
-                    // difference that is not money.
+                if ($line->sectionId !== null && $member->sectionId !== null
+                    && $line->sectionId !== $member->sectionId) {
                     $found[] = $this->discrepancy(
                         NominativeDiscrepancy::DIFFERENT_SECTION,
                         $memberId,
-                        $sectionLabels[$line->sectionId] ?? null,
-                        $sectionLabels[$member->sectionId] ?? null,
+                        $billedSection,
+                        $rosterSection,
                         $billedCategory,
-                        $this->tariffs->categoryForFeeCategoryId($member->feeCategoryId),
+                        $rosterCategory,
                         null
                     );
                 }
-
-                $rosterCategory = $this->tariffs->categoryForFeeCategoryId($member->feeCategoryId);
-                if ($billedCategory !== null && $rosterCategory !== null && $billedCategory !== $rosterCategory) {
-                    $expectedPrice = $prices[$rosterCategory->value] ?? null;
+                if ($billedCategory !== null && !in_array($billedCategory, $possible, true)) {
+                    $expectedPrice = $rosterCategory === null ? null : ($prices[$rosterCategory->value] ?? null);
                     $found[] = $this->discrepancy(
                         NominativeDiscrepancy::DIFFERENT_CATEGORY,
                         $memberId,
-                        $sectionLabels[$line->sectionId] ?? null,
-                        $sectionLabels[$member->sectionId] ?? null,
+                        $billedSection,
+                        $rosterSection,
                         $billedCategory,
                         $rosterCategory,
                         $expectedPrice === null ? null : $line->unitPriceCents - $expectedPrice
@@ -212,32 +310,31 @@ class InvoiceVerificationService
                 }
             }
         }
-
-        foreach ($this->missingFromInvoice($snapshot, $billed, $billedSections) as [$member, $category]) {
+        foreach ($this->missingFromInvoice($context, $billed, $billedCohorts) as [$member, $category]) {
             $found[] = $this->discrepancy(
                 NominativeDiscrepancy::NOT_ON_INVOICE,
                 $member->memberId,
                 null,
-                $sectionLabels[$member->sectionId] ?? null,
+                $context->sectionLabels[$member->sectionId] ?? null,
                 null,
                 $category,
                 isset($prices[$category->value]) ? -$prices[$category->value] : null
             );
         }
-
-        foreach ($this->brevetsNotReduced($lines, $snapshot) as [$member, $reductionCents]) {
+        foreach ($this->brevetsNotReduced($context) as [$member, $reductionCents]) {
+            $possible = $context->possibleTariffs[$member->memberId];
             $found[] = $this->discrepancy(
                 NominativeDiscrepancy::BREVET_REDUCTION_MISSING,
                 $member->memberId,
                 null,
-                $sectionLabels[$member->sectionId] ?? null,
+                $context->sectionLabels[$member->sectionId] ?? null,
                 null,
-                $this->tariffs->categoryForFeeCategoryId($member->feeCategoryId),
+                count($possible) === 1 ? $possible[0] : null,
                 abs($reductionCents)
             );
         }
 
-        return $this->withNames($found, $invoice->scoutYearId);
+        return $found;
     }
 
     /**
@@ -269,150 +366,183 @@ class InvoiceVerificationService
         return false;
     }
 
+
     /**
-     * Held by Desk, in a section this invoice bills, on a household
-     * tariff — and named by no fee line.
-     *
-     * Restricted to the sections the document actually bills: an invoice
-     * that covers three sections out of five is not "missing" the other
-     * two, and reporting their whole roster as absent would bury the one
-     * real omission under a hundred false ones. A member on a tariff
-     * outside the three is skipped for the same reason the count check
-     * skips their line — the site cannot say what they should cost.
-     *
-     * @param array<int, RosterSnapshotMember> $snapshot
+     * Absence requires an actually named, unambiguous section/tariff cohort.
      * @param array<int, true> $billed
-     * @param array<int, true> $billedSections
-     * @return array<array{RosterSnapshotMember, HouseholdFeeCategory}>
+     * @param array<string, true> $billedCohorts
+     * @return list<array{RosterSnapshotMember, FeeTariff}>
      */
-    private function missingFromInvoice(array $snapshot, array $billed, array $billedSections): array
+    private function missingFromInvoice(InvoiceVerificationContext $context, array $billed, array $billedCohorts): array
     {
         $missing = [];
-        foreach ($snapshot as $member) {
+        foreach ($context->members ?? [] as $member) {
             if (isset($billed[$member->memberId]) || $member->sectionId === null) {
                 continue;
             }
-            if (!isset($billedSections[$member->sectionId])) {
+            $possible = $context->possibleTariffs[$member->memberId];
+            if (count($possible) !== 1) {
                 continue;
             }
-            $category = $this->tariffs->categoryForFeeCategoryId($member->feeCategoryId);
-            if ($category === null) {
-                continue;
+            $category = $possible[0];
+            if (isset($billedCohorts[$member->sectionId . '|' . $category->value])) {
+                $missing[] = [$member, $category];
             }
-            $missing[] = [$member, $category];
         }
 
         return $missing;
     }
 
-    /**
-     * Brevetés the document did not reduce — **only on a document that
-     * reduces somebody**.
-     *
-     * An invoice carrying no brevet line at all is not an invoice that
-     * forgot one: the federation may bill the reduction separately, or
-     * this may be a deposit. Flagging every breveté of the unit on such a
-     * document would be a page of false alarms, which is how a report
-     * stops being read.
-     *
-     * @param StoredInvoiceLine[] $lines
-     * @param array<int, RosterSnapshotMember> $snapshot
-     * @return array<array{RosterSnapshotMember, int}>
-     */
-    private function brevetsNotReduced(array $lines, array $snapshot): array
+    /** @return list<array{RosterSnapshotMember, int}> */
+    private function brevetsNotReduced(InvoiceVerificationContext $context): array
     {
         $reduced = [];
         $unitPriceBySection = [];
         $summarisedSections = [];
-        foreach ($lines as $line) {
-            if ($line->nature !== InvoiceLine::NATURE_REDUCTION || !self::mentionsBrevet($line)) {
+        $unlocatedReduction = false;
+        foreach ($context->lines as $line) {
+            if (
+                $line->nature !== InvoiceLine::NATURE_REDUCTION
+                || !self::mentionsBrevet($line)
+            ) {
                 continue;
             }
-            if (!$line->hasNominativeList()) {
-                $summarisedSections[$line->sectionId ?? 0] = true;
+            if (self::hasUnidentifiedPeople($line)) {
+                return [];
+            }
+            if ($line->sectionId === null) {
+                $unlocatedReduction = $unlocatedReduction || $line->unmatchedPeopleCount > 0;
+                if ($line->quantity > 0) {
+                    foreach ($line->memberIds as $memberId) {
+                        $reduced[$memberId] = true;
+                    }
+                }
                 continue;
             }
-            $unitPriceBySection[$line->sectionId ?? 0] = $line->unitPriceCents;
+            if (!$line->hasNominativeList() || $line->quantity < 0 || $line->unmatchedPeopleCount > 0) {
+                $summarisedSections[$line->sectionId] = true;
+                continue;
+            }
+            if (isset($unitPriceBySection[$line->sectionId])) {
+                $summarisedSections[$line->sectionId] = true;
+            }
+            $unitPriceBySection[$line->sectionId] = $line->unitPriceCents;
             foreach ($line->memberIds as $memberId) {
                 $reduced[$memberId] = true;
             }
         }
-        $unitPriceBySection = array_diff_key($unitPriceBySection, $summarisedSections);
-
-        if ($unitPriceBySection === []) {
+        if ($unlocatedReduction) {
             return [];
         }
-
+        $unitPriceBySection = array_diff_key($unitPriceBySection, $summarisedSections);
         $missing = [];
-        foreach ($snapshot as $member) {
-            if (isset($reduced[$member->memberId]) || !$this->brevets->isBrevet($member->formationLevel)) {
+        foreach ($context->members ?? [] as $member) {
+            if (isset($reduced[$member->memberId]) || $context->qualifications[$member->memberId] !== true) {
                 continue;
             }
-            // Only where the document actually applied the reduction: a
-            // section it never mentions is not a section it forgot.
-            if (!array_key_exists($member->sectionId ?? 0, $unitPriceBySection)) {
-                continue;
+            if (array_key_exists($member->sectionId ?? 0, $unitPriceBySection)) {
+                $missing[] = [$member, $unitPriceBySection[$member->sectionId ?? 0]];
             }
-            $missing[] = [$member, $unitPriceBySection[$member->sectionId ?? 0]];
         }
 
         return $missing;
     }
 
     /**
-     * What this document charges for each household tariff.
-     *
-     * Read off the document itself rather than off the barème a chef
-     * d'unité typed: this is what the federation charged **on this
-     * invoice**, which is the only price a difference on this invoice can
-     * honestly be costed at. First occurrence wins; a document pricing one
-     * tariff two ways is not something to average.
-     *
-     * @param StoredInvoiceLine[] $lines
-     * @return array<string, int> household category => unit price in cents
+     * Nominal costing uses only unambiguous prices on this document's named lines.
+     * @param list<StoredInvoiceLine> $lines
+     * @return array<string, int>
      */
     private function pricesByCategory(array $lines): array
     {
         $prices = [];
+        $ambiguous = [];
         foreach ($lines as $line) {
-            if ($line->nature !== InvoiceLine::NATURE_FEE || !$line->hasNominativeList()) {
+            if ($line->nature !== InvoiceLine::NATURE_FEE || !$line->hasNominativeList() || $line->quantity < 0) {
                 continue;
             }
-            $category = FeeCategoryClassifier::classify($line->reference, $line->descriptor);
+            $category = FeeCategoryClassifier::classifyTariff($line->reference, $line->descriptor);
             if ($category === null) {
                 continue;
             }
-            $prices[$category->value] ??= $line->unitPriceCents;
+            if (isset($prices[$category->value]) && $prices[$category->value] !== $line->unitPriceCents) {
+                $ambiguous[$category->value] = true;
+            }
+            $prices[$category->value] = $line->unitPriceCents;
         }
 
-        return $prices;
+        return array_diff_key($prices, $ambiguous);
     }
 
     /**
-     * @param StoredInvoiceLine[] $lines
-     * @return array<int, true>
+     * @param list<StoredInvoiceLine> $lines
+     * @return array<string, true>
      */
-    private function billedSectionIds(array $lines): array
+    private function billedCohorts(array $lines): array
     {
-        $sections = [];
+        $cohorts = [];
+        $counts = [];
+        $reversed = [];
         $summarisedSections = [];
+        $unmatchedCohorts = [];
+        foreach ($lines as $line) {
+            if ($line->nature !== InvoiceLine::NATURE_FEE) {
+                continue;
+            }
+            if (self::hasUnidentifiedPeople($line)) {
+                return [];
+            }
+            if ($line->unmatchedPeopleCount > 0) {
+                $category = FeeCategoryClassifier::classifyTariff($line->reference, $line->descriptor);
+                $unmatchedCohorts[] = [$line->sectionId, $category?->value];
+            }
+            $key = self::quantityGroup($line);
+            if ($line->quantity < 0) {
+                $reversed[$key] = true;
+            } else {
+                $counts[$key] = ($counts[$key] ?? 0) + 1;
+            }
+        }
         foreach ($lines as $line) {
             if ($line->nature === InvoiceLine::NATURE_FEE && $line->sectionId !== null) {
-                if ($line->hasNominativeList()) {
-                    $sections[$line->sectionId] = true;
-                } else {
+                if (!$line->hasNominativeList()) {
                     $summarisedSections[$line->sectionId] = true;
+                }
+                $category = FeeCategoryClassifier::classifyTariff($line->reference, $line->descriptor);
+                if ($category !== null && $line->hasNominativeList() && $line->quantity >= 0
+                    && $line->unmatchedPeopleCount === 0 && ($counts[self::quantityGroup($line)] ?? 0) === 1
+                    && !isset($reversed[self::quantityGroup($line)])) {
+                    $cohorts[$line->sectionId . '|' . $category->value] = true;
                 }
             }
         }
 
-        // A mixed section is not exhaustively named: its summary can be
-        // billing exactly the people omitted from the nominative lines.
-        return array_diff_key($sections, $summarisedSections);
+        return array_filter(
+            $cohorts,
+            static function (string $key) use ($summarisedSections, $unmatchedCohorts): bool {
+                [$section, $tariff] = explode('|', $key);
+                if (isset($summarisedSections[(int) $section])) {
+                    return false;
+                }
+                // An unknown axis can match every value on that axis, not an empty cohort.
+                return !array_any(
+                    $unmatchedCohorts,
+                    static fn(array $cohort): bool => ($cohort[0] === null || $cohort[0] === (int) $section)
+                        && ($cohort[1] === null || $cohort[1] === $tariff)
+                );
+            },
+            ARRAY_FILTER_USE_KEY
+        );
+    }
+
+    /** A positive line can hide a missing person even if its declared tariff or section is wrong. */
+    private static function hasUnidentifiedPeople(StoredInvoiceLine $line): bool
+    {
+        return $line->quantity > 0 && (!$line->hasNominativeList() || $line->unmatchedPeopleCount > 0);
     }
 
     /**
-     * @param RosterSnapshotMember[] $members
+     * @param list<RosterSnapshotMember> $members
      * @return array<int, RosterSnapshotMember>
      */
     private function indexByMemberId(array $members): array
@@ -430,8 +560,8 @@ class InvoiceVerificationService
         int $memberId,
         ?string $billedSectionLabel,
         ?string $rosterSectionLabel,
-        ?HouseholdFeeCategory $billedCategory,
-        ?HouseholdFeeCategory $rosterCategory,
+        ?FeeTariff $billedCategory,
+        ?FeeTariff $rosterCategory,
         ?int $costCents
     ): NominativeDiscrepancy {
         return new NominativeDiscrepancy(
@@ -442,10 +572,18 @@ class InvoiceVerificationService
             null,
             $billedSectionLabel,
             $rosterSectionLabel,
-            $billedCategory === null ? null : HouseholdCategoryLabel::for($billedCategory),
-            $rosterCategory === null ? null : HouseholdCategoryLabel::for($rosterCategory),
+            self::categoryLabel($billedCategory),
+            self::categoryLabel($rosterCategory),
             $costCents
         );
+    }
+
+    /** Preserve established household labels while exposing IAmA and guests. */
+    private static function categoryLabel(?FeeTariff $tariff): ?string
+    {
+        $household = $tariff === null ? null : HouseholdFeeCategory::tryFrom($tariff->value);
+
+        return $household === null ? $tariff?->label() : HouseholdCategoryLabel::for($household);
     }
 
     /**
@@ -523,41 +661,40 @@ class InvoiceVerificationService
         return null;
     }
 
-    /**
-     * @param RosterSnapshotMember[]|null $snapshotMembers
-     * @param array<int, string> $sectionLabels
-     */
+
     private function reconstitute(
         StoredInvoiceLine $line,
-        ?array $snapshotMembers,
-        array $sectionLabels,
-        bool $multipleLines
-    ): ReconstitutedLine
-    {
-        $sectionLabel = $line->sectionId === null ? null : ($sectionLabels[$line->sectionId] ?? $line->sectionCode);
+        InvoiceVerificationContext $context,
+        bool $multipleLines,
+        bool $ambiguousScope
+    ): ReconstitutedLine {
+        $sectionLabel = $line->sectionId === null
+            ? null : ($context->sectionLabels[$line->sectionId] ?? $line->sectionCode);
         $expected = null;
         $reason = null;
-
-        if ($snapshotMembers === null) {
+        if ($context->members === null) {
             $reason = ReconstitutedLine::UNDETERMINED_NO_SNAPSHOT;
         } elseif ($line->nature === InvoiceLine::NATURE_ADJUSTMENT) {
             $reason = ReconstitutedLine::UNDETERMINED_GLOBAL_ADJUSTMENT;
         } elseif ($line->quantity < 0) {
-            // A reversal is not a count of people in the snapshot.
             $reason = ReconstitutedLine::UNDETERMINED_NEGATIVE_QUANTITY;
         } elseif ($line->sectionId === null) {
             $reason = ReconstitutedLine::UNDETERMINED_NO_SECTION;
         } else {
-            $expected = $this->expectedQuantity($line, $snapshotMembers);
-            if ($expected === null) {
-                $reason = ReconstitutedLine::UNDETERMINED_UNKNOWN_REFERENCE;
-            } elseif ($multipleLines) {
-                // The snapshot counts the entire section/tariff, not the
-                // independent slice each of these rows happens to bill.
+            [$expected, $reason] = $this->expectedQuantity($line, $context);
+            if ($multipleLines) {
                 $expected = null;
                 $reason = ReconstitutedLine::UNDETERMINED_MULTIPLE_LINES;
+            } elseif ($ambiguousScope) {
+                $expected = null;
+                $reason = ReconstitutedLine::UNDETERMINED_LINE_SCOPE;
             }
         }
+        $priceRequired = $line->nature === InvoiceLine::NATURE_FEE;
+        $category = $priceRequired ? FeeCategoryClassifier::classifyTariff($line->reference, $line->descriptor) : null;
+        $price = $category === null ? null : ($context->prices[$category->value] ?? null);
+        $priceReason = !$priceRequired || $price !== null ? null : ($category === null
+            ? ReconstitutedLine::UNDETERMINED_UNKNOWN_REFERENCE : ReconstitutedLine::UNDETERMINED_PRICE);
 
         return new ReconstitutedLine(
             $line->reference,
@@ -568,53 +705,63 @@ class InvoiceVerificationService
             $line->quantity,
             $line->amountCents,
             $expected,
-            $reason
+            $reason,
+            $priceRequired,
+            $price,
+            $priceReason
         );
     }
 
-    /**
-     * @param RosterSnapshotMember[] $snapshotMembers
-     * @return int|null null when the reference says nothing this site can count
-     */
-    private function expectedQuantity(StoredInvoiceLine $line, array $snapshotMembers): ?int
+    /** @return array{int|null, string|null} Unknown evidence affects only potentially relevant cohorts. */
+    private function expectedQuantity(StoredInvoiceLine $line, InvoiceVerificationContext $context): array
     {
-        $inSection = array_values(array_filter(
-            $snapshotMembers,
-            static fn(RosterSnapshotMember $m): bool => $m->sectionId === $line->sectionId
-        ));
-
-        // A reduction tied to a formation level counts the people who hold
-        // it, not the people on a tariff.
-        if ($line->nature === InvoiceLine::NATURE_REDUCTION) {
-            if (!self::mentionsBrevet($line)) {
-                return null;
+        $reduction = $line->nature === InvoiceLine::NATURE_REDUCTION;
+        $category = FeeCategoryClassifier::classifyTariff($line->reference, $line->descriptor);
+        if ($reduction ? !self::mentionsBrevet($line) : $category === null) {
+            return [null, ReconstitutedLine::UNDETERMINED_UNKNOWN_REFERENCE];
+        }
+        $count = 0;
+        foreach ($context->members ?? [] as $id => $member) {
+            if ($member->sectionId !== null && $member->sectionId !== $line->sectionId) {
+                continue;
             }
-
-            return count(array_filter(
-                $inSection,
-                fn(RosterSnapshotMember $m): bool => $this->brevets->isBrevet($m->formationLevel)
-            ));
+            $matches = self::memberMatchesCohort($id, $category, $reduction, $context);
+            if ($matches === false) {
+                continue;
+            }
+            if ($member->sectionId === null) {
+                return [null, ReconstitutedLine::UNDETERMINED_MEMBER_SECTION];
+            }
+            if ($matches === null) {
+                return [
+                    null,
+                    $reduction ? ReconstitutedLine::UNDETERMINED_QUALIFICATION : $context->tariffReasons[$id]
+                ];
+            }
+            $count++;
         }
 
-        $category = FeeCategoryClassifier::classify($line->reference, $line->descriptor);
-        if ($category === null) {
-            // An unknown reference disables the only check this line had.
-            // It never blocks anything, and the screen says so.
-            return null;
-        }
-
-        return count(array_filter(
-            $inSection,
-            fn(RosterSnapshotMember $m): bool =>
-                $this->tariffs->categoryForFeeCategoryId($m->feeCategoryId) === $category
-        ));
+        return [$count, null];
     }
 
-    /**
-     * Whether a line is ABOUT a brevet reduction — read from the document's
-     * own words, never through a unit's mapping of what its people's Desk
-     * wordings mean (see BrevetDetector::mentionsBrevet()).
-     */
+    private static function memberMatchesCohort(
+        int $memberId,
+        ?FeeTariff $category,
+        bool $reduction,
+        InvoiceVerificationContext $context
+    ): ?bool {
+        if ($reduction) {
+            return $context->qualifications[$memberId];
+        }
+        $possible = $context->possibleTariffs[$memberId];
+        if (!in_array($category, $possible, true)) {
+            return false;
+        }
+
+        return count($possible) === 1 ? true : null;
+    }
+
+    /** Document vocabulary is independent of the unit's mapping of people's qualifications. */
     private static function mentionsBrevet(StoredInvoiceLine $line): bool
     {
         return BrevetDetector::mentionsBrevet($line->reference . ' ' . $line->descriptor);

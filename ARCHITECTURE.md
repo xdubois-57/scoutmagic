@@ -4206,29 +4206,29 @@ Robustness here is not cleverer patterns. It is never leaning on position, and r
 
 ### 8.78 The verification report (`Modules\Fees\Controller\InvoiceReportController`)
 
-A negative billed quantity is a reversal, not a snapshot headcount. Its quantity comparison is undetermined for every reference and nature, while its signed financial amount is preserved. Positive and zero unnamed summaries remain countable when their tariff and section are known.
+`InvoiceVerificationService::report()` creates one immutable `InvoiceVerificationContext`: stored lines and frozen snapshot members are each read once. The result, `InvoiceVerificationReport`, carries line checks, nominative findings, unmatched counts and explicit limits together. List, detail and export consume the same result; no global memoization conceals a later configuration change.
 
-Two tabs, answering two different questions, and the split is the point: **how many** (the reconstituted lines) and **who** (the nominative discrepancies). Run together they produce a screen that says a section is one over and leaves a treasurer to work out which of thirty children it is.
+**Independent quantity and price checks.** Counts use the frozen Desk tariff (Normal, Couple, Family, IAMA), overridden only by the shared `GuestTariffRule` on frozen membership facts. Ordinary household size is never recalculated from today's roster. Relevant uncertainty produces a set of possible tariffs: an unknown IAMA start can affect IAMA and Guest counts without invalidating the Normal cohort. Unknown member sections, unmapped tariffs and unrecognised formation levels likewise remain unknown, never zero. Old snapshot NULLs are not backfilled from live data.
 
-**Reconstituted lines.** Per (reference, section): unit price, billed quantity, the quantity the snapshot held, and the gap costed at the line's own price. The expected figure comes from the **snapshot** and never from a tariff calculation — that is the line between this report and « Justesse des tarifs » (§8.75): one checks the count, the other checks the categories, and confusing them produces a screen that accuses the federation of an error the unit made. A line the site cannot judge carries `null`, never zero, with the reason (`ReconstitutedLine::UNDETERMINED_*`): unknown reference, no section, global adjustment, no snapshot. Conforming lines are **collapsed and counted, never dropped** — a first screenful of forty "conforme" rows hides the two that are not, and omitting them would stop the report reconciling against the paper document.
+A negative quantity is a reversal, not a headcount. No snapshot, no section, split positive cohorts, global adjustments and unknown references can also prevent quantity comparison. Independently, each fee's unit price is compared with the configured scale **only when its confirmed year exactly matches the invoice's stored season**. Zero is a known price; NULL is missing evidence. Reductions and adjustments remain outside this five-tariff price check. Historical prices, stored natures and snapshot rows are never rewritten.
 
-**Nominative discrepancies**, five kinds because each names a different thing to go and do (`Value\NominativeDiscrepancy`):
+`ReconstitutedLine` retains quantity-only helpers for compatibility and exposes explicit complete-check helpers for verdicts. Only `allChecksMatch()` lines collapse. A known price error remains an error even when quantity cannot be determined. The report is conforming only when every applicable check is determined, no nominative limit remains, and no error exists. Otherwise its status distinguishes partial verification from no executed check, without hiding known findings.
 
-| kind | what it means | costed |
+**Nominative findings** retain `NominativeDiscrepancy::ORDER`:
+
+| kind | evidence and meaning | cost |
 |---|---|---|
-| `BILLED_BUT_LEAVING` | billed, and Desk marks them leaving | at the line's price |
-| `NOT_ON_INVOICE` | Desk holds them, in a section this invoice bills, on a household tariff, and no line names them | negative — the regularisation will bring it |
-| `DIFFERENT_SECTION` | billed under one section, held in another | **never** |
-| `DIFFERENT_CATEGORY` | billed on another household tariff than Desk encodes | the difference between the two |
-| `BREVET_REDUCTION_MISSING` | snapshot says breveté, no reduction line names them | what the reduction was worth |
+| `BILLED_BUT_LEAVING` | billed member marked leaving; information, not an invoice error | document price |
+| `NOT_ON_INVOICE` | member absent from an actually named, unambiguous section/tariff cohort | negative document price |
+| `DIFFERENT_SECTION` | both sections known and different | never costed |
+| `DIFFERENT_CATEGORY` | billed tariff outside the set of possible applicable tariffs | difference at unique document prices only when the expected tariff is certain |
+| `BREVET_REDUCTION_MISSING` | known qualified member omitted from a comparable named reduction in a known section | document reduction |
 
-**A section discrepancy costs nothing and is never given a figure.** The tariff is the same either way; inventing an amount would put euros on a difference that is not money. `costsNothingByNature()` keeps that apart from `costCents === null`, which means "this document's lines do not carry the price it would take" — two different claims, and running them together is how a report starts accusing a federation of an error that costs nobody anything.
+A Guest-only or IAMA-only invoice establishes no coverage of ordinary members. A positive fee or brevet-reduction row with incomplete identities prevents nominative absence deductions of that nature: an unidentified person may have been billed under a wrong tariff or section, so the declared axes cannot bound that uncertainty. This does not suppress known named discrepancies or independent quantity and price checks. Split cohorts and reversals also prevent exhaustive claims in their affected cohort. Credits themselves do not accuse members of a new category, section or departure discrepancy. Unknown qualification is distinct from a recognised negative answer, including through the optional Leadership API; without it only an absent wording is a certain negative, and recognised brevet/BACV/Woodbadge wordings are positive.
 
-Two restrictions that exist to keep the page readable rather than merely correct: a section the invoice never bills is **not** reported as missing its whole roster (an invoice covering three sections out of five is not missing the other two), and a document carrying no brevet line at all flags nobody (the federation may bill the reduction separately). Both were the difference between a page of two real findings and a page of a hundred false ones.
+Nominative costs use only unique prices on this document's named positive/zero rows, never the annual scale and never an arbitrary first conflicting price. Section differences are intrinsically without cost; NULL elsewhere means unavailable evidence. Findings may overlap, so their euro amounts are not summed. Names are grafted on at the end in one batched `member_years` lookup; snapshots and stored invoices still hold no names.
 
-Prices are read **off the document itself**, not off the barème a chef d'unité typed: this is what the federation charged on this invoice, which is the only price a difference on this invoice can honestly be costed at.
-
-`NominativeDiscrepancy::ORDER` is the one ordering the service, the screen and the export all use, declared on the value object so a spreadsheet cannot come out sorted differently from the screen it was exported from. Names are grafted on at the end, in one batched join back to `member_years` — neither the snapshot nor a stored invoice holds one, on purpose — and every export cell is written `TYPE_STRING`, numbers included, because a per-column exception is how one of them eventually becomes a live formula (SECURITY.md §23).
+The XLSX contains reconstructed lines (the original nine columns plus expected unit price, price variance and two limits), nominative findings, and a third verification-limits sheet. Every cell is explicit `TYPE_STRING`, including numbers, to keep untrusted formula prefixes literal (SECURITY.md §23). The default privacy notice and its generation prompt disclose the annual price-check purpose alongside guest eligibility.
 
 ### 8.79 Attention points (`Core\Attention`)
 

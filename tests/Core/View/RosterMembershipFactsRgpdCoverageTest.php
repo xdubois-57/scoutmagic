@@ -62,4 +62,21 @@ final class RosterMembershipFactsRgpdCoverageTest extends TestCase
         }
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function priceNotices(): iterable
+    {
+        yield 'default notice' => ['core/View/rgpd_default.html'];
+        yield 'generation prompt' => ['core/View/RgpdContentService.php'];
+    }
+
+    #[DataProvider('priceNotices')]
+    public function testTheNoticeDisclosesTheConfirmedSeasonPriceCheck(string $file): void
+    {
+        $source = (string) file_get_contents(dirname(__DIR__, 3) . '/' . $file);
+
+        self::assertStringContainsString(
+            "contrôlent les prix des cotisations pour l'année scoute confirmée", $source
+        );
+    }
+
 }

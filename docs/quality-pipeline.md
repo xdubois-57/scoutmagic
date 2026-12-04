@@ -378,7 +378,7 @@ cannot drift apart. Because they are called, a pull request shows them as
 
 | Job | What it runs | Engine |
 |---|---|---|
-| `Checks / test` | `phpstan analyse --memory-limit=512M`, then `phpunit --coverage-clover --log-junit` | MySQL 8 |
+| `Checks / test` | `phpstan analyse --memory-limit=1G`, then `phpunit --coverage-clover --log-junit` | MySQL 8 |
 | `Checks / database-mariadb (ubuntu-24.04)`, `Checks / database-mariadb (ubuntu-26.04)` | the whole PHPUnit suite on the named runner image, `--log-junit` | MariaDB 10.11 |
 | `Checks / javascript-tests` | `npm ci`, `npm run typecheck`, `npm run test:coverage` | — |
 | `Checks / End-to-end (browser)` | `npm run e2e` with `E2E_COVERAGE=1` | MySQL 8 |
@@ -388,6 +388,10 @@ cannot drift apart. Because they are called, a pull request shows them as
 | `Checks / SonarQube Cloud` | scanner + Quality Gate, consuming the coverage artifacts | — |
 | `All checks` | nothing of its own: needs every job above, runs whatever they concluded, red unless all succeeded | — |
 | `Analyze (…)` | CodeQL, GitHub-managed default setup | — |
+
+PHPStan has a 1 GiB limit for both ordinary and evidence runs. A cold analysis
+of the current codebase exhausted 512 MiB before tests could start; the
+analysed paths, level and baseline are unchanged.
 
 **`All checks` is one status check standing for every gate.** The ruleset
 on `main` blocks a merge only on the checks it is told to require, by

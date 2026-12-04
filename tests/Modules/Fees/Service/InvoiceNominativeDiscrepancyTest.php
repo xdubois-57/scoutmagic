@@ -91,15 +91,18 @@ class InvoiceNominativeDiscrepancyTest extends TestCase
 
         $this->invoices = new InvoiceRepository($this->pdo);
         $this->snapshots = new RosterSnapshotRepository($this->pdo);
+        $tariffs = new HouseholdTariffService(new HouseholdTariffRepository($this->pdo), $feeCategories);
         $this->service = new InvoiceVerificationService(
             $this->invoices,
             $this->snapshots,
-            new HouseholdTariffService(new HouseholdTariffRepository($this->pdo), $feeCategories),
+            $tariffs,
             new SectionService(
     new SectionRepository(Connection::withPdo($this->pdo)),
     new MemberProfileRepository(Connection::withPdo($this->pdo), $this->encryption, new MemberBadgeRepository($this->pdo))
 ),
-            new HouseholdDetailRepository($this->pdo, $this->encryption)
+            new HouseholdDetailRepository($this->pdo, $this->encryption),
+            FeesTestHelper::configuration($this->pdo, $tariffs, $feeCategories),
+            new \Core\Config\ScoutYearService($this->pdo)
         );
     }
 
@@ -139,7 +142,8 @@ class InvoiceNominativeDiscrepancyTest extends TestCase
 
         if ($sectionId !== null) {
             $stmt = $this->pdo->prepare(
-                'INSERT INTO member_functions (member_year_id, function_id, section_id, is_main_function) VALUES (?, ?, ?, 1)'
+                'INSERT INTO member_functions (member_year_id, function_id, section_id, is_main_function, start_date) '
+                . "VALUES (?, ?, ?, 1, '2025-09-01')"
             );
             $stmt->execute([$memberYearId, $this->functionId, $sectionId]);
         }
@@ -251,7 +255,7 @@ class InvoiceNominativeDiscrepancyTest extends TestCase
         self::assertSame([], $this->service->nominativeDiscrepancies($invoice));
     }
 
-    public function testASummaryHasAQuantityVerdictOnlyForAKnownTariffAndSection(): void
+    public function testAnUnknownSummaryTariffMayShareTheKnownSectionsCohort(): void
     {
         $this->member('Ada', 'Solis', $this->normalFeeId, $this->louveteauxId);
         $this->member('Iris', 'Vega', $this->normalFeeId, $this->louveteauxId);
@@ -260,7 +264,7 @@ class InvoiceNominativeDiscrepancyTest extends TestCase
             new InvoiceLine('NEW_TARIFF', 'Autre tarif', 'ZX777L1', 800, 1, 800),
         ], $this->snapshot());
 
-        self::assertSame([true, [[2, null], [null, 'unknown_reference']]], [
+        self::assertSame([true, [[null, 'line_scope_unknown'], [null, 'unknown_reference']]], [
             $this->service->hasUnnamedLines($invoice),
             array_map(static fn(\Modules\Fees\Value\ReconstitutedLine $line): array =>
                 [$line->expectedQuantity, $line->undeterminedReason], $this->service->reconstitutedLines($invoice)),

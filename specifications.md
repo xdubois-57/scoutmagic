@@ -1854,6 +1854,8 @@ importées ne sont pas recalculées.
 Une quantité négative de régularisation ne se compare pas à un effectif
 de personnes, quelle que soit sa référence. La ligne et son montant restent
 conservés, mais le rapport et le tableur ne lui attribuent aucun écart d'effectif.
+Le prix reste contrôlable séparément si le barème est confirmé pour la saison
+du document, même sans photographie ou section.
 
 **Une répétition au saut de page est une seule ligne** si un marqueur de
 page et la continuation ou la répétition de la liste nominative le
@@ -1960,72 +1962,68 @@ dépendance dure de ce module.
 
 ### 31.13 Le rapport de vérification d'une facture
 
-Chaque facture importée s'ouvre sur son rapport. Il compare le document à
-la **photographie du roster** prise à l'import Desk le plus proche avant
-son émission — pas à la situation d'aujourd'hui.
+La liste des factures, le rapport et son export partagent un même résultat
+incluant contrôles et limites. Chaque rapport lit les lignes et la
+photographie une fois ; aucun cache global ne masque un changement de réglage.
 
-Deux onglets, parce que ce sont deux questions.
+**Quantités et prix sont indépendants.** Les quantités utilisent les tarifs
+Desk figés (Normale, Couple, Familiale, IAmA) et la règle Invités partagée,
+prioritaire quand l'éligibilité est certaine. Les ménages actuels ne sont
+pas recalculés. Une incertitude sur une date, une présence antérieure,
+un tarif, une section ou une formation reste explicite et ne perturbe que
+les cohortes auxquelles la personne pourrait appartenir. Les anciennes
+photographies incomplètes ne sont jamais reconstruites avec les données actuelles.
 
-**Lignes reconstituées — combien.** Pour chaque référence et chaque
-section : le prix unitaire, la quantité facturée, la quantité que la
-photographie contenait, et l'écart chiffré au prix de la ligne. La
-quantité attendue vient de la photographie, **jamais d'un calcul de
-tarif** : c'est ce qui sépare cette page de « Justesse des tarifs », l'une
-vérifiant le compte et l'autre les catégories. Une ligne que le site ne
-sait pas juger est affichée sans verdict — référence inconnue, ligne sans
-section, ajustement global — parce que le silence n'est pas une
-accusation.
+Chaque prix de cotisation est comparé au barème confirmé pour **la même
+année scoute que celle de la facture**. Zéro reste un prix connu ; une
+valeur absente ou confirmée pour une autre année reste inconnue. Réductions
+et ajustements sont hors de ce barème. Un prix erroné reste signalé même
+si la quantité n'est pas déterminable : photographie absente, section
+absente, quantité négative ou tarif réparti sur plusieurs lignes.
+Les données et les montants historiques ne sont jamais réécrits.
 
-Les lignes conformes sont **repliées et comptées**, jamais supprimées. Un
-premier écran de quarante lignes « conforme » cache les deux qui ne le sont
-pas ; les faire disparaître empêcherait de rapprocher le rapport du
-document papier.
+Seules les lignes dont tous les contrôles applicables concordent sont
+repliées et comptées. Le statut global est « Conforme » uniquement si
+l'ensemble est vérifiable sans écart ni limite nominative ; sinon il
+indique « Vérifiée avec écarts », « Vérification partielle » ou « Non
+vérifiable ». Zéro écart ne signifie pas que la facture a été vérifiée.
+Les écarts connus restent visibles avec les limites.
 
-**Écarts nominatifs — qui.** Cinq types, parce que chacun désigne une
-action différente : *facturé mais parti* (c'est Desk qu'il faut corriger,
-pas la fédération), *membre absent de la facture* (l'unité est
-sous-facturée, la régularisation le rattrapera), *section différente*,
-*catégorie différente*, *réduction breveté non appliquée*.
+Les compteurs affichent séparément les lignes en écart et les constats
+nominatifs, dans la liste, le rapport et le tableur. Ils ne sont pas additionnés :
+une même situation peut apparaître dans les deux onglets.
 
-**Un écart de section ne coûte rien et n'est jamais chiffré.** Le tarif est
-identique de part et d'autre ; lui donner un montant mettrait des euros sur
-une différence qui n'en est pas. Le site distingue cela de « le site ne
-peut pas chiffrer » : ce ne sont pas la même affirmation.
+**Les cinq constats nominatifs** restent : facturé mais parti, membre
+absent de la facture, section différente, catégorie différente et
+réduction breveté non appliquée. Une personne partante est une information
+sur Desk, pas une erreur de facture. Une absence nécessite une liste
+nominative non ambiguë couvrant effectivement la section **et le tarif**.
+Une facture Invités seule ne signale donc pas les membres ordinaires.
+Récapitulatifs, personnes non reconnues, crédits et cohortes réparties
+limitent ces conclusions. Une ligne positive dont les identités sont
+incomplètes peut cacher une personne sous un mauvais tarif ou une mauvaise
+section : aucune absence nominative de même nature n'est alors déduite.
+Les contrôles de quantité et de prix restent indépendants. Un crédit n'est pas une nouvelle accusation
+sur la catégorie, la section ou le départ d'une personne.
 
-**Ce qu'est un breveté est lu par le module `leadership` quand il est
-actif.** La fédération accorde la réduction pour le BACV comme pour le
-Woodbadge, et un brevet dont le type n'a jamais été précisé en est
-forcément l'un des deux — les trois ouvrent donc la réduction, à la
-différence du ratio ONE (§25.2) qui ne compte que le BACV. Sans ce
-module, la vérification retombe sur sa propre lecture du libellé, qui
-reconnaît « brevet », « BACV » et « Woodbadge ». Un libellé qu'aucune des
-deux lectures ne reconnaît reste **indéterminé** : ce n'est pas
-« pas de brevet ». Le libellé d'une ligne de facture, lui, n'est jamais
-lu par le module : le vocabulaire d'une unité décrit ses personnes, pas
-ses documents.
+Le brevet dépend du module Leadership s'il est actif, en respectant
+l'indication « reconnu ». Sinon le repli reconnaît brevet, BACV et
+Woodbadge ; un libellé absent signifie sans qualification, un libellé
+inconnu ne prouve rien. Une réduction manquante n'est signalée que dans
+une section connue avec une réduction nominative comparable.
 
-Deux restrictions existent pour que la page reste lisible plutôt que
-seulement exacte. Une section que la facture ne couvre pas n'est pas
-signalée comme absente en entier — une facture portant sur trois sections
-sur cinq n'« oublie » pas les deux autres. Et un document ne comportant
-aucune ligne de réduction breveté ne signale personne : la fédération peut
-la facturer séparément, et une page de faux positifs est la manière dont un
-rapport cesse d'être lu.
+Une section différente n'a jamais d'incidence financière. Les autres
+incidences utilisent un prix non ambigu des lignes nominatives de la
+facture, jamais un prix arbitraire parmi des valeurs contradictoires,
+ni un barème actuel pour chiffrer un document historique. Les incidences
+ne sont pas additionnées : plusieurs constats peuvent décrire le même écart.
 
-**L'écart de dates est affiché.** Si la photographie précède ou suit
-l'émission de plusieurs jours, tout ce qui a été encodé entre les deux
-apparaîtra comme un écart sans en être un — mieux vaut le dire que le
-laisser découvrir.
-
-**Les personnes non reconnues sont comptées.** Un nom que le site n'a pas
-rapproché d'un membre compte dans les quantités mais n'apparaît dans aucun
-écart nominatif : le site ne conserve aucun nom des factures. Une
-vérification de quarante personnes qui en a discrètement contrôlé
-trente-quatre est pire qu'aucune vérification, donc le nombre est annoncé
-en haut de page.
-
-L'export tableur reprend les deux onglets sur deux feuilles, **dans l'ordre
-exact des colonnes de l'écran**.
+L'écart de dates entre photographie et émission et les personnes non
+reconnues sont affichés. Aucun nom de facture n'est conservé.
+L'export contient trois feuilles : lignes reconstituées (colonnes
+historiques conservées, prix attendu, écart de prix et limites ajoutés),
+écarts nominatifs et limites de vérification. Toutes les cellules restent
+explicitement du texte, y compris les valeurs commençant par un signe de formule.
 
 
 ## 32. Actualités — articles, formulaires et réponses (module news)

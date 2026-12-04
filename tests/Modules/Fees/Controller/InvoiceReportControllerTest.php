@@ -108,6 +108,8 @@ class InvoiceReportControllerTest extends TestCase
 
         $this->invoices = new InvoiceRepository($this->pdo);
         $this->snapshots = new RosterSnapshotRepository($this->pdo);
+        $tariffs = new HouseholdTariffService(new HouseholdTariffRepository($this->pdo), $feeCategories);
+        $tariffs->save(\Modules\Fees\FeeTariff::NORMAL, null, 3900);
         $sections = new SectionService(
     new SectionRepository(Connection::withPdo($this->pdo)),
     new MemberProfileRepository(Connection::withPdo($this->pdo), $this->encryption, new MemberBadgeRepository($this->pdo))
@@ -119,9 +121,11 @@ class InvoiceReportControllerTest extends TestCase
             new InvoiceVerificationService(
                 $this->invoices,
                 $this->snapshots,
-                new HouseholdTariffService(new HouseholdTariffRepository($this->pdo), $feeCategories),
+                $tariffs,
                 $sections,
-                new HouseholdDetailRepository($this->pdo, $this->encryption)
+                new HouseholdDetailRepository($this->pdo, $this->encryption),
+                FeesTestHelper::configuration($this->pdo, $tariffs, $feeCategories, '2025-2026'),
+                $scoutYearService
             ),
             new ScoutYearResolver($scoutYearService, $settingService, new MemberYearRepository($this->pdo)),
             new JournalService(new JournalRepository($this->pdo))
@@ -158,7 +162,8 @@ class InvoiceReportControllerTest extends TestCase
         $memberYearId = (int) $this->pdo->lastInsertId();
 
         $stmt = $this->pdo->prepare(
-            'INSERT INTO member_functions (member_year_id, function_id, section_id, is_main_function) VALUES (?, ?, ?, 1)'
+            'INSERT INTO member_functions (member_year_id, function_id, section_id, is_main_function, start_date) '
+            . "VALUES (?, ?, ?, 1, '2025-09-01')"
         );
         $stmt->execute([$memberYearId, $this->functionId, $this->louveteauxId]);
 
@@ -317,7 +322,7 @@ class InvoiceReportControllerTest extends TestCase
         $this->assertStringContainsString('avant', $body);
     }
 
-    public function testAnInvoiceWithNoSnapshotSaysItWillNeverBeCheckable(): void
+    public function testAnInvoiceWithNoSnapshotSeparatesUnknownCountsFromCheckablePrices(): void
     {
         $person = $this->member('Basile', 'Dubois', $this->normalFeeId);
         $id = $this->storeInvoice([$this->feeLine('COT_NORM', 'Cotisation normale', 3900, [$person])], null);
@@ -325,8 +330,11 @@ class InvoiceReportControllerTest extends TestCase
 
         $body = (string) $this->dispatch('GET', '/admin/fees/factures/{id}', 'show', ['id' => (string) $id])->getBody();
 
-        $this->assertStringContainsString('Aucune photographie du roster', $body);
-        $this->assertStringContainsString('ne le sera jamais', $body);
+        self::assertSame([true, true, true], [
+            str_contains($body, 'Aucune photographie du roster'),
+            str_contains($body, 'Les prix restent contrôlables'),
+            str_contains($body, 'Vérification partielle'),
+        ]);
     }
 
     public function testPeopleTheSiteDidNotRecogniseAreAnnouncedOnTheReport(): void

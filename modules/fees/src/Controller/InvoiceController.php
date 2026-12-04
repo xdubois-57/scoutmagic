@@ -86,7 +86,7 @@ class InvoiceController extends AbstractController
 
         $rows = [];
         foreach ($sequence as $entry) {
-            $rows[] = $entry + ['discrepancies' => $this->verification->countDiscrepancies($entry['invoice'])];
+            $rows[] = $entry + ['report' => $this->verification->report($entry['invoice'], includeNames: false)];
         }
 
         return $this->render('@fees/invoices.html.twig', [

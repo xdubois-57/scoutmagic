@@ -57,6 +57,14 @@ Une facture datée d'une autre année scoute que celle affichée n'est
 rangée qu'après votre confirmation : une régularisation peut être émise
 après la fin de sa saison.
 
+## Comprendre l'état du rapport
+
+« Conforme » exige des contrôles complets sans écart. Une vérification
+partielle conserve les écarts constatés et explique ses limites. « Non
+vérifiable » indique qu'aucun contrôle n'a pu être réalisé. Les prix
+peuvent rester contrôlables même sans photographie Desk, si le barème est
+confirmé pour l'année scoute de la facture.
+
 ## Conserver le PDF comme justificatif
 
 Lorsque Finances est activé, vous pouvez choisir un compte de l'unité.

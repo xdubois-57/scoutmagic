@@ -70,13 +70,7 @@
                                 </td>
                                 <td>
                                     <a href="/admin/fees/factures/{{ row.invoice.id }}" class="text-decoration-none">
-                                        {% if row.invoice.snapshotId is null %}
-                                            <span class="badge text-bg-secondary">Aucune photographie</span>
-                                        {% elseif row.discrepancies > 0 %}
-                                            <span class="badge text-bg-warning">{{ row.discrepancies }} écart(s)</span>
-                                        {% else %}
-                                            <span class="badge text-bg-success">Conforme</span>
-                                        {% endif %}
+                                        {% include '@fees/partials/_verification_status.html.twig' with {report: row.report} only %}
                                     </a>
                                 </td>
                                 <td class="d-none d-lg-table-cell small text-body-secondary">

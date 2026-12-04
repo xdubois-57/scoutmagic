@@ -152,4 +152,45 @@ class BrevetDetectorTest extends TestCase
             }
         };
     }
+    /** @return iterable<string, array{bool, bool, ?bool}> */
+    public static function qualificationAnswers(): iterable
+    {
+        yield 'recognised qualified' => [true, true, true];
+        yield 'recognised unqualified' => [true, false, false];
+        yield 'unrecognised false is not evidence' => [false, false, null];
+        yield 'unrecognised true is not evidence' => [false, true, null];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('qualificationAnswers')]
+    public function testQualificationRequiresARecognisedApiAnswer(bool $recognised, bool $discount, ?bool $expected): void
+    {
+        $levels = new class ($recognised, $discount) implements FormationLevelInterface {
+            public function __construct(private bool $recognised, private bool $discount)
+            {
+            }
+
+            public function resolve(?string $rawFormationLevel): FormationLevel
+            {
+                return new FormationLevel('test', 'Formation fictive', $this->recognised, false, $this->discount);
+            }
+        };
+
+        self::assertSame($expected, (new BrevetDetector($levels))->qualifiesForDiscount('Formation fictive'));
+    }
+
+    /** @return iterable<string, array{?string, ?bool}> */
+    public static function fallbackAnswers(): iterable
+    {
+        yield 'absent' => [null, false];
+        yield 'blank' => ['   ', false];
+        yield 'unreadable' => ['Formation fictive illisible', null];
+        yield 'recognised BACV' => ['BACV', true];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('fallbackAnswers')]
+    public function testTheFallbackDistinguishesAbsenceFromAnUnrecognisedQualification(?string $wording, ?bool $expected): void
+    {
+        self::assertSame($expected, (new BrevetDetector())->qualifiesForDiscount($wording));
+    }
+
 }

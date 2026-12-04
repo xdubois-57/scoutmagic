@@ -136,6 +136,8 @@ class InvoiceControllerTest extends TestCase
     new MemberProfileRepository(Connection::withPdo($this->pdo), $encryption, new MemberBadgeRepository($this->pdo))
 );
         $journal = new JournalService(new JournalRepository($this->pdo));
+        $feeCategories = new FeeCategoryRepository($this->pdo);
+        $tariffs = new HouseholdTariffService(new HouseholdTariffRepository($this->pdo), $feeCategories);
 
         return new InvoiceController(
             $this->twig,
@@ -152,9 +154,11 @@ class InvoiceControllerTest extends TestCase
             new InvoiceVerificationService(
                 $this->invoices,
                 $this->snapshots,
-                new HouseholdTariffService(new HouseholdTariffRepository($this->pdo), new FeeCategoryRepository($this->pdo)),
+                $tariffs,
                 $sections,
-                new HouseholdDetailRepository($this->pdo, $encryption)
+                new HouseholdDetailRepository($this->pdo, $encryption),
+                FeesTestHelper::configuration($this->pdo, $tariffs, $feeCategories),
+                new ScoutYearService($this->pdo)
             ),
             $this->invoices,
             $this->snapshots,

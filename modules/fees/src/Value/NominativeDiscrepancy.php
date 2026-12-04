@@ -100,6 +100,12 @@ final class NominativeDiscrepancy
         return in_array($this->kind, self::WITHOUT_COST, true);
     }
 
+    /** A planned departure does not make a historic invoice incorrect. */
+    public function isInformation(): bool
+    {
+        return $this->kind === self::BILLED_BUT_LEAVING;
+    }
+
     /**
      * What `|display_name_full` needs, without this module inventing a
      * name rule of its own (AGENTS.md § Display name convention).
