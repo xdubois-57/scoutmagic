@@ -34,14 +34,18 @@ use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Tests\Core\Privacy\Fixtures\ChainedReferencesDataProvider;
 use Tests\Core\Privacy\Fixtures\ConsumerDataProvider;
+use Tests\Core\Privacy\Fixtures\EmptyProcessingDeclarations;
 use Tests\Core\Privacy\Fixtures\EndlessReferencesDataProvider;
 use Tests\Core\Privacy\Fixtures\ExplodingConstructorDataProvider;
+use Tests\Core\Privacy\Fixtures\InvalidProcessingDeclarations;
 use Tests\Core\Privacy\Fixtures\MisnamedDataProvider;
 use Tests\Core\Privacy\Fixtures\NotAProvider;
 use Tests\Core\Privacy\Fixtures\OwnerDataProvider;
 use Tests\Core\Privacy\Fixtures\OwnerProcessingDeclarations;
 use Tests\Core\Privacy\Fixtures\ThrowingDataProvider;
+use Tests\Core\Privacy\Fixtures\ThrowingModuleIdDataProvider;
 use Tests\DatabaseTestHelper;
 
 require_once __DIR__ . '/Fixtures/MisbehavingDataProviders.php';
@@ -245,6 +249,83 @@ final class PrivacyOrchestratorTest extends TestCase
         $this->assertFalse($report->isComplete());
         $this->assertCount(1, $report->failures);
         $this->assertNotNull($report->previewOf('owner'));
+    }
+
+    public function testDeclarationsThatBreakTheInterfacesPromiseAreAFailureNotACompleteOverview(): void
+    {
+        $overview = $this->orchestrator([
+            new ModulePrivacyEntry('empty', 'Vide', true, EmptyProcessingDeclarations::class, null),
+            new ModulePrivacyEntry('invalid', 'Invalide', true, InvalidProcessingDeclarations::class, null),
+            new ModulePrivacyEntry('owner', 'Location', true, OwnerProcessingDeclarations::class, null),
+        ])->processings();
+
+        $this->assertFalse($overview->isComplete());
+        $this->assertSame(['core', 'owner'], array_map(static fn($m) => $m->moduleId, $overview->modules));
+        $reasons = [];
+        foreach ($overview->failures as $failure) {
+            $reasons[$failure->moduleId] = $failure->reason;
+        }
+        $this->assertSame(
+            ['empty' => ProviderFailure::PROVIDER_FAILED, 'invalid' => ProviderFailure::PROVIDER_FAILED],
+            self::sorted($reasons)
+        );
+    }
+
+    public function testAnExceptionWhileLoadingTheClassOrAskingItsModuleIdIsAFailureNotACrash(): void
+    {
+        $haunted = 'Modules\\Haunted\\Privacy\\HauntedPersonalDataProvider';
+        $autoloader = static function (string $class) use ($haunted): void {
+            if ($class === $haunted) {
+                throw new \LogicException('its parent class is gone');
+            }
+        };
+        spl_autoload_register($autoloader);
+        try {
+            $report = $this->orchestrator([
+                new ModulePrivacyEntry('haunted', 'Hanté', true, null, $haunted),
+                new ModulePrivacyEntry('nameless', 'Sans nom', true, null, ThrowingModuleIdDataProvider::class),
+                new ModulePrivacyEntry('owner', 'Location', true, null, OwnerDataProvider::class),
+            ])->export(new PrivacySubject([1]));
+        } finally {
+            spl_autoload_unregister($autoloader);
+        }
+
+        $this->assertFalse($report->isComplete());
+        $this->assertSame(['core', 'owner'], array_map(static fn($m) => $m->moduleId, $report->modules));
+        $failures = [];
+        foreach ($report->failures as $failure) {
+            $failures[$failure->moduleId] = [$failure->reason, $failure->errorClass];
+        }
+        ksort($failures);
+        $this->assertSame([
+            'haunted' => [ProviderFailure::CONSTRUCTION_FAILED, \LogicException::class],
+            'nameless' => [ProviderFailure::CONSTRUCTION_FAILED, \RuntimeException::class],
+        ], $failures);
+    }
+
+    public function testAChainLongerThanTheProviderCountStillSettles(): void
+    {
+        $report = $this->orchestrator([
+            new ModulePrivacyEntry('chained', 'Enchaîné', true, null, ChainedReferencesDataProvider::class),
+        ])->erasurePreview(new PrivacySubject([1]), self::context());
+
+        $this->assertTrue($report->isComplete(), 'Two providers, six links: the rounds follow the chain to its end.');
+        $this->assertCount(ChainedReferencesDataProvider::LENGTH, $report->context->deletedReferencesOf('chain'));
+    }
+
+    public function testASubjectWhoseNameAndBirthDateKeysAreIncompleteMakesTheReportsIncomplete(): void
+    {
+        $orchestrator = $this->orchestrator([]);
+        $subject = new PrivacySubject([1], [], [], [], false);
+
+        $export = $orchestrator->export($subject);
+        $preview = $orchestrator->erasurePreview($subject, self::context());
+
+        $this->assertFalse($export->isComplete());
+        $this->assertSame(ProviderFailure::SUBJECT_INCOMPLETE, $export->failures[0]->reason);
+        $this->assertFalse($preview->isComplete());
+        $this->assertSame(ProviderFailure::SUBJECT_INCOMPLETE, $preview->failures[0]->reason);
+        $this->assertTrue($orchestrator->export(new PrivacySubject([1]))->isComplete());
     }
 
     public function testAnEmptySubjectDesignatesNobodyAndIsRefused(): void

@@ -40,8 +40,9 @@ use Core\Scheduler\TaskContext;
  * never touch the RGPD pay nothing.
  *
  * Nothing here is silent: a declared class that is missing, does not
- * implement its interface, throws when built or answers under another
- * module id, and a manifest that cannot be read, each become a
+ * implement its interface, throws when loaded, built or asked its module id,
+ * or answers under another module id, and a manifest that cannot be read,
+ * each become a
  * {@see ProviderFailure}.
  *
  * @internal reached through {@see PrivacyOrchestrator} only — a provider
@@ -225,18 +226,28 @@ final class PrivacyProviderRegistry
         array &$failures
     ): ProcessingDeclarationProvider|PersonalDataProvider|null
     {
-        if (!class_exists($class)) {
-            $failures[] = new ProviderFailure($entry->moduleId, $entry->moduleName, ProviderFailure::MISSING_CLASS);
-
-            return null;
-        }
-        if (!is_subclass_of($class, $interface)) {
-            $failures[] = new ProviderFailure($entry->moduleId, $entry->moduleName, ProviderFailure::WRONG_INTERFACE);
-
-            return null;
-        }
+        // One boundary around everything that runs the module's code:
+        // autoloading the class (a parent class that is gone throws there),
+        // building it, and asking its module id. Whatever throws in any of
+        // them is a failure in the report, never an exception that takes the
+        // other modules' answers down with it.
         try {
+            if (!class_exists($class)) {
+                $failures[] = new ProviderFailure($entry->moduleId, $entry->moduleName, ProviderFailure::MISSING_CLASS);
+
+                return null;
+            }
+            if (!is_subclass_of($class, $interface)) {
+                $failures[] = new ProviderFailure(
+                    $entry->moduleId,
+                    $entry->moduleName,
+                    ProviderFailure::WRONG_INTERFACE
+                );
+
+                return null;
+            }
             $provider = new $class($this->context);
+            $moduleId = $provider->moduleId();
         } catch (\Throwable $e) {
             $failures[] = new ProviderFailure(
                 $entry->moduleId,
@@ -247,7 +258,7 @@ final class PrivacyProviderRegistry
 
             return null;
         }
-        if ($provider->moduleId() !== $entry->moduleId) {
+        if ($moduleId !== $entry->moduleId) {
             $failures[] = new ProviderFailure($entry->moduleId, $entry->moduleName, ProviderFailure::MODULE_MISMATCH);
 
             return null;

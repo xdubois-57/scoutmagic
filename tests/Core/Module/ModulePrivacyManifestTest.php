@@ -83,6 +83,11 @@ final class ModulePrivacyManifestTest extends TestCase
         yield 'a class of the core' => [['data_provider' => 'Core\\Privacy\\CoreProvider\\CorePersonalDataProvider']];
         yield 'not a class name' => [['data_provider' => 'Modules\\Rental\\Privacy\\X; drop']];
         yield 'not a string' => [['declarations' => 42]];
+        yield 'an explicit null' => [['declarations' => null]];
+        yield 'an explicit null beside a provider' => [[
+            'declarations' => null,
+            'data_provider' => 'Modules\\Rental\\Privacy\\RentalPersonalDataProvider',
+        ]];
     }
 
     #[DataProvider('invalidSections')]

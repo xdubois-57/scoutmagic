@@ -86,16 +86,20 @@ class PrivacySubjectRepository
 
     /**
      * The normalised name + birth date key ({@see NameDobKey}) of every
-     * year of these members that has a birth date. A row that does not
-     * decrypt is skipped: it matches nothing either way.
+     * year of these members that has a birth date.
+     *
+     * A row that does not decrypt yields no key, and `complete` is then
+     * false: a module matching people by that key could miss what it holds
+     * under the lost one, and the report must say so rather than look whole
+     * ({@see PrivacySubject::nameDobKeysComplete()}).
      *
      * @param list<int> $memberIds
-     * @return list<string>
+     * @return array{keys: list<string>, complete: bool}
      */
     public function nameDobKeys(array $memberIds): array
     {
         if ($memberIds === []) {
-            return [];
+            return ['keys' => [], 'complete' => true];
         }
         $placeholders = implode(',', array_fill(0, count($memberIds), '?'));
         $statement = $this->pdo->prepare(
@@ -105,6 +109,7 @@ class PrivacySubjectRepository
         $statement->execute($memberIds);
 
         $keys = [];
+        $complete = true;
         foreach ($statement->fetchAll(\PDO::FETCH_ASSOC) as $row) {
             try {
                 $birthDate = $this->encryption->decrypt((string) $row['birth_date_encrypted'], 'member_years.birth_date');
@@ -117,12 +122,13 @@ class PrivacySubjectRepository
                     $birthDate
                 );
             } catch (DecryptionException) {
+                $complete = false;
                 continue;
             }
             $keys[$key] = true;
         }
 
-        return array_map('strval', array_keys($keys));
+        return ['keys' => array_map('strval', array_keys($keys)), 'complete' => $complete];
     }
 
     /** The address an account signs in with, normalised; null when there is no such account. */

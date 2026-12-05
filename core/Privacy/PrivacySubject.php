@@ -62,12 +62,15 @@ final class PrivacySubject
      * @param array<int> $userAccountIds
      * @param array<string> $emailAddresses
      * @param array<string> $nameDobKeys
+     * @param bool $nameDobKeysComplete false when a year of these members
+     *        could not be decrypted, so its key is missing
      */
     public function __construct(
         array $memberIds = [],
         array $userAccountIds = [],
         array $emailAddresses = [],
-        array $nameDobKeys = []
+        array $nameDobKeys = [],
+        private readonly bool $nameDobKeysComplete = true
     ) {
         $this->memberIds = self::ids($memberIds);
         $this->userAccountIds = self::ids($userAccountIds);
@@ -132,6 +135,16 @@ final class PrivacySubject
         return $this->nameDobKeys;
     }
 
+    /**
+     * False when a year of these members did not decrypt and so gave no
+     * name + birth date key: what a module holds under that key may be
+     * missed, and the orchestrator reports it ({@see ProviderFailure::SUBJECT_INCOMPLETE}).
+     */
+    public function nameDobKeysComplete(): bool
+    {
+        return $this->nameDobKeysComplete;
+    }
+
     public function isEmpty(): bool
     {
         return $this->memberIds === [] && $this->userAccountIds === []
@@ -145,7 +158,8 @@ final class PrivacySubject
             [...$this->memberIds, ...$other->memberIds],
             [...$this->userAccountIds, ...$other->userAccountIds],
             [...$this->emailAddresses, ...$other->emailAddresses],
-            [...$this->nameDobKeys, ...$other->nameDobKeys]
+            [...$this->nameDobKeys, ...$other->nameDobKeys],
+            $this->nameDobKeysComplete && $other->nameDobKeysComplete
         );
     }
 

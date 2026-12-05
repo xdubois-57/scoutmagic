@@ -118,6 +118,12 @@ final class RetentionRule
     /**
      * The duration in force: the setting's value when it is a positive
      * integer, the default otherwise. Null for a rule without a duration.
+     *
+     * A positive integer is read the way the purges read it, by an integer
+     * cast: leading zeros are dropped (`'030'` is 30, which a `number`
+     * setting accepts and `(int)` turns into 30 days), and there is no
+     * ceiling below `PHP_INT_MAX`. A value beyond it reads as the default
+     * rather than as a wrong number.
      */
     public function amount(?string $settingValue = null): ?int
     {
@@ -125,9 +131,12 @@ final class RetentionRule
             return null;
         }
         if ($this->settingKey !== null && $settingValue !== null
-            && preg_match('/^[1-9][0-9]{0,5}$/', trim($settingValue)) === 1
+            && preg_match('/^0*([1-9][0-9]*)$/', trim($settingValue), $digits) === 1
         ) {
-            return (int) trim($settingValue);
+            $amount = filter_var($digits[1], FILTER_VALIDATE_INT);
+            if (is_int($amount)) {
+                return $amount;
+            }
         }
 
         return $this->defaultAmount;

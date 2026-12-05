@@ -97,6 +97,11 @@ final class PrivacyCompositionParityTest extends TestCase
         $this->assertNotNull(self::problemWith(NotAProvider::class, PersonalDataProvider::class));
         $this->assertNotNull(self::problemWith(OwnerDataProvider::class, ProcessingDeclarationProvider::class));
         $this->assertNotNull(self::problemWith(NeedsMoreThanAContext::class, PersonalDataProvider::class));
+        $this->assertNotNull(
+            self::problemWith(AbstractSilentDataProvider::class, PersonalDataProvider::class),
+            'An abstract class implements the interface and cannot be built.'
+        );
+        $this->assertNotNull(self::problemWith(PrivateConstructorProvider::class, PersonalDataProvider::class));
     }
 
     /**
@@ -110,7 +115,11 @@ final class PrivacyCompositionParityTest extends TestCase
         if (!is_subclass_of($class, $interface)) {
             return "names {$class}, which does not implement {$interface}";
         }
-        $constructor = (new \ReflectionClass($class))->getConstructor();
+        $reflection = new \ReflectionClass($class);
+        if (!$reflection->isInstantiable()) {
+            return "names {$class}, which cannot be instantiated (abstract, or a constructor that is not public)";
+        }
+        $constructor = $reflection->getConstructor();
         if ($constructor === null) {
             return null;
         }
@@ -133,6 +142,13 @@ final class PrivacyCompositionParityTest extends TestCase
 final class NeedsMoreThanAContext extends AbstractSilentDataProvider
 {
     public function __construct(TaskContext $context, \PDO $pdo)
+    {
+    }
+}
+
+final class PrivateConstructorProvider extends AbstractSilentDataProvider
+{
+    private function __construct(TaskContext $context)
     {
     }
 }

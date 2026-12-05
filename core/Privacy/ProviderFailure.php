@@ -34,6 +34,7 @@ final class ProviderFailure
     public const MODULE_MISMATCH = 'module_mismatch';
     public const PROVIDER_FAILED = 'provider_failed';
     public const REFERENCES_NOT_SETTLED = 'references_not_settled';
+    public const SUBJECT_INCOMPLETE = 'subject_incomplete';
 
     private const MESSAGES = [
         self::NO_MODULE_SOURCE => 'La liste des modules installés n\'a pas pu être lue : '
@@ -47,6 +48,8 @@ final class ProviderFailure
         self::PROVIDER_FAILED => 'Ce module a rencontré une erreur en répondant.',
         self::REFERENCES_NOT_SETTLED => 'Les dossiers supprimés d\'un module à l\'autre n\'ont pas pu être établis : '
             . 'l\'aperçu est incomplet.',
+        self::SUBJECT_INCOMPLETE => 'Une année de ce membre n\'a pas pu être déchiffrée : les données qu\'un module '
+            . 'retrouve par le nom et la date de naissance peuvent manquer.',
     ];
 
     public function __construct(

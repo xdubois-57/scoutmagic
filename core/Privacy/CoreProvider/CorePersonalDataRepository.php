@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Privacy\CoreProvider;
 
+use Core\Photo\PersonPhotoOwnershipChecker;
 use Core\Security\DecryptionException;
 use Core\Security\EncryptionService;
 
@@ -18,7 +19,10 @@ use Core\Security\EncryptionService;
  *
  * Counting and deleting go through one whitelist, {@see TARGETS}: a kind of
  * row is a table and the columns that point at the subject, written here
- * once, so the preview counts exactly what the erasure deletes.
+ * once, so the preview counts exactly what the erasure deletes. The one
+ * kind that needs two keys at once — the notifications sent to the account
+ * that are not about one of the subject's members — has its own pair,
+ * {@see countAccountNotifications()} and {@see deleteAccountNotifications()}.
  */
 class CorePersonalDataRepository
 {
@@ -43,8 +47,12 @@ class CorePersonalDataRepository
         'member_documents' => ['member_documents', ['member_id'], 'member'],
         'member_years' => ['member_years', ['member_id'], 'member'],
         'members' => ['members', ['id'], 'member'],
-        'account_notifications' => ['notifications', ['user_account_id'], 'account'],
         'user_account_photos' => ['user_account_photos', ['user_account_id'], 'account'],
+        // No foreign key to user_accounts (schema/core.sql): nothing takes
+        // them with the account, so the erasure deletes them by id
+        // (docs/privacy/inventory.md, section 5).
+        'push_subscription_request_log' => ['push_subscription_request_log', ['user_account_id'], 'account'],
+        'security_alert_slots' => ['security_alert_slots', ['user_account_id'], 'account'],
         'user_accounts' => ['user_accounts', ['id'], 'account'],
         'magic_links' => ['magic_links', ['email_blind_index'], 'email'],
         'password_reset_tokens' => ['password_reset_tokens', ['email_blind_index'], 'email'],
@@ -108,6 +116,46 @@ class CorePersonalDataRepository
     }
 
     /**
+     * The notifications sent to these accounts that are NOT about one of
+     * these members: a notification about the subject's member sent to the
+     * subject's account is one row, counted and deleted under the member
+     * (`member_notifications`), never twice.
+     *
+     * @param list<int> $accountIds
+     * @param list<int> $memberIds
+     */
+    public function countAccountNotifications(array $accountIds, array $memberIds): int
+    {
+        if ($accountIds === []) {
+            return 0;
+        }
+        [$where, $parameters] = self::accountNotificationsWhere($accountIds, $memberIds);
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM notifications' . $where);
+        $statement->execute($parameters);
+
+        return (int) $statement->fetchColumn();
+    }
+
+    /**
+     * Deletes exactly what {@see countAccountNotifications()} counts.
+     *
+     * @param list<int> $accountIds
+     * @param list<int> $memberIds
+     * @return int rows deleted
+     */
+    public function deleteAccountNotifications(array $accountIds, array $memberIds): int
+    {
+        if ($accountIds === []) {
+            return 0;
+        }
+        [$where, $parameters] = self::accountNotificationsWhere($accountIds, $memberIds);
+        $statement = $this->pdo->prepare('DELETE FROM notifications' . $where);
+        $statement->execute($parameters);
+
+        return $statement->rowCount();
+    }
+
+    /**
      * Unlink every record from the record it was merged into, so the rows
      * of one person can be deleted in any order (`fk_members_merged_into`
      * has no cascade). Only these records: a record of somebody else is
@@ -128,7 +176,12 @@ class CorePersonalDataRepository
 
     /**
      * The files of these members: their yearly photos, their private
-     * documents, and any other file owned by them (`files.owner_member_id`).
+     * documents, any other file owned by them (`files.owner_member_id`),
+     * and the photos a new one replaced. Replacing a photo repoints
+     * `member_photos` at the new file and leaves the old one stamped
+     * `owner_type = 'member_photo'`, `owner_id` = the member
+     * (Core\Photo\MemberPhotoRepository::upsert()), with nothing else
+     * pointing at it.
      *
      * @param list<int> $memberIds
      * @return list<array{id: int, relative_path: string, encrypted: bool, mime_type: string, label: string}>
@@ -168,6 +221,15 @@ class CorePersonalDataRepository
         $owned->execute($memberIds);
         foreach ($owned->fetchAll(\PDO::FETCH_ASSOC) as $row) {
             $files[(int) $row['id']] ??= self::fileRow($row, 'Fichier : ' . $row['original_name']);
+        }
+
+        $replaced = $this->pdo->prepare(
+            "SELECT id, relative_path, encrypted, mime_type FROM files
+             WHERE owner_type = ? AND owner_id IN ({$in}) ORDER BY id"
+        );
+        $replaced->execute([PersonPhotoOwnershipChecker::OWNER_MEMBER, ...$memberIds]);
+        foreach ($replaced->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $files[(int) $row['id']] ??= self::fileRow($row, 'Ancienne photo');
         }
 
         return array_values($files);
@@ -384,6 +446,172 @@ class CorePersonalDataRepository
     }
 
     /**
+     * The badges assigned to these members, one row per year and badge.
+     *
+     * @param list<int> $memberIds
+     * @return list<array<string, string|null>>
+     */
+    public function memberBadges(array $memberIds): array
+    {
+        return array_map(static fn(array $row): array => [
+            'year' => (string) $row['year_label'],
+            'badge' => (string) $row['badge_name'],
+            'assigned_at' => (string) $row['assigned_at'],
+        ], $this->select(
+            'SELECT y.label AS year_label, b.name AS badge_name, mb.assigned_at
+             FROM member_badges mb JOIN member_years my ON my.id = mb.member_year_id
+             JOIN scout_years y ON y.id = my.scout_year_id JOIN badges b ON b.id = mb.badge_id
+             WHERE my.member_id IN (%s) ORDER BY y.start_date, mb.id',
+            $memberIds
+        ));
+    }
+
+    /**
+     * The totem each section gave these members — a value of its own,
+     * distinct from the year's `member_years.totem` — decrypted.
+     *
+     * @param list<int> $memberIds
+     * @return list<array<string, string|null>>
+     */
+    public function memberSectionTotems(array $memberIds): array
+    {
+        return array_map(fn(array $row): array => [
+            'year' => (string) $row['year_label'],
+            'section' => (string) $row['section_name'],
+            'totem' => $this->decrypt($row['totem_encrypted'], 'member_section_totems.totem'),
+            'updated_at' => (string) $row['updated_at'],
+        ], $this->select(
+            'SELECT y.label AS year_label, s.name AS section_name, t.totem_encrypted, t.updated_at
+             FROM member_section_totems t JOIN member_years my ON my.id = t.member_year_id
+             JOIN scout_years y ON y.id = my.scout_year_id JOIN sections s ON s.id = t.section_id
+             WHERE my.member_id IN (%s) ORDER BY y.start_date, t.id',
+            $memberIds
+        ));
+    }
+
+    /**
+     * The notification choices these accounts made, one row per type; a
+     * channel left NULL follows the type's default.
+     *
+     * @param list<int> $accountIds
+     * @return list<array<string, string|bool|null>>
+     */
+    public function notificationPreferences(array $accountIds): array
+    {
+        $channel = static fn(mixed $value): ?bool => $value === null ? null : (bool) $value;
+
+        return array_map(static fn(array $row): array => [
+            'type' => (string) $row['type_id'],
+            'in_app' => $channel($row['in_app']),
+            'push' => $channel($row['push']),
+            'email' => $channel($row['email']),
+            'updated_at' => (string) $row['updated_at'],
+        ], $this->select(
+            'SELECT type_id, in_app, push, email, updated_at FROM notification_preferences
+             WHERE user_account_id IN (%s) ORDER BY user_account_id, type_id',
+            $accountIds
+        ));
+    }
+
+    /**
+     * When each of these accounts saved its signature — never the image.
+     * The signature is readable by its holder alone, through their own
+     * account (Core\Signature\PersonalSignatureRepository): a copy that a
+     * superadmin prepares and reviews (IT-11) must not become a way to read
+     * it, which would let them sign in the holder's name.
+     *
+     * @param list<int> $accountIds
+     * @return list<array<string, string>>
+     */
+    public function signatures(array $accountIds): array
+    {
+        return array_map(static fn(array $row): array => [
+            'updated_at' => (string) $row['updated_at'],
+        ], $this->select(
+            'SELECT updated_at FROM user_account_signatures WHERE user_account_id IN (%s) ORDER BY user_account_id',
+            $accountIds
+        ));
+    }
+
+    /**
+     * The sign-in links asked for these addresses — dates and state, never
+     * the index nor the hashed token.
+     *
+     * @param list<string> $emailIndexes the core's `email` index of each address
+     * @return list<array<string, string|bool|null>>
+     */
+    public function magicLinks(array $emailIndexes): array
+    {
+        return array_map(static fn(array $row): array => [
+            'created_at' => (string) $row['created_at'],
+            'expires_at' => (string) $row['expires_at'],
+            'used' => (bool) $row['used'],
+            'confirmed_at' => $row['confirmed_at'] ?? null,
+        ], $this->select(
+            'SELECT created_at, expires_at, used, confirmed_at FROM magic_links
+             WHERE email_blind_index IN (%s) ORDER BY created_at, id',
+            $emailIndexes
+        ));
+    }
+
+    /**
+     * @param list<string> $emailIndexes
+     * @return list<array<string, string|bool>>
+     */
+    public function passwordResetTokens(array $emailIndexes): array
+    {
+        return array_map(static fn(array $row): array => [
+            'created_at' => (string) $row['created_at'],
+            'expires_at' => (string) $row['expires_at'],
+            'used' => (bool) $row['used'],
+        ], $this->select(
+            'SELECT created_at, expires_at, used FROM password_reset_tokens
+             WHERE email_blind_index IN (%s) ORDER BY created_at, id',
+            $emailIndexes
+        ));
+    }
+
+    /**
+     * The delivery state recorded for these addresses — the category and
+     * code of the failure, never the remote server's sentence (which the
+     * table does not keep), nor the encrypted address the subject already
+     * knows.
+     *
+     * @param list<string> $emailIndexes
+     * @return list<array<string, string|int|null>>
+     */
+    public function bounceStates(array $emailIndexes): array
+    {
+        return array_map(static fn(array $row): array => [
+            'category' => (string) $row['category'],
+            'severity' => (string) $row['severity'],
+            'status_code' => (string) $row['status_code'],
+            'failures' => (int) $row['failures'],
+            'first_seen_at' => (string) $row['first_seen_at'],
+            'last_seen_at' => (string) $row['last_seen_at'],
+            'blocked_at' => $row['blocked_at'] ?? null,
+        ], $this->select(
+            'SELECT category, severity, status_code, failures, first_seen_at, last_seen_at, blocked_at
+             FROM mail_bounce_states WHERE email_blind_index IN (%s) ORDER BY id',
+            $emailIndexes
+        ));
+    }
+
+    /**
+     * @param list<string> $emailIndexes
+     * @return list<array<string, string>>
+     */
+    public function sendReceipts(array $emailIndexes): array
+    {
+        return array_map(static fn(array $row): array => [
+            'last_send_at' => (string) $row['last_send_at'],
+        ], $this->select(
+            'SELECT last_send_at FROM mail_send_receipts WHERE email_blind_index IN (%s) ORDER BY id',
+            $emailIndexes
+        ));
+    }
+
+    /**
      * @param list<int> $accountIds
      * @return list<array<string, string|int|bool|null>>
      */
@@ -436,7 +664,25 @@ class CorePersonalDataRepository
     }
 
     /**
-     * @param list<int> $ids
+     * @param list<int> $accountIds
+     * @param list<int> $memberIds
+     * @return array{string, list<int>}
+     */
+    private static function accountNotificationsWhere(array $accountIds, array $memberIds): array
+    {
+        $where = ' WHERE user_account_id IN (' . self::placeholders($accountIds) . ')';
+        if ($memberIds === []) {
+            return [$where, $accountIds];
+        }
+
+        return [
+            $where . ' AND (member_id IS NULL OR member_id NOT IN (' . self::placeholders($memberIds) . '))',
+            [...$accountIds, ...$memberIds],
+        ];
+    }
+
+    /**
+     * @param list<int|string> $ids
      * @return list<array<string, mixed>>
      */
     private function select(string $sql, array $ids): array

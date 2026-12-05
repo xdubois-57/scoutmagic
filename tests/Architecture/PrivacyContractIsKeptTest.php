@@ -90,23 +90,46 @@ final class PrivacyContractIsKeptTest extends TestCase
     {
         $signature = '<?php public function erase(PrivacySubject $subject, ErasurePlan $plan, '
             . 'ErasureContext $context): ErasureResult { return $plan->covers("a"); }';
+        $renamed = '<?php public function erase(PrivacySubject $subject, \\Core\\Privacy\\ErasurePlan $approvedPlan, '
+            . 'ErasureContext $context): ErasureResult { return $this->covered($approvedPlan); }'
+            . ' private function covered(ErasurePlan $approvedPlan): bool { return $approvedPlan->covers("a"); }';
+        $built = '<?php public function erase(PrivacySubject $subject, ErasurePlan $plan, ErasureContext $context): '
+            . 'ErasureResult { $wider = new ErasurePlan("x", []); }';
         $prose = "<?php\n// Never call new PrivacySubject() here.\n\$y = 1;";
         $offence = '<?php $plan = ErasurePlan::approve("x", $preview);';
 
         $this->assertDoesNotMatchRegularExpression('/\bErasurePlan\b/', self::withoutErasePlanSignature($signature));
         $this->assertDoesNotMatchRegularExpression('/new\s+PrivacySubject/', self::withoutComments($prose));
         $this->assertMatchesRegularExpression('/\bErasurePlan\b/', self::withoutErasePlanSignature($offence));
+        $this->assertDoesNotMatchRegularExpression(
+            '/\bErasurePlan\b/',
+            self::withoutErasePlanSignature($renamed),
+            'The parameter may have any name, and a helper may take the plan it was handed.'
+        );
+        $this->assertMatchesRegularExpression('/\bErasurePlan\b/', self::withoutErasePlanSignature($built));
     }
 
     /**
      * The erase() signature and its `use` line name the class every
-     * provider must type; anything else naming it is an offence.
+     * provider must type, and a helper may take the plan erase() was handed
+     * as a typed parameter. So the type is removed from every function's
+     * parameter list, whatever the parameter is called; anything else
+     * naming the class — `new ErasurePlan`, `ErasurePlan::approve()` — is an
+     * offence.
      */
     private static function withoutErasePlanSignature(string $code): string
     {
         $code = (string) preg_replace('/^use\s+Core\\\\Privacy\\\\ErasurePlan;\s*$/m', '', $code);
 
-        return (string) preg_replace('/ErasurePlan\s+\$plan\b/', '', $code);
+        return (string) preg_replace_callback(
+            '/\bfunction\s+&?\w+\s*\((?:[^()]|\([^()]*\))*\)/',
+            static fn(array $parameters): string => (string) preg_replace(
+                '/\??\\\\?(?:Core\\\\Privacy\\\\)?\bErasurePlan(?=\s+\$\w+)/',
+                '',
+                $parameters[0]
+            ),
+            $code
+        );
     }
 
     /**

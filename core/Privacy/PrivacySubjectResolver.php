@@ -41,8 +41,9 @@ final class PrivacySubjectResolver
             return null;
         }
         $memberIds = $this->repository->memberWithAbsorbed($rootId);
+        $nameDob = $this->repository->nameDobKeys($memberIds);
 
-        return new PrivacySubject($memberIds, [], [], $this->repository->nameDobKeys($memberIds));
+        return new PrivacySubject($memberIds, [], [], $nameDob['keys'], $nameDob['complete']);
     }
 
     /** Null when no account $userAccountId exists. */

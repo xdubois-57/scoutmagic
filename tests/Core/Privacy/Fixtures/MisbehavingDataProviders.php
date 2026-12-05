@@ -141,3 +141,93 @@ final class EndlessReferencesDataProvider implements PersonalDataProvider
         return ErasureResult::nothing();
     }
 }
+
+/** Builds fine, then throws when asked which module it belongs to. */
+final class ThrowingModuleIdDataProvider extends AbstractSilentDataProvider
+{
+    public function __construct(TaskContext $context)
+    {
+    }
+
+    public function moduleId(): string
+    {
+        throw new \RuntimeException('secret detail that must not reach a report');
+    }
+}
+
+/**
+ * Deletes one more record per round, each found only through the one it
+ * deleted the round before — a chain longer than the provider count, which
+ * settles all the same.
+ */
+final class ChainedReferencesDataProvider extends AbstractSilentDataProvider
+{
+    public const LENGTH = 6;
+
+    public function __construct(TaskContext $context)
+    {
+    }
+
+    public function moduleId(): string
+    {
+        return 'chained';
+    }
+
+    public function erasurePreview(PrivacySubject $subject, ErasureContext $context): ErasurePreview
+    {
+        $known = count($context->deletedReferencesOf('chain'));
+        $references = [];
+        for ($link = 1; $link <= min($known + 1, self::LENGTH); $link++) {
+            $references[] = new BusinessReference('chain', (string) $link);
+        }
+
+        return new ErasurePreview([], $references);
+    }
+}
+
+/** Declares an empty list of processings: the interface asks for at least one. */
+final class EmptyProcessingDeclarations implements \Core\Privacy\ProcessingDeclarationProvider
+{
+    public function __construct(TaskContext $context)
+    {
+    }
+
+    public function moduleId(): string
+    {
+        return 'empty';
+    }
+
+    public function processingDeclarations(): array
+    {
+        return [];
+    }
+
+    public function privacyDocument(): ?string
+    {
+        return null;
+    }
+}
+
+/** Declares something that is not a ProcessingDeclaration. */
+final class InvalidProcessingDeclarations implements \Core\Privacy\ProcessingDeclarationProvider
+{
+    public function __construct(TaskContext $context)
+    {
+    }
+
+    public function moduleId(): string
+    {
+        return 'invalid';
+    }
+
+    /** The very mistake under test: PHP's `array` return type lets it through. */
+    public function processingDeclarations(): array
+    {
+        return ['invalid'];
+    }
+
+    public function privacyDocument(): ?string
+    {
+        return null;
+    }
+}

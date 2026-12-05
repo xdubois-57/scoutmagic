@@ -217,6 +217,241 @@ final class CorePersonalDataOnMysqlTest extends TestCase
         $this->provider()->erase($subject, $withoutFiles, self::context());
     }
 
+    public function testAMemberWhoseYearDoesNotDecryptGivesASubjectThatSaysItsKeysAreIncomplete(): void
+    {
+        $member = $this->member('DESK-1', 'Dupont', 'Léa', '2014-03-02', null);
+        $resolver = new PrivacySubjectResolver(new PrivacySubjectRepository($this->pdo, $this->encryption));
+        $this->assertTrue($resolver->forMember($member)?->nameDobKeysComplete());
+
+        $this->pdo->prepare('UPDATE member_years SET last_name_encrypted = ? WHERE member_id = ?')
+            ->execute(['not a ciphertext', $member]);
+
+        $subject = $resolver->forMember($member);
+        $this->assertNotNull($subject);
+        $this->assertSame([], $subject->nameDobKeys());
+        $this->assertFalse($subject->nameDobKeysComplete(), 'A key lost to a decryption failure is said, not dropped.');
+    }
+
+    public function testAnAddressAloneIsGivenWhatTheErasureWouldDeleteUnderIt(): void
+    {
+        $index = $this->encryption->blindIndex('renter@example.org', 'email');
+        $this->pdo->prepare(
+            "INSERT INTO magic_links (email_blind_index, token_hash, expires_at, created_at)
+             VALUES (?, 'secret-hash', '2026-12-01 10:15:00', '2026-12-01 10:00:00')"
+        )->execute([$index]);
+        $this->pdo->prepare(
+            "INSERT INTO password_reset_tokens (email_blind_index, token_hash, expires_at, created_at)
+             VALUES (?, 'secret-hash', '2026-12-01 11:00:00', '2026-12-01 10:00:00')"
+        )->execute([$index]);
+        $this->pdo->prepare(
+            "INSERT INTO mail_bounce_states (email_encrypted, email_blind_index, category, severity, status_code,
+                failures, first_seen_at, last_seen_at) VALUES (?, ?, 'mailbox_full', 'permanent', '5.2.2', 2,
+                '2026-11-01 08:00:00', '2026-11-20 08:00:00')"
+        )->execute([$this->encryption->encrypt('renter@example.org', 'mail_bounce_states.email'), $index]);
+        $this->pdo->prepare("INSERT INTO mail_send_receipts (email_blind_index, last_send_at) VALUES (?, '2026-11-30 09:00:00')")
+            ->execute([$index]);
+        $subject = (new PrivacySubjectResolver(new PrivacySubjectRepository($this->pdo, $this->encryption)))
+            ->forEmailAddress('renter@example.org');
+        $this->assertNotNull($subject);
+
+        $export = $this->provider()->export($subject);
+
+        $blocks = [];
+        foreach ($export->blocks as $block) {
+            $blocks[$block->title] = $block->records;
+        }
+        $this->assertSame([
+            'Liens de connexion demandés',
+            'Demandes de nouveau mot de passe',
+            'État de distribution des e-mails',
+            'Dernier e-mail envoyé',
+        ], array_keys($blocks));
+        $this->assertSame('mailbox_full', $blocks['État de distribution des e-mails'][0]['Type de problème']);
+        $this->assertSame(2, $blocks['État de distribution des e-mails'][0]['Échecs consécutifs']);
+        $this->assertSame('2026-11-30 09:00:00', $blocks['Dernier e-mail envoyé'][0]['Envoyé le']);
+        $flat = json_encode($blocks, JSON_THROW_ON_ERROR);
+        $this->assertStringNotContainsString($index, $flat, 'The blind index is never handed over.');
+        $this->assertStringNotContainsString('secret-hash', $flat, 'Nor the hashed token.');
+
+        $nobody = $this->provider()->export(new PrivacySubject([], [], ['nobody@example.org']));
+        $this->assertTrue($nobody->isEmpty());
+    }
+
+    public function testTheExportCarriesTheBadgesAndSectionTotemsOfEveryYear(): void
+    {
+        $member = $this->member('DESK-1', 'Dupont', 'Léa', '2014-03-02', null);
+        $yearRow = (int) $this->pdo->query("SELECT id FROM member_years WHERE member_id = {$member}")->fetchColumn();
+        $this->pdo->exec("INSERT INTO age_branches (desk_code, label) VALUES ('L', 'Louveteaux')");
+        $branch = (int) $this->pdo->lastInsertId();
+        $this->pdo->prepare("INSERT INTO sections (age_branch_id, desk_code, name) VALUES (?, 'M1', 'Meute')")->execute([$branch]);
+        $section = (int) $this->pdo->lastInsertId();
+        $this->pdo->exec("INSERT INTO badges (name) VALUES ('Infirmier')");
+        $badge = (int) $this->pdo->lastInsertId();
+        $this->pdo->prepare("INSERT INTO member_badges (member_year_id, badge_id, assigned_at) VALUES (?, ?, '2026-10-01 18:00:00')")
+            ->execute([$yearRow, $badge]);
+        $this->pdo->prepare('INSERT INTO member_section_totems (member_year_id, section_id, totem_encrypted) VALUES (?, ?, ?)')
+            ->execute([$yearRow, $section, $this->encryption->encrypt('Akela', 'member_section_totems.totem')]);
+
+        $blocks = [];
+        foreach ($this->provider()->export(new PrivacySubject([$member]))->blocks as $block) {
+            $blocks[$block->title] = $block->records;
+        }
+
+        $this->assertSame('Infirmier', $blocks['Badges'][0]['Badge']);
+        $this->assertSame('2026-2027', $blocks['Badges'][0]['Année scoute']);
+        $this->assertSame('Meute', $blocks['Totems de section'][0]['Section']);
+        $this->assertSame('Akela', $blocks['Totems de section'][0]['Totem']);
+    }
+
+    public function testTheAccountExportCarriesItsNotificationChoicesAndSaysItHasASignatureWithoutShowingIt(): void
+    {
+        $account = $this->account('parent@example.org');
+        $this->pdo->prepare("INSERT INTO notification_preferences (user_account_id, type_id, in_app, push, email) VALUES (?, 'news', 1, 0, NULL)")
+            ->execute([$account]);
+        $this->pdo->prepare("INSERT INTO user_account_signatures (user_account_id, image_encrypted, updated_at) VALUES (?, ?, '2026-11-02 12:00:00')")
+            ->execute([$account, $this->encryption->encrypt('PNG-BYTES-OF-THE-SIGNATURE', 'user_account_signature')]);
+
+        $export = $this->provider()->export(new PrivacySubject([], [$account], ['parent@example.org']));
+        $blocks = [];
+        foreach ($export->blocks as $block) {
+            $blocks[$block->title] = $block;
+        }
+
+        $this->assertSame(
+            ['Type de notification' => 'news', 'Dans le site' => 'oui', 'Notification push' => 'non', 'E-mail' => 'par défaut'],
+            array_slice($blocks['Préférences de notification']->records[0], 0, 4)
+        );
+        $this->assertSame('2026-11-02 12:00:00', $blocks['Signature']->records[0]['Enregistrée le']);
+        $this->assertNotNull($blocks['Signature']->note);
+        $this->assertStringNotContainsString('PNG-BYTES', json_encode($export->blocks, JSON_THROW_ON_ERROR));
+    }
+
+    public function testAReplacedMemberPhotoIsHandedOverAndErasedWithTheMember(): void
+    {
+        $member = $this->member('DESK-1', 'Dupont', 'Léa', '2014-03-02', null);
+        $old = $this->file('members/photos/lea-2025.jpg', null);
+        $this->pdo->prepare("UPDATE files SET owner_type = 'member_photo', owner_id = ? WHERE id = ?")->execute([$member, $old]);
+        $this->photo($member, 'members/photos/lea-2026.jpg');
+        $other = $this->member('DESK-2', 'Martin', 'Tom', '2013-01-01', null);
+        $othersOld = $this->file('members/photos/tom-2025.jpg', null);
+        $this->pdo->prepare("UPDATE files SET owner_type = 'member_photo', owner_id = ? WHERE id = ?")->execute([$other, $othersOld]);
+
+        $subject = new PrivacySubject([$member]);
+        $paths = array_map(static fn($f) => $f->relativePath, $this->provider()->export($subject)->files);
+        $this->assertEqualsCanonicalizing(['members/photos/lea-2025.jpg', 'members/photos/lea-2026.jpg'], $paths);
+
+        $preview = $this->provider()->erasurePreview($subject, self::context());
+        $this->assertSame(2, self::line($preview, 'member_files'));
+        $this->pdo->beginTransaction();
+        $result = $this->provider()->erase($subject, ErasurePlan::approve('core', $preview), self::context());
+        $this->pdo->commit();
+
+        $this->assertSame(0, $this->countWhere('files', 'id = ?', [$old]));
+        $this->assertContains('members/photos/lea-2025.jpg', array_map(static fn($f) => $f->relativePath, $result->filesToDelete));
+        $this->assertSame(1, $this->countWhere('files', 'id = ?', [$othersOld]), 'Another member\'s old photo stays.');
+    }
+
+    public function testAPlanThatErasesAMemberButNotTheirNotesIsRefusedBeforeAnythingIsDeleted(): void
+    {
+        $member = $this->member('DESK-1', 'Dupont', 'Léa', '2014-03-02', null);
+        $this->note($member, 'Note');
+        $subject = new PrivacySubject([$member]);
+        $preview = $this->provider()->erasurePreview($subject, self::context());
+        $withoutNotes = new ErasurePlan('core', array_values(array_filter(
+            $preview->lines,
+            static fn($line) => $line->key !== 'member_notes'
+        )));
+
+        try {
+            $this->provider()->erase($subject, $withoutNotes, self::context());
+            $this->fail('The member\'s notes would have gone by cascade, unapproved.');
+        } catch (\LogicException) {
+        }
+
+        $this->assertSame(1, $this->countWhere('member_notes', 'member_id = ?', [$member]));
+        $this->assertSame(1, $this->countWhere('members', 'id = ?', [$member]));
+        $this->assertSame(1, $this->countWhere('member_years', 'member_id = ?', [$member]));
+    }
+
+    public function testAPlanThatErasesAnAccountButNotItsNotificationsIsRefused(): void
+    {
+        $account = $this->account('parent@example.org');
+        $this->notification($account, null);
+        $subject = new PrivacySubject([], [$account], ['parent@example.org']);
+        $preview = $this->provider()->erasurePreview($subject, self::context());
+        $withoutNotifications = new ErasurePlan('core', array_values(array_filter(
+            $preview->lines,
+            static fn($line) => $line->key !== 'account_notifications'
+        )));
+
+        $this->expectException(\LogicException::class);
+
+        try {
+            $this->provider()->erase($subject, $withoutNotifications, self::context());
+        } finally {
+            $this->assertSame(1, $this->countWhere('notifications', 'user_account_id = ?', [$account]));
+            $this->assertSame(1, $this->countWhere('user_accounts', 'id = ?', [$account]));
+        }
+    }
+
+    public function testANotificationAboutTheMemberSentToTheirOwnAccountIsCountedOnce(): void
+    {
+        $member = $this->member('DESK-1', 'Dupont', 'Léa', '2014-03-02', null);
+        $account = $this->account('lea@example.org');
+        $this->notification($account, $member);
+        $this->notification($account, null);
+        $subject = new PrivacySubject([$member], [$account], ['lea@example.org']);
+
+        $preview = $this->provider()->erasurePreview($subject, self::context());
+        $this->assertSame(1, self::line($preview, 'member_notifications'));
+        $this->assertSame(1, self::line($preview, 'account_notifications'));
+
+        $before = (int) $this->pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn();
+        $this->pdo->beginTransaction();
+        $this->provider()->erase($subject, ErasurePlan::approve('core', $preview), self::context());
+        $this->pdo->commit();
+        $after = (int) $this->pdo->query('SELECT COUNT(*) FROM notifications')->fetchColumn();
+        $this->assertSame(
+            self::line($preview, 'member_notifications') + self::line($preview, 'account_notifications'),
+            $before - $after,
+            'The preview counts the notifications the erasure deletes, each once.'
+        );
+    }
+
+    public function testErasingAnAccountTakesTheTracesNoForeignKeyTakesWithIt(): void
+    {
+        $account = $this->account('parent@example.org');
+        $other = $this->account('other@example.org');
+        foreach ([$account, $other] as $id) {
+            $this->pdo->prepare('INSERT INTO push_subscription_request_log (user_account_id) VALUES (?)')->execute([$id]);
+            $this->pdo->prepare("INSERT INTO security_alert_slots (user_account_id, kind, slot, claimed_at) VALUES (?, 'login', 1, NOW())")
+                ->execute([$id]);
+        }
+        $subject = new PrivacySubject([], [$account], ['parent@example.org']);
+        $preview = $this->provider()->erasurePreview($subject, self::context());
+        $this->assertSame(1, self::line($preview, 'push_subscription_request_log'));
+        $this->assertSame(1, self::line($preview, 'security_alert_slots'));
+
+        $this->pdo->beginTransaction();
+        $this->provider()->erase($subject, ErasurePlan::approve('core', $preview), self::context());
+        $this->pdo->commit();
+
+        $this->assertSame(0, $this->countWhere('push_subscription_request_log', 'user_account_id = ?', [$account]));
+        $this->assertSame(0, $this->countWhere('security_alert_slots', 'user_account_id = ?', [$account]));
+        $this->assertSame(1, $this->countWhere('push_subscription_request_log', 'user_account_id = ?', [$other]));
+        $this->assertSame(1, $this->countWhere('security_alert_slots', 'user_account_id = ?', [$other]));
+    }
+
+    public function testThePreviewSaysTheJournalKeepsTheIpAddress(): void
+    {
+        $account = $this->account('parent@example.org');
+        $preview = $this->provider()->erasurePreview(new PrivacySubject([], [$account]), self::context());
+
+        $journal = array_values(array_filter($preview->lines, static fn($line) => $line->key === 'security_journal'))[0];
+        $this->assertStringContainsString('adresse IP', (string) $journal->reason);
+        $this->assertStringNotContainsString('ne mèneront plus à personne', (string) $journal->reason);
+    }
+
     private function provider(): CorePersonalDataProvider
     {
         return new CorePersonalDataProvider(new CorePersonalDataRepository($this->pdo, $this->encryption));

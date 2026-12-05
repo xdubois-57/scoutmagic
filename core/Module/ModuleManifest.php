@@ -576,11 +576,14 @@ class ModuleManifest
         $namespace = 'Modules\\' . str_replace(' ', '', ucwords(str_replace('_', ' ', $moduleId))) . '\\';
         $classes = [];
         foreach (['declarations', 'data_provider'] as $key) {
-            $class = $privacy[$key] ?? null;
-            if ($class === null) {
+            // An absent key declares no provider; a key that is present must
+            // name one. `"declarations": null` would otherwise pass as a
+            // section that declares nothing at all.
+            if (!array_key_exists($key, $privacy)) {
                 $classes[] = null;
                 continue;
             }
+            $class = $privacy[$key];
             if (!is_string($class)
                 || preg_match('/^[A-Za-z_][A-Za-z0-9_]*(\\\\[A-Za-z_][A-Za-z0-9_]*)+$/', $class) !== 1
             ) {

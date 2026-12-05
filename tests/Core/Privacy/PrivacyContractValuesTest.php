@@ -42,10 +42,23 @@ final class PrivacyContractValuesTest extends TestCase
         $this->assertSame('Lues : 90 jours.', $rule->describe());
         $this->assertSame('Lues : 30 jours.', $rule->describe('30'));
         $this->assertSame('Lues : 1 jour.', $rule->describe(' 1 '));
-        foreach (['0', '', '-5', 'abc', '1.5', '9999999'] as $unusable) {
+        foreach (['0', '00', '', '-5', 'abc', '1.5', '1e3', '99999999999999999999'] as $unusable) {
             $this->assertSame(90, $rule->amount($unusable), "« {$unusable} » is not a duration.");
         }
         $this->assertTrue($rule->enforced);
+    }
+
+    public function testARetentionSettingReadsTheDurationThePurgeApplies(): void
+    {
+        $rule = RetentionRule::fromSetting('x_retention_days', 90, RetentionUnit::Days, 'Lues : {duration}.');
+
+        // A `number` setting stores '030' as typed, and the purge's (int)
+        // cast reads 30: the notice must say the same duration.
+        $this->assertSame(30, $rule->amount('030'));
+        $this->assertSame($rule->amount('30'), $rule->amount('030'));
+        // No ceiling the purge does not have: a long duration is said as set.
+        $this->assertSame(1000000, $rule->amount('1000000'));
+        $this->assertSame(PHP_INT_MAX, $rule->amount((string) PHP_INT_MAX));
     }
 
     public function testAFixedOrDescribedRuleIgnoresAnySettingValue(): void
@@ -168,6 +181,11 @@ final class PrivacyContractValuesTest extends TestCase
         $this->assertStringNotContainsString('example.org', print_r($subject, true));
         $this->assertTrue((new PrivacySubject())->isEmpty());
 
+        $this->assertTrue($subject->nameDobKeysComplete());
+        $this->assertFalse(
+            $subject->with(new PrivacySubject([5], [], [], [], false))->nameDobKeysComplete(),
+            'Joining a subject whose keys are incomplete keeps saying so.'
+        );
         $joined = $subject->with(new PrivacySubject([], [9]));
         $this->assertSame([9], $joined->userAccountIds());
         $this->assertSame([1, 3], $joined->memberIds());

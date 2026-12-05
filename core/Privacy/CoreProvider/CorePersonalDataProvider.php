@@ -46,6 +46,12 @@ use Core\Scheduler\TaskContext;
  * import files, each a whole roster that is never edited and goes at its
  * own retention; and the security journal (decision D6), which holds no
  * name and is the proof of the erasure itself.
+ *
+ * **A parent row goes whole or not at all.** Deleting a member or an account
+ * takes by cascade the rows that hang off it; a plan that approves the
+ * parent and leaves out one of those kinds would erase what it did not
+ * approve, so it is refused before anything is deleted
+ * ({@see assertParentsGoWhole()}).
  */
 final class CorePersonalDataProvider implements PersonalDataProvider
 {
@@ -61,6 +67,15 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         'member_notifications' => 'Notifications au sujet du membre',
         'member_photos' => 'Photos de l\'année',
         'member_documents' => 'Documents privés',
+    ];
+
+    /** Account-side kinds deleted before the account itself. */
+    private const ACCOUNT_ROWS = [
+        'account_notifications',
+        'user_account_photos',
+        'account_files',
+        'push_subscription_request_log',
+        'security_alert_slots',
     ];
 
     private const EMAIL_ROWS = [
@@ -88,6 +103,7 @@ final class CorePersonalDataProvider implements PersonalDataProvider
     {
         $members = $subject->memberIds();
         $accounts = $subject->userAccountIds();
+        $emails = $this->repository->emailIndexes($subject->emailAddresses());
 
         $blocks = [
             new PersonalDataBlock('Fiche de membre', array_map(static fn(array $row): array => [
@@ -134,6 +150,17 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                 'Début' => $row['start_date'] ?? null,
                 'Fin' => $row['end_date'] ?? null,
             ], $this->repository->memberFunctions($members))),
+            new PersonalDataBlock('Badges', array_map(static fn(array $row): array => [
+                'Année scoute' => $row['year'],
+                'Badge' => $row['badge'],
+                'Attribué le' => $row['assigned_at'],
+            ], $this->repository->memberBadges($members))),
+            new PersonalDataBlock('Totems de section', array_map(static fn(array $row): array => [
+                'Année scoute' => $row['year'],
+                'Section' => $row['section'],
+                'Totem' => $row['totem'],
+                'Modifié le' => $row['updated_at'],
+            ], $this->repository->memberSectionTotems($members))),
             new PersonalDataBlock('Adresses e-mail ajoutées', array_map(static fn(array $row): array => [
                 'Adresse e-mail' => $row['email'],
                 'État' => $row['status'],
@@ -167,6 +194,49 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                 'Appareils enregistrés' => $row['devices'],
                 'Abonnements aux notifications' => $row['push_subscriptions'],
             ], $this->repository->accounts($accounts))),
+            new PersonalDataBlock(
+                'Préférences de notification',
+                array_map(static fn(array $row): array => [
+                    'Type de notification' => $row['type'],
+                    'Dans le site' => self::channel($row['in_app']),
+                    'Notification push' => self::channel($row['push']),
+                    'E-mail' => self::channel($row['email']),
+                    'Modifiée le' => $row['updated_at'],
+                ], $this->repository->notificationPreferences($accounts)),
+                '« par défaut » : le choix n\'a pas été modifié, le site applique le réglage prévu pour ce type.'
+            ),
+            new PersonalDataBlock(
+                'Signature',
+                array_map(static fn(array $row): array => [
+                    'Signature enregistrée' => 'oui',
+                    'Enregistrée le' => $row['updated_at'],
+                ], $this->repository->signatures($accounts)),
+                'L\'image de la signature n\'est pas reprise dans cette copie : seul le titulaire du compte peut la '
+                    . 'voir, depuis son compte, pour qu\'aucune autre personne ne puisse signer à sa place.'
+            ),
+            new PersonalDataBlock('Liens de connexion demandés', array_map(static fn(array $row): array => [
+                'Demandé le' => $row['created_at'],
+                'Valable jusqu\'au' => $row['expires_at'],
+                'Utilisé' => self::yesNo($row['used']),
+                'Confirmé le' => $row['confirmed_at'],
+            ], $this->repository->magicLinks($emails))),
+            new PersonalDataBlock('Demandes de nouveau mot de passe', array_map(static fn(array $row): array => [
+                'Demandée le' => $row['created_at'],
+                'Valable jusqu\'au' => $row['expires_at'],
+                'Utilisée' => self::yesNo($row['used']),
+            ], $this->repository->passwordResetTokens($emails))),
+            new PersonalDataBlock('État de distribution des e-mails', array_map(static fn(array $row): array => [
+                'Type de problème' => $row['category'],
+                'Gravité' => $row['severity'],
+                'Code d\'erreur' => $row['status_code'],
+                'Échecs consécutifs' => $row['failures'],
+                'Premier échec le' => $row['first_seen_at'],
+                'Dernier échec le' => $row['last_seen_at'],
+                'Envois suspendus depuis le' => $row['blocked_at'],
+            ], $this->repository->bounceStates($emails))),
+            new PersonalDataBlock('Dernier e-mail envoyé', array_map(static fn(array $row): array => [
+                'Envoyé le' => $row['last_send_at'],
+            ], $this->repository->sendReceipts($emails))),
         ];
 
         return new PersonalDataExport($blocks, self::files([
@@ -196,7 +266,7 @@ final class CorePersonalDataProvider implements PersonalDataProvider
             );
             $lines[] = $this->deleteLine(
                 'member_years',
-                'Années scoutes : identité, coordonnées, adresses, fonctions, badges',
+                'Années scoutes : identité, coordonnées, adresses, fonctions, badges, totems de section',
                 $members
             );
             $lines[] = $this->deleteLine('members', 'Fiche du membre et fiches fusionnées avec elle', $members);
@@ -212,7 +282,12 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         }
 
         if ($accounts !== []) {
-            $lines[] = $this->deleteLine('account_notifications', 'Notifications reçues', $accounts);
+            $lines[] = new ErasurePreviewLine(
+                'account_notifications',
+                'Notifications reçues',
+                ErasureAction::Delete,
+                $this->repository->countAccountNotifications($accounts, $members)
+            );
             $accountFiles = $this->repository->accountFiles($accounts);
             $lines[] = $this->deleteLine('user_account_photos', 'Photo du compte', $accounts);
             $lines[] = new ErasurePreviewLine(
@@ -226,6 +301,12 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                 'Compte d\'accès, avec ses clés d\'accès, appareils, abonnements, préférences et signature',
                 $accounts
             );
+            $lines[] = $this->deleteLine(
+                'push_subscription_request_log',
+                'Traces des demandes d\'abonnement aux notifications',
+                $accounts
+            );
+            $lines[] = $this->deleteLine('security_alert_slots', 'Traces des alertes de sécurité envoyées', $accounts);
             $files = [...$files, ...self::files($accountFiles)];
         }
 
@@ -241,8 +322,9 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                 'Journal des actions sensibles',
                 ErasureAction::Keep,
                 null,
-                'Il ne contient ni nom ni adresse, seulement des identifiants qui ne mèneront plus à personne, et '
-                    . 'il garde la trace de l\'effacement lui-même ; il s\'efface à sa propre durée de conservation.'
+                'Il ne contient ni nom ni adresse e-mail, mais il garde l\'adresse IP depuis laquelle les actions '
+                    . 'sensibles ont été faites, et des identifiants internes ; il garde aussi la trace de l\'effacement '
+                    . 'lui-même ; il s\'efface à sa propre durée de conservation.'
             );
         }
 
@@ -256,6 +338,7 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         $emails = $this->repository->emailIndexes($subject->emailAddresses());
         $deleted = 0;
         $files = [];
+        self::assertParentsGoWhole($plan, $members !== []);
 
         foreach (array_keys(self::MEMBER_ROWS) as $kind) {
             if ($kind === 'member_photos' || $kind === 'member_documents') {
@@ -270,10 +353,6 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         if ($plan->covers('member_files')) {
             $deleted += $this->repository->deleteFileRows(array_column($memberFiles, 'id'));
             $files = self::files($memberFiles);
-        } elseif ($memberFiles !== [] && $plan->covers('members')) {
-            // The member's own files would go with the record by cascade,
-            // and stay on disk with nothing pointing at them.
-            throw new \LogicException('A member cannot be erased while the plan keeps their files.');
         }
 
         $deleted += $this->deleteIfCovered($plan, 'member_years', $members);
@@ -282,15 +361,17 @@ final class CorePersonalDataProvider implements PersonalDataProvider
             $deleted += $this->repository->delete('members', $members);
         }
 
-        $deleted += $this->deleteIfCovered($plan, 'account_notifications', $accounts);
+        if ($plan->covers('account_notifications')) {
+            $deleted += $this->repository->deleteAccountNotifications($accounts, $members);
+        }
         $accountFiles = $this->repository->accountFiles($accounts);
         $deleted += $this->deleteIfCovered($plan, 'user_account_photos', $accounts);
         if ($plan->covers('account_files')) {
             $deleted += $this->repository->deleteFileRows(array_column($accountFiles, 'id'));
             $files = [...$files, ...self::files($accountFiles)];
-        } elseif ($accountFiles !== [] && $plan->covers('user_accounts')) {
-            throw new \LogicException('An account cannot be erased while the plan keeps its photo.');
         }
+        $deleted += $this->deleteIfCovered($plan, 'push_subscription_request_log', $accounts);
+        $deleted += $this->deleteIfCovered($plan, 'security_alert_slots', $accounts);
         $deleted += $this->deleteIfCovered($plan, 'user_accounts', $accounts);
 
         foreach (array_keys(self::EMAIL_ROWS) as $kind) {
@@ -298,6 +379,40 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         }
 
         return new ErasureResult($deleted, 0, $files);
+    }
+
+    /**
+     * Refuse, before the first delete, a plan that approves a member or an
+     * account and leaves out a kind of row that hangs off it. The cascades
+     * of the schema (`fk_member_notes_member`, `fk_notif_member`,
+     * `fk_notif_user`, `fk_file_owner_member`, …) would delete those rows
+     * although the plan did not approve them, and a file row going by
+     * cascade leaves its file on disk with nothing pointing at it. Throwing
+     * rolls the whole erasure back.
+     *
+     * A notification about the subject's member sent to the subject's
+     * account hangs off both, and is counted under the member: so an account
+     * goes only with the members' notifications too.
+     */
+    private static function assertParentsGoWhole(ErasurePlan $plan, bool $hasMembers): void
+    {
+        $children = [];
+        if ($plan->covers('members')) {
+            $children = [...array_keys(self::MEMBER_ROWS), 'member_files', 'member_years'];
+        }
+        if ($plan->covers('user_accounts')) {
+            $children = [...$children, ...self::ACCOUNT_ROWS];
+            if ($hasMembers) {
+                $children[] = 'member_notifications';
+            }
+        }
+        foreach ($children as $kind) {
+            if (!$plan->covers($kind)) {
+                throw new \LogicException(
+                    "A plan that erases a member or an account must also erase what hangs off it: {$kind}."
+                );
+            }
+        }
     }
 
     /**
@@ -331,6 +446,11 @@ final class CorePersonalDataProvider implements PersonalDataProvider
             ),
             $rows
         );
+    }
+
+    private static function channel(?bool $value): string
+    {
+        return $value === null ? 'par défaut' : self::yesNo($value);
     }
 
     private static function yesNo(mixed $value): string

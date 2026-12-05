@@ -756,8 +756,9 @@ argument and builds its repositories from `$context->connection`,
 `$context->encryption`, `$context->settings`, `$context->storagePath`.
 
 **`ProcessingDeclarationProvider`** — asked only while the module is
-enabled. `processingDeclarations()` returns a `list<ProcessingDeclaration>`,
-one per purpose, written **in French for the person reading the notice**:
+enabled. `processingDeclarations()` returns a non-empty
+`list<ProcessingDeclaration>` (anything else is reported as a failure of
+the module, not shown), one per purpose, written **in French for the person reading the notice**:
 name, purpose, `DataSubjectCategory`s, data categories, source, recipients,
 `LegalBasis`(es) and a `RetentionRule`. Static: a declaration describes what
 the code does, never what the current configuration happens to enable.
@@ -781,7 +782,8 @@ new ProcessingDeclaration(
 
 A `RetentionRule` says what is really applied: `fromSetting()` names the
 setting your purge reads (read in your module's scope; a value that is not
-a positive integer falls back on the default, never on zero), `fixed()` a
+a positive integer falls back on the default, never on zero; leading
+zeros are read the way an `(int)` cast reads them), `fixed()` a
 duration the code holds, `described()` a sentence without one. Pass
 `enforced: false` while nothing deletes the data yet — the notice then
 does not read it as a promise kept.
@@ -808,13 +810,18 @@ without its menu.
   (`new BusinessReference('rental_booking', (string) $id)`): a module whose
   rows hang off them finds them in `$context->deletedReferencesOf(...)` —
   the core runs the previews in rounds until those references stop
-  growing, so the order of the modules does not matter.
+  growing — however long the chain, up to a safety stop of
+  `PrivacyOrchestrator::MAX_ROUNDS` — so the order of the modules does not
+  matter.
 - `erase(PrivacySubject, ErasurePlan, ErasureContext)` — executes **only**
   what `$plan->covers($key)` allows (a line the person approving was
   shown, and not a `Keep`), inside the core's transaction: **never commit,
   never delete a file** — return the `PersonalFile`s in the
   `ErasureResult`, the core removes them after the commit. Throw rather
-  than half-erase; the whole erasure then rolls back.
+  than half-erase; the whole erasure then rolls back. If a row you delete
+  takes other kinds of rows with it by `ON DELETE CASCADE`, refuse a plan
+  that approves the parent without those kinds — they would disappear
+  unapproved (`CorePersonalDataProvider::assertParentsGoWhole()`).
 
 **Look the person up only by what `PrivacySubject` carries**: every member
 id (records merged into the person included), their account ids, their
@@ -826,15 +833,18 @@ build a `PrivacySubject`, an `ErasurePlan`, nor call another provider or
 the orchestrator — `Tests\Architecture\PrivacyContractIsKeptTest` fails on
 a module that does.
 
-A provider that throws, a class that does not exist or does not implement
-its interface, a constructor that fails, an unreadable manifest: each is
+A provider that throws, a class that does not exist, fails to load or does
+not implement its interface, a constructor or a `moduleId()` that fails, an
+unreadable manifest, a subject one of whose years did not decrypt: each is
 **reported** in the core's report as « ce module n'a pas pu répondre », and
 an incomplete report is never executed. Nothing is skipped in silence.
 
 The core's own implementation is the example to read:
-`Core\Privacy\CoreProvider\CorePersonalDataProvider` (members, accounts,
-addresses, photos, private documents, staff notes, notifications, sign-in
-traces) and `CoreProcessingDeclarations`.
+`Core\Privacy\CoreProvider\CorePersonalDataProvider` (members, their years,
+badges and section totems, accounts and their notification choices,
+addresses, photos — replaced ones included —, private documents, staff
+notes, notifications, sign-in and mail traces) and
+`CoreProcessingDeclarations`.
 
 ## Filling a block on a member's page (`Core\Module\…Provider`)
 

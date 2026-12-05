@@ -293,14 +293,20 @@ Le contrat est dans `core/Privacy/`, tel que D4 l'a fixé :
   `TaskContext::privacy()` rend l'orchestrateur. Rien à câbler par module.
 - **L'orchestrateur** (`PrivacyOrchestrator`) : `processings()` pour les modules actifs,
   `export()` et `erasurePreview()` pour tous, l'aperçu par tours jusqu'à ce que les références
-  métier cessent de grandir. Un fournisseur absent, mal typé, qui échoue à sa construction ou en
-  répondant, un manifeste illisible : chacun devient un `ProviderFailure` dans le rapport, qui se dit
+  métier cessent de grandir (le nombre de fournisseurs n'est pas une borne ; `MAX_ROUNDS` n'est
+  qu'un arrêt de sûreté). Un fournisseur absent, mal typé, qui échoue à sa construction ou en
+  répondant (déclarations vides ou mal typées comprises), un manifeste illisible, une année dont
+  le nom et la naissance ne se déchiffrent pas : chacun devient un `ProviderFailure` dans le rapport, qui se dit
   alors incomplet — réponse au piège de `getOptional()`. Pas d'`erase()` orchestré : c'est le moteur
   de l'IT-04.
 - **Le cœur répond par le même contrat** (`core/Privacy/CoreProvider/`) : huit déclarations, et
-  fiche, années, adresses, fonctions, adresses ajoutées, notes, photos, documents, notifications,
-  compte, traces de connexion. Il garde, en le disant, les fichiers d'import Desk et le journal
-  (D6). Il doit être effacé **en dernier**.
+  fiche, années, adresses, fonctions, badges, totems de section, adresses ajoutées, notes, photos
+  (anciennes comprises), documents, notifications, compte, préférences de notification, date de
+  la signature (jamais son image, lisible par son seul titulaire), traces de connexion et d'envoi
+  par adresse, traces de compte sans clé étrangère (`push_subscription_request_log`,
+  `security_alert_slots`). Il garde, en le disant, les fichiers d'import Desk et le journal (D6),
+  dont l'aperçu dit qu'il garde l'adresse IP. Un plan qui efface une fiche ou un compte sans ce
+  qui en dépend par cascade est refusé. Il doit être effacé **en dernier**.
 - **Le sujet** se résout depuis une fiche (fiches absorbées comprises, clés nom + naissance, sans
   adresse : celle d'un enfant est souvent celle d'un parent), un compte ou une adresse
   (`PrivacySubjectResolver`).
