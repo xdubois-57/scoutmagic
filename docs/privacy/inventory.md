@@ -76,9 +76,10 @@ autre durée pour les membres.
 
 Le réglage est un réglage du cœur, `privacy_former_member_retention_years`, type `number`,
 validation `^[1-9][0-9]*$` comme `journal_retention_days` (`public/index.php:920-932`). **Une
-valeur vide, nulle ou illisible retombe sur 5 et le journal le dit**, exactement comme Finances le
-fait depuis #1442 (`modules/finance/src/Task/PurgeOldMovementsHandler.php:139-172`) ; jamais sur
-zéro.
+valeur absente, vide ou illisible retombe sur 5, jamais sur zéro.** Une valeur présente mais
+invalide (vide, « 0 », texte) est signalée au journal, comme Finances le fait depuis #1442
+(`modules/finance/src/Task/PurgeOldMovementsHandler.php:139-172`) ; un réglage absent prend la
+valeur par défaut sans entrée de journal, comme là-bas.
 
 Le compte (personne **C**) suit une règle à part, qui dérive de la même durée :
 
@@ -121,8 +122,8 @@ total déjà grand, ou rien.
 **Pas de déduction par soustraction.** Le total d'un niveau et ses cases sont lisibles ensemble :
 si une seule case est fondue, elle se retrouve en soustrayant les autres du total. À chaque niveau,
 quand une seule case est fondue, la plus petite des cases restantes l'est donc aussi ; pour les
-rôles, qui ne sont que trois, cela revient à ne garder le détail par rôle que si chaque rôle
-atteint 5, et sinon le seul total tous rôles confondus. Un test de l'IT-04 le garde : aucune case
+rôles, qui ne sont que trois, il reste donc au plus un rôle détaillé à côté du total dès qu'un
+rôle est sous 5 (20 / 10 / 2 donne « 20 » et un reste fondu de 12). Un test de l'IT-04 le garde : aucune case
 fondue ne se recalcule à partir de ce qui est conservé. 5 plutôt que 3 parce qu'une section scoute compte souvent moins de
 trente membres : la case « louvettes de 2e année en 2019 » y désigne vite quelqu'un.
 
@@ -230,8 +231,11 @@ demandeur chiffrée ; les notes de suivi aussi, chiffrées, puisqu'elles prouven
 - `event_log.ip_address`, en clair (`schema/core.sql:892`), reste jusqu'à la purge du journal.
 
 Raison : le journal est la trace des actions sensibles, effacement compris
-(`privacy_erasure_done`, IT-04) ; il ne contient ni nom ni adresse (ARCHITECTURE.md §8.6,
-SECURITY.md section 11) et sa durée est bornée. Le réécrire ferait disparaître la preuve de
+(`privacy_erasure_done`, IT-04) ; ses appelants n'y écrivent ni nom ni adresse e-mail
+(ARCHITECTURE.md §8.6, SECURITY.md section 11), à deux exceptions près : l'adresse IP ci-dessus,
+et l'adresse de la boîte de réception de l'unité dans les entrées `inbound_mailbox_sync_failed` et
+`inbound_mailbox_sync_recovered` (#1335), qui n'est pas celle d'une personne effacée. Sa durée est
+bornée. Le réécrire ferait disparaître la preuve de
 l'effacement lui-même.
 
 **`entity_changes` (historique d'une réservation ou d'un lieu de camp) n'est pas un journal :** ses
