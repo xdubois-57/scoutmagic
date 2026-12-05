@@ -134,6 +134,12 @@ garde les totaux annuels justes après la purge.
 L'IT-04 additionne ces agrégats aux comptages vivants des pages de statistiques pour les années
 concernées ; sinon l'effectif de 2019 baisse chaque fois qu'un ancien de 2019 est effacé.
 
+**Livré à l'IT-04** : table `privacy_statistics`, règle dans `Core\Privacy\Statistics\AggregateSettler`
+(une case sous 5 monte d'un niveau ; quand une seule case d'un niveau est fondue, la plus petite des
+restantes l'est aussi — 20 / 10 / 2 donne « 20 » et un reste de 12). Une année dont le total reste
+sous 5 ne garde rien de lisible ; son total nu, sans aucun détail, attend les effacements suivants.
+La page Statistiques (`member_stats`) additionne la pyramide.
+
 ### D4 — Le contrat de l'IT-02 : deux interfaces, déclarées dans `module.json`
 
 **Deux interfaces, pas une ni trois** :
@@ -283,7 +289,7 @@ fédération est la source, pas un destinataire du site ; les sous-traitants dé
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `members` | M · `desk_id` (identifiant fédéral), fusion | **non appliquée** : « nothing in this codebase deletes a member » (`schema/core.sql:20-27`) | supprimée, après les fiches absorbées (clé `fk_members_merged_into`, `schema/core.sql:31`, sans cascade) |
+| `members` | M · `desk_id` (identifiant fédéral), fusion | **appliquée depuis l'IT-04** : purge des anciens membres (D1, D2), après confirmation de la première exécution | supprimée, après les fiches absorbées (clé `fk_members_merged_into`, `schema/core.sql:31`, sans cascade) |
 | `member_years`, `member_addresses`, `member_functions`, `member_badges`, `member_section_totems` | M · nom, prénom, genre, naissance, téléphones, e-mail, totem, quali, patrouille, **handicap (santé)**, assurance, consentements d'envoi, départ et son commentaire ; adresse ; fonctions ; badges ; totem de section. Base : IL ; handicap : voir « Points juridiques » | **non appliquée** ; adresses et fonctions d'une même année remplacées à chaque import (`core/Import/MemberYearRepository.php:539`, `:574`) ; marquage de départ propre à l'année | supprimées ; agrégats D3 calculés avant. `member_years` n'a pas de cascade vers `members` (`schema/core.sql:442`) |
 | `member_section_periods` | M · périodes de section | non appliquée | supprimée (cascade `schema/core.sql:528`) |
 | `member_desk_id_aliases`, `member_duplicate_candidates` | M · anciens codes Desk ; paires de doublons, décideur (A) | non appliquée | supprimées (cascades `schema/core.sql:739`, `:783-784`) |
@@ -307,9 +313,9 @@ Statistiques : D3.
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `user_accounts` | C · e-mail, nom, prénom chiffrés, mot de passe haché, préférences, dernière connexion | **non appliquée** : jamais supprimé ; seule la désactivation existe, pour les superadmins (`core/Security/SuperAdminService.php:207-231`) | supprimée (D2) ; bloquée par `gallery_albums.created_by` et `news_articles.created_by` (`NOT NULL`, sans cascade, `modules/gallery/schema.sql:104,114`, `modules/news/schema.sql:81,102`) |
+| `user_accounts` | C · e-mail, nom, prénom chiffrés, mot de passe haché, préférences, dernière connexion | **appliquée depuis l'IT-04** (D2) : effacé quand aucune fiche gardée ne porte son adresse, la durée après la dernière connexion ; jamais un superadmin | supprimée (D2) ; bloquée par `gallery_albums.created_by` et `news_articles.created_by` (`NOT NULL`, sans cascade, `modules/gallery/schema.sql:104,114`, `modules/news/schema.sql:81,102`) |
 | `webauthn_credentials`, `device_credentials`, `push_subscriptions`, `notification_preferences`, `help_topics_seen` | C · clés d'accès, appareils, abonnements push, préférences | tant que le compte ; push effacés à la désactivation (`SuperAdminService.php:217`) | supprimées (cascades `schema/core.sql:799`, `:847`, `:1297`, `:1413`, `:1705`) |
-| `push_subscription_request_log`, `security_alert_slots` | C · id du compte, horodatage, sans adresse | journal des demandes push : purgé à chaque requête, lu sur une heure (`core/Notification/PushSubscriptionRequestLogRepository.php:47`) ; créneaux d'alerte : quelques lignes par compte, **non appliquée** | **aucune clé étrangère** (`schema/core.sql:1308-1313`, `:1327-1333`) : rien ne les emporte avec le compte, l'effacement les supprime explicitement (section 5) |
+| `push_subscription_request_log`, `security_alert_slots` | C · id du compte, horodatage, sans adresse | journal des demandes push : purgé à chaque requête, lu sur une heure (`core/Notification/PushSubscriptionRequestLogRepository.php:47`) ; créneaux d'alerte : quelques lignes par compte, **non appliquée** | **aucune clé étrangère** (`schema/core.sql:1308-1313`, `:1327-1333`) : rien ne les emporte avec le compte, l'effacement les supprime explicitement (section 5) — fait par le fournisseur du cœur depuis l'IT-04 |
 | `user_account_photos`, `user_account_signatures` | C · photo du compte, signature chiffrée | tant que le compte ; signature effacée à la désactivation (SECURITY.md section 5) | supprimées ; la cascade de `user_account_photos` (`schema/core.sql:943`) laisse le fichier |
 
 ### Connexion et sécurité
@@ -346,6 +352,9 @@ Base : IL (protéger le site). Rien de lisible : des index aveugles et des empre
 | `geocoding_cache` | empreinte d'une adresse et ses coordonnées | 90 jours trouvée, 6 h non trouvée (`core/Geo/AddressLocator.php:76-77`) | laissée à sa purge |
 | `editable_contents`, `text_pages`, `settings`, `email_template_overrides`, `module_registry`, `scout_year_transition_steps`, `backups`, `update_history`, `import_journal.user_account_id` | A · auteur d'une action (id) ; un texte libre peut nommer quelqu'un | non appliquée | auteur → NULL par les clés `ON DELETE SET NULL` |
 | `operational_alerts`, `help_assistant_cache`, `gallery_link_preview_cache`, `storage_locations`, `storage_protections`, `mail_providers`, `mail_lane_*`, `mail_send_counters`, `mail_provider_health` | aucune donnée de personne (non vérifié pour `operational_alerts.notified_subjects`) | — | — |
+| `privacy_erasures` (IT-04, D7) | type et identifiant interne d'une fiche ou d'un compte effacé, son `created_at`, l'origine, la date — aucun nom | gardée sans échéance, comme une sauvegarde manuelle ; traverse une restauration (`RestoreStateSnapshot`) et est rejouée par la purge | — |
+| `privacy_statistics` (IT-04, D3) | des comptes par année scoute, jamais une ligne par personne ; une case sous 5 fondue au niveau supérieur | avec l'année scoute (cascade) | — |
+| `privacy_pending_file_deletions` (IT-04) | chemin d'un fichier qu'un effacement n'a pas pu supprimer | jusqu'à ce que la purge le supprime ; traverse une restauration | — |
 
 ---
 
@@ -625,6 +634,18 @@ N'existe que sur une installation de test.
 
 ## 5. Ce que l'effacement doit traverser (pour l'IT-03 et l'IT-04)
 
+**Une adresse de famille trouve plus que la personne** (décision du mainteneur, 5 décembre 2026).
+Une ligne retrouvée **seulement** par une adresse e-mail ou postale que d'autres membres partagent
+n'est jamais effacée automatiquement : l'aperçu la montre « à vérifier à la main » (action `keep`,
+`ErasurePreviewLine::toCheckByHand()`), et l'effacement la laisse. Concernés : la demande
+d'inscription d'un autre enfant (`registration`), le foyer mis de côté où vit un autre membre
+(`fees`), la réponse à un formulaire faite pour une autre fiche (`news`), l'envoi à l'adresse de
+famille qui ne visait que d'autres membres (`mass_mail`). Là où l'adresse est celle du titulaire et
+de personne d'autre (locataire, expéditeur, contact d'un propriétaire, ticket de support, liens de
+connexion…), la ligne reste supprimée par l'adresse. Le détail par module est dans le bloc
+« Résultat » de l'IT-04 (`docs/chantiers/CHANTIER-rgpd.md`) et la règle pour un module nouveau dans
+`docs/module-development.md`.
+
 **Clés qui bloquent la suppression d'un membre** (sans cascade ni `SET NULL`) — chaque fournisseur
 concerné doit agir avant que le cœur ne supprime `members` :
 
@@ -720,8 +741,8 @@ La section 8 du texte de départ de la notice, ligne par ligne.
 
 | Ligne de la notice | Ce que le code fait | Preuve | Verdict |
 |---|---|---|---|
-| Fiche d'un membre : [durée] après son départ, puis effacée | rien ne supprime un membre | `schema/core.sql:20-27` | **non appliqué** — vrai après l'IT-04 (D1, D2) |
-| Compte : tant qu'il est utilisé ; supprimé sur demande | jamais supprimé ; aucun chemin d'effacement | `core/Security/UserAccountRepository.php:396-410` ; `core/Import/DeskImportService.php:688-693` | **faux** — à remplacer par la règle de D2 après l'IT-04 |
+| Fiche d'un membre : [durée] après son départ, puis effacée | effacée par la purge du cœur, la durée réglée après la fin de la dernière année scoute, une fois la première exécution confirmée (IT-04) | `core/Privacy/Retention/FormerMemberRetention.php` ; `core/Privacy/Task/PurgeFormerMembersHandler.php` | **vrai depuis l'IT-04** (D1, D2) |
+| Compte : tant qu'il est utilisé ; supprimé sur demande | effacé par la même purge quand aucune fiche gardée ne porte son adresse, la durée réglée après la dernière connexion ; jamais un superadmin (IT-04) | `core/Privacy/Retention/FormerMemberRetention.php` | **à reformuler selon D2** : « tant qu'une fiche porte son adresse, puis [durée] après la dernière connexion » |
 | Demande d'inscription : 2 ans | 2 ans après la clôture ; jamais si non clôturée | `PurgeRegistrationRequestsHandler.php:40-45` ; `RegistrationRequestRepository.php:1260-1269` | **vrai à condition d'écrire « après sa clôture »** ; la réinscription n'a pas de durée (couverte par D1) |
 | Fiche santé : 18 mois sans usage, ou dès que vous l'effacez | 18 mois depuis `last_used_at`, réglable ; bouton « Tout effacer » | `PurgeHealthSheetsHandler.php:53-54`, `:67-70` ; `HealthSheetRepository.php:274`, `:315` | **vrai** |
 | Pièces comptables, locations : 7 ans après la clôture de l'exercice | Locations : 7 ans après la fin de l'année scoute du départ. Finances : **5 ans** après la fin de l'exercice. Créances et campagnes : jamais | `RentalRetentionService.php:56`, `:100-113` ; `PurgeOldMovementsHandler.php:67`, `:110-114` | **vrai pour Locations, faux pour Finances** (ambiguïté 1) |
