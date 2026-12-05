@@ -32,8 +32,13 @@ class EmailListRenderingTest extends TestCase
     /**
      * @param int[] $scoutYearIds
      */
-    private function email(int $id, string $subject, string $listType, array $scoutYearIds): Email
-    {
+    private function email(
+        int $id,
+        string $subject,
+        string $listType,
+        array $scoutYearIds,
+        string $status = Email::STATUS_DRAFT
+    ): Email {
         return new Email(
             $id,
             $subject,
@@ -44,7 +49,7 @@ class EmailListRenderingTest extends TestCase
             $listType === Email::LIST_TYPE_DEFAULT_SECTION ? 1 : null,
             $listType === Email::LIST_TYPE_MAIL_MERGE ? 5 : null,
             $scoutYearIds,
-            Email::STATUS_DRAFT,
+            $status,
             '2026-08-01 10:00:00',
             '2026-08-01 10:00:00',
             null,
@@ -52,7 +57,11 @@ class EmailListRenderingTest extends TestCase
         );
     }
 
-    private function render(): string
+    /**
+     * @param array<int, array{sent: int, error: int, total: int}>|null $counts
+     * @param string $firstStatus the status of the first email of the page
+     */
+    private function render(?array $counts = null, string $firstStatus = Email::STATUS_DRAFT): string
     {
         $root = dirname(__DIR__, 3);
         $twig = TwigFactory::create($root . '/core/View/templates', true, ['mass_mail' => $root . '/modules/mass_mail/views']);
@@ -68,7 +77,7 @@ class EmailListRenderingTest extends TestCase
         $twig->addGlobal('effective_scout_year_id', 2);
 
         $emails = [
-            $this->email(1, 'Réunion de section', Email::LIST_TYPE_DEFAULT_SECTION, [1, 2]),
+            $this->email(1, 'Réunion de section', Email::LIST_TYPE_DEFAULT_SECTION, [1, 2], $firstStatus),
             $this->email(2, 'Publipostage annuel', Email::LIST_TYPE_MAIL_MERGE, []),
             // An external email carries stored scout years like any other row
             // — that is exactly why the column has to decide, rather than
@@ -78,7 +87,11 @@ class EmailListRenderingTest extends TestCase
 
         return $twig->render('@mass_mail/list.html.twig', [
             'emails' => $emails,
-            'recipient_counts' => [1 => 12, 2 => 4, 3 => 7],
+            'status_counts' => $counts ?? [
+                1 => ['sent' => 12, 'error' => 0, 'total' => 12],
+                2 => ['sent' => 4, 'error' => 0, 'total' => 4],
+                3 => ['sent' => 7, 'error' => 0, 'total' => 7],
+            ],
             'scout_years_by_id' => self::YEAR_LABELS,
             'total' => 3,
             'per_page' => 20,
@@ -152,5 +165,112 @@ class EmailListRenderingTest extends TestCase
             $html
         );
         $this->assertStringContainsString('id="mm-merge-list-note"', $html);
+    }
+
+    // --- « Envoyé » says what the mailing did (issue #1495) ---
+
+    /** A mailing that left whole is drawn as before: the green badge and its total. */
+    public function testASendingThatLeftWholeIsUnchanged(): void
+    {
+        $row = $this->rowFor($this->render(null, Email::STATUS_SENT), 'Réunion de section');
+
+        $this->assertStringContainsString('text-bg-success', $row);
+        $this->assertStringContainsString('Envoyé', $row);
+        $this->assertStringNotContainsString('erreur', $row);
+        $this->assertMatchesRegularExpression('~<td class="text-end">\s*12\s*</td>~', $row);
+    }
+
+    /** Every message failed: no green badge, the errors are in the words, and nothing is said to have left. */
+    public function testASendingWhoseMessagesAllFailedIsNotGreen(): void
+    {
+        $counts = [1 => ['sent' => 0, 'error' => 80, 'total' => 80]] + [2 => ['sent' => 4, 'error' => 0, 'total' => 4]];
+        $row = $this->rowFor($this->render($counts, Email::STATUS_SENT), 'Réunion de section');
+
+        $this->assertStringNotContainsString('text-bg-success', $row);
+        $this->assertStringContainsString('text-bg-danger', $row);
+        $this->assertStringContainsString('Envoyé, 80 erreurs', $row);
+        $this->assertMatchesRegularExpression('~<td class="text-end">\s*0 / 80\s*</td>~', $row);
+    }
+
+    /** Some left, some did not: amber, the count of errors, and how many left over how many there were. */
+    public function testASendingThatLeftInPartIsAmberAndSaysHowMany(): void
+    {
+        $counts = [1 => ['sent' => 68, 'error' => 12, 'total' => 80]];
+        $row = $this->rowFor($this->render($counts, Email::STATUS_SENT), 'Réunion de section');
+
+        $this->assertStringContainsString('text-bg-warning', $row);
+        $this->assertStringContainsString('Envoyé, 12 erreurs', $row);
+        $this->assertMatchesRegularExpression('~<td class="text-end">\s*68 / 80\s*</td>~', $row);
+    }
+
+    /** One error is « 1 erreur », not « 1 erreurs ». */
+    public function testASingleErrorIsInTheSingular(): void
+    {
+        $counts = [1 => ['sent' => 9, 'error' => 1, 'total' => 10]];
+        $row = $this->rowFor($this->render($counts, Email::STATUS_SENT), 'Réunion de section');
+
+        $this->assertStringContainsString('Envoyé, 1 erreur<', $row);
+    }
+
+    /** A mailing still sending shows its progress, and is never flagged for errors yet. */
+    public function testASendingInProgressShowsItsProgressWithoutTheErrorBadge(): void
+    {
+        $counts = [1 => ['sent' => 30, 'error' => 2, 'pending' => 48, 'total' => 80]];
+        $row = $this->rowFor($this->render($counts, Email::STATUS_SENDING), 'Réunion de section');
+
+        $this->assertStringContainsString('Envoi en cours', $row);
+        $this->assertStringNotContainsString('erreur', $row);
+        $this->assertMatchesRegularExpression('~<td class="text-end">\s*30 / 80\s*</td>~', $row);
+    }
+
+    /**
+     * A mailing imported from a former site has « unknown » messages — the old
+     * site did not say what became of them — and « unknown » is not a failure:
+     * it keeps its green badge and its total, never « 0 / 80 » (issue #1495,
+     * found by the review of the first version).
+     */
+    public function testAnImportedMailingWithUnknownMessagesKeepsItsTotal(): void
+    {
+        $counts = [1 => ['sent' => 0, 'error' => 0, 'pending' => 0, 'unknown' => 80, 'deferred' => 0, 'total' => 80]];
+        $row = $this->rowFor($this->render($counts, Email::STATUS_SENT), 'Réunion de section');
+
+        $this->assertStringContainsString('text-bg-success', $row);
+        $this->assertStringNotContainsString('erreur', $row);
+        $this->assertStringNotContainsString('/ 80', $row);
+        $this->assertMatchesRegularExpression('~<td class="text-end">\s*80\s*</td>~', $row);
+    }
+
+    /**
+     * The same imported mailing with ONE real error among the unknown ones:
+     * the fraction is counted over the messages whose outcome is known, so
+     * the 79 unrecorded ones are not read as « did not leave » beside the
+     * failure (issue #1495, second review).
+     */
+    public function testUnknownMessagesAreNotCountedAsMissingBesideARealError(): void
+    {
+        $counts = [1 => ['sent' => 0, 'error' => 1, 'pending' => 0, 'unknown' => 79, 'deferred' => 0, 'total' => 80]];
+        $row = $this->rowFor($this->render($counts, Email::STATUS_SENT), 'Réunion de section');
+
+        $this->assertStringContainsString('Envoyé, 1 erreur', $row);
+        $this->assertMatchesRegularExpression('~<td class="text-end">\s*0 / 1\s*</td>~', $row);
+        $this->assertStringNotContainsString('/ 80', $row);
+    }
+
+    /** Known messages that all left, beside unknown ones and one error. */
+    public function testTheFractionLeavesTheUnknownOutOfItsDenominator(): void
+    {
+        $counts = [1 => ['sent' => 9, 'error' => 1, 'pending' => 0, 'unknown' => 70, 'deferred' => 0, 'total' => 80]];
+        $row = $this->rowFor($this->render($counts, Email::STATUS_SENT), 'Réunion de section');
+
+        $this->assertMatchesRegularExpression('~<td class="text-end">\s*9 / 10\s*</td>~', $row);
+    }
+
+    /** A message kept by the provider has not left yet: the fraction says so (#1454). */
+    public function testAMessageKeptByTheProviderShowsTheFraction(): void
+    {
+        $counts = [1 => ['sent' => 70, 'error' => 0, 'pending' => 0, 'unknown' => 0, 'deferred' => 10, 'total' => 80]];
+        $row = $this->rowFor($this->render($counts, Email::STATUS_SENDING), 'Réunion de section');
+
+        $this->assertMatchesRegularExpression('~<td class="text-end">\s*70 / 80\s*</td>~', $row);
     }
 }

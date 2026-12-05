@@ -591,6 +591,58 @@ class MassMailServiceTest extends TestCase
         $this->assertNotNull($updated->sentAt);
     }
 
+    /**
+     * **The end of a sending says what it came to** (issue #1495). Ending is
+     * not succeeding: the line used to read « envoi terminé » whether every
+     * message left or none did. Counts, never an address; a `warning` once a
+     * message failed.
+     */
+    public function testTheEndOfASendingJournalsItsCountsAndWarnsWhenAMessageFailed(): void
+    {
+        $this->createMemberWithEmail('un@test.be');
+        $this->createMemberWithEmail('deux@test.be');
+        $email = $this->createDraft();
+        $this->service->moveToTest($email->id, null);
+        $sending = $this->service->startSending($email->id, null);
+
+        $deliveries = $this->deliveryRepository->findByEmailId($sending->id);
+        $this->deliveryRepository->recordSendSuccess($deliveries[0]->id);
+        $this->deliveryRepository->recordSendFailure($deliveries[1], 'relais refusé');
+
+        $this->service->checkAndMarkSentIfComplete($sending->id);
+
+        $entries = $this->journalEntries('email_sent');
+        $this->assertCount(1, $entries);
+        $this->assertSame('warning', $entries[0]['level']);
+        $this->assertSame(
+            ['email_id' => $sending->id, 'sent' => 1, 'errors' => 1, 'total' => 2],
+            json_decode((string) $entries[0]['context'], true)
+        );
+        $this->assertStringContainsString('1 message(s) en erreur sur 2', (string) $entries[0]['description']);
+        $this->assertStringNotContainsString('@', (string) $entries[0]['description'] . (string) $entries[0]['context']);
+    }
+
+    /** A sending that left whole is unchanged — `info`, and the counts say so. */
+    public function testTheEndOfASendingWithoutErrorStaysAnInfoLine(): void
+    {
+        $this->createMemberWithEmail('un@test.be');
+        $email = $this->createDraft();
+        $this->service->moveToTest($email->id, null);
+        $sending = $this->service->startSending($email->id, null);
+        $this->deliveryRepository->recordSendSuccess($this->deliveryRepository->findByEmailId($sending->id)[0]->id);
+
+        $this->service->checkAndMarkSentIfComplete($sending->id);
+
+        $entries = $this->journalEntries('email_sent');
+        $this->assertCount(1, $entries);
+        $this->assertSame('info', $entries[0]['level']);
+        $this->assertStringEndsWith(' : envoi terminé', (string) $entries[0]['description']);
+        $this->assertSame(
+            ['email_id' => $sending->id, 'sent' => 1, 'errors' => 0, 'total' => 1],
+            json_decode((string) $entries[0]['context'], true)
+        );
+    }
+
     public function testResendPutsASentEmailBackToSendingAndIncrementsAttempts(): void
     {
         $this->createMemberWithEmail('valid@test.be');
