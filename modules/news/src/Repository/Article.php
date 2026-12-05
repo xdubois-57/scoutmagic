@@ -93,7 +93,8 @@ final class Article
         public readonly ?string $seoKeywords,
         public readonly ?string $seoStopDate,
         public readonly ?string $shortUrlCode,
-        public readonly int $createdBy,
+        /** Null once the author's account has been erased (RGPD, chantier #1672). */
+        public readonly ?int $createdBy,
         public readonly string $createdAt,
         public readonly string $updatedAt,
         public readonly ?string $summary = null,

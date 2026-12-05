@@ -71,7 +71,8 @@ class PublishScheduledArticlesHandler implements TaskHandlerInterface
             ['article_id' => $article->id, 'published_at' => $article->publishedAt]
         );
 
-        if ($context->notifications === null) {
+        // An author whose account was erased (RGPD) has nobody to tell.
+        if ($context->notifications === null || $article->createdBy === null) {
             return;
         }
 

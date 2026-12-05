@@ -762,7 +762,9 @@ class NewsController extends AbstractController
             }
         }
 
-        $author = $this->userAccountRepository->findById($article->createdBy);
+        // No author once their account has been erased (RGPD, chantier
+        // #1672): the article stays the unit's, signed by nobody.
+        $author = $article->createdBy !== null ? $this->userAccountRepository->findById($article->createdBy) : null;
 
         return $this->render('@news/detail.html.twig', [
             'article' => $article,
@@ -953,7 +955,9 @@ class NewsController extends AbstractController
     {
         return array_map(function (Article $article) use ($currentAccountId) {
             $form = $this->formService->findByArticleId($article->id);
-            $author = $currentAccountId !== null ? $this->userAccountRepository->findById($article->createdBy) : null;
+            $author = $currentAccountId !== null && $article->createdBy !== null
+                ? $this->userAccountRepository->findById($article->createdBy)
+                : null;
 
             $state = $this->articleService->state($article);
 

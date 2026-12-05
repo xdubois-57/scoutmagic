@@ -78,7 +78,14 @@ CREATE TABLE IF NOT EXISTS news_articles (
     seo_keywords TEXT NULL,
     seo_stop_date DATE NULL,
     short_url_code VARCHAR(10) NULL,
-    created_by INT UNSIGNED NOT NULL,
+    -- The author's account. Always set when an article is written; NULL
+    -- for one reason only: the author's account was erased under the RGPD
+    -- (chantier #1672, IT-03, Privacy\NewsPersonalDataProvider), and the
+    -- unit's article outlives it with no author shown. There is no
+    -- foreign-key cascade on purpose — the provider lets go of the account
+    -- before the core deletes it, and a delete that skipped it fails
+    -- loudly rather than taking the unit's articles with it.
+    created_by INT UNSIGNED NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     -- No "ON UPDATE CURRENT_TIMESTAMP" — the migration system's
     -- ColumnDefinition doesn't model that clause (see modules/calendar/
