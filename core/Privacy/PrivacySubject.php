@@ -62,15 +62,16 @@ final class PrivacySubject
      * @param array<int> $userAccountIds
      * @param array<string> $emailAddresses
      * @param array<string> $nameDobKeys
-     * @param bool $nameDobKeysComplete false when a year of these members
-     *        could not be decrypted, so its key is missing
+     * @param bool $complete false when the core could not resolve every key
+     *        it should hold: a year of these members, or an account's
+     *        address, that did not decrypt
      */
     public function __construct(
         array $memberIds = [],
         array $userAccountIds = [],
         array $emailAddresses = [],
         array $nameDobKeys = [],
-        private readonly bool $nameDobKeysComplete = true
+        private readonly bool $complete = true
     ) {
         $this->memberIds = self::ids($memberIds);
         $this->userAccountIds = self::ids($userAccountIds);
@@ -136,13 +137,15 @@ final class PrivacySubject
     }
 
     /**
-     * False when a year of these members did not decrypt and so gave no
-     * name + birth date key: what a module holds under that key may be
-     * missed, and the orchestrator reports it ({@see ProviderFailure::SUBJECT_INCOMPLETE}).
+     * False when a key the core should have resolved is missing because the
+     * value behind it did not decrypt — a year of these members (no name +
+     * birth date key) or an account's sign-in address (no address): what a
+     * module holds under the lost key may be missed, and the orchestrator
+     * reports it ({@see ProviderFailure::SUBJECT_INCOMPLETE}).
      */
-    public function nameDobKeysComplete(): bool
+    public function isComplete(): bool
     {
-        return $this->nameDobKeysComplete;
+        return $this->complete;
     }
 
     public function isEmpty(): bool
@@ -159,7 +162,7 @@ final class PrivacySubject
             [...$this->userAccountIds, ...$other->userAccountIds],
             [...$this->emailAddresses, ...$other->emailAddresses],
             [...$this->nameDobKeys, ...$other->nameDobKeys],
-            $this->nameDobKeysComplete && $other->nameDobKeysComplete
+            $this->complete && $other->complete
         );
     }
 

@@ -43,7 +43,13 @@ use Core\Scheduler\TaskContext;
  * implement its interface, throws when loaded, built or asked its module id,
  * or answers under another module id, and a manifest that cannot be read,
  * each become a
- * {@see ProviderFailure}.
+ * {@see ProviderFailure}. The core's own providers pass through the same
+ * boundary, whether injected or built here.
+ *
+ * **Both selections are keyed by the module id checked here**, once, inside
+ * that boundary: the orchestrator reads the key and never asks a provider
+ * its module id again — a `moduleId()` that answered once and throws the
+ * next time would otherwise take the whole report down.
  *
  * @internal reached through {@see PrivacyOrchestrator} only — a provider
  *           hands a person's data to the orchestrator and to nobody else
@@ -54,13 +60,13 @@ final class PrivacyProviderRegistry
 
     public const CORE_MODULE_NAME = 'Cœur du site';
 
-    /** @var list<ProcessingDeclarationProvider>|null */
+    /** @var array<string, ProcessingDeclarationProvider>|null module id => provider */
     private ?array $declarationProviders = null;
 
     /** @var list<ProviderFailure> */
     private array $declarationFailures = [];
 
-    /** @var list<PersonalDataProvider>|null */
+    /** @var array<string, PersonalDataProvider>|null module id => provider */
     private ?array $dataProviders = null;
 
     /** @var list<ProviderFailure> */
@@ -92,7 +98,8 @@ final class PrivacyProviderRegistry
     /**
      * The core's declarations, then each enabled module's, in module id order.
      *
-     * @return list<ProcessingDeclarationProvider>
+     * @return array<string, ProcessingDeclarationProvider> keyed by the module
+     *         id each provider was checked to answer under
      */
     public function declarationProviders(): array
     {
@@ -100,8 +107,15 @@ final class PrivacyProviderRegistry
             return $this->declarationProviders;
         }
 
-        $providers = [$this->coreDeclarations ?? new CoreProcessingDeclarations()];
+        $providers = [];
         $failures = $this->sourceFailures();
+        $core = $this->checkedCore(
+            fn(): ProcessingDeclarationProvider => $this->coreDeclarations ?? new CoreProcessingDeclarations(),
+            $failures
+        );
+        if ($core instanceof ProcessingDeclarationProvider) {
+            $providers[self::CORE_MODULE_ID] = $core;
+        }
         foreach ($this->entries() as $entry) {
             if (!$entry->enabled) {
                 continue;
@@ -120,7 +134,7 @@ final class PrivacyProviderRegistry
                 $failures
             );
             if ($provider instanceof ProcessingDeclarationProvider) {
-                $providers[] = $provider;
+                $providers[$entry->moduleId] = $provider;
             }
         }
 
@@ -132,7 +146,8 @@ final class PrivacyProviderRegistry
     /**
      * The core's data provider, then every module's on disk, enabled or not.
      *
-     * @return list<PersonalDataProvider>
+     * @return array<string, PersonalDataProvider> keyed by the module id each
+     *         provider was checked to answer under
      */
     public function dataProviders(): array
     {
@@ -140,8 +155,15 @@ final class PrivacyProviderRegistry
             return $this->dataProviders;
         }
 
-        $providers = [$this->coreData ?? CorePersonalDataProvider::fromContext($this->context)];
+        $providers = [];
         $failures = $this->sourceFailures();
+        $core = $this->checkedCore(
+            fn(): PersonalDataProvider => $this->coreData ?? CorePersonalDataProvider::fromContext($this->context),
+            $failures
+        );
+        if ($core instanceof PersonalDataProvider) {
+            $providers[self::CORE_MODULE_ID] = $core;
+        }
         foreach ($this->entries() as $entry) {
             if ($entry->unreadable) {
                 $failures[] = self::unreadable($entry);
@@ -152,7 +174,7 @@ final class PrivacyProviderRegistry
             }
             $provider = $this->instantiate($entry, $entry->dataProviderClass, PersonalDataProvider::class, $failures);
             if ($provider instanceof PersonalDataProvider) {
-                $providers[] = $provider;
+                $providers[$entry->moduleId] = $provider;
             }
         }
 
@@ -213,6 +235,39 @@ final class PrivacyProviderRegistry
         return $this->source === null
             ? [new ProviderFailure('*', 'Modules', ProviderFailure::NO_MODULE_SOURCE)]
             : [];
+    }
+
+    /**
+     * The core's provider, through the boundary a module's goes through:
+     * building it (the data provider reads the context) and asking its
+     * module id are code like any other, and a failure there is the core's
+     * {@see ProviderFailure}, not an exception that takes the modules down.
+     *
+     * @param \Closure(): (ProcessingDeclarationProvider|PersonalDataProvider) $build
+     * @param list<ProviderFailure> $failures
+     */
+    private function checkedCore(\Closure $build, array &$failures): ProcessingDeclarationProvider|PersonalDataProvider|null
+    {
+        try {
+            $provider = $build();
+            $moduleId = $provider->moduleId();
+        } catch (\Throwable $e) {
+            $failures[] = new ProviderFailure(
+                self::CORE_MODULE_ID,
+                self::CORE_MODULE_NAME,
+                ProviderFailure::CONSTRUCTION_FAILED,
+                $e::class
+            );
+
+            return null;
+        }
+        if ($moduleId !== self::CORE_MODULE_ID) {
+            $failures[] = new ProviderFailure(self::CORE_MODULE_ID, self::CORE_MODULE_NAME, ProviderFailure::MODULE_MISMATCH);
+
+            return null;
+        }
+
+        return $provider;
     }
 
     /**

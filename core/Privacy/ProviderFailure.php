@@ -50,8 +50,9 @@ final class ProviderFailure
         self::PROVIDER_FAILED => 'Ce module a rencontré une erreur en répondant.',
         self::REFERENCES_NOT_SETTLED => 'Les dossiers supprimés d\'un module à l\'autre n\'ont pas pu être établis : '
             . 'l\'aperçu est incomplet.',
-        self::SUBJECT_INCOMPLETE => 'Une année de ce membre n\'a pas pu être déchiffrée : les données qu\'un module '
-            . 'retrouve par le nom et la date de naissance peuvent manquer.',
+        self::SUBJECT_INCOMPLETE => 'Une partie de l\'identité de cette personne n\'a pas pu être déchiffrée '
+            . '(une année de membre ou l\'adresse e-mail de son compte) : les données qu\'un module '
+            . 'retrouve par le nom, la date de naissance ou l\'adresse peuvent manquer.',
     ];
 
     public function __construct(

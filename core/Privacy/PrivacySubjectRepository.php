@@ -91,7 +91,7 @@ class PrivacySubjectRepository
      * A row that does not decrypt yields no key, and `complete` is then
      * false: a module matching people by that key could miss what it holds
      * under the lost one, and the report must say so rather than look whole
-     * ({@see PrivacySubject::nameDobKeysComplete()}).
+     * ({@see PrivacySubject::isComplete()}).
      *
      * @param list<int> $memberIds
      * @return array{keys: list<string>, complete: bool}
@@ -131,8 +131,18 @@ class PrivacySubjectRepository
         return ['keys' => array_map('strval', array_keys($keys)), 'complete' => $complete];
     }
 
-    /** The address an account signs in with, normalised; null when there is no such account. */
-    public function accountEmail(int $userAccountId): ?string
+    /**
+     * The address an account signs in with, normalised; null when there is
+     * no such account.
+     *
+     * An address that does not decrypt is no address, and `complete` is then
+     * false — the account still exists and is still the subject; what a
+     * module holds under the lost address may be missed, and the report
+     * must say so ({@see PrivacySubject::isComplete()}).
+     *
+     * @return array{email: string|null, complete: bool}|null
+     */
+    public function accountEmail(int $userAccountId): ?array
     {
         $statement = $this->pdo->prepare('SELECT email_encrypted FROM user_accounts WHERE id = ?');
         $statement->execute([$userAccountId]);
@@ -141,9 +151,13 @@ class PrivacySubjectRepository
             return null;
         }
 
-        return EncryptionService::normalizeEmailForIndex(
-            $this->encryption->decrypt((string) $encrypted, 'user_accounts.email')
-        );
+        try {
+            $email = $this->encryption->decrypt((string) $encrypted, 'user_accounts.email');
+        } catch (DecryptionException) {
+            return ['email' => null, 'complete' => false];
+        }
+
+        return ['email' => EncryptionService::normalizeEmailForIndex($email), 'complete' => true];
     }
 
     /**

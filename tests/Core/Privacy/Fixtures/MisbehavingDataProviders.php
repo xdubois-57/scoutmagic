@@ -156,6 +156,69 @@ final class ThrowingModuleIdDataProvider extends AbstractSilentDataProvider
 }
 
 /**
+ * Answers its module id once — when the registry checks it — and throws on
+ * every later call, as it does when asked anything else: whoever asks its
+ * id again outside the registry's boundary, to name its failure, takes the
+ * whole report down instead.
+ */
+final class OnceOnlyModuleIdDataProvider extends AbstractSilentDataProvider
+{
+    private int $calls = 0;
+
+    public function __construct(TaskContext $context)
+    {
+    }
+
+    public function moduleId(): string
+    {
+        if (++$this->calls > 1) {
+            throw new \RuntimeException('secret detail that must not reach a report');
+        }
+
+        return 'fickle';
+    }
+
+    public function export(PrivacySubject $subject): PersonalDataExport
+    {
+        throw new \RuntimeException('secret detail that must not reach a report');
+    }
+
+    public function erasurePreview(PrivacySubject $subject, ErasureContext $context): ErasurePreview
+    {
+        throw new \RuntimeException('secret detail that must not reach a report');
+    }
+}
+
+/** The same, for the processing declarations. */
+final class OnceOnlyModuleIdDeclarations implements \Core\Privacy\ProcessingDeclarationProvider
+{
+    private int $calls = 0;
+
+    public function __construct(TaskContext $context)
+    {
+    }
+
+    public function moduleId(): string
+    {
+        if (++$this->calls > 1) {
+            throw new \RuntimeException('secret detail that must not reach a report');
+        }
+
+        return 'fickle';
+    }
+
+    public function processingDeclarations(): array
+    {
+        throw new \RuntimeException('secret detail that must not reach a report');
+    }
+
+    public function privacyDocument(): ?string
+    {
+        return null;
+    }
+}
+
+/**
  * Deletes one more record per round, each found only through the one it
  * deleted the round before — a chain longer than the provider count, which
  * settles all the same.

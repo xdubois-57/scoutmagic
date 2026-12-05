@@ -835,7 +835,8 @@ a module that does.
 
 A provider that throws, a class that does not exist, fails to load or does
 not implement its interface, a constructor or a `moduleId()` that fails, an
-unreadable manifest, a subject one of whose years did not decrypt: each is
+unreadable manifest, a subject one of whose years — or whose account's
+address — did not decrypt: each is
 **reported** in the core's report as « ce module n'a pas pu répondre », and
 an incomplete report is never executed. Nothing is skipped in silence.
 

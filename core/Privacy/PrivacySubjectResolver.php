@@ -23,7 +23,8 @@ use Core\Security\EncryptionService;
  *   parent's account or mail; whether a member's own account goes with
  *   them is decided by whoever composes the subject — the purge applies D2,
  *   a request names the account as well — with {@see PrivacySubject::with()};
- * - **an account** — the account and the address it signs in with;
+ * - **an account** — the account and the address it signs in with (its id
+ *   alone, marked incomplete, when that address does not decrypt);
  * - **an address** — the address, and the accounts that sign in with it.
  *   The subject of a third party (a renter, a sender) is only this.
  */
@@ -46,15 +47,20 @@ final class PrivacySubjectResolver
         return new PrivacySubject($memberIds, [], [], $nameDob['keys'], $nameDob['complete']);
     }
 
-    /** Null when no account $userAccountId exists. */
+    /**
+     * Null when no account $userAccountId exists. An account whose address
+     * does not decrypt is still the subject, by its id alone, and marked
+     * incomplete ({@see PrivacySubject::isComplete()}).
+     */
     public function forUserAccount(int $userAccountId): ?PrivacySubject
     {
-        $email = $this->repository->accountEmail($userAccountId);
-        if ($email === null) {
+        $account = $this->repository->accountEmail($userAccountId);
+        if ($account === null) {
             return null;
         }
+        $emails = $account['email'] === null ? [] : [$account['email']];
 
-        return new PrivacySubject([], [$userAccountId], [$email]);
+        return new PrivacySubject([], [$userAccountId], $emails, [], $account['complete']);
     }
 
     /** Null for an empty address. */

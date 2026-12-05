@@ -221,7 +221,7 @@ final class CorePersonalDataOnMysqlTest extends TestCase
     {
         $member = $this->member('DESK-1', 'Dupont', 'Léa', '2014-03-02', null);
         $resolver = new PrivacySubjectResolver(new PrivacySubjectRepository($this->pdo, $this->encryption));
-        $this->assertTrue($resolver->forMember($member)?->nameDobKeysComplete());
+        $this->assertTrue($resolver->forMember($member)?->isComplete());
 
         $this->pdo->prepare('UPDATE member_years SET last_name_encrypted = ? WHERE member_id = ?')
             ->execute(['not a ciphertext', $member]);
@@ -229,7 +229,23 @@ final class CorePersonalDataOnMysqlTest extends TestCase
         $subject = $resolver->forMember($member);
         $this->assertNotNull($subject);
         $this->assertSame([], $subject->nameDobKeys());
-        $this->assertFalse($subject->nameDobKeysComplete(), 'A key lost to a decryption failure is said, not dropped.');
+        $this->assertFalse($subject->isComplete(), 'A key lost to a decryption failure is said, not dropped.');
+    }
+
+    public function testAnAccountWhoseAddressDoesNotDecryptIsStillTheSubjectAndSaysItIsIncomplete(): void
+    {
+        $account = $this->account('parent@example.org');
+        $resolver = new PrivacySubjectResolver(new PrivacySubjectRepository($this->pdo, $this->encryption));
+        $this->assertTrue($resolver->forUserAccount($account)?->isComplete());
+
+        $this->pdo->prepare('UPDATE user_accounts SET email_encrypted = ? WHERE id = ?')
+            ->execute(['not a ciphertext', $account]);
+
+        $subject = $resolver->forUserAccount($account);
+        $this->assertNotNull($subject, 'The account exists: an unreadable address is no reason to lose it.');
+        $this->assertSame([$account], $subject->userAccountIds());
+        $this->assertSame([], $subject->emailAddresses());
+        $this->assertFalse($subject->isComplete(), 'An address lost to a decryption failure is said, not dropped.');
     }
 
     public function testAnAddressAloneIsGivenWhatTheErasureWouldDeleteUnderIt(): void

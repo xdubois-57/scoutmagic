@@ -31,7 +31,9 @@ use Core\Config\SettingService;
  *
  * A provider that throws does not stop the others: its module becomes a
  * {@see ProviderFailure} (the exception's class, never its message), and
- * the report says it is incomplete.
+ * the report says it is incomplete. Every call into a provider is inside
+ * that boundary: the module id comes from the registry's key, checked
+ * once when the provider was built, never from asking the provider again.
  */
 final class PrivacyOrchestrator
 {
@@ -52,8 +54,8 @@ final class PrivacyOrchestrator
     {
         $modules = [];
         $failures = $this->registry->declarationFailures();
-        foreach ($this->registry->declarationProviders() as $provider) {
-            $moduleId = $provider->moduleId();
+        foreach ($this->registry->declarationProviders() as $key => $provider) {
+            $moduleId = self::moduleIdOf($key);
             try {
                 $declarations = self::checkedDeclarations($provider->processingDeclarations());
                 $document = $provider->privacyDocument();
@@ -97,8 +99,8 @@ final class PrivacyOrchestrator
 
         $modules = [];
         $failures = [...$this->registry->dataFailures(), ...$this->subjectFailures($subject)];
-        foreach ($this->registry->dataProviders() as $provider) {
-            $moduleId = $provider->moduleId();
+        foreach ($this->registry->dataProviders() as $key => $provider) {
+            $moduleId = self::moduleIdOf($key);
             try {
                 $export = $provider->export($subject);
             } catch (\Throwable $e) {
@@ -143,8 +145,8 @@ final class PrivacyOrchestrator
             $modules = [];
             $failures = $registryFailures;
             $references = [];
-            foreach ($providers as $provider) {
-                $moduleId = $provider->moduleId();
+            foreach ($providers as $key => $provider) {
+                $moduleId = self::moduleIdOf($key);
                 try {
                     $preview = $provider->erasurePreview($subject, $context);
                 } catch (\Throwable $e) {
@@ -172,18 +174,28 @@ final class PrivacyOrchestrator
     /**
      * What the subject itself lacks, said like a provider's failure so the
      * report reads as incomplete: a year whose name and birth date did not
-     * decrypt leaves a key no module can look up.
+     * decrypt, or an account whose address did not, leaves a key no module
+     * can look up.
      *
      * @return list<ProviderFailure>
      */
     private function subjectFailures(PrivacySubject $subject): array
     {
-        if ($subject->nameDobKeysComplete()) {
+        if ($subject->isComplete()) {
             return [];
         }
         $core = PrivacyProviderRegistry::CORE_MODULE_ID;
 
         return [new ProviderFailure($core, $this->registry->moduleName($core), ProviderFailure::SUBJECT_INCOMPLETE)];
+    }
+
+    /**
+     * A registry key back to the module id it is: PHP turns a numeric string
+     * key into an int, and an id of digits must still read as a string.
+     */
+    private static function moduleIdOf(int|string $key): string
+    {
+        return (string) $key;
     }
 
     private function failure(string $moduleId, \Throwable $e): ProviderFailure

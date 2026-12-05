@@ -42,6 +42,8 @@ use Tests\Core\Privacy\Fixtures\ExplodingConstructorDataProvider;
 use Tests\Core\Privacy\Fixtures\InvalidProcessingDeclarations;
 use Tests\Core\Privacy\Fixtures\MisnamedDataProvider;
 use Tests\Core\Privacy\Fixtures\NotAProvider;
+use Tests\Core\Privacy\Fixtures\OnceOnlyModuleIdDataProvider;
+use Tests\Core\Privacy\Fixtures\OnceOnlyModuleIdDeclarations;
 use Tests\Core\Privacy\Fixtures\OwnerDataProvider;
 use Tests\Core\Privacy\Fixtures\OwnerProcessingDeclarations;
 use Tests\Core\Privacy\Fixtures\ThrowingDataProvider;
@@ -154,7 +156,7 @@ final class PrivacyOrchestratorTest extends TestCase
             new SilentCoreProvider()
         );
 
-        $owner = $registry->dataProviders()[1];
+        $owner = $registry->dataProviders()['owner'];
         $this->assertInstanceOf(OwnerDataProvider::class, $owner);
         $this->assertSame($this->context, $owner->context);
     }
@@ -303,6 +305,56 @@ final class PrivacyOrchestratorTest extends TestCase
         ], $failures);
     }
 
+    public function testAModuleIdAskedOnlyOnceByTheRegistryNamesTheFailureWithoutCrashingTheReport(): void
+    {
+        $entries = [
+            new ModulePrivacyEntry(
+                'fickle',
+                'Capricieux',
+                true,
+                OnceOnlyModuleIdDeclarations::class,
+                OnceOnlyModuleIdDataProvider::class
+            ),
+            new ModulePrivacyEntry('owner', 'Location', true, OwnerProcessingDeclarations::class, OwnerDataProvider::class),
+        ];
+        $subject = new PrivacySubject([1]);
+
+        $overview = $this->orchestrator($entries)->processings();
+        $export = $this->orchestrator($entries)->export($subject);
+        $preview = $this->orchestrator($entries)->erasurePreview($subject, self::context());
+
+        $this->assertSame(['core', 'owner'], array_map(static fn($m) => $m->moduleId, $overview->modules));
+        $this->assertSame(['core', 'owner'], array_map(static fn($m) => $m->moduleId, $export->modules));
+        $this->assertNotNull($preview->previewOf('owner'));
+        foreach ([$overview->failures, $export->failures, $preview->failures] as $failures) {
+            $this->assertCount(1, $failures);
+            $this->assertSame('fickle', $failures[0]->moduleId);
+            $this->assertSame('Capricieux', $failures[0]->moduleName);
+            $this->assertSame(ProviderFailure::PROVIDER_FAILED, $failures[0]->reason);
+        }
+    }
+
+    public function testTheCoresOwnProviderPassesThroughTheSameBoundaryAsAModules(): void
+    {
+        $orchestrator = new PrivacyOrchestrator(
+            new PrivacyProviderRegistry(
+                new FixedPrivacySource([new ModulePrivacyEntry('owner', 'Location', true, null, OwnerDataProvider::class)]),
+                $this->context,
+                null,
+                new ThrowingModuleIdCoreProvider()
+            ),
+            $this->context->settings
+        );
+
+        $report = $orchestrator->export(new PrivacySubject([1]));
+
+        $this->assertSame(['owner'], array_map(static fn($m) => $m->moduleId, $report->modules));
+        $this->assertCount(1, $report->failures);
+        $this->assertSame(PrivacyProviderRegistry::CORE_MODULE_ID, $report->failures[0]->moduleId);
+        $this->assertSame(ProviderFailure::CONSTRUCTION_FAILED, $report->failures[0]->reason);
+        $this->assertSame(\RuntimeException::class, $report->failures[0]->errorClass);
+    }
+
     public function testABrokenDeclarationsClassIsNotReportedAsADataProvider(): void
     {
         $overview = $this->orchestrator([
@@ -326,7 +378,7 @@ final class PrivacyOrchestratorTest extends TestCase
         $this->assertCount(ChainedReferencesDataProvider::LENGTH, $report->context->deletedReferencesOf('chain'));
     }
 
-    public function testASubjectWhoseNameAndBirthDateKeysAreIncompleteMakesTheReportsIncomplete(): void
+    public function testAnIncompleteSubjectMakesTheReportsIncomplete(): void
     {
         $orchestrator = $this->orchestrator([]);
         $subject = new PrivacySubject([1], [], [], [], false);
@@ -406,6 +458,30 @@ final class SilentCoreProvider implements PersonalDataProvider
     public function export(PrivacySubject $subject): PersonalDataExport
     {
         return new PersonalDataExport([new PersonalDataBlock('Fiche de membre', [['Identifiant Desk' => '1']])]);
+    }
+
+    public function erasurePreview(PrivacySubject $subject, ErasureContext $context): ErasurePreview
+    {
+        return ErasurePreview::none();
+    }
+
+    public function erase(PrivacySubject $subject, ErasurePlan $plan, ErasureContext $context): ErasureResult
+    {
+        return ErasureResult::nothing();
+    }
+}
+
+/** The core's place, failing when asked which module it belongs to. */
+final class ThrowingModuleIdCoreProvider implements PersonalDataProvider
+{
+    public function moduleId(): string
+    {
+        throw new \RuntimeException('secret detail that must not reach a report');
+    }
+
+    public function export(PrivacySubject $subject): PersonalDataExport
+    {
+        return PersonalDataExport::none();
     }
 
     public function erasurePreview(PrivacySubject $subject, ErasureContext $context): ErasurePreview

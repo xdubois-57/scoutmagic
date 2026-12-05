@@ -181,9 +181,9 @@ final class PrivacyContractValuesTest extends TestCase
         $this->assertStringNotContainsString('example.org', print_r($subject, true));
         $this->assertTrue((new PrivacySubject())->isEmpty());
 
-        $this->assertTrue($subject->nameDobKeysComplete());
+        $this->assertTrue($subject->isComplete());
         $this->assertFalse(
-            $subject->with(new PrivacySubject([5], [], [], [], false))->nameDobKeysComplete(),
+            $subject->with(new PrivacySubject([5], [], [], [], false))->isComplete(),
             'Joining a subject whose keys are incomplete keeps saying so.'
         );
         $joined = $subject->with(new PrivacySubject([], [9]));
