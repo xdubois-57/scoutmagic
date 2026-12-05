@@ -1155,6 +1155,16 @@ function scoutmagicBootstrapScheduler(
         \Core\Security\Task\PurgeSessionFilesHandler::REFERENCE,
         new \DateTimeImmutable()
     );
+    // The RGPD retention purge (Core\Privacy\Task\PurgeFormerMembersHandler,
+    // chantier #1672 IT-04): former members and unused accounts past the
+    // configured duration. Seeded on every site; it erases nobody by the
+    // duration until a superadmin confirmed it on /config/rgpd/purge.
+    $schedulerService->seed(
+        'core',
+        \Core\Privacy\Task\PurgeFormerMembersHandler::TASK_KEY,
+        \Core\Privacy\Task\PurgeFormerMembersHandler::REFERENCE,
+        new \DateTimeImmutable()
+    );
 
     if (in_array('rental', $enabledModuleIds, true)) {
         \Modules\Rental\Task\SendRentalRemindersHandler::bootstrap($schedulerService);

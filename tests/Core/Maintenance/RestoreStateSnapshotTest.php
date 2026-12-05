@@ -70,6 +70,45 @@ final class RestoreStateSnapshotTest extends TestCase
     }
 
     /**
+     * The RGPD erasure list (D7) and the files still to delete cross a
+     * restore like the journal: a restored database that predates an
+     * erasure gets today's list back, so the purge erases that person again.
+     */
+    public function testTheErasureListAndThePendingFilesAreKeptAcrossARestore(): void
+    {
+        $this->pdo->exec(
+            "INSERT INTO privacy_erasures (subject_kind, subject_id, subject_created_at, origin, erased_at)
+             VALUES ('member', 12, '2020-01-01 00:00:00', 'retention', '2034-09-02 03:00:00'),
+                    ('user_account', 4, '2019-01-01 00:00:00', 'request', '2034-09-03 10:00:00')"
+        );
+        $this->pdo->exec(
+            "INSERT INTO privacy_pending_file_deletions (relative_path, attempts, noted_at, last_attempt_at)
+             VALUES ('members/stuck.jpg', 2, '2034-09-02 03:00:00', '2034-09-03 03:00:00')"
+        );
+        $path = RestoreStateSnapshot::holdAside($this->pdo, $this->storagePath);
+        // The restored database: older, it knows of one erasure only.
+        $this->pdo->exec("DELETE FROM privacy_erasures WHERE subject_kind = 'user_account'");
+        $this->pdo->exec('DELETE FROM privacy_pending_file_deletions');
+
+        $kept = RestoreStateSnapshot::putBack($this->pdo, $path, 0, false);
+
+        $this->assertSame(2, $kept['erasures']);
+        $this->assertSame(
+            [['member', 12], ['user_account', 4]],
+            array_map(
+                static fn(array $row): array => [(string) $row['subject_kind'], (int) $row['subject_id']],
+                $this->pdo->query('SELECT subject_kind, subject_id FROM privacy_erasures ORDER BY subject_kind')
+                    ->fetchAll(\PDO::FETCH_ASSOC)
+            ),
+            'Today\'s list, each erasure once.'
+        );
+        $this->assertSame(
+            'members/stuck.jpg',
+            $this->pdo->query('SELECT relative_path FROM privacy_pending_file_deletions')->fetchColumn()
+        );
+    }
+
+    /**
      * The put-back is one transaction: a row the database refuses (here a
      * trigger, as a failing write would) undoes the deletions already made,
      * so the restored list is still whole for the rollback that follows.

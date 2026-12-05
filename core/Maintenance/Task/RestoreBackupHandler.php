@@ -1182,6 +1182,18 @@ class RestoreBackupHandler implements TaskHandlerInterface
             $kept + ['remote_settings_kept' => $keepRemote],
             $requestedBy
         );
+
+        // A person erased since the restored date is back in the restored
+        // database: the retention purge replays the erasure list now
+        // rather than at its next daily pass (RGPD chantier, IT-04, D7).
+        if ($kept['erasures'] > 0) {
+            (new SchedulerService(new SchedulerRepository($pdo)))->expedite(
+                'core',
+                \Core\Privacy\Task\PurgeFormerMembersHandler::TASK_KEY,
+                \Core\Privacy\Task\PurgeFormerMembersHandler::REFERENCE,
+                60
+            );
+        }
     }
 
     /**

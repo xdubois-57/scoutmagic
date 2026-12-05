@@ -132,6 +132,32 @@ class MemberYearService
     }
 
     /**
+     * The gender bucket a decrypted `member_years.gender` falls in — `male`,
+     * `female` or `other` (empty or anything else) — for every count by
+     * gender: the member statistics page, and what an erasure keeps of a
+     * member for them (Core\Privacy\Statistics, RGPD D3). One place, so a
+     * count kept after an erasure and a live one add up.
+     */
+    public static function genderBucket(?string $gender): string
+    {
+        $g = mb_strtolower(trim((string) $gender));
+        if ($g === '') {
+            return 'other';
+        }
+        // Desk exports use 'M'/'H' (male) and 'F' (female); accept common spellings.
+        if ($g === 'm' || $g === 'h' || $g === 'g'
+            || str_contains($g, 'gar') || str_contains($g, 'masc') || str_contains($g, 'homme')) {
+            return 'male';
+        }
+        if ($g === 'f'
+            || str_contains($g, 'fille') || str_contains($g, 'fem')) {
+            return 'female';
+        }
+
+        return 'other';
+    }
+
+    /**
      * The reference calendar year for a scout year is its START year: a scout
      * year "2025-2026" runs from September 2025, and Les Scouts defines each
      * branch's cohorts by that start year. This must NOT depend on today's

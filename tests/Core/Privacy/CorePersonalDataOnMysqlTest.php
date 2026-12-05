@@ -163,12 +163,18 @@ final class CorePersonalDataOnMysqlTest extends TestCase
         $this->pdo->prepare('INSERT INTO mail_send_receipts (email_blind_index, last_send_at) VALUES (?, NOW())')->execute([$index]);
         $otherIndex = $this->encryption->blindIndex('other@example.org', 'email');
         $this->pdo->prepare('INSERT INTO mail_send_receipts (email_blind_index, last_send_at) VALUES (?, NOW())')->execute([$otherIndex]);
+        // No foreign key: nothing took them with the account before IT-04.
+        $this->pdo->prepare('INSERT INTO push_subscription_request_log (user_account_id) VALUES (?)')->execute([$account]);
+        $this->pdo->prepare("INSERT INTO security_alert_slots (user_account_id, kind, slot, claimed_at) VALUES (?, 'login', 1, NOW())")
+            ->execute([$account]);
 
         $subject = new PrivacySubject([], [$account], ['parent@example.org']);
         $provider = $this->provider();
         $preview = $provider->erasurePreview($subject, self::context());
         $this->assertSame(1, self::line($preview, 'magic_links'));
         $this->assertSame(1, self::line($preview, 'account_files'));
+        $this->assertSame(1, self::line($preview, 'push_subscription_requests'));
+        $this->assertSame(1, self::line($preview, 'security_alert_slots'));
 
         $this->pdo->beginTransaction();
         $result = $provider->erase($subject, ErasurePlan::approve('core', $preview), self::context());
@@ -180,6 +186,8 @@ final class CorePersonalDataOnMysqlTest extends TestCase
         $this->assertSame(0, $this->countWhere('magic_links', 'email_blind_index = ?', [$index]));
         $this->assertSame(0, $this->countWhere('mail_send_receipts', 'email_blind_index = ?', [$index]));
         $this->assertSame(1, $this->countWhere('mail_send_receipts', 'email_blind_index = ?', [$otherIndex]));
+        $this->assertSame(0, $this->countWhere('push_subscription_request_log', 'user_account_id = ?', [$account]));
+        $this->assertSame(0, $this->countWhere('security_alert_slots', 'user_account_id = ?', [$account]));
         $this->assertSame(['accounts/parent.jpg'], array_map(static fn($f) => $f->relativePath, $result->filesToDelete));
     }
 

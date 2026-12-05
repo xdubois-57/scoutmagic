@@ -1,0 +1,210 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Core\Privacy\Retention;
+
+use Core\Config\SettingService;
+use Core\Journal\JournalService;
+
+/**
+ * How long a former member and an unused account are kept (decisions D1,
+ * D2, docs/privacy/inventory.md), and who is past it.
+ *
+ * - **A former member**: a persistent record (not merged into another)
+ *   whose last scout year — of its own rows or of a record merged into it —
+ *   ended more than {@see years()} ago. A record merged into it follows it
+ *   (Core\Privacy\PrivacySubjectResolver::forMember()). A record with no
+ *   scout year at all has no departure to count from, and is never
+ *   selected.
+ * - **An account**: kept while a member record not erased carries its
+ *   address (`member_years.email_blind_index`, `member_emails.
+ *   email_blind_index` — the same `email` blind index as the account's),
+ *   or while it is superadmin; otherwise erased {@see years()} after its
+ *   last sign-in, or its creation when it never signed in.
+ *
+ * Reads core tables only, one query per kind of subject.
+ */
+class FormerMemberRetention
+{
+    public const SETTING_KEY = 'privacy_former_member_retention_years';
+
+    /**
+     * The duration the superadmin confirmed on the preview page; until it
+     * holds a value the purge erases nobody (« Aperçu avant la première
+     * exécution »). Internal: written by the confirmation, never by hand.
+     */
+    public const CONFIRMED_SETTING_KEY = 'privacy_retention_confirmed_years';
+
+    public const DEFAULT_YEARS = 5;
+
+    public function __construct(
+        private readonly \PDO $pdo,
+        private readonly SettingService $settings
+    ) {
+    }
+
+    /**
+     * The duration in whole years, never below one. An absent setting is
+     * the default, silently; a value that is not a whole number of at
+     * least one year is the default too, and $journal says so — the same
+     * rule as Finances' purge (#1442). Never zero: a cutoff of today would
+     * erase every former member at once.
+     */
+    public function years(?JournalService $journal = null): int
+    {
+        $configured = $this->settings->get(self::SETTING_KEY);
+        if ($configured === null) {
+            return self::DEFAULT_YEARS;
+        }
+        $value = trim(is_scalar($configured) ? (string) $configured : '');
+        if (preg_match('/^\d+$/', $value) === 1 && (int) $value >= 1) {
+            return (int) $value;
+        }
+        $journal?->log(
+            'core',
+            'privacy_retention_setting_invalid',
+            'warning',
+            'Effacement des anciens membres : la durée de conservation réglée n\'est pas un nombre entier '
+                . 'd\'années supérieur ou égal à 1. L\'effacement applique ' . self::DEFAULT_YEARS . ' ans. '
+                . 'Corrigez le réglage « Conservation des anciens membres (années) » dans Paramètres.',
+            ['fallback_years' => self::DEFAULT_YEARS]
+        );
+
+        return self::DEFAULT_YEARS;
+    }
+
+    /** The duration confirmed on the preview page, or null when nobody confirmed one yet. */
+    public function confirmedYears(): ?int
+    {
+        $value = $this->settings->get(self::CONFIRMED_SETTING_KEY);
+        $value = is_scalar($value) ? trim((string) $value) : '';
+
+        return preg_match('/^[1-9]\d*$/', $value) === 1 ? (int) $value : null;
+    }
+
+    /**
+     * Whether the purge may erase with the duration in force: a superadmin
+     * confirmed it, or confirmed a shorter one — a longer duration erases
+     * fewer people than what was seen. A duration shortened since is a new
+     * first pass, and waits for a new confirmation.
+     */
+    public function isConfirmedFor(int $years): bool
+    {
+        $confirmed = $this->confirmedYears();
+
+        return $confirmed !== null && $years >= $confirmed;
+    }
+
+    public function cutoff(\DateTimeImmutable $now, int $years): string
+    {
+        return $now->modify("-{$years} years")->format('Y-m-d');
+    }
+
+    /**
+     * Persistent member records whose last scout year ended before $cutoff.
+     *
+     * @return list<int>
+     */
+    public function formerMembers(string $cutoff, int $limit): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT m.id
+             FROM members m
+             WHERE m.merged_into_member_id IS NULL
+               AND EXISTS (
+                   SELECT 1 FROM member_years my JOIN members x ON x.id = my.member_id
+                   WHERE x.id = m.id OR x.merged_into_member_id = m.id
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM member_years my
+                   JOIN members x ON x.id = my.member_id
+                   JOIN scout_years sy ON sy.id = my.scout_year_id
+                   WHERE (x.id = m.id OR x.merged_into_member_id = m.id) AND sy.end_date >= ?
+               )
+             ORDER BY m.id
+             LIMIT ' . max(1, $limit)
+        );
+        $statement->execute([$cutoff]);
+
+        return array_map('intval', $statement->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /**
+     * Accounts no member record carries any more, not superadmin, and not
+     * used since $cutoff. Read after the members of the pass are erased:
+     * an account their record kept becomes eligible in the same pass.
+     *
+     * @return list<int>
+     */
+    public function unusedAccounts(string $cutoff, int $limit): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT ua.id
+             FROM user_accounts ua
+             WHERE ua.is_super_admin = 0
+               AND COALESCE(ua.last_login_at, ua.created_at) < ?
+               AND NOT EXISTS (SELECT 1 FROM member_years my WHERE my.email_blind_index = ua.email_blind_index)
+               AND NOT EXISTS (SELECT 1 FROM member_emails me WHERE me.email_blind_index = ua.email_blind_index)
+             ORDER BY ua.id
+             LIMIT ' . max(1, $limit)
+        );
+        $statement->execute([$cutoff . ' 00:00:00']);
+
+        return array_map('intval', $statement->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /** @return array{members: int, accounts: int} how many are past the duration right now */
+    public function counts(string $cutoff): array
+    {
+        return [
+            'members' => count($this->formerMembers($cutoff, PHP_INT_MAX)),
+            'accounts' => $this->countUnusedAccounts($cutoff),
+        ];
+    }
+
+    /**
+     * Accounts eligible once the former members are gone: those the
+     * members' records alone keep are counted too, since the same pass
+     * erases them after the members.
+     */
+    private function countUnusedAccounts(string $cutoff): int
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT COUNT(*)
+             FROM user_accounts ua
+             WHERE ua.is_super_admin = 0
+               AND COALESCE(ua.last_login_at, ua.created_at) < ?
+               AND NOT EXISTS (
+                   SELECT 1 FROM member_years my
+                   JOIN members x ON x.id = my.member_id
+                   WHERE my.email_blind_index = ua.email_blind_index
+                     AND EXISTS (
+                         SELECT 1 FROM member_years ky JOIN scout_years sy ON sy.id = ky.scout_year_id
+                         WHERE ky.member_id = COALESCE(x.merged_into_member_id, x.id) AND sy.end_date >= ?
+                     )
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM member_emails me
+                   JOIN members x ON x.id = me.member_id
+                   WHERE me.email_blind_index = ua.email_blind_index
+                     AND (
+                         EXISTS (
+                             SELECT 1 FROM member_years ky JOIN scout_years sy ON sy.id = ky.scout_year_id
+                             WHERE ky.member_id = COALESCE(x.merged_into_member_id, x.id) AND sy.end_date >= ?
+                         )
+                         OR NOT EXISTS (
+                             SELECT 1 FROM member_years ky WHERE ky.member_id = COALESCE(x.merged_into_member_id, x.id)
+                         )
+                     )
+               )'
+        );
+        $statement->execute([$cutoff . ' 00:00:00', $cutoff, $cutoff]);
+
+        return (int) $statement->fetchColumn();
+    }
+}

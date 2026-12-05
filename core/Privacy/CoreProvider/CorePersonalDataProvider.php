@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Privacy\CoreProvider;
 
+use Core\Member\SectionRosterPdfService;
 use Core\Privacy\ErasureAction;
 use Core\Privacy\ErasureContext;
 use Core\Privacy\ErasurePlan;
@@ -50,6 +51,8 @@ use Core\Scheduler\TaskContext;
 final class CorePersonalDataProvider implements PersonalDataProvider
 {
     /** Member-side kinds deleted before the files and the years, in this order. */
+    private const ROSTER_SHEETS = 'section_roster_sheets';
+
     private const MEMBER_ROWS = [
         'member_duplicate_candidates' => 'Paires de doublons détectées',
         'fees_roster_snapshot_members' => 'Effectifs enregistrés pour les cotisations',
@@ -70,13 +73,26 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         'mail_send_receipts' => 'Date du dernier e-mail envoyé',
     ];
 
-    public function __construct(private readonly CorePersonalDataRepository $repository)
-    {
+    /** The section roster sheets' cache, relative to the storage root. */
+    private const ROSTER_CACHE_PATH = 'temp/' . SectionRosterPdfService::CACHE_SUBDIRECTORY;
+
+    /**
+     * @param string|null $storagePath the storage root, whose `temp/` holds
+     *        the printable section rosters (public/index.php); null — a
+     *        test that does not look at them — leaves the disk alone
+     */
+    public function __construct(
+        private readonly CorePersonalDataRepository $repository,
+        private readonly ?string $storagePath = null
+    ) {
     }
 
     public static function fromContext(TaskContext $context): self
     {
-        return new self(new CorePersonalDataRepository($context->connection->getPdo(), $context->encryption));
+        return new self(
+            new CorePersonalDataRepository($context->connection->getPdo(), $context->encryption),
+            $context->storagePath
+        );
     }
 
     public function moduleId(): string
@@ -209,10 +225,24 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                     . 'fin de sa propre durée de conservation.'
             );
             $files = self::files($memberFiles);
+            $sheets = $this->cachedRosterSheets();
+            $lines[] = new ErasurePreviewLine(
+                self::ROSTER_SHEETS,
+                'Listes de section imprimables gardées sur le serveur, qui peuvent montrer votre nom',
+                ErasureAction::Delete,
+                count($sheets)
+            );
+            $files = [...$files, ...$sheets];
         }
 
         if ($accounts !== []) {
             $lines[] = $this->deleteLine('account_notifications', 'Notifications reçues', $accounts);
+            $lines[] = $this->deleteLine(
+                'push_subscription_requests',
+                'Demandes d\'abonnement aux notifications sur un appareil',
+                $accounts
+            );
+            $lines[] = $this->deleteLine('security_alert_slots', 'Alertes de sécurité déjà envoyées', $accounts);
             $accountFiles = $this->repository->accountFiles($accounts);
             $lines[] = $this->deleteLine('user_account_photos', 'Photo du compte', $accounts);
             $lines[] = new ErasurePreviewLine(
@@ -281,8 +311,17 @@ final class CorePersonalDataProvider implements PersonalDataProvider
             $this->repository->unlinkMerges($members);
             $deleted += $this->repository->delete('members', $members);
         }
+        if ($members !== [] && $plan->covers(self::ROSTER_SHEETS)) {
+            // A sheet's name is a hash of its inputs: which people it shows
+            // cannot be told, so the whole cache goes, as the trombinoscope's.
+            $sheets = $this->cachedRosterSheets();
+            $deleted += count($sheets);
+            $files = [...$files, ...$sheets];
+        }
 
         $deleted += $this->deleteIfCovered($plan, 'account_notifications', $accounts);
+        $deleted += $this->deleteIfCovered($plan, 'push_subscription_requests', $accounts);
+        $deleted += $this->deleteIfCovered($plan, 'security_alert_slots', $accounts);
         $accountFiles = $this->repository->accountFiles($accounts);
         $deleted += $this->deleteIfCovered($plan, 'user_account_photos', $accounts);
         if ($plan->covers('account_files')) {
@@ -298,6 +337,25 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         }
 
         return new ErasureResult($deleted, 0, $files);
+    }
+
+    /** @return list<PersonalFile> */
+    private function cachedRosterSheets(): array
+    {
+        if ($this->storagePath === null) {
+            return [];
+        }
+        $files = [];
+        foreach (glob($this->storagePath . '/' . self::ROSTER_CACHE_PATH . '/*.pdf') ?: [] as $path) {
+            $files[] = new PersonalFile(
+                'Liste de section imprimable',
+                self::ROSTER_CACHE_PATH . '/' . basename($path),
+                false,
+                'application/pdf'
+            );
+        }
+
+        return $files;
     }
 
     /**

@@ -1,0 +1,62 @@
+---
+id: effacement-anciens-membres
+title: Effacement des anciens membres
+summary: Ce que le site efface après la durée de conservation, et la confirmation de la première exécution.
+category: Configuration
+role_min: superadmin
+discovery: off
+question: Quand le site efface-t-il la fiche d'un ancien membre ?
+question: Pourquoi l'effacement des anciens membres attend-il une confirmation ?
+paths: /config/rgpd/purge
+related: config-rgpd, reglages
+---
+
+Le site ne garde pas les données d'un ancien membre pour toujours. Une
+tâche planifiée efface :
+
+- la **fiche d'un ancien membre**, avec tout ce qui y est rattaché dans
+  les modules, quand sa dernière année scoute s'est terminée depuis plus
+  longtemps que la durée de conservation ;
+- un **compte d'accès** qu'aucune fiche gardée ne porte plus, quand
+  personne ne s'en est servi depuis cette même durée. Un compte
+  superadmin n'est jamais effacé.
+
+La durée se règle dans **Paramètres**, « Conservation des anciens
+membres (années) ». Elle vaut 5 ans par défaut ; une valeur illisible
+revient à 5 ans, et le journal le signale.
+
+## Rien ne part avant votre confirmation
+
+La première fois, la page « Effacement des anciens membres » montre ce
+qui serait effacé : combien d'anciens membres, combien de comptes, et
+pour le premier lot, combien de données seraient supprimées, anonymisées
+ou gardées. Elle ne montre aucun nom. Tant que vous n'avez pas confirmé,
+la tâche n'efface personne.
+
+Si vous raccourcissez ensuite la durée, l'effacement se met en pause
+jusqu'à une nouvelle confirmation. Allonger la durée ne demande rien :
+elle efface alors moins de monde que ce que vous avez vu.
+
+## Ce qui reste
+
+- Certaines données sont **gardées** pour une raison donnée : une
+  pièce comptable que la loi impose de conserver, par exemple.
+- Une donnée retrouvée **seulement par une adresse e-mail ou postale
+  partagée** avec d'autres membres de la famille n'est jamais effacée
+  automatiquement : elle peut concerner un frère ou une sœur. L'aperçu
+  la signale « à vérifier à la main ».
+- Les **statistiques** des années passées gardent leurs effectifs, en
+  nombres seulement. Un nombre de moins de 5 personnes est regroupé avec
+  d'autres pour que personne ne puisse y être reconnu.
+
+## Un ancien membre qui revient
+
+Un ancien membre effacé qui se réinscrit est, pour le site, une
+nouvelle personne : sa fiche repart de l'import Desk, sans rien de ce
+qui avait été effacé.
+
+## Après une restauration
+
+Le site garde la liste de ce qu'il a effacé (des numéros internes et des
+dates, jamais un nom). Si une sauvegarde restaurée ramène une personne
+déjà effacée, la tâche l'efface à nouveau.

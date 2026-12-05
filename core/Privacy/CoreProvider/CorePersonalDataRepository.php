@@ -45,6 +45,9 @@ class CorePersonalDataRepository
         'members' => ['members', ['id'], 'member'],
         'account_notifications' => ['notifications', ['user_account_id'], 'account'],
         'user_account_photos' => ['user_account_photos', ['user_account_id'], 'account'],
+        // No foreign key: nothing takes them with the account (IT-04).
+        'push_subscription_requests' => ['push_subscription_request_log', ['user_account_id'], 'account'],
+        'security_alert_slots' => ['security_alert_slots', ['user_account_id'], 'account'],
         'user_accounts' => ['user_accounts', ['id'], 'account'],
         'magic_links' => ['magic_links', ['email_blind_index'], 'email'],
         'password_reset_tokens' => ['password_reset_tokens', ['email_blind_index'], 'email'],

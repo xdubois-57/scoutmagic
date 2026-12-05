@@ -8,12 +8,18 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Rental\Privacy;
 
+use Core\File\FileRepository;
 use Core\Privacy\CoreProvider\CorePersonalDataProvider;
 use Core\Privacy\CoreProvider\CorePersonalDataRepository;
 use Core\Privacy\PrivacySubject;
 use Core\Security\EncryptionService;
 use Modules\Rental\Privacy\RentalPersonalDataProvider;
 use Modules\Rental\Privacy\RentalProcessingDeclarations;
+use Modules\Rental\Repository\RentalAggregateRepository;
+use Modules\Rental\Repository\RentalBookingRepository;
+use Modules\Rental\Repository\RentalDocumentRepository;
+use Modules\Rental\Repository\RentalReminderRepository;
+use Modules\Rental\Service\RentalRetentionService;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Support\Privacy\ModulePrivacyTestCase;
 
@@ -93,6 +99,38 @@ final class RentalPrivacyTest extends ModulePrivacyTestCase
         $this->assertSame(1, $this->countWhere('rental_bookings', 'id = ?', [$contract]), 'The contract is the unit\'s record.');
         $this->assertSame(1, $this->countWhere('rental_bookings', 'id = ?', [$foreign]), 'Somebody else\'s booking stays.');
         $this->assertSame(0, $this->countWhere('rental_booking_emails', 'booking_id = ?', [$foreign]));
+    }
+
+    /**
+     * The date a kept contract carries (`keptUntil`) is enforced by the
+     * module's own purge (RGPD IT-04): not a day before it, on the day itself.
+     */
+    public function testTheKeptContractGoesOnTheDateThePreviewAnnounced(): void
+    {
+        $contract = $this->booking('LOC-2', 'renter@example.org', 'Léa Dupont', 'confirmed');
+        $subject = new PrivacySubject([], [], ['renter@example.org']);
+        $provider = new RentalPersonalDataProvider($this->context);
+        $keptUntil = self::previewLine($provider->erasurePreview($subject, self::erasureContext()), 'kept_bookings')->keptUntil;
+        $this->assertNotNull($keptUntil);
+        $this->eraseAsPreviewed($provider, $subject);
+        $purge = new RentalRetentionService(
+            new RentalBookingRepository($this->pdo, $this->encryption),
+            new RentalDocumentRepository($this->pdo),
+            new RentalAggregateRepository($this->pdo),
+            new RentalReminderRepository($this->pdo),
+            $this->context->settings,
+            $this->context->journal,
+            $this->pdo,
+            new FileRepository($this->pdo),
+            null,
+            sys_get_temp_dir()
+        );
+
+        $purge->purge($keptUntil->modify('-1 day'));
+        $this->assertSame(1, $this->countWhere('rental_bookings', 'id = ?', [$contract]), 'Kept until the date announced.');
+
+        $purge->purge($keptUntil);
+        $this->assertSame(0, $this->countWhere('rental_bookings', 'id = ?', [$contract]), 'Gone on the date announced.');
     }
 
     public function testAManagersActionsLoseTheirAuthorAndTheCoreCanDeleteTheMember(): void

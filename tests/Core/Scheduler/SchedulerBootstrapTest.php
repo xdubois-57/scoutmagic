@@ -454,6 +454,22 @@ class SchedulerBootstrapTest extends TestCase
     }
 
     /**
+     * The RGPD retention purge (chantier #1672, IT-04) is armed by the
+     * shared root on every site, whatever modules are on — once.
+     */
+    public function testTheRetentionPurgeIsSeededByTheSharedRoot(): void
+    {
+        ['context' => $context] = $this->bootstrap([]);
+        $this->bootstrap([], $context->connection->getPdo());
+
+        $this->assertSame(
+            1,
+            self::pendingOf($context, \Core\Privacy\Task\PurgeFormerMembersHandler::TASK_KEY, 'core'),
+            'armed once, and only once'
+        );
+    }
+
+    /**
      * The discussion groups' rate-limit purge re-arms itself and nothing ever
      * armed its first run (issue #1595): the table only grew. One seeding
      * pass arms it once, a second arms nothing more, and a site without the

@@ -68,6 +68,10 @@ final class CoreTaskHandlers
             // empties (issue #1537).
             \Core\Security\Task\PurgeSessionFilesHandler::TASK_KEY =>
                 \Core\Security\Task\PurgeSessionFilesHandler::class,
+            // The RGPD retention purge (chantier #1672, IT-04): former
+            // members and unused accounts past the configured duration.
+            \Core\Privacy\Task\PurgeFormerMembersHandler::TASK_KEY =>
+                \Core\Privacy\Task\PurgeFormerMembersHandler::class,
             \Core\File\Task\BackfillFilePublicIdsHandler::TASK_KEY =>
                 \Core\File\Task\BackfillFilePublicIdsHandler::class,
             \Core\Help\Assistant\Task\PurgeHelpAssistantHandler::TASK_KEY =>
