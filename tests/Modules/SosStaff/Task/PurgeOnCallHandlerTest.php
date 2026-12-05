@@ -115,6 +115,40 @@ final class PurgeOnCallHandlerTest extends TestCase
         self::assertStringContainsString('2 garde(s)', (string) $rows[0]['description']);
     }
 
+    /**
+     * A journal that cannot be written must not turn a purge that worked into
+     * a failed task: the rows are gone, the chain is armed, and the line goes
+     * to the PHP error log.
+     */
+    public function testAJournalThatCannotBeWrittenDoesNotFailAWorkingPurge(): void
+    {
+        $log = tempnam(sys_get_temp_dir(), 'purge-oncall-log');
+        self::assertNotFalse($log);
+        $previous = ini_set('error_log', $log);
+        try {
+            $this->assign('-400 days');
+            $this->pdo->exec('DROP TABLE event_log');
+            $this->queueNow();
+
+            $this->runner->processOverdue();
+
+            self::assertSame([], $this->dates());
+            self::assertCount(1, $this->pending());
+            self::assertStringContainsString(
+                'could not journal the on-call purge of 1 row(s)',
+                (string) file_get_contents($log)
+            );
+            $done = array_filter(
+                $this->scheduler->findAllForTask('sos_staff', 'purge_oncall', 100),
+                static fn(array $row): bool => $row['status'] === 'done'
+            );
+            self::assertCount(1, $done);
+        } finally {
+            ini_set('error_log', $previous === false ? '' : $previous);
+            @unlink($log);
+        }
+    }
+
     /** Nothing was due: no line, so a quiet unit's journal does not grow a line a day. */
     public function testNothingDueWritesNoLine(): void
     {
@@ -144,8 +178,10 @@ final class PurgeOnCallHandlerTest extends TestCase
     /** The scheduled transitions of those old duties go with them. */
     public function testTheOldScheduledTransitionsAreRemovedToo(): void
     {
-        $this->tasks->create('sos_staff', 'apply_redirect', (new \DateTimeImmutable('-400 days'))->format('Y-m-d H:i:s'), null, 'old');
-        $this->tasks->create('sos_staff', 'apply_redirect', (new \DateTimeImmutable('+2 days'))->format('Y-m-d H:i:s'), null, 'next');
+        $old = (new \DateTimeImmutable('-400 days'))->format('Y-m-d H:i:s');
+        $next = (new \DateTimeImmutable('+2 days'))->format('Y-m-d H:i:s');
+        $this->tasks->create('sos_staff', 'apply_redirect', $old, null, 'old');
+        $this->tasks->create('sos_staff', 'apply_redirect', $next, null, 'next');
         $this->queueNow();
 
         $this->runner->processOverdue();
