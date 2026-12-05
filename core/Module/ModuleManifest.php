@@ -213,7 +213,16 @@ class ModuleManifest
         // merge screen shows. Null for a module that holds no member
         // reference, or whose MemberMergeListener brings everything
         // along. Same "last parameter with a default" rule as above.
-        public readonly ?string $memberMergeStays = null
+        public readonly ?string $memberMergeStays = null,
+        // The module's RGPD providers (module.json's `privacy` section,
+        // chantier #1672 IT-02, Core\Privacy): the class that DESCRIBES its
+        // processing (Core\Privacy\ProcessingDeclarationProvider) and the
+        // class that hands over and erases a person's data
+        // (Core\Privacy\PersonalDataProvider). Instantiated by the core in
+        // every composition root, never wired by hand. Null when the module
+        // declares none. Same "last parameter with a default" rule as above.
+        public readonly ?string $privacyDeclarations = null,
+        public readonly ?string $privacyDataProvider = null
     ) {
     }
 
@@ -407,6 +416,10 @@ class ModuleManifest
             $memberMergeStays = trim($data['member_merge_stays']);
         }
 
+        [$privacyDeclarations, $privacyDataProvider] = array_key_exists('privacy', $data)
+            ? self::validatePrivacy($id, $data['privacy'])
+            : [null, null];
+
         $description = '';
         if (array_key_exists('description', $data)) {
             if (!is_string($data['description'])) {
@@ -520,8 +533,70 @@ class ModuleManifest
             $helpDirectory,
             $emails,
             $category,
-            $memberMergeStays
+            $memberMergeStays,
+            $privacyDeclarations,
+            $privacyDataProvider
         );
+    }
+
+    /**
+     * The `privacy` section (Core\Privacy, chantier #1672 IT-02):
+     *
+     *     "privacy": {
+     *         "declarations": "Modules\\X\\Privacy\\XProcessingDeclarations",
+     *         "data_provider": "Modules\\X\\Privacy\\XPersonalDataProvider"
+     *     }
+     *
+     * Either key may be left out, not both. Each names a class in the
+     * module's OWN namespace — the core instantiates it whether or not the
+     * module is enabled, so a class of another module would be read through
+     * that module's internals (§7.5). Whether the class exists and
+     * implements its interface is checked where it is instantiated
+     * (Core\Privacy\PrivacyProviderRegistry, loudly) and by
+     * Tests\Core\Privacy\PrivacyCompositionParityTest, not here:
+     * a manifest is validated on every request and must not autoload.
+     *
+     * @return array{?string, ?string}
+     */
+    private static function validatePrivacy(string $moduleId, mixed $privacy): array
+    {
+        if (!is_array($privacy) || ($privacy !== [] && array_is_list($privacy))) {
+            throw new ModuleException("Module '{$moduleId}' privacy must be an object");
+        }
+        foreach (array_keys($privacy) as $key) {
+            if ($key !== 'declarations' && $key !== 'data_provider') {
+                throw new ModuleException("Module '{$moduleId}' privacy declares an unknown key '{$key}' (known: "
+                    . 'declarations, data_provider)');
+            }
+        }
+        if ($privacy === []) {
+            throw new ModuleException("Module '{$moduleId}' privacy declares no provider");
+        }
+
+        $namespace = 'Modules\\' . str_replace(' ', '', ucwords(str_replace('_', ' ', $moduleId))) . '\\';
+        $classes = [];
+        foreach (['declarations', 'data_provider'] as $key) {
+            // An absent key declares no provider; a key that is present must
+            // name one. `"declarations": null` would otherwise pass as a
+            // section that declares nothing at all.
+            if (!array_key_exists($key, $privacy)) {
+                $classes[] = null;
+                continue;
+            }
+            $class = $privacy[$key];
+            if (!is_string($class)
+                || preg_match('/^[A-Za-z_][A-Za-z0-9_]*(\\\\[A-Za-z_][A-Za-z0-9_]*)+$/', $class) !== 1
+            ) {
+                throw new ModuleException("Module '{$moduleId}' privacy.{$key} must be a class name");
+            }
+            if (!str_starts_with($class, $namespace)) {
+                throw new ModuleException("Module '{$moduleId}' privacy.{$key} must name a class of its own "
+                    . "namespace ({$namespace})");
+            }
+            $classes[] = $class;
+        }
+
+        return [$classes[0], $classes[1]];
     }
 
     /**

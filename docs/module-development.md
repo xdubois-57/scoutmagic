@@ -208,6 +208,7 @@ Two modules use it today: `support_dashboard` (`["statistics_receiver"]`) and `t
 - **requires**: optional array of module ids this module cannot function without (hard dependencies). Must be non-empty strings, without duplicates, and never the module's own id. See the Hard dependencies section below.
 - **enabled_by_default**: optional boolean, defaults to `false`. When `true`, the module is activated automatically the very first time it is discovered on disk (no `module_registry` row yet) — no admin action needed. An admin's later explicit deactivation always sticks; this never re-activates a module that already has a registry row.
 - **member_merge_stays**: optional non-empty string, in French: what of this module's rows stays on the absorbed identity when two member records are merged (issue #1462). The merge screen lists it, under « Ce qui resterait sur la fiche recréée », for every enabled module that declares one. A module whose schema holds a member (a `…member_id` column, or a foreign key onto `members(id)`) must either ship a `Core\Member\Duplicate\MemberMergeListener` registered through `$registerMemberMergeListener` in `public/index.php` — most simply a `RepointingMergeListener` subclass listing its columns — or declare this; `Tests\Architecture\ModuleMemberReferencesFollowTheMergeTest` holds every module to it (ARCHITECTURE.md §8.80).
+- **privacy**: optional object with the keys `declarations` and/or `data_provider` (at least one), each the fully qualified name of a class **in the module's own namespace** (`Modules\MyModule\…`). Any other key, an empty object, a value that is not a class name or a class of another namespace is a load-time `ModuleException`. Whether the class exists and implements its interface is checked where the core builds it, and by `Tests\Core\Privacy\PrivacyCompositionParityTest`, never by the manifest (which must not autoload). See « Declaring your processing » below.
 
 ## Controller conventions
 
@@ -728,6 +729,123 @@ class MyStorageSubProcessorService implements \Core\Module\SubProcessorProvider
   provider and its assigned models, none when unconfigured).
 - This complements — never replaces — AGENTS.md § RGPD page maintenance:
   the *default* RGPD content is still a static document to keep in step.
+
+## Declaring your processing (`Core\Privacy`) — « Déclarer ses traitements »
+
+Every module that holds a person's data answers four questions for the
+core, through two interfaces of `Core\Privacy` (chantier #1672, decision D4
+of `docs/privacy/inventory.md`): **what it processes and why** (for the
+privacy notice), **what it holds on one person** (for an access request),
+and **what erasing that person would do, then doing it** (for an erasure
+request and for the retention purge). The core never reads your tables;
+you never resolve who a person is.
+
+Declare the two classes in `module.json` — nothing else wires them:
+
+```json
+"privacy": {
+    "declarations": "Modules\\MyModule\\Privacy\\MyModuleProcessingDeclarations",
+    "data_provider": "Modules\\MyModule\\Privacy\\MyModulePersonalDataProvider"
+}
+```
+
+The core instantiates each with `new $class($taskContext)` — the
+scheduler's `Core\Scheduler\TaskContext`, the same object under cron and on
+a page — so the constructor takes that context as its only required
+argument and builds its repositories from `$context->connection`,
+`$context->encryption`, `$context->settings`, `$context->storagePath`.
+
+**`ProcessingDeclarationProvider`** — asked only while the module is
+enabled. `processingDeclarations()` returns a non-empty
+`list<ProcessingDeclaration>` (anything else is reported as a failure of
+the module, not shown), one per purpose, written **in French for the person reading the notice**:
+name, purpose, `DataSubjectCategory`s, data categories, source, recipients,
+`LegalBasis`(es) and a `RetentionRule`. Static: a declaration describes what
+the code does, never what the current configuration happens to enable.
+Sub-processors stay with `SubProcessorProvider` (above). `privacyDocument()`
+names the module's `docs/privacy/<module>.md`, or null.
+
+```php
+new ProcessingDeclaration(
+    'bookings',
+    'Locations du local',
+    'Louer le local et suivre la location jusqu\'à son paiement.',
+    [DataSubjectCategory::ThirdParty],
+    ['Nom et coordonnées du locataire', 'Montants et paiements'],
+    'Le locataire, via le formulaire de réservation',
+    ['Le Staff d\'unité'],
+    [LegalBasis::Contract],
+    RetentionRule::fromSetting('rental_retention_months', 18, RetentionUnit::Months,
+        '{duration} après la fin de la location.')
+);
+```
+
+A `RetentionRule` says what is really applied: `fromSetting()` names the
+setting your purge reads (read in your module's scope; a value that is not
+a positive integer falls back on the default, never on zero; leading
+zeros are read the way an `(int)` cast reads them), `fixed()` a
+duration the code holds, `described()` a sentence without one. Pass
+`enforced: false` while nothing deletes the data yet — the notice then
+does not read it as a promise kept.
+
+**`PersonalDataProvider`** — asked of **every module on disk, enabled or
+not, shown on this installation or not**: disabling a module hides its
+pages, not the data it already holds. So it must answer without any other
+module's capability, without the module's settings being registered, and
+without its menu.
+
+- `moduleId()` — your manifest id; a mismatch is reported, not trusted.
+- `export(PrivacySubject)` — a `PersonalDataExport` of French
+  `PersonalDataBlock`s (one per kind of record, decrypted, labelled for the
+  person) and the `PersonalFile`s to attach (paths relative to the storage
+  root). An empty export is the normal answer of most modules for most
+  people.
+- `erasurePreview(PrivacySubject, ErasureContext)` — **writes nothing**.
+  One `ErasurePreviewLine` per kind of row: `Delete`, `Anonymise` (what is
+  kept, stripped of the person) or `Keep` — a `Keep` line always says
+  why (« obligation comptable ») and, when there is one, until when
+  (`keptUntil`). A count may be null when it cannot be known (« ce fichier
+  peut vous mentionner »). Name in `deletedReferences` the
+  `BusinessReference`s of your records that the erasure deletes
+  (`new BusinessReference('rental_booking', (string) $id)`): a module whose
+  rows hang off them finds them in `$context->deletedReferencesOf(...)` —
+  the core runs the previews in rounds until those references stop
+  growing — however long the chain, up to a safety stop of
+  `PrivacyOrchestrator::MAX_ROUNDS` — so the order of the modules does not
+  matter.
+- `erase(PrivacySubject, ErasurePlan, ErasureContext)` — executes **only**
+  what `$plan->covers($key)` allows (a line the person approving was
+  shown, and not a `Keep`), inside the core's transaction: **never commit,
+  never delete a file** — return the `PersonalFile`s in the
+  `ErasureResult`, the core removes them after the commit. Throw rather
+  than half-erase; the whole erasure then rolls back. If a row you delete
+  takes other kinds of rows with it by `ON DELETE CASCADE`, refuse a plan
+  that approves the parent without those kinds — they would disappear
+  unapproved (`CorePersonalDataProvider::assertParentsGoWhole()`).
+
+**Look the person up only by what `PrivacySubject` carries**: every member
+id (records merged into the person included), their account ids, their
+normalised e-mail addresses and their name + birth date keys
+(`Core\Member\NameDobKey`). Your table indexes addresses under its own
+blind-index purpose: derive yours with
+`$subject->emailBlindIndexes($context->encryption, 'my_purpose')`. Never
+build a `PrivacySubject`, an `ErasurePlan`, nor call another provider or
+the orchestrator — `Tests\Architecture\PrivacyContractIsKeptTest` fails on
+a module that does.
+
+A provider that throws, a class that does not exist, fails to load or does
+not implement its interface, a constructor or a `moduleId()` that fails, an
+unreadable manifest, a subject one of whose years — or whose account's
+address — did not decrypt: each is
+**reported** in the core's report as « ce module n'a pas pu répondre », and
+an incomplete report is never executed. Nothing is skipped in silence.
+
+The core's own implementation is the example to read:
+`Core\Privacy\CoreProvider\CorePersonalDataProvider` (members, their years,
+badges and section totems, accounts and their notification choices,
+addresses, photos — replaced ones included —, private documents, staff
+notes, notifications, sign-in and mail traces) and
+`CoreProcessingDeclarations`.
 
 ## Filling a block on a member's page (`Core\Module\…Provider`)
 
