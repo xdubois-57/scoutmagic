@@ -104,13 +104,36 @@
                            member at the address of THEIR OWN last active year — the year it
                            stores is only the one they had to be absent from. #}
                         <td>{{ email.listType in ['mail_merge', 'external', 'default_former_members', 'imported'] ? '—' : email.scoutYearIds|map(yid => scout_years_by_id[yid] ?? '?')|join(', ') }}</td>
+                        {#
+                          « Envoyé » is what the mailing did, not only that it
+                          ended (issue #1495): one that finished with messages in
+                          error is not drawn like one that left whole. Amber when
+                          some left, red when none did; the number of errors is
+                          in the words, and the recipients column says how many
+                          messages LEFT, over how many there were.
+                        #}
+                        {% set counts = status_counts[email.id] ?? {sent: 0, error: 0, total: 0} %}
+                        {% set finished_with_errors = email.status == 'sent' and counts.error > 0 %}
                         <td>
-                            {% include 'partials/status_badge.html.twig' with {
-                                status: email.status == 'draft' ? 'draft' : (email.status == 'test' ? 'pending' : (email.status == 'sending' ? 'in_progress' : 'done')),
-                                label: email.status == 'draft' ? 'Brouillon' : (email.status == 'test' ? 'Test' : (email.status == 'sending' ? 'Envoi en cours' : 'Envoyé')),
-                            } only %}
+                            {% if finished_with_errors %}
+                                {% include 'partials/status_badge.html.twig' with {
+                                    status: counts.sent > 0 ? 'pending' : 'failed',
+                                    label: 'Envoyé, ' ~ counts.error ~ (counts.error > 1 ? ' erreurs' : ' erreur'),
+                                } only %}
+                            {% else %}
+                                {% include 'partials/status_badge.html.twig' with {
+                                    status: email.status == 'draft' ? 'draft' : (email.status == 'test' ? 'pending' : (email.status == 'sending' ? 'in_progress' : 'done')),
+                                    label: email.status == 'draft' ? 'Brouillon' : (email.status == 'test' ? 'Test' : (email.status == 'sending' ? 'Envoi en cours' : 'Envoyé')),
+                                } only %}
+                            {% endif %}
                         </td>
-                        <td class="text-end">{{ recipient_counts[email.id] ?? 0 }}</td>
+                        <td class="text-end">
+                            {%- if counts.sent != counts.total -%}
+                                {{ counts.sent }} / {{ counts.total }}
+                            {%- else -%}
+                                {{ counts.total }}
+                            {%- endif -%}
+                        </td>
                         <td>{{ email.createdAt|date_fr }}</td>
                         {# No « Ouvrir » button beside the subject: the
                            subject IS the link to the email's page, and a

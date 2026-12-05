@@ -1628,12 +1628,20 @@ class MassMailService
 
         $this->emailRepository->updateStatus($emailId, Email::STATUS_SENT, true);
 
+        // What the pass came to, not only that it ended (issue #1495): « envoi
+        // terminé » used to be written whether all the messages left or none
+        // did. Counts, never an address; a `warning` when a message failed.
+        $counts = $this->deliveryRepository->countGroupedByStatus($emailId);
+        $errors = $counts['error'];
         $this->journalService->log(
             'mass_mail',
             'email_sent',
-            'info',
-            self::emailPrefix($emailId) . ' : envoi terminé',
-            ['email_id' => $emailId],
+            $errors > 0 ? 'warning' : 'info',
+            self::emailPrefix($emailId) . ' : envoi terminé'
+                . ($errors > 0
+                    ? ' avec ' . $errors . ' message(s) en erreur sur ' . $counts['total']
+                    : ''),
+            ['email_id' => $emailId, 'sent' => $counts['sent'], 'errors' => $errors, 'total' => $counts['total']],
             $actorId
         );
     }

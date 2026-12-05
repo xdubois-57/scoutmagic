@@ -92,9 +92,11 @@ class MassMailController extends AbstractController
             $authorization->isChefDUniteOrAbove ? null : AuthSession::getUserAccountId(),
         );
 
-        $recipientCounts = [];
+        // Messages by status, not only their total (issue #1495): a mailing
+        // that ended with failures must not read like one that left whole.
+        $statusCounts = [];
         foreach ($result['emails'] as $email) {
-            $recipientCounts[$email->id] = $this->massMailService->getRecipientCount($email->id);
+            $statusCounts[$email->id] = $this->massMailService->getStatusCounts($email->id);
         }
 
         $sections = $this->sectionService->getAllWithBranches();
@@ -110,7 +112,7 @@ class MassMailController extends AbstractController
         // screen's own request (buildComposeContext()).
         return $this->render('@mass_mail/list.html.twig', [
             'emails' => $result['emails'],
-            'recipient_counts' => $recipientCounts,
+            'status_counts' => $statusCounts,
             'scout_years_by_id' => array_column($this->scoutYearService->getAll(), 'label', 'id'),
             'total' => $result['total'],
             'per_page' => $result['per_page'],
