@@ -240,6 +240,31 @@ class EmailListRenderingTest extends TestCase
         $this->assertMatchesRegularExpression('~<td class="text-end">\s*80\s*</td>~', $row);
     }
 
+    /**
+     * The same imported mailing with ONE real error among the unknown ones:
+     * the fraction is counted over the messages whose outcome is known, so
+     * the 79 unrecorded ones are not read as « did not leave » beside the
+     * failure (issue #1495, second review).
+     */
+    public function testUnknownMessagesAreNotCountedAsMissingBesideARealError(): void
+    {
+        $counts = [1 => ['sent' => 0, 'error' => 1, 'pending' => 0, 'unknown' => 79, 'deferred' => 0, 'total' => 80]];
+        $row = $this->rowFor($this->render($counts, Email::STATUS_SENT), 'Réunion de section');
+
+        $this->assertStringContainsString('Envoyé, 1 erreur', $row);
+        $this->assertMatchesRegularExpression('~<td class="text-end">\s*0 / 1\s*</td>~', $row);
+        $this->assertStringNotContainsString('/ 80', $row);
+    }
+
+    /** Known messages that all left, beside unknown ones and one error. */
+    public function testTheFractionLeavesTheUnknownOutOfItsDenominator(): void
+    {
+        $counts = [1 => ['sent' => 9, 'error' => 1, 'pending' => 0, 'unknown' => 70, 'deferred' => 0, 'total' => 80]];
+        $row = $this->rowFor($this->render($counts, Email::STATUS_SENT), 'Réunion de section');
+
+        $this->assertMatchesRegularExpression('~<td class="text-end">\s*9 / 10\s*</td>~', $row);
+    }
+
     /** A message kept by the provider has not left yet: the fraction says so (#1454). */
     public function testAMessageKeptByTheProviderShowsTheFraction(): void
     {

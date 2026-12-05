@@ -121,7 +121,12 @@
                           « unknown » (the former site did not say), and
                           « unknown » is not a failure (MassMailQueryInterface):
                           it keeps its total, not « 0 / 80 » beside « Envoyé ».
+                          That holds beside a real error too: the fraction is
+                          counted over the messages whose outcome is known
+                          (sent, error, pending, deferred), never over the
+                          « unknown » ones.
                         #}
+                        {% set known_total = counts.total - (counts.unknown|default(0)) %}
                         {% set some_did_not_leave = counts.error > 0 or (counts.pending|default(0)) > 0 or (counts.deferred|default(0)) > 0 %}
                         <td>
                             {% if finished_with_errors %}
@@ -137,8 +142,8 @@
                             {% endif %}
                         </td>
                         <td class="text-end">
-                            {%- if some_did_not_leave and counts.sent != counts.total -%}
-                                {{ counts.sent }} / {{ counts.total }}
+                            {%- if some_did_not_leave and counts.sent != known_total -%}
+                                {{ counts.sent }} / {{ known_total }}
                             {%- else -%}
                                 {{ counts.total }}
                             {%- endif -%}
