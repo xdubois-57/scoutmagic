@@ -129,9 +129,12 @@ class CorePersonalDataRepository
         if ($accountIds === []) {
             return 0;
         }
-        [$where, $parameters] = self::accountNotificationsWhere($accountIds, $memberIds);
-        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM notifications' . $where);
-        $statement->execute($parameters);
+        $aboutMembers = self::membersToLeaveOut($memberIds);
+        $statement = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM notifications WHERE user_account_id IN (' . self::placeholders($accountIds) . ')
+             AND (member_id IS NULL OR member_id NOT IN (' . self::placeholders($aboutMembers) . '))'
+        );
+        $statement->execute([...$accountIds, ...$aboutMembers]);
 
         return (int) $statement->fetchColumn();
     }
@@ -148,9 +151,12 @@ class CorePersonalDataRepository
         if ($accountIds === []) {
             return 0;
         }
-        [$where, $parameters] = self::accountNotificationsWhere($accountIds, $memberIds);
-        $statement = $this->pdo->prepare('DELETE FROM notifications' . $where);
-        $statement->execute($parameters);
+        $aboutMembers = self::membersToLeaveOut($memberIds);
+        $statement = $this->pdo->prepare(
+            'DELETE FROM notifications WHERE user_account_id IN (' . self::placeholders($accountIds) . ')
+             AND (member_id IS NULL OR member_id NOT IN (' . self::placeholders($aboutMembers) . '))'
+        );
+        $statement->execute([...$accountIds, ...$aboutMembers]);
 
         return $statement->rowCount();
     }
@@ -664,21 +670,16 @@ class CorePersonalDataRepository
     }
 
     /**
-     * @param list<int> $accountIds
+     * The member ids a notification must not be about. With no member, the
+     * list is the id no member has, so the one query serves both cases and
+     * stays a literal with bound values.
+     *
      * @param list<int> $memberIds
-     * @return array{string, list<int>}
+     * @return non-empty-list<int>
      */
-    private static function accountNotificationsWhere(array $accountIds, array $memberIds): array
+    private static function membersToLeaveOut(array $memberIds): array
     {
-        $where = ' WHERE user_account_id IN (' . self::placeholders($accountIds) . ')';
-        if ($memberIds === []) {
-            return [$where, $accountIds];
-        }
-
-        return [
-            $where . ' AND (member_id IS NULL OR member_id NOT IN (' . self::placeholders($memberIds) . '))',
-            [...$accountIds, ...$memberIds],
-        ];
+        return $memberIds === [] ? [0] : $memberIds;
     }
 
     /**
