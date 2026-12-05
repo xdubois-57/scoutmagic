@@ -199,9 +199,11 @@ final class PurgeOnCallHandlerTest extends TestCase
 
         $pending = $this->pending();
         self::assertCount(1, $pending);
-        $runAt = new \DateTimeImmutable($pending[0]['run_at']);
-        self::assertGreaterThan(new \DateTimeImmutable('+23 hours'), $runAt);
-        self::assertLessThan(new \DateTimeImmutable('+25 hours'), $runAt);
+        // Elapsed seconds, not wall-clock hours: across a DST change
+        // '+23 hours' is not 23 elapsed hours.
+        $runAt = (new \DateTimeImmutable($pending[0]['run_at']))->getTimestamp();
+        self::assertGreaterThan(time() + 23 * 3600, $runAt);
+        self::assertLessThan(time() + 25 * 3600, $runAt);
     }
 
     /** A purge that fails is tried again tomorrow, not never. */
