@@ -394,6 +394,32 @@ final class CorePersonalDataOnMysqlTest extends TestCase
         }
     }
 
+    public function testAPlanThatErasesAPhotoRowButNotItsFileIsRefused(): void
+    {
+        $member = $this->member('DESK-1', 'Dupont', 'Léa', '2014-03-02', null);
+        $this->photo($member, 'members/photos/lea.jpg');
+        $account = $this->account('parent@example.org');
+        $photo = $this->file('accounts/parent.jpg', null);
+        $this->pdo->prepare('INSERT INTO user_account_photos (user_account_id, file_id) VALUES (?, ?)')->execute([$account, $photo]);
+        $subject = new PrivacySubject([$member], [$account]);
+        $preview = $this->provider()->erasurePreview($subject, self::context());
+
+        foreach (['member_photos' => 'member_files', 'user_account_photos' => 'account_files'] as $rows => $files) {
+            $plan = new ErasurePlan('core', array_values(array_filter(
+                $preview->lines,
+                static fn($line) => $line->key === $rows
+            )));
+            try {
+                $this->provider()->erase($subject, $plan, self::context());
+                $this->fail("{$rows} without {$files} would leave the file behind, unreachable.");
+            } catch (\LogicException) {
+            }
+        }
+
+        $this->assertSame(1, $this->countWhere('member_photos', 'member_id = ?', [$member]));
+        $this->assertSame(1, $this->countWhere('user_account_photos', 'user_account_id = ?', [$account]));
+    }
+
     public function testANotificationAboutTheMemberSentToTheirOwnAccountIsCountedOnce(): void
     {
         $member = $this->member('DESK-1', 'Dupont', 'Léa', '2014-03-02', null);

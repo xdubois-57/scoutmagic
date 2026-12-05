@@ -303,6 +303,19 @@ final class PrivacyOrchestratorTest extends TestCase
         ], $failures);
     }
 
+    public function testABrokenDeclarationsClassIsNotReportedAsADataProvider(): void
+    {
+        $overview = $this->orchestrator([
+            new ModulePrivacyEntry('absent', 'Absent', true, 'Modules\\Absent\\Privacy\\Nowhere', null),
+            new ModulePrivacyEntry('wrong', 'Mauvais', true, NotAProvider::class, null),
+        ])->processings();
+
+        $this->assertCount(2, $overview->failures);
+        foreach ($overview->failures as $failure) {
+            $this->assertStringNotContainsString('fournisseur de données', $failure->message());
+        }
+    }
+
     public function testAChainLongerThanTheProviderCountStillSettles(): void
     {
         $report = $this->orchestrator([

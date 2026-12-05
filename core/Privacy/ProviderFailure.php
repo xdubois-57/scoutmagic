@@ -41,10 +41,12 @@ final class ProviderFailure
             . 'seul le cœur du site a répondu.',
         self::UNREADABLE_MANIFEST => 'Le fichier de description de ce module est absent ou illisible : '
             . 'il n\'a pas pu être interrogé.',
-        self::MISSING_CLASS => 'Ce module déclare un fournisseur de données qui n\'existe pas.',
-        self::WRONG_INTERFACE => 'Ce module déclare un fournisseur de données qui ne respecte pas le contrat.',
-        self::CONSTRUCTION_FAILED => 'Le fournisseur de données de ce module n\'a pas pu être préparé.',
-        self::MODULE_MISMATCH => 'Le fournisseur de données de ce module se présente sous un autre nom de module.',
+        // Raised for either class a module declares (its processing
+        // declarations or its data provider): the text names neither.
+        self::MISSING_CLASS => 'Ce module déclare, pour le RGPD, une classe qui n\'existe pas.',
+        self::WRONG_INTERFACE => 'Ce module déclare, pour le RGPD, une classe qui ne respecte pas le contrat.',
+        self::CONSTRUCTION_FAILED => 'La classe RGPD de ce module n\'a pas pu être préparée.',
+        self::MODULE_MISMATCH => 'La classe RGPD de ce module se présente sous un autre nom de module.',
         self::PROVIDER_FAILED => 'Ce module a rencontré une erreur en répondant.',
         self::REFERENCES_NOT_SETTLED => 'Les dossiers supprimés d\'un module à l\'autre n\'ont pas pu être établis : '
             . 'l\'aperçu est incomplet.',

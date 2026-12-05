@@ -392,7 +392,8 @@ final class CorePersonalDataProvider implements PersonalDataProvider
      *
      * A notification about the subject's member sent to the subject's
      * account hangs off both, and is counted under the member: so an account
-     * goes only with the members' notifications too.
+     * goes only with the members' notifications too. And a photo or a
+     * document goes only with its file.
      */
     private static function assertParentsGoWhole(ErasurePlan $plan, bool $hasMembers): void
     {
@@ -411,6 +412,16 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                 throw new \LogicException(
                     "A plan that erases a member or an account must also erase what hangs off it: {$kind}."
                 );
+            }
+        }
+
+        // The rows that point at a file go only with the file: deleting
+        // them alone leaves the `files` row and the bytes on disk, and an
+        // account photo then has nothing left that leads back to it.
+        foreach (['member_photos' => 'member_files', 'member_documents' => 'member_files',
+            'user_account_photos' => 'account_files'] as $kind => $files) {
+            if ($plan->covers($kind) && !$plan->covers($files)) {
+                throw new \LogicException("A plan that erases {$kind} must also erase their files ({$files}).");
             }
         }
     }
