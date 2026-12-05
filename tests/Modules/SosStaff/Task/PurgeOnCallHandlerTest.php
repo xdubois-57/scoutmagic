@@ -262,6 +262,53 @@ final class PurgeOnCallHandlerTest extends TestCase
         self::assertCount(1, $this->pending());
     }
 
+    /**
+     * A purge that fails AND whose re-arm fails too: the scheduler must
+     * record the purge's own error, not the re-arm's (a throw from a
+     * `finally` would replace it — the trap of Finance's RecurringRun,
+     * issue #1445).
+     */
+    public function testAFailedRearmDoesNotHideWhyThePurgeFailed(): void
+    {
+        $log = tempnam(sys_get_temp_dir(), 'purge-oncall-log');
+        self::assertNotFalse($log);
+        $previous = ini_set('error_log', $log);
+        try {
+            $this->pdo->exec('DROP TABLE sos_oncall_assignments');
+            $this->queueNow();
+            $this->pdo->exec(
+                "CREATE TRIGGER no_rearm BEFORE INSERT ON scheduled_actions
+                 WHEN NEW.task_key = 'purge_oncall'
+                 BEGIN SELECT RAISE(ABORT, 'rearm refused'); END"
+            );
+
+            $this->runner->processOverdue();
+
+            $failed = array_values(array_filter(
+                $this->scheduler->findAllForTask('sos_staff', 'purge_oncall', 100),
+                static fn(array $row): bool => $row['status'] === 'failed'
+            ));
+            self::assertCount(1, $failed);
+            // The cause is in the journal line the runner writes for the
+            // failure: the purge's own PDOException, not the re-arm's.
+            $context = $this->pdo->query(
+                "SELECT context FROM event_log WHERE event_type = 'scheduler_task_failed'"
+            )->fetchColumn();
+            self::assertIsString($context);
+            $context = json_decode($context, true);
+            self::assertSame(\PDOException::class, $context['error_class']);
+            self::assertStringContainsString('sos_oncall_assignments', (string) json_encode($context));
+            self::assertStringNotContainsString('rearm refused', (string) json_encode($context));
+            self::assertStringContainsString(
+                'could not re-arm the on-call purge after its failure',
+                (string) file_get_contents($log)
+            );
+        } finally {
+            ini_set('error_log', $previous === false ? '' : $previous);
+            @unlink($log);
+        }
+    }
+
     /** Seeded on every request, but only once: a pending task is not doubled. */
     public function testBootstrapSeedsTheChainOnceOnly(): void
     {

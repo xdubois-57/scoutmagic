@@ -22,10 +22,11 @@ use Core\Scheduler\TaskHandlerInterface;
  * in the database for as long as nobody saved a month: a retention period
  * that depended on an unrelated human action.
  *
- * This task is the schedule that was missing: once a day, self-rearmed in
- * its own `finally` (the pattern of `ReconcileRedirectHandler`: a task is
- * marked done only after `handle()` returns, so `bootstrap()` would find
- * itself pending and end the chain after one run). The call after a save
+ * This task is the schedule that was missing: once a day, self-rearmed by
+ * `handle()` itself, failed run or not (the pattern of
+ * `ReconcileRedirectHandler`: a task is marked done only after `handle()`
+ * returns, so `bootstrap()` would find itself pending and end the chain
+ * after one run). The call after a save
  * stays — it is harmless — but is no longer the only one.
  */
 final class PurgeOnCallHandler implements TaskHandlerInterface
@@ -43,12 +44,36 @@ final class PurgeOnCallHandler implements TaskHandlerInterface
         try {
             $deleted = SosTaskServices::build($context)->onCall->cleanupOlderThanOneYear();
             $this->journalDeletion($deleted, $context);
-        } finally {
-            // Unconditionally: a failed purge is tried again tomorrow, not
-            // never (and not through bootstrap(), see above).
-            SchedulerService::forPdo($context->connection->getPdo())
-                ->rearmAfter(self::MODULE_ID, self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
+        } catch (\Throwable $failure) {
+            // Tomorrow, not never: but an exception thrown from a `finally`
+            // REPLACES the one in flight, and the re-arm shares the
+            // connection that may be why the purge failed. So after a failed
+            // purge a failed re-arm is logged on its own and the purge's own
+            // exception is what the scheduler records (the shape of
+            // Finance's RecurringRun, issue #1445 — not importable across
+            // the module boundary).
+            try {
+                $this->rearm($context);
+            } catch (\Throwable $rearmFailure) {
+                error_log(sprintf(
+                    'ScoutMagic sos_staff: could not re-arm the on-call purge after its failure (%s: %s)',
+                    $rearmFailure::class,
+                    $rearmFailure->getMessage()
+                ));
+            }
+
+            throw $failure;
         }
+
+        // After a purge that worked, a failed re-arm IS the failure: it
+        // propagates, and the composition root seeds the chain again.
+        $this->rearm($context);
+    }
+
+    private function rearm(TaskContext $context): void
+    {
+        SchedulerService::forPdo($context->connection->getPdo())
+            ->rearmAfter(self::MODULE_ID, self::TASK_KEY, self::REFERENCE, self::INTERVAL_SECONDS);
     }
 
     /**
