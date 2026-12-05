@@ -16,6 +16,7 @@ use Core\File\StoredFileReader;
 use Core\File\UploadHandler;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
+use Core\Mail\AttachmentTextReader;
 use Core\Security\EncryptionService;
 use Modules\Finance\Mail\FinanceMessageConsumer;
 use Modules\Finance\Mail\MailReceiptTrace;
@@ -149,6 +150,96 @@ final class ReceiptOutcomeJournalTest extends TestCase
         $this->assertSame(['not_a_receipt'], $this->reasons());
         $this->assertSame(0, $result->filed);
         $this->assertSame([], $this->attachments->findActiveOrdered());
+    }
+
+    // ── Past the reader's own limits (#1498) ─────────────────────────
+
+    public function testAttachmentsPastTheReadersCountAreFiledUnreadAndSaid(): void
+    {
+        $attachments = [];
+        foreach (range(1, 5) as $n) {
+            $attachments[] = $this->pdfAttachment(90 + $n, $this->inboundBytes($this->receiptVariant($n)));
+        }
+
+        $result = $this->consumer()->analyzeStored($this->messageWith($attachments));
+
+        $this->assertSame(
+            ['filed_unknown_account', 'filed_unknown_account', 'filed_unknown_account', 'too_many', 'too_many'],
+            $this->reasons(),
+            'three read, two filed unread: one line each'
+        );
+        $this->assertSame([94, 95], array_column(array_slice($this->contexts(), 3), 'attachment_id'));
+        $this->assertStringContainsString('trop de pièces dans le message', $this->entries()[3]['description']);
+        $this->assertSame('info', $this->entries()[3]['level']);
+        $this->assertCount(5, $this->attachments->findActiveOrdered(), 'all five are in the sorting pile');
+        $this->assertSame(5, $result->filed, '« N reçu(s) à trier » counts the unread ones too');
+        $this->assertSame(
+            ['too_many', 'too_many'],
+            array_column(array_slice($this->provenance(), 3), 'reason'),
+            'the receipts screen can say why they were not read'
+        );
+    }
+
+    public function testAPdfTooBigToBeReadIsFiledUnreadAndSaid(): void
+    {
+        $bytes = $this->receiptVariant(1) . '%' . str_repeat('x', AttachmentTextReader::MAX_FILE_BYTES) . "\n";
+        $attachment = $this->pdfAttachment(91, $this->inboundBytes($bytes));
+        $this->assertGreaterThan(AttachmentTextReader::MAX_FILE_BYTES, $attachment->sizeBytes);
+
+        $result = $this->consumer()->analyzeStored($this->messageWith([$attachment]));
+
+        $this->assertSame(['too_large'], $this->reasons());
+        $this->assertStringContainsString('fichier trop lourd pour être lu', $this->entries()[0]['description']);
+        $this->assertSame(
+            ['attachment_id', 'message_id', 'reason', 'receipt_id'],
+            $this->sortedKeys($this->contexts()[0]),
+            'ids and a reason, never a file name'
+        );
+        $this->assertCount(1, $this->attachments->findActiveOrdered());
+        $this->assertSame(1, $result->filed);
+        $this->assertSame(['too_large'], array_column($this->provenance(), 'reason'));
+    }
+
+    public function testAnAttachmentFiledUnreadIsNotFiledAgainOnTheNextPass(): void
+    {
+        $bytes = $this->receiptVariant(1) . '%' . str_repeat('x', AttachmentTextReader::MAX_FILE_BYTES) . "\n";
+        $message = $this->messageWith([$this->pdfAttachment(91, $this->inboundBytes($bytes))]);
+        $consumer = $this->consumer();
+        $consumer->analyzeStored($message);
+
+        $again = $consumer->analyzeStored($message);
+
+        $this->assertSame(['too_large', 'already_through'], $this->reasons());
+        $this->assertSame(0, $again->filed);
+        $this->assertCount(1, $this->attachments->findActiveOrdered());
+    }
+
+    public function testASignatureLogoTooSmallToBeADocumentStaysSilent(): void
+    {
+        $logo = new InboundAttachment(91, 56, 999, 'logo.png', 'image/png', 4, 'hash-logo');
+
+        $result = $this->consumer()->analyzeStored($this->messageWith([$logo]));
+
+        $this->assertSame([], $this->reasons());
+        $this->assertSame(0, $result->filed);
+        $this->assertSame([], $this->attachments->findActiveOrdered());
+    }
+
+    public function testThePageSaysAReceiptWasCreatedWithoutBeingRead(): void
+    {
+        $attachments = [];
+        foreach (range(1, 4) as $n) {
+            $attachments[] = $this->pdfAttachment(90 + $n, $this->inboundBytes($this->receiptVariant($n)));
+        }
+        $consumer = $this->consumer();
+        $consumer->analyzeStored($this->messageWith($attachments));
+        // Associated afterwards, by a treasurer: the page reports under that link.
+        $linked = $this->messageWith($attachments, [$this->unknownLink()]);
+
+        $fates = $consumer->attachmentFates($linked, $this->unknownLink(), 'admin', []);
+
+        $this->assertSame('Reçu créé', $fates[2]->label);
+        $this->assertSame('Reçu créé sans lecture — trop de pièces dans le message', $fates[3]->label);
     }
 
     // ── The journal, from the association made on arrival ────────────
@@ -559,6 +650,83 @@ final class ReceiptOutcomeJournalTest extends TestCase
     }
 
     // ── Helpers ──────────────────────────────────────────────────────
+
+    /**
+     * A receipt that reads as one, made distinct by a trailing comment so
+     * finance does not take the next one for the same document.
+     */
+    private function receiptVariant(int $n): string
+    {
+        $bytes = file_get_contents(dirname(__DIR__, 3) . '/fixtures/pdf/text_receipt.pdf');
+        $this->assertIsString($bytes);
+
+        return $bytes . "\n% variante " . $n . "\n";
+    }
+
+    /** These bytes stored as the sync stores an attachment, whatever their size. */
+    private function inboundBytes(string $bytes): int
+    {
+        $temporary = tempnam(sys_get_temp_dir(), 'inbound-mail-');
+        $this->assertIsString($temporary);
+        file_put_contents($temporary, $bytes);
+
+        return (new UploadHandler($this->files, $this->storagePath))->handle(
+            [
+                'tmp_name' => $temporary,
+                'name' => 'facture.pdf',
+                'size' => strlen($bytes),
+                'error' => UPLOAD_ERR_OK,
+            ],
+            'inbound_mail/attachments',
+            ['application/pdf', 'image/png'],
+            25 * 1024 * 1024,
+            'intendant',
+            'inbound_mail'
+        );
+    }
+
+    private function pdfAttachment(int $id, int $fileId): InboundAttachment
+    {
+        $size = (int) ($this->files->findById($fileId)?->sizeBytes ?? 0);
+
+        return new InboundAttachment($id, 56, $fileId, 'facture-' . $id . '.pdf', 'application/pdf', $size, 'h' . $id);
+    }
+
+    /**
+     * @param InboundAttachment[] $attachments
+     * @param MessageLink[] $links
+     */
+    private function messageWith(array $attachments, array $links = []): InboundMessage
+    {
+        $message = $this->generalMessage($attachments[0]->fileId, links: $links);
+
+        return new InboundMessage(
+            id: $message->id,
+            mailboxId: $message->mailboxId,
+            consumerId: $message->consumerId,
+            businessReference: $message->businessReference,
+            linkOrigin: $message->linkOrigin,
+            subject: $message->subject,
+            fromEmail: $message->fromEmail,
+            fromName: $message->fromName,
+            messageId: $message->messageId,
+            inReplyTo: $message->inReplyTo,
+            sentAt: $message->sentAt,
+            bodyText: $message->bodyText,
+            bodyHtml: $message->bodyHtml,
+            toEmails: $message->toEmails,
+            attachments: $attachments,
+            links: $links
+        );
+    }
+
+    /** @return list<array<string, mixed>> the provenance rows, by attachment */
+    private function provenance(): array
+    {
+        return $this->pdo->query(
+            'SELECT inbound_attachment_id, reason FROM finance_receipt_mail_sources ORDER BY inbound_attachment_id'
+        )->fetchAll(\PDO::FETCH_ASSOC);
+    }
 
     private function unknownLink(): MessageLink
     {

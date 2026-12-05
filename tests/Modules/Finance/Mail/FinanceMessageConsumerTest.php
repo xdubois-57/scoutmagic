@@ -1097,10 +1097,16 @@ class FinanceMessageConsumerTest extends TestCase
         $this->assertSame([], $reader->readFor);
     }
 
-    /** The reader's bounds hold before a byte is fetched: no file it would refuse is decrypted into memory. */
-    public function testNoBytesAreFetchedPastTheReadersBounds(): void
+    /**
+     * The reader's bounds hold: nothing past its count or its size is READ.
+     * Those are still fetched — after the reading, and only to be filed
+     * unread in the sorting pile (#1498) — instead of being dropped without
+     * a word.
+     */
+    public function testNothingPastTheReadersBoundsIsReadOnlyFiledUnread(): void
     {
         $fetched = [];
+        $filed = [];
         $attachments = [new InboundAttachment(80, 55, 980, 'enorme.pdf', 'application/pdf', \Core\Mail\AttachmentTextReader::MAX_FILE_BYTES + 1, 'h-big')];
         foreach (range(81, 85) as $id) {
             $attachments[] = $this->storedAttachment($id);
@@ -1108,6 +1114,7 @@ class FinanceMessageConsumerTest extends TestCase
         $reader = $this->readerAnswering([]);
 
         $this->consumer(
+            $filed,
             readFile: static function (int $fileId) use (&$fetched): string {
                 $fetched[] = $fileId;
 
@@ -1116,8 +1123,9 @@ class FinanceMessageConsumerTest extends TestCase
             attachmentText: $reader
         )->analyzeStored($this->generalMessage($attachments));
 
-        $this->assertSame([981, 982, 983], $fetched);
         $this->assertSame([[81, 82, 83]], $reader->readFor);
+        $this->assertSame([981, 982, 983, 980, 984, 985], $fetched, 'read first, then the unread ones');
+        $this->assertSame(['enorme.pdf', 'facture.pdf', 'facture.pdf'], array_column($filed, 'filename'));
     }
 
     /** Three signature logos ahead of the invoice: they take no place in the reader's count. */

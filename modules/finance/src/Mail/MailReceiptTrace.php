@@ -54,6 +54,18 @@ class MailReceiptTrace
     /** A person made the association but could not be turned into a role: nothing filed. */
     public const PERSON_UNRESOLVED = 'person_unresolved';
 
+    /**
+     * Past the reader's count ({@see \Core\Mail\AttachmentTextReader::MAX_ATTACHMENTS}):
+     * filed in « Compte inconnu » without being read (#1498).
+     */
+    public const TOO_MANY = 'too_many';
+
+    /**
+     * Over the reader's size ({@see \Core\Mail\AttachmentTextReader::MAX_FILE_BYTES}):
+     * filed in « Compte inconnu » without being read (#1498).
+     */
+    public const TOO_LARGE = 'too_large';
+
     private const SENTENCES = [
         self::FILED => 'un reçu a été créé',
         self::FILED_UNKNOWN_ACCOUNT => 'un reçu a été rangé dans « Compte inconnu »',
@@ -62,6 +74,8 @@ class MailReceiptTrace
         self::NOT_A_RECEIPT => 'ne ressemble pas à un reçu',
         self::READING_FAILED => 'lecture impossible, le document sera relu',
         self::PERSON_UNRESOLVED => 'la personne qui a rattaché le message n\'a pas de rôle connu, aucun reçu créé',
+        self::TOO_MANY => 'rangé sans lecture dans « Compte inconnu » : trop de pièces dans le message',
+        self::TOO_LARGE => 'rangé sans lecture dans « Compte inconnu » : fichier trop lourd pour être lu',
     ];
 
     public function __construct(private ?JournalService $journal = null)
