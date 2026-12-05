@@ -190,6 +190,51 @@ final class PurgeOnCallHandlerTest extends TestCase
         self::assertSame(['next'], $left);
     }
 
+    /**
+     * The scheduled transitions go first, the assignments last: when the
+     * first deletion fails, the old assignments are still there to be
+     * counted — and journaled — by the next run, instead of having been
+     * removed without a trace.
+     */
+    public function testAFailedTransitionDeletionKeepsTheDutiesAndTheNextRunCountsThem(): void
+    {
+        $this->assign('-400 days');
+        $this->assign('-500 days');
+        $this->tasks->create(
+            'sos_staff',
+            'apply_redirect',
+            (new \DateTimeImmutable('-400 days'))->format('Y-m-d H:i:s'),
+            null,
+            'old'
+        );
+        $this->pdo->exec(
+            "CREATE TRIGGER no_transition_purge BEFORE DELETE ON scheduled_actions
+             WHEN OLD.task_key = 'apply_redirect'
+             BEGIN SELECT RAISE(ABORT, 'disque plein'); END"
+        );
+        $this->queueNow();
+
+        $this->runner->processOverdue();
+
+        // Nothing was deleted, nothing was journaled, the chain is armed.
+        self::assertCount(2, $this->dates());
+        self::assertSame(0, $this->purgeLines());
+        self::assertCount(1, $this->pending());
+
+        // The disk is back: the next run removes both and says so.
+        $this->pdo->exec('DROP TRIGGER no_transition_purge');
+        $this->queueNow();
+
+        $this->runner->processOverdue();
+
+        self::assertSame([], $this->dates());
+        $rows = $this->pdo->query(
+            "SELECT context FROM event_log WHERE category = 'sos_staff' AND event_type = 'oncall_purged'"
+        )->fetchAll(\PDO::FETCH_COLUMN);
+        self::assertCount(1, $rows);
+        self::assertSame(['deleted' => 2], json_decode((string) $rows[0], true));
+    }
+
     /** The chain carries on: one run, and the next is a day away. */
     public function testTheTaskRearmsItselfADayLater(): void
     {
@@ -240,6 +285,13 @@ final class PurgeOnCallHandlerTest extends TestCase
         $this->pdo->prepare(
             "INSERT INTO sos_oncall_assignments (member_id, assignment_date, state) VALUES (?, ?, 'oncall')"
         )->execute([$this->memberId, (new \DateTimeImmutable($when))->format('Y-m-d')]);
+    }
+
+    private function purgeLines(): int
+    {
+        return (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE category = 'sos_staff' AND event_type = 'oncall_purged'"
+        )->fetchColumn();
     }
 
     /** @return list<string> */
