@@ -195,6 +195,22 @@ final class PrivacyOrchestratorTest extends TestCase
         $this->assertSame('Cassé', $broken->moduleName);
     }
 
+    public function testAManifestThatCannotBeReadMakesTheRegisterOfProcessingsIncompleteToo(): void
+    {
+        // An unreadable manifest is never in the loaded set: it arrives here
+        // as "not enabled", and must be reported all the same.
+        $overview = $this->orchestrator([
+            new ModulePrivacyEntry('unreadable', 'Illisible', false, null, null, true),
+        ])->processings();
+
+        $this->assertFalse($overview->isComplete());
+        $reasons = [];
+        foreach ($overview->failures as $failure) {
+            $reasons[$failure->moduleId] = $failure->reason;
+        }
+        $this->assertSame(['unreadable' => ProviderFailure::UNREADABLE_MANIFEST], $reasons);
+    }
+
     public function testAContextWithoutAModuleSourceSaysOnlyTheCoreAnswered(): void
     {
         $orchestrator = new PrivacyOrchestrator(

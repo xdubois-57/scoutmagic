@@ -121,11 +121,14 @@ final class PrivacyProviderRegistry
             $providers[self::CORE_MODULE_ID] = $core;
         }
         foreach ($this->entries() as $entry) {
-            if (!$entry->enabled) {
-                continue;
-            }
+            // Unreadable first: a manifest that cannot be read is never in
+            // the loaded set, so asking "enabled?" first would drop it in
+            // silence and the register would look complete without it.
             if ($entry->unreadable) {
                 $failures[] = self::unreadable($entry);
+                continue;
+            }
+            if (!$entry->enabled) {
                 continue;
             }
             if ($entry->declarationsClass === null) {
