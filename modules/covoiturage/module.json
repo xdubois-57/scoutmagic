@@ -3,6 +3,10 @@
   "name": "Covoiturage",
   "description": "Les familles proposent les places libres de leur voiture pour une sortie, ou en demandent une.",
   "version": "1.3.0",
+  "privacy": {
+    "declarations": "Modules\\Covoiturage\\Privacy\\CovoiturageProcessingDeclarations",
+    "data_provider": "Modules\\Covoiturage\\Privacy\\CovoituragePersonalDataProvider"
+  },
   "enabled_by_default": false,
   "routes": [
     {

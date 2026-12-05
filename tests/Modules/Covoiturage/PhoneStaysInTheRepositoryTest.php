@@ -10,13 +10,15 @@ use PHPUnit\Framework\TestCase;
  * « Téléphone jamais lu hors du Repository » — and no other personal field
  * either (AGENTS.md § Security checklist, point 3): the only files of the
  * module that name an encrypted column or call decrypt()/encrypt() are its
- * two repositories of people.
+ * two repositories of people, and the one that copies them out for the
+ * RGPD right of access (chantier #1672, IT-03).
  */
 final class PhoneStaysInTheRepositoryTest extends TestCase
 {
     private const ALLOWED = [
         'src/Repository/OfferRepository.php',
         'src/Repository/SeatRequestRepository.php',
+        'src/Repository/CovoituragePrivacyRepository.php',
     ];
 
     public function testNoOtherFileNamesAnEncryptedColumnOrDecrypts(): void

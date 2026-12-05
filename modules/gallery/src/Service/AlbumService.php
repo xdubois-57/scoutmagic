@@ -667,7 +667,7 @@ class AlbumService
      * domain per album, and hotlinking would leak the viewer's IP/user
      * agent to that third party without consent.
      */
-    private function cacheOgImage(int $albumId, ?string $imageUrl, int $createdBy): ?int
+    private function cacheOgImage(int $albumId, ?string $imageUrl, ?int $createdBy): ?int
     {
         if ($imageUrl === null || trim($imageUrl) === '') {
             return null;

@@ -38,7 +38,8 @@ final class Album
         public readonly string $migrationStatus,
         public readonly ?int $migrationTargetId,
         public readonly ?string $migrationError,
-        public readonly int $createdBy,
+        /** Null once the creator's account has been erased (RGPD, chantier #1672). */
+        public readonly ?int $createdBy,
         public readonly string $createdAt,
         // Last, with defaults — same "append-only" constructor discipline
         // as Core\Module\ModuleManifest's own `requires` addition

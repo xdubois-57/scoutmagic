@@ -3,6 +3,10 @@
   "name": "Réseaux sociaux",
   "description": "Relie la Page Facebook et le compte Instagram de l'unité, pour y publier depuis le site.",
   "version": "1.4.0",
+  "privacy": {
+    "declarations": "Modules\\Social\\Privacy\\SocialProcessingDeclarations",
+    "data_provider": "Modules\\Social\\Privacy\\SocialPersonalDataProvider"
+  },
   "enabled_by_default": false,
   "routes": [
     {

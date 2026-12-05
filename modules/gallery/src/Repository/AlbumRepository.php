@@ -429,7 +429,7 @@ class AlbumRepository
                 ? (int) $row['migration_target_id']
                 : null,
             migrationError: $row['migration_error'] !== null ? (string) $row['migration_error'] : null,
-            createdBy: (int) $row['created_by'],
+            createdBy: $row['created_by'] !== null ? (int) $row['created_by'] : null,
             createdAt: (string) $row['created_at'],
             ownerType: $row['owner_type'] !== null ? (string) $row['owner_type'] : null,
             ownerId: $row['owner_id'] !== null ? (int) $row['owner_id'] : null

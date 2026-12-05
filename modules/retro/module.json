@@ -3,6 +3,10 @@
   "name": "Rétrospectives",
   "description": "Tableaux anonymes de retour après une activité.",
   "version": "1.5.0",
+  "privacy": {
+    "declarations": "Modules\\Retro\\Privacy\\RetroProcessingDeclarations",
+    "data_provider": "Modules\\Retro\\Privacy\\RetroPersonalDataProvider"
+  },
   "enabled_by_default": false,
   "routes": [
     {
