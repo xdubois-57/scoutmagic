@@ -236,9 +236,15 @@ class OnCallService
     public function cleanupOlderThanOneYear(): int
     {
         $cutoff = new \DateTimeImmutable('-1 year');
-        $deleted = $this->repository->deleteOlderThan($cutoff->format('Y-m-d'));
+        // The scheduled transitions first, the assignments — whose count is
+        // the answer — last. The two deletes share no transaction, so the
+        // order is what keeps a failure harmless: if the first throws,
+        // nothing is gone and the next run does it all; if the second throws,
+        // only transitions long past are gone and the assignments are still
+        // there to be counted and removed (the count is never lost, which a
+        // journal line written after the call relies on).
         $this->schedulerService->deleteOlderThan(self::MODULE_ID, self::TASK_KEY, $cutoff);
-        return $deleted;
+        return $this->repository->deleteOlderThan($cutoff->format('Y-m-d'));
     }
 
     /**

@@ -271,6 +271,10 @@
     {
       "key": "reconcile_redirect",
       "handler": "Modules\\SosStaff\\Task\\ReconcileRedirectHandler"
+    },
+    {
+      "key": "purge_oncall",
+      "handler": "Modules\\SosStaff\\Task\\PurgeOnCallHandler"
     }
   ],
   "storage": {},

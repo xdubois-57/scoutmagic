@@ -1179,6 +1179,9 @@ function scoutmagicBootstrapScheduler(
     // runs it too. The handler is auto-resolved from the manifest.
     if (in_array('sos_staff', $enabledModuleIds, true)) {
         \Modules\SosStaff\Task\ReconcileRedirectHandler::bootstrap($schedulerService);
+        // The retention of the duty planning (issue #1681): a year, whether
+        // or not an administrator saves a month.
+        \Modules\SosStaff\Task\PurgeOnCallHandler::bootstrap($schedulerService);
     }
 
     // The automatic sending of registration decision e-mails (issue #843,
