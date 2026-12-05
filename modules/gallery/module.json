@@ -3,6 +3,10 @@
   "name": "Photos et vidéos",
   "description": "Albums par section.",
   "version": "1.13.0",
+  "privacy": {
+    "declarations": "Modules\\Gallery\\Privacy\\GalleryProcessingDeclarations",
+    "data_provider": "Modules\\Gallery\\Privacy\\GalleryPersonalDataProvider"
+  },
   "enabled_by_default": false,
   "routes": [
     {

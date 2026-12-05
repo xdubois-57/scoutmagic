@@ -44,7 +44,7 @@ class OgImageStore
      * directory, swept by its purge if the request dies before the
      * `finally` below (issue #1259) — or in the system's when none is given.
      */
-    public function store(int $albumId, string $bytes, int $createdBy, ?string $temporaryDirectory = null): ?int
+    public function store(int $albumId, string $bytes, ?int $createdBy, ?string $temporaryDirectory = null): ?int
     {
         if ($bytes === '') {
             return null;
