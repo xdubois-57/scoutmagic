@@ -65,8 +65,9 @@ final class FinancePersonalDataProvider implements PersonalDataProvider
                 'Année scoute' => $row['year'],
                 'Montant demandé (€)' => self::euros($row['amount_cents']),
                 'Colonnes du fichier de campagne' => self::columns($row['columns']),
-                'Note du trésorier' => $row['note'],
-            ], $this->repository->campaignRowsOf($members))),
+                'Note du trésorier' => $row['has_note'] ? 'oui' : 'non',
+            ], $this->repository->campaignRowsOf($members)), 'Le contenu de la note écrite par les trésoriers n\'est '
+                . 'pas joint à cette copie : sa communication se décide lors de la demande d\'accès.'),
             new PersonalDataBlock('Sommes attendues', array_map(static fn(array $row): array => [
                 'Libellé' => $row['label'],
                 'Montant attendu (€)' => self::euros($row['amount_due_cents']),

@@ -105,6 +105,13 @@ final class AttestationsPersonalDataProvider implements PersonalDataProvider
     {
         $members = $subject->memberIds();
         $files = $this->repository->unownedLineFilesOf($members);
+        // Checked before the first delete: a line and the file it owns go
+        // together. The files alone would fail on the lines still pointing
+        // at them; the lines alone would leave their files on disk with
+        // nothing leading back to them.
+        if ($files !== [] && $plan->covers(self::LINES) !== $plan->covers(self::LINE_FILES)) {
+            throw new \LogicException('Certificate lines and the files they own are erased together.');
+        }
         $deleted = 0;
 
         if ($plan->covers(self::CANDIDACIES)) {
@@ -112,9 +119,6 @@ final class AttestationsPersonalDataProvider implements PersonalDataProvider
         }
         if ($plan->covers(self::LINES)) {
             $deleted += $this->repository->deleteLinesOf($members);
-        } elseif ($files !== [] && $plan->covers(self::LINE_FILES)) {
-            // The rows of these files are still pointed at by the lines.
-            throw new \LogicException('Certificate files cannot be erased while the plan keeps their lines.');
         }
         if ($plan->covers(self::LINE_FILES)) {
             $deleted += $this->repository->deleteFileRows(array_column($files, 'id'));

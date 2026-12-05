@@ -61,6 +61,24 @@ final class RegistrationPrivacyTest extends ModulePrivacyTestCase
         $this->assertSame(['On revient !'], array_column(self::block($export, 'Réinscriptions')->records, 'Commentaire de la famille'));
     }
 
+    public function testTheStaffsNotesAreSaidToExistButNeverCopied(): void
+    {
+        $lea = $this->member('DESK-1');
+        $request = $this->request('Dupont', 'Léa', '2015-03-04', 'parent@example.org');
+        $this->requests->updateInternalNotes($request, 'Situation familiale délicate');
+        $this->pdo->prepare('INSERT INTO registration_passage_notes (member_id, scout_year_id, staff_note_encrypted) VALUES (?, ?, ?)')
+            ->execute([$lea, $this->yearId, $this->encryption->encrypt('Prête pour les Guides', 'registration_passage_notes.staff_note')]);
+
+        $export = (new RegistrationPersonalDataProvider($this->context))
+            ->export(new PrivacySubject([$lea], [], ['parent@example.org']));
+
+        $this->assertSame(['oui'], array_column(self::block($export, 'Demandes d\'inscription')->records, 'Notes internes du Staff d\'unité'));
+        $this->assertSame(['oui'], array_column(self::block($export, 'Notes de passage')->records, 'Note du Staff'));
+        $copy = (string) json_encode($export->blocks, JSON_UNESCAPED_UNICODE);
+        $this->assertStringNotContainsString('Situation familiale délicate', $copy);
+        $this->assertStringNotContainsString('Prête pour les Guides', $copy);
+    }
+
     public function testThePreviewCountsAndTheErasureLetsTheCoreDeleteTheMemberWhileOthersKeepTheirRows(): void
     {
         $lea = $this->member('DESK-1');

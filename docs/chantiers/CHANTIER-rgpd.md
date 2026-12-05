@@ -451,6 +451,24 @@ fournisseur, deux ne font que déclarer, et le test d'architecture est actif.
   empreinte, on ne sait pas qui il montre.
 - `llm_connector` (D4) et `usage_stats` : déclarations seulement, sans fournisseur.
 
+**Les règles de la relecture de l'IT-02, appliquées aux modules** :
+
+- **le texte libre du staff sur une personne n'est jamais recopié**, seulement son existence (et
+  ses dates quand il y en a) : remarque d'une présence (`presences`), note du trésorier
+  (`finance`), raison d'un foyer mis de côté (`fees`), notes internes d'une demande et notes de
+  passage (`registration`), note de résolution du mainteneur (`support_dashboard`). Le dépôt ne
+  lit même pas ce texte (sauf `registration`, dont la demande est relue par son propre dépôt).
+  Sa communication sur demande d'accès reste à trancher à l'IT-11, comme pour les notes du cœur ;
+- `rental` ne joint à la copie que les documents remis au locataire (`is_for_renter`) et les copies
+  signées qu'il a renvoyées ; les documents de travail des gestionnaires (copies de relecture,
+  photos d'incident et de relevé, preuves, feuille signée sur papier) n'y sont pas, mais sont
+  effacés avec la réservation ;
+- **une valeur illisible qu'il faudrait chercher fait échouer le module** plutôt que de passer en
+  silence : `camps` retire de l'historique des séjours les valeurs du réservant et des contacts ;
+  si l'une ne se déchiffre pas, son aperçu échoue, le rapport est incomplet et n'est pas exécuté ;
+- **une ligne et les fichiers qu'elle possède partent ensemble** : `attestations` refuse, avant
+  toute suppression, un plan qui efface les lignes sans leurs fichiers ou l'inverse.
+
 **Fichiers hors base** : un fournisseur rend les fichiers à supprimer dans `ErasureResult` et
 supprime lui-même leurs lignes `files` ; le moteur de l'IT-04 efface les octets après la validation.
 

@@ -65,11 +65,11 @@ final class FeesPersonalDataProvider implements PersonalDataProvider
             new PersonalDataBlock('Foyers mis de côté dans la vérification des tarifs', array_map(
                 static fn(array $row): array => [
                     'Année scoute' => $row['year'],
-                    'Raison' => $row['reason'],
                     'Mis de côté le' => $row['created_at'],
                 ],
                 $this->repository->ignoredHouseholdsOf($members)
-            ), 'La raison est celle qu\'a écrite le Staff d\'unité ; elle concerne tout le foyer.'),
+            ), 'Cela concerne tout le foyer. La raison écrite par le Staff d\'unité n\'est pas jointe à cette copie : '
+                . 'sa communication se décide lors de la demande d\'accès.'),
         ]);
     }
 

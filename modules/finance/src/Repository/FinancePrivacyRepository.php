@@ -30,8 +30,13 @@ class FinancePrivacyRepository
     }
 
     /**
+     * The campaign lines of these members. Whether a treasurer's note
+     * exists, never its text: it is what the treasurers tell each other
+     * about the person, and staff free text about a person stays out of any
+     * copy — the note is not even read here.
+     *
      * @param list<int> $memberIds
-     * @return list<array{campaign: string, year: string, amount_cents: int, columns: ?string, note: ?string}>
+     * @return list<array{campaign: string, year: string, amount_cents: int, columns: ?string, has_note: bool}>
      */
     public function campaignRowsOf(array $memberIds): array
     {
@@ -42,9 +47,9 @@ class FinancePrivacyRepository
             'columns' => $row['merge_data'] === null
                 ? null
                 : $this->rows->decrypt($row['merge_data'], 'finance_campaign_rows.merge_data'),
-            'note' => $row['note'] === null ? null : $this->rows->decrypt($row['note'], 'finance_campaign_rows.note'),
+            'has_note' => (bool) $row['has_note'],
         ], $this->rows->fetchAll(
-            'SELECT c.label AS campaign, y.label AS year_label, r.amount_cents, r.merge_data, r.note
+            'SELECT c.label AS campaign, y.label AS year_label, r.amount_cents, r.merge_data, r.note IS NOT NULL AS has_note
              FROM finance_campaign_rows r
              JOIN finance_campaigns c ON c.id = r.campaign_id
              JOIN scout_years y ON y.id = c.scout_year_id

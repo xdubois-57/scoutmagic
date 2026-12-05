@@ -97,6 +97,21 @@ final class CampsPrivacyTest extends ModulePrivacyTestCase
         $this->assertStringContainsString('Jean Propriétaire', $history, 'The other contact keeps their history.');
     }
 
+    public function testABookersNameThatNoLongerDecryptsFailsThePreviewInsteadOfStayingInTheHistory(): void
+    {
+        $lea = $this->member('DESK-1');
+        $campId = $this->stay($lea, 'Léa Dupont');
+        $this->pdo->prepare('UPDATE camp_camps SET booked_by_name = ? WHERE id = ?')->execute(['not-a-ciphertext', $campId]);
+        $provider = new CampsPersonalDataProvider($this->context);
+
+        try {
+            $provider->erasurePreview(new PrivacySubject([$lea]), self::erasureContext());
+            $this->fail('The preview must fail: the name cannot be looked for in the history.');
+        } catch (\UnexpectedValueException) {
+            $this->assertStringContainsString('Léa Dupont', $this->historyValues($campId));
+        }
+    }
+
     private function stay(?int $memberId, ?string $name): int
     {
         $this->pdo->prepare('INSERT INTO camp_camps (place_id, year_only, booked_by_member_id, booked_by_name) VALUES (?, 2026, ?, ?)')

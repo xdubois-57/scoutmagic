@@ -110,7 +110,9 @@ final class RentalPersonalDataProvider implements PersonalDataProvider
                 'Facturation : e-mail' => $row['billing_email'],
                 'Contact sur place' => $row['on_site_name'],
                 'Téléphone du contact sur place' => $row['on_site_phone'],
-            ], $bookings), 'Les échanges, contrats et états des lieux de chaque réservation sont joints.'),
+            ], $bookings), 'Les documents qui vous ont été remis (contrats, factures, états des lieux) et les copies '
+                . 'signées que vous avez renvoyées sont joints ; les documents de travail des gestionnaires ne le sont '
+                . 'pas.'),
             new PersonalDataBlock('Réservations où votre adresse a été ajoutée', array_map(
                 static fn(array $row): array => ['Référence' => $row['reference']],
                 $this->repository->learnedAddressesOf($this->renterIndexes($subject), $bookingIds)
@@ -127,7 +129,7 @@ final class RentalPersonalDataProvider implements PersonalDataProvider
                 $file['encrypted'],
                 $file['mime_type']
             ),
-            $this->repository->filesOf($bookingIds)
+            $this->repository->renterFilesOf($bookingIds)
         ));
     }
 

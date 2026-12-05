@@ -103,6 +103,7 @@ final class CampsPersonalDataProvider implements PersonalDataProvider
         if ($members === [] && $indexes === []) {
             return ErasurePreview::none();
         }
+        $this->assertHistoryCanBeScrubbed($subject);
 
         return new ErasurePreview([
             new ErasurePreviewLine(
@@ -131,6 +132,7 @@ final class CampsPersonalDataProvider implements PersonalDataProvider
     {
         $members = $subject->memberIds();
         $anonymised = 0;
+        $this->assertHistoryCanBeScrubbed($subject);
 
         if ($plan->covers(self::CONTACTS)) {
             $anonymised += $this->anonymiseContacts($this->contactsOf($subject));
@@ -138,7 +140,7 @@ final class CampsPersonalDataProvider implements PersonalDataProvider
         if ($plan->covers(self::BOOKINGS)) {
             $bookings = $this->repository->bookingsOf($members);
             foreach ($bookings as $booking) {
-                if ($booking['booked_by_name'] !== null && $booking['booked_by_name'] !== PrivacyRows::UNREADABLE) {
+                if ($booking['booked_by_name'] !== null) {
                     $this->audit->anonymiseValuesMatching(
                         CampService::ENTITY_TYPE,
                         [$booking['camp_id']],
@@ -154,6 +156,24 @@ final class CampsPersonalDataProvider implements PersonalDataProvider
         }
 
         return new ErasureResult(0, $anonymised);
+    }
+
+    /**
+     * The stays' change history is scrubbed by value: a booker's name or a
+     * contact's value that no longer decrypts cannot be looked for, and
+     * would stay in that history while the erasure looked complete. So the
+     * module fails instead — its failure makes the preview incomplete, and
+     * an incomplete preview is never executed.
+     */
+    private function assertHistoryCanBeScrubbed(PrivacySubject $subject): void
+    {
+        $values = array_column($this->repository->bookingsOf($subject->memberIds()), 'booked_by_name');
+        foreach ($this->contactsOf($subject) as $contact) {
+            array_push($values, $contact['name'], $contact['email'], $contact['phone']);
+        }
+        if (in_array(PrivacyRows::UNREADABLE, $values, true)) {
+            throw new \UnexpectedValueException('A value to scrub from the stays\' history does not decrypt.');
+        }
     }
 
     /**
@@ -177,7 +197,7 @@ final class CampsPersonalDataProvider implements PersonalDataProvider
         $needlesByCamp = [];
         foreach ($contacts as $contact) {
             foreach ([$contact['name'], $contact['email'], $contact['phone']] as $value) {
-                if ($value !== null && trim($value) !== '' && $value !== PrivacyRows::UNREADABLE) {
+                if ($value !== null && trim($value) !== '') {
                     $needlesByCamp[$contact['camp_id']][] = $value;
                 }
             }

@@ -61,11 +61,12 @@ final class PresencesPersonalDataProvider implements PersonalDataProvider
                 array_map(static fn(array $row): array => [
                     'Réunion (numéro dans l\'agenda)' => $row['event_id'],
                     'Présence' => self::STATUS_LABELS[$row['status']] ?? $row['status'],
-                    'Remarque du staff' => $row['comment'],
+                    'Remarque du staff' => $row['has_comment'] ? 'oui' : 'non',
                     'Enregistrée le' => $row['created_at'],
                     'Modifiée le' => $row['updated_at'],
                 ], $this->repository->recordsOf($subject->memberIds())),
-                'La remarque est celle qu\'a écrite un animateur ; elle n\'est jamais montrée à la famille.'
+                'La remarque est écrite par un animateur et n\'est jamais montrée à la famille : son contenu n\'est '
+                    . 'pas joint à cette copie, sa communication se décide lors de la demande d\'accès.'
             ),
         ]);
     }

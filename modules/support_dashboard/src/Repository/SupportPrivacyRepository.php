@@ -42,8 +42,14 @@ class SupportPrivacyRepository
     }
 
     /**
+     * The tickets, with what the person wrote. The maintainer's resolution
+     * note is said to exist, never copied: it is the maintainer's own words
+     * about somebody's installation, kept for the support desk and never
+     * sent back, and staff free text about a person stays out of any copy —
+     * it is not even read here.
+     *
      * @param list<int> $ticketIds
-     * @return list<array{reference: string, category: string, status: string, created_at: string, description: ?string, resolution: ?string}>
+     * @return list<array{reference: string, category: string, status: string, created_at: string, description: ?string, has_resolution: bool}>
      */
     public function tickets(array $ticketIds): array
     {
@@ -53,9 +59,10 @@ class SupportPrivacyRepository
             'status' => (string) $row['status'],
             'created_at' => (string) $row['created_at'],
             'description' => $this->rows->decrypt($row['description_encrypted'], 'support_tickets.description'),
-            'resolution' => $this->rows->decrypt($row['resolution_note_encrypted'], 'support_tickets.resolution_note'),
+            'has_resolution' => (bool) $row['has_resolution'],
         ], $this->rows->fetchAll(
-            'SELECT reference, category, status, created_at, description_encrypted, resolution_note_encrypted
+            'SELECT reference, category, status, created_at, description_encrypted,
+                    resolution_note_encrypted IS NOT NULL AS has_resolution
                FROM support_tickets WHERE id IN ({in}) ORDER BY created_at, id',
             $ticketIds
         ));

@@ -23,8 +23,6 @@ use Core\Security\EncryptionService;
  */
 class FeesPrivacyRepository
 {
-    private const REASON_CONTEXT = 'fees_ignored_households.reason';
-
     /** The households set aside at one of the person's addresses, in the same scout year. */
     private const HOUSEHOLD_IS_THEIRS = 'EXISTS (
             SELECT 1 FROM member_addresses a JOIN member_years my ON my.id = a.member_year_id
@@ -71,17 +69,20 @@ class FeesPrivacyRepository
     }
 
     /**
+     * The households of these members set aside — never the reason: it is
+     * free text a chief wrote about a family situation, and staff free text
+     * about a person stays out of any copy, so it is not even read here.
+     *
      * @param list<int> $memberIds
-     * @return list<array{year: string, reason: ?string, created_at: string}>
+     * @return list<array{year: string, created_at: string}>
      */
     public function ignoredHouseholdsOf(array $memberIds): array
     {
-        return array_map(fn(array $row): array => [
+        return array_map(static fn(array $row): array => [
             'year' => (string) $row['year_label'],
-            'reason' => $this->rows->decrypt($row['reason_encrypted'], self::REASON_CONTEXT),
             'created_at' => (string) $row['created_at'],
         ], $this->rows->fetchAll(
-            'SELECT y.label AS year_label, h.reason_encrypted, h.created_at
+            'SELECT y.label AS year_label, h.created_at
              FROM fees_ignored_households h JOIN scout_years y ON y.id = h.scout_year_id
              WHERE ' . self::HOUSEHOLD_IS_THEIRS . ' ORDER BY y.start_date, h.id',
             $memberIds

@@ -60,8 +60,10 @@ final class SupportPersonalDataProvider implements PersonalDataProvider
                 'État' => $row['status'] === 'closed' ? 'clôturée' : 'ouverte',
                 'Envoyée le' => $row['created_at'],
                 'Description' => $row['description'],
-                'Réponse' => $row['resolution'],
-            ], $this->repository->tickets($tickets))),
+                'Note de résolution du mainteneur' => $row['has_resolution'] ? 'oui' : 'non',
+            ], $this->repository->tickets($tickets)), 'La note de résolution est écrite par le mainteneur pour son '
+                . 'propre suivi : son contenu n\'est pas joint à cette copie, sa communication se décide lors de la '
+                . 'demande d\'accès.'),
         ], $this->personalFiles($this->repository->archivesOf($tickets)));
     }
 

@@ -215,6 +215,35 @@ class RentalPrivacyRepository
     }
 
     /**
+     * The files of $bookingIds the renter is given in a copy of their data:
+     * the documents meant for them (`is_for_renter`: contracts, invoices,
+     * inventories sent to them) and the signed copies they sent back —
+     * what they already hold. The managers' own material stays out: review
+     * copies, incident and meter photos, evidence, unsorted uploads, the
+     * photo of a sheet signed on paper. Those are the unit's working
+     * documents, some carry a manager's signature, and they are deleted
+     * with the booking all the same ({@see filesOf()}).
+     *
+     * @param list<int> $bookingIds
+     * @return list<array{id: int, relative_path: string, encrypted: bool, mime_type: string}>
+     */
+    public function renterFilesOf(array $bookingIds): array
+    {
+        return array_map(static fn(array $row): array => [
+            'id' => (int) $row['id'],
+            'relative_path' => (string) $row['relative_path'],
+            'encrypted' => (bool) $row['encrypted'],
+            'mime_type' => (string) $row['mime_type'],
+        ], $this->rows->fetchAll(
+            "SELECT DISTINCT f.id, f.relative_path, f.encrypted, f.mime_type
+             FROM rental_documents d JOIN files f ON f.id = d.file_id
+             WHERE d.booking_id IN ({in}) AND (d.is_for_renter = 1 OR d.document_type = 'signed_copy')
+             ORDER BY f.id",
+            $bookingIds
+        ));
+    }
+
+    /**
      * Delete $bookingIds and everything keyed on them: their rows cascade,
      * their change history and reminder traces do not and go explicitly.
      * The files rows go last — nothing in this module points at `files`

@@ -119,13 +119,16 @@ class RegistrationPrivacyRepository
     }
 
     /**
+     * The passage notes of these members — whether the staff wrote one,
+     * never its text, which is not even read here.
+     *
      * @param list<int> $memberIds
      * @return list<array<string, mixed>>
      */
     public function passageNotesOf(array $memberIds): array
     {
         return $this->rows->fetchAll(
-            'SELECT y.label AS year_label, n.staff_note_encrypted, n.updated_at
+            'SELECT y.label AS year_label, n.staff_note_encrypted IS NOT NULL AS has_staff_note, n.updated_at
              FROM registration_passage_notes n JOIN scout_years y ON y.id = n.scout_year_id
              WHERE n.member_id IN ({in}) ORDER BY y.start_date, n.id',
             $memberIds

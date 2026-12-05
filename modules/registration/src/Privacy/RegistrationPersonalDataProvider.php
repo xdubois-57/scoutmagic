@@ -47,6 +47,15 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider
 
     private const EMAIL_PURPOSE = 'registration_email';
 
+    /**
+     * The staff's free text about the child — internal notes, passage
+     * notes — is said to exist, never copied: SECURITY.md keeps it out of
+     * any copy, and whether it is communicated on an access request is the
+     * roadmap's IT-11 to decide.
+     */
+    private const STAFF_TEXT_WITHHELD = 'Le contenu des notes écrites par le Staff d\'unité n\'est pas joint à cette '
+        . 'copie : sa communication se décide lors de la demande d\'accès.';
+
     private RegistrationPrivacyRepository $repository;
     private RegistrationRequestRepository $requests;
 
@@ -84,9 +93,11 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider
                 'Téléphone' => $r->phone1,
                 'Second téléphone' => $r->phone2,
                 'Remarques' => $r->remarks,
-                'Notes internes du Staff d\'unité' => $r->internalNotes,
+                'Notes internes du Staff d\'unité' => $r->internalNotes === null || trim($r->internalNotes) === ''
+                    ? 'non'
+                    : 'oui',
                 'Motif du refus' => $r->refusalReason,
-            ], $requests)),
+            ], $requests), self::STAFF_TEXT_WITHHELD),
             new PersonalDataBlock('Réinscriptions', array_map(fn(array $row): array => [
                 'Année scoute' => (string) $row['year_label'],
                 'Réponse' => $row['decision'] === 'leaving' ? 'Ne revient pas' : 'Revient',
@@ -96,13 +107,11 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider
                 'Amis souhaités' => implode(', ', $this->repository->friendNamesOf([(int) $row['id']])),
                 'Répondu le' => (string) $row['answered_at'],
             ], $reenrollments)),
-            new PersonalDataBlock('Notes de passage', array_map(fn(array $row): array => [
+            new PersonalDataBlock('Notes de passage', array_map(static fn(array $row): array => [
                 'Année scoute' => (string) $row['year_label'],
-                'Note du Staff' => $row['staff_note_encrypted'] === null
-                    ? null
-                    : $this->decrypt($row['staff_note_encrypted'], 'registration_passage_notes.staff_note'),
+                'Note du Staff' => $row['has_staff_note'] ? 'oui' : 'non',
                 'Mise à jour le' => (string) $row['updated_at'],
-            ], $this->repository->passageNotesOf($members))),
+            ], $this->repository->passageNotesOf($members)), self::STAFF_TEXT_WITHHELD),
         ]);
     }
 

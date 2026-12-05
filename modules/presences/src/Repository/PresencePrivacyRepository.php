@@ -19,8 +19,6 @@ use Core\Security\EncryptionService;
  */
 class PresencePrivacyRepository
 {
-    private const COMMENT_CONTEXT = 'presences_records.comment';
-
     private PrivacyRows $rows;
 
     public function __construct(\PDO $pdo, EncryptionService $encryption)
@@ -30,18 +28,23 @@ class PresencePrivacyRepository
 
     /**
      * @param list<int> $memberIds
-     * @return list<array{event_id: int, status: string, comment: ?string, created_at: string, updated_at: string}>
+     * Whether a remark exists, never its text: it is written by a leader
+     * about the child and never shown to the family, and SECURITY.md keeps
+     * the staff's free text about a person out of any copy — the body is
+     * not even read here.
+     *
+     * @return list<array{event_id: int, status: string, has_comment: bool, created_at: string, updated_at: string}>
      */
     public function recordsOf(array $memberIds): array
     {
-        return array_map(fn(array $row): array => [
+        return array_map(static fn(array $row): array => [
             'event_id' => (int) $row['calendar_event_id'],
             'status' => (string) $row['status'],
-            'comment' => $this->rows->decrypt($row['comment_encrypted'], self::COMMENT_CONTEXT),
+            'has_comment' => (bool) $row['has_comment'],
             'created_at' => (string) $row['created_at'],
             'updated_at' => (string) $row['updated_at'],
         ], $this->rows->fetchAll(
-            'SELECT calendar_event_id, status, comment_encrypted, created_at, updated_at
+            'SELECT calendar_event_id, status, comment_encrypted IS NOT NULL AS has_comment, created_at, updated_at
              FROM presences_records WHERE member_id IN ({in}) ORDER BY created_at, id',
             $memberIds
         ));

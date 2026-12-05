@@ -10,6 +10,7 @@ namespace Tests\Modules\Attestations\Privacy;
 
 use Core\Privacy\CoreProvider\CorePersonalDataProvider;
 use Core\Privacy\CoreProvider\CorePersonalDataRepository;
+use Core\Privacy\ErasurePlan;
 use Core\Privacy\PrivacySubject;
 use Modules\Attestations\Privacy\AttestationsPersonalDataProvider;
 use Modules\Attestations\Privacy\AttestationsProcessingDeclarations;
@@ -101,6 +102,28 @@ final class AttestationsPrivacyTest extends ModulePrivacyTestCase
         $this->assertSame(1, $this->countWhere('attestation_batch_lines', 'member_id = ?', [$tom]));
         $this->assertSame(1, $this->countWhere('attestation_line_candidates', 'member_id = ?', [$tom]));
         $this->assertSame(1, $this->countWhere('attestation_batch_lines', 'id = ?', [$ambiguous]));
+    }
+
+    public function testALineAndTheFileItOwnsAreErasedTogetherOrNotAtAll(): void
+    {
+        $lea = $this->member('DESK-1');
+        $line = $this->line(1, $lea, 'DUPONT Léa', $this->file('attestations/documents/1.pdf'));
+        $subject = new PrivacySubject([$lea]);
+        $provider = new AttestationsPersonalDataProvider($this->context);
+        $preview = $provider->erasurePreview($subject, self::erasureContext());
+
+        foreach (['certificate_files', 'certificate_lines'] as $left) {
+            $plan = new ErasurePlan('attestations', array_values(array_filter(
+                $preview->lines,
+                static fn($l): bool => $l->key !== $left
+            )));
+            try {
+                $provider->erase($subject, $plan, self::erasureContext());
+                $this->fail("A plan without {$left} must be refused.");
+            } catch (\LogicException) {
+                $this->assertSame(1, $this->countWhere('attestation_batch_lines', 'id = ?', [$line]), 'Refused before any delete.');
+            }
+        }
     }
 
     private function line(int $position, ?int $memberId, string $readName, int $fileId): int

@@ -862,7 +862,18 @@ takes along on a line of its own, so the person approving sees it.
 
 **Helpers.** `Core\Privacy\PrivacyRows` runs your queries over the
 subject's id list (`{in}` in the SQL, an empty list answers 0 or [] without
-a query) and decrypts without failing (« (illisible) »). Test with
+a query) and decrypts without failing (« (illisible) ») — fine for a value
+shown in a copy, never for a value you must look for: when an erasure
+scrubs something by value (a name in a history), a value that does not
+decrypt must make your preview **throw**, so the report is incomplete and
+never executed, rather than leave it behind in silence (`Modules\Camps\Privacy\`).
+
+**What never goes into a copy.** Free text the staff wrote about a person
+(a remark, a note, a reason) is said to exist — « oui » / « non », a date —
+never copied, and is best not even read (`SELECT … IS NOT NULL`); nor is
+anybody's signature image. A row that owns files is erased with them, and
+a plan approving one without the other is refused before the first
+delete. Test with
 `Tests\Support\Privacy\ModulePrivacyTestCase` — database-backed, so the
 tests run on MariaDB/MySQL and *skip* without one: it checks a declaration
 is complete, builds members, merges, accounts and files, and erases exactly

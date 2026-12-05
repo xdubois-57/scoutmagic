@@ -51,6 +51,20 @@ final class SupportPrivacyTest extends ModulePrivacyTestCase
         $records = self::block($export, 'Demandes de support que vous avez envoyées')->records;
         $this->assertSame(['SUP-1'], array_column($records, 'Référence'));
         $this->assertSame(['La synchronisation échoue'], array_column($records, 'Description'));
+        $this->assertSame(['non'], array_column($records, 'Note de résolution du mainteneur'));
+    }
+
+    public function testTheMaintainersResolutionNoteIsSaidToExistButNeverCopied(): void
+    {
+        $ticket = $this->ticket('SUP-1', 'admin@unite.example', 'La synchronisation échoue');
+        $this->pdo->prepare("UPDATE support_tickets SET status = 'closed', resolution_note_encrypted = ? WHERE id = ?")
+            ->execute([$this->encryption->encrypt('Instance mal configurée', 'support_tickets.resolution_note'), $ticket]);
+
+        $export = (new SupportPersonalDataProvider($this->context))->export(new PrivacySubject([], [], ['admin@unite.example']));
+
+        $records = self::block($export, 'Demandes de support que vous avez envoyées')->records;
+        $this->assertSame(['oui'], array_column($records, 'Note de résolution du mainteneur'));
+        $this->assertStringNotContainsString('Instance mal configurée', (string) json_encode($export->blocks, JSON_UNESCAPED_UNICODE));
     }
 
     public function testThePreviewCountsAndTheErasureDeletesTheTicketWithItsArchive(): void

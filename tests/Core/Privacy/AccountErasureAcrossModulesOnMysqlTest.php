@@ -74,16 +74,19 @@ final class AccountErasureAcrossModulesOnMysqlTest extends ModulePrivacyTestCase
         $this->assertSame([], $report->failures, 'Every provider answers on the production engine.');
         $this->assertTrue($report->isComplete());
 
+        // Keyed by the module id the registry checked, as the orchestrator
+        // reads them. The core's last: its rows are what the modules' keys
+        // point at.
         $providers = $registry->dataProviders();
-        // The core's last: its rows are what the modules' keys point at.
-        $core = array_shift($providers);
-        $this->assertSame('core', $core->moduleId());
+        $this->assertArrayHasKey('core', $providers);
+        $core = $providers['core'];
+        unset($providers['core']);
         $this->pdo->beginTransaction();
         try {
-            foreach ([...$providers, $core] as $provider) {
-                $preview = $report->previewOf($provider->moduleId());
+            foreach ($providers + ['core' => $core] as $moduleId => $provider) {
+                $preview = $report->previewOf((string) $moduleId);
                 if ($preview !== null) {
-                    $provider->erase($subject, ErasurePlan::approve($provider->moduleId(), $preview), $report->context);
+                    $provider->erase($subject, ErasurePlan::approve((string) $moduleId, $preview), $report->context);
                 }
             }
             $this->pdo->commit();

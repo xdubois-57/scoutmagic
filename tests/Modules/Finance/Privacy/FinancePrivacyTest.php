@@ -62,7 +62,9 @@ final class FinancePrivacyTest extends ModulePrivacyTestCase
         $this->assertCount(1, $rows);
         $this->assertSame('45,00', $rows[0]['Montant demandé (€)']);
         $this->assertSame("Nom : Dupont\nSection : Louveteaux", $rows[0]['Colonnes du fichier de campagne']);
-        $this->assertSame('Paiera en deux fois', $rows[0]['Note du trésorier']);
+        // The treasurers' note is said to exist, never copied.
+        $this->assertSame('oui', $rows[0]['Note du trésorier']);
+        $this->assertStringNotContainsString('Paiera en deux fois', (string) json_encode($export->blocks, JSON_UNESCAPED_UNICODE));
         $this->assertSame(['Cotisation Léa'], array_column(self::block($export, 'Sommes attendues')->records, 'Libellé'));
     }
 

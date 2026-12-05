@@ -65,7 +65,11 @@ final class FeesPrivacyTest extends ModulePrivacyTestCase
 
         $this->assertCount(1, self::block($export, 'Lignes de la facture de cotisations')->records);
         $households = self::block($export, 'Foyers mis de côté dans la vérification des tarifs')->records;
-        $this->assertSame(['Parents séparés'], array_column($households, 'Raison'));
+        $this->assertCount(1, $households);
+        // The chief's reason, about a family situation, is never copied.
+        $copy = (string) json_encode($export->blocks, JSON_UNESCAPED_UNICODE);
+        $this->assertStringNotContainsString('Parents séparés', $copy);
+        $this->assertStringNotContainsString('Tarif social', $copy);
     }
 
     public function testThePreviewCountsAndTheErasureLetsTheCoreDeleteTheMemberWhileTheLineStays(): void

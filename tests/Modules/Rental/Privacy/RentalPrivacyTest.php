@@ -60,6 +60,32 @@ final class RentalPrivacyTest extends ModulePrivacyTestCase
         $this->assertSame([], array_filter($manager->blocks, static fn($b) => $b->title === 'Réservations des locaux'));
     }
 
+    public function testTheCopyCarriesWhatTheRenterWasGivenAndNotTheManagersWorkingDocuments(): void
+    {
+        $booking = $this->booking('LOC-1', 'renter@example.org', 'Léa Dupont', 'received');
+        $documents = [
+            'contract.pdf' => ['contract', 1],
+            'signed-copy.pdf' => ['signed_copy', 0],
+            'incident.jpg' => ['evidence', 0],
+            'paper-sheet.jpg' => ['photo', 0],
+        ];
+        foreach ($documents as $name => [$type, $forRenter]) {
+            $this->pdo->prepare('INSERT INTO rental_documents (booking_id, file_id, document_type, is_for_renter) VALUES (?, ?, ?, ?)')
+                ->execute([$booking, $this->file('modules/rental/documents/' . $name), $type, $forRenter]);
+        }
+        $subject = new PrivacySubject([], [], ['renter@example.org']);
+        $provider = new RentalPersonalDataProvider($this->context);
+
+        $export = $provider->export($subject);
+        $this->assertSame(
+            ['modules/rental/documents/contract.pdf', 'modules/rental/documents/signed-copy.pdf'],
+            array_map(static fn($f) => $f->relativePath, $export->files)
+        );
+
+        $result = $this->eraseAsPreviewed($provider, $subject);
+        $this->assertCount(4, $result->filesToDelete, 'Every file of the booking goes with it.');
+    }
+
     public function testARequestIsDeletedWithItsFilesAndReferenceWhileAContractIsKeptUntilThePurge(): void
     {
         $request = $this->booking('LOC-1', 'renter@example.org', 'Léa Dupont', 'received');

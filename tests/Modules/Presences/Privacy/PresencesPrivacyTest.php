@@ -46,8 +46,11 @@ final class PresencesPrivacyTest extends ModulePrivacyTestCase
         $records = self::block($export, 'Présences aux réunions')->records;
         $this->assertCount(2, $records);
         $this->assertSame(['Absent', 'Présent'], array_column($records, 'Présence'));
-        $this->assertSame('Malade', $records[0]['Remarque du staff']);
-        $this->assertNotContains('Chez son père', array_column($records, 'Remarque du staff'));
+        // The leader's remark is said to exist, never copied.
+        $this->assertSame(['oui', 'non'], array_column($records, 'Remarque du staff'));
+        $copy = (string) json_encode($export->blocks, JSON_UNESCAPED_UNICODE);
+        $this->assertStringNotContainsString('Malade', $copy);
+        $this->assertStringNotContainsString('Chez son père', $copy);
     }
 
     public function testThePreviewCountsWhatTheErasureDeletesAndNothingElse(): void
