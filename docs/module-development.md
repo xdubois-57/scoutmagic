@@ -805,7 +805,8 @@ without its menu.
   (`keptUntil`). A count may be null when it cannot be known (« ce fichier
   peut vous mentionner »). Name in `deletedReferences` the
   `BusinessReference`s of your records that the erasure deletes
-  (`new BusinessReference('rental_booking', (string) $id)`): a module whose
+  (`new BusinessReference('rental', $booking->reference)` — the consumer id
+  and reference under which `inbound_mail` files a message): a module whose
   rows hang off them finds them in `$context->deletedReferencesOf(...)` —
   the core runs the previews in rounds until those references stop
   growing, so the order of the modules does not matter.
@@ -855,7 +856,29 @@ a query) and decrypts without failing (« (illisible) »). Test with
 tests run on MariaDB/MySQL and *skip* without one: it checks a declaration
 is complete, builds members, merges, accounts and files, and erases exactly
 what a preview showed; erase with the core's provider afterwards to prove
-nothing of yours blocks the member's deletion.
+nothing of yours blocks the member's deletion. `eraseAsPreviewed()` takes
+an `ErasureContext` as third argument when the test needs the references
+another module deletes (`self::erasureContext()->withDeletedReferences([...])`).
+
+**Files.** A file of yours with a `files` row: delete the row in `erase()`
+— it is a row of the transaction — and return the file in the
+`ErasureResult`; the bytes go after the commit. A file with no row (a
+cache, a thumbnail derived from a photo) is returned the same way, by its
+path relative to the storage root: `Modules\Trombinoscope\Privacy\` empties
+its PDF cache like this, `Modules\Rental\Privacy\` adds a photo's
+derivatives. A file several of your records share goes only with the last
+of them (`Modules\InboundMail\Privacy\`).
+
+**Holding nobody.** A module that processes data without keeping any of a
+person (`llm_connector` hands text to an AI provider, `usage_stats` counts
+pages) declares only `"declarations"` in its `privacy` block.
+`Tests\Architecture\ModulesHoldingPersonalDataAnswerTheRgpdContractTest`
+reads every `schema.sql`: a module with an encrypted column, a key to
+`members`, `member_years` or `user_accounts`, or a column named like a
+reference to them (`*_member_id`, `*_account_id`, `created_by`…) must name
+a `data_provider` — or be listed there, with the reason it needs none. A
+module whose schema holds nobody is listed too, so a new one has to place
+itself.
 
 ## Filling a block on a member's page (`Core\Module\…Provider`)
 

@@ -371,7 +371,7 @@ Agenda de l'unité. IL. Source : le staff.
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
 | `calendar_events` | A (auteur) ; titre, lieu, description peuvent nommer quelqu'un | non appliquée | auteur → NULL ; texte : non recherchable |
-| `calendar_personal_tokens` | C · jeton d'abonnement chiffré | tant que le compte | supprimée (cascade `modules/calendar/schema.sql:93`) |
+| `calendar_personal_tokens` | C · jeton d'abonnement chiffré | tant que le compte | supprimée par le fournisseur (la cascade `modules/calendar/schema.sql:93` le ferait aussi) ; la copie dit qu'il existe, jamais sa valeur |
 | `calendar_calendars`, `calendar_unit_feed_token` | aucune personne | — | — |
 
 ### camps
@@ -393,7 +393,7 @@ Organiser les trajets. IL. Source : les familles.
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
 | `carpools`, `carpool_events` | A (créateur) · lieu de l'activité (`carpools.address`, `modules/covoiturage/schema.sql:22`, un lieu de sortie, jamais celui d'une personne), dates ; `carpool_events` : titre de l'évènement et section, sans lieu | **30 jours** après la dernière date, `covoiturage` réglable (`modules/covoiturage/src/Service/CarpoolBoard.php:39`, `modules/covoiturage/src/Task/PurgeCarpoolsHandler.php:41-51`, `modules/covoiturage/src/Repository/CarpoolRepository.php:179-181`) | créateur → NULL (`modules/covoiturage/schema.sql:52-53`) |
-| `carpool_offers`, `carpool_requests` | C · conducteur, demandeur, noms des passagers (souvent des enfants), téléphones, note, chiffrés | même règle (cascades) | supprimées (cascades sur le compte, `modules/covoiturage/schema.sql:106-107`, `:140-141`) |
+| `carpool_offers`, `carpool_requests` | C · conducteur, demandeur, noms des passagers (souvent des enfants), téléphones, note, chiffrés | même règle (cascades) | supprimées (cascades sur le compte, `modules/covoiturage/schema.sql:106-107`, `:140-141`) ; les demandes **d'autres familles** sur les trajets de la personne partent avec eux : ligne à part dans l'aperçu (IT-03) |
 
 ### data_migration
 
@@ -402,7 +402,7 @@ Reprendre l'ancien site. IL. Source : l'archive de l'ancien site.
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
 | fichier déposé (`storage/temp/data_migration/`) | toutes les familles de l'ancien site, **en clair** | 24 h après le dernier mouvement, deux purges (SECURITY.md section 5 ; `core/File/Task/PurgeDataMigrationDepositsHandler.php`, `modules/data_migration/src/Task/PurgeUploadsHandler.php:30-46`) | laissé à sa purge |
-| `data_migration_runs` | A · paramètres chiffrés, rapport | non appliquée | auteur → NULL ; rapport : non vérifié |
+| `data_migration_runs` | A · paramètres chiffrés (adresse et jeton d'une source), rapport | non appliquée | auteur → NULL par la clé ; le rapport ne cite que des identifiants de la source ou des numéros de ligne (`SourceItem::shownReference()`). Pas de fournisseur : exception du test d'architecture (IT-03) |
 | `data_migration_items` | correspondance d'identifiants, sans donnée de personne | non appliquée | — |
 
 ### fees
@@ -440,8 +440,8 @@ staff. Destinataires : selon la visibilité de l'album.
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `gallery_albums`, `gallery_media` + fichiers (variantes) | M, A visibles sur les photos ; auteur de l'album (C) | **non appliquée** ; un album de groupe de discussion part avec le groupe | photos **conservées** (non rattachées à une fiche) ; retrait sur demande à la main ; `gallery_albums.created_by` `NOT NULL` sans cascade (`modules/gallery/schema.sql:104`, `:114`) ; `gallery_media` n'a pas de colonne d'auteur |
-| `gallery_zip_downloads` | C · id, horodatage | 2 heures (`modules/gallery/src/Task/PurgeZipDownloadsHandler.php:34`) | supprimée (cascade `modules/gallery/schema.sql:182`) |
+| `gallery_albums`, `gallery_media` + fichiers (variantes) | M, A visibles sur les photos ; auteur de l'album (C) | **non appliquée** ; un album de groupe de discussion part avec le groupe | photos **conservées** (non rattachées à une fiche, ligne « conservé » sans compte) ; retrait sur demande à la main ; `gallery_albums.created_by` est **nullable depuis l'IT-03** (`modules/gallery/schema.sql`) : le fournisseur le passe à NULL, l'album reste ; `gallery_media` n'a pas de colonne d'auteur |
+| `gallery_zip_downloads` | C · id, horodatage | 2 heures (`modules/gallery/src/Task/PurgeZipDownloadsHandler.php:34`) | supprimée par le fournisseur (et par la cascade `modules/gallery/schema.sql:182`) |
 
 ### groups
 
@@ -462,7 +462,7 @@ dossier rattaché ; le fournisseur d'IA pour l'analyse, s'il est configuré.
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `inbound_messages` | **T**, C · expéditeur (index + chiffré), destinataires, objet, corps, en-têtes chiffrés | non rattaché : **90 jours** depuis la réception, `inbound_mail_unlinked_retention_days` (`modules/inbound_mail/src/Task/PurgeUnlinkedMessagesHandler.php:50-51`, `:160-167`), plafond de stockage en plus ; rattaché : aussi longtemps que le dossier | non rattaché : supprimé par l'index de l'expéditeur ; rattaché : **suit le dossier** (D4). Les destinataires (`to_emails_encrypted`) n'ont pas d'index : non recherchables |
+| `inbound_messages` | **T**, C · expéditeur (index + chiffré), destinataires, objet, corps, en-têtes chiffrés | non rattaché : **90 jours** depuis la réception, `inbound_mail_unlinked_retention_days` (`modules/inbound_mail/src/Task/PurgeUnlinkedMessagesHandler.php:50-51`, `:160-167`), plafond de stockage en plus ; rattaché : aussi longtemps que le dossier | non rattaché : supprimé par l'index de l'expéditeur ; rattaché : **suit le dossier** (D4) — ligne « conservé » si le dossier reste ; classé sous une référence qu'un autre module supprime : le classement part, et le message aussi s'il n'est plus classé nulle part, quel que soit l'expéditeur (IT-03). Les destinataires (`to_emails_encrypted`) n'ont pas d'index : non recherchables |
 | `inbound_message_attachments` + fichiers chiffrés | pièces jointes | avec le message (`modules/inbound_mail/src/Repository/InboundMessageRepository.php:1147-1156`) | avec le message |
 | `inbound_message_links`, `_candidates`, `_dismissals`, `_exclusions` | A (décideur), raisons chiffrées | avec le message | avec le message |
 | `inbound_outbound_message_ids` | empreinte d'identifiant de message par dossier | non vérifié | avec le dossier |
@@ -492,8 +492,8 @@ article. Source : le staff ; les répondants.
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `news_articles`, `news_forms`, `news_form_fields` | A (auteur, `NOT NULL` sans cascade, `modules/news/schema.sql:81`, `:102`) ; texte | **non appliquée** | auteur à réattribuer (le schéma doit changer) ; texte non recherchable |
-| `news_form_responses`, `news_form_response_values` | C, M, T · adresse de contact chiffrée + index, réponses chiffrées, billet, passage à l'entrée | avec l'article (cascade) | supprimées par compte, par `member_year_id` et par index ; une réponse liée à une créance payée : l'imputation est chez finance |
+| `news_articles`, `news_forms`, `news_form_fields` | A (auteur, **nullable depuis l'IT-03**, sans cascade, `modules/news/schema.sql`) ; texte ; adresse de synthèse d'un formulaire (`news_forms.digest_email`, en clair) | **non appliquée** | auteur → NULL par le fournisseur, l'article ne montre plus d'auteur ; adresse de synthèse retirée si c'est celle du sujet ; texte non recherchable |
+| `news_form_responses`, `news_form_response_values` | C, M, T · adresse de contact chiffrée + index, réponses chiffrées, billet, passage à l'entrée | avec l'article (cascade) | supprimées par compte, par `member_year_id` (toutes les fiches, absorbées comprises) et par index, capacité des champs plafonnés recomptée ; une réponse liée à une créance : la créance chez finance n'est pas touchée par `news` |
 
 ### official_documents
 
@@ -534,9 +534,9 @@ gestionnaires (M). Destinataires : les gestionnaires du bien, le staff ; finance
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `rental_bookings` et tout ce qui en dépend : `rental_booking_emails`, `_sent_emails`, `_comments`, `_milestone_marks`, `_modifications`, `_mail_reads`, `rental_documents` (+ fichiers chiffrés), `_booking_document_texts`, `_meter_readings`, `_booking_inventory`, `_inventory_validations`, `rental_incidents`, `_incident_photos`, `rental_settlements`, `entity_changes` (`rental_booking`) | **T** · nom, e-mail, téléphone, organisation, facturation, contact sur place, objet, commentaires, contrats, factures, états des lieux signés, photos, courrier ; M (gestionnaires agissants) | **7 ans** après la clôture de l'année scoute du départ, `purge_retention_years` (`modules/rental/src/Service/RentalRetentionService.php:55-56`, `:82-113`, `modules/rental/src/Repository/RentalBookingRepository.php:1516-1524`) ; demandes refusées et annulées comprises | **conservées** (contrat, facturation) jusqu'à cette échéance quand la réservation a donné lieu à un contrat ou un paiement ; sinon supprimées. Le courrier rattaché suit (D4) |
+| `rental_bookings` et tout ce qui en dépend : `rental_booking_emails`, `_sent_emails`, `_comments`, `_milestone_marks`, `_modifications`, `_mail_reads`, `rental_documents` (+ fichiers chiffrés), `_booking_document_texts`, `_meter_readings`, `_booking_inventory`, `_inventory_validations`, `rental_incidents`, `_incident_photos`, `rental_settlements`, `entity_changes` (`rental_booking`) | **T** · nom, e-mail, téléphone, organisation, facturation, contact sur place, objet, commentaires, contrats, factures, états des lieux signés, photos, courrier ; M (gestionnaires agissants) | **7 ans** après la clôture de l'année scoute du départ, `purge_retention_years` (`modules/rental/src/Service/RentalRetentionService.php:55-56`, `:82-113`, `modules/rental/src/Repository/RentalBookingRepository.php:1516-1524`) ; demandes refusées et annulées comprises | **conservées** (contrat, facturation) jusqu'à cette échéance quand la réservation a donné lieu à un contrat ou un paiement — confirmée ou close, conditions acceptées, créance, caution traitée (IT-03) ; sinon supprimées avec leurs fichiers et les adresses apprises. Le courrier rattaché suit : les références supprimées passent à `inbound_mail` (D4) |
 | `rental_booking_aggregates` | aucune personne (bien, mois, jours, montant) | non appliquée | — (précédent de D3) |
-| `rental_asset_managers`, `rental_blocks`, `rental_reminders_sent` | M · gestionnaire (sans clé vers `members`) | non appliquée ; rappels : non vérifié | supprimées ou anonymisées par `member_id` |
+| `rental_asset_managers`, `rental_blocks`, `rental_reminders_sent` | M · gestionnaire (sans clé vers `members`) | non appliquée ; rappels : non vérifié | gestionnaire retiré ; les colonnes `*_member_id` des actions (sans clé étrangère) passent à NULL par le fournisseur |
 | `rental_assets` | téléphone d'urgence chiffré ; bailleur (l'unité) en clair | tant que le bien | hors périmètre |
 | `rental_conditions_versions`, `rental_compliance_items`, grilles et tarifs | A (auteur) | — | auteur → NULL |
 
@@ -557,7 +557,7 @@ roadmap). Destinataire : Meta.
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `social_publications`, `social_communications` | C (auteur) ; légende, titre, image publiée | **non appliquée** | historique : auteur à anonymiser ; **la publication chez Meta n'est pas effacée par le site** — à dire dans le `PRIVACY.md` |
+| `social_publications`, `social_communications` | C (auteur) ; légende, titre, image publiée | **non appliquée** | historique : auteur → NULL par le fournisseur (colonnes sans clé étrangère) ; **la publication chez Meta n'est pas effacée par le site** — ligne « conservé » de l'aperçu, avec la raison |
 | `social_cards` | image floutée temporaire | à expiration (`modules/social/src/Task/PurgeCardsHandler.php:48`, durée non vérifiée) | laissée à sa purge |
 | `social_connections` | jetons de la page de l'unité, chiffrés | — | hors périmètre |
 
@@ -579,7 +579,7 @@ mainteneur. **Source : d'autres installations.**
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `support_tickets` (+ archive chiffrée), `support_ticket_analyses` | T · e-mail de contact, description, instantanés chiffrés | **730 jours** (`modules/support_dashboard/src/Repository/SupportTicketRepository.php:49`, `modules/support_dashboard/src/Task/PurgeTicketsHandler.php:78-88`) | supprimée par l'index de l'adresse |
+| `support_tickets` (+ archive chiffrée), `support_ticket_analyses` | T · e-mail de contact, description, instantanés chiffrés | **730 jours** (`modules/support_dashboard/src/Repository/SupportTicketRepository.php:49`, `modules/support_dashboard/src/Task/PurgeTicketsHandler.php:78-88`) | demande supprimée par l'index de l'adresse, avec son archive ; un ticket GitHub ouvert depuis elle : ligne « conservé » ; les analyses résument plusieurs demandes, sans personne recherchable : laissées à leur purge |
 | `support_installations`, `support_mail_probes` | adresse d'un site, whois chiffré | **6 mois** sans rapport (`modules/support_dashboard/src/Service/SupportDashboardService.php:52`, `:360-363`) | hors périmètre d'une personne |
 | `support_report_rate_limits` | empreinte d'IP | 24 h (`modules/support_dashboard/src/Service/SupportIntakeGuard.php:81`) | — |
 | `support_monthly_*`, `support_desk_mapping_gaps` | aucune personne | — | — |
@@ -590,18 +590,18 @@ N'existe que sur une installation de test.
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `captured_emails`, `captured_email_attachments` + fichiers | C, T · destinataire chiffré + index, message entier | les **500** derniers, `mail_capture_retention` (`modules/test_tools/src/Service/MailSandboxService.php:39-41`) | supprimées par l'index |
+| `captured_emails`, `captured_email_attachments` + fichiers | C, T · destinataire chiffré + index, message entier | les **500** derniers, `mail_capture_retention` (`modules/test_tools/src/Service/MailSandboxService.php:39-41`) | supprimées par l'index, avec le message brut, ses corps et ses pièces ; la copie (`cc`) n'a pas d'index |
 
 ### Modules sans donnée de personne propre
 
 | Module | Pourquoi |
 |---|---|
 | `banner` | `banners` : visibilité et ordre ; le texte est un contenu modifiable du cœur |
-| `documents` | documents de l'unité ; seul l'auteur (A, → NULL) ; versions au-delà de cinq supprimées |
+| `documents` | documents de l'unité ; seul l'auteur (A, → NULL par la clé `ON DELETE SET NULL`) ; versions au-delà de cinq supprimées. Exception du test d'architecture |
 | `leadership` | correspondance des libellés de formation Desk, sans personne |
 | `llm_connector` | clés de fournisseurs chiffrées ; **n'enregistre rien** mais **transmet** à un fournisseur d'IA ce que les autres modules lui confient : déclare des traitements (D4), pas de fournisseur de données |
 | `member_stats` | aucune table ; calcule à la lecture depuis `member_years` (D3) |
-| `trombinoscope` | `trombinoscope_function_flags` ; le PDF est produit à la demande depuis les photos du cœur |
+| `trombinoscope` | `trombinoscope_function_flags` ; le PDF est produit à la demande depuis les photos du cœur, mais **gardé sept jours** dans `storage/temp/trombinoscope/` (noms, totems, portraits, contacts des cadres si le réglage le veut) : son fournisseur vide tout ce cache à l'effacement d'un membre (IT-03) |
 | `usage_stats` | compteurs de pages par motif de route, sans personne ; 3 années scoutes (`modules/usage_stats/src/Retention.php:31`) |
 
 ---
@@ -618,6 +618,7 @@ N'existe que sur une installation de test.
 | archive portable déposée pour une restauration | copie complète des données | oui | une semaine sans suite (`public/cron.php:585-587`) |
 | paquets de support | extrait de diagnostic | oui | 7 jours (`core/Support/SupportPackageService.php:37`) |
 | cache des PDF de section, miniatures de PDF | noms, pages | non | 7 jours (`core/Member/SectionRosterPdfService.php:64`) ; 30 jours (`core/File/PdfThumbnailCache.php:35`) |
+| `storage/temp/trombinoscope/` | trombinoscope imprimable : noms, totems, portraits, contacts des cadres si le réglage le veut | non | 7 jours (`modules/trombinoscope/src/Service/TrombinoscopePdfService.php`, `CACHE_TTL_DAYS`) ; vidé à l'effacement d'un membre (IT-03) |
 | sauvegardes | tout | chiffrées par un mot de passe généré (`core/Maintenance/Task/AutoBackupHandler.php:125-133`), sauf chez un hébergeur dont libzip ne sait pas chiffrer ; l'en-tête de `core/Maintenance/Task/SendRemoteBackupHandler.php:30-35`, qui dit la sauvegarde planifiée non chiffrée, semble périmé ; le vidage de base séparé : non vérifié | D7 |
 
 ---
@@ -638,8 +639,15 @@ concerné doit agir avant que le cœur ne supprime `members` :
 | `modules/registration/schema.sql:181`, `:208` | `linked_member_id`, `siblings.member_id` | supprimer la demande ou la ligne |
 
 **Clés qui bloquent la suppression d'un compte** : `gallery_albums.created_by` et
-`news_articles.created_by`, `NOT NULL` sans cascade (`modules/gallery/schema.sql:104,114`,
-`modules/news/schema.sql:81,102`).
+`news_articles.created_by`, `NOT NULL` sans cascade — **rendues nullables à l'IT-03**, et passées à
+`NULL` par `GalleryPersonalDataProvider` et `NewsPersonalDataProvider` avant le cœur. La clé reste
+sans `ON DELETE SET NULL` : le comparateur de schéma ne repère une clé que par son nom, il ne la
+migrerait pas. `tests/Core/Privacy/AccountErasureAcrossModulesOnMysqlTest.php` efface de bout en bout
+un compte auteur dans chaque module.
+
+**Colonnes de compte ou de membre sans clé étrangère** (rien ne les détache, seul le fournisseur) :
+`social_publications.user_account_id`, `social_communications.created_by`, les colonnes
+`*_member_id` de `rental` (gestionnaires et actions). Le test d'architecture les repère par leur nom.
 
 **Lignes d'un compte que rien n'emporte** : `push_subscription_request_log` et
 `security_alert_slots` n'ont aucune clé étrangère vers `user_accounts`
