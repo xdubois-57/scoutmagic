@@ -46,7 +46,8 @@ final class SocialProcessingDeclarations implements ProcessingDeclarationProvide
                 ],
                 'Le staff qui publie ; les albums et articles du site',
                 ['Meta Platforms Ireland Limited (Facebook, Instagram)', 'Le public de la page de l\'unité'],
-                [LegalBasis::LegitimateInterest],
+                // Inventory: consent for a public publication (roadmap decision).
+                [LegalBasis::Consent],
                 RetentionRule::described(
                     'L\'historique des publications est gardé tant que l\'unité ne le supprime pas ; ce qui est '
                         . 'paru chez Meta y reste jusqu\'à ce que l\'unité le retire de sa page.',
