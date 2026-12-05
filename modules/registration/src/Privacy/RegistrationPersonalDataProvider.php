@@ -29,9 +29,14 @@ use Modules\Registration\Repository\RegistrationRequestRepository;
  * What the registration module holds on a person, copied and erased
  * (docs/privacy/inventory.md, « registration », and section 5).
  *
- * - **Requests** found by the linked member, an e-mail index or the
- *   name + birth-date key are deleted, open or closed, with everything
- *   that cascades from them. `linked_member_id` has no cascade.
+ * - **Requests** found by the linked member or the name + birth-date key,
+ *   or by an e-mail index while their child is no member, are deleted, open
+ *   or closed, with everything that cascades from them. `linked_member_id`
+ *   has no cascade.
+ * - **A request found by an address alone whose child is another member**
+ *   is a sibling's, sent from a family address: it is listed to be checked
+ *   by hand and never erased automatically (maintainer decision of
+ *   5 December 2026).
  * - **Sibling links** other families' requests make to the member have no
  *   cascade either; the link goes, the other request stays.
  * - **Re-enrolments, passage notes, section transfers** are deleted.
@@ -44,6 +49,7 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider
     private const SIBLING_LINKS = 'sibling_links';
     private const MEMBER_ROWS = 'reenrollments_and_passages';
     private const FRIEND_WISHES = 'friend_wishes_naming';
+    private const SHARED_ADDRESS_REQUESTS = 'requests_on_shared_address';
 
     private const EMAIL_PURPOSE = 'registration_email';
 
@@ -110,7 +116,8 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider
     {
         $members = $subject->memberIds();
         $requestIds = $this->requestIdsOf($subject);
-        if ($members === [] && $requestIds === []) {
+        $toCheck = $this->repository->addressOnlyRequestIdsOf($requestIds, $this->emailIndexes($subject));
+        if ($members === [] && $requestIds === [] && $toCheck === []) {
             return ErasurePreview::none();
         }
         $memberRows = $this->repository->countMemberRowsOf($members);
@@ -140,6 +147,11 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider
                 'Souhaits d\'autres enfants d\'être avec vous : le souhait reste, votre nom n\'y figure plus',
                 ErasureAction::Anonymise,
                 count($wishes['reenrollment']) + count($wishes['request'])
+            ),
+            ErasurePreviewLine::toCheckByHand(
+                self::SHARED_ADDRESS_REQUESTS,
+                'Demandes d\'inscription d\'un autre enfant, envoyées depuis la même adresse e-mail',
+                count($toCheck)
             ),
         ]);
     }
@@ -182,12 +194,18 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider
 
         return $this->repository->requestIdsOf(
             $subject->memberIds(),
-            $subject->emailBlindIndexes($encryption, self::EMAIL_PURPOSE),
+            $this->emailIndexes($subject),
             array_map(
                 static fn(string $key): string => $encryption->blindIndex($key, NameDobKey::BLIND_INDEX_CONTEXT),
                 $subject->nameDobKeys()
             )
         );
+    }
+
+    /** @return list<string> */
+    private function emailIndexes(PrivacySubject $subject): array
+    {
+        return $subject->emailBlindIndexes($this->context->encryption, self::EMAIL_PURPOSE);
     }
 
     private function decrypt(mixed $value, string $context): ?string

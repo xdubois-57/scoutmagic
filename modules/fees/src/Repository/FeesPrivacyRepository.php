@@ -32,6 +32,17 @@ class FeesPrivacyRepository
               AND a.address_normalized_blind_index = h.address_blind_index
         )';
 
+    /**
+     * Somebody ELSE lived at that address in that year: the household is a
+     * family's, not the person's alone (maintainer decision of 5 December
+     * 2026) — never erased automatically, listed to be checked by hand.
+     */
+    private const HOUSEHOLD_IS_SHARED = 'EXISTS (
+            SELECT 1 FROM member_addresses oa JOIN member_years omy ON omy.id = oa.member_year_id
+            WHERE omy.member_id NOT IN ({in}) AND omy.scout_year_id = h.scout_year_id
+              AND oa.address_normalized_blind_index = h.address_blind_index
+        )';
+
     private PrivacyRows $rows;
 
     public function __construct(\PDO $pdo, EncryptionService $encryption)
@@ -88,10 +99,32 @@ class FeesPrivacyRepository
         ));
     }
 
-    /** @param list<int> $memberIds */
+    /**
+     * The households at one of the person's addresses where nobody else lived.
+     *
+     * @param list<int> $memberIds
+     */
     public function countIgnoredHouseholdsOf(array $memberIds): int
     {
-        return $this->rows->count('SELECT COUNT(*) FROM fees_ignored_households h WHERE ' . self::HOUSEHOLD_IS_THEIRS, $memberIds);
+        return $this->rows->count(
+            'SELECT COUNT(*) FROM fees_ignored_households h WHERE ' . self::HOUSEHOLD_IS_THEIRS
+                . ' AND NOT ' . self::HOUSEHOLD_IS_SHARED,
+            $memberIds
+        );
+    }
+
+    /**
+     * The households at one of the person's addresses shared with another member.
+     *
+     * @param list<int> $memberIds
+     */
+    public function countSharedIgnoredHouseholdsOf(array $memberIds): int
+    {
+        return $this->rows->count(
+            'SELECT COUNT(*) FROM fees_ignored_households h WHERE ' . self::HOUSEHOLD_IS_THEIRS
+                . ' AND ' . self::HOUSEHOLD_IS_SHARED,
+            $memberIds
+        );
     }
 
     /** @param list<int> $memberIds */
@@ -99,7 +132,11 @@ class FeesPrivacyRepository
     {
         // Through the ids, so the delete is exactly the rows the preview
         // counted with the same condition.
-        $ids = $this->rows->ids('SELECT h.id FROM fees_ignored_households h WHERE ' . self::HOUSEHOLD_IS_THEIRS, $memberIds);
+        $ids = $this->rows->ids(
+            'SELECT h.id FROM fees_ignored_households h WHERE ' . self::HOUSEHOLD_IS_THEIRS
+                . ' AND NOT ' . self::HOUSEHOLD_IS_SHARED,
+            $memberIds
+        );
 
         return $this->rows->execute('DELETE FROM fees_ignored_households WHERE id IN ({in})', $ids);
     }

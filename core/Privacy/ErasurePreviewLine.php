@@ -52,6 +52,32 @@ final class ErasurePreviewLine
         }
     }
 
+    /**
+     * Rows found by a SHARED address alone — a family's — that may be
+     * somebody else's: a brother's registration request, the household a
+     * fee check set aside (maintainer decision of 5 December 2026, roadmap
+     * IT-04). They are never erased automatically: a `keep` line, on its
+     * own, that the superadmin reads and settles by hand.
+     *
+     * Only for rows that may concern another person. A row that can only
+     * be the address holder's (a renter, the sender of a mail, a contact
+     * known by nothing but that address) is deleted as usual.
+     */
+    public static function toCheckByHand(string $key, string $label, ?int $count): self
+    {
+        return new self($key, $label, ErasureAction::Keep, $count, self::CHECK_BY_HAND_REASON);
+    }
+
+    /** The reason every {@see toCheckByHand()} line gives, word for word. */
+    public const CHECK_BY_HAND_REASON = 'À vérifier à la main : retrouvé seulement par une adresse e-mail ou postale '
+        . 'partagée avec d\'autres membres de la famille, cela peut concerner quelqu\'un d\'autre. '
+        . 'Rien n\'est effacé automatiquement.';
+
+    public function isToCheckByHand(): bool
+    {
+        return $this->action === ErasureAction::Keep && $this->reason === self::CHECK_BY_HAND_REASON;
+    }
+
     /** True when the line certainly concerns nothing — a count of zero, not an unknown one. */
     public function isNothing(): bool
     {

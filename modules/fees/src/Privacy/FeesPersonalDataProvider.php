@@ -31,13 +31,16 @@ use Modules\Fees\Repository\FeesPrivacyRepository;
  *   the person goes (`member_id` → NULL, the shape the import already
  *   gives a person it could not match).
  * - A household set aside by the fee check, at one of the person's
- *   addresses, is deleted with its reason. It is the whole household's,
- *   brothers and sisters included: the check will simply show it again.
+ *   addresses, is deleted with its reason when nobody else lived there
+ *   that year. Shared with a brother, a sister or a parent who is also a
+ *   member, it is the family's: listed to be checked by hand and never
+ *   erased automatically (maintainer decision of 5 December 2026).
  */
 final class FeesPersonalDataProvider implements PersonalDataProvider
 {
     private const INVOICE_PEOPLE = 'invoice_people';
     private const IGNORED_HOUSEHOLDS = 'ignored_households';
+    private const SHARED_HOUSEHOLDS = 'ignored_households_shared';
 
     private FeesPrivacyRepository $repository;
 
@@ -92,6 +95,11 @@ final class FeesPersonalDataProvider implements PersonalDataProvider
                 'Foyers mis de côté dans la vérification des tarifs, avec leur raison',
                 ErasureAction::Delete,
                 $this->repository->countIgnoredHouseholdsOf($members)
+            ),
+            ErasurePreviewLine::toCheckByHand(
+                self::SHARED_HOUSEHOLDS,
+                'Foyers mis de côté dans la vérification des tarifs, partagés avec d\'autres membres de la famille',
+                $this->repository->countSharedIgnoredHouseholdsOf($members)
             ),
         ]);
     }

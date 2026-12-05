@@ -15,8 +15,10 @@ use Core\Security\EncryptionService;
  * What the registration module holds on one person, for its RGPD provider.
  *
  * A request is the person's when it was linked to their member record,
- * when its address or one of its secondary addresses has one of their
- * e-mail indexes, or when its child has their name and birth date. The
+ * when its child has their name and birth date, or when its address or one
+ * of its secondary addresses has one of their e-mail indexes and its child
+ * is no member. Found by the address while its child IS another member, it
+ * is a sibling's on a family address, and is only listed to be checked. The
  * rest is keyed on the member: re-enrolments, passage notes, section
  * transfers, the sibling links a family's request makes to them, and the
  * friend wishes that name them.
@@ -36,6 +38,15 @@ class RegistrationPrivacyRepository
     }
 
     /**
+     * The requests that are the person's own: linked to their member
+     * record, carrying their name and birth date, or found by one of their
+     * addresses while linked to NO member — a child the unit never took in,
+     * whose request only the address holder can have made.
+     *
+     * A request found by the address alone and linked to ANOTHER member is
+     * not here: the address is a family's, and the request is a brother's
+     * or a sister's ({@see addressOnlyRequestIdsOf()}).
+     *
      * @param list<int> $memberIds
      * @param list<string> $emailIndexes under the module's `registration_email` purpose
      * @param list<string> $nameDobIndexes under `NameDobKey::BLIND_INDEX_CONTEXT`
@@ -45,12 +56,44 @@ class RegistrationPrivacyRepository
     {
         return array_values(array_unique([
             ...$this->rows->ids('SELECT id FROM registration_requests WHERE linked_member_id IN ({in})', $memberIds),
-            ...$this->rows->ids('SELECT id FROM registration_requests WHERE email_blind_index IN ({in})', $emailIndexes),
+            ...$this->requestIdsByAddress($emailIndexes, true),
+            ...$this->rows->ids('SELECT id FROM registration_requests WHERE name_dob_blind_index IN ({in})', $nameDobIndexes),
+        ]));
+    }
+
+    /**
+     * The requests found by one of the addresses only, whose child is
+     * another member: a sibling's, on a family address. Never erased
+     * automatically — the preview lists them to be checked by hand
+     * (maintainer decision of 5 December 2026).
+     *
+     * @param list<int> $ownRequestIds what {@see requestIdsOf()} found
+     * @param list<string> $emailIndexes
+     * @return list<int>
+     */
+    public function addressOnlyRequestIdsOf(array $ownRequestIds, array $emailIndexes): array
+    {
+        return array_values(array_diff($this->requestIdsByAddress($emailIndexes, false), $ownRequestIds));
+    }
+
+    /**
+     * @param list<string> $emailIndexes
+     * @return list<int>
+     */
+    private function requestIdsByAddress(array $emailIndexes, bool $unlinked): array
+    {
+        $link = $unlinked ? 'r.linked_member_id IS NULL' : 'r.linked_member_id IS NOT NULL';
+
+        return array_values(array_unique([
             ...$this->rows->ids(
-                'SELECT registration_request_id AS id FROM registration_secondary_emails WHERE email_blind_index IN ({in})',
+                "SELECT r.id FROM registration_requests r WHERE {$link} AND r.email_blind_index IN ({in})",
                 $emailIndexes
             ),
-            ...$this->rows->ids('SELECT id FROM registration_requests WHERE name_dob_blind_index IN ({in})', $nameDobIndexes),
+            ...$this->rows->ids(
+                "SELECT r.id FROM registration_requests r JOIN registration_secondary_emails s
+                 ON s.registration_request_id = r.id WHERE {$link} AND s.email_blind_index IN ({in})",
+                $emailIndexes
+            ),
         ]));
     }
 

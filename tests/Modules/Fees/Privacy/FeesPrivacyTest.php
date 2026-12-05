@@ -95,6 +95,33 @@ final class FeesPrivacyTest extends ModulePrivacyTestCase
         $this->assertSame(1, $this->countWhere('fees_ignored_households', "address_blind_index = 'household-b'"));
     }
 
+    /**
+     * Maintainer decision of 5 December 2026: a household a sister also
+     * lives in is the family's. It is listed to be checked by hand and stays.
+     */
+    public function testAHouseholdSharedWithASiblingIsListedToCheckAndStays(): void
+    {
+        $lea = $this->member('DESK-1');
+        $hugo = $this->member('DESK-3', 'Dupont', 'Hugo');
+        $this->livesAt($lea, 'household-a');
+        $this->livesAt($hugo, 'household-a');
+        $this->ignored('household-a', 'Parents séparés');
+        $subject = new PrivacySubject([$lea]);
+        $provider = new FeesPersonalDataProvider($this->context);
+
+        $preview = $provider->erasurePreview($subject, self::erasureContext());
+        $this->assertSame(0, self::lineCount($preview, 'ignored_households'));
+        $shared = self::previewLine($preview, 'ignored_households_shared');
+        $this->assertSame(1, $shared->count);
+        $this->assertTrue($shared->isToCheckByHand());
+
+        $this->eraseAsPreviewed($provider, $subject);
+        $this->eraseAsPreviewed(new CorePersonalDataProvider(new CorePersonalDataRepository($this->pdo, $this->encryption)), $subject);
+
+        $this->assertSame(1, $this->countWhere('fees_ignored_households', "address_blind_index = 'household-a'"));
+        $this->assertSame(1, $this->countWhere('members', 'id = ?', [$hugo]));
+    }
+
     private function billed(int $memberId): void
     {
         $this->pdo->prepare('INSERT INTO fees_invoice_people (invoice_line_id, member_id) VALUES (?, ?)')

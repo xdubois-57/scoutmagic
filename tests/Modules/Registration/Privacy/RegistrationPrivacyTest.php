@@ -100,6 +100,34 @@ final class RegistrationPrivacyTest extends ModulePrivacyTestCase
         );
     }
 
+    /**
+     * Maintainer decision of 5 December 2026: a family address finds a
+     * brother's request too. Linked to the brother's member record, it is
+     * his — listed to be checked by hand, never erased with his sister.
+     */
+    public function testASiblingsRequestFoundByTheFamilyAddressIsListedToCheckAndKept(): void
+    {
+        $lea = $this->member('DESK-1');
+        $hugo = $this->member('DESK-3', 'Dupont', 'Hugo');
+        $hugosRequest = $this->request('Dupont', 'Hugo', '2017-05-06', 'famille@example.org');
+        $this->pdo->prepare('UPDATE registration_requests SET linked_member_id = ? WHERE id = ?')->execute([$hugo, $hugosRequest]);
+        $leasRequest = $this->request('Dupont', 'Léa', '2015-03-04', 'famille@example.org');
+        $neverAMember = $this->request('Dupont', 'Zoé', '2019-01-01', 'famille@example.org');
+        $subject = new PrivacySubject([$lea], [], ['famille@example.org'], [NameDobKey::normalize('Dupont', 'Léa', '2015-03-04')]);
+        $provider = new RegistrationPersonalDataProvider($this->context);
+
+        $preview = $provider->erasurePreview($subject, self::erasureContext());
+        $this->assertSame(2, self::lineCount($preview, 'registration_requests'), 'Léa\'s, and the child never taken in.');
+        $toCheck = self::previewLine($preview, 'requests_on_shared_address');
+        $this->assertSame(1, $toCheck->count);
+        $this->assertTrue($toCheck->isToCheckByHand());
+
+        $this->eraseAsPreviewed($provider, $subject);
+
+        $this->assertSame(1, $this->countWhere('registration_requests', 'id = ?', [$hugosRequest]), 'The brother keeps his request.');
+        $this->assertSame(0, $this->countWhere('registration_requests', 'id IN (?, ?)', [$leasRequest, $neverAMember]));
+    }
+
     /** @param list<int> $siblings */
     private function request(string $last, string $first, string $birthDate, string $email, array $siblings = []): int
     {
