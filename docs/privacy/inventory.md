@@ -1,7 +1,7 @@
 # Inventaire des données personnelles — IT-01 du chantier RGPD
 
 Livrable de l'IT-01 de `docs/chantiers/CHANTIER-rgpd.md` (issue #1672). Relevé sur `main`
-`3fb9002` plus la roadmap (`ba18f64`). Aucun code n'a changé pour l'écrire.
+`3fb9002` plus la roadmap (`53c0901`). Aucun code n'a changé pour l'écrire.
 
 **À quoi il sert.** L'IT-02 y lit la forme du contrat ; l'IT-03 la liste des tables que chaque
 fournisseur doit couvrir ; l'IT-04 la définition d'un ancien membre, les réglages, les agrégats et
@@ -392,7 +392,7 @@ Organiser les trajets. IL. Source : les familles.
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `carpools`, `carpool_events` | A (créateur) · lieu de l'activité (`carpools.address`, `modules/covoiturage/schema.sql:22`, un lieu de sortie, jamais celui d'une personne), dates ; `carpool_events` : titre de l'évènement et section, sans lieu | **30 jours** après la dernière date, `covoiturage` réglable (`modules/covoiturage/src/Service/CarpoolBoard.php:39`, `modules/covoiturage/src/Task/PurgeCarpoolsHandler.php:41-51`, `modules/covoiturage/src/Repository/CarpoolRepository.php:179-181`) | créateur → NULL (`modules/covoiturage/schema.sql:52-53`) |
+| `carpools`, `carpool_events` | A (créateur) · lieu de l'activité (`carpools.address`, `modules/covoiturage/schema.sql:22`, un lieu de sortie, jamais celui d'une personne), dates ; `carpool_events` : titre de l'évènement et section, sans lieu | **30 jours** après la dernière date, `covoiturage_retention_days` réglable (`modules/covoiturage/src/Service/CarpoolBoard.php:38-39`, `modules/covoiturage/src/Task/PurgeCarpoolsHandler.php:41-51`, `modules/covoiturage/src/Repository/CarpoolRepository.php:179-181`) | créateur → NULL (`modules/covoiturage/schema.sql:52-53`) |
 | `carpool_offers`, `carpool_requests` | C · conducteur, demandeur, noms des passagers (souvent des enfants), téléphones, note, chiffrés | même règle (cascades) | supprimées (cascades sur le compte, `modules/covoiturage/schema.sql:106-107`, `:140-141`) |
 
 ### data_migration
@@ -601,7 +601,7 @@ N'existe que sur une installation de test.
 | `leadership` | correspondance des libellés de formation Desk, sans personne |
 | `llm_connector` | clés de fournisseurs chiffrées ; **n'enregistre rien** mais **transmet** à un fournisseur d'IA ce que les autres modules lui confient : déclare des traitements (D4), pas de fournisseur de données |
 | `member_stats` | aucune table ; calcule à la lecture depuis `member_years` (D3) |
-| `trombinoscope` | `trombinoscope_function_flags` ; le PDF est produit à la demande depuis les photos du cœur |
+| `trombinoscope` | `trombinoscope_function_flags`, sans personne ; le PDF est produit depuis les photos du cœur et **gardé en cache sur disque 7 jours** (section 4) |
 | `usage_stats` | compteurs de pages par motif de route, sans personne ; 3 années scoutes (`modules/usage_stats/src/Retention.php:31`) |
 
 ---
@@ -618,6 +618,7 @@ N'existe que sur une installation de test.
 | archive portable déposée pour une restauration | copie complète des données | oui | une semaine sans suite (`public/cron.php:585-587`) |
 | paquets de support | extrait de diagnostic | oui | 7 jours (`core/Support/SupportPackageService.php:37`) |
 | cache des PDF de section, miniatures de PDF | noms, pages | non | 7 jours (`core/Member/SectionRosterPdfService.php:64`) ; 30 jours (`core/File/PdfThumbnailCache.php:35`) |
+| cache des PDF du trombinoscope (`storage/temp/trombinoscope/`) | noms, totems, portraits, et les coordonnées des cadres si `trombinoscope_show_contacts` est activé | non | 7 jours (`modules/trombinoscope/src/Service/TrombinoscopePdfService.php:54`) ; l'effacement d'une personne doit vider ce cache |
 | sauvegardes | tout | chiffrées par un mot de passe généré (`core/Maintenance/Task/AutoBackupHandler.php:125-133`), sauf chez un hébergeur dont libzip ne sait pas chiffrer ; l'en-tête de `core/Maintenance/Task/SendRemoteBackupHandler.php:30-35`, qui dit la sauvegarde planifiée non chiffrée, semble périmé ; le vidage de base séparé : non vérifié | D7 |
 
 ---

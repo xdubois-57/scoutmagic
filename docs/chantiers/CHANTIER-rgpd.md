@@ -721,7 +721,7 @@ Reprend les IT-01 à IT-03 de l'ancienne roadmap « acceptations », reformulée
 |---|---|---|---|
 | IT-01 | Inventaire et analyse | — | décisions ; compte rendu au mainteneur |
 | IT-02 | Contrat RGPD des modules | — | moyen : la forme engage 28 modules |
-| IT-03 | Les modules répondent | trois colonnes rendues nullables | volume |
+| IT-03 | Les modules répondent | trois clés `NOT NULL` sans cascade | volume |
 | IT-04 | Effacement et purge | agrégats, réglage | **élevé : suppression de données** |
 | IT-05 | Notice courte | — | moyen : 280 assertions à déplacer ; compte rendu au mainteneur |
 | IT-06 | Versions et prise de connaissance | deux tables, `magic_links` | moyen : touche la connexion de tous |
