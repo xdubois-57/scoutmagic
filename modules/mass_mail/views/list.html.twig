@@ -114,6 +114,15 @@
                         #}
                         {% set counts = status_counts[email.id] ?? {sent: 0, error: 0, total: 0} %}
                         {% set finished_with_errors = email.status == 'sent' and counts.error > 0 %}
+                        {#
+                          The fraction only when some message did not leave —
+                          one in error, still waiting, or kept by the provider
+                          (#1454). An imported mailing's messages are mostly
+                          « unknown » (the former site did not say), and
+                          « unknown » is not a failure (MassMailQueryInterface):
+                          it keeps its total, not « 0 / 80 » beside « Envoyé ».
+                        #}
+                        {% set some_did_not_leave = counts.error > 0 or (counts.pending|default(0)) > 0 or (counts.deferred|default(0)) > 0 %}
                         <td>
                             {% if finished_with_errors %}
                                 {% include 'partials/status_badge.html.twig' with {
@@ -128,7 +137,7 @@
                             {% endif %}
                         </td>
                         <td class="text-end">
-                            {%- if counts.sent != counts.total -%}
+                            {%- if some_did_not_leave and counts.sent != counts.total -%}
                                 {{ counts.sent }} / {{ counts.total }}
                             {%- else -%}
                                 {{ counts.total }}

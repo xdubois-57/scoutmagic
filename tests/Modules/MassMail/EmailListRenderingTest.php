@@ -215,11 +215,37 @@ class EmailListRenderingTest extends TestCase
     /** A mailing still sending shows its progress, and is never flagged for errors yet. */
     public function testASendingInProgressShowsItsProgressWithoutTheErrorBadge(): void
     {
-        $counts = [1 => ['sent' => 30, 'error' => 2, 'total' => 80]];
+        $counts = [1 => ['sent' => 30, 'error' => 2, 'pending' => 48, 'total' => 80]];
         $row = $this->rowFor($this->render($counts, Email::STATUS_SENDING), 'Réunion de section');
 
         $this->assertStringContainsString('Envoi en cours', $row);
         $this->assertStringNotContainsString('erreur', $row);
         $this->assertMatchesRegularExpression('~<td class="text-end">\s*30 / 80\s*</td>~', $row);
+    }
+
+    /**
+     * A mailing imported from a former site has « unknown » messages — the old
+     * site did not say what became of them — and « unknown » is not a failure:
+     * it keeps its green badge and its total, never « 0 / 80 » (issue #1495,
+     * found by the review of the first version).
+     */
+    public function testAnImportedMailingWithUnknownMessagesKeepsItsTotal(): void
+    {
+        $counts = [1 => ['sent' => 0, 'error' => 0, 'pending' => 0, 'unknown' => 80, 'deferred' => 0, 'total' => 80]];
+        $row = $this->rowFor($this->render($counts, Email::STATUS_SENT), 'Réunion de section');
+
+        $this->assertStringContainsString('text-bg-success', $row);
+        $this->assertStringNotContainsString('erreur', $row);
+        $this->assertStringNotContainsString('/ 80', $row);
+        $this->assertMatchesRegularExpression('~<td class="text-end">\s*80\s*</td>~', $row);
+    }
+
+    /** A message kept by the provider has not left yet: the fraction says so (#1454). */
+    public function testAMessageKeptByTheProviderShowsTheFraction(): void
+    {
+        $counts = [1 => ['sent' => 70, 'error' => 0, 'pending' => 0, 'unknown' => 0, 'deferred' => 10, 'total' => 80]];
+        $row = $this->rowFor($this->render($counts, Email::STATUS_SENDING), 'Réunion de section');
+
+        $this->assertMatchesRegularExpression('~<td class="text-end">\s*70 / 80\s*</td>~', $row);
     }
 }
