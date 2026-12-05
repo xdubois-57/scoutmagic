@@ -3,6 +3,10 @@
   "name": "Actualités",
   "description": "Articles publics, avec formulaire d'inscription et paiement.",
   "version": "1.10.0",
+  "privacy": {
+    "declarations": "Modules\\News\\Privacy\\NewsProcessingDeclarations",
+    "data_provider": "Modules\\News\\Privacy\\NewsPersonalDataProvider"
+  },
   "enabled_by_default": true,
   "offline": [
     {

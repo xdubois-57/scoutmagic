@@ -319,7 +319,7 @@ class ArticleRepository
             seoKeywords: $row['seo_keywords'] !== null ? (string) $row['seo_keywords'] : null,
             seoStopDate: $row['seo_stop_date'] !== null ? (string) $row['seo_stop_date'] : null,
             shortUrlCode: $row['short_url_code'] !== null ? (string) $row['short_url_code'] : null,
-            createdBy: (int) $row['created_by'],
+            createdBy: $row['created_by'] !== null ? (int) $row['created_by'] : null,
             createdAt: (string) $row['created_at'],
             updatedAt: (string) $row['updated_at'],
             summary: $row['summary'] !== null ? (string) $row['summary'] : null,
