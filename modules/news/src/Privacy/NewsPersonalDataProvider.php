@@ -29,10 +29,13 @@ use Modules\News\Repository\NewsPrivacyRepository;
  * (docs/privacy/inventory.md, « news », and section 5).
  *
  * - **Form responses** — sent from the person's account, for one of their
- *   member years, or from one of their addresses — are deleted with their
+ *   member years, or from one of their addresses for no member — are deleted with their
  *   answers and their ticket. A capped field's running total is recounted
  *   afterwards, so the places they held go back to the pool. A receivable
  *   the response raised lives in Finance and is Finance's to treat.
+ *   Found by the address alone while sent for ANOTHER member, a response
+ *   is that member's, on a family address: listed to be checked by hand
+ *   and never erased automatically (maintainer decision of 5 December 2026).
  * - **Articles the person wrote stay**: they are the unit's. Their author
  *   is let go (`news_articles.created_by` → NULL), which is also what lets
  *   the core delete the account — the column has no cascade, on purpose.
@@ -47,6 +50,7 @@ final class NewsPersonalDataProvider implements PersonalDataProvider
     private const RESPONSES = 'form_responses';
     private const ARTICLES = 'article_authorship';
     private const DIGESTS = 'form_digest_addresses';
+    private const SHARED_ADDRESS_RESPONSES = 'form_responses_on_shared_address';
 
     private NewsPrivacyRepository $repository;
 
@@ -118,6 +122,11 @@ final class NewsPersonalDataProvider implements PersonalDataProvider
                 ErasureAction::Anonymise,
                 count($this->repository->digestFormIdsOf($subject->emailAddresses()))
             ),
+            ErasurePreviewLine::toCheckByHand(
+                self::SHARED_ADDRESS_RESPONSES,
+                'Réponses aux formulaires envoyées depuis la même adresse e-mail pour un autre membre',
+                count($this->repository->addressOnlyResponseIdsOf($this->responseIds($subject), $this->contactIndexes($subject)))
+            ),
         ]);
     }
 
@@ -152,7 +161,13 @@ final class NewsPersonalDataProvider implements PersonalDataProvider
         return $this->repository->responseIdsOf(
             $subject->memberIds(),
             $subject->userAccountIds(),
-            $subject->emailBlindIndexes($this->encryption, NewsPrivacyRepository::CONTACT_EMAIL_PURPOSE)
+            $this->contactIndexes($subject)
         );
+    }
+
+    /** @return list<string> */
+    private function contactIndexes(PrivacySubject $subject): array
+    {
+        return $subject->emailBlindIndexes($this->encryption, NewsPrivacyRepository::CONTACT_EMAIL_PURPOSE);
     }
 }

@@ -125,6 +125,30 @@ final class NewsPrivacyTest extends ModulePrivacyTestCase
         $this->assertSame(1, $this->countWhere('news_articles', 'id = ? AND created_by IS NOT NULL', [$other]));
     }
 
+    /**
+     * Maintainer decision of 5 December 2026: found by the family address
+     * alone, a response sent for a brother is his — listed, and kept.
+     */
+    public function testAResponseForASiblingFoundByTheFamilyAddressIsListedToCheckAndKept(): void
+    {
+        $lea = $this->member('DESK-1');
+        $hugo = $this->member('DESK-3', 'Dupont', 'Hugo');
+        $this->response('famille@example.org', null, $this->memberYear($lea), '1');
+        $this->response('famille@example.org', null, $this->memberYear($hugo), '1');
+        $subject = new PrivacySubject([$lea], [], ['famille@example.org']);
+        $provider = new NewsPersonalDataProvider($this->context);
+
+        $preview = $provider->erasurePreview($subject, self::erasureContext());
+        $this->assertSame(1, self::lineCount($preview, 'form_responses'));
+        $this->assertSame(1, self::lineCount($preview, 'form_responses_on_shared_address'));
+        $this->assertTrue(self::previewLine($preview, 'form_responses_on_shared_address')->isToCheckByHand());
+
+        $this->eraseAsPreviewed($provider, $subject);
+
+        $this->assertSame(1, $this->countWhere('news_form_responses', 'member_year_id = ?', [$this->memberYear($hugo)]));
+        $this->assertSame(0, $this->countWhere('news_form_responses', 'member_year_id = ?', [$this->memberYear($lea)]));
+    }
+
     private function article(int $authorId, string $title): int
     {
         $this->pdo->prepare("INSERT INTO news_articles (title, created_by, has_form) VALUES (?, ?, 1)")

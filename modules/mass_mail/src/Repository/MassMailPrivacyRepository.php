@@ -120,6 +120,35 @@ class MassMailPrivacyRepository
         return ['deliveries' => $deliveries, 'targets' => $targets];
     }
 
+    /**
+     * The messages found by one of the addresses alone that track ANOTHER
+     * member's mail and none of this person's: a brother's mail, sent to a
+     * family address. They stay, untouched — the preview lists them to be
+     * checked by hand (maintainer decision of 5 December 2026).
+     *
+     * @param list<int> $memberIds
+     * @param list<string> $blindIndexes
+     */
+    public function countAddressOnlyDeliveriesOf(array $memberIds, array $blindIndexes): int
+    {
+        if ($blindIndexes === []) {
+            return 0;
+        }
+        $members = $memberIds === [] ? [0] : $memberIds;
+        $memberIn = implode(',', array_fill(0, count($members), '?'));
+        $indexIn = implode(',', array_fill(0, count($blindIndexes), '?'));
+        $stmt = $this->pdo->prepare(
+            "SELECT COUNT(*) FROM mass_mail_deliveries d WHERE d.email_blind_index IN ({$indexIn})
+             AND EXISTS (SELECT 1 FROM mass_mail_delivery_targets dt JOIN mass_mail_targets t ON t.id = dt.target_id
+                         WHERE dt.delivery_id = d.id AND t.member_id NOT IN ({$memberIn}))
+             AND NOT EXISTS (SELECT 1 FROM mass_mail_delivery_targets dt JOIN mass_mail_targets t ON t.id = dt.target_id
+                         WHERE dt.delivery_id = d.id AND t.member_id IN ({$memberIn}))"
+        );
+        $stmt->execute([...$blindIndexes, ...$members, ...$members]);
+
+        return (int) $stmt->fetchColumn();
+    }
+
     /** @param list<int> $memberIds */
     public function countAudienceRowsOf(array $memberIds): int
     {

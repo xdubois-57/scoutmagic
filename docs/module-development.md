@@ -834,6 +834,28 @@ build a `PrivacySubject`, an `ErasurePlan`, nor call another provider or
 the orchestrator — `Tests\Architecture\PrivacyContractIsKeptTest` fails on
 a module that does.
 
+**A family's address finds more than the person** (maintainer decision of
+5 December 2026). The address Desk gives a child is usually a parent's, and
+one mailbox serves the whole family. So a row you find **by an address
+alone** is erased only when it can be nobody else's:
+
+- it is the address holder's by nature — a renter's booking, the sender of
+  a mail, a camp-site contact, a support ticket's contact, a list contact
+  known by that address and nothing else, a form response or a
+  registration request for **no member**: delete it as usual;
+- it is tied to **another member** — a brother's registration request
+  (`linked_member_id`), a form response sent for a sister's member year, a
+  mailing that tracks only a brother's mail, the household a fee check set
+  aside where a sibling also lives: **never erase it**. Count it on a line
+  of its own built with `ErasurePreviewLine::toCheckByHand($key, $label,
+  $count)` — a `Keep` line with the fixed reason « À vérifier à la main… »
+  — and leave it in `erase()`. The superadmin reads it and decides by hand.
+
+What is reached through the person's own member ids or account ids is
+theirs and goes. `Modules\Registration\Privacy\`, `Modules\Fees\Privacy\`,
+`Modules\News\Privacy\` and `Modules\MassMail\Privacy\` apply the rule;
+each has a test where a sibling sharing the address keeps their row.
+
 A provider that throws, a class that does not exist, fails to load or does
 not implement its interface, a constructor or a `moduleId()` that fails, an
 unreadable manifest, a subject one of whose years — or whose account's

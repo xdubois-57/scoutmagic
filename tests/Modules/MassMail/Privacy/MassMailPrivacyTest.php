@@ -101,6 +101,29 @@ final class MassMailPrivacyTest extends ModulePrivacyTestCase
         $this->assertTrue((new SuppressedAddressRepository($this->pdo))->isSuppressed('lea@example.org'));
     }
 
+    /**
+     * Maintainer decision of 5 December 2026: a brother's mail sent to the
+     * family address is found by the address alone. It is listed, and stays.
+     */
+    public function testABrothersMailToTheFamilyAddressIsListedToCheckAndStays(): void
+    {
+        $lea = $this->member('DESK-1');
+        $hugo = $this->member('DESK-3', 'Dupont', 'Hugo');
+        $hugos = $this->sent([$hugo], 'famille@example.org');
+        $subject = new PrivacySubject([$lea], [], ['famille@example.org']);
+        $provider = new MassMailPersonalDataProvider($this->context);
+
+        $preview = $provider->erasurePreview($subject, self::erasureContext());
+        $this->assertSame(0, self::lineCount($preview, 'mails'));
+        $this->assertSame(1, self::lineCount($preview, 'mails_on_shared_address'));
+        $this->assertTrue(self::previewLine($preview, 'mails_on_shared_address')->isToCheckByHand());
+
+        $this->eraseAsPreviewed($provider, $subject);
+
+        $this->assertSame(1, $this->countWhere('mass_mail_deliveries', 'id = ?', [$hugos]));
+        $this->assertSame(1, $this->countWhere('mass_mail_targets', 'member_id = ?', [$hugo]));
+    }
+
     /** @param list<int> $memberIds */
     private function sent(array $memberIds, string $address): int
     {

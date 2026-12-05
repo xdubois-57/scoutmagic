@@ -34,6 +34,11 @@ use Modules\MassMail\Repository\SuppressedAddressRepository;
  * their entries in custom lists. The mail itself (subject, body) is
  * common to all its recipients and stays.
  *
+ * A message found by an address alone that tracks only ANOTHER member's
+ * mail — a brother's, sent to the family address — is not the person's: it
+ * stays, listed to be checked by hand (maintainer decision of 5 December
+ * 2026).
+ *
  * The unsubscribe list is KEPT: erasing a hash there would make the site
  * write again to someone who said no.
  */
@@ -44,6 +49,7 @@ final class MassMailPersonalDataProvider implements PersonalDataProvider
     private const NOTIFIED_ACCOUNTS = 'notified_accounts';
     private const LIST_CONTACTS = 'list_contacts';
     private const UNSUBSCRIBES = 'unsubscribes';
+    private const SHARED_ADDRESS_MAILS = 'mails_on_shared_address';
 
     private const DELIVERY_PURPOSE = 'mass_mail_deliveries.email';
     private const CONTACT_PURPOSE = 'mass_mail_block_contact_email';
@@ -142,6 +148,11 @@ final class MassMailPersonalDataProvider implements PersonalDataProvider
                 ErasureAction::Keep,
                 $this->countUnsubscribed($subject),
                 'Gardées exprès, sous forme d\'empreinte : les effacer ferait réécrire à quelqu\'un qui a dit non.'
+            ),
+            ErasurePreviewLine::toCheckByHand(
+                self::SHARED_ADDRESS_MAILS,
+                'Mails d\'un autre membre envoyés à la même adresse e-mail',
+                $this->repository->countAddressOnlyDeliveriesOf($members, $deliveryIndexes)
             ),
         ]);
     }
