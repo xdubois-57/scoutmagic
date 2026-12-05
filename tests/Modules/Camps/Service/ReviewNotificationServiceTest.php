@@ -10,6 +10,7 @@ use Core\Member\SectionService;
 use Core\Notification\NotificationService;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
+use Modules\Camps\Mail\CampsMailNotifier;
 use Modules\Camps\Repository\Camp;
 use Modules\Camps\Repository\CampRepository;
 use Modules\Camps\Service\ReviewNotificationService;
@@ -182,6 +183,48 @@ class ReviewNotificationServiceTest extends TestCase
 
     // ── Who hears about it ──────────────────────────────────────────
 
+    /**
+     * Issue #1683: the animator's account was never found, because the
+     * lookup hashed the address under another purpose than the one the
+     * account's index is stored under. The account here is created by the
+     * production repository, so the two cannot drift again.
+     */
+    public function testAnAnimatorWithAnAccountIsARecipient(): void
+    {
+        $campId = $this->camp('2026-07-19');
+        $this->linkAnimatorAccount();
+        $camp = $this->camps->findById($campId);
+        $this->assertNotNull($camp);
+
+        $recipients = $this->service(null)->recipientsFor($camp);
+
+        $this->assertCount(1, $recipients);
+        $account = (new UserAccountRepository($this->pdo, $this->encryption))->findByEmail('anim@example.org');
+        $this->assertNotNull($account);
+        $this->assertSame($account->id, $recipients[0]['userAccountId']);
+    }
+
+    /** The two mail notifications use the same lookup: a stay created from a message reaches the animator. */
+    public function testACreatedStayFromMailIsAnnouncedToTheAnimatorWithAnAccount(): void
+    {
+        $campId = $this->camp('2026-07-19');
+        $this->linkAnimatorAccount();
+        $camp = $this->camps->findById($campId);
+        $this->assertNotNull($camp);
+        $account = (new UserAccountRepository($this->pdo, $this->encryption))->findByEmail('anim@example.org');
+        $this->assertNotNull($account);
+
+        $notifications = $this->createMock(NotificationService::class);
+        $notifications->expects($this->once())->method('dispatch')->with(
+            CampsMailNotifier::TYPE_STAY_CREATED,
+            $this->callback(static fn(array $recipients): bool
+                => array_column($recipients, 'userAccountId') === [$account->id]),
+            $this->anything()
+        );
+
+        (new CampsMailNotifier($notifications, $this->service(null)))->stayCreated($camp, 'Mozet, juillet 2026');
+    }
+
     public function testWithNoSectionSetNobodyOutsideTheUnitStaffIsTold(): void
     {
         $campId = $this->camp('2026-07-19');
@@ -276,10 +319,10 @@ class ReviewNotificationServiceTest extends TestCase
              VALUES ({$memberYearId}, {$functionId}, {$sectionId}, 1)"
         );
 
-        $stmt = $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)');
-        $stmt->execute([
-            $this->encryption->encrypt('anim@example.org', 'user_accounts.email'),
-            $this->encryption->blindIndex('anim@example.org', 'user_accounts.email'),
-        ]);
+        // Through the repository that creates real accounts, so the stored
+        // index can never drift from what production writes (issue #1683:
+        // this fixture used to hand-write the index under the encryption
+        // context 'user_accounts.email', which no real account carries).
+        (new UserAccountRepository($this->pdo, $this->encryption))->create('anim@example.org');
     }
 }
