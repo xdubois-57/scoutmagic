@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Registration\Repository;
 
+use Core\Member\NameDobKey;
 use Core\Privacy\PrivacyRows;
 use Core\Security\EncryptionService;
 
@@ -26,6 +27,7 @@ class RegistrationPrivacyRepository
     /** What a friend's name becomes once anonymised, encrypted like any other. */
     public const ANONYMISED_MARKER = '(anonymisé)';
 
+    private const FAMILY_COMMENT_CONTEXT = 'registration_reenrollments.family_comment';
     private const FRIEND_NAME_CONTEXT = 'registration_friend_wishes.raw_name';
 
     private PrivacyRows $rows;
@@ -38,11 +40,16 @@ class RegistrationPrivacyRepository
     /**
      * @param list<int> $memberIds
      * @param list<string> $emailIndexes under the module's `registration_email` purpose
-     * @param list<string> $nameDobIndexes under `NameDobKey::BLIND_INDEX_CONTEXT`
+     * @param list<string> $nameDobKeys the subject's name + birth-date keys, indexed here
      * @return list<int>
      */
-    public function requestIdsOf(array $memberIds, array $emailIndexes, array $nameDobIndexes): array
+    public function requestIdsOf(array $memberIds, array $emailIndexes, array $nameDobKeys): array
     {
+        $nameDobIndexes = array_map(
+            fn(string $key): string => $this->encryption->blindIndex($key, NameDobKey::BLIND_INDEX_CONTEXT),
+            $nameDobKeys
+        );
+
         return array_values(array_unique([
             ...$this->rows->ids('SELECT id FROM registration_requests WHERE linked_member_id IN ({in})', $memberIds),
             ...$this->rows->ids('SELECT id FROM registration_requests WHERE email_blind_index IN ({in})', $emailIndexes),
@@ -52,6 +59,12 @@ class RegistrationPrivacyRepository
             ),
             ...$this->rows->ids('SELECT id FROM registration_requests WHERE name_dob_blind_index IN ({in})', $nameDobIndexes),
         ]));
+    }
+
+    /** The family's comment on a re-enrolment, in clear; `PrivacyRows::UNREADABLE` when it no longer decrypts. */
+    public function familyComment(mixed $encrypted): ?string
+    {
+        return $this->rows->decrypt($encrypted, self::FAMILY_COMMENT_CONTEXT);
     }
 
     /**

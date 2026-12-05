@@ -8,7 +8,6 @@ declare(strict_types=1);
 
 namespace Modules\Registration\Privacy;
 
-use Core\Member\NameDobKey;
 use Core\Privacy\ErasureAction;
 use Core\Privacy\ErasureContext;
 use Core\Privacy\ErasurePlan;
@@ -18,7 +17,6 @@ use Core\Privacy\ErasureResult;
 use Core\Privacy\PersonalDataBlock;
 use Core\Privacy\PersonalDataExport;
 use Core\Privacy\PersonalDataProvider;
-use Core\Privacy\PrivacyRows;
 use Core\Privacy\PrivacySubject;
 use Core\Scheduler\TaskContext;
 use Modules\Registration\Repository\RegistrationPrivacyRepository;
@@ -103,7 +101,7 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider
                 'Réponse' => $row['decision'] === 'leaving' ? 'Ne revient pas' : 'Revient',
                 'Commentaire de la famille' => $row['family_comment_encrypted'] === null
                     ? null
-                    : $this->decrypt($row['family_comment_encrypted'], 'registration_reenrollments.family_comment'),
+                    : $this->repository->familyComment($row['family_comment_encrypted']),
                 'Amis souhaités' => implode(', ', $this->repository->friendNamesOf([(int) $row['id']])),
                 'Répondu le' => (string) $row['answered_at'],
             ], $reenrollments)),
@@ -187,20 +185,10 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider
     /** @return list<int> */
     private function requestIdsOf(PrivacySubject $subject): array
     {
-        $encryption = $this->context->encryption;
-
         return $this->repository->requestIdsOf(
             $subject->memberIds(),
-            $subject->emailBlindIndexes($encryption, self::EMAIL_PURPOSE),
-            array_map(
-                static fn(string $key): string => $encryption->blindIndex($key, NameDobKey::BLIND_INDEX_CONTEXT),
-                $subject->nameDobKeys()
-            )
+            $subject->emailBlindIndexes($this->context->encryption, self::EMAIL_PURPOSE),
+            $subject->nameDobKeys()
         );
-    }
-
-    private function decrypt(mixed $value, string $context): ?string
-    {
-        return (new PrivacyRows($this->context->connection->getPdo(), $this->context->encryption))->decrypt($value, $context);
     }
 }
