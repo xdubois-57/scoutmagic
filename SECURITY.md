@@ -284,7 +284,7 @@ All fields identifying a natural person are encrypted (AES-256-GCM) as BLOB:
 
 - **Never in the journal.** `member_note_added` / `_updated` / `_deleted` record `member_id` and `note_id` and nothing else. §11's "no personal data in entries" is the general rule; here even a truncated body or a diff is refused.
 - **Never in an error message or a trace.** `Core\Member\MemberNoteException` is user-facing, so every message it carries is shown verbatim — none of them quotes the note.
-- **Never exported, and never shown to the member or their parents.** `MemberSearchController::export()` must not gain this column even though all its readers are chefs d'unité: an exported file leaves the site's protections, travels by e-mail, lands in a shared folder and outlives whoever produced it.
+- **Never exported, and never shown to the member or their parents.** `MemberSearchController::export()` must not gain this column even though all its readers are chefs d'unité: an exported file leaves the site's protections, travels by e-mail, lands in a shared folder and outlives whoever produced it. The RGPD copy of a person's data (`Core\Privacy\CoreProvider\CorePersonalDataProvider::export()`) says how many notes exist and gives their dates, never their text — it does not even read the body.
 
 There is no blind index on it: nothing searches these notes, and giving them one would create an exact-match oracle over the most sensitive text on the site for no feature anybody asked for.
 

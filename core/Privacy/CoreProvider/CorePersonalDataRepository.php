@@ -266,6 +266,28 @@ class CorePersonalDataRepository
     }
 
     /**
+     * How many rows of $kind point at these files. The `file_id` of
+     * `member_photos`, `member_documents` and `user_account_photos` has no
+     * `ON DELETE` (schema/core.sql): while one of those rows remains, the
+     * `files` row cannot be deleted.
+     *
+     * @param 'member_photos'|'member_documents'|'user_account_photos' $kind
+     * @param list<int> $fileIds
+     */
+    public function countFileReferences(string $kind, array $fileIds): int
+    {
+        if ($fileIds === []) {
+            return 0;
+        }
+        $statement = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM ' . self::TARGETS[$kind][0] . ' WHERE file_id IN (' . self::placeholders($fileIds) . ')'
+        );
+        $statement->execute($fileIds);
+
+        return (int) $statement->fetchColumn();
+    }
+
+    /**
      * The `files` rows themselves — after the rows pointing at them are
      * gone. The files on disk are the engine's, after the commit.
      *
@@ -398,20 +420,25 @@ class CorePersonalDataRepository
     }
 
     /**
+     * The dates of the staff's notes about these members — never their
+     * text. SECURITY.md (« The most sensitive free text the site holds »)
+     * keeps the body out of any copy; whether it is communicated on an
+     * access request is the roadmap's IT-11 to decide, so the body is not
+     * even read here.
+     *
      * @param list<int> $memberIds
-     * @return list<array<string, string|null>>
+     * @return list<array{created_at: string, updated_at: string|null}>
      */
-    public function memberNotes(array $memberIds): array
+    public function memberNoteDates(array $memberIds): array
     {
         $rows = $this->select(
-            'SELECT body, created_at, updated_at FROM member_notes WHERE member_id IN (%s) ORDER BY created_at, id',
+            'SELECT created_at, updated_at FROM member_notes WHERE member_id IN (%s) ORDER BY created_at, id',
             $memberIds
         );
 
-        return array_map(fn(array $row): array => [
-            'body' => $this->decrypt($row['body'], 'member_notes.body'),
+        return array_map(static fn(array $row): array => [
             'created_at' => (string) $row['created_at'],
-            'updated_at' => $row['updated_at'] ?? null,
+            'updated_at' => isset($row['updated_at']) ? (string) $row['updated_at'] : null,
         ], $rows);
     }
 

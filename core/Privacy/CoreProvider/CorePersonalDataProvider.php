@@ -24,7 +24,8 @@ use Core\Scheduler\TaskContext;
 
 /**
  * The core's own answer to the RGPD contract (roadmap IT-02): members,
- * their years, addresses, functions, e-mail addresses, notes, photos and
+ * their years, addresses, functions, e-mail addresses, notes (their dates,
+ * never their text: {@see notesBlock()}), photos and
  * private documents, notifications, accounts, and what an address leaves in
  * the sign-in and mail tables (docs/privacy/inventory.md, section 2).
  *
@@ -167,15 +168,7 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                 'Confirmée le' => $row['confirmed_at'],
                 'Ajoutée le' => $row['created_at'],
             ], $this->repository->memberEmails($members))),
-            new PersonalDataBlock(
-                'Notes internes du staff',
-                array_map(static fn(array $row): array => [
-                    'Note' => $row['body'],
-                    'Écrite le' => $row['created_at'],
-                    'Modifiée le' => $row['updated_at'],
-                ], $this->repository->memberNotes($members)),
-                'Le texte est celui que le Staff d\'unité a écrit.'
-            ),
+            self::notesBlock($this->repository->memberNoteDates($members)),
             new PersonalDataBlock('Notifications', array_map(static fn(array $row): array => [
                 'Titre' => $row['title'],
                 'Texte' => $row['body'],
@@ -338,7 +331,10 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         $emails = $this->repository->emailIndexes($subject->emailAddresses());
         $deleted = 0;
         $files = [];
+        $memberFiles = $this->repository->memberFiles($members);
+        $accountFiles = $this->repository->accountFiles($accounts);
         self::assertParentsGoWhole($plan, $members !== []);
+        $this->assertFilesGoWithWhatPointsAtThem($plan, $memberFiles, $accountFiles);
 
         foreach (array_keys(self::MEMBER_ROWS) as $kind) {
             if ($kind === 'member_photos' || $kind === 'member_documents') {
@@ -347,7 +343,6 @@ final class CorePersonalDataProvider implements PersonalDataProvider
             $deleted += $this->deleteIfCovered($plan, $kind, $members);
         }
 
-        $memberFiles = $this->repository->memberFiles($members);
         $deleted += $this->deleteIfCovered($plan, 'member_photos', $members);
         $deleted += $this->deleteIfCovered($plan, 'member_documents', $members);
         if ($plan->covers('member_files')) {
@@ -364,7 +359,6 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         if ($plan->covers('account_notifications')) {
             $deleted += $this->repository->deleteAccountNotifications($accounts, $members);
         }
-        $accountFiles = $this->repository->accountFiles($accounts);
         $deleted += $this->deleteIfCovered($plan, 'user_account_photos', $accounts);
         if ($plan->covers('account_files')) {
             $deleted += $this->repository->deleteFileRows(array_column($accountFiles, 'id'));
@@ -424,6 +418,67 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                 throw new \LogicException("A plan that erases {$kind} must also erase their files ({$files}).");
             }
         }
+    }
+
+    /**
+     * The other direction of the last check of {@see assertParentsGoWhole()}:
+     * refuse, before the first delete, a plan that erases the files and
+     * keeps a photo or document row still pointing at one of them. Their
+     * `file_id` has no `ON DELETE` (schema/core.sql), so the `DELETE FROM
+     * files` would fail half-way with a database error instead of a refusal.
+     *
+     * Only rows that really point at those files count: a member with no
+     * photo and no document, or whose only file is a replaced photo
+     * (`owner_type = 'member_photo'`, with no `member_photos` row left
+     * pointing at it), may still have their files erased alone.
+     *
+     * @param list<array{id: int, relative_path: string, encrypted: bool, mime_type: string, label: string}> $memberFiles
+     * @param list<array{id: int, relative_path: string, encrypted: bool, mime_type: string, label: string}> $accountFiles
+     */
+    private function assertFilesGoWithWhatPointsAtThem(ErasurePlan $plan, array $memberFiles, array $accountFiles): void
+    {
+        $references = [
+            'member_files' => [array_column($memberFiles, 'id'), ['member_photos', 'member_documents']],
+            'account_files' => [array_column($accountFiles, 'id'), ['user_account_photos']],
+        ];
+        foreach ($references as $files => [$fileIds, $kinds]) {
+            if (!$plan->covers($files)) {
+                continue;
+            }
+            foreach ($kinds as $kind) {
+                if (!$plan->covers($kind) && $this->repository->countFileReferences($kind, $fileIds) > 0) {
+                    throw new \LogicException(
+                        "A plan that erases {$files} must also erase the {$kind} rows pointing at them."
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * The staff's notes, said to exist without their text: SECURITY.md keeps
+     * the body out of any copy, and whether it is communicated on an access
+     * request is the roadmap's IT-11 to decide (docs/chantiers/CHANTIER-rgpd.md).
+     *
+     * @param list<array{created_at: string, updated_at: string|null}> $notes
+     */
+    private static function notesBlock(array $notes): PersonalDataBlock
+    {
+        $records = [];
+        foreach ($notes as $index => $note) {
+            $records[] = [
+                'Note n°' => $index + 1,
+                'Écrite le' => $note['created_at'],
+                'Modifiée le' => $note['updated_at'],
+            ];
+        }
+
+        return new PersonalDataBlock(
+            'Notes internes du staff',
+            $records,
+            'Nombre de notes : ' . count($notes) . '. Le contenu des notes écrites par le Staff d\'unité n\'est pas '
+                . 'joint à cette copie : sa communication se décide lors de la demande d\'accès.'
+        );
     }
 
     /**

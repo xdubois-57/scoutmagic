@@ -41,8 +41,9 @@ use Core\Scheduler\TaskContext;
  *
  * Nothing here is silent: a declared class that is missing, does not
  * implement its interface, throws when loaded, built or asked its module id,
- * or answers under another module id, and a manifest that cannot be read,
- * each become a
+ * or answers under another module id, a manifest that cannot be read, and a
+ * module source that throws while listing the modules (the module registry
+ * table unreadable, say), each become a
  * {@see ProviderFailure}. The core's own providers pass through the same
  * boundary, whether injected or built here.
  *
@@ -77,6 +78,9 @@ final class PrivacyProviderRegistry
 
     /** @var list<ModulePrivacyEntry>|null */
     private ?array $entries = null;
+
+    /** Set when the module source threw while listing the modules. */
+    private ?ProviderFailure $entriesFailure = null;
 
     /**
      * @param ModulePrivacySource|null $source null only for a context built
@@ -207,11 +211,27 @@ final class PrivacyProviderRegistry
         return $this->moduleNames[$moduleId] ?? $moduleId;
     }
 
-    /** @return list<ModulePrivacyEntry> */
+    /**
+     * The modules' entries, sorted. A source that throws is a failure of the
+     * whole module list ({@see sourceFailures()}), never an exception: the
+     * core still answers, and the report says it is the only one that did.
+     *
+     * @return list<ModulePrivacyEntry>
+     */
     private function entries(): array
     {
         if ($this->entries === null) {
-            $this->entries = $this->source?->modulePrivacyEntries() ?? [];
+            try {
+                $this->entries = $this->source?->modulePrivacyEntries() ?? [];
+            } catch (\Throwable $e) {
+                $this->entries = [];
+                $this->entriesFailure = new ProviderFailure(
+                    '*',
+                    'Modules',
+                    ProviderFailure::NO_MODULE_SOURCE,
+                    $e::class
+                );
+            }
             usort(
                 $this->entries,
                 static fn(ModulePrivacyEntry $a, ModulePrivacyEntry $b): int => $a->moduleId <=> $b->moduleId
@@ -229,9 +249,19 @@ final class PrivacyProviderRegistry
         return new ProviderFailure($entry->moduleId, $entry->moduleName, ProviderFailure::UNREADABLE_MANIFEST);
     }
 
-    /** @return list<ProviderFailure> */
+    /**
+     * No source at all, or one that threw while listing the modules: either
+     * way, only the core answered.
+     *
+     * @return list<ProviderFailure>
+     */
     private function sourceFailures(): array
     {
+        $this->entries();
+        if ($this->entriesFailure !== null) {
+            return [$this->entriesFailure];
+        }
+
         return $this->source === null
             ? [new ProviderFailure('*', 'Modules', ProviderFailure::NO_MODULE_SOURCE)]
             : [];

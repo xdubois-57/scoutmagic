@@ -209,6 +209,31 @@ final class PrivacyOrchestratorTest extends TestCase
         $this->assertFalse($orchestrator->processings()->isComplete());
     }
 
+    public function testAModuleSourceThatThrowsLeavesTheCoreAnsweringAndEveryReportIncomplete(): void
+    {
+        $orchestrator = new PrivacyOrchestrator(
+            new PrivacyProviderRegistry(new ThrowingPrivacySource(), $this->context, null, new SilentCoreProvider()),
+            $this->context->settings
+        );
+        $subject = new PrivacySubject([1]);
+
+        $export = $orchestrator->export($subject);
+        $preview = $orchestrator->erasurePreview($subject, self::context());
+        $overview = $orchestrator->processings();
+
+        foreach ([$export, $preview, $overview] as $report) {
+            $this->assertFalse($report->isComplete());
+            $this->assertCount(1, $report->failures);
+            $this->assertSame(ProviderFailure::NO_MODULE_SOURCE, $report->failures[0]->reason);
+            $this->assertSame(\PDOException::class, $report->failures[0]->errorClass);
+        }
+        // The silent core previews nothing, so only the export and the
+        // overview have a core entry to show that it still answered.
+        $this->assertSame(['core'], array_map(static fn($m) => $m->moduleId, $export->modules));
+        $this->assertSame(['core'], array_map(static fn($m) => $m->moduleId, $overview->modules));
+        $this->assertSame('1', $export->modules[0]->export->blocks[0]->records[0]['Identifiant Desk']);
+    }
+
     public function testTheTaskContextWithoutASourceGivesAnOrchestratorThatSaysSo(): void
     {
         $this->assertSame($this->context->privacy(), $this->context->privacy());
@@ -444,6 +469,15 @@ final class FixedPrivacySource implements ModulePrivacySource
     public function modulePrivacyEntries(): array
     {
         return $this->entries;
+    }
+}
+
+/** A module list that cannot be read: the module registry table, say. */
+final class ThrowingPrivacySource implements ModulePrivacySource
+{
+    public function modulePrivacyEntries(): array
+    {
+        throw new \PDOException('SQLSTATE[42S02]: module_registry is gone');
     }
 }
 

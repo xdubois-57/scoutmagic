@@ -88,8 +88,36 @@ final class CorePersonalDataOnMysqlTest extends TestCase
         $this->assertSame(['Fiche de membre', 'Années scoutes', 'Adresses', 'Notes internes du staff'], $titles);
         $this->assertSame('Léa', $export->blocks[1]->records[0]['Prénom']);
         $this->assertSame('Rue des Tilleuls', $export->blocks[2]->records[0]['Rue']);
-        $this->assertSame('Allergique aux arachides', $export->blocks[3]->records[0]['Note']);
         $this->assertSame(['members/photos/lea.jpg'], array_map(static fn($f) => $f->relativePath, $export->files));
+    }
+
+    public function testTheExportSaysTheStaffNotesExistWithTheirDatesButNeverTheirText(): void
+    {
+        $member = $this->member('DESK-1', 'Dupont', 'Léa', '2014-03-02', null);
+        $this->note($member, 'Allergique aux arachides');
+        $this->note($member, 'Parents séparés, prévenir les deux');
+        $this->pdo->prepare(
+            "UPDATE member_notes SET created_at = '2026-10-01 09:00:00', updated_at = '2026-10-03 18:30:00'
+             WHERE member_id = ? ORDER BY id LIMIT 1"
+        )->execute([$member]);
+
+        $export = $this->provider()->export(new PrivacySubject([$member]));
+
+        $notes = null;
+        foreach ($export->blocks as $block) {
+            if ($block->title === 'Notes internes du staff') {
+                $notes = $block;
+            }
+        }
+        $this->assertNotNull($notes);
+        $this->assertCount(2, $notes->records);
+        $this->assertSame('2026-10-01 09:00:00', $notes->records[0]['Écrite le']);
+        $this->assertSame('2026-10-03 18:30:00', $notes->records[0]['Modifiée le']);
+        $this->assertStringContainsString('Nombre de notes : 2.', (string) $notes->note);
+        $this->assertStringContainsString('n\'est pas joint à cette copie', (string) $notes->note);
+        $copy = json_encode([$export->blocks, $export->files], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $this->assertStringNotContainsString('arachides', $copy);
+        $this->assertStringNotContainsString('séparés', $copy);
     }
 
     public function testThePreviewWritesNothingAndSaysWhatItKeeps(): void
@@ -434,6 +462,66 @@ final class CorePersonalDataOnMysqlTest extends TestCase
 
         $this->assertSame(1, $this->countWhere('member_photos', 'member_id = ?', [$member]));
         $this->assertSame(1, $this->countWhere('user_account_photos', 'user_account_id = ?', [$account]));
+    }
+
+    public function testAPlanThatErasesTheFilesButKeepsARowPointingAtThemIsRefusedBeforeAnythingIsDeleted(): void
+    {
+        $member = $this->member('DESK-1', 'Dupont', 'Léa', '2014-03-02', null);
+        $this->photo($member, 'members/photos/lea.jpg');
+        $this->document($member, 'members/documents/lea.pdf');
+        $account = $this->account('parent@example.org');
+        $photo = $this->file('accounts/parent.jpg', null);
+        $this->pdo->prepare('INSERT INTO user_account_photos (user_account_id, file_id) VALUES (?, ?)')->execute([$account, $photo]);
+        $subject = new PrivacySubject([$member], [$account]);
+        $preview = $this->provider()->erasurePreview($subject, self::context());
+        $filesBefore = $this->countWhere('files', '1 = ?', [1]);
+
+        $plans = [
+            'member_photos' => ['member_files', 'member_documents'],
+            'member_documents' => ['member_files', 'member_photos'],
+            'user_account_photos' => ['account_files'],
+        ];
+        foreach ($plans as $kept => $approved) {
+            $plan = new ErasurePlan('core', array_values(array_filter(
+                $preview->lines,
+                static fn($line) => in_array($line->key, $approved, true)
+            )));
+            try {
+                $this->provider()->erase($subject, $plan, self::context());
+                $this->fail("The files would have gone with {$kept} still pointing at them.");
+            } catch (\LogicException $e) {
+                $this->assertStringContainsString($kept, $e->getMessage());
+            }
+        }
+
+        $this->assertSame($filesBefore, $this->countWhere('files', '1 = ?', [1]));
+        $this->assertSame(1, $this->countWhere('member_photos', 'member_id = ?', [$member]));
+        $this->assertSame(1, $this->countWhere('member_documents', 'member_id = ?', [$member]));
+        $this->assertSame(1, $this->countWhere('user_account_photos', 'user_account_id = ?', [$account]));
+    }
+
+    public function testAPlanOfFilesAloneIsAcceptedWhenNoPhotoOrDocumentRowPointsAtThem(): void
+    {
+        $member = $this->member('DESK-1', 'Dupont', 'Léa', '2014-03-02', null);
+        $replaced = $this->file('members/photos/lea-2025.jpg', null);
+        $this->pdo->prepare("UPDATE files SET owner_type = 'member_photo', owner_id = ? WHERE id = ?")
+            ->execute([$member, $replaced]);
+        $owned = $this->file('members/other/lea.pdf', $member);
+        $subject = new PrivacySubject([$member]);
+        $preview = $this->provider()->erasurePreview($subject, self::context());
+        $this->assertSame(2, self::line($preview, 'member_files'));
+        $plan = new ErasurePlan('core', array_values(array_filter(
+            $preview->lines,
+            static fn($line) => $line->key === 'member_files'
+        )));
+
+        $this->pdo->beginTransaction();
+        $result = $this->provider()->erase($subject, $plan, self::context());
+        $this->pdo->commit();
+
+        $this->assertSame(2, $result->deleted);
+        $this->assertSame(0, $this->countWhere('files', 'id IN (?, ?)', [$replaced, $owned]));
+        $this->assertSame(1, $this->countWhere('members', 'id = ?', [$member]));
     }
 
     public function testANotificationAboutTheMemberSentToTheirOwnAccountIsCountedOnce(): void

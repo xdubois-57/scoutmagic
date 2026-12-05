@@ -307,6 +307,8 @@ Le contrat est dans `core/Privacy/`, tel que D4 l'a fixé :
   `security_alert_slots`). Il garde, en le disant, les fichiers d'import Desk et le journal (D6),
   dont l'aperçu dit qu'il garde l'adresse IP. Un plan qui efface une fiche ou un compte sans ce
   qui en dépend par cascade est refusé. Il doit être effacé **en dernier**.
+  Les notes internes du staff n'y figurent que par leur nombre et leurs dates, jamais par leur
+  texte : la communication de ce texte sur demande d'accès reste à trancher à l'IT-11.
 - **Le sujet** se résout depuis une fiche (fiches absorbées comprises, clés nom + naissance, sans
   adresse : celle d'un enfant est souvent celle d'un parent), un compte ou une adresse
   (`PrivacySubjectResolver`).
