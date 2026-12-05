@@ -3,6 +3,10 @@
   "name": "Trombinoscope",
   "description": "Les animateurs de chaque section, en photo.",
   "version": "1.4.0",
+  "privacy": {
+    "declarations": "Modules\\Trombinoscope\\Privacy\\TrombinoscopeProcessingDeclarations",
+    "data_provider": "Modules\\Trombinoscope\\Privacy\\TrombinoscopePersonalDataProvider"
+  },
   "enabled_by_default": true,
   "routes": [
     {

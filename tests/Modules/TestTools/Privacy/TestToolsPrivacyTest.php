@@ -1,0 +1,84 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Tests\Modules\TestTools\Privacy;
+
+use Core\Privacy\PrivacySubject;
+use Core\Security\EncryptionService;
+use Modules\TestTools\Privacy\TestToolsPersonalDataProvider;
+use Modules\TestTools\Privacy\TestToolsProcessingDeclarations;
+use PHPUnit\Framework\Attributes\Group;
+use Tests\Support\Privacy\ModulePrivacyTestCase;
+
+/**
+ * The mail sandbox's answer to the RGPD contract (chantier #1672, IT-03):
+ * every captured message addressed to the person goes, with its files.
+ */
+#[Group('database')]
+final class TestToolsPrivacyTest extends ModulePrivacyTestCase
+{
+    public function testTheDeclarationIsComplete(): void
+    {
+        $this->assertDeclarationsAreComplete('test_tools', new TestToolsProcessingDeclarations(), new TestToolsPersonalDataProvider($this->context));
+    }
+
+    public function testOneRecipientsMessagesAreReturnedAndNotAnothers(): void
+    {
+        $this->captured('parent@example.org', 'Votre inscription');
+        $this->captured('autre@example.org', 'Rappel');
+
+        $export = (new TestToolsPersonalDataProvider($this->context))->export(new PrivacySubject([], [], ['Parent@example.org']));
+
+        $this->assertSame(['Votre inscription'], array_column(self::block($export, 'Courriels de test retenus avant envoi')->records, 'Objet'));
+    }
+
+    public function testThePreviewCountsAndTheErasureDeletesTheMessagesWithTheirFiles(): void
+    {
+        $mime = $this->file('test_tools/1.eml');
+        $attachment = $this->file('test_tools/1-piece.pdf');
+        $email = $this->captured('parent@example.org', 'Votre inscription', $mime);
+        $this->pdo->prepare(
+            "INSERT INTO captured_email_attachments (captured_email_id, file_name, mime_type, file_id) VALUES (?, 'piece.pdf', 'application/pdf', ?)"
+        )->execute([$email, $attachment]);
+        $this->captured('parent@example.org', 'Rappel');
+        $kept = $this->captured('autre@example.org', 'Rappel');
+        $subject = new PrivacySubject([], [], ['parent@example.org']);
+        $provider = new TestToolsPersonalDataProvider($this->context);
+
+        $preview = $provider->erasurePreview($subject, self::erasureContext());
+        $this->assertSame(2, self::lineCount($preview, 'captured_emails'));
+        $this->assertCount(2, $preview->files);
+
+        $result = $this->eraseAsPreviewed($provider, $subject);
+
+        $this->assertSame(2, $result->deleted);
+        $this->assertSame(
+            ['test_tools/1.eml', 'test_tools/1-piece.pdf'],
+            array_map(static fn($file): string => $file->relativePath, $result->filesToDelete)
+        );
+        $this->assertSame(0, $this->countWhere('captured_email_attachments', 'captured_email_id = ?', [$email]));
+        $this->assertSame(0, $this->countWhere('files', 'id IN (?, ?)', [$mime, $attachment]));
+        $this->assertSame(1, $this->countWhere('captured_emails', 'id = ?', [$kept]));
+    }
+
+    private function captured(string $recipient, string $subject, ?int $mimeFile = null): int
+    {
+        $normalized = EncryptionService::normalizeEmailForIndex($recipient);
+        $this->pdo->prepare(
+            "INSERT INTO captured_emails (subject, recipient, recipient_blind_index, from_address, mime_file_id)
+             VALUES (?, ?, ?, 'site@example.org', ?)"
+        )->execute([
+            $subject,
+            $this->encryption->encrypt($recipient, 'captured_emails.recipient'),
+            $this->encryption->blindIndex($normalized, 'email'),
+            $mimeFile,
+        ]);
+
+        return (int) $this->pdo->lastInsertId();
+    }
+}

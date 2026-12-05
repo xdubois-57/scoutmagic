@@ -3,6 +3,9 @@
   "name": "Intelligence artificielle",
   "description": "Fournisseur d'IA utilisé par d'autres modules.",
   "version": "1.4.0",
+  "privacy": {
+    "declarations": "Modules\\LlmConnector\\Privacy\\LlmConnectorProcessingDeclarations"
+  },
   "routes": [
     {
       "path": "/config/llm",

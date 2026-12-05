@@ -167,13 +167,21 @@ abstract class ModulePrivacyTestCase extends TestCase
         self::fail("No export block « {$title} ».");
     }
 
-    /** Erase with every line of the preview approved, inside a transaction the test commits. */
-    protected function eraseAsPreviewed(PersonalDataProvider $provider, \Core\Privacy\PrivacySubject $subject): \Core\Privacy\ErasureResult
-    {
-        $preview = $provider->erasurePreview($subject, self::erasureContext());
+    /**
+     * Erase with every line of the preview approved, inside a transaction
+     * the test commits — under $context when the test gives one (the
+     * references other modules delete), the default one otherwise.
+     */
+    protected function eraseAsPreviewed(
+        PersonalDataProvider $provider,
+        \Core\Privacy\PrivacySubject $subject,
+        ?ErasureContext $context = null
+    ): \Core\Privacy\ErasureResult {
+        $context ??= self::erasureContext();
+        $preview = $provider->erasurePreview($subject, $context);
         $this->pdo->beginTransaction();
         try {
-            $result = $provider->erase($subject, ErasurePlan::approve($provider->moduleId(), $preview), self::erasureContext());
+            $result = $provider->erase($subject, ErasurePlan::approve($provider->moduleId(), $preview), $context);
             $this->pdo->commit();
         } catch (\Throwable $e) {
             $this->pdo->rollBack();
