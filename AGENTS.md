@@ -222,21 +222,29 @@ journal.
 - When adding, removing, or modifying any cookie anywhere in the codebase, you **must** verify that the declaration is updated accordingly. The cookie preferences page and the consent banner will then reflect the change automatically.
 - Never set a non-essential cookie without first checking `CookieConsentService::isAllowed($category)`.
 
-## RGPD page maintenance
+## RGPD — documenting what the site processes
 
-The default RGPD content is defined in `Core\View\RgpdContentService::getDefaultContent()`. It must be kept in sync with the actual data processing performed by the codebase. Specifically:
+What the site processes is written in three places, each with its own job (ARCHITECTURE.md §8.7ter):
 
-- When adding a new data field to any table that stores personal data → update the "Données collectées" section.
-- When adding a new cookie → the cookie list is generated dynamically from declarations (see Cookie consent above).
-- When adding a new module that processes personal data → update the AI prompt in `RgpdContentService::buildSystemPrompt()` to describe the module's data processing.
-- When adding a new external service integration (API, email relay, etc.) → update the "Sous-traitants" section of the default content, **and declare it through the `Core\Module\SubProcessorProvider` hook** (see `docs/module-development.md` § Declaring your sub-processors): a module whose configuration can engage an external processor implements the hook, inspecting its REAL configuration and answering only what is effectively active — that is what feeds the AI generation prompt's sub-processor facts, so the generated document states what is actually configured rather than what somebody once updated by hand. This includes a module that only *optionally* sends data to an external service via another module's public API (e.g. a module calling `llm_connector` — see §7.5 of `ARCHITECTURE.md`): the AI provider(s) reachable through it are still a real sous-traitant relationship whenever that path is exercised, regardless of which module initiated the call — and it is the *providing* module (`llm_connector`) that declares them, once, for every consumer.
-- When changing data retention logic → update the "Durée de conservation" section.
+- **The declarations** are the facts: purpose, data subjects, data, source, recipients, legal basis, retention. A module declares them in code (`Core\Privacy\ProcessingDeclarationProvider`, under its `module.json` `privacy` key — see `docs/module-development.md` § Declaring your processing); the core in `Core\Privacy\CoreProvider\CoreProcessingDeclarations`. They are the only source of these facts.
+- **The notice** is the public page, `Core\Privacy\Notice\PrivacyNotice`, rendered by `Core\View\RgpdContentService::getDefaultContent()`. It is a template the site fills — unit, contact, delegate, active modules, real sub-processors, durations read from the declarations — and it stays under 1 500 words with every module active (`PrivacyNoticeTest`).
+- **The detail** is in the repository, in French: `modules/<id>/PRIVACY.md` for a module, `docs/privacy/core.md` for the core, `docs/privacy/README.md` as the index the notice links to at the installed version.
 
-This is not optional. A PR that adds personal data processing without updating the RGPD documentation is incomplete.
+So, in the same change:
+
+- **New personal data, a new purpose or a changed retention** → update the module's declaration. A duration is a `RetentionRule` naming the setting the purge reads, never a figure typed in prose; the notice reads it from there.
+- **Something to explain** — how a flow works, why a choice was made — → the module's `PRIVACY.md` (create it, and return its path from `privacyDocument()`, if the module has none). A test that guards a promise of the documentation reads that file.
+- **A new kind of data, purpose or recipient that the notice does not cover yet** → a line in `PrivacyNotice`, shown only while its module is enabled, and a test. Nothing else changes the notice: it does not grow with every feature.
+- **A new external service** (API, mail relay, storage, anything outside the hosting network) → declare it through the `Core\Module\SubProcessorProvider` hook (see `docs/module-development.md` § Declaring your sub-processors), inspecting the REAL configuration and answering only what is effectively active, with `transfersOutsideEea` true unless every region of the provider is inside the European Economic Area. The notice lists it among the recipients and deduces its transfers paragraph from that flag; the AI generation reads the same list. A module that only *optionally* reaches a service through another module's public API (e.g. a module calling `llm_connector` — see §7.5 of `ARCHITECTURE.md`) is covered by the *providing* module's declaration, once, for every consumer.
+- **A new cookie** → the cookie list is generated from declarations (see Cookie consent above).
+
+The AI generation prompt (`RgpdContentService::buildSystemPrompt()`) starts from the rendered notice and the declared sub-processors, under about ten general rules. Never add a rule for one module: what a module does belongs in its declaration or its `PRIVACY.md`.
+
+This is not optional. A PR that adds personal data processing without updating its declaration — and its `PRIVACY.md` when there is something to explain — is incomplete.
 
 ## Pipeline documentation maintenance
 
-`docs/quality-pipeline.md` is the map of everything between a change and production: the test layers and what each is blind to, the CI jobs, the AI reviewers, `scripts/release.sh`'s gates, and the GitHub configuration that lives outside this repository. It is kept current the same way the RGPD content above is — as part of the change, not afterwards.
+`docs/quality-pipeline.md` is the map of everything between a change and production: the test layers and what each is blind to, the CI jobs, the AI reviewers, `scripts/release.sh`'s gates, and the GitHub configuration that lives outside this repository. It is kept current the same way the RGPD documentation above is — as part of the change, not afterwards.
 
 Update it in the same PR when you:
 
@@ -423,8 +431,7 @@ fails until it does.
 
 ## RGPD — a new outbound flow is a documentation change
 
-Any new feature that sends data to a third party — an API call, a mail relay, a usage report, anything leaving the hosting network — requires updating `Core\View\RgpdContentService`'s default content **and** its AI system prompt in the same change, exactly as § RGPD page maintenance already requires for a new sub-processor. This holds even when the data is aggregated and carries no personal data: the site's own URL leaving the installation is a fact the RGPD page has to state (ARCHITECTURE.md §8.47), and describing it as "anonymous" when it isn't would be worse than not mentioning it at all.
-
+Any new feature that sends data to a third party — an API call, a mail relay, a usage report, anything leaving the hosting network — is declared in the same change, exactly as § RGPD — documenting what the site processes requires for a new sub-processor: through `Core\Module\SubProcessorProvider` when a configuration engages a processor (the core's own are in `Core\Privacy\Notice\CoreSubProcessors`), and explained in the `PRIVACY.md` of the module that sends it (`docs/privacy/core.md` for the core). This holds even when the data is aggregated and carries no personal data: the site's own URL leaving the installation is a fact the documentation has to state (ARCHITECTURE.md §8.47), and describing it as "anonymous" when it isn't would be worse than not mentioning it at all.
 ## Display name convention
 
 Everywhere a member name is shown: `totem ?? first_name`. Use `{{ member|display_name }}` Twig filter (`Core\View\MemberNameFilterExtension`, with `full_name` and `display_name_full` beside it). Never hardcode the logic, and never re-implement it in a test — see § Tests.

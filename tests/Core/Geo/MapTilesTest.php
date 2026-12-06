@@ -54,14 +54,14 @@ final class MapTilesTest extends TestCase
         }
     }
 
-    public function testTheRgpdPageNamesTheTileAndGeocodingProvider(): void
+    public function testThePrivacyDocumentNamesTheTileAndGeocodingProvider(): void
     {
-        $rgpd = (string) file_get_contents(self::root() . '/core/View/rgpd_default.html');
+        $rgpd = (string) file_get_contents(self::root() . self::PRIVACY_DOCUMENT);
 
         $this->assertStringContainsString(
             MapTiles::PROVIDER_NAME,
             $rgpd,
-            'The map hands a third party the IP of every chief who opens it; the RGPD page must say so.'
+            'The map hands a third party the IP of every chief who opens it; the documentation must say so.'
         );
         $this->assertStringContainsString('Nominatim', $rgpd);
     }
@@ -71,20 +71,6 @@ final class MapTilesTest extends TestCase
         $service = (string) file_get_contents(self::root() . '/core/Geo/GeocodingService.php');
 
         $this->assertStringContainsString(MapTiles::GEOCODER_ORIGIN . '/', $service);
-    }
-
-    public function testTheRgpdPromptTellsTheModelWhatToDoWhenTheModuleIsOff(): void
-    {
-        $prompt = (string) preg_replace(
-            '/\s+/u',
-            ' ',
-            (string) file_get_contents(self::root() . '/core/View/RgpdContentService.php')
-        );
-
-        // Without this rule the generated policy keeps naming a
-        // subprocessor an installation without the module never contacts.
-        $this->assertStringContainsString('module camps', $prompt);
-        $this->assertStringContainsString("Fond de carte et géocodage", $prompt);
     }
 
     public function testLeafletIsVendoredRatherThanLoadedFromACdn(): void
@@ -103,14 +89,14 @@ final class MapTilesTest extends TestCase
         $this->assertStringNotContainsString('cdn.jsdelivr', $list);
     }
 
-    public function testTheRgpdPageDescribesAMapThatIsOpenBeforeAnybodyAsksOnAWideScreen(): void
+    public function testThePrivacyDocumentDescribesAMapThatIsOpenBeforeAnybodyAsksOnAWideScreen(): void
     {
         // The map used to be collapsed by default everywhere and the policy
         // said so, in those words. On a wide screen the tiles are now
         // fetched on load, and a sentence still promising the opposite is
         // not merely stale: it tells a reader their IP does not leave
         // unless they ask for a map, which on that screen is false.
-        $rgpd = (string) file_get_contents(self::root() . '/core/View/rgpd_default.html');
+        $rgpd = (string) file_get_contents(self::root() . self::PRIVACY_DOCUMENT);
 
         $this->assertStringContainsString(
             'dépliée par défaut sur un grand écran',
@@ -124,17 +110,25 @@ final class MapTilesTest extends TestCase
         );
     }
 
-    public function testTheRgpdPageAlsoDescribesTheNarrowScreenWhereNothingIsFetched(): void
+    public function testThePrivacyDocumentAlsoDescribesTheNarrowScreenWhereNothingIsFetched(): void
     {
         // The other half, and it must not be left out either: a phone
         // requests no tile at all until its reader opens the map. Saying
         // only « dépliée par défaut » would now overstate what leaves a
         // phone, which is the same failure in the other direction.
-        $rgpd = (string) file_get_contents(self::root() . '/core/View/rgpd_default.html');
+        $rgpd = (string) file_get_contents(self::root() . self::PRIVACY_DOCUMENT);
 
         $this->assertStringContainsString('repliée par défaut', $rgpd);
         $this->assertStringContainsString('aucune tuile', $rgpd);
     }
+
+    /**
+     * Where the map and its provider are described since IT-05 of the RGPD
+     * chantier moved the former default page into the repository. The
+     * prompt rule that kept the paragraph went with the prompt's
+     * per-module rules (#616).
+     */
+    private const PRIVACY_DOCUMENT = '/modules/camps/PRIVACY.md';
 
     private static function root(): string
     {

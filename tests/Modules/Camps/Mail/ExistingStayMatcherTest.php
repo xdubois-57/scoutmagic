@@ -196,39 +196,33 @@ class ExistingStayMatcherTest extends TestCase
 
     /**
      * A message attached to a stay by its period is a new treatment, and
-     * the policy is where a reader finds out it happens.
-     *
-     * Two documents, because a unit that regenerates its policy from the
-     * prompt would otherwise silently lose the paragraph the shipped one
-     * carries — the failure this repository has already had once, with the
-     * map's own default.
+     * the privacy documentation is where a reader finds out it happens —
+     * `modules/inbound_mail/PRIVACY.md` since IT-05 of the RGPD chantier
+     * moved the former default page there. The prompt that used to carry
+     * the same paragraph no longer carries any module's (#616).
      *
      * The label is read out of the enum rather than written here twice: a
      * test that hardcodes it goes on passing after a rename on one side,
      * which is the whole failure it exists for.
      */
-    public function testTheRgpdPageAndItsPromptBothDescribeThisReading(): void
+    public function testThePrivacyDocumentDescribesThisReading(): void
     {
-        $root = dirname(__DIR__, 4);
-        $page = (string) file_get_contents($root . '/core/View/rgpd_default.html');
-        $prompt = (string) preg_replace(
+        $text = (string) preg_replace(
             '/\s+/u',
             ' ',
-            (string) file_get_contents($root . '/core/View/RgpdContentService.php')
+            (string) file_get_contents(dirname(__DIR__, 4) . '/modules/inbound_mail/PRIVACY.md')
         );
 
-        foreach (['page' => $page, 'prompt' => $prompt] as $where => $text) {
-            $this->assertStringContainsString(
-                'Rattachement à un séjour déjà connu',
-                $text,
-                "the RGPD {$where} does not describe attaching a message to a stay by its period"
-            );
-            $this->assertStringContainsString(
-                \Modules\InboundMail\Api\LinkOrigin::PERIOD->label(),
-                $text,
-                "the RGPD {$where} does not name the origin a reader sees on the screen"
-            );
-        }
+        $this->assertStringContainsString(
+            'Rattachement à un séjour déjà connu',
+            $text,
+            'the privacy documentation does not describe attaching a message to a stay by its period'
+        );
+        $this->assertStringContainsString(
+            \Modules\InboundMail\Api\LinkOrigin::PERIOD->label(),
+            $text,
+            'the privacy documentation does not name the origin a reader sees on the screen'
+        );
     }
 
     private function matcher(?JournalService $journal = null): ExistingStayMatcher

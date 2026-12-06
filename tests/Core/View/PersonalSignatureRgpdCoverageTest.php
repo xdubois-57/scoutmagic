@@ -9,44 +9,33 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The personal signature an account may keep (issue #926) is personal data
- * held without limit until its owner removes it, so both the default RGPD
- * notice and the generation prompt say what is kept, on what basis, and
- * when it goes (AGENTS.md § RGPD page maintenance; ticket §6c).
+ * held without limit until its owner removes it, so the core's privacy
+ * documentation (`docs/privacy/core.md`, where IT-05 of the RGPD chantier
+ * moved the former default notice) says what is kept, on what basis, and
+ * when it goes (AGENTS.md § RGPD — documenting what the site processes;
+ * ticket §6c). The short notice names it among what is optional. The
+ * prompt's rule 37, which repeated it, went with the prompt's per-feature
+ * rules (#616).
  */
 final class PersonalSignatureRgpdCoverageTest extends TestCase
 {
-    private const NOTICE = 'core/View/rgpd_default.html';
-    private const PROMPT = 'core/View/RgpdContentService.php';
+    private const NOTICE = 'docs/privacy/core.md';
 
-    /**
-     * The file with its line breaks folded to spaces: the prompt is wrapped
-     * at 120 columns, and a fact must not depend on where a line ends.
-     */
     private static function read(string $path): string
     {
-        return (string) preg_replace('/\s+/', ' ', (string) file_get_contents(dirname(__DIR__, 3) . '/' . $path));
+        return (string) file_get_contents(dirname(__DIR__, 3) . '/' . $path);
     }
 
     /**
      * Only the text that speaks of the personal signature, so a fact found
      * elsewhere in the document — « consentement » is in many paragraphs —
-     * cannot stand in for it: on the page, the list items that name it;
-     * in the prompt, rule 37 up to the next rule.
+     * cannot stand in for it: the list items that name it, one line each.
      */
     private static function disclosure(string $path): string
     {
-        $content = self::read($path);
-        if ($path === self::NOTICE) {
-            preg_match_all('#<li><strong>Signature personnelle</strong>.*?</li>#s', $content, $items);
+        preg_match_all('/^- \*\*Signature personnelle\*\*.*$/mu', self::read($path), $items);
 
-            return implode(' ', $items[0]);
-        }
-
-        // Rule 37 is the last one today: the heredoc's end closes it too.
-        $rule = (string) strstr((string) strstr($content, '37. **Signature personnelle'), 'PROMPT;', true);
-        $end = preg_match('/ 38\. \*\*/', $rule, $next, PREG_OFFSET_CAPTURE) === 1 ? $next[0][1] : null;
-
-        return $end !== null ? substr($rule, 0, $end) : $rule;
+        return (string) preg_replace('/\s+/', ' ', implode(' ', $items[0]));
     }
 
     /**
@@ -70,23 +59,20 @@ final class PersonalSignatureRgpdCoverageTest extends TestCase
      * @param list<string> $needles
      */
     #[DataProvider('factProvider')]
-    public function testBothDocumentsCarryTheFact(array $needles): void
+    public function testTheDocumentCarriesTheFact(array $needles): void
     {
-        foreach ([self::NOTICE, self::PROMPT] as $path) {
-            $content = self::disclosure($path);
-            foreach ($needles as $needle) {
-                // A needle may name alternatives (« votre compte » on the
-                // page, « le compte » in the prompt), separated by « | ».
-                $found = array_filter(
-                    explode('|', $needle),
-                    static fn (string $one): bool => mb_stripos($content, $one) !== false
-                );
-                $this->assertNotSame(
-                    [],
-                    $found,
-                    $path . ' no longer says « ' . $needle . ' » about the personal signature.'
-                );
-            }
+        $content = self::disclosure(self::NOTICE);
+        foreach ($needles as $needle) {
+            // A needle may name alternatives, separated by « | ».
+            $found = array_filter(
+                explode('|', $needle),
+                static fn (string $one): bool => mb_stripos($content, $one) !== false
+            );
+            $this->assertNotSame(
+                [],
+                $found,
+                self::NOTICE . ' no longer says « ' . $needle . ' » about the personal signature.'
+            );
         }
     }
 
@@ -94,8 +80,8 @@ final class PersonalSignatureRgpdCoverageTest extends TestCase
     public function testTheNoticeDescribesItInBothSections(): void
     {
         $notice = self::read(self::NOTICE);
-        $collected = (string) strstr((string) strstr($notice, '<h3>2.1.'), '<h3>2.2.', true);
-        $retained = (string) strstr((string) strstr($notice, '<h3>3.1.'), '<h3>3.2.', true);
+        $collected = (string) strstr((string) strstr($notice, '### 2.1.'), '### 2.2.', true);
+        $retained = (string) strstr((string) strstr($notice, '### 3.1.'), '### 3.2.', true);
 
         $this->assertStringContainsString('Signature personnelle', $collected);
         $this->assertStringContainsString('Signature personnelle', $retained);

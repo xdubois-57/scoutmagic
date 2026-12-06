@@ -10,6 +10,7 @@ namespace Core\Http\Controller;
 
 use Core\Config\SettingService;
 use Core\Exception\UserFacingMessage;
+use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Journal\JournalService;
@@ -23,6 +24,9 @@ use Twig\Environment;
 
 class RgpdConfigController extends AbstractController
 {
+    /** Long enough for a name, an address, a phone and an e-mail. */
+    public const DPO_MAX_LENGTH = 500;
+
     public function __construct(
         protected Environment $twig,
         private EditableContentService $editableContentService,
@@ -66,11 +70,20 @@ class RgpdConfigController extends AbstractController
         // "Générer" button, and only fail after the click.
         $llmAvailable = $this->rgpdContentService->isAvailable();
 
+        // The notice was redesigned (chantier RGPD, IT-05): an installation
+        // in « Par défaut » sees the new one at once, but a text saved in
+        // « Personnalisé » or « Généré par IA » is left untouched and still
+        // published — the page says so rather than letting it go stale in
+        // silence.
+        $storedTextKept = $mode !== 'default' && $this->editableContentService->get('rgpd.text', '') !== '';
+
         return $this->render('config/rgpd.html.twig', [
             'mode' => $mode,
             'prompt' => $prompt,
             'current_content' => $currentContent,
             'llm_available' => $llmAvailable,
+            'stored_text_kept' => $storedTextKept,
+            'dpo_contact' => (string) $this->settingService->get(RgpdContentService::DPO_SETTING, null, ''),
             // Rendered rather than fetched: the generation runs in a
             // scheduled task and outlives by minutes the request that
             // asked for it, so the page has to be RIGHT on first paint —
@@ -132,12 +145,54 @@ class RgpdConfigController extends AbstractController
     }
 
     /**
+     * POST /config/rgpd/dpo — the data protection officer's details, or
+     * none. Optional and empty by default: the notice names a delegate only
+     * when the unit designated one, and says nothing otherwise.
+     *
+     * @param array<string, string> $params
+     */
+    public function saveDpo(Request $request, array $params): Response
+    {
+        if (($guard = $this->guardCsrf($request, '/config/rgpd')) !== null) {
+            return $guard;
+        }
+
+        $value = trim((string) $request->getBody('dpo_contact', ''));
+        if (mb_strlen($value) > self::DPO_MAX_LENGTH) {
+            FlashMessage::set(
+                'error',
+                'Les coordonnées du délégué ne peuvent dépasser ' . self::DPO_MAX_LENGTH . ' caractères.'
+            );
+
+            return $this->redirect('/config/rgpd');
+        }
+
+        $this->settingService->setInternal(RgpdContentService::DPO_SETTING, $value);
+        $this->journalService->log(
+            'core',
+            'rgpd_dpo_updated',
+            'info',
+            $value === ''
+                ? 'Délégué à la protection des données retiré de la notice'
+                : 'Délégué à la protection des données enregistré',
+            ['designated' => $value !== ''],
+            AuthSession::getUserAccountId()
+        );
+        FlashMessage::set(
+            'success',
+            $value === '' ? 'Délégué retiré : la notice n\'en parle plus.' : 'Délégué enregistré.'
+        );
+
+        return $this->redirect('/config/rgpd');
+    }
+
+    /**
      * POST /config/rgpd/generate — **queue** the generation; the page
      * polls generateStatus() for the outcome.
      *
      * It used to generate inside this request, and the request is where
-     * it broke: the system prompt carries the whole 135 KB reference
-     * document, the model is asked for a ten-section HTML document across
+     * it broke: the system prompt then carried the whole 135 KB reference
+     * document, the model was asked for a ten-section HTML document across
      * up to three sequential calls, and the provider timeout of ninety
      * seconds cut it every time — « Échec de génération : Timeout lors de
      * l'appel au fournisseur IA » on a call that had not failed so much

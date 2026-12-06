@@ -27,9 +27,9 @@ final class RentalProcessingDeclarations implements ProcessingDeclarationProvide
         return 'rental';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/rental/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

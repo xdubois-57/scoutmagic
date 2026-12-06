@@ -64,7 +64,7 @@ use PHPUnit\Framework\TestCase;
  * and it is `ARCHITECTURE.md`'s.
  *
  * A citation naming a file that is **not** one of the documents —
- * « `core/View/rgpd_default.html` §2.12 » — is out of scope: it sends the
+ * « `docs/privacy/core.md` §2.12 » — is out of scope: it sends the
  * reader to that file, whose numbering is its own.
  *
  * A **bare** number resolves against any document, and additionally

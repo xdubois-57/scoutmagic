@@ -33,10 +33,9 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
         return PrivacyProviderRegistry::CORE_MODULE_ID;
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        // docs/privacy/core.md arrives with IT-05, which moves the text there.
-        return null;
+        return 'docs/privacy/core.md';
     }
 
     public function processingDeclarations(): array
@@ -64,7 +63,9 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                     'privacy_former_member_retention_years',
                     5,
                     RetentionUnit::Years,
-                    'Tant que la personne est membre, puis {duration} après la fin de sa dernière année scoute.'
+                    'Tant que la personne est membre, puis {duration} après la fin de sa dernière année scoute ; '
+                        . 'la fiche est alors effacée, et seules des statistiques anonymes sont gardées, hors les '
+                        . 'pièces comptables.'
                 )
             ),
             new ProcessingDeclaration(
@@ -107,8 +108,9 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                     'privacy_former_member_retention_years',
                     5,
                     RetentionUnit::Years,
-                    'Tant qu\'une fiche de membre porte son adresse ; ensuite, {duration} après la dernière connexion. '
-                        . 'Un compte superadmin est gardé.'
+                    'Tant qu\'une fiche de membre conservée porte son adresse ; sinon {duration} après la dernière '
+                        . 'connexion ; supprimé sur demande. Le compte d\'un administrateur du site est gardé tant '
+                        . 'qu\'il a ce rôle.'
                 )
             ),
             new ProcessingDeclaration(
@@ -153,7 +155,12 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                 'Vous-même',
                 ['Personne d\'autre'],
                 [LegalBasis::LegitimateInterest],
-                RetentionRule::fixed(15, RetentionUnit::Minutes, 'Liens de connexion : valables {duration}.')
+                RetentionRule::fixed(
+                    15,
+                    RetentionUnit::Minutes,
+                    'Valables {duration} ; leur trace est supprimée par la purge quotidienne, au plus tard le '
+                        . 'surlendemain.'
+                )
             ),
             new ProcessingDeclaration(
                 'security',
@@ -168,7 +175,22 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                     'journal_retention_days',
                     730,
                     RetentionUnit::Days,
-                    'Journal de sécurité : {duration} ; il contient l\'adresse IP.'
+                    '{duration} ; il contient l\'adresse IP.'
+                )
+            ),
+            new ProcessingDeclaration(
+                'backups',
+                'Sauvegardes',
+                'Pouvoir restaurer le site après une panne ou une erreur.',
+                [DataSubjectCategory::Member, DataSubjectCategory::AccountHolder],
+                ['Une copie de la base de données et des fichiers du site'],
+                'Le site',
+                ['L\'administrateur du site'],
+                [LegalBasis::LegitimateInterest],
+                RetentionRule::described(
+                    'Quelques exemplaires, remplacés au fil des nouvelles sauvegardes ; une donnée effacée peut y '
+                        . 'subsister jusqu\'au remplacement de la dernière qui la contient.',
+                    true
                 )
             ),
         ];

@@ -27,9 +27,9 @@ final class CovoiturageProcessingDeclarations implements ProcessingDeclarationPr
         return 'covoiturage';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/covoiturage/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

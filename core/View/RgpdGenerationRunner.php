@@ -15,15 +15,15 @@ use Core\Scheduler\SchedulerService;
 /**
  * Generating the RGPD document is a background job, and it has to be one.
  *
- * **The measurement, first.** The system prompt carries the whole
+ * **The measurement, first.** The system prompt used to carry the whole
  * reference document — `rgpd_default.html`, 135 KB, « couvre TOUS les
- * modules possibles » — which is around 38 000 tokens of input before a
- * single rule is added, and the model is then asked for a ten-section
- * HTML document that can run to 8 192 output tokens, possibly across
- * three sequential calls. Every other LLM call this site makes is
- * between two hundred and eight thousand input tokens and answers in a
- * second or two. This one is an order of magnitude larger, and on a
- * mid-sized model it takes minutes.
+ * modules possibles » — which was around 38 000 tokens of input before a
+ * single rule was added. Since IT-05 of the RGPD chantier it carries the
+ * short notice instead (around 10 KB), but the model is still asked for
+ * an HTML document that can run to 8 192 output tokens, possibly across
+ * three sequential calls, and on a mid-sized model that alone takes
+ * minutes. Every other LLM call this site makes answers in a second or
+ * two.
  *
  * It was run inside the HTTP request, with a 90-second provider timeout.
  * That timeout is what an administrator saw: « Échec de génération :

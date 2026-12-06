@@ -71,7 +71,10 @@ final class ExternalSources
 
     private const LLM_CONFIG = 'modules/llm_connector/views/config/index.html.twig';
     private const STORAGE_FORM = 'core/View/templates/config/storage/location_form.html.twig';
-    private const RGPD_DEFAULT = 'core/View/rgpd_default.html';
+    /** The privacy notice the `/rgpd` page publishes by default (chantier RGPD, IT-05). */
+    private const PRIVACY_NOTICE = 'core/Privacy/Notice/PrivacyNotice.php';
+    /** The core's privacy documentation, moved there from the former default page. */
+    private const PRIVACY_CORE = 'docs/privacy/core.md';
 
     /**
      * Every registered source, federation first.
@@ -142,10 +145,11 @@ final class ExternalSources
                 id: 'federal-data-protection',
                 url: self::DATA_PROTECTION_PAGE,
                 kind: ExternalSourceKind::Content,
-                purpose: 'The federation\'s data protection policy, cited by the RGPD page and its AI prompt.',
-                usedIn: ['core/View/RgpdContentService.php', self::RGPD_DEFAULT],
+                purpose: 'The federation\'s data protection policy, cited by the privacy notice, its AI prompt '
+                    . 'and the core\'s privacy documentation.',
+                usedIn: ['core/View/RgpdContentService.php', self::PRIVACY_NOTICE, self::PRIVACY_CORE],
                 expectedContent: ['Protection des données personnelles'],
-                dependentDefault: 'default RGPD content (core/View/rgpd_default.html)',
+                dependentDefault: 'default privacy notice (core/Privacy/Notice/PrivacyNotice.php)',
             ),
             new ExternalSource(
                 id: 'federal-federation',
@@ -172,20 +176,20 @@ final class ExternalSources
                 'federal-adult-quality-code',
                 'https://www.lesscouts.be/fr/le-scoutisme/la-federation-les-scouts/les-positions-federales/'
                     . 'code-qualite-des-adultes',
-                'The federation\'s quality code for adults, linked from the default RGPD content.',
-                [self::RGPD_DEFAULT]
+                'The federation\'s quality code for adults, linked from the core\'s privacy documentation.',
+                [self::PRIVACY_CORE]
             ),
             self::link(
                 'federal-data-protection-file',
                 'https://lesscouts.be/api/file/3240',
-                'The federation\'s data protection document, linked from the default RGPD content.',
-                [self::RGPD_DEFAULT]
+                'The federation\'s data protection document, linked from the core\'s privacy documentation.',
+                [self::PRIVACY_CORE]
             ),
             self::link(
                 'federal-desk',
                 'https://desk.lesscouts.be',
-                'Desk, the federation\'s membership application, named by the default RGPD content.',
-                [self::RGPD_DEFAULT]
+                'Desk, the federation\'s membership application, named by the core\'s privacy documentation.',
+                [self::PRIVACY_CORE]
             ),
             self::link(
                 'osrm-demo-server-policy',
@@ -193,13 +197,13 @@ final class ExternalSources
                 'The usage policy of OSRM\'s demonstration server, which the carpool form asks for a driving '
                     . 'time (#703): one request per second, non-commercial use, no guarantee. The endpoint '
                     . 'itself is out of this register\'s scope; the terms it is used under are not.',
-                ['core/Geo/RoutingService.php', self::RGPD_DEFAULT]
+                ['core/Geo/RoutingService.php', 'modules/camps/PRIVACY.md']
             ),
             self::link(
                 'federal-home',
                 'https://www.lesscouts.be',
-                'The federation\'s home page, named by the default RGPD content.',
-                [self::RGPD_DEFAULT]
+                'The federation\'s home page, named by the core\'s privacy documentation.',
+                [self::PRIVACY_CORE]
             ),
         ];
     }
@@ -233,7 +237,7 @@ final class ExternalSources
                 'anthropic-privacy-short',
                 'https://www.anthropic.com/privacy',
                 'Anthropic privacy policy (short address)',
-                [self::RGPD_DEFAULT]
+                ['modules/llm_connector/PRIVACY.md']
             ),
             self::link('mistral-console', 'https://console.mistral.ai/', 'Mistral console', [self::LLM_CONFIG]),
             self::link(
@@ -258,7 +262,7 @@ final class ExternalSources
                 'mistral-terms-privacy',
                 'https://mistral.ai/terms/#privacy-policy',
                 'Mistral privacy policy (terms page anchor)',
-                [self::RGPD_DEFAULT]
+                ['modules/llm_connector/PRIVACY.md']
             ),
             self::link('scaleway-console', 'https://console.scaleway.com/', 'Scaleway console', [self::LLM_CONFIG]),
             self::link(
@@ -289,7 +293,7 @@ final class ExternalSources
                 'scaleway-privacy',
                 'https://www.scaleway.com/en/privacy-policy/',
                 'Scaleway privacy policy',
-                [self::LLM_CONFIG, self::RGPD_DEFAULT]
+                [self::LLM_CONFIG, 'modules/llm_connector/PRIVACY.md', 'modules/gallery/PRIVACY.md']
             ),
             self::link(
                 'scaleway-contracts',
@@ -319,7 +323,7 @@ final class ExternalSources
                 'cloudflare-privacy',
                 'https://www.cloudflare.com/privacypolicy/',
                 'Cloudflare privacy policy',
-                [self::RGPD_DEFAULT]
+                ['modules/gallery/PRIVACY.md']
             ),
             self::link(
                 'ovh-manager',

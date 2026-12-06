@@ -13,9 +13,13 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The deposited file holds the unit's personal data for as long as it is
- * on the server: the RGPD page and the prompt that regenerates it say
- * what is processed and for how long (AGENTS.md § RGPD page maintenance),
- * and the duration they state is the one the purge applies.
+ * on the server: the module's privacy documentation
+ * (`modules/data_migration/PRIVACY.md`, where IT-05 of the RGPD chantier
+ * moved the former default page) says what is processed and for how long
+ * (AGENTS.md § RGPD — documenting what the site processes), and the
+ * duration it states is the one the purge applies. The assertions on the
+ * former generation prompt's rules for this module went with those rules
+ * (#616).
  */
 final class RgpdCoverageTest extends TestCase
 {
@@ -24,63 +28,50 @@ final class RgpdCoverageTest extends TestCase
         return (string) preg_replace('/\s+/u', ' ', (string) file_get_contents(dirname(__DIR__, 3) . '/' . $path));
     }
 
-    public function testTheDefaultPageDescribesTheModuleAndTheFileRetention(): void
+    public function testThePrivacyDocumentDescribesTheModuleAndTheFileRetention(): void
     {
-        $page = self::read('core/View/rgpd_default.html');
+        $page = self::read('modules/data_migration/PRIVACY.md');
 
-        $this->assertStringContainsString('<h4>Module Migration de données</h4>', $page);
-        $this->assertStringContainsString('au plus tard <strong>24 heures</strong>', $page);
-        $this->assertStringContainsString('<li><strong>Fichiers déposés pour la migration de données</strong>', $page);
-        $this->assertStringContainsString('<strong>jamais le nom d\'une personne</strong>', $page);
+        $this->assertStringContainsString('# Migration de données — protection des données', $page);
+        $this->assertStringContainsString('au plus tard **24 heures**', $page);
+        $this->assertStringContainsString('- **Fichiers déposés pour la migration de données**', $page);
+        $this->assertStringContainsString('**jamais le nom d\'une personne**', $page);
         // Only the site's administrator reaches the page (Configuration menu).
         $this->assertStringContainsString('Le fichier déposé par l\'administrateur du site', $page);
         $this->assertStringNotContainsString('déposé par un chef d\'unité', $page);
         // The gallery import reads each album's page on its host (lot F).
-        $this->assertStringContainsString('<p><strong>Galeries photo</strong> : pour chaque album importé', $page);
+        $this->assertStringContainsString('**Galeries photo** : pour chaque album importé', $page);
     }
 
     /**
      * The ICS import is the module's one outbound request (AGENTS.md
-     * § RGPD — a new outbound flow is a documentation change): the page
-     * says where it goes, that nothing of the unit's is sent, and that
-     * the address is not kept.
+     * § RGPD — a new outbound flow is a documentation change): the
+     * documentation says where it goes, that nothing of the unit's is sent,
+     * and that the address is not kept.
      */
-    public function testTheDefaultPageDescribesTheCalendarDownload(): void
+    public function testThePrivacyDocumentDescribesTheCalendarDownload(): void
     {
-        $page = self::read('core/View/rgpd_default.html');
+        $page = self::read('modules/data_migration/PRIVACY.md');
 
-        $this->assertStringContainsString('<p><strong>Copie d\'un calendrier en ligne</strong>', $page);
-        $this->assertStringContainsString('<strong>aucune donnée de l\'unité</strong>', $page);
+        $this->assertStringContainsString('**Copie d\'un calendrier en ligne**', $page);
+        $this->assertStringContainsString('**aucune donnée de l\'unité**', $page);
         $this->assertStringContainsString('L\'adresse elle-même n\'est pas conservée', $page);
-
-        $prompt = self::read('core/View/RgpdContentService.php');
-        $this->assertStringContainsString('(f) le paragraphe « Copie d\'un calendrier en ligne »', $prompt);
-    }
-
-    public function testThePromptTellsTheModelWhatToKeepAndWhenToRemoveIt(): void
-    {
-        $prompt = self::read('core/View/RgpdContentService.php');
-
-        $this->assertStringContainsString('**Module Migration de données (module data_migration)**', $prompt);
-        $this->assertStringContainsString('retire entièrement la sous-section "Module Migration de données"', $prompt);
-        $this->assertStringContainsString('par l\'administrateur du site seul', $prompt);
     }
 
     /**
      * The email history import stores personal data in mass_mail that no
-     * native send does: the sender as the former site recorded it.
+     * native send does: the sender as the former site recorded it. Told
+     * where the messages live, in the mailing module's documentation.
      */
     public function testTheImportedEmailsAndTheirOriginalSenderAreDescribed(): void
     {
-        $page = self::read('core/View/rgpd_default.html');
-        $prompt = self::read('core/View/RgpdContentService.php');
+        $page = self::read('modules/mass_mail/PRIVACY.md');
 
-        $this->assertStringContainsString('<strong>Courriels importés de l\'ancien site</strong>', $page);
+        $this->assertStringContainsString('**Courriels importés de l\'ancien site**', $page);
         $this->assertStringContainsString(
-            '<strong>adresse et le nom de son expéditeur d\'origine</strong> (chiffrés au repos)',
+            '**adresse et le nom de son expéditeur d\'origine** (chiffrés au repos)',
             $page,
         );
-        $this->assertStringContainsString('« Courriels importés de l\'ancien site »', $prompt);
     }
 
     public function testThePromisedDurationIsTheOneThePurgeApplies(): void

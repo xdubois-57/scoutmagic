@@ -1,0 +1,37 @@
+# Documents officiels — protection des données
+
+Le détail du traitement des données personnelles par le module `official_documents`, pour qui veut aller plus loin que la notice publiée par chaque site. Ce document décrit le logiciel : ce qu'une unité en active, et avec quels prestataires, c'est sa notice qui le dit.
+
+Les faits structurés — finalité, données, base légale, durée — sont déclarés dans `modules/official_documents/src/Privacy/OfficialDocumentsProcessingDeclarations.php` : c'est là que la notice les lit. Ce fichier garde le récit, le pourquoi et le comment.
+
+Le texte ci-dessous vient de l'ancienne page « Protection des données » par défaut (`core/View/rgpd_default.html`), déplacé tel quel à l'IT-05 du chantier RGPD (#1672) ; seuls les passages qui contredisaient une décision du chantier ont été corrigés.
+
+## Ce que le module traite
+
+**Finalité** : Remettre à une famille le formulaire officiel de la fédération — l'autorisation parentale — **déjà pré-rempli** avec ce que le site sait déjà, pour qu'elle l'imprime, le signe à la main et le remette à l'animateur.
+
+**Seule la version signée sur papier a une valeur.** Ce que le site produit n'est qu'un brouillon de pré-remplissage. Il n'y a ni signature électronique, ni renvoi du document signé au site, ni tableau de bord pour le staff — et il n'y en aura pas : un animateur qui lirait la version du site lirait une version non signée, donc sans valeur, en croyant savoir.
+
+**Données traitées** : Le document reprend le nom et le prénom du membre, sa branche, le nom de l'unité, ainsi que le nom, le prénom et l'adresse postale de l'animateur responsable de sa section — toutes déjà décrites en section 2.2, aucune n'est collectée à cette occasion. S'y ajoute ce que le parent tape sur l'écran : son propre nom, en quelle qualité il signe, les dates de l'activité et le lieu où il signe.
+
+**Rien de ce que le parent tape sur l'autorisation parentale n'est enregistré.** Ces valeurs ne servent qu'à écrire le document, dans la mémoire du serveur, le temps de la requête. Le PDF lui-même n'est écrit nulle part : il est produit puis transmis, sans jamais toucher le disque, et le site n'en garde aucune copie. Rouvrir la page plus tard propose un formulaire vierge.
+
+**La fiche santé, elle, est conservée**, et c'est tout son intérêt : elle est saisie une fois et réutilisée les années suivantes plutôt que retapée. Le site y conserve deux personnes à contacter en cas d'urgence (nom, lien de parenté, téléphone, adresse e-mail, remarque), le médecin traitant (nom, prénom, téléphone) et les informations de santé que le formulaire de la fédération demande : taille et poids, participation aux activités, niveau de natation, affections, maladies et opérations, vaccination contre le tétanos, allergies et leurs conséquences, régime alimentaire, traitement en cours. **Tout y est facultatif** : une famille peut n'en remplir aucune partie, ou n'utiliser que l'autorisation parentale.
+
+Ces données sont **chiffrées au repos** et rattachées au membre. Elles sont déchiffrées uniquement au moment où la famille ouvre son propre écran ou produit son propre document ; ni l'écran ni le journal ne les montrent à personne d'autre. Une famille peut **tout effacer d'un bouton**, ce qui supprime définitivement l'enregistrement — pas de corbeille, pas de copie conservée ailleurs. Le site note alors qu'un effacement a eu lieu, avec la date et l'identifiant du membre, jamais le contenu effacé.
+
+**La conservation de la fiche santé repose sur votre consentement explicite.** Ces informations sont des données de santé, une catégorie particulière de données que la loi interdit de traiter sauf accord explicite de la personne. Avant le premier enregistrement, la personne qui remplit la fiche — le parent, ou le membre lui-même — coche donc une case, **jamais cochée d'avance**, par laquelle elle accepte que le site conserve, de façon chiffrée, ce qu'elle a saisi, pour pré-remplir le document de la fédération et pendant la durée indiquée ci-dessous. Sans cet accord, **rien n'est enregistré**. Pour une fiche créée avec la case, le site garde la date de l'accord et le compte qui l'a donné, et ne le redemande pas à chaque modification. **Vous pouvez le retirer à tout moment** : le bouton « Tout effacer » supprime la fiche et retire l'accord du même geste, et une nouvelle saisie le redemande. Ne pas donner cet accord ne prive de rien d'autre : l'autorisation parentale, qui ne conserve rien, reste disponible. **Les fiches enregistrées avant l'introduction de cette case** n'ont pas d'accord enregistré : elles restent lisibles et modifiables sans la case, et la personne peut les effacer à tout moment avec « Tout effacer ».
+
+**Combien de temps la fiche santé est conservée** : dix-huit mois sans le moindre usage, après quoi le site l'efface tout seul. Le compteur repart à zéro dès qu'une famille modifie sa fiche *ou* qu'elle en imprime le document : retélécharger sans rien changer suffit, parce que c'est un geste délibéré et non un oubli. La durée est un réglage de l'unité, modifiable par un chef d'unité, et dix-huit mois en est la valeur par défaut — de quoi laisser passer une année scoute entière.
+
+Cet effacement est **définitif et silencieux** : il n'y a ni corbeille, ni copie conservée ailleurs, ni avertissement préalable. Le site n'envoie aucun message à ce sujet — prévenir par e-mail qu'une fiche médicale va être supprimée ferait voyager cette information dans une boîte aux lettres que le site ne maîtrise pas, pour éviter une suppression qu'il suffit d'ouvrir la page pour repousser. Une famille dont la fiche a été effacée la ressaisit quand elle en a besoin. Le site note qu'un effacement de conservation a eu lieu, avec la date et l'identifiant du membre, jamais le contenu effacé.
+
+**Aucun animateur, aucun chef d'unité et aucun administrateur n'a accès à la fiche santé depuis le site**, quel que soit son rôle. La seule façon dont ces informations parviennent à l'unité est celle que la famille choisit : elle imprime la fiche, la signe et la remet en main propre.
+
+**Qui peut l'obtenir** : les comptes liés à ce membre, et eux seuls. Le lien entre le compte et le membre est revérifié à chaque action, **sans exception pour un chef d'unité ni pour un administrateur** — seule la substitution temporaire de membre, visible à l'écran tant qu'elle dure, permet à un administrateur d'agir pour quelqu'un.
+
+**Journal** : aucune valeur saisie, aucun nom, aucun contenu de document n'y figure. L'accord à la conservation d'une fiche santé y est noté, de même que son effacement — qu'il vienne du bouton « Tout effacer » ou de la conservation — avec l'identifiant numérique du membre (et, pour l'accord et le bouton, le compte qui a agi) et rien d'autre, pas même le nom des rubriques qui avaient été remplies.
+
+Ce module n'introduit **aucun sous-traitant** et ne fait **aucun appel à une intelligence artificielle** : le formulaire de la fédération est un fichier livré avec le site, et tout est produit sur le serveur.
+
+**Base légale** : Consentement explicite (article 9, paragraphe 2, point a, du RGPD) pour la conservation de la fiche santé, donné par la personne qui l'enregistre et retirable à tout moment au moyen du bouton « Tout effacer ». Intérêt légitime (fournir à une famille, pré-rempli, un document que la fédération exige pour la participation de son enfant aux activités) pour le seul pré-remplissage de l'autorisation parentale, qui ne conserve aucune donnée.

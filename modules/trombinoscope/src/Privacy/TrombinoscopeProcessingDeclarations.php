@@ -28,9 +28,9 @@ final class TrombinoscopeProcessingDeclarations implements ProcessingDeclaration
         return 'trombinoscope';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/trombinoscope/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

@@ -20,12 +20,13 @@ use PHPUnit\Framework\TestCase;
  * day and keep it**. That turns a possibility into a processing
  * operation: Google holds a full copy of the site's database — every
  * member's name, address and photograph, encrypted — indefinitely, on
- * infrastructure that may not be in the European Economic Area. AGENTS.md
- * requires a new external integration to reach two places, and this test
- * is about both: the default privacy notice
- * (`Core\View\RgpdContentService::getDefaultContent()`, whose body is
- * `core/View/rgpd_default.html`) and the prompt that regenerates a
- * tailored one (`buildSystemPrompt()`, rule 28).
+ * infrastructure that may not be in the European Economic Area. The
+ * detail is in the core's privacy documentation (`docs/privacy/core.md`,
+ * where IT-05 of the RGPD chantier moved the former default notice), and
+ * the short notice names the destination among the sub-processors, with
+ * its transfer (Tests\Core\Privacy\Notice\CoreSubProcessorsTest). The
+ * prompt's rule 28, which repeated the paragraph, went with the prompt's
+ * per-feature rules (#616).
  *
  * **Deliberately about the words.** A promise a family reads is not
  * enforced by a unit test of a service; it is enforced by the sentence
@@ -35,8 +36,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class RemoteBackupRgpdCoverageTest extends TestCase
 {
-    private const NOTICE = 'core/View/rgpd_default.html';
-    private const PROMPT = 'core/View/RgpdContentService.php';
+    private const NOTICE = 'docs/privacy/core.md';
 
     private static function read(string $path): string
     {
@@ -44,7 +44,7 @@ final class RemoteBackupRgpdCoverageTest extends TestCase
     }
 
     /**
-     * The four facts IT-09 introduces, each in both documents.
+     * The four facts IT-09 introduces.
      *
      * @return array<string, array{list<string>}>
      */
@@ -62,21 +62,16 @@ final class RemoteBackupRgpdCoverageTest extends TestCase
      * @param list<string> $needles
      */
     #[DataProvider('factProvider')]
-    public function testBothDocumentsCarryTheFact(array $needles): void
+    public function testTheDocumentCarriesTheFact(array $needles): void
     {
-        foreach ([self::NOTICE, self::PROMPT] as $path) {
-            $content = self::read($path);
-            foreach ($needles as $needle) {
-                // Case-insensitively: the prompt shouts some of these at
-                // the model in capitals, and which half is emphasised is
-                // not the fact being pinned.
-                $this->assertStringContainsStringIgnoringCase(
-                    $needle,
-                    $content,
-                    $path . ' no longer says this about the off-site backup, and a family reading it would be '
-                    . 'told less than what actually happens to their data.'
-                );
-            }
+        $content = self::read(self::NOTICE);
+        foreach ($needles as $needle) {
+            $this->assertStringContainsStringIgnoringCase(
+                $needle,
+                $content,
+                self::NOTICE . ' no longer says this about the off-site backup, and a family reading it would be '
+                . 'told less than what actually happens to their data.'
+            );
         }
     }
 
@@ -89,11 +84,9 @@ final class RemoteBackupRgpdCoverageTest extends TestCase
      */
     public function testTheRetiredClaimAboutAChosenPassphraseIsGone(): void
     {
-        foreach ([self::NOTICE, self::PROMPT] as $path) {
-            $content = self::read($path);
-            $this->assertStringNotContainsString('phrase de passe choisie par l\'unité', $content, $path);
-            $this->assertStringNotContainsString('phrase de passe que l\'unité seule connaît', $content, $path);
-        }
+        $content = self::read(self::NOTICE);
+        $this->assertStringNotContainsString('phrase de passe choisie par l\'unité', $content);
+        $this->assertStringNotContainsString('phrase de passe que l\'unité seule connaît', $content);
     }
 
     /**

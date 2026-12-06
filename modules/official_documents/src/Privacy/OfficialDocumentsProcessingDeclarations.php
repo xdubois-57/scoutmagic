@@ -29,9 +29,9 @@ final class OfficialDocumentsProcessingDeclarations implements ProcessingDeclara
         return 'official_documents';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/official_documents/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

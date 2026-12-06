@@ -16,12 +16,19 @@ site traite, pourquoi, combien de temps, et quels sont vos droits. Elle
 est publique : vous pouvez la lire sans être connecté, et un lien y
 mène depuis le bas de chaque page.
 
+Par défaut, c'est une notice courte, remplie par le site : elle ne
+parle que des fonctions que votre unité utilise, nomme les prestataires
+qui traitent des données pour elle et dit si certaines peuvent quitter
+l'Europe. Pour aller plus loin, son dernier paragraphe renvoie à la
+documentation détaillée du logiciel, qui décrit tous ses modules, y
+compris ceux que votre unité n'a pas activés.
+
 ## D'où viennent les informations vous concernant
 
 L'essentiel provient de l'inscription de votre enfant auprès de l'unité
 et de la base de la fédération : noms, coordonnées, section. Le site y
 ajoute ce que vous faites vous-même : une photo déposée, une adresse
-e-mail ajoutée, un message publié dans un groupe. La page détaille
+e-mail ajoutée, un message publié dans un groupe. La page donne
 chaque catégorie et sa durée de conservation.
 
 ## Vos droits
@@ -29,7 +36,8 @@ chaque catégorie et sa durée de conservation.
 Vous pouvez demander à consulter, corriger ou effacer les données qui
 vous concernent, dans les limites que la page décrit. Votre
 interlocuteur est le Staff d'Unité : ses coordonnées se trouvent sur
-la page Contact. Pour les informations issues de la base de la
+la page Contact, et celles de son délégué à la protection des données
+sur la page « Protection des données » si l'unité en a désigné un. Pour les informations issues de la base de la
 fédération (coordonnées, date de naissance...), la correction se fait
 à la source, par le Staff d'Unité — c'est pourquoi la page d'un animé
 ne permet pas de les modifier directement.

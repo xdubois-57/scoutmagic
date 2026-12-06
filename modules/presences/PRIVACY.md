@@ -1,0 +1,29 @@
+# Présences — protection des données
+
+Le détail du traitement des données personnelles par le module `presences`, pour qui veut aller plus loin que la notice publiée par chaque site. Ce document décrit le logiciel : ce qu'une unité en active, et avec quels prestataires, c'est sa notice qui le dit.
+
+Les faits structurés — finalité, données, base légale, durée — sont déclarés dans `modules/presences/src/Privacy/PresencesProcessingDeclarations.php` : c'est là que la notice les lit. Ce fichier garde le récit, le pourquoi et le comment.
+
+Le texte ci-dessous vient de l'ancienne page « Protection des données » par défaut (`core/View/rgpd_default.html`), déplacé tel quel à l'IT-05 du chantier RGPD (#1672) ; seuls les passages qui contredisaient une décision du chantier ont été corrigés.
+
+## Ce que le module traite
+
+**Finalité** : Permettre au staff d'une section de noter, réunion par réunion, quels animés étaient présents, afin de repérer un décrochage et d'en parler avec la famille.
+
+**Qui est concerné** : les **animés** d'une section, et eux seuls. La présence des animateurs et des intendants n'est pas suivie.
+
+**Données traitées** :
+
+- Un état par (évènement du calendrier de la section, animé) : présent, excusé, absent ou non renseigné. Une absence de ligne signifie « non renseigné » : rien n'est créé à l'avance.
+- Un commentaire libre écrit par le staff au sujet de cet animé ce jour-là (« prévenu jeudi », « rendez-vous médical »). Ce texte porte sur un mineur : il est **chiffré au repos** (AES-256-GCM), déchiffré uniquement au moment de l'affichage, et n'apparaît jamais dans le journal d'audit ni dans un message d'erreur.
+- L'identifiant du compte ayant enregistré la dernière modification, et sa date.
+
+**Qui peut les voir** : les animateurs de la section concernée, et les chefs d'unité. Ce droit est recalculé à chaque consultation à partir des fonctions de l'année scoute en cours — un animateur qui quitte la section perd l'accès dès l'import suivant, sans que rien n'ait à être révoqué. **Les familles ne voient jamais ces données**, ni sur la page de leur enfant, ni ailleurs : c'est une appréciation du staff, elle reste au staff, au même titre que les notes internes sur un membre.
+
+**Sortie du site** : un chef ou un animateur de la section peut exporter la section entière au format Excel, commentaires compris, pour préparer une conversation ou un conseil d'unité. Le fichier quitte alors les protections du site et sa diffusion relève de la personne qui l'a téléchargé ; l'export est journalisé sous forme de compteurs, sans aucun nom.
+
+**Base légale** : Intérêt légitime (suivi de la participation des animés et sécurité de l'encadrement — savoir qui était présent lors d'une activité).
+
+## Durées de conservation
+
+- **Présences** : une présence est rattachée à l'**évènement** du calendrier qui l'a vue écrire et à l'identité persistante de l'animé, jamais à son inscription d'une année ; elle survit donc au changement d'année scoute, comme l'évènement lui-même. Elle disparaît avec la fiche du membre — donc au terme de la période d'archivage décrite en section 3.2 — ou avec l'évènement s'il est supprimé du calendrier. Une demande d'effacement adressée à l'unité (section 7) retire les **commentaires** et laisse les états : qu'un animé ait participé à une activité n'est ni un récit ni une appréciation, tandis que ce qui était écrit à côté en était une. Comme les autres demandes décrites en section 7, celle-ci est traitée par l'unité dans le délai qui y est indiqué ; il n'existe pas d'écran qui l'effectue en un clic. Voir la sous-section « Module Présences » en section 2.4.

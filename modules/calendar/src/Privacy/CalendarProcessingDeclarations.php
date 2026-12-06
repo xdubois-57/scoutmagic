@@ -25,9 +25,9 @@ final class CalendarProcessingDeclarations implements ProcessingDeclarationProvi
         return 'calendar';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/calendar/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

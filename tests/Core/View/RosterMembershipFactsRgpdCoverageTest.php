@@ -31,52 +31,42 @@ final class RosterMembershipFactsRgpdCoverageTest extends TestCase
         }
     }
 
+    /**
+     * The roster snapshots are described in the core's privacy
+     * documentation (`docs/privacy/core.md`), where IT-05 of the RGPD
+     * chantier moved the former default notice. The prompt paragraph that
+     * repeated them went with the prompt's per-feature rules (#616).
+     */
     #[DataProvider('disclosures')]
-    public function testBothTheDefaultNoticeAndTheGenerationPromptDiscloseEachFact(string $text): void
+    public function testThePrivacyDocumentDisclosesEachFact(string $text): void
     {
-        $root = dirname(__DIR__, 3);
-        foreach ([
-            'core/View/rgpd_default.html' => '/<p><strong>Photographies d’effectifs<\/strong>(.*?)<\/p>/su',
-            'core/View/RgpdContentService.php' => '/Photographies d’effectifs :(.*?)4quinquies\./su',
-        ] as $path => $pattern) {
-            $source = (string) file_get_contents($root . '/' . $path);
-            preg_match($pattern, $source, $match);
-            $paragraph = html_entity_decode(strip_tags($match[1] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            $paragraph = (string) preg_replace('/\s+/u', ' ', $paragraph);
-            self::assertStringContainsString($text, $paragraph, $path);
-        }
+        $source = (string) file_get_contents(dirname(__DIR__, 3) . '/docs/privacy/core.md');
+        preg_match('/^\*\*Photographies d’effectifs\*\*(.*)$/mu', $source, $match);
+        $paragraph = (string) preg_replace('/\s+/u', ' ', $match[1] ?? '');
+
+        self::assertStringContainsString($text, $paragraph);
     }
+
     public function testTheScaleNoticeSeparatesMoneyFromGuestEligibility(): void
     {
-        foreach (['core/View/rgpd_default.html', 'core/View/RgpdContentService.php'] as $file) {
-            $source = (string) file_get_contents(dirname(__DIR__, 3) . '/' . $file);
-            $pattern = str_ends_with($file, '.html')
-                ? '/<p><strong>Recherche des montants de cotisation.*?<\/p>/su'
-                : '/32\. \*\*Module Cotisations.*?33\./su';
-            self::assertSame(1, preg_match($pattern, $source, $match), $file);
-            $notice = $match[0];
-            self::assertStringContainsString('les montants chiffrent les écarts en euros', $notice, $file);
-            self::assertStringContainsString(
-                'les dates déterminent le tarif Invités et le décompte retenu pour Couple/Familial', $notice, $file
-            );
-        }
-    }
+        $source = (string) file_get_contents(dirname(__DIR__, 3) . '/modules/fees/PRIVACY.md');
+        self::assertSame(1, preg_match('/^\*\*Recherche des montants de cotisation.*$/mu', $source, $match));
+        $notice = $match[0];
 
-    /** @return iterable<string, array{string}> */
-    public static function priceNotices(): iterable
-    {
-        yield 'default notice' => ['core/View/rgpd_default.html'];
-        yield 'generation prompt' => ['core/View/RgpdContentService.php'];
-    }
-
-    #[DataProvider('priceNotices')]
-    public function testTheNoticeDisclosesTheConfirmedSeasonPriceCheck(string $file): void
-    {
-        $source = (string) file_get_contents(dirname(__DIR__, 3) . '/' . $file);
-
+        self::assertStringContainsString('les montants chiffrent les écarts en euros', $notice);
         self::assertStringContainsString(
-            "contrôlent les prix des cotisations pour l'année scoute confirmée", $source
+            'les dates déterminent le tarif Invités et le décompte retenu pour Couple/Familial',
+            $notice
         );
     }
 
+    public function testTheNoticeDisclosesTheConfirmedSeasonPriceCheck(): void
+    {
+        $source = (string) file_get_contents(dirname(__DIR__, 3) . '/modules/fees/PRIVACY.md');
+
+        self::assertStringContainsString(
+            "contrôlent les prix des cotisations pour l'année scoute confirmée",
+            $source
+        );
+    }
 }

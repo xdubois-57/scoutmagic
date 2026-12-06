@@ -201,6 +201,42 @@ class GalleryStorageSubProcessorServiceTest extends TestCase
             'Cloudflare R2 (réseau mondial, région selon configuration du bucket : weur)',
             $views[1]->name
         );
+        // Hetzner stays in the EEA; Cloudflare's network is worldwide.
+        $this->assertFalse($views[0]->transfersOutsideEea);
+        $this->assertTrue($views[1]->transfersOutsideEea);
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function bucketTransfers(): iterable
+    {
+        yield 'hetzner' => ['hetzner', false];
+        yield 'scaleway' => ['scaleway', false];
+        yield 'ovhcloud' => ['ovhcloud', false];
+        yield 'cloudflare r2' => ['cloudflare_r2', true];
+        // An unknown provider is presumed outside the EEA: the notice then
+        // says too much rather than too little.
+        yield 'custom' => ['minio-maison', true];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('bucketTransfers')]
+    public function testOnlyAKnownEuropeanBucketIsDeclaredAsStayingInTheEea(string $provider, bool $outside): void
+    {
+        $views = $this->service([self::bucket($provider)])->getSubProcessors();
+
+        $this->assertCount(1, $views);
+        $this->assertSame($outside, $views[0]->transfersOutsideEea);
+    }
+
+    public function testAShareOrADriveFolderIsPresumedOutsideTheEea(): void
+    {
+        $views = $this->service([self::share('https://cloud.example.org/dav'), self::drive()])->getSubProcessors();
+
+        $this->assertNotSame([], $views);
+        foreach ($views as $view) {
+            $this->assertTrue($view->transfersOutsideEea, $view->name);
+        }
     }
 
     public function testTwoLocationsOnTheSameProviderAreOneSubProcessor(): void

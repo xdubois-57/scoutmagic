@@ -40,9 +40,10 @@ use Dompdf\Options;
  * the data.
  *
  * What it does carry is names, so the disk cache has a stated retention
- * rather than an open-ended one — see CACHE_TTL_DAYS, and the "Durée de
- * conservation" rule Core\View\RgpdContentService states for generated
- * documents.
+ * rather than an open-ended one — see CACHE_TTL_DAYS. The RGPD generation
+ * prompt used to state it among its per-feature rules; those went with
+ * #616 (IT-05 of the RGPD chantier), and a cache of a sheet the staff can
+ * already see is no processing of its own in the privacy notice.
  */
 class SectionRosterPdfService
 {

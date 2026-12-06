@@ -140,29 +140,22 @@ class MapsLinkTest extends TestCase
         );
     }
 
-    public function testTheOriginsAreTheOnesTheRgpdPageNames(): void
+    /**
+     * The route providers are described where the itinerary is offered,
+     * in the camps module's privacy documentation (moved there from the
+     * former default page at IT-05 of the RGPD chantier). The prompt rule
+     * that kept them went with the prompt's per-module rules (#616).
+     */
+    public function testTheOriginsAreTheOnesThePrivacyDocumentNames(): void
     {
         $rgpd = (string) preg_replace(
             '/\s+/u',
             ' ',
-            (string) file_get_contents(dirname(__DIR__, 3) . '/core/View/rgpd_default.html')
+            (string) file_get_contents(dirname(__DIR__, 3) . '/modules/camps/PRIVACY.md')
         );
 
         foreach ([MapsLink::APPLE_HOST, MapsLink::GOOGLE_HOST, MapsLink::WAZE_HOST] as $host) {
-            $this->assertStringContainsString($host, $rgpd, 'The RGPD page does not name ' . $host);
-        }
-    }
-
-    public function testTheGeneratedPolicyKeepsTheRouteProviders(): void
-    {
-        $prompt = (string) preg_replace(
-            '/\s+/u',
-            ' ',
-            (string) file_get_contents(dirname(__DIR__, 3) . '/core/View/RgpdContentService.php')
-        );
-
-        foreach ([MapsLink::APPLE_HOST, MapsLink::GOOGLE_HOST, MapsLink::WAZE_HOST] as $host) {
-            $this->assertStringContainsString($host, $prompt, 'The RGPD prompt does not keep ' . $host);
+            $this->assertStringContainsString($host, $rgpd, 'The privacy documentation does not name ' . $host);
         }
     }
 
