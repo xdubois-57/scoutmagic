@@ -32,6 +32,12 @@ class GroupService
      * A section group: scoped to one section AND one scout year, its
      * section linked as a derived-membership source. The creating chief
      * becomes a moderator — the only way a group starts with one.
+     *
+     * Returns null, and writes nothing, when that section already has its
+     * group for that year or another request is creating it right now
+     * (issue #1685): a section has one group per year, and a chief
+     * arriving second is never made moderator of the one that exists.
+     * The caller sends them to that group instead.
      */
     public function createSectionGroup(
         string $name,
@@ -39,12 +45,18 @@ class GroupService
         int $scoutYearId,
         int $createdByMemberId,
         ?int $createdByUserAccountId = null
-    ): int {
-        $groupId = $this->groupRepository->create($name, $scoutYearId, $sectionId, $createdByMemberId);
-        $this->sectionRepository->add($groupId, $sectionId);
-        $this->memberRepository->add($groupId, $createdByMemberId, true, null, $createdByUserAccountId);
+    ): ?int {
+        return $this->groupRepository->createSectionGroupOnce(
+            $sectionId,
+            $scoutYearId,
+            function () use ($name, $sectionId, $scoutYearId, $createdByMemberId, $createdByUserAccountId): int {
+                $groupId = $this->groupRepository->create($name, $scoutYearId, $sectionId, $createdByMemberId);
+                $this->sectionRepository->add($groupId, $sectionId);
+                $this->memberRepository->add($groupId, $createdByMemberId, true, null, $createdByUserAccountId);
 
-        return $groupId;
+                return $groupId;
+            }
+        );
     }
 
     /**

@@ -12,9 +12,12 @@ related: groupes, pages-d-un-groupe, signalements-groupe
 ---
 
 Les groupes de section se créent tout seuls, un par section et par
-année. Un animateur peut en plus ouvrir des groupes sur invitation —
-un staff de camp, un projet — depuis le volet « Créer un groupe » de
-la liste.
+année : celle en cours, et l'année suivante dès qu'elle est activée
+pour le staff. Chaque groupe porte son année entre parenthèses après
+son nom. Demander un groupe de section qui
+existe déjà vous y mène. Un animateur peut en plus ouvrir des
+groupes sur invitation — un staff de camp, un projet — depuis le volet
+« Créer un groupe » de la liste.
 
 ## Les membres
 

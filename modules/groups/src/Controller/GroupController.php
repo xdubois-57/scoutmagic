@@ -644,6 +644,21 @@ class GroupController extends AbstractController
                 $creatorMemberId,
                 $context->userAccountId
             );
+            if ($groupId === null) {
+                // A section has one group per year (issue #1685): the chief
+                // is sent to the one that exists, and is not made its
+                // moderator for having asked. Absent too, it is being
+                // created by another request at this very moment.
+                $existing = $this->groupRepository->findSectionGroup($sectionId, $context->effectiveScoutYearId);
+                if ($existing === null) {
+                    FlashMessage::set('error', 'Ce groupe est en cours de création. Réessayez dans un instant.');
+
+                    return $this->redirect('/groups');
+                }
+                FlashMessage::set('warning', 'Cette section a déjà son groupe pour cette année : le voici.');
+
+                return $this->redirect('/groups/' . $existing->id);
+            }
         } else {
             // "Sur invitation" — tied to the effective year only when the
             // chief asks for it (schema.sql documents the nullable column).
@@ -857,14 +872,10 @@ class GroupController extends AbstractController
         return array_map(
             fn(GroupListItem $item) => [
                 'group' => $item->group,
-                // "Louveteaux (2025-2026)" for a group tied to the year in
-                // effect, the bare name otherwise — one implementation,
-                // Support\GroupLabel.
-                'label' => GroupLabel::withYear(
-                    $item->group,
-                    $context->effectiveScoutYearId,
-                    $context->effectiveScoutYearLabel
-                ),
+                // "Louveteaux (2025-2026)" for a group tied to a year — its
+                // own, whichever the session is in (issue #1685) — the bare
+                // name otherwise. One implementation, Support\GroupLabel.
+                'label' => GroupLabel::withYear($item->group, $this->archiveRule->yearLabelOf($item->group)),
                 'is_moderator' => $item->isModerator,
                 'is_archived' => $item->isArchived,
                 'section_names' => $this->sectionNames($item->sectionIds),
@@ -884,7 +895,7 @@ class GroupController extends AbstractController
      */
     private function label(DiscussionGroup $group, GroupSessionContext $context): string
     {
-        return GroupLabel::withYear($group, $context->effectiveScoutYearId, $context->effectiveScoutYearLabel);
+        return GroupLabel::withYear($group, $this->archiveRule->yearLabelOf($group));
     }
 
     /**

@@ -589,6 +589,24 @@ class GroupControllerTest extends TestCase
         $this->assertStringNotContainsString('Éclaireurs', $body);
     }
 
+    /**
+     * Issue #1685: next year's section group sits in the list next to this
+     * year's, and each says its own year — the list used to name only the
+     * session's year, so the other read as a bare « Louveteaux ».
+     */
+    public function testTheListNamesEveryGroupWithItsOwnYear(): void
+    {
+        $nextYearId = GroupsTestHelper::createScoutYear($this->pdo, '2026-2027', false);
+        $this->groupRepo->create('Louveteaux', $this->currentYearId, $this->sectionId, null);
+        $this->groupRepo->create('Louveteaux', $nextYearId, $this->sectionId, null);
+        $admin = GroupsTestHelper::createMember($this->pdo, 'ADMIN-LBL');
+
+        $body = $this->controller([$admin], 'admin')->index(new Request('GET', '/groups', [], [], [], []), [])->getBody();
+
+        $this->assertStringContainsString('Louveteaux (2025-2026)', $body);
+        $this->assertStringContainsString('Louveteaux (2026-2027)', $body);
+    }
+
     public function testTheListCardCarriesTheGroupsHeadcount(): void
     {
         // « Louveteaux » next to « Louveteaux (2025-2026) » says nothing
@@ -1321,6 +1339,28 @@ class GroupControllerTest extends TestCase
         $row = (new GroupMemberRepository($this->pdo))->find($groups[0]->id, $chiefMember);
         $this->assertNotNull($row);
         $this->assertTrue($row->isModerator);
+    }
+
+    /**
+     * A section has one group per year (issue #1685): a chief asking for
+     * one that already exists is sent to it — no second group, and no
+     * moderator flag for having asked.
+     */
+    public function testCreatingASectionGroupThatExistsLeadsToItAndGrantsNothing(): void
+    {
+        $existingId = $this->groupRepo->create('Louveteaux', $this->currentYearId, $this->sectionId, null);
+        $chiefMember = GroupsTestHelper::createMember($this->pdo, 'CHIEF-AGAIN');
+        $_POST = ['name' => 'Louveteaux bis', 'section_id' => (string) $this->sectionId, '_csrf_token' => $this->csrfToken()];
+
+        $response = $this->controller([$chiefMember], 'chief')->create($this->postRequest(), []);
+
+        $this->assertSame('/groups/' . $existingId, $response->getHeaders()['Location'] ?? null);
+        $this->assertCount(1, $this->groupRepo->findAll());
+        $this->assertNull((new GroupMemberRepository($this->pdo))->find($existingId, $chiefMember));
+        $this->assertSame(
+            'Cette section a déjà son groupe pour cette année : le voici.',
+            \Core\Http\FlashMessage::get()['message'] ?? null
+        );
     }
 
     public function testCreateMakesAYearLessInvitationGroupWhenNoSectionAndNoYearTie(): void

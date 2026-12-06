@@ -378,7 +378,7 @@ class ReactionControllerTest extends GroupsControllerTestCase
      */
     public function testReactingOnAPostFromAnotherGroupIs404EvenForAMemberOfBoth(): void
     {
-        $otherGroupId = $this->groupService->createSectionGroup('Autre', $this->sectionId, $this->currentYearId, $this->moderatorMemberId);
+        $otherGroupId = $this->groupService->createSectionGroup('Autre', GroupsTestHelper::createSection($this->pdo, 'ECL', 'Éclaireurs'), $this->currentYearId, $this->moderatorMemberId);
         $foreignPostId = GroupsTestHelper::createPostAt($this->pdo, $otherGroupId, 'Ailleurs', '2026-01-01 10:00:00');
         $this->withCsrf(['reaction' => 'heart']);
 
@@ -390,7 +390,7 @@ class ReactionControllerTest extends GroupsControllerTestCase
 
     public function testReactingOnAReplyFromAnotherGroupIs404(): void
     {
-        $otherGroupId = $this->groupService->createSectionGroup('Autre', $this->sectionId, $this->currentYearId, $this->moderatorMemberId);
+        $otherGroupId = $this->groupService->createSectionGroup('Autre', GroupsTestHelper::createSection($this->pdo, 'ECL', 'Éclaireurs'), $this->currentYearId, $this->moderatorMemberId);
         $foreignPostId = GroupsTestHelper::createPostAt($this->pdo, $otherGroupId, 'Ailleurs', '2026-01-01 10:00:00');
         $foreignReplyId = GroupsTestHelper::createReplyAt($this->pdo, $foreignPostId, 'Ailleurs aussi', '2026-01-01 10:01:00');
         $this->withCsrf(['reaction' => 'heart']);
@@ -553,7 +553,7 @@ class ReactionControllerTest extends GroupsControllerTestCase
 
     public function testPostReactorsIs404ForAPostFromAnotherGroup(): void
     {
-        $otherGroupId = $this->groupService->createSectionGroup('Autre', $this->sectionId, $this->currentYearId, $this->moderatorMemberId);
+        $otherGroupId = $this->groupService->createSectionGroup('Autre', GroupsTestHelper::createSection($this->pdo, 'ECL', 'Éclaireurs'), $this->currentYearId, $this->moderatorMemberId);
         $foreignPostId = GroupsTestHelper::createPostAt($this->pdo, $otherGroupId, 'Ailleurs', '2026-01-01 10:00:00');
 
         $response = $this->controller([$this->memberId])->postReactors($this->reactorsRequest(), $this->params($foreignPostId));

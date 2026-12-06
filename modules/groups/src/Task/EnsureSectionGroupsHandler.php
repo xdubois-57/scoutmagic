@@ -12,6 +12,7 @@ use Core\Config\ScoutYearService;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
+use Core\ScoutYear\ScoutYearAdjacency;
 
 /**
  * Creates the missing section groups, daily.
@@ -21,19 +22,30 @@ use Core\Scheduler\TaskHandlerInterface;
  * on the module's own page load, and neither caller needs to know about
  * the other.
  *
- * Runs for the current PUBLIC year and for every later one already
- * imported. That second part is what lets a chief prepare a new year's
- * groups before the public switch: the staff-year mechanism
- * (ARCHITECTURE.md §8.26) already shows a chief the next year's content
- * while everyone else still sees the current one, so the group only has
- * to exist — there is nothing to build for the visibility half of it.
+ * Runs for the years people are actually SERVED, and those only
+ * (issue #1685): the current PUBLIC year, and the year activated for the
+ * staff (`staff_scout_year_id`) while it is the public year or the one
+ * right after it — the same bound ScoutYearResolver::
+ * getAuthorizationYear() puts on it. That second year is what lets a
+ * chief prepare a new year's groups before the public switch: the
+ * staff-year mechanism (ARCHITECTURE.md §8.26) already shows a chief that
+ * year's content, so the group only has to exist. Activating it already
+ * demands a successful import (Core\ScoutYear\ScoutYearAdminService), so
+ * nothing more is asked here.
+ *
+ * A year that merely EXISTS is never enough. Finances declares the next
+ * two years ahead (FiscalYearRepository::findAllOrdered()), the year
+ * picker the next one: looping over every year from the public one on
+ * gave each of them a full set of empty groups nobody could tell apart.
+ * The page load covers the remaining case — the year of the session
+ * opening /groups (Controller\GroupController::index()).
  */
 class EnsureSectionGroupsHandler implements TaskHandlerInterface
 {
     public const TASK_KEY = 'ensure_section_groups';
 
     /**
-     * An hour: creating the section groups of the current and future years
+     * An hour: creating the section groups of the current and staff years
      * is additive, and the module's own page already does it on load.
      */
     private const FIRST_RUN_DELAY_SECONDS = 3600;
@@ -59,31 +71,46 @@ class EnsureSectionGroupsHandler implements TaskHandlerInterface
 
         // The CONFIGURED public year, the same one the purge protects
         // (Service\GroupLifecycleService) — the two must agree, or one
-        // would recreate what the other just deleted.
-        $current = GroupsTaskFactory::scoutYearResolver($context)->getCurrentPublicYear();
-        $currentStart = (string) $current['start_date'];
-
-        // The current year and every future one. Never a past year: its
-        // groups either already exist or were deliberately purged, and
-        // recreating them would undo the retention purge every night.
-        foreach ($scoutYearService->getAll() as $year) {
-            if ((string) $year['start_date'] < $currentStart) {
-                continue;
-            }
-
-            $created = $sync->sync((int) $year['id']);
+        // would recreate what the other just deleted. Never a past year:
+        // its groups either already exist or were deliberately purged.
+        foreach (self::servedYearIds($context, $scoutYearService) as $yearId) {
+            $created = $sync->sync($yearId);
             if ($created > 0) {
                 $context->journal->log(
                     'groups',
                     'section_groups_created',
                     'info',
                     'Groupes de section créés automatiquement',
-                    ['scout_year_id' => (int) $year['id'], 'created' => $created],
+                    ['scout_year_id' => $yearId, 'created' => $created],
                     null
                 );
             }
         }
 
         GroupsTaskFactory::rescheduleDaily($context, self::TASK_KEY);
+    }
+
+    /**
+     * The public year, then the staff year when it is set, still exists
+     * and is the public year or the next one.
+     *
+     * @return list<int>
+     */
+    private static function servedYearIds(TaskContext $context, ScoutYearService $scoutYearService): array
+    {
+        $resolver = GroupsTaskFactory::scoutYearResolver($context);
+        $public = $resolver->getCurrentPublicYear();
+        $ids = [(int) $public['id']];
+
+        $staffId = $resolver->getStaffYearId();
+        $staff = $staffId !== null ? $scoutYearService->findById($staffId) : null;
+        if (
+            $staff !== null && (int) $staff['id'] !== (int) $public['id']
+            && ScoutYearAdjacency::isCandidateFor((string) $staff['label'], (string) $public['label'])
+        ) {
+            $ids[] = (int) $staff['id'];
+        }
+
+        return $ids;
     }
 }
