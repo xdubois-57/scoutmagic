@@ -93,9 +93,13 @@ class TextNormalizerService
         if (class_exists(\Normalizer::class)) {
             $decomposed = \Normalizer::normalize($value, \Normalizer::FORM_D);
             if (is_string($decomposed)) {
-                $value = preg_replace('/\p{Mn}/u', '', $decomposed) ?? $decomposed;
+                $value = $decomposed;
             }
         }
+
+        // Combining marks go with or without ext-intl: a text typed in
+        // decomposed form (« E » + U+0301) carries its accents this way.
+        $value = preg_replace('/\p{Mn}+/u', '', $value) ?? $value;
 
         return $value;
     }
