@@ -7422,7 +7422,7 @@ $frontController->registerController(
 
 $frontController->registerController(
     \Core\Http\Controller\NotificationController::class,
-    new \Core\Http\Controller\NotificationController($twig, $notificationRepo)
+    new \Core\Http\Controller\NotificationController($twig, $notificationRepo, $settingService)
 );
 $frontController->registerController(
     \Core\Http\Controller\NotificationPreferenceController::class,

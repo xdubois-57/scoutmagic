@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Http\Controller;
 
+use Core\Config\SettingService;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Http\SafeRedirect;
@@ -39,7 +40,8 @@ class NotificationController extends AbstractController
 
     public function __construct(
         protected Environment $twig,
-        private NotificationRepository $notificationRepository
+        private NotificationRepository $notificationRepository,
+        private ?SettingService $settings = null
     ) {
     }
 
@@ -98,8 +100,12 @@ class NotificationController extends AbstractController
 
         // Through SafeRedirect (#1274): the stored address is the site's
         // own today, and this route must stay no open redirect the day one
-        // is not.
-        return $this->redirect(SafeRedirect::internalPath($record->url ?? '', '/notifications'));
+        // is not. A row written before addresses were stored as paths holds
+        // the site's absolute URL (#1483): it is taken when, and only when,
+        // it is on the site's own origin (`base_url`).
+        $origin = (string) ($this->settings?->get('base_url') ?? '');
+
+        return $this->redirect(SafeRedirect::internalPathOnOrigin($record->url ?? '', $origin, '/notifications'));
     }
 
     /**

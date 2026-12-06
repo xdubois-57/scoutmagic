@@ -101,4 +101,55 @@ final class SafeRedirect
 
         return self::internalPath($candidate, $fallback);
     }
+
+    /**
+     * A stored address that may be this site's own absolute URL, reduced to
+     * its path (issue #1483).
+     *
+     * A path is taken as internalPath() takes it. An absolute `http(s)` URL
+     * is taken only when its scheme, host and port are those of `$origin`
+     * (the site's `base_url`): its path and query are then validated like
+     * any other. Whatever else — another site, another port, no known
+     * origin — collapses to the fallback, so this stays no open redirect;
+     * the host of an accepted URL is never kept, only its path.
+     *
+     * It exists for rows written before an address was stored as a path:
+     * they hold `https://site/chefs/camps/sejours/N`, and refusing them
+     * sent the reader to the notification centre instead of the page.
+     */
+    public static function internalPathOnOrigin(string $url, string $origin, string $fallback = '/'): string
+    {
+        if ($url !== '' && $url[0] === '/') {
+            return self::internalPath($url, $fallback);
+        }
+
+        $wanted = self::originOf($origin);
+        if ($wanted === null || self::originOf($url) !== $wanted) {
+            return $fallback;
+        }
+
+        return self::internalPathFromUrl($url, $fallback);
+    }
+
+    /**
+     * « scheme://host:port » in lower case with the default port made
+     * explicit, or null for anything that is not an http(s) URL with a host.
+     */
+    private static function originOf(string $url): ?string
+    {
+        if (preg_match('/[\x00-\x20\x7f\\\\]/', $url) === 1) {
+            return null;
+        }
+        $parts = parse_url($url);
+        if ($parts === false || !isset($parts['scheme'], $parts['host'])) {
+            return null;
+        }
+        $scheme = strtolower($parts['scheme']);
+        if ($scheme !== 'http' && $scheme !== 'https') {
+            return null;
+        }
+        $port = $parts['port'] ?? ($scheme === 'https' ? 443 : 80);
+
+        return $scheme . '://' . strtolower($parts['host']) . ':' . $port;
+    }
 }

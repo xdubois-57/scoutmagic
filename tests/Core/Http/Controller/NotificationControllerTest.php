@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Core\Http\Controller;
 
 use Core\Config\AppConfig;
+use Core\Config\SettingRepository;
+use Core\Config\SettingService;
 use Core\Http\Controller\NotificationController;
 use Core\Http\FrontController;
 use Core\Http\Request;
@@ -41,7 +43,9 @@ class NotificationControllerTest extends TestCase
         $this->twig->addGlobal('menus', null);
         $this->twig->addGlobal('csp_nonce', 'n');
 
-        $this->controller = new NotificationController($this->twig, $this->notificationRepository);
+        $settings = new SettingService(new SettingRepository($this->pdo));
+        $settings->register('base_url', 'https://unite.example', 'url', 'Adresse', 'Description de test.');
+        $this->controller = new NotificationController($this->twig, $this->notificationRepository, $settings);
 
         $stmt = $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)');
         $stmt->execute(['enc', 'idx']);
@@ -266,6 +270,31 @@ class NotificationControllerTest extends TestCase
 
         $this->assertSame(302, $response->getStatusCode());
         $this->assertSame('/notifications', $response->getHeaders()['Location']);
+    }
+
+    /**
+     * Issue #1483: a row written before addresses were stored as paths
+     * holds the site's own absolute URL. It opens its page, not the centre.
+     */
+    public function testMarkReadOpensTheSitesOwnAbsoluteAddressAsItsPath(): void
+    {
+        $id = $this->notificationRepository->create(
+            $this->userId,
+            null,
+            'camps.review',
+            'T',
+            'B',
+            'https://unite.example/chefs/camps/sejours/7'
+        );
+        $token = $this->issueCsrfToken();
+
+        $response = $this->controller->markRead(
+            new Request('POST', "/notifications/{$id}/read", [], ['_csrf_token' => $token], [], []),
+            ['id' => (string) $id]
+        );
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('/chefs/camps/sejours/7', $response->getHeaders()['Location']);
     }
 
     /**

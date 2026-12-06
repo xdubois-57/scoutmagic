@@ -122,4 +122,46 @@ class SafeRedirectTest extends TestCase
         // A colon is only refused before the query: a query value may hold one.
         $this->assertSame('/agenda?at=10:30', SafeRedirect::loginReturnPath('/agenda?at=10:30'));
     }
+
+    /**
+     * Issue #1483: a row written before addresses were stored as paths
+     * holds the site's own absolute URL; it opens its page, and nothing
+     * from another origin does.
+     *
+     * @return array<string, array{string, string, string}>
+     */
+    public static function onOrigin(): array
+    {
+        $origin = 'https://unite.example';
+
+        return [
+            'own absolute address' => ['https://unite.example/chefs/camps/sejours/12', $origin, '/chefs/camps/sejours/12'],
+            'with its query' => ['https://unite.example/agenda?at=10:30', $origin, '/agenda?at=10:30'],
+            'host in capitals, default port spelled out' => ['HTTPS://Unite.Example:443/x', $origin, '/x'],
+            'origin configured with a trailing slash and a path' => ['https://unite.example/x', 'https://unite.example/sous/', '/x'],
+            'a plain path is still a path' => ['/notifications', $origin, '/notifications'],
+            'no path at all falls back' => ['https://unite.example', $origin, '/fallback'],
+            'another site' => ['https://evil.example/x', $origin, '/fallback'],
+            'a look-alike host' => ['https://unite.example.evil.example/x', $origin, '/fallback'],
+            'the right host with credentials of another' => ['https://unite.example@evil.example/x', $origin, '/fallback'],
+            'another port' => ['https://unite.example:8443/x', $origin, '/fallback'],
+            'another scheme' => ['http://unite.example/x', $origin, '/fallback'],
+            'a backslash that a browser reads as a slash' => ['https://unite.example\\@evil.example/x', $origin, '/fallback'],
+            'scheme-relative' => ['//unite.example/x', $origin, '/fallback'],
+            'a path of the site that is scheme-relative' => ['https://unite.example//evil.example', $origin, '/fallback'],
+            'javascript' => ['javascript:alert(1)', $origin, '/fallback'],
+            'control character' => ["https://unite.example/x\r\nSet-Cookie: a=b", $origin, '/fallback'],
+            'no configured origin' => ['https://unite.example/x', '', '/fallback'],
+            'an unreadable configured origin' => ['https://unite.example/x', 'unite.example', '/fallback'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('onOrigin')]
+    public function testInternalPathOnOriginTakesTheSitesOwnAbsoluteAddressOnly(
+        string $url,
+        string $origin,
+        string $expected
+    ): void {
+        $this->assertSame($expected, SafeRedirect::internalPathOnOrigin($url, $origin, '/fallback'));
+    }
 }
