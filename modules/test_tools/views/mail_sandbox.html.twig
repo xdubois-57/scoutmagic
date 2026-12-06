@@ -5,83 +5,162 @@
 {% include 'partials/page_header.html.twig' with { title: 'Bac à sable e-mail' } only %}
 
 {# ------------------------------------------------------------------ #}
-{# State block: the switch, what it currently does, and — only when     #}
-{# armed — the consequence an operator has to know before they lock     #}
-{# themselves out.                                                      #}
+{# Settings: three compact cards above the search (issue #1702) — the   #}
+{# switch, the exception by category, the exception by address. All     #}
+{# three show whether or not the capture is armed, so an operator can    #}
+{# prepare the exceptions before arming; each says when it has no effect.#}
 {# ------------------------------------------------------------------ #}
-<div class="card mb-4">
-    <div class="card-body">
-        <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
-            <div>
-                <p class="mb-1 fw-semibold">
+<div class="row g-3 mb-4">
+    <div class="col-12 col-lg-4">
+        <div class="card h-100">
+            <div class="card-body d-flex flex-column gap-2">
+                <h2 class="h6 mb-0">
                     {% if armed %}
                         <i class="bi bi-shield-fill-exclamation text-danger" aria-hidden="true"></i>
-                        Capture active — aucun e-mail ne quitte le serveur.
+                        Capture active — seuls les e-mails autorisés sont envoyés.
                     {% else %}
                         <i class="bi bi-send text-success" aria-hidden="true"></i>
                         Capture inactive — les e-mails partent normalement.
                     {% endif %}
-                </p>
-                <p class="mb-0 small text-body-secondary">
-                    Quand la capture est active, chaque message est assemblé par la vraie
-                    librairie d'envoi, signature DKIM comprise, puis rangé ici au lieu d'être
-                    remis au serveur de messagerie.
-                </p>
-            </div>
-            <form method="post" action="/test-tools/mail-sandbox/capture" class="mb-0">
-                {{ csrf_field()|raw }}
-                <input type="hidden" name="armed" value="{{ armed ? '0' : '1' }}">
-                <button type="submit"
-                        class="btn {{ armed ? 'btn-outline-secondary' : 'btn-danger' }}">
-                    {{ armed ? 'Désactiver la capture' : 'Activer la capture' }}
-                </button>
-            </form>
-        </div>
-
-        {# ------------------------------------------------------------ #}
-        {# The one exception the capture admits, and it only makes sense  #}
-        {# once the capture is armed — so it appears only then. Its two   #}
-        {# states carry different consequences, so they are written out   #}
-        {# rather than left to the operator to deduce from a checkbox.    #}
-        {# ------------------------------------------------------------ #}
-        {% if armed %}
-            <div class="alert {{ magic_links_delivered ? 'alert-info' : 'alert-warning' }} mt-3 mb-0"
-                 role="alert">
-                {% if magic_links_delivered %}
-                    <p class="fw-semibold mb-1">Les liens de connexion continuent de partir.</p>
-                    <p class="mb-2 small">
-                        Seule exception à la capture : l'e-mail contenant un lien de connexion est
-                        vraiment remis à son destinataire, donc le site reste utilisable — chacun
-                        peut continuer à s'y connecter pendant que tout le reste est capturé. Le
-                        message est malgré tout rangé ici, marqué « Remis au destinataire ».
-                    </p>
-                {% else %}
-                    <p class="fw-semibold mb-1">Les liens de connexion arrivent désormais sur cette page.</p>
-                    <p class="mb-2 small">
-                        Tant que la capture est active, un e-mail de connexion ne sera pas remis à son
-                        destinataire : il attendra ici. Connectez-vous avec un mot de passe ou une
-                        passkey — pas avec un lien magique — sinon vous risquez de ne plus pouvoir
-                        revenir désactiver la capture. Cochez la case ci-dessous pour laisser partir
-                        les liens de connexion, et eux seuls.
+                </h2>
+                {% if armed %}
+                    <p class="mb-0 small text-body-secondary">
+                        Les autres messages sont enregistrés ici sans être envoyés.
                     </p>
                 {% endif %}
+                <form method="post" action="/test-tools/mail-sandbox/capture" class="mb-0 mt-auto">
+                    {{ csrf_field()|raw }}
+                    <input type="hidden" name="armed" value="{{ armed ? '0' : '1' }}">
+                    <button type="submit"
+                            class="btn {{ armed ? 'btn-outline-secondary' : 'btn-danger' }}">
+                        {{ armed ? 'Désactiver la capture' : 'Activer la capture' }}
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-lg-4">
+        <div class="card h-100">
+            <div class="card-body d-flex flex-column gap-2">
+                <h2 class="h6 mb-0">
+                    {{ magic_links_delivered ? 'Les liens de connexion continuent de partir' : 'Liens de connexion' }}
+                </h2>
+                <p class="mb-0 small text-body-secondary">
+                    {% if magic_links_delivered %}
+                        Ils partent même vers une adresse hors liste, et sont aussi rangés ici.
+                    {% else %}
+                        Ils sont capturés, sauf vers une adresse autorisée : sans lien, connectez-vous
+                        avec un mot de passe ou une passkey.
+                    {% endif %}
+                    {% if not armed %}Sans effet tant que la capture est inactive.{% endif %}
+                </p>
                 <form method="post" action="/test-tools/mail-sandbox/magic-links"
-                      class="mb-0 d-flex flex-wrap align-items-center gap-3">
+                      class="mb-0 mt-auto d-flex flex-wrap align-items-center gap-3">
                     {{ csrf_field()|raw }}
                     <div class="form-check mb-0">
                         <input class="form-check-input" type="checkbox" value="1"
                                id="sandboxMagicLinks" name="deliver_magic_links"
                                {{ magic_links_delivered ? 'checked' : '' }}>
-                        <label class="form-check-label small" for="sandboxMagicLinks">
+                        <label class="form-check-label" for="sandboxMagicLinks">
                             Laisser partir les liens de connexion
                         </label>
                     </div>
-                    <button type="submit" class="btn btn-sm btn-outline-secondary">Appliquer</button>
+                    <button type="submit" class="btn btn-outline-secondary">Appliquer</button>
                 </form>
             </div>
-        {% endif %}
+        </div>
+    </div>
+
+    <div class="col-12 col-lg-4">
+        <div class="card h-100">
+            <div class="card-body d-flex flex-column gap-2">
+                <h2 class="h6 mb-0">Destinataires autorisés</h2>
+                <p class="mb-0 small text-body-secondary">
+                    Seules les adresses de cette liste peuvent recevoir des e-mails pendant la capture.
+                    {% if not armed %}La liste ne s'applique que lorsque la capture est active.{% endif %}
+                </p>
+                <p class="mb-0 fw-semibold" id="sandbox-recipient-count">
+                    {{ allowed_recipient_count }} adresse{{ allowed_recipient_count > 1 ? 's' : '' }}
+                    autorisée{{ allowed_recipient_count > 1 ? 's' : '' }}
+                </p>
+                <div class="mt-auto">
+                    <button type="button" class="btn btn-outline-primary"
+                            data-bs-toggle="modal" data-bs-target="#sandbox-recipients-dialog">
+                        Gérer la liste
+                    </button>
+                </div>
+            </div>
+        </div>
     </div>
 </div>
+
+{# ------------------------------------------------------------------ #}
+{# The list itself lives only in this dialog. One POST saves the whole  #}
+{# list (« Enregistrer »); adding and removing before that is local, and #}
+{# « Annuler » puts back the saved list, which rides in                  #}
+{# data-saved-recipients. After a refused save the server renders the    #}
+{# dialog open (data-open-on-load) on the list that was submitted.       #}
+{# ------------------------------------------------------------------ #}
+{% set shown_recipients = recipient_draft ?? allowed_recipients %}
+{% embed 'partials/modal.html.twig' with {
+    id: 'sandbox-recipients-dialog',
+    title: 'Destinataires autorisés',
+    scrollable: true,
+    shown_recipients: shown_recipients,
+    allowed_recipients: allowed_recipients,
+    recipient_errors: recipient_errors,
+    max_allowed_recipients: max_allowed_recipients,
+} only %}
+    {% block body %}
+        <form method="post" action="/test-tools/mail-sandbox/recipients" id="sandbox-recipients-form"
+              data-saved-recipients="{{ allowed_recipients|json_encode }}"
+              data-max-recipients="{{ max_allowed_recipients }}"
+              {% if recipient_errors is not empty %}data-open-on-load{% endif %}
+              novalidate>
+            {{ csrf_field()|raw }}
+            <p class="small text-body-secondary">
+                Ces adresses reçoivent réellement les e-mails qui leur sont adressés pendant la capture.
+                Les autres destinataires restent protégés.
+            </p>
+
+            <label for="sandbox-recipient-input" class="form-label">Adresse e-mail</label>
+            <div class="input-group">
+                <input type="email" class="form-control" id="sandbox-recipient-input" name="recipients[]"
+                       placeholder="nom@exemple.be" autocomplete="off" inputmode="email"
+                       maxlength="254" aria-describedby="sandbox-recipient-feedback">
+                <button type="button" class="btn btn-outline-primary" id="sandbox-recipient-add">Ajouter</button>
+            </div>
+            <div id="sandbox-recipient-feedback" class="small text-danger mt-1" role="alert" aria-live="assertive">
+                {%- for error in recipient_errors %}<div>{{ error }}</div>{% endfor -%}
+            </div>
+
+            <p class="small text-body-secondary mt-3 mb-2">
+                Jusqu'à {{ max_allowed_recipients }} adresses. Ni joker ni domaine entier : chaque adresse
+                doit être écrite en entier.
+            </p>
+            <ul class="list-group" id="sandbox-recipient-list" aria-label="Adresses autorisées">
+                {% for address in shown_recipients %}
+                    <li class="list-group-item d-flex align-items-center justify-content-between gap-2">
+                        <span class="text-break">{{ address }}</span>
+                        <input type="hidden" name="recipients[]" value="{{ address }}">
+                        <button type="button" class="btn btn-sm btn-outline-danger"
+                                data-remove-recipient aria-label="Retirer {{ address }}">Retirer</button>
+                    </li>
+                {% endfor %}
+            </ul>
+            <p class="small text-body-secondary mb-0 {{ shown_recipients is empty ? '' : 'd-none' }}"
+               id="sandbox-recipient-empty">
+                Aucune adresse autorisée : pendant la capture, aucun e-mail ne part, à part les liens de
+                connexion si vous les laissez partir.
+            </p>
+        </form>
+    {% endblock %}
+    {% block footer %}
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Annuler</button>
+        <button type="submit" class="btn btn-primary" form="sandbox-recipients-form">Enregistrer</button>
+    {% endblock %}
+{% endembed %}
 
 {# ------------------------------------------------------------------ #}
 {# Search                                                              #}

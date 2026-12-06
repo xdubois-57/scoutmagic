@@ -11,6 +11,7 @@ use Core\File\EncryptedFileStorageService;
 use Core\File\FileRepository;
 use Core\Http\FrontController;
 use Core\Http\Request;
+use Core\Http\Response;
 use Core\Http\Router;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
@@ -21,6 +22,7 @@ use Modules\TestTools\Controller\MailSandboxController;
 use Modules\TestTools\Controller\TestToolsController;
 use Modules\TestTools\Telephony\SimulatedTelephony;
 use Modules\TestTools\Repository\CapturedEmailRepository;
+use Modules\TestTools\Repository\AllowedRecipientRepository;
 use Modules\TestTools\Service\MailSandboxService;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -101,7 +103,8 @@ class MailSandboxControllerTest extends TestCase
             $this->repository,
             $settingService,
             new EncryptedFileStorageService(new FileRepository($this->pdo), $encryption, $this->tempDir),
-            new JournalService(new JournalRepository($this->pdo))
+            new JournalService(new JournalRepository($this->pdo)),
+            new AllowedRecipientRepository($this->pdo, $encryption)
         );
 
         $root = dirname(__DIR__, 3);
@@ -329,6 +332,118 @@ class MailSandboxControllerTest extends TestCase
 
         $this->assertSame(302, $post([]));
         $this->assertFalse($this->sandboxService->magicLinksDelivered());
+    }
+
+    // ── Destinataires autorisés (issue #1702) ───────────────────────────
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function postRecipients(array $body): Response
+    {
+        return $this->frontController(
+            '/test-tools/mail-sandbox/recipients',
+            MailSandboxController::class,
+            'saveRecipients',
+            'POST'
+        )->handle(new Request('POST', '/test-tools/mail-sandbox/recipients', [], $body, [], []));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function rolesBelowSuperadmin(): array
+    {
+        return ['admin' => ['admin'], 'identified' => ['identified']];
+    }
+
+    /**
+     * Whoever edits this list decides who receives real mail while the
+     * capture is armed: superadmin, like every other route of the module.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('rolesBelowSuperadmin')]
+    public function testTheRecipientListRefusesEveryRoleBelowSuperadmin(string $role): void
+    {
+        AuthSession::login(1, $role . '@test.com', $role);
+
+        $response = $this->postRecipients([
+            'recipients' => ['chef@exemple.be'],
+            '_csrf_token' => CsrfGuard::generateToken(),
+        ]);
+
+        $this->assertSame(403, $response->getStatusCode());
+        $this->assertSame([], $this->sandboxService->allowedRecipients());
+    }
+
+    public function testTheRecipientListRefusesAMissingCsrfToken(): void
+    {
+        AuthSession::login(1, 'superadmin@test.com', 'superadmin');
+
+        $response = $this->postRecipients(['recipients' => ['chef@exemple.be']]);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame([], $this->sandboxService->allowedRecipients());
+    }
+
+    public function testSuperadminSavesTheWholeListAtOnce(): void
+    {
+        AuthSession::login(1, 'superadmin@test.com', 'superadmin');
+        $this->sandboxService->saveAllowedRecipients(['ancien@exemple.be'], 1);
+
+        $response = $this->postRecipients([
+            'recipients' => ['', ' Chef@Exemple.be ', 'animateur@exemple.be'],
+            '_csrf_token' => CsrfGuard::generateToken(),
+        ]);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('/test-tools/mail-sandbox', $response->getHeaders()['Location'] ?? null);
+        $this->assertSame(
+            ['animateur@exemple.be', 'chef@exemple.be'],
+            $this->sandboxService->allowedRecipients()
+        );
+    }
+
+    /**
+     * The address field of the dialog is itself a `recipients[]` field, and
+     * a list with every address removed submits nothing else: absent means
+     * empty, so the last address can be removed.
+     */
+    public function testSubmittingNoAddressEmptiesTheList(): void
+    {
+        AuthSession::login(1, 'superadmin@test.com', 'superadmin');
+        $this->sandboxService->saveAllowedRecipients(['chef@exemple.be'], 1);
+
+        $response = $this->postRecipients(['recipients' => [''], '_csrf_token' => CsrfGuard::generateToken()]);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame([], $this->sandboxService->allowedRecipients());
+    }
+
+    /**
+     * A refused list saves nothing, and comes back with the dialog open on
+     * what was submitted and the reason, so one line is fixed instead of
+     * the whole list retyped.
+     */
+    public function testARefusedListIsNotSavedAndReopensTheDialogOnTheDraft(): void
+    {
+        AuthSession::login(1, 'superadmin@test.com', 'superadmin');
+        $this->sandboxService->saveAllowedRecipients(['ancien@exemple.be'], 1);
+
+        $response = $this->postRecipients([
+            'recipients' => ['chef@exemple.be', '*@exemple.be'],
+            '_csrf_token' => CsrfGuard::generateToken(),
+        ]);
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertSame(['ancien@exemple.be'], $this->sandboxService->allowedRecipients());
+
+        $body = $response->getBody();
+        $this->assertStringContainsString('data-open-on-load', $body);
+        $this->assertStringContainsString('« *@exemple.be » n&#039;est pas une adresse e-mail valide.', $body);
+        $this->assertStringContainsString('name="recipients[]" value="chef@exemple.be"', $body);
+        $this->assertStringContainsString('name="recipients[]" value="*@exemple.be"', $body);
+        // « Annuler » still restores the list that is actually saved.
+        $this->assertStringContainsString('data-saved-recipients="[&quot;ancien@exemple.be&quot;]"', $body);
     }
 
     public function testTheMagicLinkExemptionIsJournaledAtSecurityWithNoAddress(): void

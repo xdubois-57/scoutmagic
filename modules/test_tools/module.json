@@ -2,7 +2,7 @@
   "id": "test_tools",
   "name": "Outils de test",
   "description": "Boîte à outils réservée à l'installation de référence et aux installations locales de développement. Le bac à sable e-mail, qui capture les messages sortants au lieu de les envoyer, une téléphonie simulée pour le téléphone d'urgence, et de quoi provoquer une vraie erreur pour vérifier qu'elle atterrit bien dans le journal du site.",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "privacy": {
     "declarations": "Modules\\TestTools\\Privacy\\TestToolsProcessingDeclarations",
     "data_provider": "Modules\\TestTools\\Privacy\\TestToolsPersonalDataProvider"
@@ -89,6 +89,15 @@
       "label": ""
     },
     {
+      "path": "/test-tools/mail-sandbox/recipients",
+      "method": "POST",
+      "controller": "Modules\\TestTools\\Controller\\MailSandboxController",
+      "action": "saveRecipients",
+      "menu": "configuration",
+      "role_min": "superadmin",
+      "label": ""
+    },
+    {
       "path": "/test-tools/mail-sandbox/empty",
       "method": "POST",
       "controller": "Modules\\TestTools\\Controller\\MailSandboxController",
@@ -130,7 +139,7 @@
       "type": "boolean",
       "editable": false,
       "label": "Capture des e-mails sortants",
-      "description": "Lorsque la capture est armée, aucun e-mail ne quitte le serveur : chaque message est assemblé puis rangé dans le bac à sable. Ce réglage se change uniquement depuis la page du bac à sable, jamais ici."
+      "description": "Lorsque la capture est armée, chaque message est assemblé puis rangé dans le bac à sable au lieu de partir, sauf les deux exceptions réglées sur cette page : les liens de connexion et les destinataires autorisés. Ce réglage se change uniquement depuis la page du bac à sable, jamais ici."
     },
     {
       "key": "mail_capture_deliver_magic_links",
@@ -138,7 +147,7 @@
       "type": "boolean",
       "editable": false,
       "label": "Laisser partir les liens de connexion",
-      "description": "Seule exception admise à la capture : quand elle est cochée, l'e-mail contenant un lien de connexion repart vraiment vers son destinataire, ce qui permet de continuer à se connecter au site pendant que tout le reste est capturé. Le message est malgré tout rangé dans le bac à sable, marqué comme remis. Ce réglage se change uniquement depuis la page du bac à sable, jamais ici."
+      "description": "Quand elle est cochée, l'e-mail contenant un lien de connexion repart vraiment vers son destinataire, même hors de la liste des destinataires autorisés, ce qui permet de continuer à se connecter au site pendant la capture. Le message est malgré tout rangé dans le bac à sable, marqué comme remis. Ce réglage se change uniquement depuis la page du bac à sable, jamais ici."
     },
     {
       "key": "simulated_telephony_armed",
