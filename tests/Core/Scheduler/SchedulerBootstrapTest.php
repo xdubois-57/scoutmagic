@@ -262,6 +262,22 @@ class SchedulerBootstrapTest extends TestCase
         );
     }
 
+    /**
+     * Issue #1476: the ICS builder SendPendingTicketsHandler asks for was
+     * registered by nobody on the scheduled path. (The calendar is enabled
+     * by default, so there is no « without » here: TaskCapabilitiesTest
+     * holds the live enablement guard for every capability alike.)
+     */
+    public function testTheIcsFeedBuilderIsOnTheScheduledPath(): void
+    {
+        ['context' => $context] = $this->bootstrap(['calendar']);
+
+        $this->assertInstanceOf(
+            \Modules\Calendar\Service\IcsBuilder::class,
+            $context->getOptional(\Modules\Calendar\Api\IcsFeedBuilderInterface::class)
+        );
+    }
+
     public function testTheRetroBoardCreationCapabilityResolvesExactlyWhenTheModuleIsEnabled(): void
     {
         ['context' => $with] = $this->bootstrap(['retro']);
