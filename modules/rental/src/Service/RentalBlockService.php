@@ -172,14 +172,6 @@ class RentalBlockService
         return $this->blockRepository->findBetween($assetId, $from->format('Y-m-d'), $to->format('Y-m-d'));
     }
 
-    /**
-     * @return RentalBlock[]
-     */
-    public function upcomingFor(int $assetId, \DateTimeImmutable $from): array
-    {
-        return $this->blockRepository->findUpcoming($assetId, $from->format('Y-m-d'));
-    }
-
     private static function cleanReason(?string $reason): ?string
     {
         $reason = $reason !== null ? trim($reason) : null;

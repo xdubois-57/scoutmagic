@@ -44,8 +44,8 @@ final class RentalBlock
             departureDate: $this->endDate,
             reference: self::OCCUPANCY_REFERENCE_PREFIX . $this->id,
             // `end_date` is the last day blocked, inclusive — that is what
-            // findUpcoming()'s `end_date >= ?` and the manager calendar's
-            // "du X au Y" both mean. A stay's departure day is not held
+            // the availability queries' `end_date >= ?` and the manager
+            // calendar's "du X au Y" both mean. A stay's departure day is not held
             // under the nights model; a block's end date always is, so it
             // must be flagged rather than left to the billing unit.
             endDateIsHeld: true,

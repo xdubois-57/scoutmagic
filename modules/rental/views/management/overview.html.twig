@@ -145,38 +145,5 @@
                 </div>
             </div>
         {% endif %}
-
-        <div class="card">
-            <div class="card-body">
-                {# "Blocages" on its own said nothing about who blocks what, or
-                   why one would. Named and explained for what it is: dates the
-                   unit keeps for itself. #}
-                <h2 class="h5 mb-1">Périodes réservées par l'unité</h2>
-                <p class="text-body-secondary small">
-                    Les dates que vous retirez de la location — un week-end d'unité, des
-                    travaux, un camp — pour qu'aucune demande ne puisse tomber dessus. Elles
-                    apparaissent comme « occupé » sur le calendrier public, sans qu'on sache
-                    pourquoi.
-                </p>
-                {% if upcoming_blocks is empty %}
-                    {% include 'partials/empty_state.html.twig' with {
-                        message: 'Aucune période réservée à venir.',
-                        compact: true,
-                        action_label: 'En poser une depuis le calendrier',
-                        action_url: '/mes-locations/' ~ asset.slug ~ '/calendrier',
-                        icon: 'bi-calendar-plus',
-                    } only %}
-                {% else %}
-                    <ul class="list-unstyled mb-0">
-                        {% for block in upcoming_blocks %}
-                            <li class="mb-1">
-                                du {{ block.startDate|date_fr }} au {{ block.endDate|date_fr }}
-                                {% if block.reason %}— {{ block.reason }}{% endif %}
-                            </li>
-                        {% endfor %}
-                    </ul>
-                {% endif %}
-            </div>
-        </div>
     </div>
 {% endblock %}
