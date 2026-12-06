@@ -49,15 +49,16 @@ L'adresse reprend le lieu des évènements ; c'est la destination de tous les
 allers et le départ de tous les retours. Le point sur la carte est
 facultatif : sans lui, l'itinéraire mène à l'adresse.
 
-Dès que vous quittez le champ de l'adresse, le site la cherche : la carte
-se centre dessus, un **rond rouge** marque l'adresse et l'épingle du point
-de rendez-vous s'y pose. Déplacez l'épingle si le rendez-vous est à côté ;
-une épingle déplacée ne suit plus l'adresse, le rond si.
+La carte s'affiche dès l'ouverture, les champs **Latitude** et
+**Longitude** dessous. Quand vous quittez le champ de l'adresse, le site la
+cherche : un **rond rouge** la marque et l'épingle du rendez-vous s'y pose
+(« Trouvé depuis l'adresse »). Déplacée (« Placé à la main »), elle ne
+suit plus l'adresse.
 
-Adresse introuvable ? Une phrase le dit sous le champ : préférez une
-adresse postale à un nom de lieu, ou posez l'épingle avec « Placer le point
-sur la carte ». « Retirer » enlève l'épingle. Un point placé à la main n'est
-plus jamais modifié automatiquement.
+Adresse introuvable ? Préférez une adresse postale, ou touchez la carte.
+
+**« Réinitialiser »** rend le point à l'adresse (ou le vide si elle n'est
+pas reconnue) ; vider les deux champs revient au même.
 
 Les dates vides se remplissent depuis les évènements (le retour, si
 plusieurs jours) ; une date tapée n'est jamais remplacée. Laissez le retour vide pour une sortie

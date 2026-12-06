@@ -544,8 +544,10 @@ uses the core's map rather than a copy of it (ARCHITECTURE.md §8.119):
   `coordinates_are_manual BOOLEAN NOT NULL DEFAULT FALSE`,
   `geocoded_at DATETIME NULL` (plus `updated_at`).
 - **Write them only through `Core\Geo\GeoPointStore`**, built with your
-  table name: `setManual()` for a point a human typed, dragged or removed
-  (it locks the row for ever), `recordGeocoding()` for an automatic result
+  table name: `setManual()` for a point a human typed or dragged (it locks
+  the row against every automatic write), `release()` for « Réinitialiser »
+  (#1678 — the only write that lifts that lock, and only when the form
+  asked for it), `recordGeocoding()` for an automatic result
   (a failure is stamped and erases nothing), `forgetGeocoding()` when the
   address changed (it also drops the automatic point found for the old
   one). Parse a form's two boxes with `GeoPoint::fromInput()`
@@ -561,9 +563,11 @@ uses the core's map rather than a copy of it (ARCHITECTURE.md §8.119):
   throttled site-wide and per account (`ARCHITECTURE.md` §8.119) — from a
   route of your module, never from the browser.
 - **A form that asks for a point uses the core's point picker** (#1353,
-  ARCHITECTURE.md §8.119), never a map of its own: a click or a touch
-  places the pin, a drag moves it, « Retirer » removes it, and leaving the
-  address field looks the address up through your route.
+  ARCHITECTURE.md §8.119), never a map of its own: the map and the two
+  coordinate fields are always shown, a click or a touch places the pin, a
+  drag moves it, typing places it too, « Réinitialiser » gives a
+  hand-placed point back to the address (#1678), and leaving the address
+  field looks the address up through your route.
 
   ```twig
   {% include 'partials/point_picker.html.twig' with {
@@ -572,6 +576,7 @@ uses the core's map rather than a copy of it (ARCHITECTURE.md §8.119):
       manual: point_is_manual,             -- PointSubmission::showsManual()
       automatic: values.point_automatic|default('0'),
       point_address: values.point_address|default(''),
+      reset: values.point_reset|default('0'),   -- a refused form's reset
       address_field: 'place-address',      -- id of your address input, or
       -- address_fields: [['street'], ['postal', 'city'], ['country']]
       -- address_needs: ['postal', 'city'] -- one of them, or no lookup
@@ -586,9 +591,10 @@ uses the core's map rather than a copy of it (ARCHITECTURE.md §8.119):
   (the map's height) in `{% block stylesheets %}`, and load `leaflet.js`,
   `map.js` then `point-picker.js`. On the server, read the form with
   `Core\Geo\PointSubmission::fromInput($input, $address)`: save its
-  `point` with `GeoPointStore::recordGeocoding()` when it is `automatic`,
-  `setManual()` otherwise, and only when `changes()` says it differs from
-  what is saved. A script of yours that fills the address itself calls
+  `point` with `GeoPointStore::release()` when it is a `reset`,
+  `recordGeocoding()` when it is `automatic`, `setManual()` otherwise, and
+  only when `changes()` says it differs from what is saved. Carry
+  `point_reset` over a refused form, as you carry the other four. A script of yours that fills the address itself calls
   `window.ScoutMagicPointPicker.wire(box).locate()`; a picker inside a block
   shown later calls `refresh()` when the block appears.
 - **Draw with `public/assets/js/map.js`** (`window.ScoutMagicMap.create()`),
