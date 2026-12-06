@@ -165,15 +165,21 @@ final class PointSubmissionTest extends TestCase
         $this->assertFalse($submission->manual);
     }
 
-    /** A typed point posted with the reset flag by hand is not the address's point. */
-    public function testAResetNeverCarriesATypedPoint(): void
+    /**
+     * Without the script: fields emptied, the form refused and shown again
+     * with `point_reset` set (showsReset()), then coordinates typed back.
+     * The typed point is a human's and wins over the stale reset.
+     */
+    public function testATypedPointWinsOverAResetCarriedByARefusal(): void
     {
         $submission = PointSubmission::fromInput([
-            'latitude' => '50.3', 'longitude' => '5.1', 'point_automatic' => '0', 'point_reset' => '1',
+            'latitude' => '50.3', 'longitude' => '5.1', 'point_automatic' => '0',
+            'point_manual' => '0', 'point_reset' => '1',
         ], self::ADDRESS);
 
-        $this->assertTrue($submission->reset);
-        $this->assertNull($submission->point);
+        $this->assertFalse($submission->reset);
+        $this->assertSame('50.300000, 5.100000', $submission->point?->line());
+        $this->assertTrue($submission->changes(new GeoPoint(50.5, 5.2), true, false), 'the new point is written');
     }
 
     public function testThePointPostedBackUntouchedChangesNothing(): void

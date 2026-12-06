@@ -82,18 +82,19 @@ final class PointSubmission
         // Asked explicitly — kept even when the pin it found turns out to
         // be stale below: the person still gave the point back — or said
         // by two emptied fields, which posts no automatic pin. A pin placed
-        // AFTER « Réinitialiser » is a human's again, and wins.
-        $asked = !$manual && $given && (string) ($input['point_reset'] ?? '') === '1';
+        // AFTER « Réinitialiser » is a human's again, and wins: with the
+        // script `point_manual` says so; without it, a point typed into
+        // the fields of a form shown again with `point_reset` still set
+        // (showsReset()) is one too — the reset only ever carries the
+        // address's pin, or none.
+        $asked = !$manual && $given && (string) ($input['point_reset'] ?? '') === '1'
+            && ($point === null || $automatic);
         $reset = $asked || (!$manual && $given && $point === null && !$automatic);
         if ($point !== null && $automatic && (
             TextNormalizerService::fold((string) ($input['point_address'] ?? ''))
                 !== TextNormalizerService::fold($address)
         )) {
             $given = $reset;
-            $point = null;
-        }
-        if ($reset && !$automatic) {
-            // A reset keeps only what the address gave: never a typed point.
             $point = null;
         }
 
