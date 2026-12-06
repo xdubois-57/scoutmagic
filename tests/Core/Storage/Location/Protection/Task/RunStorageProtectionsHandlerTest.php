@@ -512,6 +512,45 @@ final class RunStorageProtectionsHandlerTest extends TestCase
         $this->assertSame(1, $protection->lastPassFailedCount);
     }
 
+    /**
+     * **A refused sweep is a warning that still says what the pass did**
+     * (issue #1457): the refusal is sticky over the slices of a pass, and a
+     * line that dropped the figures would contradict the context beside it.
+     */
+    public function testAMassDisappearanceIsAWarningThatKeepsTheFigures(): void
+    {
+        $source = $this->declareLocal('Galerie', 'gallery');
+        $destination = $this->declareLocal('NAS', 'nas');
+        mkdir($this->storagePath . '/gallery/12', 0755, true);
+        for ($i = 0; $i < 40; $i++) {
+            file_put_contents($this->storagePath . "/gallery/12/{$i}.jpg", "content-{$i}");
+        }
+        $this->protections->save($source, $destination, 30, 24, true);
+        (new RunStorageProtectionsHandler())->handle([], $this->context);
+
+        // A pass stamps what it sees with its own start, to the second: the
+        // next one has to start on another second to tell what it saw.
+        sleep(1);
+
+        // Half the source goes at once — the shape of expired credentials.
+        for ($i = 0; $i < 20; $i++) {
+            unlink($this->storagePath . "/gallery/12/{$i}.jpg");
+        }
+        $this->pdo->exec('UPDATE storage_protections SET last_completed_pass_at = NULL');
+        (new RunStorageProtectionsHandler())->handle([], $this->context);
+
+        $rows = $this->pdo->query("SELECT * FROM event_log WHERE event_type = 'storage_protection_pass' ORDER BY id")
+            ->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(2, $rows);
+        $this->assertSame('info', $rows[0]['level']);
+        $this->assertSame('warning', $rows[1]['level']);
+        $this->assertStringContainsString('0 marqué(s) absent(s)', (string) $rows[1]['description']);
+        $this->assertStringContainsString('a refusé de les marquer', (string) $rows[1]['description']);
+        $context = json_decode((string) $rows[1]['context'], true);
+        $this->assertTrue($context['refused_mass_disappearance']);
+        $this->assertSame(0, $context['marked_absent']);
+    }
+
     /** A pass with nothing refused records a zero, which is what clears the alert on the page. */
     public function testACleanPassRecordsNoFailedFile(): void
     {

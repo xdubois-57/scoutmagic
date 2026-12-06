@@ -99,8 +99,7 @@ final class ProtectionPassTotals
 
     public function toJson(): string
     {
-        return json_encode($this->toArray() + ['refused_mass_disappearance' => $this->refusedMassDisappearance])
-            ?: '{}';
+        return json_encode($this->toArray()) ?: '{}';
     }
 
     /**
@@ -117,6 +116,7 @@ final class ProtectionPassTotals
             'deleted' => $this->deleted,
             'slices' => $this->slices,
             'failure_reasons' => $this->failureReasons,
+            'refused_mass_disappearance' => $this->refusedMassDisappearance,
         ];
     }
 

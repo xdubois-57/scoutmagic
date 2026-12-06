@@ -106,7 +106,7 @@ final class ProtectionPassTotalsTest extends TestCase
         $context = (new ProtectionPassTotals(3, 1, 0, 0, 2, false, ['transfer_error' => 1]))->toArray();
 
         $this->assertSame(
-            ['copied', 'failed', 'marked_absent', 'deleted', 'slices', 'failure_reasons'],
+            ['copied', 'failed', 'marked_absent', 'deleted', 'slices', 'failure_reasons', 'refused_mass_disappearance'],
             array_keys($context)
         );
     }

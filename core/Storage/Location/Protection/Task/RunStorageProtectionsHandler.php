@@ -202,31 +202,34 @@ class RunStorageProtectionsHandler implements TaskHandlerInterface
         // (issue #1457), and a warning as soon as one file could not be
         // copied: « 3 fichier(s) copié(s) » at `info` was what a pass that
         // had refused a file said, and nobody reads an `info` line.
-        if ($totals->refusedMassDisappearance) {
-            $level = 'warning';
-            $message = sprintf(
-                'Copie de secours « %s » vers « %s » : trop de fichiers ont disparu de la source en une '
-                . 'seule passe, rien n\'a été marqué. Vérifiez que la source répond correctement.',
-                $sourceLabel,
-                $destinationLabel
+        //
+        // **The figures are always the pass's own**, refusal or not: the
+        // flag is sticky over the slices (a refusal in one slice stays a
+        // refusal of the pass), and a later slice may well have marked or
+        // deleted — a line that dropped the counts would contradict the
+        // context attached to it.
+        $level = ($totals->failed > 0 || $totals->refusedMassDisappearance) ? 'warning' : 'info';
+        $message = sprintf(
+            'Copie de secours « %s » vers « %s » : %d fichier(s) copié(s), %d marqué(s) absent(s), '
+            . '%d supprimé(s) de la copie',
+            $sourceLabel,
+            $destinationLabel,
+            $totals->copied,
+            $totals->markedAbsent,
+            $totals->deleted
+        );
+        if ($totals->failed > 0) {
+            $message .= sprintf(
+                ', et %d fichier(s) n\'ont pas pu être copiés (la cause est comptée dans le contexte de '
+                . 'cette ligne ; ils seront retentés à la prochaine passe)',
+                $totals->failed
             );
-        } else {
-            $level = $totals->failed > 0 ? 'warning' : 'info';
-            $message = sprintf(
-                'Copie de secours « %s » vers « %s » : %d fichier(s) copié(s), %d marqué(s) absent(s), '
-                . '%d supprimé(s) de la copie',
-                $sourceLabel,
-                $destinationLabel,
-                $totals->copied,
-                $totals->markedAbsent,
-                $totals->deleted
-            ) . ($totals->failed > 0
-                ? sprintf(
-                    ', et %d fichier(s) n\'ont pas pu être copiés (la cause est comptée dans le contexte de '
-                    . 'cette ligne ; ils seront retentés à la prochaine passe).',
-                    $totals->failed
-                )
-                : '.');
+        }
+        $message .= '.';
+        if ($totals->refusedMassDisappearance) {
+            $message .= ' Au cours de cette passe, trop de fichiers ont disparu de la source d\'un seul '
+                . 'coup : le balayage a refusé de les marquer comme absents. Vérifiez que la source '
+                . 'répond correctement.';
         }
 
         $context->journal->log('core', 'storage_protection_pass', $level, $message, $totals->toArray());
