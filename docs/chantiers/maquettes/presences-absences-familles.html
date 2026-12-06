@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Présences — absences des familles</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600;700&display=swap">
+<style>
+/* Layout: mockup control bar on top, then one of four screens (family page, staff sheet, settings, agenda line) inside a ScoutMagic-like frame at desktop or phone width. */
+:root{
+  --bg:#f3f4f7; --surface:#fff; --surface-2:#f7f8fb; --fg:#1f2430; --muted:#5d6574; --line:#dde1e8;
+  --primary:#2f5bd3; --primary-fg:#fff; --ok:#1d7745; --ok-bg:#e2f3e9; --warn:#865700; --warn-bg:#fff2d3;
+  --danger:#b3232c; --danger-bg:#fde6e7; --info-bg:#e7edfc; --family:#7a3fb0; --family-bg:#f2e9fb;
+  --font:"Source Sans 3","Segoe UI",system-ui,sans-serif; --mono:ui-monospace,"SFMono-Regular",Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#14161b; --surface:#1d2027; --surface-2:#23262e; --fg:#e7e9ee; --muted:#a3a9b6; --line:#353945;
+  --primary:#7196f3; --primary-fg:#0e1220; --ok:#72d39d; --ok-bg:#173225; --warn:#f1c35f; --warn-bg:#3a2f12;
+  --danger:#ff8b91; --danger-bg:#3d1c20; --info-bg:#1f2a45; --family:#c9a2f0; --family-bg:#2c2140; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#14161b; --surface:#1d2027; --surface-2:#23262e; --fg:#e7e9ee; --muted:#a3a9b6; --line:#353945;
+  --primary:#7196f3; --primary-fg:#0e1220; --ok:#72d39d; --ok-bg:#173225; --warn:#f1c35f; --warn-bg:#3a2f12;
+  --danger:#ff8b91; --danger-bg:#3d1c20; --info-bg:#1f2a45; --family:#c9a2f0; --family-bg:#2c2140; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--font);font-size:15px;line-height:1.45;margin:0;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px}
+h1,h2,h3{text-wrap:balance;margin:0;line-height:1.2}
+h1{font-size:24px}h2{font-size:17px}h3{font-size:15px}
+p{margin:0}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--primary);outline-offset:2px}
+a{color:var(--primary)}
+code{font-family:var(--mono);font-size:13px}
+.muted{color:var(--muted)} .small{font-size:13px}
+.mock-bar{max-width:1100px;margin:0 auto 14px;background:var(--surface-2);border:1px dashed var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;font-size:13px}
+.mock-bar b{font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-size:11px}
+.mock-bar label{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}
+.mock-bar select{padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--surface);max-width:280px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;flex-wrap:wrap}
+.seg button{border:0;background:var(--surface);padding:4px 10px;font-size:13px}
+.seg button[aria-pressed="true"]{background:var(--primary);color:var(--primary-fg)}
+.frame{max-width:1100px;margin:0 auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden;transition:max-width .2s}
+.frame.phone{max-width:400px}
+.topnav{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--surface-2);font-size:14px}
+.topnav .brand{font-weight:700}
+.topnav .crumbs{color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.page{padding:18px 16px 24px;display:flex;flex-direction:column;gap:16px}
+.page-head{display:flex;flex-direction:column;gap:4px}
+.badge{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);vertical-align:middle}
+.badge.family{background:var(--family-bg);color:var(--family);border-color:transparent}
+.badge.ok{background:var(--ok-bg);color:var(--ok);border-color:transparent}
+.badge.warn{background:var(--warn-bg);color:var(--warn);border-color:transparent}
+.search{position:relative}
+.search input{width:100%;padding:10px 12px 10px 36px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.search .ico{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted)}
+.results{position:absolute;z-index:5;left:0;right:0;top:calc(100% + 4px);background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgb(0 0 0 / .12);padding:6px 0;max-height:340px;overflow:auto}
+.results h4{margin:6px 12px 2px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.results button{display:block;width:100%;text-align:left;border:0;background:none;padding:7px 12px}
+.results button:hover,.results button:focus-visible{background:var(--surface-2)}
+.results .none{padding:8px 12px;color:var(--muted)}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--info-bg);border-radius:999px;padding:3px 6px 3px 12px;font-size:14px}
+.chip button{border:0;background:none;padding:2px 6px;border-radius:999px}
+.cards{display:flex;flex-direction:column;gap:12px}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.card-head{padding:12px 14px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.card-head h2{flex:1 1 220px;min-width:0}
+.card-body{padding:4px 14px}
+.child{padding:12px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.child + .child{border-top:1px solid var(--line)}
+.child-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;justify-content:space-between}
+.child-name{font-weight:700}
+.switch{display:inline-flex;align-items:center;gap:10px;min-height:44px}
+.switch input{appearance:none;width:44px;height:24px;border-radius:999px;background:var(--line);position:relative;margin:0;cursor:pointer;flex:none;transition:background .15s}
+.switch input::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}
+.switch input:checked{background:var(--warn)}
+.switch input:checked::after{left:23px}
+.switch input:disabled{opacity:.45;cursor:not-allowed}
+.meta{font-size:13px;color:var(--muted)}
+.notice{border-radius:8px;padding:8px 10px;font-size:14px;display:flex;gap:8px;align-items:flex-start}
+.notice.warn{background:var(--warn-bg);color:var(--fg)}
+.notice.info{background:var(--info-bg)}
+.notice .i{flex:none}
+textarea{width:100%;min-height:64px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);resize:vertical}
+textarea:disabled{background:var(--surface-2);color:var(--muted)}
+label.fl{font-size:13px;font-weight:600;display:block;margin-bottom:4px}
+.foot{font-size:13px;color:var(--muted)}
+/* staff sheet */
+.counters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.counter{border:1px solid var(--line);border-radius:8px;padding:8px 4px;text-align:center}
+.counter b{display:block;font-size:20px}
+.line{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.states{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.states button{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:8px 4px;font-size:13px;min-height:44px}
+.states button.on.present{background:var(--ok-bg);color:var(--ok);border-color:var(--ok)}
+.states button.on.excused{background:var(--warn-bg);color:var(--warn);border-color:var(--warn)}
+.states button.ghost.excused{border-style:dashed;border-color:var(--warn);color:var(--warn)}
+.states button.on.absent{background:var(--danger-bg);color:var(--danger);border-color:var(--danger)}
+.states button.on.unset{background:var(--surface-2);font-weight:700}
+.family-box{background:var(--family-bg);border-radius:8px;padding:8px 10px;font-size:14px}
+.family-box .who{font-size:12px;color:var(--family);font-weight:600;display:block;margin-bottom:2px}
+.notif{border:1px solid var(--line);border-left:4px solid var(--family);border-radius:8px;padding:10px 12px;background:var(--surface-2)}
+/* settings */
+.set{display:flex;flex-direction:column;gap:14px;max-width:640px}
+.set .row{display:flex;flex-direction:column;gap:4px}
+.set input[type=number]{width:110px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:6px 12px}
+/* ics */
+pre.ics{white-space:pre-wrap;word-break:break-word;background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:12px;font-family:var(--mono);font-size:13px;margin:0}
+.ann{border-left:3px solid var(--family);padding:2px 0 2px 10px;font-size:14px;color:var(--muted)}
+/* toast */
+.toasts{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px;z-index:50}
+.toast{background:var(--fg);color:var(--bg);padding:10px 14px;border-radius:8px;font-size:14px;box-shadow:0 6px 18px rgb(0 0 0 / .2);max-width:320px}
+.visually-hidden{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+</head>
+<body>
+
+
+<div class="mock-bar" role="region" aria-label="Commandes de la maquette">
+  <b>Maquette</b>
+  <label>Écran
+    <select id="view">
+      <option value="family">Page des parents</option>
+      <option value="sheet">Feuille du staff (Louveteaux, 12/12)</option>
+      <option value="settings">Paramètres › Présences</option>
+      <option value="ics">Agenda (ICS)</option>
+    </select>
+  </label>
+  <label>Maintenant
+    <select id="now">
+      <option value="a">Mar 08/12 10:00 — avant le délai</option>
+      <option value="b">Ven 11/12 20:00 — délai passé</option>
+      <option value="c">Sam 12/12 15:00 — réunion en cours</option>
+      <option value="d">Sam 12/12 18:00 — réunion terminée</option>
+    </select>
+  </label>
+  <span class="seg" role="group" aria-label="Largeur">
+    <button type="button" data-w="desk" aria-pressed="true">Ordinateur</button>
+    <button type="button" data-w="phone" aria-pressed="false">Téléphone</button>
+  </span>
+</div>
+
+<div class="frame" id="frame">
+  <div class="topnav"><span class="brand">25 SV</span><span class="crumbs" id="crumbs"></span></div>
+  <main class="page" id="page"></main>
+</div>
+<div class="toasts" aria-live="polite" id="toasts"></div>
+
+<script>
+(function(){
+'use strict';
+var NOW = {a:'2026-12-08T10:00',b:'2026-12-11T20:00',c:'2026-12-12T15:00',d:'2026-12-12T18:00'};
+var settings = {limit:true, hours:24, notify:24};
+var me = 'Marie Dupont';
+var sections = {
+  L:{name:'Louveteaux — Meute Seeonee', staff:'meute@25sv.be · 0470 12 34 56'},
+  E:{name:'Éclaireurs — Troupe Saint-Michel', staff:'troupe@25sv.be · 0471 98 76 54'}
+};
+var children = [
+  {id:1,name:'Léa Dupont',totem:null,sec:'L'},{id:2,name:'Hugo Dupont',totem:'Frère Gris',sec:'L'},{id:3,name:'Tom Dupont',totem:'Chacal',sec:'E'}
+];
+var events = [
+  {id:101,sec:'L',title:'Jeux de Noël',start:'2026-12-12T14:00',end:'2026-12-12T17:30'},
+  {id:201,sec:'E',title:'Hike en forêt de Soignes',start:'2026-12-12T09:30',end:'2026-12-12T17:00'},
+  {id:102,sec:'L',title:'Veillée de Noël',start:'2026-12-19T18:00',end:'2026-12-19T21:00'},
+  {id:202,sec:'E',title:'Réunion de patrouilles',start:'2026-12-19T14:00',end:'2026-12-19T17:30'},
+  {id:103,sec:'L',title:'Réunion de rentrée',start:'2027-01-09T14:00',end:'2027-01-09T17:30'},
+  {id:203,sec:'E',title:'Grand jeu de rentrée',start:'2027-01-09T14:00',end:'2027-01-09T17:30'}
+];
+// family declarations: key eventId-childId
+var decl = {
+  '101-1':{excused:true, exBy:'Marie Dupont', exAt:'2026-12-07T21:12', mot:'Fièvre depuis ce matin, elle reste à la maison.', motBy:'Jean Dupont', motAt:'2026-12-07T21:15'},
+  '101-2':{excused:false, mot:'', motBy:null, motAt:null}
+};
+var filter = null; // {kind:'child'|'section'|'event', id, label}
+var width = 'desk';
+
+function d(s){return new Date(s)}
+function now(){return d(NOW[document.getElementById('now').value])}
+var DAYS=['dim.','lun.','mar.','mer.','jeu.','ven.','sam.'];
+function pad(n){return String(n).padStart(2,'0')}
+function fdate(x){x=d(x);return DAYS[x.getDay()]+' '+pad(x.getDate())+'/'+pad(x.getMonth()+1)}
+function ftime(x){x=d(x);return pad(x.getHours())+':'+pad(x.getMinutes())}
+function fdt(x){return fdate(x)+' à '+ftime(x)}
+function dn(c){return c.totem?c.totem+' ('+c.name+')':c.name}
+function key(e,c){return e.id+'-'+c.id}
+function get(e,c){return decl[key(e,c)]||(decl[key(e,c)]={excused:false,mot:'',motBy:null,motAt:null})}
+function deadline(e){return new Date(d(e.start).getTime()-settings.hours*3600e3)}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function stamp(){var n=now();return n.toISOString().slice(0,16).replace('Z','')}
+function nowLocalStr(){var n=now();return n.getFullYear()+'-'+pad(n.getMonth()+1)+'-'+pad(n.getDate())+'T'+ftime(n)}
+
+function toast(msg){
+  var t=document.createElement('div');t.className='toast';t.textContent=msg;
+  var box=document.getElementById('toasts');box.appendChild(t);
+  setTimeout(function(){t.remove()},3000);
+}
+
+/* ---------- family page ---------- */
+function upcomingFor(child){
+  return events.filter(function(e){return e.sec===child.sec && d(e.end)>now()})
+    .sort(function(a,b){return d(a.start)-d(b.start)});
+}
+function familyEvents(){
+  var map={};
+  children.forEach(function(c){
+    var list=upcomingFor(c);
+    if(filter){
+      if(filter.kind==='child' && filter.id!==c.id) return;
+      if(filter.kind==='section' && filter.id!==c.sec) return;
+      if(filter.kind==='event') list=list.filter(function(e){return e.id===filter.id});
+    } else list=list.slice(0,2);
+    list.forEach(function(e){(map[e.id]=map[e.id]||{e:e,kids:[]}).kids.push(c)});
+  });
+  return Object.keys(map).map(function(k){return map[k]}).sort(function(a,b){return d(a.e.start)-d(b.e.start)});
+}
+function childRow(e,c){
+  var s=get(e,c), n=now(), started=n>=d(e.start), ended=n>=d(e.end), late=settings.limit && n>=deadline(e);
+  var canExcuse = !started && !late;
+  var canRetract = !started;
+  var disabled = s.excused ? !canRetract : !canExcuse;
+  var h='<div class="child"><div class="child-top"><span class="child-name">'+esc(dn(c))+'</span>';
+  h+='<label class="switch"><input type="checkbox" role="switch" data-k="'+key(e,c)+'" data-ev="'+e.id+'" data-ch="'+c.id+'" class="ex"'+(s.excused?' checked':'')+(disabled?' disabled':'')+'> <span>Absent (excusé)</span></label></div>';
+  if(s.excused) h+='<p class="meta">Excusé par '+esc(s.exBy)+' le '+fdt(s.exAt)+'.</p>';
+  if(!started){
+    if(!late) h+='<p class="meta">'+(settings.limit?'Vous pouvez excuser jusqu\'au '+fdt(deadline(e))+'.':'Vous pouvez excuser jusqu\'au début de la réunion.')+'</p>';
+    else if(!s.excused) h+='<div class="notice warn"><span class="i" aria-hidden="true">⚠</span><span>Trop tard pour excuser en ligne (délai : '+fdt(deadline(e))+'). Prévenez le staff : '+esc(sections[c.sec].staff)+'.</span></div>';
+    else h+='<p class="meta">Le délai pour excuser est passé ; vous pouvez encore retirer l\'excuse jusqu\'au début de la réunion.</p>';
+  } else if(!ended) h+='<p class="meta">La réunion a commencé : l\'excuse ne peut plus changer. Vous pouvez encore écrire un mot jusqu\'à '+ftime(e.end)+'.</p>';
+  h+='<div><label class="fl" for="m-'+key(e,c)+'">Mot pour le staff</label><textarea id="m-'+key(e,c)+'" class="mot" data-k="'+key(e,c)+'" placeholder="Facultatif — visible du staff de la section et de la famille"'+(ended?' disabled':'')+'>'+esc(s.mot)+'</textarea>';
+  if(s.motBy) h+='<p class="meta">Écrit par '+esc(s.motBy)+' le '+fdt(s.motAt)+'.</p>';
+  h+='</div></div>';
+  return h;
+}
+function renderFamily(){
+  var p=document.getElementById('page');
+  var h='<div class="page-head"><h1>Absences</h1><p class="muted">Prévenez le staff si votre enfant ne vient pas, et laissez-lui un mot. Tout est enregistré automatiquement.</p></div>';
+  h+='<div class="notice info"><span class="i" aria-hidden="true">☰</span><span>Menu : <strong>Espace membres › Activités</strong> — <em>Absences</em> (nouveau), puis Photos, puis Covoiturage. L\'entrée n\'apparaît qu\'aux comptes liés à au moins un animé.</span></div>';
+  h+='<p class="small muted">Les noms suivent la règle générique du site (<code>display_name_full</code>) : « Totem (Prénom Nom) », ou « Prénom Nom » sans totem.</p>';
+  h+='<div class="search"><span class="ico" aria-hidden="true">⌕</span><label class="visually-hidden" for="q">Rechercher</label><input id="q" type="search" autocomplete="off" placeholder="Rechercher une réunion, un enfant, une section"><div class="results" id="res" hidden></div></div>';
+  if(filter) h+='<div><span class="chip">'+esc(filter.label)+' <button type="button" id="clear" aria-label="Retirer le filtre">✕</button></span></div>';
+  else h+='<p class="small muted">Les deux prochaines réunions de chaque enfant. Utilisez la recherche pour les suivantes.</p>';
+  var list=familyEvents();
+  h+='<div class="cards">';
+  if(!list.length) h+='<p class="muted">Aucune réunion à venir.</p>';
+  list.forEach(function(g){
+    var e=g.e, ended=now()>=d(e.end);
+    h+='<section class="card"><div class="card-head"><h2>'+esc(e.title)+'</h2><span class="badge">'+esc(sections[e.sec].name.split(' — ')[0])+'</span>'+(ended?'<span class="badge">Terminée</span>':'')+'<p class="meta" style="flex-basis:100%">'+fdate(e.start)+' · '+ftime(e.start)+'–'+ftime(e.end)+' · '+esc(sections[e.sec].name)+'</p></div><div class="card-body">';
+    g.kids.forEach(function(c){h+=childRow(e,c)});
+    h+='</div></section>';
+  });
+  h+='</div><p class="foot">Le mot est lu par le staff de la section. Les notes que le staff prend pendant la réunion restent internes.</p>';
+  p.innerHTML=h;
+  bindFamily();
+}
+function searchResults(q){
+  q=q.trim().toLowerCase();
+  var ev=[],ch=[],se=[];
+  var seenSec={};
+  children.forEach(function(c){
+    if(!q||dn(c).toLowerCase().indexOf(q)>=0) ch.push(c);
+    if(!seenSec[c.sec]){seenSec[c.sec]=1; if(!q||sections[c.sec].name.toLowerCase().indexOf(q)>=0) se.push(c.sec);}
+  });
+  events.forEach(function(e){
+    if(d(e.end)<=now()||!seenSec[e.sec]) return;
+    if(!q||e.title.toLowerCase().indexOf(q)>=0||fdate(e.start).indexOf(q)>=0) ev.push(e);
+  });
+  var h='';
+  if(ev.length){h+='<h4>Réunions</h4>';ev.slice(0,5).forEach(function(e){h+='<button type="button" data-k="event" data-id="'+e.id+'" data-l="'+esc(fdate(e.start)+' — '+e.title)+'">'+fdate(e.start)+' — '+esc(e.title)+' <span class="muted small">'+esc(sections[e.sec].name.split(' — ')[0])+'</span></button>'})}
+  if(ch.length){h+='<h4>Enfants</h4>';ch.forEach(function(c){h+='<button type="button" data-k="child" data-id="'+c.id+'" data-l="'+esc(dn(c))+'">'+esc(dn(c))+' <span class="muted small">'+esc(sections[c.sec].name.split(' — ')[0])+'</span></button>'})}
+  if(se.length){h+='<h4>Sections</h4>';se.forEach(function(s){h+='<button type="button" data-k="section" data-id="'+s+'" data-l="'+esc(sections[s].name)+'">'+esc(sections[s].name)+'</button>'})}
+  return h||'<p class="none">Aucun résultat parmi les réunions à venir de vos enfants.</p>';
+}
+function bindFamily(){
+  var q=document.getElementById('q'),res=document.getElementById('res'),t;
+  function show(){res.innerHTML=searchResults(q.value);res.hidden=false}
+  q.addEventListener('focus',show);
+  q.addEventListener('input',function(){clearTimeout(t);t=setTimeout(show,200)});
+  document.addEventListener('click',function out(ev){if(!ev.target.closest('.search')){res.hidden=true}},{once:false});
+  res.addEventListener('click',function(ev){
+    var b=ev.target.closest('button');if(!b)return;
+    var id=b.dataset.k==='section'?b.dataset.id:Number(b.dataset.id);
+    filter={kind:b.dataset.k,id:id,label:b.dataset.l};renderFamily();
+  });
+  var c=document.getElementById('clear');if(c)c.addEventListener('click',function(){filter=null;renderFamily()});
+  document.querySelectorAll('input.ex').forEach(function(i){
+    i.addEventListener('change',function(){
+      var s=decl[i.dataset.k];s.excused=i.checked;
+      if(i.checked){s.exBy=me;s.exAt=nowLocalStr()}
+      var c=children.find(function(x){return x.id===Number(i.dataset.ch)});
+      toast(i.checked?dn(c)+' : absence signalée.':dn(c)+' : excuse retirée.');
+      maybeNotify(Number(i.dataset.ev));
+      renderFamily();
+    });
+  });
+  document.querySelectorAll('textarea.mot').forEach(function(ta){
+    var tm;
+    function save(){var s=decl[ta.dataset.k];if(s.mot===ta.value)return;s.mot=ta.value;s.motBy=ta.value?me:null;s.motAt=ta.value?nowLocalStr():null;toast(ta.value?'Mot enregistré.':'Mot supprimé.');var meta=ta.parentNode.querySelector('.meta');if(meta)meta.remove();if(s.motBy){var m=document.createElement('p');m.className='meta';m.textContent='Écrit par '+s.motBy+' le '+fdt(s.motAt)+'.';ta.after(m)}}
+    ta.addEventListener('input',function(){clearTimeout(tm);tm=setTimeout(save,1200)});
+    ta.addEventListener('blur',function(){clearTimeout(tm);save()});
+  });
+}
+function maybeNotify(evId){
+  var e=events.find(function(x){return x.id===evId});
+  if(d(e.start)-now()<=settings.notify*3600e3) setTimeout(function(){toast('Changement tardif : le staff de la section est notifié.')},400);
+}
+
+/* ---------- staff sheet ---------- */
+var staffStatus={1:'unset',2:'unset',4:'present',5:'present',6:'absent'};
+var sheetKids=[{id:1,name:'Léa Dupont'},{id:2,name:'Frère Gris (Hugo Dupont)'},{id:4,name:'Bagheera (Noé Lambert)'},{id:5,name:'Zoé Martin'},{id:6,name:'Mowgli (Sam Peeters)'}];
+function renderSheet(){
+  var e=events[0], p=document.getElementById('page');
+  var labels={present:'Présent',excused:'Excusé',absent:'Absent',unset:'Non renseigné'};
+  var counts={present:0,excused:0,absent:0,unset:0};
+  function eff(k){var s=decl[e.id+'-'+k.id];var st=staffStatus[k.id];if(st==='unset'&&s&&s.excused)return'excused';return st}
+  sheetKids.forEach(function(k){counts[eff(k)]++});
+  var h='<div class="page-head"><h1>Jeux de Noël <span class="badge">2026-2027</span></h1><p class="muted">'+fdate(e.start)+' · '+ftime(e.start)+'–'+ftime(e.end)+' · Louveteaux — Meute Seeonee</p></div>';
+  h+='<div class="counters">';['present','excused','absent','unset'].forEach(function(s){h+='<div class="counter"><b>'+counts[s]+'</b><span class="small">'+labels[s]+'</span></div>'});h+='</div>';
+  h+='<div style="display:flex;flex-direction:column;gap:8px">';
+  sheetKids.forEach(function(k){
+    var s=decl[e.id+'-'+k.id], st=staffStatus[k.id], fam=s&&s.excused&&st==='unset';
+    h+='<div class="line"><div style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center"><strong>'+esc(k.name)+'</strong>';
+    if(s&&s.excused) h+='<span class="badge family">Excusé par la famille</span>';
+    h+='</div><div class="states">';
+    ['present','excused','absent','unset'].forEach(function(x){
+      var cls=x+(st===x?' on':'')+(fam&&x==='excused'?' ghost':'');
+      h+='<button type="button" class="'+cls+'" data-kid="'+k.id+'" data-st="'+x+'" aria-pressed="'+(st===x)+'">'+labels[x]+'</button>';
+    });
+    h+='</div>';
+    if(s&&s.excused&&st!=='unset'&&st!=='excused') h+='<p class="meta">La famille l\'avait excusé ('+esc(s.exBy)+', '+fdt(s.exAt)+') ; le pointage du staff l\'emporte.</p>';
+    if(fam) h+='<p class="meta">Compté « Excusé » tant que personne ne le pointe.</p>';
+    if(s&&s.mot) h+='<div class="family-box"><span class="who">Mot de la famille — '+esc(s.motBy)+', '+fdt(s.motAt)+'</span>'+esc(s.mot)+'</div>';
+    h+='<div><label class="fl" for="sc-'+k.id+'">Commentaire du staff <span class="muted" style="font-weight:400">— jamais montré à la famille</span></label><textarea id="sc-'+k.id+'" style="min-height:40px"></textarea></div></div>';
+  });
+  h+='</div>';
+  h+='<div class="notif"><p class="small muted" style="margin-bottom:4px">Exemple de notification au staff (changement à moins de '+settings.notify+' h du début)</p><p><strong>Louveteaux — Jeux de Noël (sam. 12/12)</strong><br>Léa Dupont : excuse retirée par Marie Dupont à 09:40. <a href="#">Ouvrir la feuille</a></p></div>';
+  h+='<p class="foot">Une excuse de la famille ne remplace jamais le pointage : elle le pré-remplit. Le mot de la famille et le commentaire du staff sont deux champs distincts.</p>';
+  p.innerHTML=h;
+  p.querySelectorAll('.states button').forEach(function(b){b.addEventListener('click',function(){staffStatus[b.dataset.kid]=b.dataset.st;toast('Présence enregistrée.');renderSheet()})});
+}
+
+/* ---------- settings ---------- */
+function renderSettings(){
+  var p=document.getElementById('page');
+  var h='<div class="page-head"><h1>Paramètres</h1><p class="muted">Configuration › Paramètres › Présences</p></div><div class="set">';
+  h+='<div class="row"><label class="switch"><input type="checkbox" role="switch" id="s-limit"'+(settings.limit?' checked':'')+'> <span><strong>Limiter les excuses en ligne</strong></span></label><p class="meta">Activé : une famille ne peut plus excuser son enfant en ligne passé le délai ci-dessous ; elle peut encore retirer une excuse jusqu\'au début. Désactivé : elle peut excuser jusqu\'au début de la réunion.</p></div>';
+  h+='<div class="row"><label class="fl" for="s-hours">Délai pour excuser (heures avant le début)</label><input type="number" min="1" max="168" id="s-hours" value="'+settings.hours+'"'+(settings.limit?'':' disabled')+'><p class="meta">Par défaut 24 h. Pour une réunion le samedi à 14:00, la dernière excuse en ligne est le vendredi à 14:00.</p></div>';
+  h+='<div class="row"><label class="fl" for="s-notify">Prévenir le staff d\'un changement tardif (heures avant le début)</label><input type="number" min="0" max="168" id="s-notify" value="'+settings.notify+'"><p class="meta">Une excuse, un retrait ou un mot écrit moins de '+settings.notify+' h avant le début envoie une notification au staff de la section. 0 : jamais.</p></div>';
+  h+='<div class="row"><p class="meta">Le mot de la famille reste modifiable jusqu\'à la fin de la réunion ; ce n\'est pas réglable.</p></div></div>';
+  p.innerHTML=h;
+  document.getElementById('s-limit').addEventListener('change',function(e){settings.limit=e.target.checked;toast('Paramètre enregistré.');renderSettings()});
+  ['hours','notify'].forEach(function(k){document.getElementById('s-'+k).addEventListener('change',function(e){var v=parseInt(e.target.value,10);if(v>=0){settings[k]=v;toast('Paramètre enregistré.');renderSettings()}})});
+}
+
+/* ---------- ics ---------- */
+function renderIcs(){
+  var p=document.getElementById('page');
+  var h='<div class="page-head"><h1>Agenda personnel (ICS)</h1><p class="muted">Description de « Jeux de Noël » telle que l\'agenda de chaque lecteur la reçoit</p></div>';
+  h+='<h2>Marie Dupont — maman de Léa et Hugo</h2><pre class="ics">Jeux de Noël — tenue de camp, prévoir un petit cadeau (5 €).\n\nPrévenir d\'une absence : https://25sv.be/s/Fm7qk2</pre>';
+  h+='<h2>Paul Lambert — animateur aux Louveteaux, papa de Noé</h2><pre class="ics">Jeux de Noël — tenue de camp, prévoir un petit cadeau (5 €).\n\nPrendre les présences : https://25sv.be/s/k3P9xa\nPrévenir d\'une absence : https://25sv.be/s/Fm7qk2</pre>';
+  h+='<p class="ann">Le lien des familles ouvre la page « Absences » filtrée sur cette réunion ; il demande une connexion. Chaque ligne n\'apparaît que pour un lecteur qui y a droit, recalculé à chaque rafraîchissement du flux. Le flux d\'une section ou de l\'unité, sans lecteur identifié, n\'en a aucune.</p>';
+  p.innerHTML=h;
+}
+
+var crumbs={family:'Espace membres › Activités › Absences',sheet:'Présences › Louveteaux › Jeux de Noël',settings:'Configuration › Paramètres',ics:'Agenda › Mon agenda'};
+function render(){
+  var v=document.getElementById('view').value;
+  document.getElementById('crumbs').textContent=crumbs[v];
+  ({family:renderFamily,sheet:renderSheet,settings:renderSettings,ics:renderIcs})[v]();
+}
+document.getElementById('view').addEventListener('change',render);
+document.getElementById('now').addEventListener('change',render);
+document.querySelectorAll('.seg button').forEach(function(b){b.addEventListener('click',function(){
+  document.querySelectorAll('.seg button').forEach(function(x){x.setAttribute('aria-pressed',String(x===b))});
+  document.getElementById('frame').classList.toggle('phone',b.dataset.w==='phone');
+})});
+render();
+})();
+</script>
+
+</body>
+</html>
