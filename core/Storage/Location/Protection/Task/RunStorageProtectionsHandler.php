@@ -218,9 +218,12 @@ class RunStorageProtectionsHandler implements TaskHandlerInterface
             $totals->markedAbsent,
             $totals->deleted
         );
-        if ($totals->failed > 0) {
+        if ($totals->failed === 1) {
+            $message .= ', et 1 fichier n\'a pas pu être copié (la cause est comptée dans le contexte de '
+                . 'cette ligne ; il sera retenté à la prochaine passe)';
+        } elseif ($totals->failed > 1) {
             $message .= sprintf(
-                ', et %d fichier(s) n\'ont pas pu être copiés (la cause est comptée dans le contexte de '
+                ', et %d fichiers n\'ont pas pu être copiés (la cause est comptée dans le contexte de '
                 . 'cette ligne ; ils seront retentés à la prochaine passe)',
                 $totals->failed
             );

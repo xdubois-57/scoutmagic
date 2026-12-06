@@ -468,25 +468,7 @@ final class RunStorageProtectionsHandlerTest extends TestCase
         file_put_contents($this->storagePath . '/gallery/12/b.jpg', 'bbb');
         $this->protections->save($source, $destination, 30, 24, true);
 
-        $refusing = new class extends \Core\Storage\Location\Protection\ProtectedCopier {
-            public function copy(
-                \Core\Storage\Location\Backend\StorageBackendInterface $source,
-                \Core\Storage\Location\Backend\StorageBackendInterface $destination,
-                string $key,
-                int $expectedSizeBytes,
-                string $mimeType,
-                callable $hasTimeLeft
-            ): \Core\Storage\Location\Protection\CopyOutcome {
-                if (str_contains($key, 'marie-dupont')) {
-                    return \Core\Storage\Location\Protection\CopyOutcome::refused(
-                        'Ce fichier est trop volumineux pour cet emplacement.',
-                        \Core\Storage\Location\Protection\CopyOutcome::CODE_TOO_LARGE_FOR_DESTINATION
-                    );
-                }
-
-                return parent::copy($source, $destination, $key, $expectedSizeBytes, $mimeType, $hasTimeLeft);
-            }
-        };
+        $refusing = $this->refusingCopier('marie-dupont');
         $pass = new \Core\Storage\Location\Protection\ProtectionPass(
             new \Core\Storage\Location\Protection\StorageInventoryStore(),
             $refusing
@@ -499,7 +481,7 @@ final class RunStorageProtectionsHandlerTest extends TestCase
         $this->assertCount(1, $rows);
         $this->assertSame('warning', $rows[0]['level']);
         $this->assertStringContainsString('1 fichier(s) copié(s)', (string) $rows[0]['description']);
-        $this->assertStringContainsString('1 fichier(s) n\'ont pas pu être copiés', (string) $rows[0]['description']);
+        $this->assertStringContainsString('1 fichier n\'a pas pu être copié', (string) $rows[0]['description']);
         $this->assertStringNotContainsString('marie-dupont', (string) $rows[0]['description']);
         $this->assertStringNotContainsString('marie-dupont', (string) $rows[0]['context']);
 
@@ -510,6 +492,57 @@ final class RunStorageProtectionsHandlerTest extends TestCase
         $protection = $this->protections->findBySourceId($source);
         $this->assertNotNull($protection);
         $this->assertSame(1, $protection->lastPassFailedCount);
+    }
+
+    /** A copier that refuses every key containing $needle, as a destination too small for it would. */
+    private function refusingCopier(string $needle): \Core\Storage\Location\Protection\ProtectedCopier
+    {
+        return new class ($needle) extends \Core\Storage\Location\Protection\ProtectedCopier {
+            public function __construct(private readonly string $needle)
+            {
+            }
+
+            public function copy(
+                \Core\Storage\Location\Backend\StorageBackendInterface $source,
+                \Core\Storage\Location\Backend\StorageBackendInterface $destination,
+                string $key,
+                int $expectedSizeBytes,
+                string $mimeType,
+                callable $hasTimeLeft
+            ): \Core\Storage\Location\Protection\CopyOutcome {
+                if (str_contains($key, $this->needle)) {
+                    return \Core\Storage\Location\Protection\CopyOutcome::refused(
+                        'Ce fichier est trop volumineux pour cet emplacement.',
+                        \Core\Storage\Location\Protection\CopyOutcome::CODE_TOO_LARGE_FOR_DESTINATION
+                    );
+                }
+
+                return parent::copy($source, $destination, $key, $expectedSizeBytes, $mimeType, $hasTimeLeft);
+            }
+        };
+    }
+
+    /** Two refused files read in the plural, one in the singular. */
+    public function testSeveralRefusedFilesAreSaidInThePlural(): void
+    {
+        $source = $this->declareLocal('Galerie', 'gallery');
+        $destination = $this->declareLocal('NAS', 'nas');
+        mkdir($this->storagePath . '/gallery/12', 0755, true);
+        file_put_contents($this->storagePath . '/gallery/12/big-1.jpg', 'aaa');
+        file_put_contents($this->storagePath . '/gallery/12/big-2.jpg', 'bbb');
+        $this->protections->save($source, $destination, 30, 24, true);
+
+        $pass = new \Core\Storage\Location\Protection\ProtectionPass(
+            new \Core\Storage\Location\Protection\StorageInventoryStore(),
+            $this->refusingCopier('big-')
+        );
+        (new RunStorageProtectionsHandler($pass))->handle([], $this->context);
+
+        $description = (string) $this->pdo->query(
+            "SELECT description FROM event_log WHERE event_type = 'storage_protection_pass'"
+        )->fetchColumn();
+        $this->assertStringContainsString('2 fichiers n\'ont pas pu être copiés', $description);
+        $this->assertStringContainsString('ils seront retentés', $description);
     }
 
     /**
