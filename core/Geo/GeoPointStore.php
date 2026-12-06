@@ -44,6 +44,16 @@ namespace Core\Geo;
  * it would survive a failed lookup of the new address and stay on the map,
  * stamped as done, at a place the row no longer describes.
  *
+ * **…even for an answer already on its way (#1701).** A background task reads
+ * a row, then waits up to ten seconds for the gazetteer; an address saved in
+ * between would have its stamp and point overwritten by the answer for the
+ * OLD address, and the row — stamped — would leave the queue for good. The
+ * task therefore passes the `updated_at` it read, and `recordGeocoding()`
+ * writes nothing when the row has been written since. Every write that
+ * changes what a row means (the module's own update, `forgetGeocoding()`,
+ * `release()`, `setManual()`, `copy()`) moves `updated_at`, so the fence is
+ * in the statement and not in a caller's discipline.
+ *
  * The table name is a constant of the calling repository, checked here
  * against a strict pattern before it is ever written into a statement;
  * every VALUE is bound.
@@ -64,17 +74,42 @@ final class GeoPointStore
      * The result of a geocoding attempt. A found point replaces an
      * automatic one; no point leaves whatever was there. Either way the
      * attempt is stamped, and a manual row is not touched at all.
+     *
+     * A caller that looked an address up for a row it had READ earlier — the
+     * background tasks — passes that row's `updated_at` as
+     * `$ifUnchangedSince`: if the row was written in the meantime the answer
+     * belongs to an address it no longer has, so nothing is recorded, the row
+     * keeps waiting in the queue, and the next pass looks up its current
+     * address (#1701). A form saving the point it has just found does not
+     * pass it: it is the one writing the row.
+     *
+     * @return bool Whether the answer was recorded. False for a manual row,
+     *              a row gone, or a row changed since it was read. (A
+     *              recorded answer always changes the row: the queue only
+     *              ever hands over rows whose `geocoded_at` is empty.)
      */
-    public function recordGeocoding(int $id, ?GeoPoint $point, \DateTimeImmutable $at): void
-    {
+    public function recordGeocoding(
+        int $id,
+        ?GeoPoint $point,
+        \DateTimeImmutable $at,
+        ?string $ifUnchangedSince = null
+    ): bool {
+        $params = [$point?->latitude, $point?->longitude, $at->format('Y-m-d H:i:s'), $id];
+        $fence = '';
+        if ($ifUnchangedSince !== null) {
+            $fence = ' AND updated_at = ?';
+            $params[] = $ifUnchangedSince;
+        }
         $stmt = $this->pdo->prepare(
             "UPDATE {$this->table}
                 SET latitude = COALESCE(?, latitude),
                     longitude = COALESCE(?, longitude),
                     geocoded_at = ?
-              WHERE id = ? AND coordinates_are_manual = 0"
+              WHERE id = ? AND coordinates_are_manual = 0{$fence}"
         );
-        $stmt->execute([$point?->latitude, $point?->longitude, $at->format('Y-m-d H:i:s'), $id]);
+        $stmt->execute($params);
+
+        return $stmt->rowCount() > 0;
     }
 
     /**
@@ -88,10 +123,10 @@ final class GeoPointStore
     {
         $stmt = $this->pdo->prepare(
             "UPDATE {$this->table}
-                SET latitude = NULL, longitude = NULL, geocoded_at = NULL
+                SET latitude = NULL, longitude = NULL, geocoded_at = NULL, updated_at = ?
               WHERE id = ? AND coordinates_are_manual = 0"
         );
-        $stmt->execute([$id]);
+        $stmt->execute([date('Y-m-d H:i:s'), $id]);
     }
 
     /**

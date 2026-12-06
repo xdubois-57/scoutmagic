@@ -228,7 +228,8 @@ class CarpoolRepository
             substr((string) $row['outbound_date'], 0, 10),
             $row['return_date'] !== null ? substr((string) $row['return_date'], 0, 10) : null,
             $row['section_id'] !== null ? (int) $row['section_id'] : null,
-            $row['created_by_user_account_id'] !== null ? (int) $row['created_by_user_account_id'] : null
+            $row['created_by_user_account_id'] !== null ? (int) $row['created_by_user_account_id'] : null,
+            updatedAt: isset($row['updated_at']) ? (string) $row['updated_at'] : null
         );
     }
 }
