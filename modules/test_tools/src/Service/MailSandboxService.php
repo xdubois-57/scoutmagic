@@ -91,8 +91,10 @@ class MailSandboxService
      * whose ciphertext no longer decrypts, a key that changed. The page
      * must still open then: the capture switch and the sign-in-link
      * setting are on it, and so is the one way to replace the damaged
-     * list. Mail is not at risk meanwhile: CaptureTransport reads the list
-     * itself and captures when it cannot.
+     * list. Sending is unaffected meanwhile: CaptureTransport matches
+     * recipients on the blind index and never decrypts, so a damaged
+     * address still lets its own mail through — the list stays in force,
+     * it just cannot be shown. Saving it again re-encrypts every row.
      *
      * @return list<string>|null
      */

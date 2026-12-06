@@ -114,8 +114,8 @@ class AllowedRecipientRepository
      * Makes the list exactly $addresses, in one transaction: either the
      * whole new list is in place, or the old one still is.
      *
-     * Rows already on the list are kept as they are rather than deleted and
-     * re-inserted, so the counts returned are the real difference between
+     * Rows already on the list are kept (only re-encrypted in place) rather
+     * than deleted and re-inserted, so the counts returned are the real difference between
      * the two lists — what the journal entry reports.
      *
      * Null when another save holds {@see SAVE_LOCK}: nothing was changed.
@@ -162,7 +162,17 @@ class AllowedRecipientRepository
                 }
             }
 
+            // A kept row is re-encrypted rather than left alone: one whose
+            // ciphertext no longer decrypts is repaired by saving the same
+            // address again, which is what the page tells the operator to do.
             $kept = array_flip(array_map('strval', $existing));
+            $rewrite = $this->pdo->prepare('UPDATE mail_capture_allowed_recipients SET address = ? WHERE id = ?');
+            foreach ($kept as $index => $id) {
+                if (isset($wanted[$index])) {
+                    $cipher = $this->encryption->encrypt($wanted[$index], self::ENCRYPTION_PURPOSE);
+                    $rewrite->execute([$cipher, (int) $id]);
+                }
+            }
             $added = 0;
             $insert = $this->pdo->prepare(
                 'INSERT INTO mail_capture_allowed_recipients (address, address_blind_index, created_at)

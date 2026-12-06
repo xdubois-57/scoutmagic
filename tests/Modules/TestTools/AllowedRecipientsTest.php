@@ -229,4 +229,20 @@ final class AllowedRecipientsTest extends TestCase
 
         $this->assertNull($this->service->readableAllowedRecipients());
     }
+
+    /**
+     * The page tells the operator to save the list again when an address
+     * no longer decrypts; saving the same address must therefore repair the
+     * row, not keep it as it was because its index already matched.
+     */
+    public function testSavingTheSameAddressRepairsADamagedRow(): void
+    {
+        $this->service->saveAllowedRecipients(['chef@example.org'], 1);
+        $this->pdo->exec("UPDATE mail_capture_allowed_recipients SET address = 'abîmé'");
+        $this->assertNull($this->service->readableAllowedRecipients());
+
+        $this->assertSame([], $this->service->saveAllowedRecipients(['chef@example.org'], 1));
+
+        $this->assertSame(['chef@example.org'], $this->service->readableAllowedRecipients());
+    }
 }

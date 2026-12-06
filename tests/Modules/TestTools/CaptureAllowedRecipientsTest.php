@@ -243,6 +243,29 @@ final class CaptureAllowedRecipientsTest extends TestCase
         $this->assertStringNotContainsString('@', $entry['description'] . $entry['context']);
     }
 
+    /**
+     * The decision is taken on the blind index alone, never on the
+     * ciphertext: an address whose stored copy no longer decrypts is still
+     * on the list, and nothing on the send path decrypts it. Pinned so the
+     * page's « elle reste appliquée telle quelle » stays true.
+     */
+    public function testADamagedAddressCopyDoesNotChangeTheDecision(): void
+    {
+        $this->allowed->replaceAll([self::ALLOWED]);
+        $this->pdo->exec("UPDATE mail_capture_allowed_recipients SET address = 'abîmé'");
+        $passThrough = $this->recorder();
+
+        $this->deliver($this->transport($passThrough), $this->message(to: [self::ALLOWED]), MailPurpose::Ordinary);
+
+        $this->assertSame(1, $passThrough->calls);
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM event_log WHERE event_type = 'mail_capture_allowed_recipients_unreadable'"
+            )->fetchColumn()
+        );
+    }
+
     public function testATransportWithoutAListCapturesEverything(): void
     {
         $this->allowed->replaceAll([self::ALLOWED]);
