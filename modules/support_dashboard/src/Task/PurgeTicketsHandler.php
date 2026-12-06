@@ -16,6 +16,7 @@ use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
 use Modules\SupportDashboard\Repository\SupportTicketAnalysisRepository;
 use Modules\SupportDashboard\Repository\SupportTicketRepository;
+use Modules\SupportDashboard\Service\TicketArchiveIntakeService;
 
 /**
  * Retention for tickets and their diagnostic archives
@@ -73,6 +74,28 @@ class PurgeTicketsHandler implements TaskHandlerInterface
                 $storage->delete($entry['archive_file_id']);
                 $tickets->detachArchive($entry['id']);
                 $archives++;
+            }
+
+            // Archives nothing points at any more (#1467): what deleting an
+            // installation used to leave behind, swept here so the ones
+            // already on the disk go too, and any future gap with them.
+            // A day's grace: an archive stored a moment ago and not yet
+            // attached is not an orphan.
+            $orphans = $tickets->findOrphanArchiveFileIds(
+                TicketArchiveIntakeService::STORAGE_SUBDIRECTORY,
+                $now->modify('-1 day')
+            );
+            foreach ($orphans as $fileId) {
+                $storage->delete($fileId);
+            }
+            if ($orphans !== []) {
+                $context->journal->log(
+                    'support_dashboard',
+                    'support_orphan_archives_removed',
+                    'warning',
+                    count($orphans) . ' archive(s) de diagnostic sans ticket supprimée(s).',
+                    ['count' => count($orphans)]
+                );
             }
 
             $cutoff = $now->modify('-' . SupportTicketRepository::TICKET_RETENTION_DAYS . ' days');

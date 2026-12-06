@@ -11242,6 +11242,13 @@ if ($isEnabled('support_dashboard')) {
                 $supportMonthlyAggregateRepo
             ),
             $journalService,
+            // Deleting a record by hand takes its tickets' archives off the
+            // disk first (#1467).
+            new \Modules\SupportDashboard\Service\InstallationRemoval(
+                $supportInstallationRepo,
+                $supportTicketRepo,
+                $encryptedFileStorageService
+            ),
             // The detail dialog's probe section (roadmap IT-27). It is
             // already `role_min: superadmin`, which is the floor the
             // relay chain needs.
