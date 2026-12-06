@@ -22,11 +22,9 @@ use Core\Privacy\RetentionUnit;
  * disabled.
  *
  * The durations are those the code applies today, each under the setting
- * that carries it. Two are declared as they are rather than as promised:
- * no task deletes a former member nor an account yet, so both say so
- * (`enforced` false) until the purge of IT-04 turns them into the D1/D2
- * rules — under `privacy_former_member_retention_years`, already named
- * here so the notice reads it from the day it exists.
+ * that carries it. A former member and an unused account are erased by the
+ * retention purge of IT-04 (Core\Privacy\Task\PurgeFormerMembersHandler,
+ * decisions D1, D2) under `privacy_former_member_retention_years`.
  */
 final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
 {
@@ -66,8 +64,7 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                     'privacy_former_member_retention_years',
                     5,
                     RetentionUnit::Years,
-                    'Tant que la personne est membre, puis {duration} après la fin de sa dernière année scoute.',
-                    enforced: false
+                    'Tant que la personne est membre, puis {duration} après la fin de sa dernière année scoute.'
                 )
             ),
             new ProcessingDeclaration(
@@ -79,7 +76,7 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                 'Le Staff d\'unité',
                 ['Le Staff d\'unité'],
                 [LegalBasis::LegitimateInterest],
-                RetentionRule::described('Avec la fiche du membre.', false)
+                RetentionRule::described('Avec la fiche du membre.', true)
             ),
             new ProcessingDeclaration(
                 'member_photos_documents',
@@ -90,7 +87,7 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                 'Le staff ; la fédération pour les attestations',
                 ['Le membre et sa famille', $staff],
                 [LegalBasis::LegitimateInterest],
-                RetentionRule::described('Avec la fiche du membre.', false)
+                RetentionRule::described('Avec la fiche du membre.', true)
             ),
             new ProcessingDeclaration(
                 'user_accounts',
@@ -106,7 +103,13 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                 'Desk pour l\'adresse ; vous-même pour le reste',
                 ['Le Staff d\'unité'],
                 [LegalBasis::LegitimateInterest],
-                RetentionRule::described('Tant que le compte existe.', false)
+                RetentionRule::fromSetting(
+                    'privacy_former_member_retention_years',
+                    5,
+                    RetentionUnit::Years,
+                    'Tant qu\'une fiche de membre porte son adresse ; ensuite, {duration} après la dernière connexion. '
+                        . 'Un compte superadmin est gardé.'
+                )
             ),
             new ProcessingDeclaration(
                 'notifications',

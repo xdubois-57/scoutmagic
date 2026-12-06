@@ -1,0 +1,74 @@
+{% extends "base.html.twig" %}
+
+{% block title %}Effacement des anciens membres — {{ site_name }}{% endblock %}
+
+{% block content %}
+{% include 'partials/page_header.html.twig' with { title: 'Effacement des anciens membres' } only %}
+
+<p class="text-body-secondary">
+    Le site efface la fiche d'un ancien membre {{ preview.years }} ans après la fin de sa dernière année scoute,
+    et un compte d'accès que plus aucune fiche ne porte {{ preview.years }} ans après sa dernière connexion.
+    La durée se règle dans <a href="/config/settings">Paramètres</a>. Les comptes superadmin ne sont jamais effacés.
+</p>
+
+{% if preview.incomplete %}
+<div class="alert alert-danger" role="alert">
+    <i class="bi bi-x-octagon-fill me-2"></i>
+    Un module n'a pas pu répondre à l'aperçu. Rien ne sera effacé tant que ce n'est pas réglé : le journal dit lequel.
+</div>
+{% endif %}
+
+<div class="card mb-4">
+    <div class="card-body">
+        <h2 class="h6 mb-3">Ce que l'effacement concerne aujourd'hui</h2>
+        <ul class="mb-3">
+            <li><strong>{{ preview.members }}</strong> ancien(s) membre(s) dont la dernière année scoute s'est terminée avant le {{ preview.cutoff|date_fr }}</li>
+            <li><strong>{{ preview.accounts }}</strong> compte(s) d'accès inutilisé(s) depuis cette date, qu'aucune fiche gardée ne porte</li>
+        </ul>
+        {% if preview.sampled > 0 %}
+        <p class="mb-2">Pour les {{ preview.sampled }} premières personnes, traitées lors de la première exécution :</p>
+        <ul class="mb-3">
+            <li><strong>{{ preview.rows_to_delete }}</strong> donnée(s) supprimée(s)</li>
+            <li><strong>{{ preview.rows_to_anonymise }}</strong> donnée(s) anonymisée(s) — le document reste, sans la personne</li>
+            <li><strong>{{ preview.rows_kept }}</strong> donnée(s) gardée(s), chacune pour une raison donnée (obligation légale, autre membre de la famille…)</li>
+            {% if preview.to_check_by_hand > 0 %}
+            <li><strong>{{ preview.to_check_by_hand }}</strong> donnée(s) à vérifier à la main : retrouvées seulement par une adresse partagée avec d'autres membres de la famille, elles ne sont pas effacées automatiquement</li>
+            {% endif %}
+        </ul>
+        {% endif %}
+        <p class="text-body-secondary small mb-0">
+            Les personnes sont effacées par lots de {{ batch }}, une fois par jour, ou toutes les heures tant qu'il en reste.
+            Les statistiques des années passées gardent leurs effectifs, en nombres seulement.
+        </p>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-body">
+        <h2 class="h6 mb-3">Confirmation</h2>
+        {% if is_confirmed %}
+        <p class="mb-0">
+            <i class="bi bi-check-circle-fill text-success me-2"></i>
+            L'effacement est confirmé{% if confirmed_years is not null %} pour une durée de {{ confirmed_years }} ans{% endif %}.
+            La tâche planifiée l'applique.
+        </p>
+        {% else %}
+        {% if confirmed_years is not null %}
+        <p>
+            La durée a été raccourcie depuis la dernière confirmation ({{ confirmed_years }} ans) : l'effacement est en pause
+            jusqu'à ce que vous confirmiez la nouvelle durée.
+        </p>
+        {% else %}
+        <p>Rien n'est effacé tant que vous n'avez pas relu cet aperçu et confirmé.</p>
+        {% endif %}
+        <form method="post" action="/config/rgpd/purge/confirm">
+            {{ csrf_field()|raw }}
+            <input type="hidden" name="years" value="{{ preview.years }}">
+            <button type="submit" class="btn btn-danger"{% if preview.incomplete %} disabled{% endif %}>
+                Confirmer l'effacement après {{ preview.years }} ans
+            </button>
+        </form>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

@@ -930,6 +930,39 @@ $settingService->register(
     true,
     100
 );
+// The RGPD retention of former members and unused accounts (decisions D1,
+// D2 of docs/privacy/inventory.md), applied by
+// Core\Privacy\Task\PurgeFormerMembersHandler. Never zero: a value that is
+// not a whole number of at least one year falls back to 5, journaled.
+$settingService->register(
+    \Core\Privacy\Retention\FormerMemberRetention::SETTING_KEY,
+    (string) \Core\Privacy\Retention\FormerMemberRetention::DEFAULT_YEARS,
+    'number',
+    'Conservation des anciens membres (années)',
+    'Nombre d\'années après la fin de sa dernière année scoute au bout duquel la fiche d\'un ancien membre est '
+        . 'effacée, et après sa dernière connexion pour un compte qu\'aucune fiche ne porte plus. La première '
+        . 'exécution attend votre confirmation dans Configuration > RGPD > Effacement des anciens membres.',
+    null,
+    '^[1-9][0-9]*$',
+    null,
+    true,
+    101
+);
+// The duration a superadmin confirmed on /config/rgpd/purge: until it holds
+// one, the purge erases nobody by the duration. Written by that page's
+// confirmation, never by hand — hence editable: false.
+$settingService->register(
+    \Core\Privacy\Retention\FormerMemberRetention::CONFIRMED_SETTING_KEY,
+    '',
+    'text',
+    'Effacement des anciens membres confirmé (années)',
+    'Durée de conservation confirmée sur la page d\'aperçu de l\'effacement des anciens membres.',
+    null,
+    '^([1-9][0-9]*)?$',
+    null,
+    false,
+    102
+);
 $settingService->register(
     'update_github_owner',
     'xdubois-57',
@@ -3479,6 +3512,11 @@ $attentionProviders = [
     // shut until a superadmin decides (issue #1469). Core's, because the
     // usual cause is the test_tools module not loading at all.
     new \Core\Security\SandboxLossAttentionProvider($sandboxLossState),
+    // Former members past the retention duration while nobody confirmed
+    // the purge's first pass (RGPD chantier, IT-04).
+    new \Core\Privacy\Retention\RetentionAttentionProvider(
+        new \Core\Privacy\Retention\FormerMemberRetention($pdo, $settingService)
+    ),
 ];
 
 // The registry Modules\Gallery\Service\DelegatedAlbumAccessRegistry
@@ -4108,7 +4146,7 @@ $ticketIdentityService = new \Core\Support\Ticket\TicketIdentityService(
 // exactly how create_backup once ended up missing from cron.php (§8.17)
 // and how rental's reminders ran without Finance under a real crontab.
 require_once __DIR__ . '/scheduler-bootstrap.php';
-scoutmagicBootstrapScheduler(
+$schedulerTaskContext = scoutmagicBootstrapScheduler(
     $schedulerRunner,
     $schedulerService,
     $moduleManager,
@@ -6361,6 +6399,23 @@ $router->addRoute('POST', '/config/rgpd/save', RgpdConfigController::class, 'sav
 $router->addRoute('POST', '/config/rgpd/generate', RgpdConfigController::class, 'generate', 'superadmin');
 $router->addRoute('GET', '/config/rgpd/generate/status', RgpdConfigController::class, 'generateStatus', 'superadmin');
 $router->addRoute('POST', '/config/rgpd/reset', RgpdConfigController::class, 'reset', 'superadmin');
+// The retention purge's preview and confirmation (RGPD chantier, IT-04).
+$router->addRoute(
+    'GET',
+    '/config/rgpd/purge',
+    \Core\Http\Controller\PrivacyRetentionController::class,
+    'index',
+    'superadmin',
+    ['label' => 'Effacement des anciens membres', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
+        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd']]]
+);
+$router->addRoute(
+    'POST',
+    '/config/rgpd/purge/confirm',
+    \Core\Http\Controller\PrivacyRetentionController::class,
+    'confirm',
+    'superadmin'
+);
 
 // Staffs
 $router->addRoute(
@@ -7717,7 +7772,8 @@ if ($isEnabled('member_stats')) {
     $memberStatsService = new \Modules\MemberStats\Service\MemberStatsService(
         new \Modules\MemberStats\Repository\MemberStatsRepository($connection, $encryptionService),
         $sectionService,
-        $memberYearService
+        $memberYearService,
+        new \Core\Privacy\Statistics\ErasedMemberStatisticsRepository($pdo, $encryptionService)
     );
     $frontController->registerController(
         \Modules\MemberStats\Controller\MemberStatsController::class,
@@ -14563,6 +14619,10 @@ $rgpdGenerationRunner = new \Core\View\RgpdGenerationRunner(
     $schedulerService,
     $editableContentService,
     $journalService
+);
+$frontController->registerController(
+    \Core\Http\Controller\PrivacyRetentionController::class,
+    new \Core\Http\Controller\PrivacyRetentionController($twig, $schedulerTaskContext, $settingService)
 );
 $frontController->registerController(
     RgpdConfigController::class,
