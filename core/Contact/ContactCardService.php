@@ -12,6 +12,7 @@ use Core\Config\SettingService;
 use Core\Contact\Repository\ContactCardRepository;
 use Core\Member\MemberEmailRepository;
 use Core\Member\MemberProfile;
+use Core\Phone\PhoneNumber;
 use Core\Service\DateInput;
 use Core\Service\TextNormalizerService;
 
@@ -112,9 +113,12 @@ class ContactCardService
             if ($raw === null) {
                 continue;
             }
-            $normalized = TextNormalizerService::normalizePhone($raw);
-            if ($normalized !== '' && !in_array($normalized, $phones, true)) {
-                $phones[] = $normalized;
+            // A TEL line is a number another application will dial: a value
+            // that is not exactly one number is left out, never reinterpreted
+            // (« 0475 … ou 02 … » read as a third number) — #1474.
+            $number = PhoneNumber::parseOne($raw);
+            if ($number !== null && !in_array($number->display, $phones, true)) {
+                $phones[] = $number->display;
             }
         }
 

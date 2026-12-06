@@ -35,6 +35,18 @@ final class PhoneNumber
      */
     private const BELGIAN_ONE_DIGIT_ZONES = ['2', '3', '4', '9'];
 
+    /** The fewest digits of a real number, its country code included. */
+    private const MIN_DIGITS = 8;
+
+    /** The most digits E.164 allows, its country code included. */
+    private const MAX_DIGITS = 15;
+
+    /** A Belgian landline after +32 (2 123 45 67, 81 22 33 44). */
+    private const BELGIAN_MIN_DIGITS = 8;
+
+    /** A Belgian mobile after +32 (472 54 67 71). */
+    private const BELGIAN_MAX_DIGITS = 9;
+
     private function __construct(
         /** The number in E.164 form with its « + »: « +32478123456 ». */
         public readonly string $international,
@@ -114,6 +126,44 @@ final class PhoneNumber
         }
 
         return new self('+' . $international, self::foreign($international), true);
+    }
+
+    /**
+     * The number the text IS, or null when it is not exactly one.
+     *
+     * {@see parse()} keeps only the digits, so « 0475 12 34 56 ou 02 123 45 67 »
+     * or « Tel +33 6 12 34 56 78 » would be read as one number nobody wrote.
+     * Whoever shows a number as a link, or hands it to another application
+     * (vCard, QR code, CardDAV), goes through this guard instead: a value
+     * that is not one number is left as it was typed, never reinterpreted.
+     *
+     * Only what a number is written with — digits, spaces, ( ) . / - and
+     * one leading + — and, once read, as many digits as one number has.
+     * A Belgian number is exactly 8 or 9 digits after its +32, so two
+     * Belgian numbers typed one after the other (« 02 123 45 67 / 112 »)
+     * never read as one; the « / » itself cannot be refused, Belgians
+     * write « 02/123.45.67 ». A foreign number's length is not known here:
+     * it only has to fit E.164 (8 to 15 digits, country code included).
+     */
+    public static function parseOne(string $raw): ?self
+    {
+        $raw = trim($raw);
+        if (preg_match('#^\+?[\d\s()./-]+$#u', $raw) !== 1) {
+            return null;
+        }
+        $number = self::parse($raw);
+        if ($number === null) {
+            return null;
+        }
+
+        $digits = strlen($number->international) - 1;
+        if ($number->kind() !== 'foreign') {
+            $national = $digits - strlen(self::BELGIUM);
+
+            return $national >= self::BELGIAN_MIN_DIGITS && $national <= self::BELGIAN_MAX_DIGITS ? $number : null;
+        }
+
+        return $digits >= self::MIN_DIGITS && $digits <= self::MAX_DIGITS ? $number : null;
     }
 
     /**
