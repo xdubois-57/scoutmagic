@@ -248,6 +248,23 @@ class FileRepository
         return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
     }
 
+    /**
+     * The files stored at exactly this path, relative to `storage/`.
+     *
+     * Equality rather than {@see findIdsByPathPrefix()}'s `LIKE`: the answer
+     * must not depend on how an engine reads an escaped `_`, and the caller
+     * (Core\Maintenance\AbandonedBackup) removes what this returns.
+     *
+     * @return int[]
+     */
+    public function findIdsByRelativePath(string $relativePath): array
+    {
+        $stmt = $this->pdo->prepare('SELECT id FROM files WHERE relative_path = ? ORDER BY id');
+        $stmt->execute([$relativePath]);
+
+        return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
     public function delete(int $id): void
     {
         $stmt = $this->pdo->prepare('DELETE FROM files WHERE id = ?');

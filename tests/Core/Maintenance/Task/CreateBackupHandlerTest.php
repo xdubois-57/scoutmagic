@@ -9,6 +9,7 @@ use Core\Config\SettingService;
 use Core\Database\Connection;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
+use Core\File\FileRepository;
 use Core\Maintenance\BackupRepository;
 use Core\Maintenance\Task\CreateBackupHandler;
 use Core\Mail\MailService;
@@ -190,5 +191,104 @@ class CreateBackupHandlerTest extends TestCase
         $this->assertCount(1, $notifications);
         $this->assertSame('Échec de la sauvegarde', $notifications[0]->title);
         $this->assertSame('core.backup_failed', $notifications[0]->typeId);
+    }
+
+    private function stage(string $name): string
+    {
+        $dir = $this->storagePath . '/maintenance';
+        if (!is_dir($dir)) {
+            mkdir($dir, 0755, true);
+        }
+        $path = $dir . '/' . $name;
+        file_put_contents($path, 'partial');
+
+        return $path;
+    }
+
+    /**
+     * Issue #1487: the scheduler hands a dead task back after six hours, and
+     * the handler then finds its backup still `in_progress`. It used to
+     * leave quietly, so the row read « en cours » for ever.
+     */
+    public function testAReplayOnABackupLeftInProgressClosesItAndCleansUp(): void
+    {
+        $id = $this->backupRepository->create('full_no_gallery', $this->userId);
+        $this->backupRepository->markInProgress($id);
+        $other = $this->backupRepository->create('full_no_gallery', $this->userId);
+        $this->backupRepository->markInProgress($other);
+
+        $archive = $this->stage("backup_b{$id}_2026-12-06_101010_aaaaaaaaaaaaaaaa.zip");
+        $dump = $this->stage("database_b{$id}_2026-12-06_101010_bbbbbbbbbbbbbbbb.sql");
+        // Another backup's files, one whose id merely starts the same way,
+        // and one written before names carried an id: none is this one's.
+        $neighbour = $this->stage("backup_b{$other}_2026-12-06_101010_cccccccccccccccc.zip");
+        $prefixed = $this->stage("backup_b{$id}0_2026-12-06_101010_dddddddddddddddd.zip");
+        $untagged = $this->stage('backup_2026-12-06_101010_eeeeeeeeeeeeeeee.zip');
+
+        $files = new FileRepository($this->pdo);
+        $registered = $files->create("maintenance/backup_b{$id}_2026-12-06_101010_aaaaaaaaaaaaaaaa.zip", 'sauvegarde.zip', 'application/zip', 7, 'backup', null, $this->userId);
+
+        $this->handler->handle(['backup_id' => $id, 'scope' => 'full_no_gallery'], $this->context);
+
+        $backup = $this->backupRepository->findById($id);
+        $this->assertSame('failed', $backup->status);
+        $this->assertStringContainsString('interrompue', (string) $backup->errorMessage);
+        $this->assertFileDoesNotExist($archive);
+        $this->assertFileDoesNotExist($dump);
+        $this->assertNull($files->findById($registered));
+        $this->assertFileExists($neighbour);
+        $this->assertFileExists($prefixed);
+        $this->assertFileExists($untagged);
+        $this->assertSame('in_progress', $this->backupRepository->findById($other)->status);
+
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $notifications = (new NotificationRepository($this->pdo, $encryption))->findByUserAccountId($this->userId);
+        $this->assertCount(1, $notifications);
+        $this->assertSame('core.backup_failed', $notifications[0]->typeId);
+
+        $line = $this->pdo->query("SELECT * FROM event_log WHERE event_type = 'backup_abandoned'")->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($line);
+        $this->assertSame('core', $line['category']);
+        $this->assertSame('error', $line['level']);
+        $context = json_decode((string) $line['context'], true);
+        $this->assertSame($id, $context['backup_id']);
+        $this->assertSame($backup->createdAt, $context['started_at']);
+        $this->assertSame(2, $context['files_removed']);
+        $this->assertSame($this->userId, (int) $line['user_account_id']);
+    }
+
+    /**
+     * A backup nobody asked for (`requested_by` null: the automatic ones)
+     * has no one to tell, and a replay is still closed.
+     */
+    public function testAnAbandonedBackupWithNoRequesterIsClosedWithoutANotification(): void
+    {
+        $id = $this->backupRepository->create('full_no_gallery', null);
+        $this->backupRepository->markInProgress($id);
+
+        $this->handler->handle(['backup_id' => $id, 'scope' => 'full_no_gallery'], $this->context);
+
+        $this->assertSame('failed', $this->backupRepository->findById($id)->status);
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $this->assertSame([], (new NotificationRepository($this->pdo, $encryption))->findByUserAccountId($this->userId));
+    }
+
+    /**
+     * What is not in progress is not this handler's to close: a finished
+     * backup keeps its status, its files and its silence.
+     */
+    public function testAReplayOnAFinishedBackupTouchesNothing(): void
+    {
+        $id = $this->backupRepository->create('full_no_gallery', $this->userId);
+        $this->backupRepository->markCompleted($id, null, null);
+        $archive = $this->stage("backup_b{$id}_2026-12-06_101010_aaaaaaaaaaaaaaaa.zip");
+
+        $this->handler->handle(['backup_id' => $id, 'scope' => 'full_no_gallery'], $this->context);
+
+        $this->assertSame('completed', $this->backupRepository->findById($id)->status);
+        $this->assertFileExists($archive);
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $this->assertSame([], (new NotificationRepository($this->pdo, $encryption))->findByUserAccountId($this->userId));
+        $this->assertFalse($this->pdo->query("SELECT 1 FROM event_log WHERE event_type = 'backup_abandoned'")->fetch());
     }
 }

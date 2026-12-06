@@ -37,7 +37,8 @@ use Core\View\CompiledTemplateCache;
  */
 class BackupService implements BackupServiceInterface
 {
-    private const STAGING_SUBDIR = 'maintenance';
+    /** Where an archive and its database export are written before anything registers them. */
+    public const STAGING_SUBDIR = 'maintenance';
 
     /**
      * The `storage/` sub-trees a backup archive never contains, named
@@ -98,8 +99,40 @@ class BackupService implements BackupServiceInterface
         private string $storagePath,
         private string $basePath,
         private ?DiskBudget $diskBudget = null,
-        private ?DeclaredStorageDirectories $declaredLocations = null
+        private ?DeclaredStorageDirectories $declaredLocations = null,
+        private ?int $backupId = null
     ) {
+    }
+
+    /**
+     * The tag a staging file carries when its backup is known, and the one
+     * {@see stagedFilesOf()} looks for (issue #1487).
+     *
+     * `_b42_` and not `_42_`: the surrounding underscores make `b4` unable
+     * to match the files of backup 42, and `b` keeps it from matching the
+     * digits of a timestamp.
+     */
+    private static function stagingTag(int $backupId): string
+    {
+        return '_b' . $backupId . '_';
+    }
+
+    /**
+     * Every file a backup left in the staging directory, whatever state it
+     * is in — the archive, the database export, a half-written one.
+     *
+     * Only files written by a service constructed with this backup's id
+     * carry the tag; a backup made by another path has none, and nothing
+     * here can say which of the untagged files in the directory are its.
+     *
+     * @return string[] absolute paths
+     */
+    public static function stagedFilesOf(string $storagePath, int $backupId): array
+    {
+        $dir = rtrim($storagePath, '/') . '/' . self::STAGING_SUBDIR;
+        $found = glob($dir . '/*' . self::stagingTag($backupId) . '*');
+
+        return $found === false ? [] : array_values(array_filter($found, 'is_file'));
     }
 
     /**
@@ -1078,7 +1111,11 @@ class BackupService implements BackupServiceInterface
         if (!is_dir($dir)) {
             mkdir($dir, 0755, true);
         }
-        return $dir . '/' . $prefix . '_' . date('Y-m-d_His') . '_' . bin2hex(random_bytes(8)) . '.' . $extension;
+        // A tag carries the backup's id when it is known, so that the files
+        // of a backup whose process died can be found and removed.
+        $tag = $this->backupId !== null ? rtrim(self::stagingTag($this->backupId), '_') : '';
+
+        return $dir . '/' . $prefix . $tag . '_' . date('Y-m-d_His') . '_' . bin2hex(random_bytes(8)) . '.' . $extension;
     }
 
     /**
