@@ -166,23 +166,6 @@ class RentalBlockRepository implements OccupancyProvider
     }
 
     /**
-     * Every block on $assetId from $from onwards — the private calendar's
-     * own list, which needs the reason and the id that the availability
-     * view deliberately throws away.
-     *
-     * @return RentalBlock[]
-     */
-    public function findUpcoming(int $assetId, string $from): array
-    {
-        $stmt = $this->pdo->prepare(
-            'SELECT * FROM rental_blocks WHERE asset_id = ? AND end_date >= ? ORDER BY start_date ASC'
-        );
-        $stmt->execute([$assetId, $from]);
-
-        return array_map(fn(array $row) => $this->hydrate($row), $stmt->fetchAll(\PDO::FETCH_ASSOC));
-    }
-
-    /**
      * Blocks on **several** assets overlapping a window, in ONE query —
      * the calendar provider's entry point, same reasoning as
      * `RentalBookingRepository::findForAssetsBetween()` (§6.31).

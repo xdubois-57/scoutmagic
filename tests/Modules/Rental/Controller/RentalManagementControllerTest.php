@@ -2943,6 +2943,33 @@ class RentalManagementControllerTest extends TestCase
     }
 
     /**
+     * Nor does the asset's overview list them any more (#1697): once the
+     * calendar stopped taking a reason, the card there showed bare dates for
+     * every new period and a reason for the old ones only. The blocks
+     * themselves, and what the grid draws, are untouched.
+     */
+    public function testTheOverviewListsNoPeriodsOfTheUnitAnyMore(): void
+    {
+        $this->loginAsManager();
+        $this->blockRepository->create(
+            $this->assetId,
+            $this->futureDay(10),
+            $this->futureDay(12),
+            'Chantier toiture',
+            null
+        );
+
+        $response = $this->overview('local-saint-georges');
+        $body = (string) $response->getBody();
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringNotContainsString("Périodes réservées par l'unité", $body);
+        $this->assertStringNotContainsString('Aucune période réservée', $body);
+        $this->assertStringNotContainsString('Chantier toiture', $body);
+        $this->assertCount(1, $this->blockRepository->findAllForAsset($this->assetId));
+    }
+
+    /**
      * The box « Périodes réservées par l'unité » is gone from the calendar,
      * with its reasons and its « Supprimer » (#1657): the grid is the one
      * place the unit's days are drawn and freed.

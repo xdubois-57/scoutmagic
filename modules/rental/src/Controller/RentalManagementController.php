@@ -863,7 +863,6 @@ class RentalManagementController extends AbstractController
                 $bookings,
                 static fn(RentalBooking $b): bool => isset($unread[$b->id])
             )),
-            'upcoming_blocks' => $this->blockService->upcomingFor($asset->id, $now),
             // The three figures of §6.34, read from the live bookings AND
             // the anonymous aggregates a purge left behind — otherwise the
             // year's revenue drops to zero the morning the purge runs.

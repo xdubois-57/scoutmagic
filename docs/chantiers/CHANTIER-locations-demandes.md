@@ -415,8 +415,9 @@ en a revu trois après usage sur téléphone (ticket #1657) :
 - **Plus de liste « Périodes réservées par l'unité » sous le calendrier**, ni donc de motif à y
   donner ni de période à y supprimer : la grille est le seul endroit où l'on bloque et libère. Les
   routes `/mes-locations/blocage-motif` et `/mes-locations/blocage-supprimer` sont retirées. Les motifs
-  déjà donnés restent en base, suivent leurs jours lors des coupures et prolongements, et restent
-  affichés dans l'aperçu du bien ; une période libérée en entier perd le sien.
+  déjà donnés restent en base et suivent leurs jours lors des coupures et prolongements ; une période
+  libérée en entier perd le sien. L'aperçu du bien ne liste plus non plus les périodes (#1697) : les
+  motifs conservés ne sont affichés nulle part.
 
 ### Le gabarit partagé
 
