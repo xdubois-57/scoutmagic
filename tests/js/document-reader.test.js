@@ -318,12 +318,12 @@ describe('document-reader', () => {
     });
 
     it('sends a same-site link inside the document to a window of its own, never this one', async () => {
-        // The notice's « page de préférences cookies »: target="_blank" is
+        // The notice's « la page des préférences cookies »: target="_blank" is
         // ignored by the installed window for this site's own pages, so a
         // plain click would replace the form behind the dialog.
         pretendStandalone(true);
         window.open = vi.fn();
-        respond(page('<div data-document-reader-content><p>Voir la <a href="/cookies">page de préférences cookies</a>.</p></div>'));
+        respond(page('<div data-document-reader-content><p>Voir <a href="/cookies">la page des préférences cookies</a>.</p></div>'));
 
         click('conditions');
         await settle();

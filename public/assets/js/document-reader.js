@@ -441,7 +441,7 @@
         }
 
         // A link INSIDE the open dialog — one the document itself carries,
-        // like the notice's « page de préférences cookies », or « Ouvrir à
+        // like the notice's « la page des préférences cookies », or « Ouvrir à
         // part » after a failure. Followed here it would replace the form
         // behind the dialog, `target="_blank"` notwithstanding, so it goes
         // to a window of its own, the way installed-app-links.js sends
