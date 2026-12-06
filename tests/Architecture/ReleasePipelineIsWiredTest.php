@@ -452,14 +452,29 @@ final class ReleasePipelineIsWiredTest extends TestCase
     // ── The script on a runner: release-cut.yml ──────────────────────────
 
     /**
-     * The text of every `run: |` block of a workflow, without the YAML
+     * The shell of every `run:` step of a workflow, without the YAML
      * around it.
      */
     private static function runBlocks(string $workflow): string
     {
+        $blocks = self::runBlocksOf(self::read($workflow));
+        self::assertNotSame('', $blocks, $workflow . ' has no run step');
+
+        return $blocks;
+    }
+
+    /**
+     * Every spelling of a `run:` step, not only the one this file uses
+     * most: a block scalar (`run: |`, `run: >-`), a one-line command
+     * (`run: composer install`), and either of them written on the step's
+     * own dash (`- run: …`). A guard that reads the shell of a workflow
+     * and cannot see one of those forms forbids nothing in it.
+     */
+    private static function runBlocksOf(string $yaml): string
+    {
         $blocks = '';
         $indent = null;
-        foreach (explode("\n", self::read($workflow)) as $line) {
+        foreach (explode("\n", $yaml) as $line) {
             if ($indent !== null) {
                 if ($line === '' || strlen($line) - strlen(ltrim($line)) > $indent) {
                     $blocks .= $line . "\n";
@@ -467,13 +482,61 @@ final class ReleasePipelineIsWiredTest extends TestCase
                 }
                 $indent = null;
             }
-            if (preg_match('/^(\s*)run: [|>]/', $line, $found) === 1) {
+            if (preg_match('/^(\s*(?:- )?)run:\s*(.*)$/', $line, $found) !== 1) {
+                continue;
+            }
+            if (preg_match('/^[|>][+-]?\d*\s*(?:#.*)?$/', $found[2]) === 1) {
+                // The column of the `run` key itself: after the dash, when
+                // there is one, since the block is indented deeper than that.
                 $indent = strlen($found[1]);
+            } elseif ($found[2] !== '') {
+                $blocks .= $found[2] . "\n";
             }
         }
-        self::assertNotSame('', $blocks, $workflow . ' has no run block');
 
         return $blocks;
+    }
+
+    public function testTheShellOfAWorkflowIsReadInEveryFormAStepCanTake(): void
+    {
+        $yaml = <<<'YAML'
+            jobs:
+              one:
+                steps:
+                  - name: Block
+                    run: |
+                      echo block-literal
+                      echo second-line
+                  - name: Folded
+                    run: >-
+                      echo block-folded
+                  - name: One line
+                    run: echo single-line
+                  - run: echo dash-single-line
+                  - run: |
+                      echo dash-block
+                    env:
+                      NOT_SHELL: env-value
+                  - name: After
+                    uses: some/action@v1
+                    with:
+                      not-shell: with-value
+            YAML;
+
+        $shell = self::runBlocksOf($yaml);
+
+        foreach (['block-literal', 'second-line', 'block-folded', 'single-line', 'dash-single-line', 'dash-block'] as $command) {
+            $this->assertStringContainsString($command, $shell, 'a run step written this way is invisible to the guards: ' . $command);
+        }
+        foreach (['env-value', 'with-value', 'some/action'] as $notShell) {
+            $this->assertStringNotContainsString($notShell, $shell, 'what follows a run block is read as part of it');
+        }
+
+        // And on the real file: its two one-line steps are among what the
+        // guards below read.
+        $cut = self::runBlocks(self::CUT);
+        $this->assertStringContainsString('composer install --prefer-dist --no-progress', $cut);
+        $this->assertStringContainsString("npm ci\n", $cut);
     }
 
     /**
