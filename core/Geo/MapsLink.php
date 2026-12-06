@@ -29,11 +29,10 @@ namespace Core\Geo;
  * picks an application, and then only from their own browser.
  *
  * **The hosts are named here once**, as the messaging apps are in
- * Core\Phone\MessagingApps and the tiles in Core\Geo\MapTiles: the default
- * RGPD page (core/View/rgpd_default.html) and the rule the generated policy
- * must keep (Core\View\RgpdContentService) say which services a click
- * reaches, and Tests\Core\Geo\MapsLinkTest checks they still agree. None of
- * the three is a sub-processor.
+ * Core\Phone\MessagingApps and the tiles in Core\Geo\MapTiles: the camps
+ * module's privacy documentation (modules/camps/PRIVACY.md) says which
+ * services a click reaches, and Tests\Core\Geo\MapsLinkTest checks they
+ * still agree. None of the three is a sub-processor.
  */
 final class MapsLink
 {

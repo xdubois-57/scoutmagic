@@ -27,9 +27,9 @@ final class RegistrationProcessingDeclarations implements ProcessingDeclarationP
         return 'registration';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/registration/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

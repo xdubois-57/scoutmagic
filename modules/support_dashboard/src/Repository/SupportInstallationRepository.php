@@ -321,18 +321,43 @@ class SupportInstallationRepository
     }
 
     /**
-     * Ids whose last accepted report predates $cutoff — the retention
-     * task's work list. Returned as ids rather than deleted in one
+     * Ids whose last accepted report predates $cutoff **and that hold no
+     * ticket** — the retention task's work list. An installation that
+     * still holds one is kept until the ticket retention has removed its
+     * last ticket (#1467): the tickets go with the row they hang from, and
+     * would otherwise leave at the installation's six months instead of
+     * their own two years. Returned as ids rather than deleted in one
      * statement so the caller can journal what it removed.
      *
      * @return array<int, int>
      */
     public function findIdsLastReceivedBefore(string $cutoff): array
     {
-        $stmt = $this->pdo->prepare('SELECT id FROM support_installations WHERE last_received_at < ?');
+        $stmt = $this->pdo->prepare(
+            'SELECT i.id FROM support_installations i
+             WHERE i.last_received_at < ?
+               AND NOT EXISTS (SELECT 1 FROM support_tickets t WHERE t.installation_id = i.id)'
+        );
         $stmt->execute([$cutoff]);
 
         return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN) ?: []);
+    }
+
+    /**
+     * How many installations are past the same cutoff but kept because a
+     * ticket still hangs from them — said in the purge's journal line, so
+     * a row that outlives its retention is explained, not mysterious.
+     */
+    public function countHeldByTicketsLastReceivedBefore(string $cutoff): int
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM support_installations i
+             WHERE i.last_received_at < ?
+               AND EXISTS (SELECT 1 FROM support_tickets t WHERE t.installation_id = i.id)'
+        );
+        $stmt->execute([$cutoff]);
+
+        return (int) $stmt->fetchColumn();
     }
 
     /**

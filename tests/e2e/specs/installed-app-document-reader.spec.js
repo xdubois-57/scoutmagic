@@ -81,7 +81,7 @@ test.describe('Document reader', () => {
         const dialog = await openModal(page, 'document-reader', () =>
             passwordTab.getByRole('link', { name: 'politique de protection des données' }).click());
         await expect(dialog.getByRole('heading', { name: 'Protection des données' })).toBeVisible();
-        await expect(dialog.getByRole('heading', { name: /Qui sommes-nous/ })).toBeVisible();
+        await expect(dialog.getByRole('heading', { name: /Qui est responsable de vos données/ })).toBeVisible();
         // The notice and nothing else of the /rgpd page: no second sign-in
         // form, navigation or footer inside the dialog.
         await expect(dialog.getByRole('navigation')).toHaveCount(0);
@@ -92,7 +92,7 @@ test.describe('Document reader', () => {
         // a window of its own, never this one, which holds the form.
         const [cookies] = await Promise.all([
             page.context().waitForEvent('page'),
-            dialog.getByRole('link', { name: 'page de préférences cookies' }).click(),
+            dialog.getByRole('link', { name: 'la page des préférences cookies' }).click(),
         ]);
         await expect(cookies).toHaveURL(/\/cookies$/);
         // Loaded before it is closed, so its scripts have run under watch().

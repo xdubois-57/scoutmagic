@@ -28,9 +28,9 @@ final class PresencesProcessingDeclarations implements ProcessingDeclarationProv
         return 'presences';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/presences/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

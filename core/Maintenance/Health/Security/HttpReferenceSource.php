@@ -18,7 +18,7 @@ use Core\Http\StreamResponseHeaders;
  * Fixed, public hosts and no user input: nothing here is a URL somebody
  * typed, so SECURITY.md §17's SSRF guard does not apply. What leaves the
  * server is the server's own address and the versions it asks about (they
- * are in the NVD query) — no personal data, as the RGPD page says (§1.7).
+ * are in the NVD query) — no personal data, as the privacy documentation says (`docs/privacy/core.md` §1.7).
  *
  * Every request is bounded: {@see TIMEOUT_SECONDS} each, and a body cap
  * so an unexpected answer cannot fill the memory of a cron pass that holds

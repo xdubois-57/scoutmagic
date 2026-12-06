@@ -10,6 +10,13 @@
     <strong>Responsabilité du staff d'unité</strong> : le staff d'unité reste responsable du contenu publié sur la page RGPD. Quelle que soit la méthode choisie (par défaut, personnalisée ou générée par IA), vous devez vérifier que les informations affichées sont exactes, complètes et reflètent fidèlement les traitements de données réellement effectués par votre unité.
 </div>
 
+{% if stored_text_kept|default(false) %}
+<div class="alert alert-info" role="status">
+    <i class="bi bi-info-circle-fill me-2"></i>
+    <strong>La notice par défaut a été refondue.</strong> Elle est désormais courte et remplie par le site : modules actifs, prestataires réellement configurés, durées de conservation en vigueur. Votre texte enregistré n'a pas été modifié et reste publié. Choisir « Par défaut » publie la nouvelle notice à sa place et remplace ce texte : copiez-le d'abord si vous voulez pouvoir y revenir.
+</div>
+{% endif %}
+
 <p>
     <a href="/config/rgpd/purge"><i class="bi bi-person-x me-1"></i>Effacement des anciens membres</a>
     — ce que le site efface après la durée de conservation, et la confirmation de la première exécution.
@@ -26,10 +33,10 @@
             <div class="form-check">
                 <input class="form-check-input" type="radio" name="mode" id="mode-default" value="default" {{ mode == 'default' ? 'checked' : '' }}>
                 <label class="form-check-label" for="mode-default">
-                    <strong>Par défaut</strong> — Contenu RGPD standard et complet
+                    <strong>Par défaut</strong> — Notice remplie par le site
                 </label>
                 <div class="form-text">
-                    Aucune personnalisation possible. Couvre le noyau du site ainsi que tous les modules disponibles, qu'ils soient actifs ou non sur ce site.
+                    Aucune personnalisation possible. La notice ne décrit que les modules actifs sur ce site, avec les prestataires réellement configurés et les durées de conservation en vigueur ; elle renvoie à la documentation détaillée du logiciel.
                 </div>
             </div>
 
@@ -50,7 +57,7 @@
                     <strong>Généré par IA</strong> — Le contenu est généré automatiquement
                 </label>
                 <div class="form-text">
-                    Basé sur le contenu par défaut, les modules actifs et votre prompt personnalisé.
+                    Basé sur la notice par défaut et votre prompt personnalisé.
                 </div>
             </div>
             {% else %}
@@ -68,6 +75,21 @@
     </div>
 </div>
 
+<div class="card mb-4">
+    <div class="card-body">
+        <h2 class="h6 mb-3">Délégué à la protection des données</h2>
+        <p class="text-body-secondary">
+            Facultatif. Si l'unité a désigné un délégué à la protection des données, indiquez son nom et ses coordonnées : la notice les affiche. Laissé vide, la notice n'en parle pas.
+        </p>
+        <form method="post" action="/config/rgpd/dpo">
+            {{ csrf_field()|raw }}
+            <label class="form-label" for="dpo-contact">Coordonnées du délégué</label>
+            <textarea class="form-control" id="dpo-contact" name="dpo_contact" rows="3" maxlength="500">{{ dpo_contact|default('') }}</textarea>
+            <button type="submit" class="btn btn-primary mt-3">Enregistrer le délégué</button>
+        </form>
+    </div>
+</div>
+
 {# `data-generation-running` is read once by rgpd-config.js on load. Server
    state and not a fetch: the run outlives the request that asked for it,
    so the button has to be right on the first paint rather than after a
@@ -78,7 +100,7 @@
         <h2 class="h6 mb-3">Prompt de personnalisation (IA)</h2>
         <p class="text-body-secondary">
             Instructions pour personnaliser le contenu généré (ton, ajouts, précisions).
-            Le contenu par défaut et les modules actifs sont toujours inclus automatiquement.
+            La notice par défaut, avec les modules actifs et les prestataires configurés, est toujours incluse automatiquement.
         </p>
         <label class="visually-hidden" for="ai-prompt">Prompt de personnalisation (IA)</label>
         <textarea class="form-control font-monospace" id="ai-prompt" rows="6" placeholder="Nous utilisons les services Google (par exemple Drive, Gmail et Google Photos) pour stocker des documents pouvant contenir des données à caractère personnel, ainsi que des photos. Cela signifie que ces données peuvent être hébergées sur des serveurs situés aux États-Unis.

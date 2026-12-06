@@ -628,9 +628,10 @@ class AuthServiceTest extends TestCase
      * The window is fifteen minutes, and that figure is a promise.
      *
      * `specifications.md` §2 states it — « Token: single-use, 15-minute
-     * expiry » — and the RGPD page says it twice, as a retention claim:
-     * « Expirés et supprimés automatiquement après 15 minutes »
-     * (`core/View/rgpd_default.html`). Nothing held it: widening
+     * expiry » — and the privacy notice says it as a retention claim:
+     * « Valables 15 minutes » (the `sign_in` declaration of
+     * `Core\Privacy\CoreProvider\CoreProcessingDeclarations`, repeated in
+     * `docs/privacy/core.md`). Nothing held it: widening
      * `TOKEN_EXPIRY_MINUTES` to a full day left the whole suite green,
      * 19 878 tests, because every test that mentions the window writes
      * its own `expires_at` instead of reading the one the service wrote.

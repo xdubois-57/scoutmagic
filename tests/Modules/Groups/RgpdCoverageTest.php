@@ -7,48 +7,36 @@ namespace Tests\Modules\Groups;
 use Core\Config\SettingService;
 use Core\Module\ModuleManager;
 use Core\View\RgpdContentService;
-use Modules\LlmConnector\Api\LlmConnectorInterface;
-use Modules\LlmConnector\Api\LlmResponse;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\Privacy\BuildsPrivacyOrchestrator;
 
 /**
  * This module processes free text written by members, their photos, and
- * reports — none of which the unit controls the content of. The privacy
- * policy therefore has to describe it, in both places a unit can end up
- * reading one: the shipped reference text, and the instructions the AI
- * generator works from.
+ * reports — none of which the unit controls the content of. Its privacy
+ * documentation (`modules/groups/PRIVACY.md`, moved there from the former
+ * default page at IT-05 of the RGPD chantier) has to describe it, and the
+ * notice has to give the duration of its messages.
  *
  * These assertions exist because the two are easy to forget: adding a
  * module is a code change, and updating a French legal document is not
- * the same reflex.
+ * the same reflex. The assertions on the former generation prompt's
+ * rules for this module went with those rules (#616).
  */
 class RgpdCoverageTest extends TestCase
 {
-    private ModuleManager $moduleManager;
-    private SettingService $settingService;
+    use BuildsPrivacyOrchestrator;
 
-    protected function setUp(): void
+    public function testTheDocumentationDescribesTheModule(): void
     {
-        $this->moduleManager = $this->createStub(ModuleManager::class);
-        $this->moduleManager->method('getEnabledModuleIds')->willReturn(['groups', 'gallery', 'llm_connector']);
-
-        $this->settingService = $this->createStub(SettingService::class);
-        $this->settingService->method('get')->willReturn('');
-    }
-
-    public function testTheDefaultContentDescribesTheModule(): void
-    {
-        $content = $this->service()->getDefaultContent();
-
-        $this->assertStringContainsString('Module Discussions', $content);
+        $this->assertStringContainsString('Module Discussions', self::documentation());
     }
 
     /**
      * The specifics a unit's DPO actually needs, not just the heading.
      */
-    public function testTheDefaultContentCoversWhatIsProcessedAndWhoSeesIt(): void
+    public function testTheDocumentationCoversWhatIsProcessedAndWhoSeesIt(): void
     {
-        $content = $this->service()->getDefaultContent();
+        $content = self::documentation();
 
         // Free text written by members, which the unit does not control.
         $this->assertStringContainsString('rédigé librement par les membres', $content);
@@ -60,9 +48,9 @@ class RgpdCoverageTest extends TestCase
         $this->assertStringContainsString('Le masquage est la seule conséquence automatique', $content);
     }
 
-    public function testTheDefaultContentStatesTheThreeRetentionDurations(): void
+    public function testTheDocumentationStatesTheThreeRetentionDurations(): void
     {
-        $content = $this->service()->getDefaultContent();
+        $content = self::documentation();
 
         foreach (['archivé', 'supprimé définitivement', 'supprimé intégralement', 'épinglé'] as $needle) {
             $this->assertStringContainsString($needle, $content, "retention wording missing: {$needle}");
@@ -74,83 +62,31 @@ class RgpdCoverageTest extends TestCase
         $this->assertStringContainsString("année scoute terminée", $content);
         $this->assertDoesNotMatchRegularExpression('/groupe[^.<]{0,40}cl[ôo]tur/iu', $content);
 
-        // Named in the retention section too, not only inside the module's
-        // own sub-section — that section is where a reader looks first.
-        $this->assertStringContainsString('<strong>Discussions</strong> : trois durées distinctes', $content);
-    }
-
-    public function testTheSystemPromptTellsTheModelAboutTheModule(): void
-    {
-        $prompt = $this->capturePrompt();
-
-        $this->assertStringContainsString('Module Discussions (module groups)', $prompt);
-        $this->assertStringContainsString('"groups"', $prompt);
+        // Named in the retention section too, not only in the module's
+        // own section — that section is where a reader looks first.
+        $this->assertStringContainsString('**Discussions** : trois durées distinctes', $content);
     }
 
     /**
-     * AGENTS.md's RGPD rule: a provider receiving member-written text is a
-     * genuine sous-traitant, and that holds even though it is another
-     * module (llm_connector) that makes the call. The prompt has to say
-     * so, or generated text will quietly omit it.
+     * The notice itself gives the messages' duration while the module is
+     * active — read from the module's declaration, not written twice.
      */
-    public function testTheSystemPromptTreatsTheAiProviderAsASousTraitantForGroupText(): void
+    public function testTheNoticeGivesTheMessagesDurationWhileTheModuleIsActive(): void
     {
-        $prompt = $this->capturePrompt();
+        $settings = $this->createStub(SettingService::class);
+        $settings->method('get')->willReturn('');
+        $moduleManager = $this->createStub(ModuleManager::class);
+        $moduleManager->method('getEnabledModuleIds')->willReturn(['groups']);
 
-        $this->assertStringContainsString('sous-traitant à part entière pour le texte des messages', $prompt);
-        $this->assertStringContainsString(
-            'indépendamment du fait que ce soit un autre module qui déclenche l\'appel',
-            $prompt
-        );
+        $notice = (new RgpdContentService($moduleManager, $settings, self::privacyOrchestrator($settings, ['groups'])))
+            ->getDefaultContent();
+
+        $this->assertStringContainsString('Messages des groupes de discussion', $notice);
+        $this->assertStringContainsString('supprimé 24 mois après sa dernière activité', $notice);
     }
 
-    public function testTheSystemPromptSaysToRemoveTheSectionWhenTheModuleIsOff(): void
+    private static function documentation(): string
     {
-        $prompt = $this->capturePrompt();
-
-        $this->assertStringContainsString(
-            'Si "groups" ne figure PAS dans la liste des modules actifs',
-            $prompt
-        );
-    }
-
-    /**
-     * The prompt is only reachable through generateWithAi(), so the call
-     * is made with a connector that records what it was asked rather than
-     * answering anything useful.
-     */
-    private function capturePrompt(): string
-    {
-        $captured = '';
-        $connector = $this->createStub(LlmConnectorInterface::class);
-        $connector->method('isAvailable')->willReturn(true);
-        $connector->method('isTierAvailable')->willReturn(true);
-        $connector->method('complete')->willReturnCallback(
-            function ($request) use (&$captured): LlmResponse {
-                $captured = (string) $request->systemPrompt . "\n" . $request->prompt;
-                // Folded to one line: these tests assert what the prompt SAYS,
-                // and a sentence must stay assertable across a re-wrap.
-                $captured = (string) preg_replace('/\s+/u', ' ', $captured);
-                return new LlmResponse('<p>ok</p>', null, 1, 1);
-            }
-        );
-
-        try {
-            $this->service($connector)->generateWithAi('Instructions');
-        } catch (\RuntimeException) {
-            // generateWithAi() refuses generated text that does not name
-            // the unit as data controller. That rejection happens well
-            // AFTER the request is built, so the prompt these tests are
-            // about has already been captured — and producing text that
-            // satisfies a check unrelated to this module would only make
-            // the fixture harder to read.
-        }
-
-        return $captured;
-    }
-
-    private function service(?LlmConnectorInterface $connector = null): RgpdContentService
-    {
-        return new RgpdContentService($this->moduleManager, $this->settingService, $connector);
+        return (string) file_get_contents(dirname(__DIR__, 3) . '/modules/groups/PRIVACY.md');
     }
 }

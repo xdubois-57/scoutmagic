@@ -168,6 +168,8 @@ final class SocialServicesTest extends TestCase
         $this->assertCount(1, $views);
         $this->assertSame(SubProcessorView::CATEGORY_SOCIAL_PUBLISHING, $views[0]->category);
         $this->assertStringContainsString('Meta Platforms Ireland', $views[0]->name);
+        // Meta Ireland hands data to Meta Platforms Inc. in the United States.
+        $this->assertTrue($views[0]->transfersOutsideEea);
         $this->assertStringContainsString('Instagram', (string) $views[0]->details);
     }
 

@@ -12,9 +12,9 @@ use Core\Phone\MessagingApps;
 use PHPUnit\Framework\TestCase;
 
 /**
- * WhatsApp and Signal are named in three languages that cannot check each
- * other — the links in JavaScript, the default RGPD text and the rule the
- * generated policy keeps — as the map's tile provider is
+ * WhatsApp and Signal are named in two languages that cannot check each
+ * other — the links in JavaScript and the core's privacy documentation
+ * (docs/privacy/core.md) — as the map's tile provider is
  * (Tests\Core\Geo\MapTilesTest).
  *
  * A policy that names a service the site no longer opens, or fails to name
@@ -42,9 +42,15 @@ final class MessagingAppsTest extends TestCase
         }
     }
 
-    public function testTheDefaultRgpdPageNamesBothServicesAndSaysTheyAreNoSubProcessors(): void
+    /**
+     * The core's privacy documentation (`docs/privacy/core.md`, where IT-05
+     * of the RGPD chantier moved the former default page) names both
+     * services and says they are no sub-processors. The prompt rule that
+     * repeated it went with the prompt's per-feature rules (#616).
+     */
+    public function testThePrivacyDocumentNamesBothServicesAndSaysTheyAreNoSubProcessors(): void
     {
-        $rgpd = (string) preg_replace('/\s+/u', ' ', $this->read('core/View/rgpd_default.html'));
+        $rgpd = (string) preg_replace('/\s+/u', ' ', $this->read('docs/privacy/core.md'));
 
         foreach ([MessagingApps::WHATSAPP_NAME, MessagingApps::SIGNAL_NAME] as $name) {
             $this->assertStringContainsString($name, $rgpd);
@@ -57,23 +63,15 @@ final class MessagingAppsTest extends TestCase
 
     public function testNeitherServiceIsListedAmongTheSubProcessors(): void
     {
-        $rgpd = $this->read('core/View/rgpd_default.html');
-        $start = strpos($rgpd, '<h2>4.');
-        $end = strpos($rgpd, '<h2>6.');
+        $rgpd = $this->read('docs/privacy/core.md');
+        $start = strpos($rgpd, "\n## 4.");
+        $end = strpos($rgpd, "\n## 6.");
         $this->assertNotFalse($start);
         $this->assertNotFalse($end);
 
         $sections = substr($rgpd, (int) $start, (int) $end - (int) $start);
         $this->assertStringNotContainsString('wa.me', $sections);
         $this->assertStringNotContainsString('signal.me', $sections);
-    }
-
-    public function testTheGeneratedPolicyKeepsTheSection(): void
-    {
-        $prompt = (string) preg_replace('/\s+/u', ' ', $this->read('core/View/RgpdContentService.php'));
-
-        $this->assertStringContainsString('Appeler ou écrire depuis un numéro de téléphone', $prompt);
-        $this->assertStringContainsString('WhatsApp et Signal ne sont **PAS des sous-traitants**', $prompt);
     }
 
     private function read(string $path): string

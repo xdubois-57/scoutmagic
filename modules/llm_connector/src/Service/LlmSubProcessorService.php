@@ -46,6 +46,9 @@ final class LlmSubProcessorService implements SubProcessorProvider
             'scaleway' => 'Scaleway (France/Pays-Bas, UE)',
             default => (string) $provider['name'],
         };
+        // A driver this list does not know is located nowhere it can
+        // vouch for: the notice names it as a transfer.
+        $outsideEea = !in_array($provider['driver'], ['mistral', 'scaleway'], true);
 
         return [new SubProcessorView(
             SubProcessorView::CATEGORY_AI,
@@ -53,6 +56,7 @@ final class LlmSubProcessorService implements SubProcessorProvider
             'Traitement par intelligence artificielle (génération de texte, lecture de reçus et de photos, '
                 . 'classement du courrier reçu des camps et des locations)',
             $this->assignedModels((int) $provider['id']),
+            $outsideEea,
         )];
     }
 

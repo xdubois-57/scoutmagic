@@ -46,7 +46,8 @@ final class TriageSubProcessorService implements SubProcessorProvider
             "Lecture d'une copie réduite et anonymisée de l'archive de diagnostic d'un ticket de support, pour le "
                 . "triage automatique d'un signalement public qui en cite la référence",
             'Jeton de triage actif : les extraits sont servis à la demande, jamais conservés, chaque envoi inscrit '
-                . 'au journal'
+                . 'au journal',
+            true
         )];
     }
 }

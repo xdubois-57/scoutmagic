@@ -55,6 +55,30 @@ class LlmSubProcessorServiceTest extends TestCase
         $this->assertSame(SubProcessorView::CATEGORY_AI, $views[0]->category);
         $this->assertSame('Anthropic (États-Unis, hors UE)', $views[0]->name);
         $this->assertSame('Claude Haiku (économique, OCR); Claude Sonnet (performant)', $views[0]->details);
+        // Anthropic processes in the United States: the notice must name it
+        // among the transfers outside the EEA.
+        $this->assertTrue($views[0]->transfersOutsideEea);
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function driverTransfers(): iterable
+    {
+        yield 'anthropic' => ['anthropic', true];
+        yield 'mistral' => ['mistral', false];
+        yield 'scaleway' => ['scaleway', false];
+        // A driver the service cannot place is presumed outside the EEA:
+        // the notice then says too much rather than too little.
+        yield 'unknown' => ['homebrew', true];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('driverTransfers')]
+    public function testOnlyAnEuropeanDriverIsDeclaredAsStayingInTheEea(string $driver, bool $outside): void
+    {
+        $views = $this->service(['id' => 1, 'driver' => $driver, 'name' => 'Fournisseur'])->getSubProcessors();
+
+        $this->assertSame($outside, $views[0]->transfersOutsideEea);
     }
 
     public function testAnUnknownDriverFallsBackToTheProvidersOwnConfiguredName(): void

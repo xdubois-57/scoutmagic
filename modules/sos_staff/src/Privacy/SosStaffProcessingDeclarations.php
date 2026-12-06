@@ -30,9 +30,9 @@ final class SosStaffProcessingDeclarations implements ProcessingDeclarationProvi
         return 'sos_staff';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/sos_staff/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

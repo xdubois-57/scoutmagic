@@ -18,11 +18,13 @@ use PHPUnit\Framework\TestCase;
  * What the site tells a family about the copies of a mailing that land in
  * third-party mailboxes (roadmap IT-07).
  *
- * AGENTS.md § RGPD page maintenance asks two different things of this
+ * What was then AGENTS.md § RGPD page maintenance (now § RGPD —
+ * documenting what the site processes) asked two different things of this
  * iteration, and the second was missed until a reviewer said so: a new
  * external integration reaches the « Sous-traitants » section, and
  * **changed retention logic reaches the « Durée de conservation »
- * section**. Adding `GIVE_UP_AFTER_DAYS` and `RETENTION_DAYS` is changed
+ * section** — today the module's `PRIVACY.md`, where IT-05 of the RGPD
+ * chantier moved it. Adding `GIVE_UP_AFTER_DAYS` and `RETENTION_DAYS` is changed
  * retention logic, and §3.1 lists every other window the site holds —
  * being absent from a list like that reads as « nothing is kept », which
  * is the one thing it does not mean.
@@ -33,11 +35,15 @@ use PHPUnit\Framework\TestCase;
  * is the sentence deleted in a refactor — and the window quietly changed
  * in the handler while the notice goes on stating the old one, which is
  * the worse of the two because the document still reads perfectly.
+ *
+ * The document is the core's privacy documentation (`docs/privacy/core.md`),
+ * where IT-05 of the RGPD chantier moved the former default notice. The
+ * prompt that regenerated a tailored notice repeated these facts until its
+ * per-feature rules went (#616), and the assertions on it with them.
  */
 final class SeedMailboxesRgpdCoverageTest extends TestCase
 {
-    private const NOTICE = 'core/View/rgpd_default.html';
-    private const PROMPT = 'core/View/RgpdContentService.php';
+    private const NOTICE = 'docs/privacy/core.md';
 
     private static function read(string $path): string
     {
@@ -45,7 +51,7 @@ final class SeedMailboxesRgpdCoverageTest extends TestCase
     }
 
     /**
-     * The facts of this processing, each in both documents.
+     * The facts of this processing.
      *
      * @return array<string, array{list<string>}>
      */
@@ -64,21 +70,16 @@ final class SeedMailboxesRgpdCoverageTest extends TestCase
      * @param list<string> $needles
      */
     #[DataProvider('factProvider')]
-    public function testBothDocumentsCarryTheFact(array $needles): void
+    public function testTheDocumentCarriesTheFact(array $needles): void
     {
-        foreach ([self::NOTICE, self::PROMPT] as $path) {
-            $content = self::read($path);
-            foreach ($needles as $needle) {
-                // Case-insensitively: the prompt shouts some of these at
-                // the model in capitals, and which half is emphasised is
-                // not the fact being pinned.
-                $this->assertStringContainsStringIgnoringCase(
-                    $needle,
-                    $content,
-                    $path . ' no longer says this about the seed mailboxes, and a family reading it would be '
-                    . 'told less than what actually happens to their data.'
-                );
-            }
+        $content = self::read(self::NOTICE);
+        foreach ($needles as $needle) {
+            $this->assertStringContainsStringIgnoringCase(
+                $needle,
+                $content,
+                self::NOTICE . ' no longer says this about the seed mailboxes, and a family reading it would be '
+                . 'told less than what actually happens to their data.'
+            );
         }
     }
 
@@ -103,14 +104,14 @@ final class SeedMailboxesRgpdCoverageTest extends TestCase
             . 'A window absent from a list of every other window reads as « nothing is kept ».'
         );
         $this->assertMatchesRegularExpression(
-            '/Résultats des boîtes témoins.{0,2000}?<strong>' . PurgeSeedCopiesHandler::GIVE_UP_AFTER_DAYS
-                . ' jours<\/strong>/su',
+            '/Résultats des boîtes témoins.{0,2000}?\*\*' . PurgeSeedCopiesHandler::GIVE_UP_AFTER_DAYS
+                . ' jours\*\*/su',
             $notice,
             'The notice no longer states how long a copy may go unfound before it is given up on.'
         );
         $this->assertMatchesRegularExpression(
-            '/Résultats des boîtes témoins.{0,2000}?<strong>' . PurgeSeedCopiesHandler::RETENTION_DAYS
-                . ' jours<\/strong>/su',
+            '/Résultats des boîtes témoins.{0,2000}?\*\*' . PurgeSeedCopiesHandler::RETENTION_DAYS
+                . ' jours\*\*/su',
             $notice,
             'The notice states a retention window the handler no longer applies.'
         );
@@ -138,34 +139,30 @@ final class SeedMailboxesRgpdCoverageTest extends TestCase
      * looking for a third party who does not exist. It only names which
      * already-declared relay is tried first.
      */
-    public function testBothDocumentsDenyThatRoutingAddsAProcessor(): void
+    public function testTheDocumentDeniesThatRoutingAddsAProcessor(): void
     {
-        foreach ([self::NOTICE, self::PROMPT] as $path) {
-            $this->assertStringContainsStringIgnoringCase(
-                'aucun nouveau sous-traitant',
-                self::read($path),
-                $path . ': routing by provider must stay described as introducing no processor.'
-            );
-        }
+        $this->assertStringContainsStringIgnoringCase(
+            'aucun nouveau sous-traitant',
+            self::read(self::NOTICE),
+            self::NOTICE . ': routing by provider must stay described as introducing no processor.'
+        );
     }
 
     /**
-     * **The MX reading is an outbound flow, and both documents say so**
+     * **The MX reading is an outbound flow, and the documentation says so**
      * (issue #422, AGENTS.md § RGPD — a new outbound flow is a
      * documentation change). What leaves is a domain name, never an
      * address, and what stays is the domain → provider pairing.
      */
-    public function testBothDocumentsDescribeTheMxReading(): void
+    public function testTheDocumentDescribesTheMxReading(): void
     {
-        foreach ([self::NOTICE, self::PROMPT] as $path) {
-            $content = self::read($path);
-            foreach (['enregistrements MX', 'seul le nom de domaine est interrogé, jamais l\'adresse'] as $needle) {
-                $this->assertStringContainsStringIgnoringCase(
-                    $needle,
-                    $content,
-                    $path . ' no longer describes the DNS reading of recipient domains.'
-                );
-            }
+        $content = self::read(self::NOTICE);
+        foreach (['enregistrements MX', 'seul le nom de domaine est interrogé, jamais l\'adresse'] as $needle) {
+            $this->assertStringContainsStringIgnoringCase(
+                $needle,
+                $content,
+                self::NOTICE . ' no longer describes the DNS reading of recipient domains.'
+            );
         }
     }
 
@@ -176,8 +173,8 @@ final class SeedMailboxesRgpdCoverageTest extends TestCase
 
         $this->assertMatchesRegularExpression(
             '/Domaines destinataires rattachés à un fournisseur.{0,600}?tous les '
-                . ResolveMailboxProvidersHandler::TTL_DAYS . ' jours.{0,300}?<strong>'
-                . ResolveMailboxProvidersHandler::RETENTION_DAYS . ' jours<\/strong>.{0,300}?aucune adresse/su',
+                . ResolveMailboxProvidersHandler::TTL_DAYS . ' jours.{0,300}?\*\*'
+                . ResolveMailboxProvidersHandler::RETENTION_DAYS . ' jours\*\*.{0,300}?aucune adresse/su',
             $notice,
             'The notice states an MX refresh or retention window the task no longer applies.'
         );

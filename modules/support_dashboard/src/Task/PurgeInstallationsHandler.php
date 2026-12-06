@@ -26,6 +26,16 @@ use Modules\SupportDashboard\Service\SupportDashboardService;
  * case" — a receiver holding the identity of installations that stopped
  * existing half a year ago is holding it for no reason anyone could state.
  *
+ * **An installation that still holds a ticket is not purged** (#1467). A
+ * ticket hangs from its installation row and leaves with it, so the row
+ * would take the tickets away at the installation's six months instead of
+ * their own two years (`SupportTicketRepository::TICKET_RETENTION_DAYS`), and
+ * their archives with them. It goes on the first run after its last ticket
+ * has been removed by `PurgeTicketsHandler`, which is the decision the
+ * receiver's screen and ARCHITECTURE.md §8.49 now state. A superadmin
+ * deleting a record by hand is another matter: that is explicit, total, and
+ * removes the archives first (`InstallationRemoval`).
+ *
  * **Finalised monthly aggregates are never touched** (ARCHITECTURE.md
  * §8.51). An aggregate is a count of distinct installations for a month
  * that has ended; rewriting history because a contributor later disappeared
@@ -53,6 +63,7 @@ class PurgeInstallationsHandler implements TaskHandlerInterface
 
             $cutoff = (new \DateTimeImmutable('-' . $months . ' months'))->format('Y-m-d H:i:s');
             $expired = $installations->findIdsLastReceivedBefore($cutoff);
+            $heldByTickets = $installations->countHeldByTicketsLastReceivedBefore($cutoff);
 
             foreach ($expired as $id) {
                 $installations->delete($id);
@@ -66,7 +77,13 @@ class PurgeInstallationsHandler implements TaskHandlerInterface
                     'support_installations_purged',
                     'info',
                     count($expired) . ' installation(s) supprimée(s) après ' . $months . ' mois sans rapport.',
-                    ['count' => count($expired), 'retention_months' => $months]
+                    [
+                        'count' => count($expired),
+                        'retention_months' => $months,
+                        // Past the window but kept: a ticket still hangs
+                        // from them (#1467).
+                        'kept_for_tickets' => $heldByTickets,
+                    ]
                 );
             }
         } finally {

@@ -596,8 +596,8 @@ mainteneur. **Source : d'autres installations.**
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `support_tickets` (+ archive chiffrée), `support_ticket_analyses` | T · e-mail de contact, description, instantanés chiffrés | **730 jours** (`modules/support_dashboard/src/Repository/SupportTicketRepository.php:49`, `modules/support_dashboard/src/Task/PurgeTicketsHandler.php:78-88`) | demande supprimée par l'index de l'adresse, avec son archive ; un ticket GitHub ouvert depuis elle : ligne « conservé » ; les analyses résument plusieurs demandes, sans personne recherchable : laissées à leur purge |
-| `support_installations`, `support_mail_probes` | adresse d'un site, whois chiffré | **6 mois** sans rapport (`modules/support_dashboard/src/Service/SupportDashboardService.php:52`, `:360-363`) | hors périmètre d'une personne |
+| `support_tickets` (+ archive chiffrée), `support_ticket_analyses` | T · e-mail de contact, description, instantanés chiffrés | **730 jours** (`modules/support_dashboard/src/Repository/SupportTicketRepository.php:49`, `modules/support_dashboard/src/Task/PurgeTicketsHandler.php:101-105`) | demande supprimée par l'index de l'adresse, avec son archive ; un ticket GitHub ouvert depuis elle : ligne « conservé » ; les analyses résument plusieurs demandes, sans personne recherchable : laissées à leur purge |
+| `support_installations`, `support_mail_probes` | adresse d'un site, whois chiffré | **6 mois** sans rapport (`modules/support_dashboard/src/Service/SupportDashboardService.php:52`, `:350-353`) ; **sauf** pour une installation qui détient encore un ticket : elle est conservée jusqu'à la purge de son dernier ticket (730 jours, `modules/support_dashboard/src/Repository/SupportInstallationRepository.php`, `findIdsLastReceivedBefore()`) | hors périmètre d'une personne |
 | `support_report_rate_limits` | empreinte d'IP | 24 h (`modules/support_dashboard/src/Service/SupportIntakeGuard.php:81`) | — |
 | `support_monthly_*`, `support_desk_mapping_gaps` | aucune personne | — | — |
 
