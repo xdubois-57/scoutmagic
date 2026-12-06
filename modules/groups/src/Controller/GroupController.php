@@ -655,6 +655,15 @@ class GroupController extends AbstractController
 
                     return $this->redirect('/groups');
                 }
+                // The section picker offers every section, so the group may
+                // well be one this chief cannot read (not a member of that
+                // section): saying so beats a redirect to a 404, and the
+                // flag is still not handed out for having asked.
+                if (!$this->accessService->canRead($existing, $context)) {
+                    FlashMessage::set('warning', 'Cette section a déjà son groupe pour cette année.');
+
+                    return $this->redirect('/groups');
+                }
                 FlashMessage::set('warning', 'Cette section a déjà son groupe pour cette année : le voici.');
 
                 return $this->redirect('/groups/' . $existing->id);

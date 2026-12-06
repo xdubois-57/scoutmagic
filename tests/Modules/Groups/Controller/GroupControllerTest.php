@@ -1349,7 +1349,13 @@ class GroupControllerTest extends TestCase
     public function testCreatingASectionGroupThatExistsLeadsToItAndGrantsNothing(): void
     {
         $existingId = $this->groupRepo->create('Louveteaux', $this->currentYearId, $this->sectionId, null);
-        $chiefMember = GroupsTestHelper::createMember($this->pdo, 'CHIEF-AGAIN');
+        (new \Modules\Groups\Repository\GroupSectionRepository($this->pdo))->add($existingId, $this->sectionId);
+        $chiefMember = GroupsTestHelper::createMemberWithPeriod(
+            $this->pdo,
+            'CHIEF-AGAIN',
+            $this->sectionId,
+            $this->currentYearId
+        );
         $_POST = ['name' => 'Louveteaux bis', 'section_id' => (string) $this->sectionId, '_csrf_token' => $this->csrfToken()];
 
         $response = $this->controller([$chiefMember], 'chief')->create($this->postRequest(), []);
@@ -1359,6 +1365,30 @@ class GroupControllerTest extends TestCase
         $this->assertNull((new GroupMemberRepository($this->pdo))->find($existingId, $chiefMember));
         $this->assertSame(
             'Cette section a déjà son groupe pour cette année : le voici.',
+            \Core\Http\FlashMessage::get()['message'] ?? null
+        );
+    }
+
+    /**
+     * The section picker offers every section, so the existing group may
+     * be one this chief cannot read: they are told it exists and stay on
+     * the list rather than being sent to a 404 — and gain nothing.
+     */
+    public function testCreatingAnotherSectionsExistingGroupStaysOnTheList(): void
+    {
+        $otherSection = GroupsTestHelper::createSection($this->pdo, 'ECL', 'Éclaireurs');
+        $existingId = $this->groupRepo->create('Éclaireurs', $this->currentYearId, $otherSection, null);
+        (new \Modules\Groups\Repository\GroupSectionRepository($this->pdo))->add($existingId, $otherSection);
+        $chiefMember = GroupsTestHelper::createMemberWithPeriod($this->pdo, 'CHIEF-ELSE', $this->sectionId, $this->currentYearId);
+        $_POST = ['name' => 'Éclaireurs bis', 'section_id' => (string) $otherSection, '_csrf_token' => $this->csrfToken()];
+
+        $response = $this->controller([$chiefMember], 'chief')->create($this->postRequest(), []);
+
+        $this->assertSame('/groups', $response->getHeaders()['Location'] ?? null);
+        $this->assertCount(1, $this->groupRepo->findAll());
+        $this->assertNull((new GroupMemberRepository($this->pdo))->find($existingId, $chiefMember));
+        $this->assertSame(
+            'Cette section a déjà son groupe pour cette année.',
             \Core\Http\FlashMessage::get()['message'] ?? null
         );
     }
