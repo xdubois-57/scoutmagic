@@ -11,6 +11,7 @@ namespace Core\View;
 use Core\Config\SettingService;
 use Core\Journal\JournalService;
 use Core\Scheduler\SchedulerService;
+use Core\Security\HtmlSanitizer;
 
 /**
  * Generating the RGPD document is a background job, and it has to be one.
@@ -40,6 +41,15 @@ use Core\Scheduler\SchedulerService;
  * BulkCategorizationService`'s, deliberately: a timestamped running
  * marker that expires on its own, a stored outcome, and one entry point
  * that refuses to stack a second run.
+ *
+ * **It writes a draft, never the policy** (chantier RGPD, IT-07). The
+ * outcome of a run is a proposal kept in the settings table and shown
+ * beside the text in force; nothing is published until a superadmin
+ * presses « Enregistrer », which goes through
+ * Core\Privacy\PrivacyPolicyService::saveUnitText() and consumes the
+ * draft in the same transaction ({@see consumeDraft()}). The draft is
+ * sanitised here, before it is stored: it is model output, shown on a
+ * page as HTML.
  */
 class RgpdGenerationRunner
 {
@@ -49,6 +59,8 @@ class RgpdGenerationRunner
     private const RUNNING_SETTING_KEY = 'rgpd_generation_started_at';
     /** The last run's outcome, as JSON — what the polling endpoint reads. */
     private const OUTCOME_SETTING_KEY = 'rgpd_generation_last_outcome';
+    /** The instructions of the last run, shown again in the prompt field. */
+    public const PROMPT_SETTING_KEY = 'rgpd_custom_prompt';
 
     /**
      * Past this, a marker is reported as stale rather than running.
@@ -76,7 +88,6 @@ class RgpdGenerationRunner
         private \Closure $rgpdContentService,
         private SettingService $settingService,
         private SchedulerService $schedulerService,
-        private EditableContentService $editableContentService,
         private JournalService $journalService
     ) {
     }
@@ -145,9 +156,57 @@ class RgpdGenerationRunner
     }
 
     /**
-     * The task handler's entry point: generate, save, record — and clear
-     * the marker whatever happens, because a run that crashed must not
-     * leave the button disabled for half an hour.
+     * The draft the last run proposed, while nobody saved or discarded it:
+     * its sanitised HTML, its length in words, and a token naming exactly
+     * this draft — what the page posts back, so « Enregistrer » can never
+     * publish a newer draft than the one the superadmin read.
+     *
+     * @return array{content: string, words: int, token: string}|null
+     */
+    public function draft(): ?array
+    {
+        if ($this->isRunning()) {
+            return null;
+        }
+        $raw = (string) ($this->settingService->get(self::OUTCOME_SETTING_KEY) ?? '');
+        $outcome = $this->lastOutcome();
+        if ($outcome['status'] !== 'done' || !is_string($outcome['content'] ?? null) || $outcome['content'] === '') {
+            return null;
+        }
+
+        return [
+            'content' => $outcome['content'],
+            'words' => RgpdContentService::wordCount($outcome['content']),
+            'token' => hash('sha256', $raw),
+        ];
+    }
+
+    /**
+     * Take the draft named by $token off the page: true when it was that
+     * draft, which is now gone — one compare-and-swap on the outcome row,
+     * so two saves of the same draft, or a save racing a newer run, cannot
+     * both succeed. Called inside the transaction that publishes it, or
+     * alone to discard it.
+     */
+    public function consumeDraft(string $token): bool
+    {
+        $this->settingService->clearCache();
+        $raw = (string) ($this->settingService->get(self::OUTCOME_SETTING_KEY) ?? '');
+        if ($raw === '' || !hash_equals(hash('sha256', $raw), $token)) {
+            return false;
+        }
+
+        return $this->settingService->replaceIfUnchanged(
+            self::OUTCOME_SETTING_KEY,
+            $raw,
+            (string) json_encode(['status' => 'idle'])
+        );
+    }
+
+    /**
+     * The task handler's entry point: generate, keep the draft, record —
+     * and clear the marker whatever happens, because a run that crashed
+     * must not leave the button disabled for half an hour.
      */
     public function runInBackground(string $prompt, ?int $userAccountId): void
     {
@@ -167,29 +226,39 @@ class RgpdGenerationRunner
         $this->register(self::OUTCOME_SETTING_KEY, '', 'text', 'Dernière génération RGPD');
 
         try {
-            $content = ($this->rgpdContentService)()->generateWithAi($prompt);
+            // Sanitised BEFORE it is stored: the page shows the draft as
+            // HTML, and it is a model's output (SECURITY.md §7). What the
+            // superadmin reads is then exactly what « Enregistrer » saves.
+            $content = (new HtmlSanitizer())->sanitize(
+                ($this->rgpdContentService)()->generateWithAi($prompt)
+            );
+            if (trim(strip_tags($content)) === '') {
+                throw new RgpdGenerationException(
+                    'Le brouillon produit est vide une fois nettoyé : rien n\'a été proposé. Réessayez.'
+                );
+            }
+            $words = RgpdContentService::wordCount($content);
 
-            // Mode, prompt and text in one transaction (chantier RGPD,
-            // IT-06): a page reading between two of these writes would
-            // archive the « ai » mode over the previous text as a version.
-            $this->settingService->transactionally(function () use ($content, $prompt, $userAccountId): void {
-                $this->settingService->setInternal('rgpd_generation_mode', 'ai');
-                $this->settingService->setInternal('rgpd_custom_prompt', $prompt);
-                // `modifiedBy` is an int on purpose: the content table
-                // records WHO last wrote a block. A background run has the
-                // account that asked for it, and 0 stands for « the site
-                // itself » on the one path where nobody did (a task
-                // re-queued with no requester).
-                $this->editableContentService->set('rgpd.text', $content, 'rich_text', $userAccountId ?? 0);
+            // A draft only: nothing is published until « Enregistrer »
+            // (chantier RGPD, IT-07). The instructions are kept with it so
+            // the field shows them again.
+            $this->settingService->transactionally(function () use ($content, $prompt): void {
+                // Declared by public/index.php on every web request, like
+                // before: re-declaring it from a task would rewrite the
+                // page's own label and description of it.
+                $this->settingService->setInternal(self::PROMPT_SETTING_KEY, $prompt);
+                $this->storeOutcome(['status' => 'done', 'content' => $content]);
             });
-
-            $this->storeOutcome(['status' => 'done', 'content' => $content]);
             $this->journalService->log(
                 'core',
                 'rgpd_content_generated',
                 'info',
-                'Contenu RGPD généré via IA et enregistré automatiquement',
-                ['prompt_length' => strlen($prompt)],
+                'Brouillon de politique RGPD proposé par l\'IA, en attente de relecture',
+                [
+                    'prompt_length' => strlen($prompt),
+                    'words' => $words,
+                    'over_ceiling' => $words > RgpdContentService::DRAFT_WORD_CEILING,
+                ],
                 $userAccountId
             );
         } catch (\Throwable $e) {

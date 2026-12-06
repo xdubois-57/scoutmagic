@@ -163,6 +163,38 @@ class EditableContentRepository
         $stmt->execute([$key]);
     }
 
+    /**
+     * Creates the row for $key only when the key has none: true when this
+     * call inserted it, false when the unique index on `content_key`
+     * already held one — whatever is there wins, untouched.
+     *
+     * For a one-time move that must never overwrite what a newer writer
+     * put in its place (the retirement of the RGPD generation modes,
+     * Core\Privacy\Policy\GenerationModeRetirement): the decision is the
+     * unique index's, so two passes racing each other agree.
+     */
+    public function insertIfAbsent(
+        string $key,
+        string $type,
+        string $value,
+        ?string $modifiedAt,
+        ?int $modifiedBy
+    ): bool {
+        try {
+            $this->pdo->prepare(
+                'INSERT INTO editable_contents (content_key, content_type, content_value, module_id, modified_at, '
+                    . 'modified_by) VALUES (?, ?, ?, NULL, ?, ?)'
+            )->execute([$key, $type, $value, $modifiedAt ?? self::now(), $modifiedBy]);
+        } catch (\PDOException $e) {
+            if (\Core\Database\ConstraintViolation::isDuplicateKey($e)) {
+                return false;
+            }
+            throw $e;
+        }
+
+        return true;
+    }
+
     public function upsert(string $key, string $type, string $value, ?string $moduleId, int $modifiedBy): void
     {
         $existing = $this->findByKey($key);

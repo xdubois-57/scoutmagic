@@ -231,4 +231,38 @@ class EditableContentControllerTest extends TestCase
         $this->assertTrue($decoded['success']);
         $this->assertStringContainsString('Note', $this->service->get('leadership.unit_note'));
     }
+
+    /**
+     * The policy text is published as it is stored (chantier RGPD, IT-07):
+     * the generic endpoints, open to a « chef d'unité » for the banners and
+     * notes, must not write it nor its old key — Configuration › RGPD ›
+     * Politique, a superadmin's page, is the only way in.
+     *
+     * @return array<string, array{string, string}>
+     */
+    public static function reservedPolicyKeys(): array
+    {
+        return [
+            'in-place editing, the text' => ['update', 'privacy.policy_text'],
+            'rich text field, the text' => ['updateField', 'privacy.policy_text'],
+            'rich text field, another case' => ['updateField', 'Privacy.Policy_Text'],
+            'rich text field, the old key' => ['updateField', 'rgpd.text'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('reservedPolicyKeys')]
+    public function testAnAdminCannotWriteThePolicyThroughTheGenericEndpoints(string $action, string $key): void
+    {
+        AuthSession::login(7, 'chef-unite@test.be', 'admin');
+        ConfigurationMode::activate('admin');
+        $token = $this->csrfToken();
+
+        $response = $this->controller->{$action}(
+            $this->jsonRequest(['key' => $key, 'value' => '<p>Par le chef</p>', 'type' => 'rich_text', '_csrf_token' => $token]),
+            []
+        );
+
+        $this->assertSame(403, $response->getStatusCode());
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM editable_contents')->fetchColumn());
+    }
 }

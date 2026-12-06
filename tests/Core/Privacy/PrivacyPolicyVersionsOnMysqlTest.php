@@ -100,7 +100,7 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
             }
         };
 
-        $current = $this->service('default', $versions)->current();
+        $current = $this->service($versions)->current();
 
         $this->assertSame($winner->version, $current->version);
         $this->assertEquals($winner->createdAt, $current->createdAt, 'The winner\'s row, not the loser\'s candidate.');
@@ -110,8 +110,8 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
 
     public function testTwoRequestsInTurnArchiveTheTextOnceAndJournalItOnce(): void
     {
-        $first = $this->service('default')->current();
-        $second = $this->service('default')->current();
+        $first = $this->service()->current();
+        $second = $this->service()->current();
 
         $this->assertSame($first->version, $second->version);
         $this->assertSame(1, $this->rows('privacy_policy_versions'));
@@ -126,10 +126,9 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
     public function testATextWhoseAuthorIsGoneIsArchivedWithoutAnAuthor(): void
     {
         $editable = $this->createStub(EditableContentService::class);
-        $editable->method('get')->willReturn('<p>Le texte de l\'unité.</p>');
-        $editable->method('getLastModifiedBy')->willReturn(999999);
+        $editable->method('getWithAuthor')->willReturn(['value' => '<p>Le texte de l\'unité.</p>', 'modifiedBy' => 999999]);
 
-        $current = $this->service('custom', null, $editable)->current();
+        $current = $this->service(null, $editable)->current();
 
         $this->assertNull($current->createdByUserAccountId);
         $stored = (new PrivacyPolicyVersionRepository($this->pdo))->find($current->version);
@@ -140,7 +139,7 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
 
     public function testAnAcknowledgementIsRecordedAndCannotCiteAVersionNeverArchived(): void
     {
-        $service = $this->service('default');
+        $service = $this->service();
         $account = $this->account('parent@example.org');
 
         $service->acknowledge($account, 'Parent@Example.org', null);
@@ -421,14 +420,11 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
 
     // ── Fixtures ───────────────────────────────────────────────────────
 
-    /** @param 'default'|'custom'|'ai' $mode */
     private function service(
-        string $mode,
         ?PrivacyPolicyVersionRepository $versions = null,
         ?EditableContentService $editable = null
     ): PrivacyPolicyService {
         $settings = $this->createStub(SettingService::class);
-        $settings->method('get')->willReturn($mode);
         $content = $this->createStub(RgpdContentService::class);
         $content->method('getDefaultContent')->willReturn(self::NOTICE);
 

@@ -1343,18 +1343,6 @@ $settingService->register(
     220
 );
 $settingService->register(
-    'rgpd_generation_mode',
-    'default',
-    'select',
-    'Mode de génération RGPD',
-    'Mode de génération du contenu de la page RGPD publique.',
-    null,
-    null,
-    ['default', 'custom', 'ai'],
-    false,
-    230
-);
-$settingService->register(
     'rgpd_custom_prompt',
     '',
     'textarea',
@@ -1380,6 +1368,23 @@ $settingService->register(
     null,
     false,
     246
+);
+// The facts the unit's own privacy policy was last saved or reviewed
+// against (chantier RGPD, IT-07): written by
+// Core\Privacy\PrivacyPolicyService with the text, compared by the
+// attention point that asks for the text to be reread when they change.
+$settingService->register(
+    \Core\Privacy\PrivacyPolicyService::REVIEWED_FACTS_SETTING,
+    '',
+    'text',
+    'Faits relus de la politique RGPD',
+    'Géré par le site : l\'empreinte des faits déclarés lors du dernier enregistrement ou de la dernière relecture '
+        . 'du texte de l\'unité.',
+    null,
+    '^([0-9a-f]{64})?$',
+    null,
+    false,
+    247
 );
 // The data protection officer, if the unit designated one: shown by the
 // privacy notice (Core\Privacy\Notice\PrivacyNotice), which says nothing
@@ -2685,6 +2690,44 @@ $editableContentService = new EditableContentService(
     $editableContentRepo,
     [new \Core\Page\TextPageContentAuthorizer($textPageRepository)]
 );
+
+// ————— The retired RGPD generation modes (chantier RGPD #1672, IT-07) —————
+//
+// « Par défaut », « Personnalisé » and « Généré par IA » became one
+// document: the unit's text when it has one, the living notice otherwise.
+// The text moves from `rgpd.text` to its new key — kept byte for byte and
+// archived with its honest origin for `custom` and `ai`, emptied for
+// `default`, whose old copy was never published — then the mode setting is
+// pruned. Read here, once, and passed on: nothing else may name it
+// (`Tests\Architecture\PrunedSettingsAreNoLongerDeclaredTest`), and the
+// policy in force is decided by one read of one row
+// (Core\Privacy\PrivacyPolicyService). Same shape as the blocks above;
+// `Tests\Core\Privacy\Policy\GenerationModeRetirementOnMysqlTest` holds the
+// move on the production engine.
+if ($settingService->get('rgpd_generation_mode_retired') !== '1') {
+    $settingService->register(
+        'rgpd_generation_mode_retired',
+        '0',
+        'boolean',
+        'Reprise des modes RGPD effectuée',
+        'Indique si l\'ancien réglage « Mode de génération RGPD » a été repris dans le document unique.',
+        null,
+        null,
+        null,
+        false,
+        999
+    );
+    $legacyRgpdMode = $settingRepo->findByModuleAndKey(null, 'rgpd_generation_mode')['setting_value'] ?? null;
+    (new \Core\Privacy\Policy\GenerationModeRetirement(
+        $editableContentRepo,
+        new \Core\Privacy\Policy\PolicyArchive(
+            new \Core\Privacy\Policy\PrivacyPolicyVersionRepository($pdo),
+            $journalService
+        )
+    ))->run(is_string($legacyRgpdMode) ? $legacyRgpdMode : null);
+    $settingRepo->deleteCoreSettings(['rgpd_generation_mode']);
+    $settingRepo->updateValue(null, 'rgpd_generation_mode_retired', '1');
+}
 
 $textPageService = new \Core\Page\TextPageService($textPageRepository, $editableContentRepo);
 $sectionRepository = new SectionRepository($pdo);
@@ -6449,6 +6492,9 @@ $router->addRoute('POST', '/config/rgpd/save', RgpdConfigController::class, 'sav
 $router->addRoute('POST', '/config/rgpd/generate', RgpdConfigController::class, 'generate', 'superadmin');
 $router->addRoute('GET', '/config/rgpd/generate/status', RgpdConfigController::class, 'generateStatus', 'superadmin');
 $router->addRoute('POST', '/config/rgpd/reset', RgpdConfigController::class, 'reset', 'superadmin');
+$router->addRoute('POST', '/config/rgpd/review', RgpdConfigController::class, 'review', 'superadmin');
+$router->addRoute('POST', '/config/rgpd/draft/save', RgpdConfigController::class, 'saveDraft', 'superadmin');
+$router->addRoute('POST', '/config/rgpd/draft/discard', RgpdConfigController::class, 'discardDraft', 'superadmin');
 $router->addRoute('POST', '/config/rgpd/dpo', RgpdConfigController::class, 'saveDpo', 'superadmin');
 // The retention purge's preview and confirmation (RGPD chantier, IT-04).
 $router->addRoute(
@@ -7124,6 +7170,9 @@ $privacyPolicyService = new \Core\Privacy\PrivacyPolicyService(
     $policyAcknowledgementRepository,
     $journalService
 );
+// The unit's own text no longer follows the facts once it exists (IT-07):
+// when they change under it, the attention page asks for a rereading.
+$attentionProviders[] = new \Core\Privacy\PolicyReviewAttentionProvider($privacyPolicyService);
 
 // Core-hook implementations (the sections page's responsable, the home
 // page's banner/news/activity/payment bands, the member pages' payment,
@@ -14713,7 +14762,6 @@ $rgpdGenerationRunner = new \Core\View\RgpdGenerationRunner(
     static fn (): \Core\View\RgpdContentService => $rgpdContentService,
     $settingService,
     $schedulerService,
-    $editableContentService,
     $journalService
 );
 $frontController->registerController(
@@ -14724,7 +14772,6 @@ $frontController->registerController(
     RgpdConfigController::class,
     new RgpdConfigController(
         $twig,
-        $editableContentService,
         $rgpdContentService,
         $settingService,
         $moduleManager,

@@ -3,56 +3,118 @@
  * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
  */
 
-// RGPD configuration page (core/View/templates/config/rgpd.html.twig):
-// generation-mode radios (default / custom / AI), the AI prompt + generate
-// flow with its elapsed-seconds ticker, the custom save button grafted
-// onto the shared rich-text modal, and the reset-to-default action.
-// Extracted from the template's inline <script> so the Vitest suite can
-// exercise the production code directly (tests/js/rgpd-config.test.js).
+// Configuration › RGPD › Politique (core/View/templates/config/rgpd.html.twig,
+// chantier RGPD IT-07): one document, no modes. This file wires the two
+// things a plain form cannot do —
 //
-// Fetches ride the site-wide ScoutMagicApi envelope ({ok, status, data}) —
-// it replaces the local parseJsonResponse() debug helper: a non-JSON body
-// (e.g. an HTML error page) now comes back as data:null instead of an
-// opaque parse exception.
+// - « Modifier »: the shared rich-text modal, with this page's own save
+//   button grafted on, posting to /config/rgpd/save. A saved text is the
+//   unit's text from then on, so the page reloads to say so;
+// - « Proposer un brouillon »: the AI draft is written by a scheduled task
+//   (Core\View\RgpdGenerationRunner), so the POST only queues it and the
+//   page polls for the outcome, with an elapsed-seconds ticker. A finished
+//   draft is rendered by the server beside the text in force, so the page
+//   reloads to show it. Nothing is published before « Enregistrer », which
+//   is a plain form under the draft.
 //
-// A mode switch that records the mode answers with a toast, success and
-// failure alike (design.md §7.13, issue #739); a refused one puts the
-// radio, and the text it had replaced, back as the server still has them.
-// Switching to AI records nothing by itself — the generation that follows
-// keeps its own progress line, being a long operation.
+// « Réinitialiser », « Enregistrer » / « Abandonner le brouillon » and
+// « Confirmer la relecture » are plain forms (confirm.js asks the question),
+// and need nothing from here.
+//
+// Fetches ride the site-wide ScoutMagicApi envelope ({ok, status, data}):
+// a non-JSON body (e.g. an HTML error page) comes back as data:null.
 (function () {
-    var aiPromptCard = document.getElementById('ai-prompt-card');
-    var generateBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('generate-btn'));
-    if (!aiPromptCard || !generateBtn) return;
-
     var api = window.ScoutMagicApi;
     var escapeHtml = api.escapeHtml;
 
-    var modeRadios = /** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('input[name="mode"]'));
-    var resetBtn = document.getElementById('reset-btn');
+    var preview = /** @type {HTMLElement|null} */ (document.getElementById('rgpd-current-text'));
     var editBtn = document.getElementById('edit-content-btn');
-    var preview = document.querySelector('.rich-text-field-preview[data-key="rgpd.text"]');
-    var aiPromptTextarea = /** @type {HTMLTextAreaElement} */ (document.getElementById('ai-prompt'));
+    var aiPromptCard = document.getElementById('ai-prompt-card');
+    var generateBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('generate-btn'));
+    var aiPromptTextarea = /** @type {HTMLTextAreaElement|null} */ (document.getElementById('ai-prompt'));
     var generateStatus = document.getElementById('generate-status');
+
+    /** Reloads the page — the server says what is in force and what waits. */
+    function reloadPage() {
+        window.location.reload();
+    }
+
+    // ── « Modifier » ───────────────────────────────────────────────────
+
+    if (preview && editBtn) {
+        // Override the rich-text-field edit button: open the shared modal
+        // but do NOT save via the default URL — this page saves below.
+        editBtn.addEventListener('click', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+
+            var modalEl = document.getElementById('richTextEditorModal');
+            var editorContent = document.getElementById('richTextEditorContent');
+            if (!modalEl || !editorContent) return;
+            editorContent.innerHTML = preview.innerHTML;
+
+            var defaultSaveBtn = document.getElementById('richTextEditorSave');
+            var customBtn = document.getElementById('rgpd-modal-save');
+            if (defaultSaveBtn) defaultSaveBtn.style.display = 'none';
+            if (customBtn) customBtn.style.display = 'inline-block';
+
+            var modal = window.bootstrap ? window.bootstrap.Modal.getOrCreateInstance(modalEl) : null;
+            if (modal) modal.show();
+        });
+
+        var customSaveBtn = document.createElement('button');
+        customSaveBtn.id = 'rgpd-modal-save';
+        customSaveBtn.type = 'button';
+        customSaveBtn.className = 'btn btn-primary';
+        customSaveBtn.textContent = 'Enregistrer';
+        customSaveBtn.style.display = 'none';
+        customSaveBtn.addEventListener('click', function () {
+            var modalEl = document.getElementById('richTextEditorModal');
+            var editorContent = document.getElementById('richTextEditorContent');
+            var newContent = editorContent.innerHTML;
+            var previousContent = preview.innerHTML;
+            preview.innerHTML = newContent;
+            var modal = window.bootstrap ? window.bootstrap.Modal.getOrCreateInstance(modalEl) : null;
+            if (modal) modal.hide();
+
+            void api.postJson('/config/rgpd/save', { content: newContent }).then(function (res) {
+                if (res.data?.success === true) {
+                    // Repaint with what the server STORED: the sanitiser
+                    // prunes markup a browser leaves behind (issue #306).
+                    if (typeof res.data.content === 'string') {
+                        preview.innerHTML = res.data.content;
+                    }
+                    // The text is the unit's from now on: the page says
+                    // so, and offers « Réinitialiser ».
+                    reloadPage();
+                    return;
+                }
+                preview.innerHTML = previousContent;
+                window.ScoutMagicToast.show(res.data?.error || "Erreur lors de l'enregistrement.", { variant: 'error' });
+            });
+
+            // Restore the modal's own Save button for whoever opens it next.
+            var defaultSaveBtn = document.getElementById('richTextEditorSave');
+            if (defaultSaveBtn) defaultSaveBtn.style.display = 'inline-block';
+            customSaveBtn.style.display = 'none';
+        });
+
+        var defaultSave = document.getElementById('richTextEditorSave');
+        if (defaultSave?.parentNode) {
+            defaultSave.parentNode.insertBefore(customSaveBtn, defaultSave);
+        }
+    }
+
+    // ── « Proposer un brouillon » ──────────────────────────────────────
+
+    if (!aiPromptCard || !generateBtn || !aiPromptTextarea || !generateStatus) return;
 
     var generationTimer = null;
 
-    function getMode() {
-        var checked = /** @type {HTMLInputElement|null} */ (document.querySelector('input[name="mode"]:checked'));
-        return checked ? checked.value : 'default';
-    }
-
-    function updateUI() {
-        var mode = getMode();
-        aiPromptCard.style.display = mode === 'ai' ? 'block' : 'none';
-        editBtn.style.display = (mode === 'custom' || mode === 'ai') ? 'inline-block' : 'none';
-    }
-
     /**
-     * The generation error line for one envelope result — the server's own
-     * error when it answered JSON, a generic invalid-response line when it
-     * did not (postJson already folded network errors and non-JSON bodies
-     * into data:null).
+     * The error line for one envelope result — the server's own error when
+     * it answered JSON, a generic invalid-response line when it did not.
      *
      * @param {{ok: boolean, status: number, data: any}} res
      * @returns {string}
@@ -84,42 +146,15 @@
         }
     }
 
-    // The mode the server last recorded — what a refused switch goes back to.
-    var savedMode = getMode();
-
-    /**
-     * @param {string} mode
-     * @param {string} content
-     * @param {string} prompt
-     * @param {(success: boolean, result?: any) => void} [callback]
-     */
-    function saveMode(mode, content, prompt, callback) {
-        void api.postJson('/config/rgpd/save', { mode: mode, content: content, prompt: prompt })
-            .then(function (res) {
-                var ok = !!(res.data?.success);
-                // Every recorded save moves it, whichever control sent it
-                // (a switch, the editor, the reset).
-                if (ok) savedMode = mode;
-                if (callback) callback(ok, res.data);
-            });
-    }
-
     /** How often the page asks whether the background run has finished. */
     var POLL_INTERVAL_MS = 3000;
 
     /**
-     * Waits for the queued generation to finish, then shows the outcome.
-     *
-     * The work happens in a scheduled task now — the document takes
-     * minutes to write and the provider timeout was what an administrator
-     * used to see instead (Core\View\RgpdGenerationRunner) — so the
-     * result arrives by asking rather than by returning. The state lives
-     * in the settings table, not in this page: reloading mid-run picks the
-     * ticker back up rather than losing the run.
-     *
-     * @param {string} successMessage
+     * Waits for the queued run to finish. A draft is shown by the server,
+     * beside the text in force — so a finished run reloads the page; a
+     * failed one says why and frees the button.
      */
-    function pollGeneration(successMessage) {
+    function pollGeneration() {
         return api.getJson('/config/rgpd/generate/status').then(function (res) {
             var data = res.data;
 
@@ -132,49 +167,40 @@
 
             if (data.running === true) {
                 return new Promise(function (resolve) {
-                    setTimeout(function () { resolve(pollGeneration(successMessage)); }, POLL_INTERVAL_MS);
+                    setTimeout(function () { resolve(pollGeneration()); }, POLL_INTERVAL_MS);
                 });
             }
 
             stopGenerationTimer();
-            generateBtn.disabled = false;
 
             if (data.status === 'done') {
-                // A finished generation records the AI mode server-side
-                // (RgpdGenerationRunner): from now on a refused switch
-                // goes back to it.
-                savedMode = 'ai';
-                if (typeof data.content === 'string') {
-                    preview.innerHTML = data.content;
-                }
-                generateStatus.innerHTML = '<span class="text-success"><i class="bi bi-check-circle"></i> ' + successMessage + '</span>';
-                setTimeout(function () { generateStatus.textContent = ''; }, 5000);
+                generateStatus.textContent = 'Brouillon prêt : affichage…';
+                reloadPage();
                 return undefined;
             }
 
+            generateBtn.disabled = false;
             generateStatus.innerHTML = generateErrorHtml({ ok: false, status: 0, data: data });
 
             return undefined;
         });
     }
 
-    /**
-     * The generate call shared by the automatic (mode switch) and manual
-     * (button) paths — same request, same status line, different base
-     * message and success wording.
-     *
-     * The POST only QUEUES the run: what comes back is « c'est parti »,
-     * and the outcome is polled for.
-     *
-     * @param {string} prompt
-     * @param {string} tickerMessage
-     * @param {string} successMessage
-     */
-    function runGeneration(prompt, tickerMessage, successMessage) {
-        startGenerationTimer(tickerMessage);
+    // A run queued before this page was opened — or before it was reloaded
+    // — is still a run: pick its ticker back up rather than showing an idle
+    // button beside a job in flight. Read off the server-rendered attribute,
+    // so the page is right on its first paint.
+    if (aiPromptCard.dataset.generationRunning === '1') {
+        generateBtn.disabled = true;
+        startGenerationTimer('Brouillon en cours de rédaction');
+        void pollGeneration();
+    }
+
+    generateBtn.addEventListener('click', function () {
+        startGenerationTimer('Brouillon en cours de rédaction');
         generateBtn.disabled = true;
 
-        return api.postJson('/config/rgpd/generate', { prompt: prompt })
+        void api.postJson('/config/rgpd/generate', { prompt: aiPromptTextarea.value.trim() })
             .then(function (res) {
                 if (res.data?.success !== true) {
                     stopGenerationTimer();
@@ -184,179 +210,7 @@
                     return undefined;
                 }
 
-                return pollGeneration(successMessage);
+                return pollGeneration();
             });
-    }
-
-    // A run queued before this page was opened — or before it was
-    // reloaded — is still a run: pick its ticker back up rather than
-    // showing an idle button beside a job in flight.
-    //
-    // Read off the server-rendered attribute rather than fetched, so the
-    // page is right on its first paint and so opening this page costs no
-    // request of its own.
-    if (aiPromptCard.dataset.generationRunning === '1') {
-        generateBtn.disabled = true;
-        startGenerationTimer('Génération en cours');
-        void pollGeneration('Contenu généré et enregistré.');
-    }
-
-    /**
-     * @param {any} data the refused answer's body, null when there was none
-     */
-    function refuseModeSwitch(data) {
-        modeRadios.forEach(function (radio) {
-            radio.checked = radio.value === savedMode;
-        });
-        updateUI();
-        window.ScoutMagicToast.show(data?.error || "Erreur lors de l'enregistrement.", { variant: 'error' });
-    }
-
-    /**
-     * Records a mode and the text that goes with it, and says how it went.
-     *
-     * @param {string} mode
-     * @param {string} content
-     * @param {string} previousContent what the preview showed before the switch
-     */
-    function recordModeSwitch(mode, content, previousContent) {
-        saveMode(mode, content, '', function (ok, data) {
-            if (ok) {
-                window.ScoutMagicToast.show('Enregistré.', { variant: 'success' });
-                return;
-            }
-            preview.innerHTML = previousContent;
-            refuseModeSwitch(data);
-        });
-    }
-
-    // Auto-save on mode change
-    modeRadios.forEach(function (radio) {
-        radio.addEventListener('change', function () {
-            var mode = getMode();
-            var previousContent = preview.innerHTML;
-            updateUI();
-
-            if (mode === 'default') {
-                // Reset to default content, then persist mode + content
-                void api.postJson('/config/rgpd/reset', {}).then(function (res) {
-                    if (!res.data?.success) {
-                        refuseModeSwitch(res.data);
-                        return;
-                    }
-                    preview.innerHTML = res.data.content;
-                    recordModeSwitch('default', res.data.content, previousContent);
-                });
-            } else if (mode === 'ai') {
-                // Reset to default first, then auto-generate if prompt exists
-                void api.postJson('/config/rgpd/reset', {}).then(function (res) {
-                    if (!res.data?.success) {
-                        refuseModeSwitch(res.data);
-                        return;
-                    }
-                    preview.innerHTML = res.data.content;
-
-                    // Auto-generate if prompt exists
-                    var prompt = aiPromptTextarea.value.trim();
-                    if (prompt) {
-                        void runGeneration(prompt, 'Génération automatique en cours…', 'Contenu généré automatiquement');
-                    }
-                });
-            } else if (mode === 'custom') {
-                // Keep current version, save mode
-                recordModeSwitch(mode, preview.innerHTML, previousContent);
-            }
-        });
-    });
-
-    updateUI();
-
-    // Override the rich-text-field edit button: open the shared modal but
-    // do NOT save via the default URL — we handle save ourselves below.
-    editBtn.addEventListener('click', function (e) {
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation();
-
-        var modalEl = document.getElementById('richTextEditorModal');
-        var editorContent = document.getElementById('richTextEditorContent');
-        if (!modalEl || !editorContent) return;
-        editorContent.innerHTML = preview.innerHTML;
-
-        // Hide the default Save button and show our custom one
-        var defaultSaveBtn = document.getElementById('richTextEditorSave');
-        var customBtn = document.getElementById('rgpd-modal-save');
-        if (defaultSaveBtn) defaultSaveBtn.style.display = 'none';
-        if (customBtn) customBtn.style.display = 'inline-block';
-
-        var modal = window.bootstrap ? window.bootstrap.Modal.getOrCreateInstance(modalEl) : null;
-        if (modal) modal.show();
-    });
-
-    // Custom save button for RGPD modal
-    var customSaveBtn = document.createElement('button');
-    customSaveBtn.id = 'rgpd-modal-save';
-    customSaveBtn.className = 'btn btn-primary';
-    customSaveBtn.textContent = 'Enregistrer';
-    customSaveBtn.style.display = 'none';
-    customSaveBtn.addEventListener('click', function () {
-        var modalEl = document.getElementById('richTextEditorModal');
-        var editorContent = document.getElementById('richTextEditorContent');
-        var newContent = editorContent.innerHTML;
-        preview.innerHTML = newContent;
-        var modal = window.bootstrap ? window.bootstrap.Modal.getOrCreateInstance(modalEl) : null;
-        if (modal) modal.hide();
-
-        // Auto-save the new content
-        var mode = getMode();
-        var prompt = aiPromptTextarea.value;
-        saveMode(mode, newContent, prompt, function (ok, data) {
-            // Repaint with what the server STORED: the sanitiser prunes
-            // markup a browser leaves behind, and showing our own copy
-            // meant a heading survived until the next page load and no
-            // longer (issue #306).
-            if (ok && data?.content !== undefined) {
-                preview.innerHTML = data.content;
-            }
-        });
-
-        // Restore default Save button
-        var defaultSaveBtn = document.getElementById('richTextEditorSave');
-        if (defaultSaveBtn) defaultSaveBtn.style.display = 'inline-block';
-        customSaveBtn.style.display = 'none';
-    });
-
-    // Add custom save button to modal footer
-    var modalFooter = document.querySelector('#richTextEditorModal .modal-footer');
-    if (modalFooter) {
-        var defaultSaveBtn = document.getElementById('richTextEditorSave');
-        if (defaultSaveBtn?.parentNode) {
-            defaultSaveBtn.parentNode.insertBefore(customSaveBtn, defaultSaveBtn);
-        }
-    }
-
-    // Manual generate button (when in AI mode)
-    generateBtn.addEventListener('click', function () {
-        void runGeneration(aiPromptTextarea.value, 'Génération en cours…', 'Contenu généré et enregistré');
-    });
-
-    // Reset button - resets to default content and persists it for the current mode
-    resetBtn.addEventListener('click', async function () {
-        // Destructive: whatever was written or generated is replaced by the
-        // default text, so this keeps the danger variant.
-        var confirmed = await window.ScoutMagicConfirm.ask({
-            message: 'Réinitialiser au contenu par défaut ?',
-            confirmLabel: 'Réinitialiser'
-        });
-        if (!confirmed) return;
-
-        void api.postJson('/config/rgpd/reset', {}).then(function (res) {
-            if (res.data?.success) {
-                preview.innerHTML = res.data.content;
-                saveMode(getMode(), res.data.content, aiPromptTextarea.value, function () {
-                    // Silent save
-                });
-            }
-        });
     });
 })();

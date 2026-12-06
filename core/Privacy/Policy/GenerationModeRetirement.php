@@ -1,0 +1,113 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Core\Privacy\Policy;
+
+use Core\Privacy\PrivacyPolicyService;
+use Core\View\EditableContentRepository;
+
+/**
+ * The one-time move from the three generation modes to one document
+ * (chantier RGPD #1672, IT-07, « Reprise des installations »).
+ *
+ * Before IT-07 a setting chose between « Par défaut » (the living notice),
+ * « Personnalisé » and « Généré par IA » (both the text stored under
+ * `rgpd.text`). After it, the unit's text is in force whenever it is not
+ * empty, under {@see PrivacyPolicyService::STORED_TEXT_KEY}. So:
+ *
+ * - `custom` or `ai` with a text: the text moves to the new key, byte for
+ *   byte, with its date and its author, and is archived as a version with
+ *   the origin its mode named (`edit` or `ai`) — the honest origin, which
+ *   nothing could tell once the mode is gone;
+ * - anything else — `default`, or a mode with no text: the new key gets an
+ *   empty text, so the living notice stays in force. A `default`
+ *   installation's `rgpd.text` was never published (the old page wrote a
+ *   copy of the default content there on every switch to « Par défaut »)
+ *   and must not become so now;
+ * - in every case `rgpd.text` goes.
+ *
+ * **Why a new key rather than the old one rewritten in place.** The move
+ * runs at the first request after the upgrade, and a superadmin may save a
+ * text on the new page at that very moment. Writing the new key only when
+ * it has no row ({@see EditableContentRepository::insertIfAbsent()}) lets
+ * the unique index decide: whatever a newer writer put there wins,
+ * untouched, and the old key is never published again whatever the order.
+ * The new key always has a row afterwards, which is what lets
+ * EditableContentService reserve it to superadmins whatever spelling the
+ * generic editing endpoints are sent.
+ *
+ * The caller passes the mode it read, rather than this class reading it:
+ * the mode setting is pruned by the same block in public/index.php that
+ * runs this (`Tests\Architecture\PrunedSettingsAreNoLongerDeclaredTest`
+ * forbids any other code from naming it), and nothing reads it after.
+ *
+ * Idempotent: a pass interrupted half-way runs again whole at the next
+ * request, and finds what it already did.
+ */
+final class GenerationModeRetirement
+{
+    /** Where the unit's text lived before IT-07. */
+    public const LEGACY_TEXT_KEY = 'rgpd.text';
+
+    public const OUTCOME_NOTICE = 'notice';
+    public const OUTCOME_UNIT_TEXT = 'unit_text';
+
+    public function __construct(
+        private readonly EditableContentRepository $contents,
+        private readonly PolicyArchive $archive
+    ) {
+    }
+
+    /**
+     * @param string|null $legacyMode the value `rgpd_generation_mode` held,
+     *        null when the installation never had one (a fresh install)
+     * @return self::OUTCOME_* what is in force afterwards
+     */
+    public function run(?string $legacyMode): string
+    {
+        $legacy = $this->contents->findByKey(self::LEGACY_TEXT_KEY);
+        $text = (string) ($legacy['content_value'] ?? '');
+        $origin = match ($legacyMode) {
+            'custom' => PrivacyPolicyVersion::ORIGIN_EDIT,
+            'ai' => PrivacyPolicyVersion::ORIGIN_AI,
+            default => null,
+        };
+
+        if ($origin !== null && trim($text) !== '') {
+            $author = isset($legacy['modified_by']) && (int) $legacy['modified_by'] > 0
+                ? (int) $legacy['modified_by']
+                : null;
+            $this->contents->insertIfAbsent(
+                PrivacyPolicyService::STORED_TEXT_KEY,
+                'rich_text',
+                $text,
+                is_string($legacy['modified_at'] ?? null) ? $legacy['modified_at'] : null,
+                $author
+            );
+            // Archived whenever the new key holds this very text — also on
+            // a second pass, after an interruption between the two writes.
+            $moved = $this->contents->findByKey(PrivacyPolicyService::STORED_TEXT_KEY);
+            if (($moved['content_value'] ?? null) === $text) {
+                $archived = $this->archive->archive($text, $author);
+                if ($archived['created']) {
+                    $this->archive->announce($archived['version'], $origin);
+                }
+            }
+        } else {
+            $this->contents->insertIfAbsent(PrivacyPolicyService::STORED_TEXT_KEY, 'rich_text', '', null, null);
+        }
+
+        $this->contents->delete(self::LEGACY_TEXT_KEY);
+
+        $inForce = $this->contents->findByKey(PrivacyPolicyService::STORED_TEXT_KEY);
+
+        return trim((string) ($inForce['content_value'] ?? '')) !== ''
+            ? self::OUTCOME_UNIT_TEXT
+            : self::OUTCOME_NOTICE;
+    }
+}

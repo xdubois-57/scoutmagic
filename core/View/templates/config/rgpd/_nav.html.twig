@@ -1,0 +1,24 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+{#
+  The Configuration › RGPD sub-page rail (chantier RGPD #1672, IT-07) — the
+  shared partials/page_picker.html.twig component, as
+  modules/finance/views/_nav.html.twig and the « Courrier sortant » rail use
+  it (design.md §7.6).
+
+  One entry for now, « Politique », and on purpose: a tab is added with the
+  iteration that delivers its page — « Registre » at IT-08, « Demandes » at
+  IT-10 —, never before, since a tab pointing at a page that does not exist
+  yet is a 404 one click away. Every page of the rail is `superadmin`.
+#}
+{% include 'partials/page_picker.html.twig' with {
+    picker_id: 'rgpd-page-picker',
+    pages: [
+        {'url': '/config/rgpd', 'label': 'Politique'},
+    ],
+    current_path: current_path,
+    match_prefix: true,
+    aria_label: 'Pages RGPD',
+} only %}

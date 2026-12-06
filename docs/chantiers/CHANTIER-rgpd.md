@@ -959,6 +959,85 @@ installée, donc une mise à jour du logiciel crée une nouvelle version de la n
 
 ## IT-07 — L'espace Configuration › RGPD et la personnalisation par IA
 
+### Résultat (livré)
+
+**Un seul document** : Configuration › RGPD a un rail (`core/View/templates/config/rgpd/_nav.html.twig`,
+`partials/page_picker.html.twig`) avec une sous-page, « Politique », à l'adresse `/config/rgpd`. Le
+réglage `rgpd_generation_mode` disparaît. Le texte en vigueur est **une seule lecture d'une seule
+ligne** (`EditableContentService::getWithAuthor()`) : le texte de l'unité, clé `privacy.policy_text`,
+s'il n'est pas vide, la notice vivante sinon — aucun réglage n'est lu, et le docblock de
+`PrivacyPolicyService` le dit. La page indique l'état (« Texte de l'unité » ou « Notice remplie par le
+site ») ; « Modifier » enregistre le texte de l'unité, « Réinitialiser » le vide en une seule écriture
+(la ligne reste) et la notice vivante revient.
+
+**Une écriture par changement** (point repris de la revue de l'IT-06) : `saveUnitText()` écrit le
+texte, archive sa version avec sa vraie origine (`edit` à la main, `ai` pour un brouillon enregistré),
+note la version en vigueur et les faits du jour dans une seule `SettingService::transactionally()` ;
+une version qui ne peut pas être archivée ne laisse aucun texte. Le journal suit la validation.
+L'origine n'est plus devinée à la lecture : un texte de l'unité que rien n'a archivé (cas de
+secours) est `edit`, la notice est `notice`. `privacy_policy_version_in_force` est tenu par la même
+transaction et par `current()`. Les autres usages de `transactionally()` (rédaction par IA) ont été
+revus : la tâche de fond n'écrit plus que son brouillon et ses instructions.
+
+**La reprise** : un bloc unique de `public/index.php` (marqueur `rgpd_generation_mode_retired`) lance
+`Core\Privacy\Policy\GenerationModeRetirement`. `custom` et `ai` avec un texte non vide : le texte
+passe tel quel sous la nouvelle clé, avec son auteur et sa date, et est archivé avec l'origine `edit`
+ou `ai` ; `default`, ou un texte vide : la nouvelle clé reste vide, la notice vivante est en vigueur
+(un ancien texte laissé derrière le mode `default` n'est pas repris). L'ancienne ligne `rgpd.text` est
+supprimée, puis le réglage. Le déplacement est une insertion qui cède à l'index unique
+(`EditableContentRepository::insertIfAbsent()`) : deux premières requêtes ne déplacent pas deux fois, et
+un texte enregistré entre-temps n'est jamais écrasé.
+
+**La clé est réservée** : `EditableContentService::RESERVED_KEYS` réserve `privacy.policy_text` et
+`rgpd.text` au `superadmin`, par l'orthographe et par la ligne, donc les routes génériques
+`/api/editable-content` et `/api/rich-text-content` (ouvertes au chef d'unité) répondent 403.
+
+**Les faits qui changent** : `RgpdContentService::factsFingerprint()` (déclarations des modules actifs
+avec la durée en vigueur, sous-traitants et lieu de traitement, délégué désigné — pas la notice rendue,
+dont le texte change à chaque mise à jour) est noté à chaque enregistrement dans
+`privacy_policy_reviewed_facts`. Tant qu'un texte de l'unité est en vigueur et que l'empreinte diffère
+(ou n'a jamais été notée), `Core\Privacy\PolicyReviewAttentionProvider` lève « La politique de
+protection des données est à revoir » et la page affiche un encadré avec « Confirmer la relecture ». Le
+texte n'est jamais modifié par le site. Des faits illisibles (un module qui n'a pas répondu) ne sont pas
+un changement.
+
+**Personnaliser avec l'IA** : « Vos instructions », puis « Proposer un brouillon » ; la tâche de fond
+(`RgpdGenerationRunner`, garde `hasClearControllerDesignation()` conservé) nettoie la réponse
+(`HtmlSanitizer`, vide une fois nettoyée = échec) et la garde comme **brouillon**, affiché à côté du
+texte publié avec son nombre de mots, signalé au-delà de `DRAFT_WORD_CEILING` (1 500 mots, le plafond de
+la notice). La page dit avant l'enregistrement que le brouillon deviendra le texte de l'unité.
+« Enregistrer » publie le brouillon désigné par son jeton (hash de ce que le serveur a gardé) et le
+consomme dans la même transaction ; « Abandonner le brouillon » le retire. La règle 8 du prompt dit
+« pas plus long que la notice de référence » ; la règle 6 fait primer les instructions sur la notice,
+sauf sur les règles 1 à 4.
+
+**L'aide** : `docs/help/config-rgpd.md` réécrite (un seul document, réinitialiser, faits qui changent,
+brouillon de l'IA, délégué).
+
+**Les tests** : `PrivacyPolicySingleReadTest` (aucun code ne lit un mode, une lecture d'une ligne sans
+réglage, une transaction pour le texte et sa version), `GenerationModeRetirementOnMysqlTest` (reprise
+des trois modes, origines honnêtes, texte plus récent gagnant, idempotence, clé réservée sous toutes
+ses orthographes, brouillon IA enregistré une fois, sur MariaDB), `PolicyReviewTest`,
+`RgpdConfigSaveTest` (atomicité, réinitialisation en une écriture, brouillon périmé, abandon,
+relecture), `RgpdConfigControllerRbacTest` (toutes les routes `superadmin`, chef d'unité refusé),
+`EditableContentControllerTest` (403 sur les clés réservées), `RgpdGenerationRunnerTest` (brouillon
+nettoyé, consommé une fois par son jeton), `RgpdContentServiceTest` (le cadre du prompt ne dépasse pas
+377 mots hors notice et instructions ; priorité des instructions ; empreinte des faits),
+`RgpdPageTest`, `tests/js/rgpd-config.test.js` et le scénario `tests/e2e/specs/rgpd-config.spec.js`
+(notice, texte de l'unité publié sur `/rgpd`, « Réinitialiser »).
+
+**Lectures retenues** : la sous-page « Politique » garde l'adresse `/config/rgpd` ; le texte de
+l'unité change de clé (`privacy.policy_text`) pour que la reprise soit sans course ; une route
+`POST /config/rgpd/review` (« Confirmer la relecture ») permet d'éteindre le point d'attention sans
+réécrire le texte ; un brouillon s'enregistre tel quel et se modifie ensuite avec « Modifier » ; le
+plafond du brouillon est celui de la notice.
+
+### Journal
+
+- `core` / `rgpd_content_updated` (`origin` : `edit` ou `ai`), `rgpd_content_reset`,
+  `rgpd_policy_reviewed`, `rgpd_draft_discarded`, `rgpd_content_generated` (`prompt_length`, `words`,
+  `over_ceiling`) ; `privacy_policy_version_created` inchangé.
+
 ### À faire
 
 - Rail `partials/page_picker.html.twig`, comme `modules/finance/views/_nav.html.twig`. Une sous-page
