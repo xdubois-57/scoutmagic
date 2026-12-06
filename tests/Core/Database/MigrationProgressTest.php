@@ -26,6 +26,8 @@ class MigrationProgressTest extends TestCase
         $progress = MigrationProgress::start('abc123');
         $progress->totalStatementCount = 7;
         $progress->remainingStatementCount = 3;
+        $progress->executedStatementCount = 4;
+        $progress->warningCount = 2;
         $progress->executedStatements = ['CREATE TABLE members (id INT)'];
         $progress->warnings = ['some warning'];
         $progress->failureSignature = 'deadbeef';
@@ -38,8 +40,12 @@ class MigrationProgressTest extends TestCase
         $this->assertSame($progress->targetHash, $restored->targetHash);
         $this->assertSame($progress->totalStatementCount, $restored->totalStatementCount);
         $this->assertSame($progress->remainingStatementCount, $restored->remainingStatementCount);
-        $this->assertSame($progress->executedStatements, $restored->executedStatements);
-        $this->assertSame($progress->warnings, $restored->warnings);
+        // Only the counts travel: this pass's own statements are memory,
+        // and what the previous passes ran is a number (issue #1492).
+        $this->assertSame(5, $restored->executedStatementCount);
+        $this->assertSame(3, $restored->warningCount);
+        $this->assertSame([], $restored->executedStatements);
+        $this->assertSame([], $restored->warnings);
         $this->assertSame($progress->failureSignature, $restored->failureSignature);
         $this->assertSame($progress->sameFailureCount, $restored->sameFailureCount);
         $this->assertSame($progress->dropsApplied, $restored->dropsApplied);
@@ -98,7 +104,8 @@ class MigrationProgressTest extends TestCase
         $this->assertNotNull($restored);
         $this->assertSame('abc123', $restored->targetHash);
         $this->assertSame(5, $restored->totalStatementCount);
-        $this->assertSame(['CREATE TABLE members (id INT)'], $restored->executedStatements);
+        // The list the earlier version wrote is read as the count it was.
+        $this->assertSame(1, $restored->executedStatementCount);
         // The old failure count does not become the new convergence
         // counter: they mean different things, and inheriting it would
         // shorten the very first attempt's budget of retries.
@@ -114,8 +121,31 @@ class MigrationProgressTest extends TestCase
         ]);
 
         $this->assertNotNull($restored);
-        $this->assertSame([], $restored->executedStatements);
-        $this->assertSame([], $restored->warnings);
+        $this->assertSame(0, $restored->executedStatementCount);
+        $this->assertSame(0, $restored->warningCount);
+    }
+
+    /**
+     * Issue #1492: a fresh install runs a couple of hundred statements,
+     * and the row that carries the convergence counter must stay far
+     * under the 64 KiB of the column however many there are.
+     */
+    public function testTheSerialisedRowDoesNotGrowWithTheNumberOfStatements(): void
+    {
+        $progress = MigrationProgress::start('abc123');
+        for ($i = 0; $i < 400; $i++) {
+            $progress->executedStatements[] = 'CREATE TABLE t' . $i . ' (id INT, ' . str_repeat('c', 600) . ' INT)';
+            $progress->warnings[] = 'Failed to execute: ' . str_repeat('x', 600);
+        }
+        $progress->failureSignature = hash('sha256', 'x');
+        $progress->sameFailureCount = 2;
+
+        $json = (string) json_encode($progress->toArray());
+
+        $this->assertLessThan(1024, strlen($json));
+        $restored = MigrationProgress::fromArray(json_decode($json, true));
+        $this->assertSame(400, $restored?->executedStatementCount);
+        $this->assertSame(2, $restored?->sameFailureCount);
     }
 
     public function testFromArrayIgnoresANonStringFailureSignature(): void

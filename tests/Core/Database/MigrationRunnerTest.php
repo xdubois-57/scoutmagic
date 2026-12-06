@@ -617,6 +617,94 @@ class MigrationRunnerTest extends TestCase
     }
 
     /**
+     * Issue #1492. A fresh install, a restore into an empty database or a
+     * very large update runs hundreds of statements in one attempt. The
+     * progress row used to carry the text of every one of them, outgrew the
+     * 64 KiB `settings.setting_value` column, and the database refused the
+     * write — which the runner swallowed, taking the convergence counter
+     * with it. A migration that could never converge then looped for ever
+     * instead of being abandoned at the third identical failure.
+     */
+    public function testALargeMigrationThatCannotConvergeIsStillAbandonedAtTheCeiling(): void
+    {
+        $pdo = $this->connection->getPdo();
+        $this->createSettingsTable();
+        $pdo->exec('CREATE TABLE stubborn_test (id INT PRIMARY KEY)');
+
+        $tmpDir = sys_get_temp_dir() . '/migration_large_test_' . uniqid();
+        mkdir($tmpDir);
+        $schema = $tmpDir . '/schema.sql';
+        $declared = '';
+        for ($i = 1; $i <= 320; $i++) {
+            $columns = [];
+            for ($c = 1; $c <= 8; $c++) {
+                $columns[] = "    column_number_{$c}_of_table_{$i} VARCHAR(100) NULL";
+            }
+            $declared .= "CREATE TABLE bulk_migration_table_{$i} (\n    id INT PRIMARY KEY,\n"
+                . implode(",\n", $columns) . "\n);\n";
+        }
+        // Refused every time, as in the single-statement test above.
+        $declared .= "CREATE TABLE stubborn_test (\n    id INT PRIMARY KEY,\n    huge VARCHAR(65533) NOT NULL\n);\n";
+        file_put_contents($schema, $declared);
+
+        try {
+            $journal = $this->createMock(JournalService::class);
+            $journal->expects($this->once())
+                ->method('log')
+                ->with(
+                    'core',
+                    'schema_migration_abandoned',
+                    'security',
+                    $this->anything(),
+                    $this->callback(static fn(array $context): bool => $context['attempts'] === 3
+                        && $context['remaining_statements'] === 1
+                        && $context['failure_signature'] !== '')
+                );
+            $runner = new MigrationRunner(
+                $this->connection,
+                $this->introspector,
+                new SchemaComparator(),
+                new SqlParser(),
+                60,
+                journal: $journal
+            );
+
+            $first = $runner->migrate([$schema]);
+            $this->assertFalse($first->complete);
+            $this->assertGreaterThanOrEqual(320, $first->executedCount(), 'the first pass ran every table');
+
+            // The row was written and read back, however many statements
+            // the attempt ran.
+            $row = (string) $pdo->query(
+                "SELECT setting_value FROM settings WHERE setting_key LIKE 'schema_migration_progress_%'"
+            )->fetchColumn();
+            $stored = json_decode($row, true);
+            $this->assertIsArray($stored, 'the progress row must have been written');
+            $this->assertLessThan(2048, strlen($row));
+            $this->assertSame(1, $stored['same_failure_count']);
+            $this->assertGreaterThanOrEqual(320, $stored['executed_statement_count']);
+
+            $second = $runner->migrate([$schema]);
+            $this->assertFalse($second->complete);
+            $this->assertTrue($runner->isPending([$schema]));
+
+            $third = $runner->migrate([$schema]);
+            $this->assertTrue($third->complete, 'abandoned at the third identical failure');
+            $this->assertFalse($third->converged);
+            $this->assertGreaterThanOrEqual(320, $third->executedCount(), 'the total survives the passes');
+            $this->assertFalse($runner->isPending([$schema]));
+            $this->assertNotNull($runner->abandonedMigration());
+        } finally {
+            for ($i = 1; $i <= 320; $i++) {
+                $pdo->exec("DROP TABLE IF EXISTS bulk_migration_table_{$i}");
+            }
+            $pdo->exec('DROP TABLE IF EXISTS stubborn_test');
+            @unlink($schema);
+            @rmdir($tmpDir);
+        }
+    }
+
+    /**
      * And the banner does not outlive the problem: a later migration that
      * converges clears it. A warning nobody can clear is a warning
      * everybody learns to ignore.

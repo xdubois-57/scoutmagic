@@ -518,8 +518,8 @@ if ($migrationIsPending) {
             [
                 'complete' => $stepResult->complete,
                 'progress' => $stepResult->progressFraction,
-                'executed_statements' => count($stepResult->executedStatements),
-                'warnings' => count($stepResult->warnings),
+                'executed_statements' => $stepResult->executedCount(),
+                'warnings' => $stepResult->warningTotal(),
             ]
         );
 

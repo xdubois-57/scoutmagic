@@ -24,6 +24,16 @@ class MigrationRunner
     public const CONVERGENCE_ATTEMPTS = 3;
 
     /**
+     * How many failed statements the abandonment banner's row keeps. The
+     * row is one `settings` value, a column of 64 KiB: a schema whose every
+     * statement fails would not fit, and the write that records WHY the
+     * site is on a schema it should not be on must not be the one the
+     * database refuses (issue #1492). The journal line carries the full
+     * count.
+     */
+    public const MAX_RECORDED_FAILURES = 25;
+
+    /**
      * Internal setting recording an abandoned migration, so the failure is
      * visible on the Maintenance page rather than only in the journal.
      */
@@ -290,7 +300,9 @@ class MigrationRunner
                 warnings: $progress->warnings,
                 complete: false,
                 progressFraction: $this->progressFraction($progress),
-                converged: false
+                converged: false,
+                executedStatementCount: $progress->totalExecutedStatements(),
+                warningCount: $progress->totalWarnings()
             );
         }
 
@@ -311,7 +323,7 @@ class MigrationRunner
         $this->clearProgress($progressKey);
 
         if ($abandoned) {
-            $this->recordAbandonedMigration($failures);
+            $this->recordAbandonedMigration($failures, $progress);
         } else {
             // A clean pass retires the banner a previous abandonment left
             // behind: whatever was wrong has been fixed, and a warning
@@ -324,7 +336,9 @@ class MigrationRunner
             warnings: $progress->warnings,
             complete: true,
             progressFraction: 1.0,
-            converged: $converged
+            converged: $converged,
+            executedStatementCount: $progress->totalExecutedStatements(),
+            warningCount: $progress->totalWarnings()
         );
     }
 
@@ -392,7 +406,7 @@ class MigrationRunner
      *
      * @param array<string> $failures
      */
-    private function recordAbandonedMigration(array $failures): void
+    private function recordAbandonedMigration(array $failures, MigrationProgress $progress): void
     {
         $description = 'Migration de schéma abandonnée : les mêmes instructions échouent à chaque tentative';
 
@@ -400,6 +414,14 @@ class MigrationRunner
             $this->journal?->log('core', 'schema_migration_abandoned', 'security', $description, [
                 'failed_statements' => count($failures),
                 'first_failure' => $failures[0] ?? '',
+                // How many passes failed identically, which failure it was
+                // (the fingerprint the counter compares), and what the
+                // schema is still missing: what a maintainer reads first
+                // when a site is left on a schema that is not the declared
+                // one (issue #1492).
+                'attempts' => $progress->sameFailureCount,
+                'failure_signature' => $progress->failureSignature,
+                'remaining_statements' => count($failures),
             ]);
         } catch (\Throwable) {
             // Same reasoning as journalDrop(): never turn a bookkeeping
@@ -411,7 +433,7 @@ class MigrationRunner
             (string) json_encode(
                 (new AbandonedMigration(
                     (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
-                    array_values($failures)
+                    array_slice(array_values($failures), 0, self::MAX_RECORDED_FAILURES)
                 ))->toArray()
             ),
             'Migration de schéma non convergée (interne)',
@@ -492,7 +514,9 @@ class MigrationRunner
             executedStatements: $progress->executedStatements,
             warnings: $progress->warnings,
             complete: false,
-            progressFraction: $this->progressFraction($progress)
+            progressFraction: $this->progressFraction($progress),
+            executedStatementCount: $progress->totalExecutedStatements(),
+            warningCount: $progress->totalWarnings()
         );
     }
 
@@ -766,11 +790,26 @@ class MigrationRunner
                  VALUES (NULL, ?, ?, ?, \'text\', ?, ?, 0, 999)'
             );
             $insertStmt->execute([$key, $value, $value, $label, $description]);
-        } catch (\PDOException) {
+        } catch (\PDOException $e) {
             // Best-effort, same rationale as before this refactor: worst
             // case the next request recomputes/re-checkpoints instead of
             // skipping/resuming — never worth failing an otherwise-
             // successful migration step over.
+            //
+            // But not in silence (issue #1492): a refused write of the
+            // progress row is what once made the convergence counter
+            // vanish, and nothing said so. The server's error log gets the
+            // key and the reason — never the value, which can be a schema
+            // statement. A missing `settings` table is the one expected
+            // refusal (a fresh install, before its first CREATE TABLE ran).
+            if ($e->getCode() !== '42S02') {
+                error_log(sprintf(
+                    'ScoutMagic: migration bookkeeping write refused for "%s" (%s: %s)',
+                    $key,
+                    (string) $e->getCode(),
+                    $e->getMessage()
+                ));
+            }
         }
     }
 
