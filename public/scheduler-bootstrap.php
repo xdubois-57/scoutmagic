@@ -171,6 +171,17 @@ function scoutmagicBootstrapScheduler(
         )
     );
 
+    // The ICS a catch-up ticket carries (SendPendingTicketsHandler, issue
+    // #1476): left unregistered, getOptional() answered null without a word
+    // and every ticket sent by the task went out without its calendar
+    // attachment, where the one sent by the page had it. Pure text
+    // generation, built exactly as public/index.php builds it.
+    $capabilities->register(
+        \Modules\Calendar\Api\IcsFeedBuilderInterface::class,
+        'calendar',
+        static fn (): object => new \Modules\Calendar\Service\IcsBuilder()
+    );
+
     $capabilities->register(
         \Modules\Retro\Api\RetroBoardCreationInterface::class,
         'retro',
