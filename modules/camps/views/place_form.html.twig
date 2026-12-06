@@ -66,11 +66,11 @@
                place's words and the module's own address lookup. The four
                address fields compose one line, as PlaceService writes it. #}
             {% if point_is_manual %}
-                {% set point_help = 'Placées à la main : le géocodage automatique ne touchera plus ce lieu, même si l\'adresse change.' %}
+                {% set point_help = 'Placées à la main : le géocodage automatique ne touchera plus ce lieu, même si l\'adresse change — sauf si vous appuyez sur « Réinitialiser », qui revient au point trouvé depuis l\'adresse.' %}
             {% elseif place.hasCoordinates() %}
-                {% set point_help = 'Trouvées automatiquement à partir de l\'adresse. Déplacez l\'épingle si elle n\'est pas sur le bon pré ou à la bonne entrée de bois : le point déplacé ne sera alors plus jamais retouché.' %}
+                {% set point_help = 'Trouvées automatiquement à partir de l\'adresse, souvent de façon approximative. Déplacez l\'épingle si elle n\'est pas sur le bon pré ou à la bonne entrée de bois : le point déplacé ne sera alors plus retouché, jusqu\'à « Réinitialiser ».' %}
             {% else %}
-                {% set point_help = 'Facultatives. Cherchées automatiquement à partir de l\'adresse ; pour un terrain sans adresse, placez le point vous-même sur la carte.' %}
+                {% set point_help = 'Facultatives. Cherchées automatiquement à partir de l\'adresse ; pour un terrain sans adresse, touchez la carte pour placer le point vous-même.' %}
             {% endif %}
             {% include 'partials/point_picker.html.twig' with {
                 id_prefix: 'place',
@@ -79,6 +79,7 @@
                 manual: point_is_manual,
                 automatic: submitted.point_automatic|default('0'),
                 point_address: submitted.point_address|default(''),
+                reset: point_reset,
                 address_fields: [['place-address'], ['place-postal', 'place-city'], ['place-country']],
                 address_needs: ['place-postal', 'place-city'],
                 address_status: 'place-address-status',

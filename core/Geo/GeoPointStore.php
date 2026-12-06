@@ -22,11 +22,17 @@ namespace Core\Geo;
  * could break it goes through here.
  *
  * **The rule: a human always wins.** `coordinates_are_manual` is set the
- * moment somebody types or moves a point, and NOTHING here ever clears it.
- * Automatic geocoding skips such a row for ever, and the fence is in the
- * SQL itself (`AND coordinates_are_manual = 0`), so even a direct call
- * cannot overwrite a hand-placed point. Somebody who moved the pin onto the
- * actual field knows something a gazetteer does not.
+ * moment somebody types or moves a point, and nothing AUTOMATIC ever clears
+ * it. Automatic geocoding skips such a row, and the fence is in the SQL
+ * itself (`AND coordinates_are_manual = 0`), so even a direct call cannot
+ * overwrite a hand-placed point. Somebody who moved the pin onto the actual
+ * field knows something a gazetteer does not.
+ *
+ * **Only that human — or another — can give it back.** `release()` is the
+ * one write that clears the lock, and it is the picker's « Réinitialiser »
+ * (#1678): a person abandoning their own placement for the address's. No
+ * task, import or lookup calls it; a module calls it only when
+ * Core\Geo\PointSubmission says the form asked for it.
  *
  * **A failed lookup is a result.** It stamps `geocoded_at` — without that,
  * an address that means nothing to Nominatim is retried on every run for
@@ -114,8 +120,9 @@ final class GeoPointStore
     }
 
     /**
-     * A point a human typed or dragged — or removed, with null. Locks the
-     * row as manual, for ever.
+     * A point a human typed or dragged. Locks the row as manual, until a
+     * human releases it. (Null still locks an empty row — the « no point »
+     * that « Retirer » wrote before #1678 — and nothing posts it any more.)
      */
     public function setManual(int $id, ?GeoPoint $point, \DateTimeImmutable $at): void
     {
@@ -125,6 +132,25 @@ final class GeoPointStore
               WHERE id = ?"
         );
         $stmt->execute([$point?->latitude, $point?->longitude, $at->format('Y-m-d H:i:s'), $id]);
+    }
+
+    /**
+     * « Réinitialiser » (#1678): a human gives the point back to the
+     * address. The lock is lifted, and the row holds what the address gave
+     * — the point the form's own lookup found for the address being saved,
+     * stamped as tried, or nothing, unstamped, so that the module's
+     * geocoding task looks the address up. Never a point a human placed:
+     * a module passes only the form's automatic point here.
+     */
+    public function release(int $id, ?GeoPoint $found, \DateTimeImmutable $at): void
+    {
+        $stmt = $this->pdo->prepare(
+            "UPDATE {$this->table}
+                SET latitude = ?, longitude = ?, coordinates_are_manual = 0, geocoded_at = ?, updated_at = ?
+              WHERE id = ?"
+        );
+        $stamp = $at->format('Y-m-d H:i:s');
+        $stmt->execute([$found?->latitude, $found?->longitude, $found !== null ? $stamp : null, $stamp, $id]);
     }
 
     /**

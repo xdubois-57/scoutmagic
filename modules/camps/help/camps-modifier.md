@@ -25,7 +25,8 @@ ailleurs est un autre séjour.
 Sur un **lieu** : le nom, l'adresse, les coordonnées de contact et la
 description. Si vous modifiez l'adresse, le site refait le calcul de sa
 position sur la carte — sauf si vous aviez placé le point à la main, qui
-reste alors où vous l'aviez mis.
+reste alors où vous l'aviez mis. Pour rendre ce point à l'adresse,
+appuyez sur « Réinitialiser » sous la carte, puis enregistrez.
 
 ## Rien ne se perd
 

@@ -123,6 +123,35 @@ final class GeoPointStoreTest extends TestCase
         $this->assertSame(1, (int) $this->row()['coordinates_are_manual']);
     }
 
+    /** « Réinitialiser » with the address's point (#1678): unlocked, stamped, the point written. */
+    public function testReleasingWithAFoundPointUnlocksAndStampsTheRow(): void
+    {
+        $this->store->setManual(1, new GeoPoint(50.7, 4.6), new \DateTimeImmutable());
+
+        $this->store->release(1, new GeoPoint(50.44, 5.0), new \DateTimeImmutable('2026-12-06 10:00'));
+
+        $this->assertSame(0, (int) $this->row()['coordinates_are_manual']);
+        $this->assertEqualsWithDelta(50.44, (float) $this->row()['latitude'], 0.000001);
+        $this->assertSame('2026-12-06 10:00:00', $this->row()['geocoded_at']);
+
+        $this->store->recordGeocoding(1, new GeoPoint(50.5, 5.1), new \DateTimeImmutable('2026-12-07'));
+        $this->assertEqualsWithDelta(50.5, (float) $this->row()['latitude'], 0.000001, 'automatic again');
+    }
+
+    /** « Réinitialiser » without a point: unlocked, emptied, back in the geocoding queue. */
+    public function testReleasingWithoutAPointPutsTheRowBackInTheQueue(): void
+    {
+        $this->store->recordGeocoding(1, new GeoPoint(50.44, 5.0), new \DateTimeImmutable('2026-09-01'));
+        $this->store->setManual(1, new GeoPoint(50.7, 4.6), new \DateTimeImmutable());
+
+        $this->store->release(1, null, new \DateTimeImmutable('2026-12-06 10:00'));
+
+        $this->assertSame(0, (int) $this->row()['coordinates_are_manual']);
+        $this->assertNull($this->row()['latitude']);
+        $this->assertNull($this->row()['longitude']);
+        $this->assertNull($this->row()['geocoded_at'], 'not tried: the task looks the address up');
+    }
+
     public function testCopyingAnAutomaticPointNeverUnlocksAManualRow(): void
     {
         $this->store->setManual(1, null, new \DateTimeImmutable());

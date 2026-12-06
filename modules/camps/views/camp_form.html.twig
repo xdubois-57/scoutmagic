@@ -108,6 +108,7 @@
                         manual: point_is_manual,
                         automatic: submitted.point_automatic|default('0'),
                         point_address: submitted.point_address|default(''),
+                        reset: submitted.point_reset|default('0'),
                         address_fields: [['place-address'], ['place-postal', 'place-city'], ['place-country']],
                         address_needs: ['place-postal', 'place-city'],
                         address_status: 'place-address-status',
@@ -115,7 +116,7 @@
                         legend: 'Coordonnées',
                         pin_label: 'Point du lieu',
                         address_label: 'Adresse du lieu',
-                        help: 'Facultatives. Cherchées automatiquement à partir de l\'adresse ; pour un terrain sans adresse, placez le point vous-même sur la carte.',
+                        help: 'Facultatives. Cherchées automatiquement à partir de l\'adresse ; pour un terrain sans adresse, touchez la carte pour placer le point vous-même.',
                     } only %}
                 </fieldset>
             {% endif %}

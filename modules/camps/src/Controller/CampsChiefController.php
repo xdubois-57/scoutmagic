@@ -545,6 +545,11 @@ class CampsChiefController extends AbstractController
                 GeoPoint::fromColumns($place->latitude, $place->longitude),
                 $place->coordinatesAreManual
             ),
+            'point_reset' => PointSubmission::showsReset(
+                $errors === [] ? [] : $submitted,
+                GeoPoint::fromColumns($place->latitude, $place->longitude),
+                $place->coordinatesAreManual
+            ) ? '1' : '0',
             'address_lookup' => (string) ($this->settings->get('camps_geocoding_enabled', 'camps', '1') ?? '1') === '1',
             'breadcrumb_current' => 'Modifier ' . $place->name,
             'breadcrumb_trail' => $this->trail($place),
@@ -575,6 +580,7 @@ class CampsChiefController extends AbstractController
             'point_automatic' => '0',
             'point_address' => '',
             'point_manual' => '0',
+            'point_reset' => '0',
             'stay_type' => $camp !== null ? $camp->stayType : Camp::STAY_GRAND_CAMP,
             'start_date' => $camp !== null ? ($camp->startDate ?? '') : '',
             'end_date' => $camp !== null ? ($camp->endDate ?? '') : '',
@@ -623,6 +629,7 @@ class CampsChiefController extends AbstractController
             'point_automatic' => (string) $request->getBody('point_automatic', '0'),
             'point_address' => (string) $request->getBody('point_address', ''),
             'point_manual' => (string) $request->getBody('point_manual', '0'),
+            'point_reset' => (string) $request->getBody('point_reset', '0'),
             'stay_type' => (string) $request->getBody('stay_type', Camp::STAY_GRAND_CAMP),
             'start_date' => (string) $request->getBody('start_date', ''),
             'end_date' => (string) $request->getBody('end_date', ''),
@@ -672,6 +679,7 @@ class CampsChiefController extends AbstractController
             'point_automatic' => (string) $request->getBody('point_automatic', '0'),
             'point_address' => (string) $request->getBody('point_address', ''),
             'point_manual' => (string) $request->getBody('point_manual', '0'),
+            'point_reset' => (string) $request->getBody('point_reset', '0'),
         ];
     }
 
@@ -811,8 +819,10 @@ class CampsChiefController extends AbstractController
         // chief had placed by hand.
         // With them, what the core's point picker says about the point
         // (Core\Geo\PointSubmission, #1353): found from the address or
-        // placed by a human, and for which address.
-        foreach (['latitude', 'longitude', 'point_automatic', 'point_address', 'point_manual'] as $key) {
+        // placed by a human, and for which address — or given back to the
+        // address with « Réinitialiser » (#1678).
+        $keys = ['latitude', 'longitude', 'point_automatic', 'point_address', 'point_manual', 'point_reset'];
+        foreach ($keys as $key) {
             $value = $request->getBody($key);
             if ($value !== null) {
                 $fields[$key] = (string) $value;

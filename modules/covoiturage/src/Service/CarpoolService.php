@@ -8,7 +8,6 @@ declare(strict_types=1);
 
 namespace Modules\Covoiturage\Service;
 
-use Core\Geo\GeoPoint;
 use Core\Geo\PointSubmission;
 use Core\Member\MemberService;
 use Core\Member\SectionService;
@@ -253,12 +252,12 @@ class CarpoolService
         );
         $this->carpools->replaceEvents($id, $data['events']);
         // A point placed before saving is a human's point — unless the form
-        // says it came from the address and nobody touched it (#642). A pin
-        // removed with « Retirer » is locked as « no point »; none at all
-        // leaves the address to the geocoding task.
+        // says it came from the address and nobody touched it (#642). None
+        // at all leaves the address to the geocoding task: a new carpool has
+        // no lock for « Réinitialiser » to lift (#1678).
         $point = $data['point'];
-        if ($point->point !== null || $point->removed) {
-            $this->savePoint($id, $point->point, $point->automatic);
+        if ($point->point !== null) {
+            $this->savePoint($id, $point);
         }
 
         return $id;
@@ -296,12 +295,13 @@ class CarpoolService
             // a chief placed by hand stays where it is (the core's lock).
             $points->forgetGeocoding($carpool->id);
         }
-        // Moved, typed or removed by hand: locked for ever. Found from the
-        // address and left alone: automatic, like the task's. The rules of
-        // what the form meant are the core's (Core\Geo\PointSubmission).
+        // Moved or typed by hand: locked until « Réinitialiser ». Found from
+        // the address and left alone: automatic, like the task's. Reset: the
+        // lock lifted, the point the address's (#1678). The rules of what
+        // the form meant are the core's (Core\Geo\PointSubmission).
         $point = $data['point'];
         if ($point->changes($carpool->point, $carpool->pointIsManual, $addressChanged)) {
-            $this->savePoint($carpool->id, $point->point, $point->automatic);
+            $this->savePoint($carpool->id, $point);
         }
     }
 
@@ -312,10 +312,19 @@ class CarpoolService
      * automatic, which the next change of address may replace — and
      * GeoPointStore never lets it overwrite a row a human already locked.
      */
-    private function savePoint(int $carpoolId, ?GeoPoint $point, bool $automatic): void
+    private function savePoint(int $carpoolId, PointSubmission $submission): void
     {
         $points = $this->carpools->points();
-        if ($automatic) {
+        $point = $submission->point;
+        if ($submission->reset) {
+            // « Réinitialiser »: the one way back from a human's point. The
+            // address's point when the form found one, else none — and the
+            // geocoding task looks the address up again.
+            $points->release($carpoolId, $point, new \DateTimeImmutable());
+
+            return;
+        }
+        if ($submission->automatic) {
             // No point at all is the background task's to find, never a
             // human's « no point » locked for ever.
             if ($point !== null) {
@@ -324,7 +333,9 @@ class CarpoolService
 
             return;
         }
-        $points->setManual($carpoolId, $point, new \DateTimeImmutable());
+        if ($point !== null) {
+            $points->setManual($carpoolId, $point, new \DateTimeImmutable());
+        }
     }
 
     /**

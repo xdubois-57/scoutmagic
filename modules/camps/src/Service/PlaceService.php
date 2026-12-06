@@ -72,10 +72,8 @@ class PlaceService
 
         // Placed or found on the form: recorded as the edit form would,
         // so a pin nobody touched stays automatic and a human's is locked.
-        // No point — none given, or « Retirer » on a pin a new place never
-        // had saved — locks nothing: the background task finds the point,
-        // where a « no point » written here would bar it from this place
-        // for ever, and record a change from nothing to nothing.
+        // No point — none given, or reset on a place never saved — locks
+        // nothing: the background task finds the point.
         if ($submission?->point !== null) {
             $place = $this->places->findById($id);
             if ($place !== null) {
@@ -167,11 +165,12 @@ class PlaceService
      * (`Core\Geo\PointSubmission`, #1353), which the place form's point
      * picker shares with every other form that places something on a map.
      *
-     * Placed, moved, typed or removed by a human: marked manual FOR EVER,
-     * and automatic geocoding never touches the place again. Somebody who
-     * moved the pin onto the actual field knows something Nominatim does
-     * not, and the whole feature is worthless if the next task run puts it
-     * back on the village square.
+     * Placed, moved or typed by a human: marked manual, and automatic
+     * geocoding never touches the place again — until a human presses
+     * « Réinitialiser » (#1678), which gives the point back to the address.
+     * Somebody who moved the pin onto the actual field knows something
+     * Nominatim does not, and the whole feature is worthless if the next
+     * task run puts it back on the village square.
      *
      * Found from the address and left alone: automatic, exactly as the
      * background task would have stored it — a point the chief only looked
@@ -195,7 +194,12 @@ class PlaceService
         }
 
         $point = $submission->point;
-        if ($submission->automatic) {
+        if ($submission->reset && ($place->coordinatesAreManual || $saved !== null)) {
+            $this->releaseCoordinates($place, $saved, $locatable ? $point : null, $source, $actorUserAccountId);
+
+            return;
+        }
+        if ($submission->automatic || $submission->reset) {
             if ($point === null || !$locatable) {
                 return;
             }
@@ -235,6 +239,35 @@ class PlaceService
             $point?->line(),
             $source,
             'Coordonnées saisies à la main — le géocodage automatique ne touchera plus ce lieu',
+            null,
+            $actorUserAccountId
+        );
+    }
+
+    /**
+     * « Réinitialiser » (#1678): the human's placement abandoned. The lock
+     * is lifted, the point is the one the form found for the address being
+     * saved — or none, and the background task looks the address up.
+     * Recorded, a human's gesture on a point being a change of its own.
+     */
+    private function releaseCoordinates(
+        Place $place,
+        ?GeoPoint $saved,
+        ?GeoPoint $found,
+        AuditSource $source,
+        ?int $actorUserAccountId
+    ): void {
+        $this->places->releaseCoordinates($place->id, $found?->latitude, $found?->longitude);
+        $this->audit->record(
+            self::ENTITY_TYPE,
+            $place->id,
+            'coordinates',
+            $saved?->line(),
+            $found?->line(),
+            $source,
+            $found !== null
+                ? 'Coordonnées réinitialisées : point trouvé à partir de l\'adresse'
+                : 'Coordonnées réinitialisées : pas de point trouvé pour l\'adresse',
             null,
             $actorUserAccountId
         );

@@ -22,17 +22,17 @@ function buildForm({ lat = '', lng = '', manual = '0', address = '', locate = fa
             <input type="hidden" name="point_automatic" value="0" data-point-picker-automatic>
             <input type="hidden" name="point_manual" value="${manual}" data-point-picker-manual>
             <input type="hidden" name="point_address" value="${pointAddress}" data-point-picker-address>
+            <input type="hidden" name="point_reset" value="0" data-point-picker-reset>
             <div data-point-picker-fields>
                 <input id="carpool-latitude" name="latitude" value="${lat}" data-point-picker-latitude>
                 <input id="carpool-longitude" name="longitude" value="${lng}" data-point-picker-longitude>
             </div>
             <div class="d-none" data-point-picker-map-box>
                 <div data-point-picker-map></div>
-                <span data-point-picker-line></span>
-                <span data-point-picker-origin></span>
-                <button type="button" data-point-picker-remove>Retirer</button>
+                <span class="d-none" data-point-picker-origin></span>
+                <span class="d-none" data-point-picker-empty>Aucun point défini.</span>
+                <button type="button" data-point-picker-reset-button>Réinitialiser</button>
             </div>
-            <button type="button" class="d-none" data-point-picker-place>Placer le point sur la carte</button>
         </fieldset>
     `;
 }
@@ -189,10 +189,11 @@ describe('covoiturage-organize', () => {
             buildForm({ lat: '50.718400', lng: '4.635900' });
             await load();
 
-            expect(document.querySelector('[data-point-picker-fields]').classList.contains('d-none')).toBe(true);
+            expect(document.querySelector('[data-point-picker-fields]').classList.contains('d-none')).toBe(false);
+            expect(document.querySelector('[data-point-picker-map-box]').classList.contains('d-none')).toBe(false);
             leaflet.markers[0].drag([50.7201, 4.6412]);
             expect(value('carpool-latitude')).toBe('50.720100');
-            expect(document.querySelector('[data-point-picker-origin]').textContent).toBe('point placé à la main');
+            expect(document.querySelector('[data-point-picker-origin]').textContent).toBe('Placé à la main');
         });
 
         it('looks the address up through the carpool\'s route when the events fill it', async () => {

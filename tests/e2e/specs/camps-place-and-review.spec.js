@@ -166,10 +166,14 @@ test.describe('Camps', () => {
 
     // The core's point picker on the stay form (#1353): the point given to a
     // NEW place is saved with it and found again, exactly, on the place's own
-    // edit form. Placed through « Saisir les coordonnées » — the keyboard's
-    // way to a point — so the scenario needs neither a pointer on map tiles
-    // nor an address lookup: without a postal code or a city the picker asks
-    // nothing (address_needs), and no request leaves for Nominatim.
+    // edit form. Typed in the coordinate fields under the map — the
+    // keyboard's way to a point, always shown since #1678 — so the scenario
+    // needs neither a pointer on map tiles nor an address lookup: without a
+    // postal code or a city the picker asks nothing (address_needs), and no
+    // request leaves for Nominatim. Then « Réinitialiser » gives the saved
+    // hand-placed point back to the address — the manual lock lifted on the
+    // server (Core\Geo\GeoPointStore::release()), which only a real save
+    // and a second visit can show.
     test('a point given to a new place is saved with it and found again on its form', async ({ page }) => {
         await loginAsAdmin(page);
         const placeName = `Pré de Jules ${SUFFIX}`;
@@ -179,12 +183,22 @@ test.describe('Camps', () => {
         // « Un nouveau lieu » is the default choice: the block, and its map, are shown.
         await expect(page.locator('#camps-new-place')).toBeVisible();
 
+        // #1678: the map is there before any address, with no pin, the two
+        // fields under it and « Réinitialiser » always offered.
+        const newPlace = page.locator('#camps-new-place');
+        await expect(newPlace.locator('.leaflet-container')).toBeVisible();
+        await expect(newPlace.locator('.leaflet-marker-icon')).toHaveCount(0);
+        await expect(newPlace.locator('[data-point-picker-empty]')).toBeVisible();
+        await expect(newPlace.getByRole('button', { name: 'Réinitialiser' })).toBeVisible();
+        await expect(newPlace.getByRole('button', { name: 'Placer le point sur la carte' })).toHaveCount(0);
+        await expect(newPlace.getByRole('button', { name: 'Saisir les coordonnées' })).toHaveCount(0);
+
         await page.locator('input[name="place_name"]').fill(placeName);
-        await page.getByRole('button', { name: 'Saisir les coordonnées' }).click();
         await page.locator('#new-place-latitude').fill('50,443210');
         await page.locator('#new-place-longitude').fill('5.001234');
         await page.locator('#new-place-longitude').press('Tab');
-        await expect(page.locator('[data-point-picker-origin]')).toHaveText('point placé à la main');
+        await expect(newPlace.locator('[data-point-picker-origin]')).toHaveText('Placé à la main');
+        await expect(newPlace.locator('[data-point-picker-empty]')).toBeHidden();
 
         await page.locator('input[name="start_date"]').fill(START);
         await page.locator('input[name="end_date"]').fill(END);
@@ -199,8 +213,20 @@ test.describe('Camps', () => {
         // Exactly the point typed, and a human's — never re-placed by the task.
         await expect(page.locator('#place-latitude')).toHaveValue('50.443210');
         await expect(page.locator('#place-longitude')).toHaveValue('5.001234');
-        await expect(page.locator('[data-point-picker-origin]')).toHaveText('point placé à la main');
-        await expect(page.locator('[data-point-picker-line]')).toHaveText('50.443210, 5.001234');
+        await expect(page.locator('[data-point-picker-origin]')).toHaveText('Placé à la main');
+
+        // « Réinitialiser »: the hand-placed point is abandoned. With no
+        // postal code or city there is nothing to look up, so no point —
+        // and saving lifts the lock, for good, on the server.
+        const editUrl = page.url();
+        await page.getByRole('button', { name: 'Réinitialiser' }).click();
+        await expect(page.locator('#place-latitude')).toHaveValue('');
+        await expect(page.locator('[data-point-picker-empty]')).toBeVisible();
+        await page.getByRole('button', { name: 'Enregistrer' }).click();
+        await page.goto(editUrl);
+        await expect(page.locator('#place-latitude')).toHaveValue('');
+        await expect(page.locator('[data-point-picker-manual]')).toHaveValue('0');
+        await expect(page.locator('[data-point-picker-empty]')).toBeVisible();
 
         // An existing place has its own point: the new-place block goes away.
         await page.goto('/chefs/camps/nouveau');
@@ -208,6 +234,9 @@ test.describe('Camps', () => {
         const option = page.locator('select[name="place_id"] option', { hasText: placeName });
         await page.locator('select[name="place_id"]').selectOption(String(await option.getAttribute('value')));
         await expect(page.locator('#camps-new-place')).toBeHidden();
+        // Back on « Un nouveau lieu »: the map is drawn again, at its size.
+        await page.locator('select[name="place_id"]').selectOption('');
+        await expect(page.locator('#camps-new-place .leaflet-container')).toBeVisible();
     });
 
     test('the map opens by itself, and remembers being folded only with functional consent', async ({ page }) => {

@@ -12,8 +12,7 @@ related: camps, config-camps
 ---
 
 La carte montre **les lieux**, pas les séjours : un terrain où l'unité est
-allée quatre fois est une seule épingle. Touchez-en une pour ouvrir une
-petite fiche, puis le lieu.
+allée quatre fois est une seule épingle. Touchez-en une, puis « Ouvrir la fiche ».
 
 Elle est **dépliée par défaut**, et se charge donc avec la page. Cela a un
 coût qu'il faut connaître : afficher une carte télécharge son fond depuis
@@ -29,34 +28,42 @@ rien n'est retenu et la carte est dépliée à chaque visite.
 
 **Automatiquement**, à partir de l'adresse du lieu. Le site interroge
 Nominatim (OpenStreetMap) en tâche de fond, **un lieu à la fois** — le
-service impose une requête par seconde maximum. Sur une installation sans
-véritable cron, cela peut prendre du temps ; ce n'est pas grave, les
-coordonnées sont un confort.
+service impose une requête par seconde maximum. Sans
+véritable cron, cela peut prendre du temps ; les coordonnées sont un
+confort.
 
-C'est l'adresse d'un terrain qui est envoyée, jamais celle d'une personne.
-Le géocodage automatique peut être coupé dans la configuration du module.
+C'est l'adresse d'un terrain qui est envoyée, jamais celle d'une personne ;
+le géocodage automatique se coupe dans la configuration du module.
 
-Le formulaire « Modifier le lieu » cherche aussi l'adresse dès que vous
-quittez un de ses champs, et montre le point trouvé sur une carte. Ce
-point reste automatique tant que vous n'y touchez pas. Le formulaire
-« Nouveau camp » fait de même quand vous y décrivez **un nouveau lieu** :
-la carte apparaît avec ses champs, et le point est enregistré avec le lieu.
+Les formulaires « Modifier le lieu » et « Nouveau camp » (pour **un
+nouveau lieu**) cherchent aussi l'adresse dès que vous quittez un de ses
+champs. Leur carte est **toujours affichée**, même avant l'adresse, avec
+les champs **Latitude** et **Longitude** en dessous ; une étiquette dit si
+le point est « Trouvé depuis l'adresse » (souvent approximatif) ou « Placé
+à la main ». « Aucun point défini » n'est pas une erreur : le lieu
+s'enregistre quand même. Cette carte aussi télécharge son fond depuis
+OpenStreetMap.
 
 **À la main**, sur cette même carte : touchez-la pour placer l'épingle,
-faites-la glisser pour l'affiner, ou « Retirer » pour l'enlever. C'est
-souvent le seul moyen pour un pré sans adresse utilisable — et c'est le
-plus fiable.
+faites-la glisser, ou tapez les coordonnées. C'est souvent le seul moyen
+pour un pré sans adresse utilisable — et le plus fiable.
 
 ## La règle qui compte
 
 **Dès que quelqu'un saisit ou corrige les coordonnées à la main, le
-géocodage automatique ne touche plus jamais ce lieu.** Une personne qui a
-déplacé l'épingle sur le bon pré sait quelque chose qu'un annuaire
-d'adresses ignore, et la fonctionnalité n'aurait aucune valeur si le
-prochain passage automatique remettait le point sur la place du village.
+géocodage automatique ne touche plus ce lieu**, même si son adresse
+change. Qui a déplacé l'épingle sur le bon pré sait ce
+qu'un annuaire d'adresses ignore : le passage automatique suivant ne la
+remettra pas sur la place du village.
 
-Un lieu sans coordonnées n'apparaît simplement pas sur la carte, et le
-nombre de lieux dans ce cas est indiqué sous la carte.
+Seul le bouton **« Réinitialiser »**, sous la carte, rend le point à
+l'adresse actuelle ; si elle n'est pas reconnue, le point est vidé et le
+géocodage automatique le retrouvera peut-être plus tard. Vider les deux
+champs revient au même. Cela compte à l'enregistrement, et l'historique du
+lieu le note.
+
+Un lieu sans coordonnées n'apparaît pas sur la carte ; leur nombre est
+indiqué sous celle-ci.
 
 ## Adresse non reconnue, ou service indisponible
 

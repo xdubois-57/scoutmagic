@@ -15,12 +15,13 @@ use Core\Service\TextNormalizerService;
  * (`partials/point_picker.html.twig`, `public/assets/js/point-picker.js`)
  * says about its point — and whether that point is a human's (#1353).
  *
- * The picker posts five fields: `latitude` and `longitude`, `point_automatic`
+ * The picker posts six fields: `latitude` and `longitude`, `point_automatic`
  * (« the pin sits where the address lookup put it, nobody touched it »),
- * `point_address` (the address that automatic pin was found for) and
- * `point_manual` (« a human placed, moved or removed the pin »). Without
- * JavaScript only the two coordinates are posted, and a point typed there
- * is a human's.
+ * `point_address` (the address that automatic pin was found for),
+ * `point_manual` (« a human placed or moved the pin ») and `point_reset`
+ * (« a human pressed Réinitialiser: the point is the address's again »,
+ * #1678). Without JavaScript only the two coordinates are posted, and a
+ * point typed there is a human's.
  *
  * The rules were the carpool's (#642, #692) and every module that shows a
  * point picker needs the same ones, so they live here rather than in each
@@ -30,28 +31,37 @@ use Core\Service\TextNormalizerService;
  *   form was sent before the lookup of the new address answered — is not
  *   this address's point: the form is taken as not carrying one, and the
  *   module's geocoding task finds it;
- * - « Retirer » posts empty coordinates and `point_manual`: a human's « no
- *   point », locked like a placed one, or the task would put back the pin
- *   the person just took away;
+ * - « Réinitialiser », and the two coordinates emptied by hand — with or
+ *   without the script, the same request — RESET the point: a human's
+ *   placement is abandoned, the module lifts the manual lock
+ *   (`GeoPointStore::release()`) and keeps only what the address gives.
+ *   An empty point is never a human's « no point » locked for ever: the
+ *   « Retirer » that wrote one is gone (#1678);
  * - an untouched point posted back as it was changes nothing.
  *
  * What each module does with the answer — `GeoPointStore::setManual()` for
- * a human's point, `recordGeocoding()` for an automatic one — stays the
- * module's: the core decides what the form meant, never who may save it.
+ * a human's point, `recordGeocoding()` for an automatic one, `release()`
+ * for a reset — stays the module's: the core decides what the form meant, never who may save it.
  */
 final class PointSubmission
 {
     private function __construct(
-        /** The posted point, or null — none, removed, or dropped as stale. */
+        /** The posted point, or null — none, reset to none, or dropped as stale. */
         public readonly ?GeoPoint $point,
         /** The form carried the coordinates, and they are this address's. */
         public readonly bool $given,
         /** The pin came from the address lookup and nobody touched it. */
         public readonly bool $automatic,
-        /** A human removed the pin with « Retirer ». */
-        public readonly bool $removed,
-        /** The script says a human placed, moved or removed the pin. */
-        public readonly bool $manual = false
+        /**
+         * A human gave the point back to the address: « Réinitialiser »,
+         * or both coordinates emptied. `point` is then the address's
+         * automatic point, or null.
+         */
+        public readonly bool $reset,
+        /** The script says a human placed or moved the pin. */
+        public readonly bool $manual = false,
+        /** The reset was « Réinitialiser » itself, not two emptied fields. */
+        private readonly bool $asked = false
     ) {
     }
 
@@ -68,32 +78,38 @@ final class PointSubmission
             isset($input['longitude']) ? (string) $input['longitude'] : null
         );
         $automatic = (string) ($input['point_automatic'] ?? '') === '1';
-        if (
-            $automatic && $point !== null
-            && TextNormalizerService::fold((string) ($input['point_address'] ?? ''))
+        $manual = $given && !$automatic && $point !== null && (string) ($input['point_manual'] ?? '') === '1';
+        // Asked explicitly — kept even when the pin it found turns out to
+        // be stale below: the person still gave the point back — or said
+        // by two emptied fields, which posts no automatic pin. A pin placed
+        // AFTER « Réinitialiser » is a human's again, and wins: with the
+        // script `point_manual` says so; without it, a point typed into
+        // the fields of a form shown again with `point_reset` still set
+        // (showsReset()) is one too — the reset only ever carries the
+        // address's pin, or none.
+        $asked = !$manual && $given && (string) ($input['point_reset'] ?? '') === '1'
+            && ($point === null || $automatic);
+        $reset = $asked || (!$manual && $given && $point === null && !$automatic);
+        if ($point !== null && $automatic && (
+            TextNormalizerService::fold((string) ($input['point_address'] ?? ''))
                 !== TextNormalizerService::fold($address)
-        ) {
-            $given = false;
+        )) {
+            $given = $reset;
             $point = null;
         }
 
-        return new self(
-            $point,
-            $given,
-            $automatic,
-            $given && $point === null && !$automatic && (string) ($input['point_manual'] ?? '') === '1',
-            $given && !$automatic && (string) ($input['point_manual'] ?? '') === '1'
-        );
+        return new self($point, $given, $automatic, $reset, $manual, $asked);
     }
 
     /**
      * Whether this submission is worth writing over what is saved.
      *
-     * Moved, typed or removed by hand, or found for a NEW address — written
-     * back even when it lands on the same coordinates, because the module
-     * forgot the old address's geocoding when the address changed. A form
-     * that did not carry the point, or posts the saved one back untouched,
-     * changes nothing.
+     * Moved or typed by hand, or found for a NEW address — written back even
+     * when it lands on the same coordinates, because the module forgot the
+     * old address's geocoding when the address changed. A reset is written
+     * when it changes the point, or when « Réinitialiser » finds a human's
+     * lock to lift. A form that did not carry the point, or posts the saved
+     * one back untouched, changes nothing.
      *
      * @param bool $addressChanged whether the saved address is a different one
      */
@@ -102,6 +118,14 @@ final class PointSubmission
         if (!$this->given) {
             return false;
         }
+        if ($this->reset) {
+            // Two empty fields over an empty row — the form of a place
+            // that never had a point, sent as it opened — lift nothing:
+            // only « Réinitialiser » itself, or a point emptied, asks it.
+            return $this->point?->line() !== $saved?->line()
+                || ($savedIsManual && $this->asked)
+                || ($addressChanged && $this->point !== null);
+        }
 
         return $this->point?->line() !== $saved?->line()
             || ($addressChanged && $this->automatic && $this->point !== null)
@@ -109,30 +133,41 @@ final class PointSubmission
             // or dropped exactly where the task had put it — locks the row
             // even on the same coordinates. Without the script nothing says
             // so, and a point posted back untouched stays as it was.
-            || ($this->manual && $this->point !== null && !$savedIsManual)
-            // « Retirer » on a row the task has not placed yet: nothing to
-            // compare, but a human's « no point » all the same.
-            || ($this->removed && !$savedIsManual);
+            || ($this->manual && !$savedIsManual);
     }
 
     /**
      * Whether a form shown again shows a human's pin — the picker's
      * `data-manual`. A form shown after a refusal carries the answer
-     * itself: the script posts `point_manual`; without the script, a point
-     * posted without `point_automatic` was typed — unless it is the saved
-     * automatic point, which the edit form posts back untouched.
+     * itself: the script posts `point_manual`, a reset says the point is
+     * no longer a human's; without the script, a point posted without
+     * `point_automatic` was typed — unless it is the saved automatic point,
+     * which the edit form posts back untouched.
      *
      * @param array<string, mixed> $submitted the refused form, or [] on a first display
      */
     public static function showsManual(array $submitted, ?GeoPoint $saved, bool $savedIsManual): bool
     {
-        if ($savedIsManual) {
-            return true;
-        }
         if ($submitted === []) {
-            return false;
+            return $savedIsManual;
+        }
+        // Both fields posted and emptied: a reset, whatever `point_manual`
+        // says — the order fromInput() reads them in, so that the form
+        // shown again agrees with what saving it would do. Except a row
+        // already empty and locked (the old « Retirer »): only « Réinitialiser »
+        // itself lifts that lock, so the pin stays a human's « no point ».
+        if (self::emptied($submitted)) {
+            return $saved === null && $savedIsManual && (string) ($submitted['point_reset'] ?? '') !== '1';
         }
         if ((string) ($submitted['point_manual'] ?? '') === '1') {
+            return true;
+        }
+        // « Réinitialiser » on the refused form: the point is the
+        // address's again, saved lock or not.
+        if ((string) ($submitted['point_reset'] ?? '') === '1') {
+            return false;
+        }
+        if ($savedIsManual) {
             return true;
         }
         if (
@@ -143,6 +178,37 @@ final class PointSubmission
         }
 
         return $saved === null || $saved->line() !== self::postedLine($submitted);
+    }
+
+    /**
+     * The picker's `point_reset` on a form shown again: what was posted,
+     * or — both fields emptied over a human's point, without the script —
+     * the reset that emptying meant. Without it the opening lookup would
+     * put the address's pin back as a plain automatic one, which the
+     * store's lock then refuses to save.
+     *
+     * @param array<string, mixed> $submitted the refused form, or [] on a first display
+     */
+    public static function showsReset(array $submitted, ?GeoPoint $saved, bool $savedIsManual): bool
+    {
+        if ($submitted === []) {
+            return false;
+        }
+        if ((string) ($submitted['point_reset'] ?? '') === '1') {
+            return true;
+        }
+
+        return $savedIsManual && $saved !== null && self::emptied($submitted);
+    }
+
+    /**
+     * @param array<string, mixed> $submitted
+     */
+    private static function emptied(array $submitted): bool
+    {
+        return (array_key_exists('latitude', $submitted) || array_key_exists('longitude', $submitted))
+            && trim((string) ($submitted['latitude'] ?? '')) === ''
+            && trim((string) ($submitted['longitude'] ?? '')) === '';
     }
 
     /**

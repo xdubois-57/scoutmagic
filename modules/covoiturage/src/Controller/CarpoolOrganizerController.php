@@ -280,12 +280,18 @@ class CarpoolOrganizerController extends AbstractController
             'duplicate_of' => $error instanceof DuplicateCarpoolException ? $error->existingCarpoolId : null,
             'location_mismatch' => $error instanceof LocationMismatchException ? $error->locations : [],
             'point' => $carpool?->point,
-            // Placed — or removed — by a human (Core\Geo\PointSubmission).
+            // Placed by a human — or given back to the address with
+            // « Réinitialiser » (Core\Geo\PointSubmission, #1678).
             'point_is_manual' => PointSubmission::showsManual(
                 $submitted,
                 $carpool?->point,
                 $carpool->pointIsManual ?? false
             ),
+            'point_reset' => PointSubmission::showsReset(
+                $submitted,
+                $carpool?->point,
+                $carpool->pointIsManual ?? false
+            ) ? '1' : '0',
             'address_lookup' => $this->locator !== null,
             'breadcrumb_current' => $carpool !== null ? 'Modifier le covoiturage' : null,
         ]);
