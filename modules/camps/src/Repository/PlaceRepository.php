@@ -244,13 +244,28 @@ class PlaceRepository
     }
 
     /**
-     * Coordinates a human typed. Sets coordinates_are_manual, which is
-     * never cleared — from here on, automatic geocoding leaves this place
-     * alone.
+     * Coordinates a human typed. Sets coordinates_are_manual — from here
+     * on, automatic geocoding leaves this place alone, until a human
+     * releases the point (releaseCoordinates()).
      */
     public function setManualCoordinates(int $id, ?float $latitude, ?float $longitude): void
     {
         $this->points()->setManual(
+            $id,
+            $latitude !== null && $longitude !== null ? new GeoPoint($latitude, $longitude) : null,
+            new \DateTimeImmutable()
+        );
+    }
+
+    /**
+     * « Réinitialiser » (#1678): the point given back to the address — the
+     * lock lifted, the point the form found for the address being saved,
+     * or none and the place back in the geocoding queue. See
+     * Core\Geo\GeoPointStore::release().
+     */
+    public function releaseCoordinates(int $id, ?float $latitude, ?float $longitude): void
+    {
+        $this->points()->release(
             $id,
             $latitude !== null && $longitude !== null ? new GeoPoint($latitude, $longitude) : null,
             new \DateTimeImmutable()

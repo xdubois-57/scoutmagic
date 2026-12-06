@@ -640,12 +640,12 @@ final class CovoiturageRbacTest extends TestCase
         );
     }
 
-    public function testAPointRemovedByHandStaysRemovedWhenTheFormComesBackRefused(): void
+    public function testAResetPointStaysResetWhenTheFormComesBackRefused(): void
     {
-        // « Retirer » posts empty coordinates and point_manual=1; a refusal
-        // for another reason (here, the dates) must show the form with the
-        // point still marked as a human's decision, or the page's lookup
-        // would put the pin straight back on the address.
+        // « Réinitialiser » posts point_reset=1 (#1678); a refusal for
+        // another reason (here, the dates) must show the form with the point
+        // given back to the address — not as a human's, whatever is saved —
+        // and post the reset again, or the lock would survive the next save.
         AuthSession::login($this->accountId, 'parent@test.be', Role::ADMIN->value);
         $body = [
             '_csrf_token' => \Core\Security\CsrfGuard::generateToken(),
@@ -654,8 +654,9 @@ final class CovoiturageRbacTest extends TestCase
             'return_date' => '2027-05-01',
             'latitude' => '',
             'longitude' => '',
-            'point_automatic' => '0',
-            'point_manual' => '1',
+            'point_automatic' => '1',
+            'point_manual' => '0',
+            'point_reset' => '1',
         ];
 
         $page = $this->frontController('POST', '/covoiturage/organiser/{id}/modifier', 'update', 'chief')
@@ -663,8 +664,8 @@ final class CovoiturageRbacTest extends TestCase
             ->getBody();
 
         $this->assertStringContainsString('Le retour ne peut pas précéder', $page);
-        $this->assertStringContainsString('data-manual="1"', $page);
-        $this->assertStringContainsString('name="point_manual" value="1"', $page);
+        $this->assertStringContainsString('data-manual="0"', $page);
+        $this->assertStringContainsString('name="point_reset" value="1"', $page);
     }
 
     public function testAnAutomaticPointPostedBackWithoutTheScriptIsNotCalledHandPlaced(): void

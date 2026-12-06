@@ -14,18 +14,17 @@ function buildForm({ lat = '', lng = '', manual = '0', address = '', locate = fa
             <input type="hidden" name="point_automatic" value="0" data-point-picker-automatic>
             <input type="hidden" name="point_manual" value="${manual}" data-point-picker-manual>
             <input type="hidden" name="point_address" value="${pointAddress}" data-point-picker-address>
+            <input type="hidden" name="point_reset" value="0" data-point-picker-reset>
             <div data-point-picker-fields>
                 <input id="place-latitude" name="latitude" value="${lat}" data-point-picker-latitude>
                 <input id="place-longitude" name="longitude" value="${lng}" data-point-picker-longitude>
             </div>
             <div class="d-none" data-point-picker-map-box>
                 <div data-point-picker-map></div>
-                <span data-point-picker-line></span>
-                <span data-point-picker-origin></span>
-                <button type="button" data-point-picker-remove>Retirer</button>
+                <span class="d-none" data-point-picker-origin></span>
+                <span class="d-none" data-point-picker-empty>Aucun point défini.</span>
+                <button type="button" data-point-picker-reset-button>Réinitialiser</button>
             </div>
-            <button type="button" class="d-none" data-point-picker-place>Placer le point sur la carte</button>
-            <button type="button" class="d-none" data-point-picker-type aria-expanded="false">Saisir les coordonnées</button>
         </fieldset>
     `;
 }
@@ -148,12 +147,12 @@ describe('point-picker', () => {
                     <input type="hidden" data-point-picker-automatic>
                     <input type="hidden" data-point-picker-manual value="0">
                     <input type="hidden" data-point-picker-address>
+                    <input type="hidden" data-point-picker-reset value="0">
                     <div data-point-picker-fields>
                         <input id="a-lat" data-point-picker-latitude><input id="a-lng" data-point-picker-longitude>
                     </div>
                     <div class="d-none" data-point-picker-map-box><div data-point-picker-map></div>
-                        <button type="button" data-point-picker-remove>Retirer</button></div>
-                    <button type="button" class="d-none" data-point-picker-place>Placer</button>
+                        <button type="button" data-point-picker-reset-button>Réinitialiser</button></div>
                 </fieldset>`;
             await load();
             answer({ success: true, found: true, latitude: 50.4421, longitude: 4.9876 });
@@ -181,13 +180,13 @@ describe('point-picker', () => {
                     <input type="hidden" data-point-picker-automatic>
                     <input type="hidden" data-point-picker-manual value="0">
                     <input type="hidden" data-point-picker-address>
+                    <input type="hidden" data-point-picker-reset value="0">
                     <div data-point-picker-fields>
                         <input id="a-lat" value="${lat}" data-point-picker-latitude>
                         <input id="a-lng" value="${lng}" data-point-picker-longitude>
                     </div>
                     <div class="d-none" data-point-picker-map-box><div data-point-picker-map></div>
-                        <button type="button" data-point-picker-remove>Retirer</button></div>
-                    <button type="button" class="d-none" data-point-picker-place>Placer</button>
+                        <button type="button" data-point-picker-reset-button>Réinitialiser</button></div>
                 </fieldset>`;
         }
 
@@ -264,18 +263,15 @@ describe('point-picker', () => {
             }
         });
 
-        it('gives the keyboard the coordinates back, and places a human\'s pin from what is typed', async () => {
+        it('keeps the map and the coordinates side by side, and places a human\'s pin from what is typed', async () => {
             const leaflet = stubLeaflet();
             buildForm({ lat: '50.718400', lng: '4.635900' });
             await load();
-            const toggle = /** @type {HTMLButtonElement} */ (document.querySelector('[data-point-picker-type]'));
             const fields = document.querySelector('[data-point-picker-fields]');
 
-            expect(toggle.classList.contains('d-none')).toBe(false);
-            expect(fields.classList.contains('d-none')).toBe(true);
-            toggle.click();
+            // #1678: no more switching between the map and the fields.
             expect(fields.classList.contains('d-none')).toBe(false);
-            expect(toggle.getAttribute('aria-expanded')).toBe('true');
+            expect(document.querySelector('[data-point-picker-map-box]').classList.contains('d-none')).toBe(false);
 
             const lat = /** @type {HTMLInputElement} */ (document.getElementById('place-latitude'));
             const lng = /** @type {HTMLInputElement} */ (document.getElementById('place-longitude'));
@@ -286,13 +282,15 @@ describe('point-picker', () => {
             expect(pinOf(leaflet).getLatLng()).toEqual({ lat: 50.7201, lng: 4.6412 });
             expect(value('place-latitude')).toBe('50.720100');
             expect(document.querySelector('[data-point-picker-manual]').value).toBe('1');
-            expect(document.querySelector('[data-point-picker-origin]').textContent).toBe('point placé à la main');
+            expect(document.querySelector('[data-point-picker-origin]').textContent).toBe('Placé à la main');
 
+            // Both emptied: « Réinitialiser », never a « no point » locked (#1678).
             lat.value = '';
             lng.value = '';
             lng.dispatchEvent(new Event('change'));
             expect(pinOf(leaflet)).toBeUndefined();
-            expect(document.querySelector('[data-point-picker-manual]').value).toBe('1');
+            expect(document.querySelector('[data-point-picker-manual]').value).toBe('0');
+            expect(document.querySelector('[data-point-picker-reset]').value).toBe('1');
         });
 
         it('leaves a malformed coordinate as typed, for the server to refuse', async () => {
@@ -334,7 +332,7 @@ describe('point-picker', () => {
             expect(pinOf(leaflet)).toBeUndefined();
             expect(value('place-latitude')).toBe('50x');
             expect(document.querySelector('[data-point-picker-fields]').classList.contains('d-none')).toBe(false);
-            expect(document.querySelector('[data-point-picker-type]').getAttribute('aria-expanded')).toBe('true');
+            expect(document.querySelector('[data-point-picker-manual]').value).toBe('1');
         });
 
         it('an opening lookup leaves a refused half point for the person to correct', async () => {
@@ -351,7 +349,7 @@ describe('point-picker', () => {
                 await tick();
                 await tick();
 
-                // The map stays closed: « Placer le point » will open on the address.
+                // The ring shows the address; no pin over what is being corrected.
                 expect(pinOf(leaflet)).toBeUndefined();
                 expect(value('place-latitude')).toBe('');
                 expect(value('place-longitude')).toBe('4');
@@ -380,7 +378,7 @@ describe('point-picker', () => {
 
             handle().refresh();
 
-            expect(leaflet.invalidated).toBeGreaterThan(1);
+            expect(leaflet.invalidated).toBeGreaterThan(0);
             expect(leaflet.views.length).toBe(views + 1);
             expect(leaflet.views.at(-1)).toEqual({ center: [50.72, 4.64], zoom: 15 });
         });
@@ -409,7 +407,8 @@ describe('point-picker', () => {
 
             expect(handle()).not.toBeNull();
             expect(leaflet.maps).toBe(1);
-            expect(document.querySelector('[data-point-picker-fields]').classList.contains('d-none')).toBe(true);
+            expect(document.querySelector('[data-point-picker-fields]').classList.contains('d-none')).toBe(false);
+            expect(document.querySelector('[data-point-picker-map-box]').classList.contains('d-none')).toBe(false);
         });
     });
 
@@ -419,6 +418,7 @@ describe('point-picker', () => {
             await load();
 
             expect(document.querySelector('[data-point-picker-fields]').classList.contains('d-none')).toBe(false);
+            expect(document.querySelector('[data-point-picker-map-box]').classList.contains('d-none')).toBe(true);
         });
 
         it('shows a draggable pin, and a drag makes it a hand-placed point', async () => {
@@ -426,14 +426,34 @@ describe('point-picker', () => {
             buildForm({ lat: '50.718400', lng: '4.635900' });
             await load();
 
-            expect(document.querySelector('[data-point-picker-fields]').classList.contains('d-none')).toBe(true);
-            expect(document.querySelector('[data-point-picker-origin]').textContent).toBe('trouvé depuis l\'adresse');
+            const origin = document.querySelector('[data-point-picker-origin]');
+            expect(origin.textContent).toBe('Trouvé depuis l\'adresse');
+            expect(origin.classList.contains('d-none')).toBe(false);
+            expect(document.querySelector('[data-point-picker-empty]').classList.contains('d-none')).toBe(true);
 
             leaflet.markers[0].drag([50.7201, 4.6412]);
 
             expect(value('place-latitude')).toBe('50.720100');
             expect(value('place-longitude')).toBe('4.641200');
-            expect(document.querySelector('[data-point-picker-origin]').textContent).toBe('point placé à la main');
+            expect(origin.textContent).toBe('Placé à la main');
+        });
+
+        it('opens on the map with no pin and says so, before any address (#1678)', async () => {
+            const leaflet = stubLeaflet();
+            buildForm();
+            await load();
+
+            expect(leaflet.maps).toBe(1);
+            expect(document.querySelector('[data-point-picker-map-box]').classList.contains('d-none')).toBe(false);
+            expect(pinOf(leaflet)).toBeUndefined();
+            expect(document.querySelector('[data-point-picker-empty]').classList.contains('d-none')).toBe(false);
+            expect(document.querySelector('[data-point-picker-origin]').classList.contains('d-none')).toBe(true);
+            // The fallback view of map.js: no point pretended.
+            expect(leaflet.views[0]).toEqual({ center: [50.45, 4.87], zoom: 8 });
+            expect(
+                document.querySelector('[data-point-picker-reset-button]').closest('.d-none'),
+                'Réinitialiser is always there'
+            ).toBeNull();
         });
 
         it('places a pin with a click when there was none', async () => {
@@ -441,24 +461,99 @@ describe('point-picker', () => {
             buildForm();
             await load();
 
-            /** @type {HTMLButtonElement} */ (document.querySelector('[data-point-picker-place]')).click();
             leaflet.clickHandler({ latlng: { lat: 50.1, lng: 4.2 } });
 
             expect(value('place-latitude')).toBe('50.100000');
             expect(value('place-longitude')).toBe('4.200000');
+            expect(document.querySelector('[data-point-picker-manual]').value).toBe('1');
+            expect(document.querySelector('[data-point-picker-empty]').classList.contains('d-none')).toBe(true);
         });
 
-        it('removes the point and empties the fields the form posts', async () => {
+        it('« Réinitialiser » with no address to look up empties the point and asks the server to lift the lock', async () => {
             const leaflet = stubLeaflet();
-            buildForm({ lat: '50.72', lng: '4.64' });
+            buildForm({ lat: '50.72', lng: '4.64', manual: '1' });
             await load();
 
-            /** @type {HTMLButtonElement} */ (document.querySelector('[data-point-picker-remove]')).click();
+            /** @type {HTMLButtonElement} */ (document.querySelector('[data-point-picker-reset-button]')).click();
 
             expect(leaflet.markers[0].removed).toBe(true);
             expect(value('place-latitude')).toBe('');
             expect(value('place-longitude')).toBe('');
-            expect(document.querySelector('[data-point-picker-place]').classList.contains('d-none')).toBe(false);
+            expect(document.querySelector('[data-point-picker-manual]').value).toBe('0');
+            expect(document.querySelector('[data-point-picker-automatic]').value).toBe('1');
+            expect(document.querySelector('[data-point-picker-reset]').value).toBe('1');
+            expect(document.querySelector('[data-point-picker-empty]').classList.contains('d-none')).toBe(false);
+            expect(document.querySelector('[data-point-picker-map-box]').classList.contains('d-none')).toBe(false);
+        });
+
+        it('« Réinitialiser » on a hand-placed point puts the address\'s point back, as automatic', async () => {
+            const leaflet = stubLeaflet();
+            buildForm({ lat: '50.2', lng: '5.2', manual: '1', locate: true });
+            await load();
+            answer({ success: true, found: true, latitude: 50.125, longitude: 5.187 });
+            leave('Gîte de Han, rue des Grottes 12');
+            await settle();
+            expect(pinOf(leaflet).getLatLng()).toEqual({ lat: 50.2, lng: 5.2 });
+
+            /** @type {HTMLButtonElement} */ (document.querySelector('[data-point-picker-reset-button]')).click();
+            await settle();
+            await tick();
+
+            expect(pinOf(leaflet).getLatLng()).toEqual({ lat: 50.125, lng: 5.187 });
+            expect(value('place-latitude')).toBe('50.125000');
+            expect(document.querySelector('[data-point-picker-automatic]').value).toBe('1');
+            expect(document.querySelector('[data-point-picker-manual]').value).toBe('0');
+            expect(document.querySelector('[data-point-picker-address]').value).toBe('Gîte de Han, rue des Grottes 12');
+            expect(document.querySelector('[data-point-picker-reset]').value).toBe('1');
+            expect(document.querySelector('[data-point-picker-origin]').textContent).toBe('Trouvé depuis l\'adresse');
+
+            // The next address moves it again — it is the address's.
+            answer({ success: true, found: true, latitude: 50.4, longitude: 4.9 });
+            leave('Place du Marché 1, Namur');
+            await settle();
+            expect(pinOf(leaflet).getLatLng()).toEqual({ lat: 50.4, lng: 4.9 });
+        });
+
+        it('« Réinitialiser » on an address the map does not find leaves no pin, and says so', async () => {
+            const leaflet = stubLeaflet();
+            buildForm({ lat: '50.2', lng: '5.2', manual: '1', locate: true });
+            await load();
+            /** @type {HTMLInputElement} */ (document.getElementById('place-address')).value = 'Le pré de Jules';
+            answer({ success: true, found: false, reason: 'not_found' });
+
+            /** @type {HTMLButtonElement} */ (document.querySelector('[data-point-picker-reset-button]')).click();
+            await settle();
+
+            expect(pinOf(leaflet)).toBeUndefined();
+            expect(value('place-latitude')).toBe('');
+            expect(document.querySelector('[data-point-picker-reset]').value).toBe('1');
+            expect(document.querySelector('#place-address-status').textContent).toContain('introuvable');
+        });
+
+        it('a pin placed after « Réinitialiser » is a human\'s again', async () => {
+            const leaflet = stubLeaflet();
+            buildForm({ lat: '50.2', lng: '5.2', manual: '1' });
+            await load();
+            /** @type {HTMLButtonElement} */ (document.querySelector('[data-point-picker-reset-button]')).click();
+
+            leaflet.clickHandler({ latlng: { lat: 50.3, lng: 4.3 } });
+
+            expect(document.querySelector('[data-point-picker-manual]').value).toBe('1');
+            expect(document.querySelector('[data-point-picker-reset]').value).toBe('0');
+        });
+
+        it('« Réinitialiser » pressed twice, or on no point, stays harmless', async () => {
+            const leaflet = stubLeaflet();
+            buildForm();
+            await load();
+            const reset = /** @type {HTMLButtonElement} */ (document.querySelector('[data-point-picker-reset-button]'));
+
+            reset.click();
+            reset.click();
+
+            expect(pinOf(leaflet)).toBeUndefined();
+            expect(value('place-latitude')).toBe('');
+            expect(document.querySelector('[data-point-picker-reset]').value).toBe('1');
         });
     });
 
@@ -478,7 +573,6 @@ describe('point-picker', () => {
                 '/lookup/address?q=G%C3%AEte%20de%20Han%2C%20rue%20des%20Grottes%2012'
             );
             expect(document.querySelector('[data-point-picker-map-box]').classList.contains('d-none')).toBe(false);
-            expect(document.querySelector('[data-point-picker-place]').classList.contains('d-none')).toBe(true);
             expect(addressMarkerOf(leaflet).getLatLng()).toEqual({ lat: 50.125, lng: 5.187 });
             expect(addressMarkerOf(leaflet).options.interactive).toBe(false);
             expect(pinOf(leaflet).getLatLng()).toEqual({ lat: 50.125, lng: 5.187 });
@@ -487,7 +581,7 @@ describe('point-picker', () => {
             expect(value('place-longitude')).toBe('5.187000');
             expect(document.querySelector('[data-point-picker-automatic]').value).toBe('1');
             expect(document.querySelector('[data-point-picker-address]').value).toBe('Gîte de Han, rue des Grottes 12');
-            expect(document.querySelector('[data-point-picker-origin]').textContent).toBe('trouvé depuis l\'adresse');
+            expect(document.querySelector('[data-point-picker-origin]').textContent).toBe('Trouvé depuis l\'adresse');
         });
 
         it('tells the server which address an untouched pin was found for, even before a new lookup answers', async () => {
@@ -580,7 +674,7 @@ describe('point-picker', () => {
             expect(pinOf(leaflet)).toBeUndefined();
             expect(value('place-latitude')).toBe('');
             expect(document.querySelector('[data-point-picker-automatic]').value).toBe('1');
-            expect(document.querySelector('[data-point-picker-place]').classList.contains('d-none')).toBe(false);
+            expect(document.querySelector('[data-point-picker-empty]').classList.contains('d-none')).toBe(false);
         });
 
         it('drops a saved automatic pin when the address changes and the lookup is switched off', async () => {
@@ -663,23 +757,18 @@ describe('point-picker', () => {
             expect(window.ScoutMagicApi.getJson).not.toHaveBeenCalled();
         });
 
-        it('leaves a point the person removed removed, and opens « Placer » on the address', async () => {
+        it('shows the new address with a ring beside a hand-placed pin, never moving the pin', async () => {
             const leaflet = stubLeaflet();
-            buildForm({ lat: '50.72', lng: '4.64', locate: true });
+            buildForm({ lat: '50.72', lng: '4.64', manual: '1', locate: true });
             await load();
-            /** @type {HTMLButtonElement} */ (document.querySelector('[data-point-picker-remove]')).click();
 
             answer(FOUND);
             leave('Gîte de Han, rue des Grottes 12');
             await settle();
 
-            expect(document.querySelector('[data-point-picker-map-box]').classList.contains('d-none')).toBe(true);
-            expect(value('place-latitude')).toBe('');
-            expect(document.querySelector('[data-point-picker-manual]').value).toBe('1');
-
-            /** @type {HTMLButtonElement} */ (document.querySelector('[data-point-picker-place]')).click();
-            expect(leaflet.views.at(-1)).toEqual({ center: [50.125, 5.187], zoom: 15 });
+            expect(pinOf(leaflet).getLatLng()).toEqual({ lat: 50.72, lng: 4.64 });
             expect(addressMarkerOf(leaflet).getLatLng()).toEqual({ lat: 50.125, lng: 5.187 });
+            expect(document.querySelector('[data-point-picker-manual]').value).toBe('1');
         });
     });
 

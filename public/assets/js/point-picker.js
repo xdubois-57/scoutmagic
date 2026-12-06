@@ -13,10 +13,12 @@
 // carpool, a camps place — behaves the same:
 //
 // 1. **The point.** Without JavaScript the page shows two coordinate
-//    fields. With it, they are hidden and a map takes their place: the pin
-//    is dragged, placed with a click or a touch, or removed, and the fields
-//    follow. Touching the pin makes it a human's point, which the module
-//    locks for ever (Core\Geo\GeoPointStore).
+//    fields. With it, a map comes above them — always, before any address
+//    and with no point (#1678) — and both stay: the pin is placed with a
+//    click or a touch, dragged, or typed in the fields, and the two follow
+//    each other. Touching the pin makes it a human's point, which the
+//    module locks (Core\Geo\GeoPointStore) until « Réinitialiser » gives it
+//    back to the address — so does emptying both fields.
 // 2. **The address on the map.** When the page names its address field
 //    (`data-address-field`) — or several, composed into one line
 //    (`data-address-fields`, below) — and a lookup route (`data-locate-url`),
@@ -164,16 +166,15 @@
         if (typeof L === 'undefined' || !window.ScoutMagicMap) {
             return null;
         }
-        var fields = /** @type {HTMLElement|null} */ (box.querySelector('[data-point-picker-fields]'));
         var mapBox = /** @type {HTMLElement|null} */ (box.querySelector('[data-point-picker-map-box]'));
         var mapElement = /** @type {HTMLElement|null} */ (box.querySelector('[data-point-picker-map]'));
-        var placeButton = /** @type {HTMLButtonElement|null} */ (box.querySelector('[data-point-picker-place]'));
-        var removeButton = /** @type {HTMLButtonElement|null} */ (box.querySelector('[data-point-picker-remove]'));
+        var resetButton = /** @type {HTMLButtonElement|null} */ (box.querySelector('[data-point-picker-reset-button]'));
         var automatic = /** @type {HTMLInputElement|null} */ (box.querySelector('[data-point-picker-automatic]'));
         var manualField = /** @type {HTMLInputElement|null} */ (box.querySelector('[data-point-picker-manual]'));
+        var resetField = /** @type {HTMLInputElement|null} */ (box.querySelector('[data-point-picker-reset]'));
         var pointAddress = /** @type {HTMLInputElement|null} */ (box.querySelector('[data-point-picker-address]'));
-        var line = box.querySelector('[data-point-picker-line]');
         var origin = box.querySelector('[data-point-picker-origin]');
+        var empty = box.querySelector('[data-point-picker-empty]');
         var lat = /** @type {HTMLInputElement|null} */ (box.querySelector('[data-point-picker-latitude]'));
         var lng = /** @type {HTMLInputElement|null} */ (box.querySelector('[data-point-picker-longitude]'));
         var addressFields = addressGroups(box);
@@ -182,14 +183,11 @@
             .map(function (id) { return byId(id); })
             .filter(function (field) { return field !== null; }));
         var addressStatus = byId(box.dataset.addressStatus);
-        if (!fields || !mapBox || !mapElement || !placeButton || !removeButton || !lat || !lng) {
+        if (!mapBox || !mapElement || !resetButton || !lat || !lng) {
             return null;
         }
         var latField = lat;
         var lngField = lng;
-        var mapContainer = mapElement;
-        var mapFrame = mapBox;
-        var place = placeButton;
 
         var pinLabel = box.dataset.pinLabel || 'Point sur la carte';
         var addressLabel = box.dataset.addressLabel || 'Adresse';
@@ -211,33 +209,48 @@
 
         var manual = box.dataset.manual === '1';
         var locateUrl = box.dataset.locateUrl || '';
-        /** @type {any} */
-        var map = null;
-        /** @type {any} */
-        var marker = null;
         /** @type {any} the address's fixed marker, never draggable */
         var addressMarker = null;
+        /** @type {any} */
+        var marker = null;
         /** @type {[number, number]|null} */
         var addressPosition = null;
         /** The address an automatic pin was found for. */
         var pinAddress = '';
 
-        fields.classList.add('d-none');
-        var typeButton = /** @type {HTMLButtonElement|null} */ (box.querySelector('[data-point-picker-type]'));
-        if (typeButton) {
-            // The map wants a pointer: the fields stay one keypress away,
-            // for a keyboard, a screen reader, or coordinates copied from
-            // another map.
-            typeButton.classList.remove('d-none');
-            var toggle = typeButton;
-            toggle.addEventListener('click', function () {
-                var open = fields.classList.toggle('d-none') === false;
-                toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-                if (open) {
-                    latField.focus();
-                    latField.select();
-                }
-            });
+        // The map is always there (#1678) — before any address, and with
+        // no point: the map.js fallback view, and no pin until somebody or
+        // the address puts one. The two fields stay under it.
+        mapBox.classList.remove('d-none');
+        var openingLat = typedCoordinate(latField.value);
+        var openingLng = typedCoordinate(lngField.value);
+        var opening = openingLat !== null && openingLng !== null
+            && Math.abs(openingLat) <= 90 && Math.abs(openingLng) <= 180
+            ? /** @type {[number, number]} */ ([openingLat, openingLng])
+            : null;
+        /** @type {any} */
+        var map = window.ScoutMagicMap.create(mapElement, opening ? { center: opening, zoom: 15 } : undefined);
+        if (!map) {
+            mapBox.classList.add('d-none');
+            return null;
+        }
+        map.on('click', function (/** @type {any} */ event) {
+            manual = true;
+            pin([event.latlng.lat, event.latlng.lng]);
+        });
+
+        /**
+         * What the bar under the map says: where the pin came from, or
+         * that there is none — never blocking, a point is not required.
+         */
+        function sayPoint() {
+            if (origin) {
+                origin.textContent = manual ? 'Placé à la main' : 'Trouvé depuis l\'adresse';
+                origin.classList.toggle('d-none', marker === null);
+            }
+            if (empty) {
+                empty.classList.toggle('d-none', marker !== null);
+            }
         }
 
         /**
@@ -252,16 +265,15 @@
             // empty coordinates that the server must not lock.
             fill(automatic, manual ? '0' : '1');
             fill(manualField, manual ? '1' : '0');
+            // A human's pin after « Réinitialiser » is a human's again.
+            if (manual) {
+                fill(resetField, '0');
+            }
             // The address this automatic pin was found for: a form sent
             // before the lookup of a new address answers still carries the
             // old pin, and the server must see it is not the new one.
             fill(pointAddress, manual ? '' : pinAddress);
-            if (line) {
-                line.textContent = latitude === null ? '' : latField.value + ', ' + lngField.value;
-            }
-            if (origin) {
-                origin.textContent = manual ? 'point placé à la main' : 'trouvé depuis l\'adresse';
-            }
+            sayPoint();
         }
 
         /** @param {[number, number]} position */
@@ -281,19 +293,6 @@
                 });
             }
             write(position[0], position[1]);
-        }
-
-        function showMap(/** @type {[number, number]|null} */ center) {
-            mapFrame.classList.remove('d-none');
-            place.classList.add('d-none');
-            if (!map) {
-                map = window.ScoutMagicMap?.create(mapContainer, center ? { center: center, zoom: 15 } : undefined);
-                map.on('click', function (/** @type {any} */ event) {
-                    manual = true;
-                    pin([event.latlng.lat, event.latlng.lng]);
-                });
-            }
-            map.invalidateSize();
         }
 
         /** The address's marker: a fixed ring, unmistakable for the pin. */
@@ -341,17 +340,21 @@
          */
         function placeAddress(position, keepPin) {
             addressPosition = position;
-            if (!marker && manual) {
-                // The point was removed on purpose: the map stays closed,
-                // and « Placer le point » will open on the address.
-                return;
-            }
-            showMap(position);
             markAddress(position);
+            // A hand-placed pin stays where it is: the ring alone shows
+            // where the address is.
             if (!manual && !keepPin) {
                 pin(position);
             }
             frame(position);
+        }
+
+        function dropPin() {
+            if (marker) {
+                marker.remove();
+                marker = null;
+            }
+            write(null, null);
         }
 
         /**
@@ -363,11 +366,7 @@
             if (manual || !marker || query === pinAddress) {
                 return;
             }
-            marker.remove();
-            marker = null;
-            write(null, null);
-            mapFrame.classList.add('d-none');
-            place.classList.remove('d-none');
+            dropPin();
         }
 
         /**
@@ -438,43 +437,56 @@
             placeAddress([data.latitude, data.longitude], keepPin);
         }
 
-        var latitude = typedCoordinate(latField.value);
-        var longitude = typedCoordinate(lngField.value);
-        var malformed = (latField.value.trim() !== '' || lngField.value.trim() !== '')
-            && (latitude === null || longitude === null || Math.abs(latitude) > 90 || Math.abs(longitude) > 180);
+        /**
+         * « Réinitialiser » (#1678): a hand-placed point is abandoned for
+         * the address's. The pin goes, the form says so (`point_reset`,
+         * which the server reads as « lift the manual lock »), and the
+         * address is looked up again: found, its point is the pin, as if
+         * nobody had touched it; not found — or nothing to look up — no
+         * pin, and the module's task tries again after saving. Pressed on
+         * an automatic point, or on none, it does the same: harmless.
+         */
+        function resetPoint() {
+            manual = false;
+            pinAddress = '';
+            fill(resetField, '1');
+            dropPin();
+            void locate();
+        }
+
+        var malformed = (latField.value.trim() !== '' || lngField.value.trim() !== '') && opening === null;
         if (malformed) {
             // A form shown again after the server refused what was typed —
-            // « 50x », half a point: the fields stay open and as they were,
-            // for the person to correct. Read as a number and pinned, the
-            // refused value would be rewritten into one the next save takes.
-            // And it is a person's: no lookup, on opening or later, puts an
+            // « 50x », half a point: the fields stay as they were, for the
+            // person to correct. Read as a number and pinned, the refused
+            // value would be rewritten into one the next save takes. And it
+            // is a person's: no lookup, on opening or later, puts an
             // automatic pin over what they have to correct.
             manual = true;
             fill(automatic, '0');
             fill(manualField, '1');
+            fill(resetField, '0');
             fill(pointAddress, '');
-            fields.classList.remove('d-none');
-            box.querySelector('[data-point-picker-type]')?.setAttribute('aria-expanded', 'true');
-            place.classList.remove('d-none');
-        } else if (latitude !== null && longitude !== null) {
+            sayPoint();
+        } else if (opening) {
             // A form shown again after a refusal says which address its
             // point was found for — perhaps not the one now in the field.
             // Otherwise a saved automatic point belongs to the saved address.
             pinAddress = savedPinAddress(pointAddress, addressFields);
-            showMap([latitude, longitude]);
-            pin([latitude, longitude]);
+            pin(opening);
         } else {
-            place.classList.remove('d-none');
+            sayPoint();
         }
 
         /**
-         * Coordinates typed in the reopened fields: a human's point, placed
-         * on the map as a click would. Half a point waits for the other
-         * half; both emptied is « Retirer ».
+         * Coordinates typed in the fields: a human's point, placed on the
+         * map as a click would. Half a point waits for the other half;
+         * both emptied is « Réinitialiser » — the same request the server
+         * reads from two empty fields without the script.
          */
         function typed() {
             if (latField.value.trim() === '' && lngField.value.trim() === '') {
-                removeButton.click();
+                resetPoint();
                 return;
             }
             // A whole decimal or nothing: « 50x » is not 50. Left as typed,
@@ -487,7 +499,6 @@
                 return;
             }
             manual = true;
-            showMap([typedLat, typedLng]);
             pin([typedLat, typedLng]);
             map.setView([typedLat, typedLng], 15);
         }
@@ -500,6 +511,7 @@
             manual = true;
             fill(automatic, '0');
             fill(manualField, '1');
+            fill(resetField, '0');
             fill(pointAddress, '');
         }
         latField.addEventListener('input', editing);
@@ -507,24 +519,7 @@
         latField.addEventListener('change', typed);
         lngField.addEventListener('change', typed);
 
-        place.addEventListener('click', function () {
-            showMap(addressPosition);
-            if (addressPosition) {
-                markAddress(addressPosition);
-                map.setView(addressPosition, 15);
-            }
-        });
-
-        removeButton.addEventListener('click', function () {
-            if (marker) {
-                marker.remove();
-                marker = null;
-            }
-            manual = true;
-            write(null, null);
-            mapFrame.classList.add('d-none');
-            place.classList.remove('d-none');
-        });
+        resetButton.addEventListener('click', resetPoint);
 
         if (hasAddress) {
             // Asked once the address is left — never per keystroke
@@ -567,9 +562,6 @@
              * size to draw).
              */
             refresh: function () {
-                if (!map) {
-                    return;
-                }
                 map.invalidateSize();
                 // The view the last lookup would have given, had the box
                 // been visible: the address with the pin, or the pin alone.

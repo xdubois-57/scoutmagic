@@ -230,21 +230,101 @@ class PlaceServiceTest extends TestCase
         $this->assertTrue($this->places->findById($place->id)?->coordinatesAreManual);
     }
 
-    /** « Retirer » on an automatic point: a human's « no point », locked so the task does not put it back. */
-    public function testRemovingThePointIsLockedLikePlacingOne(): void
+    /**
+     * Both coordinates emptied by hand on a hand-placed point: a reset
+     * (#1678), never a human's « no point » locked for ever.
+     */
+    public function testEmptyingTheCoordinatesGivesThePointBackToTheAddress(): void
     {
         $place = $this->placeAt('Rue du Tronquoy 4', '5340', 'Mozet', 'Belgique');
-        $this->places->recordGeocoding($place->id, 50.4421, 4.9876, new \DateTimeImmutable());
+        $this->places->setManualCoordinates($place->id, 50.4421, 4.9876);
+        $place = $this->places->findById($place->id);
+        $this->assertNotNull($place);
+
+        $this->service->update($place, $this->form($place, ['latitude' => '', 'longitude' => '']), 42);
+
+        $updated = $this->places->findById($place->id);
+        $this->assertNull($updated?->latitude);
+        $this->assertFalse($updated->coordinatesAreManual);
+        $this->assertNull($updated->geocodedAt, 'back in the geocoding queue');
+        $this->assertSame(
+            'Coordonnées réinitialisées : elles seront cherchées à partir de l\'adresse',
+            $this->coordinatesEntry($place->id)?->summary
+        );
+    }
+
+    /**
+     * The acceptance case of #1678: a hand-placed point saved, then
+     * « Réinitialiser » on the form, which found the address — stored as
+     * automatic; and the next change of address re-geocodes it.
+     */
+    public function testResetStoresTheAddresssPointAndLetsGeocodingMoveItAgain(): void
+    {
+        $place = $this->placeAt('Rue du Tronquoy 4', '5340', 'Mozet', 'Belgique');
+        $this->places->setManualCoordinates($place->id, 50.5, 5.1);
         $place = $this->places->findById($place->id);
         $this->assertNotNull($place);
 
         $this->service->update($place, $this->form($place, [
-            'latitude' => '', 'longitude' => '', 'point_automatic' => '0', 'point_manual' => '1',
+            'latitude' => '50.442100', 'longitude' => '4.987600', 'point_automatic' => '1',
+            'point_address' => 'Rue du Tronquoy 4, 5340 Mozet, Belgique',
+            'point_manual' => '0', 'point_reset' => '1',
+        ]), 42);
+
+        $reset = $this->places->findById($place->id);
+        $this->assertNotNull($reset);
+        $this->assertSame(50.4421, (float) $reset->latitude);
+        $this->assertFalse($reset->coordinatesAreManual);
+        $this->assertSame(
+            'Coordonnées réinitialisées : point trouvé à partir de l\'adresse',
+            $this->coordinatesEntry($place->id)?->summary
+        );
+
+        $this->service->update($reset, $this->form($reset, ['address' => 'Rue du Tronquoy 9']), 42);
+        $moved = $this->places->findById($place->id);
+        $this->assertNull($moved?->geocodedAt, 'the new address is queued');
+        $this->places->recordGeocoding($place->id, 50.443, 4.99, new \DateTimeImmutable());
+        $this->assertSame(50.443, (float) $this->places->findById($place->id)?->latitude);
+    }
+
+    /** « Réinitialiser » with an address that names neither postal code nor city: no point kept. */
+    public function testResetOnAnAddressThatCannotBeLookedUpKeepsNoPoint(): void
+    {
+        $place = $this->placeAt('Le grand pré', '', '', 'Belgique');
+        $this->places->setManualCoordinates($place->id, 50.5, 5.1);
+        $place = $this->places->findById($place->id);
+        $this->assertNotNull($place);
+
+        $this->service->update($place, $this->form($place, [
+            'latitude' => '50.5', 'longitude' => '4.5', 'point_automatic' => '1',
+            'point_address' => 'Le grand pré, Belgique', 'point_reset' => '1',
         ]), 42);
 
         $updated = $this->places->findById($place->id);
         $this->assertNull($updated?->latitude);
-        $this->assertTrue($updated->coordinatesAreManual);
+        $this->assertFalse($updated->coordinatesAreManual);
+    }
+
+    /** A place saved back as it opened — no point, no lock — writes nothing. */
+    public function testAnEmptyPointOnAnEmptyPlaceChangesNothing(): void
+    {
+        $place = $this->placeAt('Rue du Tronquoy 4', '5340', 'Mozet', 'Belgique');
+        $before = $this->audit->page(PlaceService::ENTITY_TYPE, $place->id, 1, 10)->total;
+
+        $this->service->update($place, $this->form($place, ['latitude' => '', 'longitude' => '']), 42);
+
+        $this->assertSame($before, $this->audit->page(PlaceService::ENTITY_TYPE, $place->id, 1, 10)->total);
+    }
+
+    private function coordinatesEntry(int $placeId): ?\Core\Audit\AuditEntry
+    {
+        foreach ($this->audit->page(PlaceService::ENTITY_TYPE, $placeId, 1, 20)->entries as $entry) {
+            if ($entry->fieldKey === 'coordinates') {
+                return $entry;
+            }
+        }
+
+        return null;
     }
 
     /** The saved automatic point posted back untouched writes nothing, and freezes nothing. */
@@ -411,8 +491,8 @@ class PlaceServiceTest extends TestCase
         $this->assertNull($place->geocodedAt);
     }
 
-    /** « Retirer » on a new place: nothing saved to remove, and the task must still find the point. */
-    public function testANewPlaceWhosePinWasRemovedIsNotLocked(): void
+    /** Fields emptied on a new place: nothing saved to reset, and the task must still find the point. */
+    public function testANewPlaceWhosePinWasEmptiedIsNotLocked(): void
     {
         $id = $this->service->create([
             'name' => 'Domaine de Mozet', 'city' => 'Mozet',

@@ -363,6 +363,51 @@ class CampsChiefControllerTest extends TestCase
         $this->assertFalse($place->coordinatesAreManual);
     }
 
+    /** « Réinitialiser » reaches the service through the place form: the saved lock is lifted (#1678). */
+    public function testResetOnThePlaceFormLiftsTheManualLock(): void
+    {
+        $placeId = $this->places->create('Domaine de Mozet', 'Rue du Tronquoy 4', '5340', 'Mozet', 'Belgique', null);
+        $this->places->setManualCoordinates($placeId, 50.5, 5.1);
+
+        $this->controller->updatePlace(
+            new Request('POST', '/chefs/camps/lieux/' . $placeId, [], [
+                '_csrf_token' => CsrfGuard::generateToken(),
+                'place_name' => 'Domaine de Mozet',
+                'address' => 'Rue du Tronquoy 4', 'postal_code' => '5340', 'city' => 'Mozet', 'country' => 'Belgique',
+                'latitude' => '', 'longitude' => '',
+                'point_automatic' => '1', 'point_address' => '', 'point_manual' => '0', 'point_reset' => '1',
+            ], [], []),
+            ['id' => (string) $placeId]
+        );
+
+        $place = $this->places->findById($placeId);
+        $this->assertNull($place?->latitude);
+        $this->assertFalse($place->coordinatesAreManual);
+    }
+
+    /** A refused form after « Réinitialiser » posts the reset again, and shows no human's point. */
+    public function testARefusedPlaceEditKeepsTheReset(): void
+    {
+        $placeId = $this->places->create('Ferme du Bois', null, null, 'Mozet', null, null);
+        $this->places->setManualCoordinates($placeId, 50.5, 5.1);
+
+        $page = $this->controller->updatePlace(
+            new Request('POST', '/chefs/camps/lieux/' . $placeId, [], [
+                '_csrf_token' => CsrfGuard::generateToken(),
+                'place_name' => '',
+                'city' => 'Mozet',
+                'latitude' => '', 'longitude' => '',
+                'point_automatic' => '1', 'point_manual' => '0', 'point_reset' => '1',
+            ], [], []),
+            ['id' => (string) $placeId]
+        )->getBody();
+
+        $this->assertStringContainsString('alert-danger', $page);
+        $this->assertStringContainsString('data-manual="0"', $page);
+        $this->assertStringContainsString('name="point_reset" value="1"', $page);
+        $this->assertStringContainsString('Réinitialiser', $page);
+    }
+
     // ── Past stays are paginated ────────────────────────────────────
 
     // ── The new place's point, on the stay form (#1353) ─────────────

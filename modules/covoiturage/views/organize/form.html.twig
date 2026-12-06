@@ -6,8 +6,8 @@
     <link rel="stylesheet" href="{{ asset('/assets/vendor/leaflet/leaflet.css') }}">
     {# The map's height lives in components.css (.point-picker-map), which
        base.html.twig deliberately does not load. Without this link the map
-       box is zero pixels tall and « Placer le point sur la carte » shows
-       nothing at all (issue #570). #}
+       box is zero pixels tall and the map shows nothing at all (issue
+       #570). #}
     <link rel="stylesheet" href="{{ asset('/assets/css/components.css') }}">
 {% endblock %}
 {#
@@ -22,8 +22,8 @@
 
   The point: the core's point picker (partials/point_picker.html.twig,
   #1353). Without JavaScript, two plain coordinate fields; with it,
-  public/assets/js/point-picker.js turns them into a map with a pin to
-  drag. When the address field is left, the script asks the site's own
+  public/assets/js/point-picker.js puts a map with a pin to drag above
+  them, both always shown (#1678). When the address field is left, the script asks the site's own
   route for the address's point (Core\Geo\AddressLocator, issue #642): the
   map centres on it, a fixed marker shows it, and a pin nobody touched
   moves there. `point_automatic` tells the server such a pin is not a
@@ -124,9 +124,9 @@
         {% if point is null %}
             {% set point_help = 'Facultatif : sans point, le lien de carte ouvrira simplement l\'adresse. Le point est cherché automatiquement depuis l\'adresse ; déplacez l\'épingle quand l\'adresse est imprécise — un pré, une entrée de bois, un gîte isolé.' %}
         {% elseif point_is_manual %}
-            {% set point_help = 'Déplacé à la main : aucune reprise automatique ne le réécrira, même si l\'adresse change.' %}
+            {% set point_help = 'Déplacé à la main : aucune reprise automatique ne le réécrira, même si l\'adresse change — sauf si vous appuyez sur « Réinitialiser », qui revient au point trouvé depuis l\'adresse.' %}
         {% else %}
-            {% set point_help = 'Trouvé depuis l\'adresse. Déplacez l\'épingle si le point est à côté — c\'est fréquent pour un terrain ou une entrée de bois. Le point déplacé est alors figé.' %}
+            {% set point_help = 'Trouvé depuis l\'adresse, souvent de façon approximative. Déplacez l\'épingle si le point est à côté — c\'est fréquent pour un terrain ou une entrée de bois. Le point déplacé est alors figé, jusqu\'à « Réinitialiser ».' %}
         {% endif %}
         {% include 'partials/point_picker.html.twig' with {
             id_prefix: 'carpool',
@@ -135,6 +135,7 @@
             manual: point_is_manual,
             automatic: values.point_automatic|default('0'),
             point_address: values.point_address|default(''),
+            reset: values.point_reset|default('0'),
             address_field: 'carpool-address',
             address_status: 'carpool-address-status',
             locate_url: address_lookup ? '/covoiturage/organiser/adresse' : '',

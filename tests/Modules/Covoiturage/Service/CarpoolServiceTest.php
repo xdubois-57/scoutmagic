@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Covoiturage\Service;
 
+use Core\Geo\GeoPoint;
 use Core\Geo\GeoPointException;
 use Core\Security\Role;
 use Modules\Calendar\Api\CalendarEventLookupInterface;
@@ -644,27 +645,82 @@ final class CarpoolServiceTest extends TestCase
         $this->assertFalse($this->carpools->findById($created)?->pointIsManual);
     }
 
-    public function testAPinRemovedByHandBeforeAnyPointWasSavedIsLockedAsNoPoint(): void
+    public function testEmptiedCoordinatesBeforeAnyPointWasSavedLockNothing(): void
     {
-        // The page placed a pin from the address and the chief clicked
-        // « Retirer » before the first save: the task must not put it back.
-        $removed = ['latitude' => '', 'longitude' => '', 'point_automatic' => '0', 'point_manual' => '1'];
-        $id = $this->service->create($this->input($removed), H::viewer(1, Role::CHIEF));
+        // The chief emptied both fields — or pressed « Réinitialiser » —
+        // before the first save: no « no point » is locked any more
+        // (#1678), the task looks the address up.
+        $emptied = ['latitude' => '', 'longitude' => '', 'point_automatic' => '0', 'point_manual' => '1'];
+        $id = $this->service->create($this->input($emptied), H::viewer(1, Role::CHIEF));
 
         $this->assertNull($this->carpools->findById($id)?->point);
-        $this->assertTrue($this->carpools->findById($id)?->pointIsManual);
-        $this->assertNull($this->carpools->findNextToGeocode());
+        $this->assertFalse($this->carpools->findById($id)?->pointIsManual);
+        $this->assertSame($id, $this->carpools->findNextToGeocode()?->id);
+    }
 
-        // Same on an edit of a carpool the task has not placed yet.
-        $alone = ['event_ids' => [], 'address' => 'Bastogne'];
-        $other = $this->service->create($this->input($alone), H::viewer(1, Role::CHIEF));
-        $carpool = $this->carpools->findById($other);
+    /**
+     * The acceptance case of #1678: a hand-placed point saved, then
+     * « Réinitialiser » with an address the page could not find, then a new
+     * address — the geocoding task may place it again.
+     */
+    public function testResetLiftsTheSavedLockAndLetsTheTaskPlaceThePointAgain(): void
+    {
+        $id = $this->service->create(
+            $this->input(['latitude' => '50.7201', 'longitude' => '4.6412']),
+            H::viewer(1, Role::CHIEF)
+        );
+        $carpool = $this->carpools->findById($id);
         $this->assertNotNull($carpool);
-        $this->assertFalse($carpool->pointIsManual);
-        $this->service->update($carpool, $this->input($alone + $removed), H::viewer(1, Role::CHIEF));
-
-        $this->assertTrue($this->carpools->findById($other)?->pointIsManual);
+        $this->assertTrue($carpool->pointIsManual);
         $this->assertNull($this->carpools->findNextToGeocode());
+
+        $this->service->update(
+            $carpool,
+            $this->input([
+                'latitude' => '', 'longitude' => '', 'point_automatic' => '1',
+                'point_address' => '', 'point_manual' => '0', 'point_reset' => '1',
+            ]),
+            H::viewer(1, Role::CHIEF)
+        );
+        $reset = $this->carpools->findById($id);
+        $this->assertNotNull($reset);
+        $this->assertNull($reset->point);
+        $this->assertFalse($reset->pointIsManual);
+        $this->assertSame($id, $this->carpools->findNextToGeocode()?->id, 'back in the queue');
+
+        // Saved again as it opened — no point, no flag: the lock stays lifted.
+        $this->service->update(
+            $reset,
+            $this->input(['address' => 'Bastogne', 'latitude' => '', 'longitude' => '', 'point_automatic' => '0']),
+            H::viewer(1, Role::CHIEF)
+        );
+        $this->assertFalse($this->carpools->findById($id)?->pointIsManual);
+
+        $this->carpools->points()->recordGeocoding($id, new GeoPoint(50.0, 5.7), new \DateTimeImmutable());
+        $this->assertSame('50.000000, 5.700000', $this->carpools->findById($id)?->point?->line());
+    }
+
+    public function testResetWithTheAddresssPointStoresItAsAutomatic(): void
+    {
+        $id = $this->service->create(
+            $this->input(['latitude' => '50.7201', 'longitude' => '4.6412']),
+            H::viewer(1, Role::CHIEF)
+        );
+        $carpool = $this->carpools->findById($id);
+        $this->assertNotNull($carpool);
+
+        $this->service->update(
+            $carpool,
+            $this->input([
+                'latitude' => '50.100000', 'longitude' => '4.100000', 'point_automatic' => '1',
+                'point_address' => $carpool->address, 'point_manual' => '0', 'point_reset' => '1',
+            ]),
+            H::viewer(1, Role::CHIEF)
+        );
+
+        $after = $this->carpools->findById($id);
+        $this->assertSame('50.100000, 4.100000', $after?->point?->line());
+        $this->assertFalse($after->pointIsManual);
     }
 
     public function testEmptyCoordinatesWithoutTheRemovalLeaveThePointToTheTask(): void
