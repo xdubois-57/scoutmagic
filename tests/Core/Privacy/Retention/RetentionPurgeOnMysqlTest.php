@@ -398,6 +398,32 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
         $this->assertSame(0, $this->countWhere('members', 'id IN (?, ?, ?)', $restored));
     }
 
+    /**
+     * PR #1694 review: a restored record merged, before the replay, with a
+     * member who was never erased resolves to both — the replay must not
+     * erase the one the list does not name, whichever way the merge went.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('mergeDirections')]
+    public function testAReplayNeverErasesAMemberMergedWithTheRestoredRecord(bool $restoredIsAbsorbed): void
+    {
+        $restored = $this->erasedThenRestored('DESK-1');
+        $active = $this->member('DESK-2');
+        [$absorbed, $kept] = $restoredIsAbsorbed ? [$restored, $active] : [$active, $restored];
+        $this->pdo->prepare('UPDATE members SET merged_into_member_id = ? WHERE id = ?')->execute([$kept, $absorbed]);
+
+        $result = (new RetentionPurge($this->purgeContext))->runPass(new \DateTimeImmutable(self::NOW));
+
+        $this->assertSame([0, 1], [$result['replayed'], $result['skipped']]);
+        $this->assertSame(2, $this->countWhere('members', 'id IN (?, ?)', [$restored, $active]), 'Neither record is erased.');
+        $this->assertGreaterThan(0, $this->countWhere('member_years', 'member_id = ?', [$active]), 'The active member keeps her years.');
+    }
+
+    /** @return array<string, array{bool}> */
+    public static function mergeDirections(): array
+    {
+        return ['the restored record was absorbed' => [true], 'the restored record absorbed the other' => [false]];
+    }
+
     /** PR #1694 review: a replayed record refused on every pass does not keep the next ones waiting. */
     public function testAReplayRefusedOnEveryPassDoesNotKeepTheNextOnesWaiting(): void
     {

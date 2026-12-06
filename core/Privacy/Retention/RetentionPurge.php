@@ -93,7 +93,13 @@ class RetentionPurge
         $replay = $log->stillPresent();
         $replayed = 0;
         foreach (self::slice($replay[ErasureLog::KIND_MEMBER], $batch, $replayMemberCursor) as $memberId) {
-            $this->eraseOne($this->resolver->forMember($memberId), $now) ? $replayed++ : $skipped++;
+            // A replay erases the record that was erased, never more: a
+            // restored record merged since with a member who was not
+            // erased resolves to both, and is refused — the merge made it
+            // somebody the list does not name. Checked inside the
+            // erasure's transaction, like the duration's eligibility.
+            $onlyErasedRecords = fn(): bool => $this->isWhollyOnTheErasureList($memberId);
+            $this->eraseOne($this->resolver->forMember($memberId), $now, $onlyErasedRecords) ? $replayed++ : $skipped++;
             $replayMemberCursor = $memberId;
         }
         foreach (self::slice($replay[ErasureLog::KIND_USER_ACCOUNT], $batch, $replayAccountCursor) as $accountId) {
@@ -244,7 +250,19 @@ class RetentionPurge
         );
     }
 
-    /** @param (\Closure(): bool)|null $stillEligible null for a replay: it was erased once, whatever the duration */
+    /** Whether $memberId and every record merged with it are, each, erased records a restore brought back. */
+    private function isWhollyOnTheErasureList(int $memberId): bool
+    {
+        $subject = $this->resolver->forMember($memberId);
+        if ($subject === null) {
+            return false;
+        }
+        $erased = (new ErasureLog($this->pdo))->stillPresent()[ErasureLog::KIND_MEMBER];
+
+        return array_diff($subject->memberIds(), $erased) === [];
+    }
+
+    /** @param (\Closure(): bool)|null $stillEligible null for a replayed account: it was erased once, whatever the duration */
     private function eraseOne(?PrivacySubject $subject, \DateTimeImmutable $now, ?\Closure $stillEligible = null): bool
     {
         if ($subject === null) {
