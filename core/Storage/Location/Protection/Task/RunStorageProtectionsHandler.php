@@ -14,7 +14,9 @@ use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
+use Core\Storage\Location\Backend\Drive\DriveAccessException;
 use Core\Storage\Location\Backend\StorageBackendFactory;
+use Core\Storage\Location\Backend\WebDav\WebDavAccessException;
 use Core\Storage\Location\Protection\ProtectedCopier;
 use Core\Storage\Location\Protection\ProtectionPass;
 use Core\Storage\Location\Protection\ProtectionPassTotals;
@@ -285,8 +287,15 @@ class RunStorageProtectionsHandler implements TaskHandlerInterface
         $parts = [];
         for ($link = $cause; $link !== null && count($parts) < 3; $link = $link->getPrevious()) {
             $message = $link->getMessage();
+            // The two exceptions that CARRY a French sentence by contract
+            // (every message a literal, no object key — see their class
+            // docs) are kept whole: a colon in them is punctuation, and
+            // cutting it would drop the very detail that names the fault.
+            // Anything else is cut at its first colon, where our backends
+            // append the object key.
+            $keepWhole = $link instanceof WebDavAccessException || $link instanceof DriveAccessException;
             $colon = strpos($message, ':');
-            if ($colon !== false) {
+            if ($colon !== false && !$keepWhole) {
                 $message = substr($message, 0, $colon);
             }
             $message = trim($message);

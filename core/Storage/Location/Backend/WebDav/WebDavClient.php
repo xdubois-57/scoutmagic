@@ -430,7 +430,13 @@ final class WebDavClient
                 throw WebDavAccessException::of(
                     'Le partage n\'a pas pu être contacté. Vérifiez l\'adresse, et que son certificat est '
                     . 'valide et reconnu par ce serveur.',
-                    new \RuntimeException($error)
+                    // libcurl's own colon (« SSL certificate problem: unable to
+                    // get local issuer certificate ») is rewritten as a dash:
+                    // the storage-protection journal cuts a cause at its
+                    // first colon to drop an appended object key, and a
+                    // transport error never carries one, so the half that
+                    // names the fault must survive that cut.
+                    new \RuntimeException(str_replace(':', ' —', $error))
                 );
             }
             \assert(is_string($responseBody));

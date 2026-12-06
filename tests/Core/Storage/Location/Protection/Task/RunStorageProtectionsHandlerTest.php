@@ -662,6 +662,27 @@ final class RunStorageProtectionsHandlerTest extends TestCase
         $this->assertStringNotContainsString('marie-dupont', $text);
     }
 
+    /**
+     * A colon inside the fixed French sentence of an access exception is
+     * punctuation, not an appended key: cutting it would drop the detail
+     * (« format inattendu ») that tells the operator what went wrong.
+     */
+    public function testAnAccessExceptionKeepsItsSentenceWholeEvenWithAColon(): void
+    {
+        $text = RunStorageProtectionsHandler::technicalCause(
+            \Core\Storage\Location\Backend\WebDav\WebDavAccessException::of(
+                'La réponse du partage n\'a pas pu être lue : format inattendu.',
+                new \RuntimeException('SSL certificate problem — unable to get local issuer certificate')
+            )
+        );
+
+        $this->assertSame(
+            'La réponse du partage n\'a pas pu être lue : format inattendu. — '
+            . 'SSL certificate problem — unable to get local issuer certificate',
+            $text
+        );
+    }
+
     public function testTheTechnicalCauseIsBoundedAndKeptWholeWhenThereIsNoColon(): void
     {
         $this->assertSame(
