@@ -84,9 +84,11 @@ final class JournalTextRedaction
 
     /**
      * The name of a secret, with what separates it from its value, as in
-     * `name=value`, `name: value` or `"name": "value"`.
+     * `name=value`, `name: value` or `"name": "value"`. The name may follow
+     * an underscore (`DB_PASSWORD=`, `MAILGUN_API_KEY=`) — which `\b` would
+     * refuse — but not a letter or a digit (`mypassword=`).
      */
-    private const SECRET_NAME = '(["\']?\b(?:api[_\-]?key|apikey|x-api-key|access[_\-]?token|refresh[_\-]?token|'
+    private const SECRET_NAME = '(["\']?(?<![A-Za-z0-9])(?:api[_\-]?key|apikey|x-api-key|access[_\-]?token|refresh[_\-]?token|'
         . 'id[_\-]?token|auth[_\-]?token|token|secret|client[_\-]?secret|password|passwd|pwd|passphrase|'
         . 'signature|private[_\-]?key|credentials?)["\']?\s*[:=]\s*)';
 

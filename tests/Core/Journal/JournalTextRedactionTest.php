@@ -274,4 +274,14 @@ final class JournalTextRedactionTest extends TestCase
         $this->assertStringNotContainsString('luc@example.be', $encoded);
         $this->assertSame(1, substr_count($encoded, 'jean@example.be'));
     }
+
+    public function testASecretNamePrefixedWithAnUnderscoreIsStillASecretName(): void
+    {
+        $redacted = JournalTextRedaction::redact('DB_PASSWORD=hunter2 MAILGUN_API_KEY=key-3a9f2b mypassword=visible');
+
+        $this->assertStringNotContainsString('hunter2', $redacted);
+        $this->assertStringNotContainsString('key-3a9f2b', $redacted);
+        $this->assertStringContainsString('DB_PASSWORD=', $redacted);
+        $this->assertStringContainsString('mypassword=visible', $redacted);
+    }
 }
