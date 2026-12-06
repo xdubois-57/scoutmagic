@@ -31,7 +31,8 @@ use Modules\SupportDashboard\Repository\SupportTicketRepository;
  * - **a limit per source address**, counted before any hash, any lookup
  *   and any write — the shape the statistics intake has always had;
  * - **a cap on the journal entries** a refusal writes per source address,
- *   the triage route's rule, so a flood cannot bury a real incident;
+ *   the triage route's rule, so a flood cannot bury a real incident —
+ *   applied by the statistics intake too, under the same counter;
  * - **a global quota on new registrations**, every address together, so
  *   a flood spread over many addresses still cannot mint installations;
  * - **a storage quota on the archives**, global and per installation.

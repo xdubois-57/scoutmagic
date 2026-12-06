@@ -423,6 +423,40 @@ class StatisticsIntakeServiceTest extends TestCase
         $this->assertStringContainsString('rate_limited', (string) $rejections[0]['context']);
     }
 
+    /**
+     * A refusal is journaled up to the cap the three other intake routes
+     * share per source address (issue #1113), and refused past it all the
+     * same: one entry per refused request is what a flood would bury a
+     * real incident under. Another address keeps its own entries.
+     */
+    public function testTheRefusalsOfOneAddressAreJournaledUpToTheSharedCap(): void
+    {
+        $guarded = new StatisticsIntakeService(
+            $this->installations,
+            $this->rateLimits,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)),
+            new JournalService(new JournalRepository($this->pdo)),
+            guard: SupportDashboardTestHelper::intakeGuard($this->pdo)
+        );
+        $rejections = fn(): int => count(array_filter(
+            $this->journalEntries(),
+            static fn(array $entry): bool => $entry['type'] === 'statistics_report_rejected'
+        ));
+
+        for ($i = 0; $i < SupportIntakeGuard::REFUSAL_JOURNAL_LIMIT + 15; $i++) {
+            $result = $guarded->receive($this->payload(), '', '203.0.113.7', true);
+            $this->assertFalse($result->accepted);
+        }
+        $this->assertSame(SupportIntakeGuard::REFUSAL_JOURNAL_LIMIT, $rejections());
+
+        // Refused past the cap all the same, rate-limited ones included.
+        $this->assertSame(429, $guarded->receive($this->payload(), '', '203.0.113.7', true)->statusCode);
+        $this->assertSame(SupportIntakeGuard::REFUSAL_JOURNAL_LIMIT, $rejections());
+
+        $guarded->receive($this->payload(), '', '198.51.100.40', true);
+        $this->assertSame(SupportIntakeGuard::REFUSAL_JOURNAL_LIMIT + 1, $rejections());
+    }
+
     public function testTheRateLimitIsPerSourceAddress(): void
     {
         for ($i = 0; $i < StatisticsIntakeService::RATE_LIMIT_MAX_REQUESTS; $i++) {
