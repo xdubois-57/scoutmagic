@@ -125,4 +125,23 @@ class TabularSpreadsheetTest extends TestCase
             @unlink($path);
         }
     }
+
+    /**
+     * A workbook of several tables (the RGPD register, chantier IT-08):
+     * each added sheet comes after the last, named, filled by the same
+     * rule — every cell text, the formula lookalikes included.
+     */
+    public function testAnAddedSheetFollowsTheSameRules(): void
+    {
+        $spreadsheet = TabularSpreadsheet::buildSpreadsheet(['A'], [['un']], 'Premier');
+        TabularSpreadsheet::addSheet($spreadsheet, ['Valeur'], [['=HYPERLINK("x")'], [null]], 'Deuxième: [x]');
+
+        $this->assertSame(2, $spreadsheet->getSheetCount());
+        $second = $spreadsheet->getSheet(1);
+        $this->assertSame('Deuxième- -x-', $second->getTitle());
+        $this->assertSame([['Valeur'], ['=HYPERLINK("x")'], ['']], $second->toArray(null, false, false, false));
+        $this->assertSame(DataType::TYPE_STRING, $second->getCell('A2')->getDataType());
+        $this->assertSame('A2', $second->getFreezePane());
+        $this->assertSame([['A'], ['un']], $spreadsheet->getSheet(0)->toArray(null, true, true, false));
+    }
 }

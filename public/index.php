@@ -69,6 +69,7 @@ use Core\Http\Controller\ConfigGeneralController;
 use Core\Http\Controller\ConfigModulesController;
 use Core\Http\Controller\BadgeConfigurationController;
 use Core\Http\Controller\BadgeHoldersController;
+use Core\Http\Controller\PrivacyRegisterController;
 use Core\Http\Controller\RgpdConfigController;
 use Core\Http\Controller\FunctionsController;
 use Core\Http\Controller\CookieController;
@@ -6527,6 +6528,22 @@ $router->addRoute(
     'confirm',
     'superadmin'
 );
+// The register of processing activities (RGPD chantier, IT-08): not public,
+// a superadmin's like every page of Configuration > RGPD.
+$router->addRoute(
+    'GET',
+    '/config/rgpd/registre',
+    PrivacyRegisterController::class,
+    'index',
+    'superadmin',
+    ['label' => 'Registre des activités de traitement', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
+        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd']]]
+);
+$router->addRoute('POST', '/config/rgpd/registre/complement', PrivacyRegisterController::class, 'saveComplement', 'superadmin');
+$router->addRoute('POST', '/config/rgpd/registre/traitement', PrivacyRegisterController::class, 'saveProcessing', 'superadmin');
+$router->addRoute('POST', '/config/rgpd/registre/traitement/supprimer', PrivacyRegisterController::class, 'deleteProcessing', 'superadmin');
+$router->addRoute('GET', '/config/rgpd/registre/excel', PrivacyRegisterController::class, 'exportExcel', 'superadmin');
+$router->addRoute('GET', '/config/rgpd/registre/pdf', PrivacyRegisterController::class, 'exportPdf', 'superadmin');
 
 // Staffs
 $router->addRoute(
@@ -14757,6 +14774,25 @@ $rgpdGenerationRunner = new \Core\View\RgpdGenerationRunner(
 $frontController->registerController(
     \Core\Http\Controller\PrivacyRetentionController::class,
     new \Core\Http\Controller\PrivacyRetentionController($twig, $schedulerTaskContext, $settingService)
+);
+// The register of processing activities (RGPD chantier, IT-08): the
+// declarations through the context's privacy orchestrator — the notice's
+// own selection, core and enabled modules —, the controller and the
+// sub-processors through the notice's service, and the unit's own entries,
+// encrypted, in two core tables.
+$frontController->registerController(
+    PrivacyRegisterController::class,
+    new PrivacyRegisterController(
+        $twig,
+        new \Core\Privacy\Register\PrivacyRegisterService(
+            $schedulerTaskContext->privacy(),
+            $rgpdContentService,
+            new \Core\Privacy\Register\RegisterComplementRepository($pdo, $encryptionService),
+            new \Core\Privacy\Register\UnitProcessingRepository($pdo, $encryptionService)
+        ),
+        $journalService,
+        new \Core\Pdf\DocumentPdfService()
+    )
 );
 $frontController->registerController(
     RgpdConfigController::class,

@@ -273,6 +273,16 @@ Le détail de chaque module est dans son propre fichier, `modules/<id>/PRIVACY.m
 
 **Base légale** : Intérêt légitime (organisation de l'unité et communication entre l'équipe d'animation, les familles et les locataires).
 
+### 2.16. Registre des activités de traitement
+
+**Finalité** : Tenir le registre que l'article 30 du RGPD demande au responsable du traitement. Le site y inscrit lui-même ce qu'il traite, à partir de ses propres déclarations ; l'unité y ajoute des compléments à ces traitements et ceux qu'elle mène en dehors du site (un dossier partagé, un fichier papier, un service extérieur). Configuration › RGPD › Registre, réservé aux superadministrateurs ; le registre n'est pas public.
+
+**Données traitées** : Les textes que l'unité y écrit. Ils décrivent des traitements, pas des personnes, mais peuvent nommer quelqu'un (« le classeur tenu par la responsable des camps ») : chacun est donc **chiffré au repos**, n'est jamais recopié dans le journal ni dans un message d'erreur, et n'en sort que par les exports Excel et PDF qu'un superadministrateur télécharge. Le journal note qui a modifié quelle entrée et quels champs, jamais leur contenu.
+
+**Durée** : Tant que l'unité garde l'entrée ; elle la supprime ou la vide elle-même. Le registre est la mémoire de l'unité sur ses traitements : rien ne l'efface automatiquement.
+
+**Base légale** : Obligation légale (article 30 du RGPD).
+
 ## 3. Combien de temps conservons-nous vos données
 
 Conformément au principe de limitation de la conservation (art. 5.1.e RGPD), nous ne conservons vos données personnelles que pendant la durée strictement nécessaire aux finalités pour lesquelles elles ont été collectées, ou lorsque la loi l'impose.

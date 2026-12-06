@@ -147,6 +147,11 @@ final class EncryptedCoreColumnsAreAccountedForTest extends TestCase
             6,
             'section 1.3 « Prise de connaissance de cette politique », and section 3.1 for its retention',
         ],
+        // Chantier RGPD IT-08: the register of processing activities. The
+        // texts the unit types into it describe processings, but may name
+        // somebody, so every one is encrypted; section 2.16 says so.
+        'privacy_register_complements' => [10, 'section 2.16 « Registre des activités de traitement »'],
+        'privacy_register_processings' => [13, 'section 2.16 « Registre des activités de traitement »'],
         // Issue #926: the signature an account keeps for signing documents
         // in any module. The image only — never the stroke's dynamics — and
         // readable by its owner alone; sections 2.1 and 3.1 say so, with its

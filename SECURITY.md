@@ -301,6 +301,10 @@ All fields identifying a natural person are encrypted (AES-256-GCM) as BLOB:
 
 There is no blind index on it: nothing searches these notes, and giving them one would create an exact-match oracle over the most sensitive text on the site for no feature anybody asked for.
 
+### The unit's own register entries
+
+The RGPD register (ARCHITECTURE.md §8.7ter, chantier RGPD IT-08) takes free text from the super admins: complements to a declared processing (`privacy_register_complements`) and the unit's own processings (`privacy_register_processings`). Such a text can name a person (« classeur tenu par … »), so every free-text column is a `BLOB` encrypted under its `table.column` context and read only in `Core\Privacy\Register\RegisterComplementRepository` and `UnitProcessingRepository`. The journal records which entry and which field KEYS changed, never a value; a refusal (`RegisterInputException`) never repeats what was typed. Every route is `superadmin`, the register is never public, and its two exports are downloads sent `private, no-store`.
+
 ### A personal signature is read by its owner, and by nobody else
 
 `user_account_signatures` (ARCHITECTURE.md §8.125, issue #926) holds the image an account keeps for signing documents — the one thing that would let somebody forge a signed document in that person's name. It is a MEDIUMBLOB encrypted under the context `user_account_signature`, decrypted only in `Core\Signature\PersonalSignatureRepository`, and it carries rules beyond the ordinary ones:
@@ -913,6 +917,8 @@ An automatic rollback (and the manual "Restaurer" action) extracts a backup ZIP 
 Values that originate from **unauthenticated public input** — public form answers (`modules/news`, `POST /news/{id}/form/submit` is `role_min: public`) and finance movement labels — are later written into XLSX exports an admin opens in Excel/LibreOffice. A leading `=`, `+`, `-`, or `@` in such a cell is interpreted as a formula (CSV/formula injection).
 
 - **Untrusted cells are written as explicit text**, never as general values: `setCellValueExplicit(..., DataType::TYPE_STRING)` for every attacker-influenceable string column, so a spreadsheet application never evaluates a submitted answer or label as a formula. Genuinely numeric columns (amounts) are written as `TYPE_NUMERIC`, and the one deliberate, code-controlled payment total remains a real formula built from constants — never from user input.
+
+- **The RGPD register export** (`Core\Privacy\Register\PrivacyRegisterSpreadsheet`) holds text typed by the unit; it goes through `Core\Export\TabularSpreadsheet`, and every sheet it adds with `addSheet()` follows the same rule — every cell an explicit string (`PrivacyRegisterSpreadsheetTest` keeps a `=SOMME(A1)` name as text).
 
 ## 24. Non-web entry points
 

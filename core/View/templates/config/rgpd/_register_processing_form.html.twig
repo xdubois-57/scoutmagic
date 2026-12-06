@@ -1,0 +1,46 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+{#
+  The form of one processing the unit performs outside the site
+  (chantier RGPD, IT-08): empty to add one, filled to rewrite it. The
+  fields come from Core\Privacy\Register\UnitProcessing::FIELDS, so the
+  page, the form and the exports list them in one order. The legal basis
+  is a closed choice, placed after the purpose, with no default: a basis
+  is chosen, never inherited from the first option.
+#}
+<form method="post" action="/config/rgpd/registre/traitement" class="mt-2">
+    {{ csrf_field()|raw }}
+    <input type="hidden" name="id" value="{{ processing ? processing.id : '' }}">
+    {% for key, label in processing_fields %}
+        {% include 'partials/form_field.html.twig' with {
+            field_id: field_prefix ~ '-' ~ key,
+            field_name: key,
+            label: label,
+            type: key == 'name' ? 'text' : 'textarea',
+            rows: 2,
+            value: processing ? processing.values[key] : '',
+            maxlength: key == 'name' ? name_max_length : text_max_length,
+            required: key in required_fields,
+            size: 'sm',
+        } only %}
+        {% if key == 'purpose' %}
+            {% set basis_options = [{ value: '', label: 'Choisissez la base légale' }] %}
+            {% for basis in legal_bases %}
+                {% set basis_options = basis_options|merge([{ value: basis.value, label: basis.label ~ ' (' ~ basis.article ~ ')' }]) %}
+            {% endfor %}
+            {% include 'partials/form_field.html.twig' with {
+                field_id: field_prefix ~ '-legal-basis',
+                field_name: 'legal_basis',
+                label: 'Base légale',
+                type: 'select',
+                value: processing and processing.legalBasis ? processing.legalBasis.value : null,
+                options: basis_options,
+                required: true,
+                size: 'sm',
+            } only %}
+        {% endif %}
+    {% endfor %}
+    <button type="submit" class="btn btn-sm btn-primary">{{ submit_label }}</button>
+</form>
