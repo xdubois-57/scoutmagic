@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Tests\Modules\SosStaff\Privacy;
 
 use Core\Privacy\PrivacySubject;
+use Core\Privacy\RetentionUnit;
 use Modules\SosStaff\Privacy\SosStaffPersonalDataProvider;
 use Modules\SosStaff\Privacy\SosStaffProcessingDeclarations;
 use PHPUnit\Framework\Attributes\Group;
@@ -26,6 +27,18 @@ final class SosStaffPrivacyTest extends ModulePrivacyTestCase
             'sos_staff',
             new SosStaffProcessingDeclarations(),
             new SosStaffPersonalDataProvider($this->context)
+        );
+    }
+
+    public function testTheRetentionIsTheYearTheDailyPurgeEnforces(): void
+    {
+        $retention = (new SosStaffProcessingDeclarations())->processingDeclarations()[0]->retention;
+
+        $this->assertTrue($retention->enforced, 'The scheduled task purge_oncall removes them every day (#1681).');
+        $this->assertSame([1, RetentionUnit::Years, null], [$retention->amount(), $retention->unit, $retention->settingKey]);
+        $this->assertSame(
+            'Une garde est supprimée 1 an après sa date, par une tâche quotidienne ; au plus tard avec la fiche du membre.',
+            $retention->describe()
         );
     }
 

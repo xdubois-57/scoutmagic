@@ -13,13 +13,15 @@ use Core\Privacy\LegalBasis;
 use Core\Privacy\ProcessingDeclaration;
 use Core\Privacy\ProcessingDeclarationProvider;
 use Core\Privacy\RetentionRule;
+use Core\Privacy\RetentionUnit;
 
 /**
  * What the SOS Staff d'U module processes (docs/privacy/inventory.md,
- * « sos_staff »). The year-old duties are removed only when an
- * administrator saves a month (`OnCallService::cleanupOlderThanOneYear()`,
- * called by the admin controller, no task): the rule says « not enforced »
- * rather than promise a purge that may never run.
+ * « sos_staff »). The duties older than a year are removed every day by
+ * the scheduled task `purge_oncall` (`Task\PurgeOnCallHandler`, issue
+ * #1681, which calls `OnCallService::cleanupOlderThanOneYear()`), and
+ * again whenever an administrator saves a month. The year is a constant
+ * of that method, not a setting: the rule is a fixed, enforced one.
  */
 final class SosStaffProcessingDeclarations implements ProcessingDeclarationProvider
 {
@@ -48,10 +50,11 @@ final class SosStaffProcessingDeclarations implements ProcessingDeclarationProvi
                 'Le Staff d\'unité, qui planifie les gardes ; Desk pour le numéro de GSM',
                 ['Le Staff d\'unité'],
                 [LegalBasis::LegitimateInterest],
-                RetentionRule::described(
-                    'Les gardes de plus d\'un an sont supprimées quand le Staff d\'unité enregistre un nouveau mois ; '
-                        . 'au plus tard avec la fiche du membre.',
-                    false
+                RetentionRule::fixed(
+                    1,
+                    RetentionUnit::Years,
+                    'Une garde est supprimée {duration} après sa date, par une tâche quotidienne ; au plus tard avec la fiche '
+                        . 'du membre.'
                 )
             ),
         ];
