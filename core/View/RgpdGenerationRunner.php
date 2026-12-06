@@ -169,13 +169,19 @@ class RgpdGenerationRunner
         try {
             $content = ($this->rgpdContentService)()->generateWithAi($prompt);
 
-            $this->settingService->setInternal('rgpd_generation_mode', 'ai');
-            $this->settingService->setInternal('rgpd_custom_prompt', $prompt);
-            // `modifiedBy` is an int on purpose: the content table records
-            // WHO last wrote a block. A background run has the account that
-            // asked for it, and 0 stands for « the site itself » on the one
-            // path where nobody did (a task re-queued with no requester).
-            $this->editableContentService->set('rgpd.text', $content, 'rich_text', $userAccountId ?? 0);
+            // Mode, prompt and text in one transaction (chantier RGPD,
+            // IT-06): a page reading between two of these writes would
+            // archive the « ai » mode over the previous text as a version.
+            $this->settingService->transactionally(function () use ($content, $prompt, $userAccountId): void {
+                $this->settingService->setInternal('rgpd_generation_mode', 'ai');
+                $this->settingService->setInternal('rgpd_custom_prompt', $prompt);
+                // `modifiedBy` is an int on purpose: the content table
+                // records WHO last wrote a block. A background run has the
+                // account that asked for it, and 0 stands for « the site
+                // itself » on the one path where nobody did (a task
+                // re-queued with no requester).
+                $this->editableContentService->set('rgpd.text', $content, 'rich_text', $userAccountId ?? 0);
+            });
 
             $this->storeOutcome(['status' => 'done', 'content' => $content]);
             $this->journalService->log(

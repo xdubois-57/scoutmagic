@@ -21,13 +21,14 @@ class EditableContentRepository
      *     content_value: ?string,
      *     module_id: ?string,
      *     text_page_id: ?int,
-     *     modified_at: string
+     *     modified_at: string,
+     *     modified_by: ?int
      * }|null
      */
     public function findByKey(string $key): ?array
     {
         $stmt = $this->pdo->prepare(
-            'SELECT content_key, content_type, content_value, module_id, text_page_id, modified_at '
+            'SELECT content_key, content_type, content_value, module_id, text_page_id, modified_at, modified_by '
                 . 'FROM editable_contents WHERE content_key = ?'
         );
         $stmt->execute([$key]);

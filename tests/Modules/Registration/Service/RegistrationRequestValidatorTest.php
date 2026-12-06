@@ -51,7 +51,7 @@ class RegistrationRequestValidatorTest extends TestCase
             'Genre invalide.',
             'Date de naissance invalide.',
             'Adresse email invalide.',
-            'Merci d\'accepter la politique de confidentialité.',
+            'Merci d\'indiquer que vous avez pris connaissance de la politique de protection des données.',
             'Merci d\'indiquer si cette personne fait ou a fait partie d\'une autre unité Les Scouts.',
             'Un des champs dépasse la longueur autorisée.',
         ], RegistrationRequestValidator::formMessages($violations));

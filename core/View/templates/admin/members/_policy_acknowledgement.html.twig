@@ -1,0 +1,19 @@
+{# The body of the « Protection des données » card of a member's page
+   (chantier RGPD, IT-06). `acknowledgement` is the latest acknowledgement of
+   the privacy policy by one of the member's addresses, or null. #}
+{% if acknowledgement %}
+    <p class="mb-1">
+        Dernière prise de connaissance de la politique de protection des données :
+        <strong>{{ acknowledgement.acknowledged_at|datetime_fr }}</strong>,
+        avec l'adresse {{ acknowledgement.address }}.
+    </p>
+    <p class="mb-0 small">
+        Version lue :
+        <a href="/rgpd/{{ acknowledgement.version|url_encode }}" target="_blank" rel="noopener">{{ acknowledgement.version }}</a>
+    </p>
+{% else %}
+    <p class="text-body-secondary mb-0">
+        Aucune prise de connaissance de la politique de protection des données n'est enregistrée pour les
+        adresses de ce membre.
+    </p>
+{% endif %}

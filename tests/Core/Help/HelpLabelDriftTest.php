@@ -45,7 +45,7 @@ use PHPUnit\Framework\TestCase;
  * more careful than a grep:
  *
  * 1. **A tag splits a label.** The login page writes
- *    `J'accepte la <a …>politique de protection des données</a>`, so the
+ *    `J'ai pris connaissance de la <a …>politique de protection des données</a>`, so the
  *    citation only exists once the tags are removed.
  * 2. **A label lives in an attribute.** « Mois précédent » is an
  *    `aria-label` and nothing else — removing the tag removes it.

@@ -445,7 +445,7 @@ class PublicRegistrationController extends AbstractController
      * The rules are the module's (Service\RegistrationRequestValidator),
      * shared with the import of an old site's requests; the sentences are
      * this form's own, and so are its two extra questions — the privacy
-     * policy accepted here, and an answer about a previous unit, which
+     * policy acknowledged here, and an answer about a previous unit, which
      * this form always asks.
      *
      * @param array<string, ?string> $fields
@@ -455,7 +455,7 @@ class PublicRegistrationController extends AbstractController
     {
         return RegistrationRequestValidator::formMessages((new RegistrationRequestValidator())->violations(
             $fields,
-            $request->getBody('rgpd_accepted') !== null,
+            $request->getBody('policy_acknowledged') !== null,
             true
         ));
     }

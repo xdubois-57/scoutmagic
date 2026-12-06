@@ -165,4 +165,46 @@ class RgpdGenerationRunnerTest extends TestCase
 
         $this->assertTrue($fresh->isRunning());
     }
+
+    /**
+     * The mode and the text are one write (chantier RGPD, IT-06, review of
+     * #1708): a page reading between them would archive the « ai » mode
+     * over the previous text as a version of its own. A text that cannot
+     * be stored leaves the mode and the prompt as they were; one that is
+     * stored brings them along.
+     */
+    public function testTheModeIsWrittenOnlyWithTheText(): void
+    {
+        $content = $this->createStub(RgpdContentService::class);
+        $content->method('generateWithAi')->willReturn('<h2>Politique</h2>');
+
+        $failing = $this->createStub(EditableContentService::class);
+        $failing->method('set')->willThrowException(new \RuntimeException('disque plein'));
+        $this->runnerWith($content, $failing)->runInBackground('Nos outils.', 7);
+
+        $this->settings->clearCache();
+        $this->assertSame(
+            ['default', ''],
+            [$this->settings->get('rgpd_generation_mode'), $this->settings->get('rgpd_custom_prompt')]
+        );
+
+        $this->runnerWith($content, $this->createStub(EditableContentService::class))->runInBackground('Nos outils.', 7);
+
+        $this->settings->clearCache();
+        $this->assertSame(
+            ['ai', 'Nos outils.'],
+            [$this->settings->get('rgpd_generation_mode'), $this->settings->get('rgpd_custom_prompt')]
+        );
+    }
+
+    private function runnerWith(RgpdContentService $content, EditableContentService $editable): RgpdGenerationRunner
+    {
+        return new RgpdGenerationRunner(
+            fn (): RgpdContentService => $content,
+            $this->settings,
+            $this->scheduler,
+            $editable,
+            new JournalService(new JournalRepository($this->pdo))
+        );
+    }
 }

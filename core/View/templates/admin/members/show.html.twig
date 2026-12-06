@@ -435,6 +435,22 @@
                 </section>
             {% endif %}
 
+            {# « Protection des données » (chantier RGPD, IT-06): the last time
+               one of the member's addresses took note of the privacy policy,
+               and the version read, linked to that very text. One line and no
+               « à jour / en retard » state, by decision of the roadmap. #}
+            {% if policy_acknowledgement.shown|default(false) %}
+                <section class="card mb-3" data-policy-acknowledgement>
+                    <div class="card-header d-flex align-items-center gap-2">
+                        <i class="bi bi-shield-check" aria-hidden="true"></i>
+                        <h2 class="h6 mb-0">Protection des données</h2>
+                    </div>
+                    <div class="card-body">
+                        {% include 'admin/members/_policy_acknowledgement.html.twig' with { acknowledgement: policy_acknowledgement.latest } only %}
+                    </div>
+                </section>
+            {% endif %}
+
             {# Parcours de formation — alimenté par
                Core\Module\FormationPathProvider, que le module leadership
                implémente. Sur la page du membre lui-même ce bloc est

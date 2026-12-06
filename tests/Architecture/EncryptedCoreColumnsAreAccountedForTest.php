@@ -139,6 +139,14 @@ final class EncryptedCoreColumnsAreAccountedForTest extends TestCase
         // account to its passkeys, no more about the person than the
         // passkeys already say — nothing for the documentation to add.
         'user_accounts' => [18, 'the document\'s opening sections (a member\'s or a leader\'s account)'],
+        // Chantier RGPD IT-06: which version of the privacy policy an
+        // address took note of when its session opened. The address is the
+        // one encrypted column; section 1.3 says what is kept and why,
+        // section 3.1 for how long.
+        'privacy_policy_acknowledgements' => [
+            6,
+            'section 1.3 « Prise de connaissance de cette politique », and section 3.1 for its retention',
+        ],
         // Issue #926: the signature an account keeps for signing documents
         // in any module. The image only — never the stroke's dynamics — and
         // readable by its owner alone; sections 2.1 and 3.1 say so, with its

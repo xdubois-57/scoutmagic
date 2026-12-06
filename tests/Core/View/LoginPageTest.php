@@ -101,10 +101,43 @@ class LoginPageTest extends TestCase
         // Module addendum: one checkbox per tab, each placed inside its own
         // login box just above that tab's submit button — not a single
         // shared checkbox outside the boxes.
-        $this->assertStringContainsString('id="rgpd-consent-checkbox-magic-link"', $html);
-        $this->assertStringContainsString('id="rgpd-consent-checkbox-password"', $html);
-        $this->assertStringContainsString('id="rgpd-consent-checkbox-passkey"', $html);
+        $this->assertStringContainsString('id="policy-acknowledged-checkbox-magic-link"', $html);
+        $this->assertStringContainsString('id="policy-acknowledged-checkbox-password"', $html);
+        $this->assertStringContainsString('id="policy-acknowledged-checkbox-passkey"', $html);
         $this->assertStringContainsString('href="/rgpd"', $html);
+    }
+
+    /**
+     * The box is an acknowledgement, not a consent (chantier RGPD, IT-06):
+     * « J'ai pris connaissance de… », three times, each carrying the version
+     * of the policy the page shows — what the session records. A page that
+     * could not read the version still renders a box that counts.
+     */
+    public function testEachBoxSaysItWasReadAndCarriesTheVersionShown(): void
+    {
+        $html = $this->twig->render('auth/login.html.twig', [
+            'csrf_token' => 'test_token',
+            'default_login_method' => 'magic-link',
+            'policy_version' => 'abcdef012345',
+        ]);
+
+        $this->assertSame(3, substr_count($html, 'value="abcdef012345"'));
+        $this->assertStringNotContainsString('J\'accepte', $html);
+        // The link opens the version the box carries, not whatever /rgpd
+        // shows by the time it is opened (review of #1708) — still in the
+        // document reader of the installed app.
+        $this->assertSame(3, substr_count(
+            $html,
+            'J\'ai pris connaissance de la <a href="/rgpd/abcdef012345" target="_blank" rel="noopener" '
+                . 'data-document-reader="Protection des données">'
+        ));
+
+        $withoutVersion = $this->twig->render('auth/login.html.twig', [
+            'csrf_token' => 'test_token',
+            'default_login_method' => 'magic-link',
+        ]);
+        $this->assertSame(3, preg_match_all('/id="policy-acknowledged-checkbox-[a-z-]+" value="1"/', $withoutVersion));
+        $this->assertSame(3, substr_count($withoutVersion, 'J\'ai pris connaissance de la <a href="/rgpd" '));
     }
 
     public function testPasswordTabIsPreselectedWhenDefaultLoginMethodIsPassword(): void

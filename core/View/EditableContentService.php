@@ -196,6 +196,17 @@ class EditableContentService
     }
 
     /**
+     * The account that last saved this key, or null — none recorded, or
+     * one since deleted (`fk_editable_modified_by` sets it to NULL).
+     */
+    public function getLastModifiedBy(string $key): ?int
+    {
+        $modifiedBy = (int) ($this->findRow($key)['modified_by'] ?? 0);
+
+        return $modifiedBy > 0 ? $modifiedBy : null;
+    }
+
+    /**
      * @return array<string, mixed>|null
      */
     private function findRow(string $key): ?array

@@ -15,6 +15,10 @@ use Core\Import\MemberYearRepository;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
+use Core\Privacy\Policy\PolicyAcknowledgementRepository;
+use Core\Privacy\Policy\PrivacyPolicyVersion;
+use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
+use Core\Privacy\PrivacyPolicyService;
 use Core\Member\MemberEmailRepository;
 use Core\ScoutYear\AuthorizationYearService;
 use Core\ScoutYear\ScoutYearResolver;
@@ -30,6 +34,9 @@ use Core\Security\RoleResolver;
 use Core\Security\UserAccountRepository;
 use Core\Security\WebAuthnCredentialRepository;
 use Core\Security\WebAuthnService;
+use Core\View\EditableContentRepository;
+use Core\View\EditableContentService;
+use Core\View\RgpdContentService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -61,6 +68,7 @@ class LoginJournalTest extends TestCase
     private const FORMER = 'ancien@test.com';
     private const PASSWORD = 'Un mot de passe solide 42';
     private const AUTHENTICATION_FAILED = ['success' => false, 'error' => 'L\'authentification a échoué.'];
+    private const POLICY_IN_FORCE = '<p>La politique en vigueur.</p>';
     private const NO_ACTIVE_MEMBER = 'Aucun membre actif n\'est associé à cette adresse email. '
         . 'Contactez un(e) responsable de l\'unité.';
 
@@ -159,6 +167,19 @@ class LoginJournalTest extends TestCase
         );
         $this->controller->setPasswordAuth($passwordAuth);
         $this->controller->setWebAuthnService($webAuthn);
+
+        // The privacy policy in force is a fixed notice here; the box's
+        // version is recorded when the session opens (chantier RGPD, IT-06).
+        $notice = $this->createStub(RgpdContentService::class);
+        $notice->method('getDefaultContent')->willReturn(self::POLICY_IN_FORCE);
+        $this->controller->setPrivacyPolicy(new PrivacyPolicyService(
+            new SettingService(new SettingRepository($this->pdo)),
+            new EditableContentService(new EditableContentRepository($this->pdo)),
+            $notice,
+            new PrivacyPolicyVersionRepository($this->pdo),
+            new PolicyAcknowledgementRepository($this->pdo, $this->encryption),
+            $journal
+        ));
     }
 
     protected function tearDown(): void
@@ -448,7 +469,7 @@ class LoginJournalTest extends TestCase
             'user_not_verified' => $this->assertion($key, signCount: 6, flags: "\x01"),
             'no_challenge' => $this->assertion($key, signCount: 6, storeChallenge: false),
             'expired' => $this->assertion($key, signCount: 6, issuedAt: time() - WebAuthnService::CHALLENGE_TTL_SECONDS - 1),
-            'malformed' => ['rawId' => 7, 'response' => 'abc', 'rgpd_consent' => true],
+            'malformed' => ['rawId' => 7, 'response' => 'abc', 'policy_acknowledged' => true],
         };
 
         $response = $this->passkeyLogin($body);
@@ -533,8 +554,163 @@ class LoginJournalTest extends TestCase
     }
 
     // ---------------------------------------------------------------
+    // The privacy policy's acknowledgement (chantier RGPD, IT-06)
+    // ---------------------------------------------------------------
+
+    /**
+     * The box carries the version the page showed; a stale one blocks
+     * nothing and is what is recorded, when the session opens — with the
+     * account, the address (encrypted, under the core's `email` index) and
+     * the time. No journal line: the table holds it.
+     */
+    public function testAPasswordLoginRecordsTheVersionTheBoxCarriedEvenAStaleOne(): void
+    {
+        $stale = $this->archiveOlderVersion();
+
+        $answer = $this->json($this->passwordLogin(self::MEMBER, $stale));
+
+        $this->assertSame(['success' => true, 'redirect' => '/'], $answer);
+        $this->assertSame([[$this->memberAccountId, self::MEMBER, $stale]], $this->acknowledgements());
+        $this->assertSame(
+            ['login_success'],
+            $this->pdo->query("SELECT event_type FROM event_log WHERE event_type <> 'privacy_policy_version_created'")
+                ->fetchAll(\PDO::FETCH_COLUMN),
+            'one line for the login, none for the acknowledgement'
+        );
+        $this->assertNoAddressInTheJournal();
+    }
+
+    /** A box from a page older than the versions (« true », « 1 ») stands for the version in force. */
+    public function testAPasskeyLoginWithABoxThatNamesNoVersionRecordsTheVersionInForce(): void
+    {
+        $key = $this->registerPasskey($this->memberAccountId);
+
+        $this->json($this->passkeyLogin($this->assertion($key, signCount: 1)));
+
+        $this->assertSame([[$this->memberAccountId, self::MEMBER, $this->versionInForce()]], $this->acknowledgements());
+    }
+
+    /** Nor can a forged version that names none be recorded: the version in force is. */
+    public function testAVersionThatDoesNotExistIsRecordedAsTheVersionInForce(): void
+    {
+        $this->json($this->passwordLogin(self::MEMBER, '0123456789ab'));
+
+        $this->assertSame([[$this->memberAccountId, self::MEMBER, $this->versionInForce()]], $this->acknowledgements());
+    }
+
+    /**
+     * For a magic link, the version travels in the link's row: nothing is
+     * recorded when the link is asked for, nor when it is confirmed in
+     * another browser, but when the window that asked opens its session.
+     */
+    public function testAMagicLinkCarriesTheVersionInItsRowUntilThePollOpensTheSession(): void
+    {
+        $stale = $this->archiveOlderVersion();
+        $id = $this->requestLink(self::MEMBER, $stale);
+        $requestingSession = $_SESSION;
+
+        $this->assertSame($stale, $this->pdo->query('SELECT policy_version FROM magic_links WHERE id = ' . $id)->fetchColumn());
+        $_SESSION = [];
+        $this->confirm($id, $this->matchCode);
+        $this->assertSame([], $this->acknowledgements(), 'confirming is not opening a session');
+
+        $_SESSION = $requestingSession;
+        $this->assertTrue($this->poll($id));
+
+        $this->assertSame([[$this->memberAccountId, self::MEMBER, $stale]], $this->acknowledgements());
+    }
+
+    /** Confirmed in the session that asked, the button opens the session and records it, once. */
+    public function testAMagicLinkConfirmedInTheSessionThatAskedRecordsOnce(): void
+    {
+        $id = $this->requestLink(self::MEMBER);
+
+        $this->confirm($id, null);
+        $this->poll($id);
+
+        $this->assertSame([[$this->memberAccountId, self::MEMBER, $this->versionInForce()]], $this->acknowledgements());
+    }
+
+    /** A refused login opens no session, and records no acknowledgement. */
+    public function testARefusedLoginRecordsNothing(): void
+    {
+        $this->passwordLogin(self::FORMER);
+        $id = $this->requestLink(self::FORMER);
+        $this->confirm($id, null);
+
+        $this->assertSame([], $this->acknowledgements());
+    }
+
+    /** Without the box, nothing is attempted, by any method. */
+    public function testWithoutTheBoxEveryMethodIsRefusedBeforeAnythingElse(): void
+    {
+        $key = $this->registerPasskey($this->memberAccountId);
+        $assertion = $this->assertion($key, signCount: 1);
+        unset($assertion['policy_acknowledged']);
+
+        foreach ([
+            $this->passwordLogin(self::MEMBER, false),
+            $this->passkeyLogin($assertion),
+            $this->controller->requestMagicLink(new Request('POST', '/login/magic-link', [], [
+                'email' => self::MEMBER,
+                '_csrf_token' => CsrfGuard::generateToken(),
+            ], [], []), []),
+        ] as $response) {
+            $this->assertSame(
+                ['success' => false, 'error' => AuthController::POLICY_NOT_ACKNOWLEDGED],
+                $this->json($response)
+            );
+        }
+        $this->assertFalse(AuthSession::isAuthenticated());
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM magic_links')->fetchColumn());
+    }
+
+    /** Best-effort, like the journal: a login stands when its acknowledgement cannot be written. */
+    public function testALoginStandsWhenItsAcknowledgementCannotBeWritten(): void
+    {
+        $this->pdo->exec('DROP TABLE privacy_policy_acknowledgements');
+
+        $this->assertSame(['success' => true, 'redirect' => '/'], $this->json($this->passwordLogin(self::MEMBER)));
+        $this->assertTrue(AuthSession::isAuthenticated());
+    }
+
+    // ---------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------
+
+    /** An earlier text of the policy, archived a year ago; its version. */
+    private function archiveOlderVersion(): string
+    {
+        $version = PrivacyPolicyVersion::of('<p>Une ancienne politique.</p>', new \DateTimeImmutable('-1 year'));
+        (new PrivacyPolicyVersionRepository($this->pdo))->insert($version);
+
+        return $version->version;
+    }
+
+    private function versionInForce(): string
+    {
+        return PrivacyPolicyVersion::versionOf(PrivacyPolicyVersion::hashOf(self::POLICY_IN_FORCE));
+    }
+
+    /** @return list<array{int|null, string, string}> account, address, version — oldest first */
+    private function acknowledgements(): array
+    {
+        $rows = $this->pdo->query(
+            'SELECT user_account_id, email_encrypted, email_blind_index, policy_version
+             FROM privacy_policy_acknowledgements ORDER BY id'
+        )->fetchAll(\PDO::FETCH_ASSOC);
+
+        return array_map(function (array $row): array {
+            $email = $this->encryption->decrypt((string) $row['email_encrypted'], PolicyAcknowledgementRepository::EMAIL_CONTEXT);
+            $this->assertSame($this->encryption->blindIndex($email, 'email'), $row['email_blind_index']);
+
+            return [
+                $row['user_account_id'] === null ? null : (int) $row['user_account_id'],
+                $email,
+                (string) $row['policy_version'],
+            ];
+        }, $rows);
+    }
 
     /**
      * Every line of $eventType, oldest first, as [context[$key], account id].
@@ -584,19 +760,19 @@ class LoginJournalTest extends TestCase
         return $body;
     }
 
-    private function passwordRequest(string $email, string $password): Request
+    private function passwordRequest(string $email, string $password, string|bool $policy = true): Request
     {
         return new RequestWithInput('POST', '/login/password', [], [], [], [], (string) json_encode([
             'email' => $email,
             'password' => $password,
             '_csrf_token' => CsrfGuard::generateToken(),
-            'rgpd_consent' => true,
+            'policy_acknowledged' => $policy,
         ]));
     }
 
-    private function passwordLogin(string $email): Response
+    private function passwordLogin(string $email, string|bool $policy = true): Response
     {
-        return $this->controller->loginWithPassword($this->passwordRequest($email, self::PASSWORD), []);
+        return $this->controller->loginWithPassword($this->passwordRequest($email, self::PASSWORD, $policy), []);
     }
 
     /** @param array<string, mixed> $body */
@@ -676,7 +852,7 @@ class LoginJournalTest extends TestCase
                 'authenticatorData' => self::b64url($authenticatorData),
                 'signature' => self::b64url($signature),
             ],
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ];
     }
 
@@ -685,14 +861,14 @@ class LoginJournalTest extends TestCase
         return rtrim(strtr(base64_encode($bytes), '+/', '-_'), '=');
     }
 
-    private function requestLink(string $email): int
+    private function requestLink(string $email, string $policy = '1'): int
     {
         $this->sentMail = null;
         $response = $this->controller->requestMagicLink(
             new Request('POST', '/login/magic-link', [], [
                 'email' => $email,
                 '_csrf_token' => CsrfGuard::generateToken(),
-                'rgpd_consent' => '1',
+                'policy_acknowledged' => $policy,
             ], [], []),
             []
         );

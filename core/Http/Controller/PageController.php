@@ -9,7 +9,6 @@ declare(strict_types=1);
 namespace Core\Http\Controller;
 
 use Core\Config\ScoutYearService;
-use Core\Config\SettingService;
 use Core\Cookie\CookieConsentService;
 use Core\ExternalSource\ExternalSources;
 use Core\Http\Request;
@@ -22,10 +21,9 @@ use Core\Module\HomePaymentDueProvider;
 use Core\Module\HomeNewsProvider;
 use Core\Module\HookRegistry;
 use Core\Module\SectionResponsableProvider;
+use Core\Privacy\Policy\PrivacyPolicyVersion;
+use Core\Privacy\PrivacyPolicyService;
 use Core\Security\AuthSession;
-use Core\Service\DateInput;
-use Core\View\EditableContentService;
-use Core\View\RgpdContentService;
 use Core\View\SectionRepository;
 use Twig\Environment;
 
@@ -44,10 +42,8 @@ class PageController extends AbstractController
      */
     public function __construct(
         protected Environment $twig,
-        private EditableContentService $editableContentService,
         private SectionRepository $sectionRepository,
-        private SettingService $settingService,
-        private RgpdContentService $rgpdContentService,
+        private PrivacyPolicyService $privacyPolicy,
         private SectionService $sectionService,
         private UnitStaffSectionService $unitStaffSectionService,
         private ScoutYearService $scoutYearService,
@@ -171,48 +167,49 @@ class PageController extends AbstractController
     }
 
     /**
-     * GET /rgpd — GDPR page.
+     * GET /rgpd — the privacy policy in force (chantier RGPD, IT-06): read
+     * through PrivacyPolicyService, archived on this read if it is new,
+     * dated by its version.
      *
      * @param array<string, string> $params
      */
     public function rgpd(Request $request, array $params): Response
     {
-        $mode = $this->settingService->get('rgpd_generation_mode', null, 'default');
+        return $this->renderPolicy($this->privacyPolicy->current(), false);
+    }
 
-        if ($mode === 'default') {
-            $content = $this->rgpdContentService->getDefaultContent();
-            $lastUpdated = $this->rgpdContentService->getDefaultContentLastModified();
-        } else {
-            $content = $this->editableContentService->get('rgpd.text', '');
-            if ($content === '') {
-                $content = $this->rgpdContentService->getDefaultContent();
-                $lastUpdated = $this->rgpdContentService->getDefaultContentLastModified();
-            } else {
-                // Get the last real content-change timestamp from
-                // editable_contents — a naive DATETIME on the application
-                // clock like every other one (Core\Config\AppClock), so it
-                // is parsed under the default timezone, not forced to UTC.
-                $lastUpdatedRaw = $this->editableContentService->getLastUpdated('rgpd.text');
-                $lastUpdated = DateInput::fromStorage($lastUpdatedRaw)
-                    ?? $this->rgpdContentService->getDefaultContentLastModified();
-            }
+    /**
+     * GET /rgpd/{version} — one archived version of the privacy policy,
+     * the one in force included: a member's page links to the version they
+     * took note of. 404 for a version that does not exist. Only a version
+     * that is no longer in force says so, with a link to the current one.
+     *
+     * @param array<string, string> $params
+     */
+    public function rgpdVersion(Request $request, array $params): Response
+    {
+        $version = $this->privacyPolicy->find((string) ($params['version'] ?? ''));
+        if ($version === null) {
+            return $this->notFound();
         }
 
-        // No zone suffix: the site runs on Belgian time and every other
-        // date it renders is Belgian wall-clock, unlabelled. A "UTC" here
-        // (which is what this said while the whole app ran on UTC) would
-        // now be both inconsistent and, after the clock change, wrong.
-        $lastUpdated = $lastUpdated->format('d/m/Y H:i');
+        // Compared on the hash of the live text, never through current():
+        // serving an archive must not depend on archiving another text.
+        return $this->renderPolicy($version, !$this->privacyPolicy->isInForce($version));
+    }
 
-        // Inject the date into the content
-        $content = str_replace(
-            '<span id="rgpd-last-updated">Date de publication</span>',
-            '<span id="rgpd-last-updated">' . $lastUpdated . '</span>',
-            $content
-        );
-
+    /**
+     * @param bool $superseded whether $shown is no longer the version in
+     *        force — the page then says so
+     */
+    private function renderPolicy(PrivacyPolicyVersion $shown, bool $superseded): Response
+    {
         return $this->render('pages/rgpd.html.twig', [
-            'rgpd_content' => $content,
+            'rgpd_content' => $shown->renderedHtml(),
+            'policy_version' => $shown->version,
+            // A text without the date placeholder still shows its date.
+            'policy_date' => $shown->carriesItsDate() ? null : $shown->displayDate(),
+            'superseded' => $superseded,
         ]);
     }
 }

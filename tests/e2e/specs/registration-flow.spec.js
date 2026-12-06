@@ -291,7 +291,7 @@ test('a family registers a child, follows the mailed tracking link, and the admi
         await form.getByLabel(/^Déjà membre d'une autre unité/).selectOption('yes');
         await form.getByLabel(/^Laquelle/).fill(PREVIOUS_UNIT);
 
-        await form.getByRole('checkbox', { name: /J'accepte/ }).check();
+        await form.getByRole('checkbox', { name: /J'ai pris connaissance de la politique/ }).check();
 
         await waitOutHumanCheckDelay(familyPage, form);
         await form.getByRole('button', { name: 'Envoyer la demande' }).click();

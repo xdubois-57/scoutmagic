@@ -244,6 +244,7 @@ class DatabaseTestHelper
             match_code_hash TEXT,
             match_attempts INTEGER NOT NULL DEFAULT 0,
             collected_at TEXT,
+            policy_version TEXT,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )');
 
@@ -730,6 +731,27 @@ class DatabaseTestHelper
         )');
         $pdo->exec('CREATE INDEX idx_privacy_pending_file_deletions_path
             ON privacy_pending_file_deletions (relative_path)');
+
+        // RGPD (chantier #1672, IT-06): the versions of the privacy policy
+        // and the acknowledgements recorded when a session opens.
+        $pdo->exec('CREATE TABLE privacy_policy_versions (
+            version TEXT NOT NULL PRIMARY KEY,
+            text_hash TEXT NOT NULL UNIQUE,
+            body_html TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            created_by_user_account_id INTEGER NULL,
+            FOREIGN KEY (created_by_user_account_id) REFERENCES user_accounts(id) ON DELETE SET NULL
+        )');
+        $pdo->exec('CREATE TABLE privacy_policy_acknowledgements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_account_id INTEGER NULL,
+            email_encrypted BLOB NOT NULL,
+            email_blind_index TEXT NOT NULL,
+            policy_version TEXT NOT NULL,
+            acknowledged_at TEXT NOT NULL,
+            FOREIGN KEY (user_account_id) REFERENCES user_accounts(id) ON DELETE SET NULL,
+            FOREIGN KEY (policy_version) REFERENCES privacy_policy_versions(version)
+        )');
 
         $pdo->exec('CREATE TABLE scheduled_actions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

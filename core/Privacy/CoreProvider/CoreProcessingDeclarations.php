@@ -12,6 +12,7 @@ use Core\Privacy\DataSubjectCategory;
 use Core\Privacy\LegalBasis;
 use Core\Privacy\ProcessingDeclaration;
 use Core\Privacy\ProcessingDeclarationProvider;
+use Core\Privacy\PrivacyPolicyService;
 use Core\Privacy\PrivacyProviderRegistry;
 use Core\Privacy\RetentionRule;
 use Core\Privacy\RetentionUnit;
@@ -160,6 +161,23 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                     RetentionUnit::Minutes,
                     'Valables {duration} ; leur trace est supprimée par la purge quotidienne, au plus tard le '
                         . 'surlendemain.'
+                )
+            ),
+            new ProcessingDeclaration(
+                'privacy_policy',
+                'Prise de connaissance de la politique de protection des données',
+                'Savoir quelle version de cette politique vous aviez sous les yeux en vous connectant, et '
+                    . 'garder chaque version publiée consultable.',
+                [DataSubjectCategory::AccountHolder],
+                ['Adresse e-mail', 'Version de la politique et date de la connexion'],
+                'Vous-même, en cochant la case de la page de connexion',
+                ['Le Staff d\'unité'],
+                [LegalBasis::LegitimateInterest],
+                RetentionRule::fixed(
+                    PrivacyPolicyService::RETENTION_YEARS,
+                    RetentionUnit::Years,
+                    '{duration} ; la dernière de chaque adresse est gardée tant qu\'un membre de l\'année en '
+                        . 'cours y est rattaché.'
                 )
             ),
             new ProcessingDeclaration(

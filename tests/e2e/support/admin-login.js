@@ -148,8 +148,8 @@ async function fillPasswordForm(page, email, password) {
     // template's own comment names.
     await passwordTab.getByLabel(/^Adresse email \*$/).fill(email);
     await passwordTab.getByLabel('Mot de passe', { exact: true }).fill(password);
-    // Mandatory RGPD consent — the server refuses the login without it
-    // (AuthController::hasRgpdConsent()), so this is part of the flow, not
+    // Mandatory acknowledgement of the privacy policy — the server refuses the login without it
+    // (AuthController::acknowledgedPolicy()), so this is part of the flow, not
     // an optional nicety.
     await passwordTab.getByRole('checkbox').check();
 

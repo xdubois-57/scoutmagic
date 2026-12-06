@@ -52,7 +52,7 @@ async function measureMode(browser, standalone) {
   await page.goto(base + '/login');
   const csrf = await page.getAttribute('#csrf-token', 'value');
   await page.evaluate(async ({ csrf, email, password }) => {
-    await fetch('/login/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ _csrf_token: csrf, email, password, rgpd_consent: true }) });
+    await fetch('/login/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ _csrf_token: csrf, email, password, policy_acknowledged: true }) });
   }, { csrf, email, password });
   await page.goto(base + '/', { waitUntil: 'load' });
   await page.waitForTimeout(4000); // service worker install + app-shell precache, identical in both modes

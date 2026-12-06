@@ -18,7 +18,7 @@
 // call at a time, against values a test wrote itself; Vitest runs auth.js
 // in a jsdom with no server, no mail and no authenticator. What no other
 // suite can state is that a person who never touches a terminal actually
-// gets in — and that the barriers on the way (the RGPD consent the server
+// gets in — and that the barriers on the way (the privacy-policy box the server
 // requires, the anti-bot delay, a wrong password, the cookie consent that
 // gates remembering the method) behave as promised while they do.
 //
@@ -50,7 +50,7 @@
 // ----------------------------------------------------------------------------
 // Roles and visible text everywhere they identify the element (docs/developpement.md
 // § Tests de bout en bout). The login page's three tabs each carry their
-// own "Adresse email" field and their own consent checkbox, so locators
+// own "Adresse email" field and their own privacy-policy checkbox, so locators
 // are scoped to the tab panel the visitor is on — the ids auth.js itself
 // shows and hides, a contract rather than incidental structure.
 import { expect, test } from '@playwright/test';
@@ -353,8 +353,8 @@ test('a password login refuses what it must, then works — and signing out real
     const submit = passwordTab.getByRole('button', { name: 'Se connecter' });
 
     // ---------------------------------------------------------------
-    // Without the RGPD consent, nothing is even attempted. The server
-    // refuses it too (AuthController::hasRgpdConsent()) — this is the
+    // Without the box « J'ai pris connaissance… », nothing is even attempted. The server
+    // refuses it too (AuthController::acknowledgedPolicy()) — this is the
     // browser half of a rule enforced on both sides.
     // ---------------------------------------------------------------
     await emailField.fill(memberEmail);
@@ -362,12 +362,12 @@ test('a password login refuses what it must, then works — and signing out real
     await submit.click();
 
     await expect(
-        passwordTab.getByText('Vous devez accepter la politique de protection des données pour vous connecter.'),
+        passwordTab.getByText('Cochez la case pour indiquer que vous avez pris connaissance de la politique de protection des données.'),
     ).toBeVisible();
     await expect(page).toHaveURL(/\/login$/);
 
     // ---------------------------------------------------------------
-    // With consent but the wrong password: refused, in the page, with a
+    // With the box ticked but the wrong password: refused, in the page, with a
     // message that says nothing about which half was wrong.
     // ---------------------------------------------------------------
     await passwordTab.getByRole('checkbox').check();

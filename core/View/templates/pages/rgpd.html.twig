@@ -5,13 +5,29 @@
 {% block content %}
     {% include 'partials/page_header.html.twig' with { title: 'Protection des données' } only %}
 
-    {# The page's whole body is one rich-text block (Core\View\
-       RgpdContentService), so it gets the shared `.rich-text` wrapper
+    {# An archived version that is no longer in force says so, and leads to
+       the one that is (chantier RGPD, IT-06). The version in force is
+       archived too — a member's page links to it — and says nothing. #}
+    {% if superseded|default(false) %}
+        <div class="alert alert-warning" role="status" data-policy-superseded>
+            Cette version n'est plus celle en vigueur.
+            <a href="/rgpd">Consulter la version actuelle</a>
+        </div>
+    {% endif %}
+
+    {# The page's whole body is one rich-text block (Core\Privacy\
+       PrivacyPolicyService), so it gets the shared `.rich-text` wrapper
        that bounds an image nobody sized (app.css). #}
     {# data-document-reader-content: what document-reader.js shows in its
        dialog when a form's link to this page is tapped in the installed
        application (issue #1431) — this block and nothing else of the page. #}
-    <div data-document-reader-content data-document-reader-title="Protection des données">
+    <div data-document-reader-content data-document-reader-title="Protection des données"
+         {% if policy_version|default(null) %}data-policy-version="{{ policy_version }}"{% endif %}>
+        {# A text without the date placeholder (one the unit wrote) still
+           says which version it is: its date, on a line of its own. #}
+        {% if policy_date|default(null) %}
+            <p class="text-body-secondary" data-policy-date><em>Dernière mise à jour : {{ policy_date }}</em></p>
+        {% endif %}
         <div class="rich-text">{{ rgpd_content|raw }}</div>
     </div>
 {% endblock %}

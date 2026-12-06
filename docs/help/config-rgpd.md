@@ -45,6 +45,14 @@ signale en haut de cette page. Choisir « Par défaut » publie alors la
 nouvelle notice à la place de votre texte : copiez-le d'abord si vous
 voulez pouvoir y revenir.
 
+## Chaque texte publié est archivé
+
+Dès qu'un nouveau texte est affiché — un mode changé, une modification,
+une génération, ou la notice par défaut qui suit un module activé —, le
+site en garde une version datée, consultable à sa propre adresse. Les
+familles cochent à la connexion la version qu'elles ont sous les yeux.
+Un texte inchangé ne crée pas de nouvelle version.
+
 ## Le délégué à la protection des données
 
 Si votre unité a désigné un délégué, indiquez son nom et ses
