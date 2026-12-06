@@ -25,6 +25,7 @@ use Core\Module\MemberRegistrationOriginProvider;
 use Core\Module\MemberRegistrationOriginView;
 use Core\Module\MemberSettledPaymentView;
 use Core\Photo\MemberPhotoService;
+use Core\Privacy\Policy\PolicyAcknowledgementRepository;
 
 /**
  * Every data need of the admin member page (`/admin/members/{id}`,
@@ -128,7 +129,13 @@ class AdminMemberPageService
          * page says nothing about it — which is also what a site whose
          * mailbox never reports a bounce would truthfully say.
          */
-        private ?MemberEmailService $memberEmailService = null
+        private ?MemberEmailService $memberEmailService = null,
+        /**
+         * The « Protection des données » card (chantier RGPD, IT-06): the
+         * last time one of the member's addresses took note of the privacy
+         * policy, and which version. Null, the card is not shown.
+         */
+        private ?PolicyAcknowledgementRepository $policyAcknowledgements = null
     ) {
     }
 
@@ -147,7 +154,11 @@ class AdminMemberPageService
      *   formation_path: ?FormationPathView,
      *   camp_stays: list<MemberCampStayView>,
      *   camp_stays_capped: bool,
-     *   discussion_groups: list<MemberDiscussionGroupView>
+     *   discussion_groups: list<MemberDiscussionGroupView>,
+     *   policy_acknowledgement: array{
+     *     shown: bool,
+     *     latest: array{version: string, acknowledged_at: \DateTimeImmutable, address: string}|null
+     *   }
      * }
      */
     public function buildPageData(MemberProfile $profile, int $scoutYearId): array
@@ -194,7 +205,47 @@ class AdminMemberPageService
                 $this->hooks?->getOptional(
                     MemberDiscussionGroupProvider::class
                 )?->getDiscussionGroups($profile->memberId) ?? [],
+            'policy_acknowledgement' => [
+                'shown' => $this->policyAcknowledgements !== null,
+                'latest' => $this->latestPolicyAcknowledgement($profile),
+            ],
         ];
+    }
+
+    /**
+     * The latest acknowledgement of the privacy policy by one of the
+     * member's addresses: the Desk address of the year shown, and the
+     * secondary addresses the member confirmed — never an unconfirmed one,
+     * which may name somebody else's mailbox. One line, the latest: the
+     * roadmap rules out a state « à jour / en retard » (IT-06, « Décidé »).
+     *
+     * @return array{version: string, acknowledged_at: \DateTimeImmutable, address: string}|null
+     */
+    private function latestPolicyAcknowledgement(MemberProfile $profile): ?array
+    {
+        if ($this->policyAcknowledgements === null) {
+            return null;
+        }
+
+        $addresses = [];
+        if ($profile->email !== null && trim($profile->email) !== '') {
+            $addresses[] = $profile->email;
+        }
+        foreach ($this->memberEmailRepository->findByMember($profile->memberId) as $memberEmail) {
+            if ($memberEmail->status === MemberEmail::STATUS_VALID) {
+                $addresses[] = $memberEmail->email;
+            }
+        }
+
+        $latest = null;
+        $byAddress = $this->policyAcknowledgements->latestForAddresses(array_values(array_unique($addresses)));
+        foreach ($byAddress as $address => $row) {
+            if ($latest === null || $row['acknowledged_at'] > $latest['acknowledged_at']) {
+                $latest = [...$row, 'address' => $address];
+            }
+        }
+
+        return $latest;
     }
 
     /**

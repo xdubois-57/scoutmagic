@@ -11,8 +11,7 @@ paths: /admin/members/*
 related: membres-admin, import-desk
 ---
 
-La fiche d'un membre a sa propre adresse, à transmettre à un autre chef
-d'unité.
+La fiche a sa propre adresse, à transmettre à un autre chef d'unité.
 
 Elle affiche toujours la **dernière année connue** du membre, et le dit
 quand ce n'est pas l'année en cours : les coordonnées d'une année
@@ -43,6 +42,9 @@ est partie ; et les **groupes de discussion** dont elle fait partie.
 Les camps sont déduits : une ligne apparaît quand sa section est partie
 une année où elle en faisait partie.
 
+La carte « Protection des données » dit quand une adresse du membre a
+coché pour la dernière fois la case de la politique, et quelle version.
+
 ## Les documents privés
 
 Les attestations déposées sur la page du membre, **toutes années
@@ -50,12 +52,10 @@ confondues** : une famille qui réclame la sienne parle presque toujours
 de l'année passée.
 
 Vous pouvez ouvrir un document, ou le **renvoyer par e-mail** aux adresses
-actuelles du membre — la réponse à « nous n'avons rien reçu », sans
-redéposer le fichier de la fédération.
+actuelles du membre — la réponse à « nous n'avons rien reçu ».
 
-Ces documents appartiennent au membre. Chaque ouverture et chaque renvoi
-sont consignés au journal du site. Un animateur de section n'y a pas
-accès.
+Chaque ouverture et chaque renvoi sont consignés au journal. Un
+animateur de section n'y a pas accès.
 
 ## Les actions
 
@@ -73,8 +73,7 @@ accès.
 
 Des notes libres **datées**, chacune signée de son auteur : ce qu'un
 staff transmet au suivant pour bien accompagner un enfant. Une note par
-observation — un champ unique s'écraserait sans que personne ne le
-sache.
+observation.
 
 Tout chef d'unité peut corriger ou supprimer n'importe quelle note, y
 compris celle d'un autre : une note écrite par erreur sur la mauvaise

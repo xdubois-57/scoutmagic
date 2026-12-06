@@ -29,7 +29,8 @@ class MagicLinkRepository
         string $emailBlindIndex,
         string $tokenHash,
         \DateTimeImmutable $expiresAt,
-        ?string $matchCodeHash = null
+        ?string $matchCodeHash = null,
+        ?string $policyVersion = null
     ): int {
         // created_at is stamped here rather than left to the column's
         // DEFAULT CURRENT_TIMESTAMP: countRecentByEmail() — the magic-link
@@ -37,8 +38,9 @@ class MagicLinkRepository
         // a row written by one clock and filtered by another either lets a
         // flood through or locks a legitimate visitor out for an hour.
         $stmt = $this->pdo->prepare(
-            'INSERT INTO magic_links (email_blind_index, token_hash, expires_at, created_at, match_code_hash)
-             VALUES (?, ?, ?, ?, ?)'
+            'INSERT INTO magic_links
+                (email_blind_index, token_hash, expires_at, created_at, match_code_hash, policy_version)
+             VALUES (?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $emailBlindIndex,
@@ -46,6 +48,7 @@ class MagicLinkRepository
             $expiresAt->format('Y-m-d H:i:s'),
             (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
             $matchCodeHash,
+            $policyVersion,
         ]);
 
         return (int) $this->pdo->lastInsertId();
@@ -197,7 +200,8 @@ class MagicLinkRepository
             matchAttempts: (int) ($row['match_attempts'] ?? 0),
             collectedAt: DateInput::fromStorage(
                 isset($row['collected_at']) ? (string) $row['collected_at'] : null
-            )
+            ),
+            policyVersion: isset($row['policy_version']) ? (string) $row['policy_version'] : null
         );
     }
 }

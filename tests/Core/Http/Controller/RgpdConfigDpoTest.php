@@ -13,6 +13,9 @@ use Core\Http\Controller\RgpdConfigController;
 use Core\Http\Request;
 use Core\Journal\JournalService;
 use Core\Module\ModuleManager;
+use Core\Privacy\Policy\PolicyAcknowledgementRepository;
+use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
+use Core\Privacy\PrivacyPolicyService;
 use Core\Security\AuthSession;
 use Core\Security\RbacGuard;
 use Core\Security\Role;
@@ -210,7 +213,14 @@ final class RgpdConfigDpoTest extends TestCase
             $content,
             $settings,
             $this->createStub(ModuleManager::class),
-            $this->createStub(JournalService::class)
+            $this->createStub(JournalService::class),
+            new PrivacyPolicyService(
+                $settings,
+                $editable,
+                $content,
+                $this->createStub(PrivacyPolicyVersionRepository::class),
+                $this->createStub(PolicyAcknowledgementRepository::class)
+            )
         );
     }
 

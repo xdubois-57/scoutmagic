@@ -74,7 +74,7 @@ class AuthControllerPasswordTest extends TestCase
             'email' => 'valid@example.com',
             'password' => 'CorrectPassword',
             '_csrf_token' => $this->csrfToken,
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ]);
 
         $response = $this->controller->loginWithPassword($request, []);
@@ -97,7 +97,7 @@ class AuthControllerPasswordTest extends TestCase
             'email' => 'return@example.com',
             'password' => 'CorrectPassword',
             '_csrf_token' => $this->csrfToken,
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ]);
 
         $data = json_decode($this->controller->loginWithPassword($request, [])->getBody(), true);
@@ -123,7 +123,7 @@ class AuthControllerPasswordTest extends TestCase
             'email' => 'fresh@example.com',
             'password' => 'CorrectPassword',
             '_csrf_token' => $this->csrfToken,
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ]), [])->getBody(), true);
 
         $this->assertTrue($data['success']);
@@ -160,7 +160,7 @@ class AuthControllerPasswordTest extends TestCase
             'email' => 'wrong@example.com',
             'password' => 'WrongPassword',
             '_csrf_token' => $this->csrfToken,
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ]);
 
         $response = $this->controller->loginWithPassword($request, []);
@@ -178,7 +178,7 @@ class AuthControllerPasswordTest extends TestCase
             'email' => 'unknown@example.com',
             'password' => 'SomePassword',
             '_csrf_token' => $this->csrfToken,
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ]);
 
         $response = $this->controller->loginWithPassword($request, []);
@@ -206,7 +206,7 @@ class AuthControllerPasswordTest extends TestCase
             'email' => 'locked@example.com',
             'password' => 'Password',
             '_csrf_token' => $this->csrfToken,
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ]);
 
         $response = $this->controller->loginWithPassword($request, []);

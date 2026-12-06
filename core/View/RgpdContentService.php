@@ -8,7 +8,6 @@ declare(strict_types=1);
 
 namespace Core\View;
 
-use Core\Config\AppClock;
 use Core\Config\SettingService;
 use Core\ExternalSource\ExternalSources;
 use Core\Maintenance\VersionFile;
@@ -29,6 +28,10 @@ use Modules\LlmConnector\Api\LlmTier;
  * The notice is what « Par défaut » publishes, and the AI starts from it:
  * there is no second reference text. The detail it no longer carries lives
  * in the repository — docs/privacy/README.md and each module's PRIVACY.md.
+ *
+ * Which text is in force, and its date, is Core\Privacy\PrivacyPolicyService's
+ * (chantier RGPD, IT-06): the notice renders no date of its own, only the
+ * placeholder the version's date replaces.
  */
 class RgpdContentService
 {
@@ -89,26 +92,6 @@ class RgpdContentService
     public function getDefaultContent(): string
     {
         return $this->notice()->render();
-    }
-
-    /**
-     * When the notice's text last changed, as the page shows it. Still the
-     * deployment's date — the modification time of the file that writes
-     * the notice — until IT-06 versions the notice and dates each version;
-     * no intermediate mechanism in between (chantier RGPD, IT-05 pitfalls).
-     */
-    public function getDefaultContentLastModified(): \DateTimeImmutable
-    {
-        $path = (string) (new \ReflectionClass(PrivacyNotice::class))->getFileName();
-        $timestamp = @filemtime($path);
-        if ($timestamp === false) {
-            $timestamp = time();
-        }
-
-        // On the application clock, like the editable_contents.modified_at
-        // this alternates with on the RGPD page — the reader is Belgian and
-        // the two branches must not render on different clocks.
-        return (new \DateTimeImmutable('@' . $timestamp))->setTimezone(AppClock::zone());
     }
 
     /**

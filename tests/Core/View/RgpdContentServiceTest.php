@@ -238,20 +238,24 @@ class RgpdContentServiceTest extends TestCase
     }
 
     /**
-     * The date the page shows is still the deployment's — the modification
-     * time of the file that writes the notice — until IT-06 dates each
-     * version of the notice.
+     * The notice carries no date of its own (chantier RGPD, IT-06): the date
+     * the page shows is the archived version's (Core\Privacy\Policy\
+     * PrivacyPolicyVersion::renderedHtml()). The service hands back the
+     * placeholder, so the text it renders twice hashes the same.
      */
-    public function testTheLastModifiedDateIsTheNoticeFiles(): void
+    public function testTheNoticeCarriesThePlaceholderAndNoDateOfItsOwn(): void
     {
         $service = new RgpdContentService(
             $this->moduleManager,
             $this->settingService,
             self::privacyOrchestrator($this->settingService, [])
         );
-        $file = (string) (new \ReflectionClass(\Core\Privacy\Notice\PrivacyNotice::class))->getFileName();
 
-        $this->assertSame((int) filemtime($file), $service->getDefaultContentLastModified()->getTimestamp());
+        $this->assertStringContainsString(
+            \Core\Privacy\Notice\PrivacyNotice::LAST_UPDATED_PLACEHOLDER,
+            $service->getDefaultContent()
+        );
+        $this->assertSame($service->getDefaultContent(), $service->getDefaultContent());
     }
 
     public function testTheDocumentationLinkTargetsTheInstalledVersion(): void

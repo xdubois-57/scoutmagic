@@ -20,7 +20,6 @@ use Core\Security\CsrfGuard;
 use Core\Security\HumanCheck\HumanCheckService;
 use Core\Service\DateInput;
 use Core\Service\IntegerInput;
-use Core\View\EditableContentService;
 use Modules\Calendar\Api\IcsFeedBuilderInterface;
 use Modules\Rental\Availability\BookingConstraints;
 use Modules\Rental\Booking\RentalBooking;
@@ -73,7 +72,6 @@ class RentalRequestController extends AbstractController
         private RentalBookingMailService $mailService,
         private RentalManagerService $managerService,
         private ScoutYearService $scoutYearService,
-        private EditableContentService $editableContentService,
         private HumanCheckService $humanCheckService,
         private SettingService $settingService,
         private RentalOperationsService $operationsService,
@@ -128,7 +126,14 @@ class RentalRequestController extends AbstractController
          * (#1221). Null — a controller built without it — leaves that to
          * the server's log.
          */
-        private ?\Core\Journal\JournalService $journalService = null
+        private ?\Core\Journal\JournalService $journalService = null,
+        /**
+         * The site's privacy policy in force (chantier RGPD, IT-06): the
+         * text a renter takes note of, and its archived version, which the
+         * booking cites. Null — a controller built without it — records
+         * the empty text.
+         */
+        private ?\Core\Privacy\PrivacyPolicyService $privacyPolicy = null
     ) {
         parent::__construct($twig);
     }
@@ -428,6 +433,13 @@ class RentalRequestController extends AbstractController
             $errors[] = 'Vous devez confirmer avoir pris connaissance de la politique de confidentialité.';
         }
 
+        // The version the form showed, when it names an archived one —
+        // the one the renter could open from the box —, the one in force
+        // otherwise (chantier RGPD, IT-06). Unlike the conditions, a policy
+        // changed meanwhile refuses nothing: taking note is not agreeing,
+        // and the version read is the one recorded, as at sign-in.
+        $privacy = $this->acknowledgedPrivacy((string) $request->getBody('privacy_version', ''));
+
         if ($errors !== []) {
             return $this->renderForm($asset, $request, $errors);
         }
@@ -487,8 +499,8 @@ class RentalRequestController extends AbstractController
                     // is taken from, and it stays readable at its address.
                     'conditions_version' => $conditions->version,
                     'conditions_text' => $conditions->html,
-                    'privacy_version' => $this->privacyVersion(),
-                    'privacy_text' => $this->privacyText(),
+                    'privacy_version' => $privacy['version'],
+                    'privacy_text' => $privacy['text'],
                 ],
                 $now,
                 // The configured period, or none when this request may not
@@ -792,6 +804,10 @@ class RentalRequestController extends AbstractController
             // Read, and so archived, before the form shows it: the version it
             // carries is one a renter can always come back to (issue #494).
             'conditions' => $this->conditionsService->current($asset->id),
+            // The privacy policy's version in force, archived on this read:
+            // the box links to it and the form carries it back, so the
+            // booking cites the text the renter could open (IT-06).
+            'privacy_version' => $this->shownPrivacyVersion(),
             // Null for an identified session — the partial then renders
             // nothing, which is the documented contract.
             'human_check' => AuthSession::isAuthenticated()
@@ -945,14 +961,50 @@ class RentalRequestController extends AbstractController
         return $request->getBody($field) !== null;
     }
 
-    private function privacyText(): string
+    /**
+     * The version the form shows, or null — the link is then /rgpd and the
+     * submission records the version in force. A policy that cannot be
+     * read must not take the form down with it.
+     */
+    private function shownPrivacyVersion(): ?string
     {
-        return (string) ($this->editableContentService->get('rgpd_content', '') ?? '');
+        try {
+            return $this->privacyPolicy?->current()->version;
+        } catch (\Throwable $e) {
+            error_log('ScoutMagic: the privacy policy version could not be read (' . $e::class . ').');
+
+            return null;
+        }
     }
 
-    private function privacyVersion(): string
+    /**
+     * The privacy policy the renter took note of, text and version: the
+     * version $shown names when it is well formed and archived — the one
+     * the form linked to, a version superseded since included — and the
+     * version in force otherwise (Core\Privacy\PrivacyPolicyService::
+     * acknowledgedVersion(), the rule of the sign-in box). The text is the
+     * version's, WITHOUT its date — the text the hash is taken on, so the
+     * booking's `privacy_hash` is that version's `text_hash`, and the text
+     * stays readable at `/rgpd/{privacy_version}`.
+     *
+     * **The bookings recorded before chantier RGPD IT-06 keep what they
+     * have.** This read an editable key nothing ever wrote, so every one of
+     * them hashed the empty text: `privacy_hash` is the hash of the empty
+     * string and `privacy_version` its first twelve characters, which names
+     * no archived version. Nothing can tell which text those renters were
+     * shown, and nothing here pretends to. A controller built without the
+     * policy service records that same empty text.
+     *
+     * @return array{version: string, text: string}
+     */
+    private function acknowledgedPrivacy(string $shown): array
     {
-        return substr(RentalBookingService::hashAcceptedText($this->privacyText()), 0, 12);
+        $version = $this->privacyPolicy?->find($shown) ?? $this->privacyPolicy?->current();
+        if ($version === null) {
+            return ['version' => substr(RentalBookingService::hashAcceptedText(''), 0, 12), 'text' => ''];
+        }
+
+        return ['version' => $version->version, 'text' => $version->bodyHtml];
     }
 
     /** $min for a blank field, the whole number within [$min, $max] otherwise, null for anything else. */

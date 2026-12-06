@@ -20,7 +20,14 @@ class MagicLinkRecord
         public readonly \DateTimeImmutable $createdAt,
         public readonly ?string $matchCodeHash = null,
         public readonly int $matchAttempts = 0,
-        public readonly ?\DateTimeImmutable $collectedAt = null
+        public readonly ?\DateTimeImmutable $collectedAt = null,
+        /**
+         * The version of the privacy policy whose box was ticked when the
+         * link was asked for (chantier RGPD, IT-06) — recorded once the
+         * session opens. Null on a link from before it, or when the form
+         * carried no version.
+         */
+        public readonly ?string $policyVersion = null
     ) {
     }
 }

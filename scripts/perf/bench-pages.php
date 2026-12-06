@@ -78,7 +78,7 @@ if ($email !== '-') {
         $base . '/login/password',
         $jar,
         json_encode([
-            '_csrf_token' => $m[1] ?? '', 'email' => $email, 'password' => $password, 'rgpd_consent' => true,
+            '_csrf_token' => $m[1] ?? '', 'email' => $email, 'password' => $password, 'policy_acknowledged' => true,
         ])
     );
     fwrite(STDERR, "login: $code $body\n");

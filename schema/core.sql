@@ -133,6 +133,12 @@ CREATE TABLE magic_links (
     -- the poll that collects it otherwise. NULL on rows from before it
     -- existed: they expire on their own within fifteen minutes.
     collected_at DATETIME,
+    -- The version of the privacy policy whose box was ticked when the link
+    -- was asked for (chantier RGPD #1672, IT-06): it travels here until
+    -- the session opens, which is when the acknowledgement is recorded
+    -- (privacy_policy_acknowledgements). NULL on rows from before it
+    -- existed, and when the form carried no version this site knows.
+    policy_version CHAR(12) NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_token_hash (token_hash),
     INDEX idx_email_blind (email_blind_index),
@@ -2791,4 +2797,58 @@ CREATE TABLE IF NOT EXISTS privacy_pending_file_deletions (
     -- the file gone and drops its row), whereas a duplicate-key error would
     -- roll a whole erasure back.
     INDEX idx_privacy_pending_file_deletions_path (relative_path)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── RGPD: versions of the privacy policy, and who took note of which ──
+-- (chantier #1672, IT-06)
+--
+-- Every text the /rgpd page has published, archived the first time it is
+-- READ (Core\Privacy\PrivacyPolicyService::current()): the text reaches
+-- the page by several doors — the live notice, which changes when a module
+-- is enabled; a text the unit saved; the AI's — and only one of them goes
+-- through a controller. Insert only, never updated. `version` is the first
+-- twelve characters of `text_hash`, the SHA-256 of the text BEFORE the date
+-- is put into it (the date shown is this row's `created_at`). Two requests
+-- archiving the same text at once both insert: the unique index refuses the
+-- second, which reads the winner's row back. Kept while an acknowledgement
+-- or a rental booking cites it (Core\Privacy\Task\
+-- PurgePolicyAcknowledgementsHandler). `created_by_user_account_id` is the
+-- administrator who saved a text of the unit's; NULL for the live notice.
+CREATE TABLE IF NOT EXISTS privacy_policy_versions (
+    version CHAR(12) NOT NULL PRIMARY KEY,
+    text_hash CHAR(64) NOT NULL,
+    body_html MEDIUMTEXT NOT NULL,
+    created_at DATETIME NOT NULL,
+    created_by_user_account_id INT UNSIGNED NULL,
+    UNIQUE KEY uq_privacy_policy_versions_hash (text_hash),
+    KEY idx_privacy_policy_versions_created (created_at),
+    CONSTRAINT fk_privacy_policy_versions_author FOREIGN KEY (created_by_user_account_id)
+        REFERENCES user_accounts(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- One row per sign-in: the version of the policy whose box the person
+-- ticked, written when the session opens, whichever the method (for the
+-- magic link the version travels in `magic_links.policy_version`). A
+-- version that has since been replaced is still recorded as it was shown —
+-- it never blocks a sign-in. No journal line per row: this table is the
+-- record. The address is kept encrypted, with the core's `email` blind
+-- index, because an account may go while the record of what its address
+-- was told must not be read under somebody else's. Retention (IT-06): the
+-- latest row of an address is kept while a member of the current scout
+-- year is attached to it; the history older than three years is purged
+-- daily. No list, no reminder, no « late » state is built on it.
+CREATE TABLE IF NOT EXISTS privacy_policy_acknowledgements (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_account_id INT UNSIGNED NULL,
+    email_encrypted BLOB NOT NULL,
+    email_blind_index CHAR(64) NOT NULL,
+    policy_version CHAR(12) NOT NULL,
+    acknowledged_at DATETIME NOT NULL,
+    KEY idx_privacy_policy_ack_email (email_blind_index, acknowledged_at),
+    KEY idx_privacy_policy_ack_account (user_account_id),
+    KEY idx_privacy_policy_ack_at (acknowledged_at),
+    CONSTRAINT fk_privacy_policy_ack_account FOREIGN KEY (user_account_id)
+        REFERENCES user_accounts(id) ON DELETE SET NULL,
+    CONSTRAINT fk_privacy_policy_ack_version FOREIGN KEY (policy_version)
+        REFERENCES privacy_policy_versions(version)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

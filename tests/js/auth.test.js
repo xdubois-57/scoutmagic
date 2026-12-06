@@ -50,8 +50,8 @@ function buildCoreDom() {
         el('<div id="email-error" class="d-none"></div>'),
         el('<span id="sent-email"></span>'),
         el('<div id="match-code"></div>'),
-        el('<input type="checkbox" id="rgpd-consent-checkbox-magic-link" checked>'),
-        el('<div id="rgpd-consent-error-magic-link" class="d-none"></div>'),
+        el('<input type="checkbox" id="policy-acknowledged-checkbox-magic-link" value="0123456789ab" checked>'),
+        el('<div id="policy-acknowledged-error-magic-link" class="d-none"></div>'),
     );
 }
 
@@ -151,7 +151,7 @@ describe('auth.js: tab switching', () => {
 describe('auth.js: RGPD consent gate (magic-link) — a real compliance boundary', () => {
     it('blocks the request entirely and shows the consent error when unchecked', async () => {
         buildCoreDom();
-        document.getElementById('rgpd-consent-checkbox-magic-link').checked = false;
+        document.getElementById('policy-acknowledged-checkbox-magic-link').checked = false;
         /** @type {HTMLInputElement} */ (document.getElementById('email')).value = 'a@b.test';
         global.fetch = vi.fn();
         await boot();
@@ -159,7 +159,7 @@ describe('auth.js: RGPD consent gate (magic-link) — a real compliance boundary
         document.getElementById('send-magic-link').dispatchEvent(new Event('click'));
 
         expect(fetch).not.toHaveBeenCalled();
-        expect(document.getElementById('rgpd-consent-error-magic-link').classList.contains('d-none')).toBe(false);
+        expect(document.getElementById('policy-acknowledged-error-magic-link').classList.contains('d-none')).toBe(false);
     });
 
     it('proceeds and hides the consent error once checked', async () => {
@@ -171,7 +171,7 @@ describe('auth.js: RGPD consent gate (magic-link) — a real compliance boundary
         document.getElementById('send-magic-link').dispatchEvent(new Event('click'));
 
         await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
-        expect(document.getElementById('rgpd-consent-error-magic-link').classList.contains('d-none')).toBe(true);
+        expect(document.getElementById('policy-acknowledged-error-magic-link').classList.contains('d-none')).toBe(true);
     });
 });
 
@@ -198,7 +198,7 @@ describe('auth.js: magic-link send', () => {
         expect(fetch).not.toHaveBeenCalled();
     });
 
-    it('POSTs the trimmed email, CSRF token and rgpd_consent as a urlencoded body', async () => {
+    it('POSTs the trimmed email, CSRF token and the acknowledged policy version as a urlencoded body', async () => {
         global.fetch = vi.fn(() => new Promise(() => {}));
         await ready('  a@b.test  ');
         document.getElementById('send-magic-link').dispatchEvent(new Event('click'));
@@ -206,7 +206,7 @@ describe('auth.js: magic-link send', () => {
         expect(fetch).toHaveBeenCalledWith('/login/magic-link', expect.objectContaining({
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: 'email=a%40b.test&_csrf_token=tok&rgpd_consent=1',
+            body: 'email=a%40b.test&_csrf_token=tok&policy_acknowledged=0123456789ab',
         }));
     });
 
@@ -245,7 +245,7 @@ describe('auth.js: magic-link send', () => {
         document.getElementById('send-magic-link').dispatchEvent(new Event('click'));
 
         expect(fetch).toHaveBeenCalledWith('/login/magic-link', expect.objectContaining({
-            body: 'email=a%40b.test&_csrf_token=tok&rgpd_consent=1',
+            body: 'email=a%40b.test&_csrf_token=tok&policy_acknowledged=0123456789ab',
         }));
     });
 
@@ -599,7 +599,7 @@ describe('auth.js: "Renvoyer le lien" (waiting screen)', () => {
         expect(fetch).toHaveBeenCalledWith('/login/magic-link', expect.objectContaining({
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: 'email=a%40b.test&_csrf_token=tok&rgpd_consent=1',
+            body: 'email=a%40b.test&_csrf_token=tok&policy_acknowledged=0123456789ab',
         }));
         // Polling restarts against the NEW poll id.
         await vi.advanceTimersByTimeAsync(3000);
@@ -674,8 +674,8 @@ describe('auth.js: password login', () => {
             el('<input id="password-input" type="password">'),
             el('<div id="password-error" class="d-none"></div>'),
             el('<div id="password-lockout" class="d-none"></div>'),
-            el('<input type="checkbox" id="rgpd-consent-checkbox-password" checked>'),
-            el('<div id="rgpd-consent-error-password" class="d-none"></div>'),
+            el('<input type="checkbox" id="policy-acknowledged-checkbox-password" value="0123456789ab" checked>'),
+            el('<div id="policy-acknowledged-error-password" class="d-none"></div>'),
         );
     }
 
@@ -696,12 +696,12 @@ describe('auth.js: password login', () => {
 
     it('blocks the request and shows the consent error when RGPD is unchecked', async () => {
         await ready();
-        document.getElementById('rgpd-consent-checkbox-password').checked = false;
+        document.getElementById('policy-acknowledged-checkbox-password').checked = false;
         global.fetch = vi.fn();
         document.getElementById('password-login-btn').dispatchEvent(new Event('click'));
         await Promise.resolve();
         expect(fetch).not.toHaveBeenCalled();
-        expect(document.getElementById('rgpd-consent-error-password').classList.contains('d-none')).toBe(false);
+        expect(document.getElementById('policy-acknowledged-error-password').classList.contains('d-none')).toBe(false);
     });
 
     it('shows a validation error and never calls fetch when either field is empty', async () => {
@@ -713,13 +713,13 @@ describe('auth.js: password login', () => {
         expect(document.getElementById('password-error').textContent).toBe('Veuillez remplir tous les champs.');
     });
 
-    it('POSTs email/password/csrf/rgpd_consent as JSON', async () => {
+    it('POSTs email/password/csrf and the acknowledged policy version as JSON', async () => {
         await ready('a@b.test', 's3cret');
         global.fetch = vi.fn(() => Promise.resolve({ json: () => Promise.resolve({}) }));
         document.getElementById('password-login-btn').dispatchEvent(new Event('click'));
         await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith('/login/password', expect.objectContaining({
             method: 'POST',
-            body: JSON.stringify({ email: 'a@b.test', password: 's3cret', _csrf_token: 'tok', rgpd_consent: true }),
+            body: JSON.stringify({ email: 'a@b.test', password: 's3cret', _csrf_token: 'tok', policy_acknowledged: '0123456789ab' }),
         })));
     });
 
@@ -914,8 +914,8 @@ describe('auth.js: passkey login', () => {
             el('<button id="passkey-login-btn"></button>'),
             el('<div id="passkey-error" class="d-none"></div>'),
             el('<div id="passkey-unsupported" class="d-none"></div>'),
-            el('<input type="checkbox" id="rgpd-consent-checkbox-passkey" checked>'),
-            el('<div id="rgpd-consent-error-passkey" class="d-none"></div>'),
+            el('<input type="checkbox" id="policy-acknowledged-checkbox-passkey" value="0123456789ab" checked>'),
+            el('<div id="policy-acknowledged-error-passkey" class="d-none"></div>'),
         );
     }
 
@@ -947,13 +947,13 @@ describe('auth.js: passkey login', () => {
         buildCoreDom();
         buildPasskeyDom();
         window.PublicKeyCredential = function () {};
-        document.getElementById('rgpd-consent-checkbox-passkey').checked = false;
+        document.getElementById('policy-acknowledged-checkbox-passkey').checked = false;
         global.fetch = vi.fn();
         await boot();
         document.getElementById('passkey-login-btn').dispatchEvent(new Event('click'));
         await Promise.resolve();
         expect(fetch).not.toHaveBeenCalled();
-        expect(document.getElementById('rgpd-consent-error-passkey').classList.contains('d-none')).toBe(false);
+        expect(document.getElementById('policy-acknowledged-error-passkey').classList.contains('d-none')).toBe(false);
     });
 
     it('decodes the challenge and every allowCredentials id from base64url before calling navigator.credentials.get', async () => {
@@ -1019,7 +1019,7 @@ describe('auth.js: passkey login', () => {
             headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'tok' },
         }));
         const body = JSON.parse(fetch.mock.calls[1][1].body);
-        expect(body).toMatchObject({ id: 'cred-id', type: 'public-key', rgpd_consent: true });
+        expect(body).toMatchObject({ id: 'cred-id', type: 'public-key', policy_acknowledged: '0123456789ab' });
         expect(body.rawId).toBe('CQk'); // bytes [9,9] base64url, no padding
         expect(body.response.userHandle).not.toBeNull();
     });
@@ -1111,8 +1111,8 @@ describe('auth.js: where a login goes (#833)', () => {
         appendAll(
             el('<button id="passkey-login-btn"></button>'),
             el('<div id="passkey-error" class="d-none"></div>'),
-            el('<input type="checkbox" id="rgpd-consent-checkbox-passkey" checked>'),
-            el('<div id="rgpd-consent-error-passkey" class="d-none"></div>'),
+            el('<input type="checkbox" id="policy-acknowledged-checkbox-passkey" checked>'),
+            el('<div id="policy-acknowledged-error-passkey" class="d-none"></div>'),
         );
         global.fetch = vi.fn()
             .mockResolvedValueOnce({ json: () => Promise.resolve({ challenge: 'AQID' }) })

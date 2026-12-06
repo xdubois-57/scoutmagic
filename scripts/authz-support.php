@@ -565,8 +565,8 @@ function authzHttpOnce(
  * Two exchanges, because the CSRF token is session-bound: GET /login to
  * be given a session and the token the page carries in its
  * `<meta name="csrf-token">` (base.html.twig), then POST the credentials
- * as JSON exactly as public/assets/js/auth.js does — `rgpd_consent`
- * included, since AuthController::hasRgpdConsent() refuses the login
+ * as JSON exactly as public/assets/js/auth.js does — `policy_acknowledged`
+ * included, since AuthController::acknowledgedPolicy() refuses the login
  * without it and would otherwise fail here for a reason that looks like
  * a wrong password.
  */
@@ -599,7 +599,7 @@ function authzLogin(string $baseUrl, string $email, string $password): ?string
         json_encode([
             'email' => $email,
             'password' => $password,
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
             '_csrf_token' => $m[1],
         ]) ?: ''
     );

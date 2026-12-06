@@ -294,6 +294,31 @@ final class RentalPrivacyTest extends ModulePrivacyTestCase
         $this->assertSame(1, $this->countWhere('rental_asset_managers', 'member_id = ?', [$other]));
     }
 
+    /**
+     * Chantier RGPD, IT-06: the versions of the privacy policy the bookings
+     * cite are named once each, so the daily purge never deletes the text a
+     * renter took note of — and a booking that recorded no version cites
+     * nothing.
+     */
+    public function testTheBookingsCiteTheVersionsOfThePolicyTheirRentersTookNoteOf(): void
+    {
+        $provider = new RentalPersonalDataProvider($this->context);
+        $this->assertSame([], $provider->citedPolicyVersions());
+
+        $first = $this->booking('LOC-1', 'a@example.org', 'Alice', 'pending');
+        $second = $this->booking('LOC-2', 'b@example.org', 'Bruno', 'pending');
+        $third = $this->booking('LOC-3', 'c@example.org', 'Chloé', 'pending');
+        $this->booking('LOC-4', 'd@example.org', 'Denis', 'pending');
+        $cite = $this->pdo->prepare('UPDATE rental_bookings SET privacy_version = ? WHERE id = ?');
+        $cite->execute(['0123456789ab', $first]);
+        $cite->execute(['0123456789ab', $second]);
+        $cite->execute(['ba9876543210', $third]);
+
+        $cited = $provider->citedPolicyVersions();
+        sort($cited);
+        $this->assertSame(['0123456789ab', 'ba9876543210'], $cited);
+    }
+
     private function booking(string $reference, string $email, string $name, string $status): int
     {
         $normalized = EncryptionService::normalizeEmailForIndex($email);

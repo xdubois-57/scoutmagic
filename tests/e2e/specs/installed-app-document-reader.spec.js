@@ -109,7 +109,7 @@ test.describe('Document reader', () => {
         await expect(page.getByRole('tab', { name: 'Mot de passe' })).toHaveClass(/\bactive\b/);
         await expect(passwordTab).toBeVisible();
         await expect(passwordTab.getByLabel(/^Adresse email(\s*\*)?$/)).toHaveValue('famille.dupont@example.test');
-        await expect(passwordTab.getByRole('checkbox', { name: /J'accepte la politique/ })).not.toBeChecked();
+        await expect(passwordTab.getByRole('checkbox', { name: /J'ai pris connaissance de la politique/ })).not.toBeChecked();
         await expect(passwordTab.getByRole('link', { name: 'politique de protection des données' })).toBeFocused();
         expect(failures).toEqual([]);
     });
@@ -127,7 +127,8 @@ test.describe('Document reader', () => {
         ]);
         await notice.waitForLoadState('load');
 
-        await expect(notice).toHaveURL(/\/rgpd$/);
+        // The version the box carries, not whatever /rgpd shows by then.
+        await expect(notice).toHaveURL(/\/rgpd\/[0-9a-f]{12}$/);
         await expect(page).toHaveURL(/\/login$/);
         await expect(magicLinkTab.getByLabel('Adresse email')).toHaveValue('famille.dupont@example.test');
         await notice.close();

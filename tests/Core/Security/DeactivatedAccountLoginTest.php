@@ -262,7 +262,7 @@ $controller->confirmLink(
             'email' => $account->email,
             'password' => 'CorrectPassword',
             '_csrf_token' => $this->csrfToken,
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ]), []);
 
         $data = json_decode($response->getBody(), true);
@@ -282,7 +282,7 @@ $controller->confirmLink(
             'email' => $account->email,
             'password' => 'CorrectPassword',
             '_csrf_token' => $this->csrfToken,
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ]), []);
 
         $data = json_decode($response->getBody(), true);
@@ -305,7 +305,7 @@ $controller->confirmLink(
         $controller->setWebAuthnService($webAuthn);
 
         $response = $controller->passkeyVerify($this->jsonRequest('/login/passkey/verify', [
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ]), []);
 
         $data = json_decode($response->getBody(), true);
@@ -324,7 +324,7 @@ $controller->confirmLink(
         $controller->setWebAuthnService($webAuthn);
 
         $response = $controller->passkeyVerify($this->jsonRequest('/login/passkey/verify', [
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ]), []);
 
         $data = json_decode($response->getBody(), true);
@@ -363,7 +363,7 @@ $controller->confirmLink(
             'email' => $account->email,
             'password' => 'CorrectPassword',
             '_csrf_token' => $this->csrfToken,
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ]), []);
 
         $data = json_decode($response->getBody(), true);

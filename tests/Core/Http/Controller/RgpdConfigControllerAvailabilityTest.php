@@ -9,6 +9,9 @@ use Core\Http\Controller\RgpdConfigController;
 use Core\Http\Request;
 use Core\Journal\JournalService;
 use Core\Module\ModuleManager;
+use Core\Privacy\Policy\PolicyAcknowledgementRepository;
+use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
+use Core\Privacy\PrivacyPolicyService;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\View\EditableContentService;
@@ -37,6 +40,8 @@ class RgpdConfigControllerAvailabilityTest extends TestCase
 
         $settingService = $this->createStub(SettingService::class);
         $settingService->method('get')->willReturn('default');
+        // save() writes the mode and the text as one transaction.
+        $settingService->method('transactionally')->willReturnCallback(static fn (callable $writes): mixed => $writes());
 
         $editableContentService = $this->createStub(EditableContentService::class);
         $editableContentService->method('get')->willReturn('');
@@ -56,7 +61,14 @@ class RgpdConfigControllerAvailabilityTest extends TestCase
             $rgpdContentService,
             $settingService,
             $moduleManager,
-            $this->createStub(JournalService::class)
+            $this->createStub(JournalService::class),
+            new PrivacyPolicyService(
+                $settingService,
+                $editableContentService,
+                $rgpdContentService,
+                $this->createStub(PrivacyPolicyVersionRepository::class),
+                $this->createStub(PolicyAcknowledgementRepository::class)
+            )
         );
     }
 

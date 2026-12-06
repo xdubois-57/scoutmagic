@@ -97,7 +97,7 @@ class AuthControllerTest extends TestCase
         $this->startTestSession();
         $token = CsrfGuard::generateToken();
 
-        $request = new Request('POST', '/login/magic-link', [], ['email' => '', '_csrf_token' => $token, 'rgpd_consent' => '1'], [], []);
+        $request = new Request('POST', '/login/magic-link', [], ['email' => '', '_csrf_token' => $token, 'policy_acknowledged' => '1'], [], []);
         $response = $this->controller->requestMagicLink($request, []);
 
         $body = json_decode($response->getBody(), true);
@@ -113,7 +113,7 @@ class AuthControllerTest extends TestCase
         $this->authService->method('requestMagicLink')
             ->willReturn(new \Core\Security\MagicLinkResult(true, 42, null));
 
-        $request = new Request('POST', '/login/magic-link', [], ['email' => 'user@test.com', '_csrf_token' => $token, 'rgpd_consent' => '1'], [], []);
+        $request = new Request('POST', '/login/magic-link', [], ['email' => 'user@test.com', '_csrf_token' => $token, 'policy_acknowledged' => '1'], [], []);
         $response = $this->controller->requestMagicLink($request, []);
 
         $body = json_decode($response->getBody(), true);
@@ -128,7 +128,7 @@ class AuthControllerTest extends TestCase
         $this->assertStringNotContainsString($body['poll_token'], serialize($_SESSION));
     }
 
-    public function testRequestMagicLinkWithoutRgpdConsentReturnsError(): void
+    public function testRequestMagicLinkWithoutThePolicyAcknowledgedReturnsError(): void
     {
         $this->startTestSession();
         $token = CsrfGuard::generateToken();
@@ -138,7 +138,7 @@ class AuthControllerTest extends TestCase
 
         $body = json_decode($response->getBody(), true);
         $this->assertFalse($body['success']);
-        $this->assertStringContainsString('protection des données', $body['error']);
+        $this->assertSame(AuthController::POLICY_NOT_ACKNOWLEDGED, $body['error']);
     }
 
     public function testLogoutClearsSessionAndRedirects(): void
