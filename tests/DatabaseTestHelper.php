@@ -1137,7 +1137,9 @@ class DatabaseTestHelper
             pass_cursor TEXT NULL,
             pass_page_last_key TEXT NULL,
             pass_seen_count INTEGER NOT NULL DEFAULT 0,
+            pass_totals TEXT NULL,
             last_completed_pass_at TEXT NULL,
+            last_pass_failed_count INTEGER NULL,
             last_error TEXT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(source_location_id)

@@ -375,6 +375,360 @@ final class RunStorageProtectionsHandlerTest extends TestCase
         $this->assertStringContainsString('copie de secours', $protection->lastError);
     }
 
+    /**
+     * **The line that closes a pass says what the WHOLE pass did** (issue
+     * #1457). Each run of twenty seconds starts its counters at zero; the
+     * journal used to carry the last run's, so a pass that had copied twelve
+     * files in three runs said « 4 fichier(s) copié(s) ».
+     */
+    public function testThePassLineSumsEverySliceOfThePass(): void
+    {
+        $source = $this->declareLocal('Galerie', 'gallery');
+        $destination = $this->declareLocal('NAS', 'nas');
+        mkdir($this->storagePath . '/gallery/12', 0755, true);
+        $names = ['a', 'b', 'c', 'd', 'e', 'f'];
+        foreach ($names as $name) {
+            file_put_contents($this->storagePath . '/gallery/12/' . $name . '.jpg', 'photo-' . $name);
+        }
+        $this->protections->save($source, $destination, 30, 24, true);
+
+        // Two files per run, counted on what has actually ARRIVED.
+        $copyPath = $this->storagePath . '/nas/12/';
+        $budgeted = new class ($copyPath, $names) extends \Core\Storage\Location\Protection\ProtectionPass {
+            public int $limit = 2;
+
+            /** @param string[] $names */
+            public function __construct(private readonly string $copyPath, private readonly array $names)
+            {
+                parent::__construct(
+                    new \Core\Storage\Location\Protection\StorageInventoryStore(),
+                    new \Core\Storage\Location\Protection\ProtectedCopier()
+                );
+            }
+
+            public function run(
+                StorageProtection $protection,
+                \Core\Storage\Location\Backend\StorageBackendInterface $source,
+                \Core\Storage\Location\Backend\StorageBackendInterface $destination,
+                string $sourceLabel,
+                callable $hasTimeLeft
+            ): \Core\Storage\Location\Protection\ProtectionPassResult {
+                return parent::run($protection, $source, $destination, $sourceLabel, function (): bool {
+                    $arrived = 0;
+                    foreach ($this->names as $name) {
+                        if (is_file($this->copyPath . $name . '.jpg')) {
+                            $arrived++;
+                        }
+                    }
+
+                    return $arrived < $this->limit;
+                });
+            }
+        };
+
+        $handler = new RunStorageProtectionsHandler($budgeted);
+        $runs = 0;
+        do {
+            $handler->handle([], $this->context);
+            $runs++;
+            $budgeted->limit += 2;
+            $row = $this->protections->findBySourceId($source);
+            $this->assertNotNull($row);
+        } while ($row->isPassInProgress() && $runs < 10);
+
+        $this->assertGreaterThan(1, $runs, 'the pass was expected to take several runs');
+        $rows = $this->pdo->query("SELECT * FROM event_log WHERE event_type = 'storage_protection_pass'")
+            ->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $rows, 'one line for the whole pass, not one per run');
+        $this->assertSame('info', $rows[0]['level']);
+        $this->assertStringContainsString('6 fichier(s) copié(s)', (string) $rows[0]['description']);
+
+        $context = json_decode((string) $rows[0]['context'], true);
+        $this->assertSame(6, $context['copied']);
+        $this->assertSame(0, $context['failed']);
+        $this->assertGreaterThanOrEqual(2, $context['slices']);
+
+        $this->assertNull(
+            $this->protections->findBySourceId($source)?->passTotals,
+            'the running sum is working state and goes with the pass'
+        );
+    }
+
+    /**
+     * **A file that could not be copied makes the line a warning**, counts
+     * its reason under a code — never its name — and leaves the figure on the
+     * protection for the location's page.
+     */
+    public function testARefusedFileMakesThePassLineAWarningAndIsCountedByReason(): void
+    {
+        $source = $this->declareLocal('Galerie', 'gallery');
+        $destination = $this->declareLocal('NAS', 'nas');
+        mkdir($this->storagePath . '/gallery/12', 0755, true);
+        file_put_contents($this->storagePath . '/gallery/12/marie-dupont.jpg', 'aaa');
+        file_put_contents($this->storagePath . '/gallery/12/b.jpg', 'bbb');
+        $this->protections->save($source, $destination, 30, 24, true);
+
+        $refusing = $this->refusingCopier('marie-dupont');
+        $pass = new \Core\Storage\Location\Protection\ProtectionPass(
+            new \Core\Storage\Location\Protection\StorageInventoryStore(),
+            $refusing
+        );
+
+        (new RunStorageProtectionsHandler($pass))->handle([], $this->context);
+
+        $rows = $this->pdo->query("SELECT * FROM event_log WHERE event_type = 'storage_protection_pass'")
+            ->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $rows);
+        $this->assertSame('warning', $rows[0]['level']);
+        $this->assertStringContainsString('1 fichier(s) copié(s)', (string) $rows[0]['description']);
+        $this->assertStringContainsString('1 fichier n\'a pas pu être copié', (string) $rows[0]['description']);
+        $this->assertStringNotContainsString('marie-dupont', (string) $rows[0]['description']);
+        $this->assertStringNotContainsString('marie-dupont', (string) $rows[0]['context']);
+
+        $context = json_decode((string) $rows[0]['context'], true);
+        $this->assertSame(1, $context['failed']);
+        $this->assertSame(['too_large_for_destination' => 1], $context['failure_reasons']);
+
+        $protection = $this->protections->findBySourceId($source);
+        $this->assertNotNull($protection);
+        $this->assertSame(1, $protection->lastPassFailedCount);
+    }
+
+    /** A copier that refuses every key containing $needle, as a destination too small for it would. */
+    private function refusingCopier(string $needle): \Core\Storage\Location\Protection\ProtectedCopier
+    {
+        return new class ($needle) extends \Core\Storage\Location\Protection\ProtectedCopier {
+            public function __construct(private readonly string $needle)
+            {
+            }
+
+            public function copy(
+                \Core\Storage\Location\Backend\StorageBackendInterface $source,
+                \Core\Storage\Location\Backend\StorageBackendInterface $destination,
+                string $key,
+                int $expectedSizeBytes,
+                string $mimeType,
+                callable $hasTimeLeft
+            ): \Core\Storage\Location\Protection\CopyOutcome {
+                if (str_contains($key, $this->needle)) {
+                    return \Core\Storage\Location\Protection\CopyOutcome::refused(
+                        'Ce fichier est trop volumineux pour cet emplacement.',
+                        \Core\Storage\Location\Protection\CopyOutcome::CODE_TOO_LARGE_FOR_DESTINATION
+                    );
+                }
+
+                return parent::copy($source, $destination, $key, $expectedSizeBytes, $mimeType, $hasTimeLeft);
+            }
+        };
+    }
+
+    /** Two refused files read in the plural, one in the singular. */
+    public function testSeveralRefusedFilesAreSaidInThePlural(): void
+    {
+        $source = $this->declareLocal('Galerie', 'gallery');
+        $destination = $this->declareLocal('NAS', 'nas');
+        mkdir($this->storagePath . '/gallery/12', 0755, true);
+        file_put_contents($this->storagePath . '/gallery/12/big-1.jpg', 'aaa');
+        file_put_contents($this->storagePath . '/gallery/12/big-2.jpg', 'bbb');
+        $this->protections->save($source, $destination, 30, 24, true);
+
+        $pass = new \Core\Storage\Location\Protection\ProtectionPass(
+            new \Core\Storage\Location\Protection\StorageInventoryStore(),
+            $this->refusingCopier('big-')
+        );
+        (new RunStorageProtectionsHandler($pass))->handle([], $this->context);
+
+        $description = (string) $this->pdo->query(
+            "SELECT description FROM event_log WHERE event_type = 'storage_protection_pass'"
+        )->fetchColumn();
+        $this->assertStringContainsString('2 fichiers n\'ont pas pu être copiés', $description);
+        $this->assertStringContainsString('ils seront retentés', $description);
+    }
+
+    /**
+     * **A refused sweep is a warning that still says what the pass did**
+     * (issue #1457): the refusal is sticky over the slices of a pass, and a
+     * line that dropped the figures would contradict the context beside it.
+     */
+    public function testAMassDisappearanceIsAWarningThatKeepsTheFigures(): void
+    {
+        $source = $this->declareLocal('Galerie', 'gallery');
+        $destination = $this->declareLocal('NAS', 'nas');
+        mkdir($this->storagePath . '/gallery/12', 0755, true);
+        for ($i = 0; $i < 40; $i++) {
+            file_put_contents($this->storagePath . "/gallery/12/{$i}.jpg", "content-{$i}");
+        }
+        $this->protections->save($source, $destination, 30, 24, true);
+        (new RunStorageProtectionsHandler())->handle([], $this->context);
+
+        // A pass stamps what it sees with its own start, to the second: the
+        // next one has to start on another second to tell what it saw.
+        sleep(1);
+
+        // Half the source goes at once — the shape of expired credentials.
+        for ($i = 0; $i < 20; $i++) {
+            unlink($this->storagePath . "/gallery/12/{$i}.jpg");
+        }
+        $this->pdo->exec('UPDATE storage_protections SET last_completed_pass_at = NULL');
+        (new RunStorageProtectionsHandler())->handle([], $this->context);
+
+        $rows = $this->pdo->query("SELECT * FROM event_log WHERE event_type = 'storage_protection_pass' ORDER BY id")
+            ->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(2, $rows);
+        $this->assertSame('info', $rows[0]['level']);
+        $this->assertSame('warning', $rows[1]['level']);
+        $this->assertStringContainsString('0 marqué(s) absent(s)', (string) $rows[1]['description']);
+        $this->assertStringContainsString('a refusé de les marquer', (string) $rows[1]['description']);
+        $context = json_decode((string) $rows[1]['context'], true);
+        $this->assertTrue($context['refused_mass_disappearance']);
+        $this->assertSame(0, $context['marked_absent']);
+    }
+
+    /** A pass with nothing refused records a zero, which is what clears the alert on the page. */
+    public function testACleanPassRecordsNoFailedFile(): void
+    {
+        $source = $this->declareLocal('Galerie', 'gallery');
+        $destination = $this->declareLocal('NAS', 'nas');
+        mkdir($this->storagePath . '/gallery/12', 0755, true);
+        file_put_contents($this->storagePath . '/gallery/12/a.jpg', 'aaa');
+        $id = $this->protections->save($source, $destination, 30, 24, true);
+        $this->protections->recordPassCompleted($id, 4);
+
+        $this->pdo->exec('UPDATE storage_protections SET last_completed_pass_at = NULL');
+        (new RunStorageProtectionsHandler())->handle([], $this->context);
+
+        $this->assertSame(0, $this->protections->findBySourceId($source)?->lastPassFailedCount);
+    }
+
+    /**
+     * **A pass that dies says why in the journal**, since the page only ever
+     * shows the generic sentence — but the object key our backends append
+     * after the colon is cut, because it may carry a person's name.
+     */
+    public function testAFailedPassJournalsItsTechnicalCauseWithoutTheObjectKey(): void
+    {
+        $source = $this->declareLocal('Galerie', 'gallery');
+        $destination = $this->declareLocal('NAS', 'nas');
+        $id = $this->protections->save($source, $destination, 30, 24, true);
+
+        $throwing = new class extends \Core\Storage\Location\Protection\ProtectionPass {
+            public function __construct()
+            {
+                parent::__construct(
+                    new \Core\Storage\Location\Protection\StorageInventoryStore(),
+                    new \Core\Storage\Location\Protection\ProtectedCopier()
+                );
+            }
+
+            public function run(
+                StorageProtection $protection,
+                \Core\Storage\Location\Backend\StorageBackendInterface $source,
+                \Core\Storage\Location\Backend\StorageBackendInterface $destination,
+                string $sourceLabel,
+                callable $hasTimeLeft
+            ): \Core\Storage\Location\Protection\ProtectionPassResult {
+                throw new \RuntimeException('Stored file not found: 12/marie-dupont.jpg');
+            }
+        };
+
+        (new RunStorageProtectionsHandler($throwing))->handle([], $this->context);
+
+        $rows = $this->pdo->query("SELECT * FROM event_log WHERE event_type = 'storage_protection_failed'")
+            ->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $rows);
+        $context = json_decode((string) $rows[0]['context'], true);
+        $this->assertSame($id, $context['protection_id']);
+        $this->assertSame(\RuntimeException::class, $context['error_class']);
+        $this->assertSame('Stored file not found', $context['error']);
+        $this->assertStringNotContainsString('marie-dupont', (string) $rows[0]['context']);
+        $this->assertStringNotContainsString('marie-dupont', (string) $rows[0]['description']);
+    }
+
+    /**
+     * The provider's diagnostic is the PREVIOUS exception of the one the page
+     * shows (`DriveAccessException`), so it is the one worth journaling — cut
+     * at its colon like the rest, since a body can carry a name.
+     */
+    public function testTheTechnicalCauseIncludesWhatTheExceptionWraps(): void
+    {
+        $cause = \Core\Storage\Location\Backend\Drive\DriveAccessException::of(
+            'Google Drive a refusé la requête',
+            new \RuntimeException('Google responded 401: {"error":"marie-dupont.jpg"}')
+        );
+
+        $text = RunStorageProtectionsHandler::technicalCause($cause);
+
+        $this->assertSame('Google Drive a refusé la requête — Google responded 401', $text);
+        $this->assertStringNotContainsString('marie-dupont', $text);
+    }
+
+    /**
+     * A colon inside the fixed French sentence of an access exception is
+     * punctuation, not an appended key: cutting it would drop the detail
+     * (« format inattendu ») that tells the operator what went wrong.
+     */
+    public function testAnAccessExceptionKeepsItsSentenceWholeEvenWithAColon(): void
+    {
+        $text = RunStorageProtectionsHandler::technicalCause(
+            \Core\Storage\Location\Backend\WebDav\WebDavAccessException::of(
+                'La réponse du partage n\'a pas pu être lue : format inattendu.',
+                new \RuntimeException('SSL certificate problem — unable to get local issuer certificate')
+            )
+        );
+
+        $this->assertSame(
+            'La réponse du partage n\'a pas pu être lue : format inattendu. — '
+            . 'SSL certificate problem — unable to get local issuer certificate',
+            $text
+        );
+    }
+
+    /**
+     * The SDK's own sentence names the object (`on "https://host/bucket/<key>"`)
+     * and its first colon is the scheme's: the cause is built from the
+     * operation, the provider's code and the HTTP status instead.
+     */
+    public function testAnS3RefusalIsSummarisedWithoutTheObjectKey(): void
+    {
+        $e = new \Aws\Exception\AwsException(
+            'Error executing "PutObject" on "https://s3.example.org/bucket/marie-dupont.jpg"; AccessDenied',
+            new \Aws\Command('PutObject'),
+            ['code' => 'AccessDenied', 'response' => new \GuzzleHttp\Psr7\Response(403)]
+        );
+
+        $text = RunStorageProtectionsHandler::technicalCause($e);
+
+        $this->assertSame('S3 PutObject — AccessDenied (HTTP 403)', $text);
+        $this->assertStringNotContainsString('marie-dupont', $text);
+    }
+
+    public function testAnS3RequestWithoutAnAnswerSaysSoAndKeepsItsTransportCause(): void
+    {
+        $e = new \Aws\Exception\AwsException(
+            'Error executing "HeadBucket" on "https://s3.example.org/bucket/x.jpg"; AWS HTTP error',
+            new \Aws\Command('HeadBucket'),
+            [],
+            new \RuntimeException('cURL error 6: Could not resolve host: s3.example.org for https://s3.example.org/bucket/x.jpg')
+        );
+
+        $this->assertSame(
+            'S3 HeadBucket — no error code (no response) — cURL error 6',
+            RunStorageProtectionsHandler::technicalCause($e)
+        );
+    }
+
+    public function testTheTechnicalCauseIsBoundedAndKeptWholeWhenThereIsNoColon(): void
+    {
+        $this->assertSame(
+            'La source ne répond plus',
+            RunStorageProtectionsHandler::technicalCause(new \RuntimeException('  La source ne répond plus '))
+        );
+        $this->assertLessThanOrEqual(
+            250,
+            mb_strlen(RunStorageProtectionsHandler::technicalCause(new \RuntimeException(str_repeat('x', 900))))
+        );
+    }
+
     private function removeDirectory(string $dir): void
     {
         if (!is_dir($dir)) {

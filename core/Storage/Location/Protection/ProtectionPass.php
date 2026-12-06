@@ -161,6 +161,7 @@ class ProtectionPass
         $seen = $protection->passSeenCount;
         $copied = 0;
         $failures = [];
+        $failureCodes = [];
 
         while (true) {
             $listing = $source->list('', $cursor);
@@ -216,7 +217,8 @@ class ProtectionPass
                         $pageLastKey,
                         $seen,
                         $copied,
-                        $failures
+                        $failures,
+                        $failureCodes
                     );
                 }
 
@@ -274,7 +276,8 @@ class ProtectionPass
                             $pageLastKey,
                             $seen,
                             $copied,
-                            $failures
+                            $failures,
+                            $failureCodes
                         );
                     }
 
@@ -293,6 +296,14 @@ class ProtectionPass
                         // Refused or failed: noted, and the pass moves on
                         // (D14). What must NOT happen is an entry
                         // recording a file the destination does not hold.
+                        //
+                        // **Counted once per KEY**: a Drive listing can hold
+                        // two entries under one name, and the reason
+                        // breakdown must add up to the failures it explains.
+                        if (!isset($failures[$object->key])) {
+                            $code = $outcome->code ?? CopyOutcome::CODE_UNSPECIFIED;
+                            $failureCodes[$code] = ($failureCodes[$code] ?? 0) + 1;
+                        }
                         $failures[$object->key] = $outcome->reason ?? 'Échec sans motif.';
                         $inventory->remove($object->key);
                     }
@@ -310,7 +321,8 @@ class ProtectionPass
                     $passStartedAt,
                     $seen,
                     $copied,
-                    $failures
+                    $failures,
+                    $failureCodes
                 );
             }
             // A whole page done: the next one starts from the backend's
@@ -331,7 +343,8 @@ class ProtectionPass
                     $pageLastKey,
                     $seen,
                     $copied,
-                    $failures
+                    $failures,
+                    $failureCodes
                 );
             }
         }
@@ -376,12 +389,18 @@ class ProtectionPass
         $refusedAsTooMany = $complete >= self::MASS_DISAPPEARANCE_FLOOR
             && count($missing) > (int) ceil($complete * self::MASS_DISAPPEARANCE_SHARE);
 
+        // What was actually marked — zero on a refusal. The totals of a
+        // pass are summed over its slices, and a refused sweep that pauses
+        // is run again: counting the refused entries here would count them
+        // a second time when the resumed sweep marks them (issue #1457).
+        $marked = 0;
         if (!$refusedAsTooMany) {
             $stamp = $now->format(self::STAMP_FORMAT);
             foreach ($missing as $key) {
                 $entry = $inventory->get($key);
                 if ($entry !== null) {
                     $inventory->put($key, $entry->withAbsentSince($stamp));
+                    $marked++;
                 }
             }
         }
@@ -417,7 +436,7 @@ class ProtectionPass
                 // resume path was dead code that read as live.
                 return ProtectionPassResult::pausedSweep(
                     $passStartedAt,
-                    count($missing),
+                    $marked,
                     $deleted,
                     $refusedAsTooMany
                 );
@@ -433,7 +452,7 @@ class ProtectionPass
 
         return ProtectionPassResult::finishedSweep(
             $passStartedAt,
-            count($missing),
+            $marked,
             $deleted,
             $refusedAsTooMany
         );

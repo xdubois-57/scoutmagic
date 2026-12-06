@@ -8,14 +8,19 @@ declare(strict_types=1);
 
 namespace Core\Storage\Location\Protection\Task;
 
+use Aws\Exception\AwsException;
 use Core\Exception\UserFacingMessage;
+use Core\Journal\JournalService;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
+use Core\Storage\Location\Backend\Drive\DriveAccessException;
 use Core\Storage\Location\Backend\StorageBackendFactory;
+use Core\Storage\Location\Backend\WebDav\WebDavAccessException;
 use Core\Storage\Location\Protection\ProtectedCopier;
 use Core\Storage\Location\Protection\ProtectionPass;
+use Core\Storage\Location\Protection\ProtectionPassTotals;
 use Core\Storage\Location\Protection\StorageInventoryStore;
 use Core\Storage\Location\Protection\StorageProtection;
 use Core\Storage\Location\Protection\StorageProtectionRepository;
@@ -147,11 +152,16 @@ class RunStorageProtectionsHandler implements TaskHandlerInterface
                 "La copie de secours n'a pas pu être poursuivie. Vérifiez que les deux emplacements "
                     . 'répondent, puis relancez un test depuis la page Stockage.'
             );
-            $protections->recordPassFailed($protection->id, $reason);
-            $this->journalFailure($context, $source->label, $destination->label);
+            $protections->recordPassFailed($protection->id, $reason, $protection->destinationLocationId);
+            $this->journalFailure($context, $protection, $source->label, $destination->label, $e);
 
             return false;
         }
+
+        // **Summed here, slice by slice**: the counters of one run start at
+        // zero, and a pass over a large source is many runs (issue #1457).
+        // What the previous slices did comes back out of the working state.
+        $totals = ProtectionPassTotals::fromJson($protection->passTotals)->plus($result);
 
         if (!$result->finished) {
             $protections->recordPassProgress(
@@ -162,14 +172,18 @@ class RunStorageProtectionsHandler implements TaskHandlerInterface
                 $result->seenCount,
                 // The stamp the RUN used on its entries, not one computed
                 // at persist time — see recordPassProgress()'s docblock.
-                $result->passStartedAt
+                $result->passStartedAt,
+                $totals,
+                // Only while the relation still points where this pass
+                // worked: the destination may have been changed meanwhile.
+                $protection->destinationLocationId
             );
 
             return true;
         }
 
-        $protections->recordPassCompleted($protection->id);
-        $this->journalCompletion($context, $source->label, $destination->label, $result);
+        $protections->recordPassCompleted($protection->id, $totals->failed, $protection->destinationLocationId);
+        $this->journalCompletion($context, $source->label, $destination->label, $totals);
 
         return false;
     }
@@ -178,49 +192,142 @@ class RunStorageProtectionsHandler implements TaskHandlerInterface
         TaskContext $context,
         string $sourceLabel,
         string $destinationLabel,
-        \Core\Storage\Location\Protection\ProtectionPassResult $result
+        ProtectionPassTotals $totals
     ): void {
         // **Counts, never keys.** A journal entry is carried by a support
         // package that leaves the installation, and an object key is a
         // path — which on a local location is a path somebody chose and
         // may well carry a person's name. What an administrator needs
-        // from this line is how much moved, not which file.
-        $context->journal->log(
-            'core',
-            'storage_protection_pass',
-            $result->refusedMassDisappearance ? 'warning' : 'info',
-            $result->refusedMassDisappearance
-                ? sprintf(
-                    'Copie de secours « %s » vers « %s » : trop de fichiers ont disparu de la source en une '
-                    . 'seule passe, rien n\'a été marqué. Vérifiez que la source répond correctement.',
-                    $sourceLabel,
-                    $destinationLabel
-                )
-                : sprintf(
-                    'Copie de secours « %s » vers « %s » : %d fichier(s) copié(s), %d marqué(s) absent(s), '
-                    . '%d supprimé(s) de la copie.',
-                    $sourceLabel,
-                    $destinationLabel,
-                    $result->copiedCount,
-                    $result->markedAbsentCount,
-                    $result->deletedCount
-                ),
-            ['failures' => count($result->failures)]
+        // from this line is how much moved, not which file: a failure is
+        // counted under the CODE of its reason, never quoted.
+        //
+        // **The totals of the WHOLE pass**, summed over the slices it took
+        // (issue #1457), and a warning as soon as one file could not be
+        // copied: « 3 fichier(s) copié(s) » at `info` was what a pass that
+        // had refused a file said, and nobody reads an `info` line.
+        //
+        // **The figures are always the pass's own**, refusal or not: the
+        // flag is sticky over the slices (a refusal in one slice stays a
+        // refusal of the pass), and a later slice may well have marked or
+        // deleted — a line that dropped the counts would contradict the
+        // context attached to it.
+        $level = ($totals->failed > 0 || $totals->refusedMassDisappearance) ? 'warning' : 'info';
+        $message = sprintf(
+            'Copie de secours « %s » vers « %s » : %d fichier(s) copié(s), %d marqué(s) absent(s), '
+            . '%d supprimé(s) de la copie',
+            $sourceLabel,
+            $destinationLabel,
+            $totals->copied,
+            $totals->markedAbsent,
+            $totals->deleted
         );
+        if ($totals->failed === 1) {
+            $message .= ', et 1 fichier n\'a pas pu être copié (la cause est comptée dans le contexte de '
+                . 'cette ligne ; il sera retenté à la prochaine passe)';
+        } elseif ($totals->failed > 1) {
+            $message .= sprintf(
+                ', et %d fichiers n\'ont pas pu être copiés (la cause est comptée dans le contexte de '
+                . 'cette ligne ; ils seront retentés à la prochaine passe)',
+                $totals->failed
+            );
+        }
+        $message .= '.';
+        if ($totals->refusedMassDisappearance) {
+            $message .= ' Au cours de cette passe, trop de fichiers ont disparu de la source d\'un seul '
+                . 'coup : le balayage a refusé de les marquer comme absents. Vérifiez que la source '
+                . 'répond correctement.';
+        }
+
+        $context->journal->log('core', 'storage_protection_pass', $level, $message, $totals->toArray());
     }
 
-    private function journalFailure(TaskContext $context, string $sourceLabel, string $destinationLabel): void
-    {
+    private function journalFailure(
+        TaskContext $context,
+        StorageProtection $protection,
+        string $sourceLabel,
+        string $destinationLabel,
+        \Throwable $cause
+    ): void {
+        // **The cause goes to the journal, which is where the page sends
+        // the reader** — the location's page only ever shows the generic
+        // sentence of UserFacingMessage. It is the exception's class and
+        // the part of its message before the first colon: our backends
+        // write « what failed: <key> », and the key is a path that may
+        // carry a person's name, so it is cut off rather than quoted.
         $context->journal->log(
             'core',
             'storage_protection_failed',
             'warning',
             sprintf(
-                'La copie de secours « %s » vers « %s » n\'a pas abouti. Le détail est sur la fiche de '
-                . 'l\'emplacement ; rien n\'a été supprimé de la copie.',
+                'La copie de secours « %s » vers « %s » n\'a pas abouti. La cause technique est dans le '
+                . 'contexte de cette ligne ; rien n\'a été supprimé de la copie.',
                 $sourceLabel,
                 $destinationLabel
-            )
+            ),
+            [
+                'protection_id' => $protection->id,
+                'error_class' => $cause::class,
+                'error' => self::technicalCause($cause),
+            ]
+        );
+    }
+
+    /**
+     * What an exception says WITHOUT the object key our backends append
+     * after a colon, bounded — and what it WRAPS.
+     *
+     * **The provider's own words travel as `$previous`**: the Drive and
+     * WebDAV exceptions carry a French sentence for the screen and keep
+     * the diagnostic (« Google responded 401 », a cURL error) in the
+     * previous exception, « reach the journal only ». Reading the top
+     * message alone would log the sentence the page already shows, so the
+     * chain is walked, each message cut the same way.
+     */
+    public static function technicalCause(\Throwable $cause): string
+    {
+        $parts = [];
+        for ($link = $cause; $link !== null && count($parts) < 3; $link = $link->getPrevious()) {
+            $message = $link instanceof AwsException ? self::describeAwsFailure($link) : $link->getMessage();
+            // The two exceptions that CARRY a French sentence by contract
+            // (every message a literal, no object key — see their class
+            // docs) are kept whole: a colon in them is punctuation, and
+            // cutting it would drop the very detail that names the fault.
+            // Anything else is cut at its first colon, where our backends
+            // append the object key.
+            $keepWhole = $link instanceof WebDavAccessException || $link instanceof DriveAccessException;
+            $colon = strpos($message, ':');
+            if ($colon !== false && !$keepWhole) {
+                $message = substr($message, 0, $colon);
+            }
+            $message = trim($message);
+            if ($message !== '') {
+                $parts[] = $message;
+            }
+        }
+
+        return JournalService::fit(implode(' — ', $parts), 250);
+    }
+
+    /**
+     * What an S3 refusal says, WITHOUT the SDK's own sentence: that one reads
+     * `Error executing "PutObject" on "https://host/bucket/<object key>"; …`,
+     * so it names the file, and its first colon sits inside `https:` — cutting
+     * there would leave nothing useful. The operation, the provider's error
+     * code and the HTTP status are the stable, key-free part; a request that
+     * never got an answer (DNS, TLS) says so, its transport cause being the
+     * previous exception.
+     */
+    private static function describeAwsFailure(AwsException $e): string
+    {
+        $operation = $e->getCommand()->getName();
+        $code = (string) $e->getAwsErrorCode();
+        $status = $e->getStatusCode();
+
+        return sprintf(
+            'S3 %s — %s%s',
+            $operation,
+            $code !== '' ? $code : 'no error code',
+            $status !== null ? ' (HTTP ' . $status . ')' : ' (no response)'
         );
     }
 

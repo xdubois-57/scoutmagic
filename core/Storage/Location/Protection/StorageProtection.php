@@ -58,7 +58,18 @@ final class StorageProtection
         public readonly int $passSeenCount = 0,
         public readonly ?string $lastCompletedPassAt = null,
         public readonly ?string $lastError = null,
-        public readonly ?string $createdAt = null
+        public readonly ?string $createdAt = null,
+        /**
+         * What the pass in progress has done so far, summed over its slices
+         * (JSON — {@see ProtectionPassTotals}). Disposable like the rest of
+         * the working state.
+         */
+        public readonly ?string $passTotals = null,
+        /**
+         * How many files the last COMPLETED pass could not copy; null until
+         * one has completed. Not working state: the location's page shows it.
+         */
+        public readonly ?int $lastPassFailedCount = null
     ) {
     }
 

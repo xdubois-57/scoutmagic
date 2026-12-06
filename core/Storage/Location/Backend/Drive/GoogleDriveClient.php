@@ -1274,10 +1274,13 @@ final class GoogleDriveClient
                 curl_close($handle);
 
                 // cURL's text is English and names TLS internals — carried
-                // as the cause, never shown.
+                // as the cause, never shown. Its colon becomes a dash: the
+                // storage-protection journal cuts a cause at its first colon
+                // to drop an appended object key, and a transport error never
+                // carries one, so the half that names the fault must survive.
                 throw DriveAccessException::of(
                     'Google n\'a pas pu être contacté. Vérifiez que ce serveur peut sortir vers Internet.',
-                    new \RuntimeException($error)
+                    new \RuntimeException(str_replace(':', ' —', $error))
                 );
             }
             \assert(is_string($responseBody));

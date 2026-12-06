@@ -143,13 +143,14 @@ class StorageProtectionRepository
                 // no, on storage class — and the clause silently never
                 // fired.
                 $clearsCadence = $existing->destinationLocationId !== $destinationLocationId
-                    ? ', last_completed_pass_at = NULL'
+                    ? ', last_completed_pass_at = NULL, last_pass_failed_count = NULL'
                     : '';
                 $stmt = $this->pdo->prepare(
                     'UPDATE storage_protections
                         SET destination_location_id = ?, enabled = ?, grace_period_days = ?, cadence_hours = ?,
                             pass_phase = NULL, pass_started_at = NULL, pass_cursor = NULL,
-                            pass_page_last_key = NULL, pass_seen_count = 0, last_error = NULL' . $clearsCadence . '
+                            pass_page_last_key = NULL, pass_seen_count = 0, pass_totals = NULL,
+                            last_error = NULL' . $clearsCadence . '
                       WHERE id = ?'
                 );
                 $stmt->execute([
@@ -220,30 +221,63 @@ class StorageProtectionRepository
         ?string $cursor,
         ?string $pageLastKey,
         int $seenCount,
-        string $passStartedAt
+        string $passStartedAt,
+        ?ProtectionPassTotals $totals = null,
+        ?int $destinationLocationId = null
     ): void {
         $stmt = $this->pdo->prepare(
             'UPDATE storage_protections
                 SET pass_phase = ?, pass_cursor = ?, pass_page_last_key = ?,
-                    pass_seen_count = ?, pass_started_at = ?
-              WHERE id = ?'
+                    pass_seen_count = ?, pass_started_at = ?, pass_totals = ?
+              WHERE id = ?' . $this->onlyForDestination($destinationLocationId)
         );
-        $stmt->execute([$phase, $cursor, $pageLastKey, $seenCount, $passStartedAt, $id]);
+        $params = [
+            $phase,
+            $cursor,
+            $pageLastKey,
+            $seenCount,
+            $passStartedAt,
+            $totals?->toJson(),
+            $id,
+        ];
+        if ($destinationLocationId !== null) {
+            $params[] = $destinationLocationId;
+        }
+        $stmt->execute($params);
     }
 
     /**
-     * A pass that finished: the working state goes, the date stays.
+     * Restricts a write to the row as long as it still points at the
+     * destination a pass was working on. A pass takes up to a time budget
+     * and the destination can be changed meanwhile: the late write of the
+     * old pass would otherwise stamp the new destination with a progress,
+     * a completion and a failed-file count it did not produce.
      */
-    public function recordPassCompleted(int $id): void
+    private function onlyForDestination(?int $destinationLocationId): string
+    {
+        return $destinationLocationId === null ? '' : ' AND destination_location_id = ?';
+    }
+
+    /**
+     * A pass that finished: the working state goes, the date stays — and so
+     * does how many files it could not copy, which the location's page shows
+     * (issue #1457). That one is not working state: it is the answer to
+     * « is the copy complete? », and it is replaced by the next pass's.
+     */
+    public function recordPassCompleted(int $id, int $failedCount = 0, ?int $destinationLocationId = null): void
     {
         $stmt = $this->pdo->prepare(
             'UPDATE storage_protections
                 SET pass_phase = NULL, pass_cursor = NULL, pass_page_last_key = NULL,
-                    pass_seen_count = 0, pass_started_at = NULL,
-                    last_completed_pass_at = ?, last_error = NULL
-              WHERE id = ?'
+                    pass_seen_count = 0, pass_started_at = NULL, pass_totals = NULL,
+                    last_completed_pass_at = ?, last_pass_failed_count = ?, last_error = NULL
+              WHERE id = ?' . $this->onlyForDestination($destinationLocationId)
         );
-        $stmt->execute([date('Y-m-d H:i:s'), $id]);
+        $params = [date('Y-m-d H:i:s'), $failedCount, $id];
+        if ($destinationLocationId !== null) {
+            $params[] = $destinationLocationId;
+        }
+        $stmt->execute($params);
     }
 
     /**
@@ -256,16 +290,20 @@ class StorageProtectionRepository
      * the next run. D15 is the rule this serves: an inventory that did not
      * finish successfully never lets anything be marked as disappeared.
      */
-    public function recordPassFailed(int $id, string $error): void
+    public function recordPassFailed(int $id, string $error, ?int $destinationLocationId = null): void
     {
         $stmt = $this->pdo->prepare(
             'UPDATE storage_protections
                 SET pass_phase = NULL, pass_cursor = NULL, pass_page_last_key = NULL,
-                    pass_seen_count = 0, pass_started_at = NULL,
+                    pass_seen_count = 0, pass_started_at = NULL, pass_totals = NULL,
                     last_error = ?
-              WHERE id = ?'
+              WHERE id = ?' . $this->onlyForDestination($destinationLocationId)
         );
-        $stmt->execute([mb_substr($error, 0, 2000), $id]);
+        $params = [mb_substr($error, 0, 2000), $id];
+        if ($destinationLocationId !== null) {
+            $params[] = $destinationLocationId;
+        }
+        $stmt->execute($params);
     }
 
     /**
@@ -291,7 +329,11 @@ class StorageProtectionRepository
                 ? (string) $row['last_completed_pass_at']
                 : null,
             lastError: $row['last_error'] !== null ? (string) $row['last_error'] : null,
-            createdAt: $row['created_at'] !== null ? (string) $row['created_at'] : null
+            createdAt: $row['created_at'] !== null ? (string) $row['created_at'] : null,
+            passTotals: ($row['pass_totals'] ?? null) !== null ? (string) $row['pass_totals'] : null,
+            lastPassFailedCount: ($row['last_pass_failed_count'] ?? null) !== null
+                ? (int) $row['last_pass_failed_count']
+                : null
         );
     }
 }
