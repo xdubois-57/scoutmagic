@@ -113,3 +113,41 @@ final class FailingEraserDataProvider implements PersonalDataProvider
         throw new \RuntimeException('Léa Dupont, 12 rue des Lilas');
     }
 }
+
+/**
+ * Runs {@see $whileErasing} from inside its `erase()` — after the engine
+ * asked the preview again, before the core deletes anything: the instant
+ * another connection's write would slip between the two.
+ */
+final class InterleavingDataProvider implements PersonalDataProvider
+{
+    public static ?\Closure $whileErasing = null;
+
+    public function __construct(TaskContext $context)
+    {
+    }
+
+    public function moduleId(): string
+    {
+        return 'm_interleaving';
+    }
+
+    public function export(PrivacySubject $subject): PersonalDataExport
+    {
+        return new PersonalDataExport();
+    }
+
+    public function erasurePreview(PrivacySubject $subject, ErasureContext $context): ErasurePreview
+    {
+        return new ErasurePreview([new ErasurePreviewLine('probe', 'Sonde', ErasureAction::Delete, 1)]);
+    }
+
+    public function erase(PrivacySubject $subject, ErasurePlan $plan, ErasureContext $context): ErasureResult
+    {
+        if (self::$whileErasing !== null) {
+            (self::$whileErasing)();
+        }
+
+        return ErasureResult::nothing();
+    }
+}

@@ -176,31 +176,53 @@ final class PrivacyOrchestrator
     /**
      * Erases $subject (roadmap IT-04), all or nothing.
      *
-     * 1. One transaction, and **the preview asked again inside it**: what is
-     *    executed is what the rows say now, never a list read earlier.
+     * 1. One SERIALIZABLE transaction, and **the preview asked again inside
+     *    it**: what is executed is what the rows say now, never a list read
+     *    earlier. SERIALIZABLE because the preview's reads must hold until
+     *    the deletes: on InnoDB every read of the transaction then locks
+     *    the rows and the gaps it scanned, so a row another connection
+     *    would add to what the preview counted (a note written meanwhile)
+     *    waits for the commit instead of being deleted unseen — and lands
+     *    on a record that is gone, or refers to nobody. $stillEligible,
+     *    when given, is asked first, under the same locks: the retention
+     *    purge's own rule, checked again where it cannot change before
+     *    the commit.
      * 2. **An incomplete report is refused** — a module that could not
      *    answer is a module where the person would stay — and so is one
      *    that differs from $approved, the preview a superadmin saw, when
      *    one is given: a row added or gone since is a decision nobody took.
      * 3. The erasure list (D7) and the statistics kept (D3) are written
-     *    before any row goes, since they read those rows.
+     *    before any row goes, since they read those rows. A subject whose
+     *    record no longer exists is refused: its entry would have no
+     *    creation stamp to tell it from a later record under the same id.
      * 4. Every module's `erase()`, with the plan its preview approves and
      *    the business references of the last round (D4), **the core's
      *    provider last**: its rows are what the modules' keys point at.
-     * 5. Commit; then, and only then, the files are deleted. One that
-     *    cannot be is noted and retried by the retention task.
+     * 5. The files the modules handed back, and their derivatives, are
+     *    queued in `privacy_pending_file_deletions` — in the transaction,
+     *    so the obligation commits with the rows. Commit; then, and only
+     *    then, the files are deleted, each row going with its file. One
+     *    that cannot be stays queued, and the retention task retries it;
+     *    so does every file of a process stopped right after the commit.
+     *
+     * Nothing after the commit escapes: the erasure is done, and a file
+     * deletion or a journal line that throws must neither be reported as
+     * a refusal nor stop a purge pass — what was not deleted stays queued.
      *
      * Journals `privacy_erasure_done` (security) on success,
      * `privacy_erasure_failed` (error) per module that stopped it. Internal
      * ids only: never a name, an address or an exception's message.
      *
+     * @param (\Closure(): bool)|null $stillEligible asked inside the
+     *        transaction, before anything; false refuses the erasure
      * @throws ErasureRefusedException nothing was erased
      */
     public function erase(
         PrivacySubject $subject,
         ErasureContext $context,
         ?ErasurePreviewReport $approved = null,
-        ?int $actorUserId = null
+        ?int $actorUserId = null,
+        ?\Closure $stillEligible = null
     ): ErasureOutcome {
         self::assertSubject($subject);
         $services = $this->erasure
@@ -208,8 +230,16 @@ final class PrivacyOrchestrator
         $pdo = $services->pdo;
         $subjectIds = self::subjectIds($subject);
 
+        if ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            // The next transaction only — this one.
+            $pdo->exec('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+        }
         $pdo->beginTransaction();
         try {
+            if ($stillEligible !== null && !$stillEligible()) {
+                $pdo->rollBack();
+                throw ErasureRefusedException::noLongerEligible();
+            }
             $report = $this->erasurePreview($subject, $context);
             if (!$report->isComplete()) {
                 $pdo->rollBack();
@@ -224,7 +254,13 @@ final class PrivacyOrchestrator
                 throw ErasureRefusedException::previewChanged();
             }
 
-            $services->log->record($subject->memberIds(), $subject->userAccountIds(), $context->origin, $context->now);
+            try {
+                $services->log->record($subject->memberIds(), $subject->userAccountIds(), $context->origin, $context->now);
+            } catch (ErasureRefusedException $e) {
+                $pdo->rollBack();
+                $this->journalFailure($services, $subjectIds, PrivacyProviderRegistry::CORE_MODULE_ID, $e->reason);
+                throw $e;
+            }
             $services->statistics->record($subject->memberIds());
 
             $modules = [];
@@ -248,8 +284,12 @@ final class PrivacyOrchestrator
                 ];
                 array_push($files, ...$result->filesToDelete);
             }
+            $queued = $services->files->queue($files, $context->now);
             $pdo->commit();
         } catch (ErasureRefusedException $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             throw $e;
         } catch (\Throwable $e) {
             if ($pdo->inTransaction()) {
@@ -259,26 +299,37 @@ final class PrivacyOrchestrator
             throw ErasureRefusedException::providerFailed($e);
         }
 
-        $pending = $services->files->delete($files, $context->now);
-        $services->journal->log(
-            'core',
-            'privacy_erasure_done',
-            'security',
-            'Données personnelles effacées.',
-            [...$subjectIds, 'origin' => $context->origin->value, 'modules' => $modules, 'files_pending' => $pending],
-            $actorUserId
-        );
-        if ($pending > 0) {
+        // Committed: from here on, nothing may undo the erasure or escape.
+        $pending = count($queued);
+        try {
+            $pending = $services->files->deleteQueued($queued, $context->now);
+        } catch (\Throwable) {
+            // The rows stay queued: the next pass of the retention task
+            // deletes the files.
+        }
+        try {
             $services->journal->log(
                 'core',
-                'privacy_erasure_files_pending',
-                'warning',
-                sprintf('%d fichier(s) d\'une personne effacée n\'ont pas pu être supprimés : ils seront réessayés.', $pending),
-                [...$subjectIds, 'files_pending' => $pending]
+                'privacy_erasure_done',
+                'security',
+                'Données personnelles effacées.',
+                [...$subjectIds, 'origin' => $context->origin->value, 'modules' => $modules, 'files_pending' => $pending],
+                $actorUserId
             );
+            if ($pending > 0) {
+                $services->journal->log(
+                    'core',
+                    'privacy_erasure_files_pending',
+                    'warning',
+                    sprintf('%d fichier(s) d\'une personne effacée n\'ont pas pu être supprimés : ils seront réessayés.', $pending),
+                    [...$subjectIds, 'files_pending' => $pending]
+                );
+            }
+        } catch (\Throwable) {
+            // The erasure stands; the erasure list (D7) records it.
         }
 
-        return new ErasureOutcome($modules, count($files) - $pending, $pending);
+        return new ErasureOutcome($modules, count($queued) - $pending, $pending);
     }
 
     /**

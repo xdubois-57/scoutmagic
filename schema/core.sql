@@ -2717,7 +2717,9 @@ CREATE TABLE IF NOT EXISTS held_documents (
 -- carries the journal) and the retention task REPLAYS it: a record the
 -- restored database brought back is erased again. `subject_created_at` is
 -- the erased row's own creation stamp, compared at replay so an id a later
--- import happened to reuse never designates somebody else.
+-- import happened to reuse never designates somebody else: an erasure whose
+-- record is already gone is refused rather than written without it, and a
+-- row without one matches nothing (Core\Privacy\Erasure\ErasureLog).
 -- Kept without a deadline: a manual backup has none either (D7).
 CREATE TABLE IF NOT EXISTS privacy_erasures (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -2758,11 +2760,14 @@ CREATE TABLE IF NOT EXISTS privacy_statistics (
     CONSTRAINT fk_privacy_statistics_year FOREIGN KEY (scout_year_id) REFERENCES scout_years(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Files an erasure handed back whose deletion after the commit failed:
--- a file left behind is personal data still on the disk, so it is noted
--- here and retried by every pass of the retention task, which journals
--- each failure (roadmap IT-04, « Pièges »). The path is relative to the
--- storage root, as `files.relative_path` stores it.
+-- Files an erasure handed back, with a photo's derivatives: queued here
+-- INSIDE the erasure's transaction, deleted after its commit, each row
+-- going with its file (Core\Privacy\Erasure\ErasedFileDeleter). A row left
+-- is a file still on the disk — one that resisted, or a process stopped
+-- between the commit and the unlink — and every pass of the retention task
+-- retries it, journaling each failure (roadmap IT-04, « Pièges »). The path
+-- is relative to the storage root, as `files.relative_path` stores it;
+-- `attempts` is 0 until a deletion was tried and failed.
 CREATE TABLE IF NOT EXISTS privacy_pending_file_deletions (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     relative_path VARCHAR(500) NOT NULL,

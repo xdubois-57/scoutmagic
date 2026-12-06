@@ -362,7 +362,7 @@ Base : IL (protéger le site). Rien de lisible : des index aveugles et des empre
 | `operational_alerts`, `help_assistant_cache`, `gallery_link_preview_cache`, `storage_locations`, `storage_protections`, `mail_providers`, `mail_lane_*`, `mail_send_counters`, `mail_provider_health` | aucune donnée de personne (non vérifié pour `operational_alerts.notified_subjects`) | — | — |
 | `privacy_erasures` (IT-04, D7) | type et identifiant interne d'une fiche ou d'un compte effacé, son `created_at`, l'origine, la date — aucun nom | gardée sans échéance, comme une sauvegarde manuelle ; traverse une restauration (`RestoreStateSnapshot`) et est rejouée par la purge | — |
 | `privacy_statistics` (IT-04, D3) | des comptes par année scoute, jamais une ligne par personne ; une case sous 5 fondue au niveau supérieur, une année sous 5 non gardée | avec l'année scoute (cascade) | — |
-| `privacy_pending_file_deletions` (IT-04) | chemin d'un fichier qu'un effacement n'a pas pu supprimer | jusqu'à ce que la purge le supprime ; traverse une restauration | — |
+| `privacy_pending_file_deletions` (IT-04) | chemin d'un fichier à supprimer après un effacement (miniatures comprises), noté dans la transaction de l'effacement, retiré une fois le fichier supprimé | jusqu'à ce que la purge le supprime ; traverse une restauration | — |
 
 ---
 

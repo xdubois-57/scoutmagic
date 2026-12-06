@@ -17,15 +17,20 @@ use Core\Mail\MailService;
 use Core\Privacy\Erasure\ErasedFileDeleter;
 use Core\Privacy\Erasure\ErasureLog;
 use Core\Privacy\Erasure\ErasureRefusedException;
+use Core\Privacy\Erasure\ErasureServices;
 use Core\Privacy\ErasureContext;
 use Core\Privacy\ErasureOrigin;
 use Core\Privacy\ModulePrivacyEntry;
 use Core\Privacy\ModulePrivacySource;
+use Core\Privacy\PrivacyOrchestrator;
+use Core\Privacy\PrivacyProviderRegistry;
 use Core\Privacy\PrivacySubject;
+use Core\Privacy\Statistics\ErasedMemberStatisticsRepository;
 use Core\Scheduler\TaskContext;
 use Core\Security\UserAccountRepository;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Core\Privacy\Fixtures\FailingEraserDataProvider;
+use Tests\Core\Privacy\Fixtures\InterleavingDataProvider;
 use Tests\Core\Privacy\Fixtures\ScribeDataProvider;
 use Tests\Core\Privacy\Fixtures\ThrowingDataProvider;
 use Tests\Support\Privacy\ModulePrivacyTestCase;
@@ -54,6 +59,7 @@ final class PrivacyErasureEngineOnMysqlTest extends ModulePrivacyTestCase
 
     protected function tearDown(): void
     {
+        InterleavingDataProvider::$whileErasing = null;
         exec('rm -rf ' . escapeshellarg($this->storage));
     }
 
@@ -179,6 +185,149 @@ final class PrivacyErasureEngineOnMysqlTest extends ModulePrivacyTestCase
         $this->assertSame(['deleted' => 1, 'failed' => 0], $files->retryPending(new \DateTimeImmutable()));
         $this->assertFileDoesNotExist($this->storage . '/' . $path);
         $this->assertSame(0, $files->pendingCount());
+    }
+
+    /**
+     * PR #1694 review: a photo's thumbnail has no `files` row of its own and
+     * no provider names it; it goes with the photo, and is retried like it.
+     */
+    public function testAPhotosDerivativesGoWithItAndOneThatResistsIsRetried(): void
+    {
+        $lea = $this->member('DESK-1');
+        $path = 'members/photo-lea.jpg';
+        file_put_contents($this->storage . '/' . $path, 'x');
+        file_put_contents($this->storage . '/members/photo-lea.thumb.webp', 'x');
+        $stuck = 'members/photo-lea.md.webp';
+        mkdir($this->storage . '/' . $stuck);
+        $this->pdo->prepare('INSERT INTO member_photos (member_id, scout_year_id, file_id) VALUES (?, ?, ?)')
+            ->execute([$lea, $this->yearId, $this->file($path, $lea)]);
+
+        $outcome = $this->contextWith([])->privacy()->erase(new PrivacySubject([$lea]), self::retention());
+
+        $this->assertFileDoesNotExist($this->storage . '/' . $path);
+        $this->assertFileDoesNotExist($this->storage . '/members/photo-lea.thumb.webp', 'The thumbnail goes with the photo.');
+        $this->assertSame(1, $outcome->filesPending);
+        $this->assertSame(
+            [$stuck],
+            $this->pdo->query('SELECT relative_path FROM privacy_pending_file_deletions')->fetchAll(\PDO::FETCH_COLUMN),
+            'Only the derivative that resisted stays queued.'
+        );
+    }
+
+    /**
+     * PR #1694 review: the paths are queued INSIDE the erasure's
+     * transaction, and nothing after its commit escapes erase() — a file
+     * deleter or a journal that throws leaves the erasure done, erase()
+     * returning, and the file queued for the next pass.
+     */
+    public function testAFailureAfterTheCommitLeavesTheErasureDoneAndTheFileQueued(): void
+    {
+        $lea = $this->member('DESK-1');
+        $path = 'members/photo-lea.jpg';
+        file_put_contents($this->storage . '/' . $path, 'x');
+        $this->pdo->prepare('INSERT INTO member_photos (member_id, scout_year_id, file_id) VALUES (?, ?, ?)')
+            ->execute([$lea, $this->yearId, $this->file($path, $lea)]);
+        $context = $this->contextWith([]);
+        $throwingDeleter = new class ($this->pdo, $this->storage) extends ErasedFileDeleter {
+            public function deleteQueued(array $ids, \DateTimeImmutable $now): int
+            {
+                throw new \RuntimeException('The process stops right after the commit.');
+            }
+        };
+        $throwingJournal = new class (new JournalRepository($this->pdo)) extends JournalService {
+            public function log(
+                string $category,
+                string $eventType,
+                string $level,
+                string $message,
+                array $context = [],
+                ?int $userAccountId = null
+            ): void {
+                throw new \RuntimeException('The journal cannot be written.');
+            }
+        };
+        $orchestrator = new PrivacyOrchestrator(
+            new PrivacyProviderRegistry(new class () implements ModulePrivacySource {
+                public function modulePrivacyEntries(): array
+                {
+                    return [];
+                }
+            }, $context),
+            $context->settings,
+            new ErasureServices(
+                $this->pdo,
+                $throwingJournal,
+                new ErasureLog($this->pdo),
+                new ErasedMemberStatisticsRepository($this->pdo, $this->encryption),
+                $throwingDeleter
+            )
+        );
+
+        $outcome = $orchestrator->erase(new PrivacySubject([$lea]), self::retention());
+
+        $this->assertSame(0, $this->countWhere('members', 'id = ?', [$lea]), 'Committed.');
+        $this->assertGreaterThan(0, $outcome->filesPending);
+        $this->assertSame(1, $this->countWhere('privacy_pending_file_deletions', 'relative_path = ?', [$path]), 'Queued in the transaction.');
+        $this->assertFileExists($this->storage . '/' . $path);
+
+        (new ErasedFileDeleter($this->pdo, $this->storage))->retryPending(new \DateTimeImmutable());
+        $this->assertFileDoesNotExist($this->storage . '/' . $path, 'The next pass deletes it.');
+        $this->assertSame(0, $this->countWhere('privacy_pending_file_deletions', '1 = 1'));
+    }
+
+    /**
+     * PR #1694 review: an erasure is never recorded for a record that is
+     * no longer there — an entry without its creation stamp would erase
+     * whoever gets the id next.
+     */
+    public function testARecordAlreadyGoneIsRefusedRatherThanRecordedWithoutItsStamp(): void
+    {
+        $ghost = $this->member('DESK-1');
+        $this->pdo->prepare('DELETE FROM member_years WHERE member_id = ?')->execute([$ghost]);
+        $this->pdo->prepare('DELETE FROM members WHERE id = ?')->execute([$ghost]);
+
+        try {
+            $this->contextWith([])->privacy()->erase(new PrivacySubject([$ghost]), self::retention());
+            $this->fail('An erasure of a record that is gone must be refused.');
+        } catch (ErasureRefusedException $e) {
+            $this->assertSame(ErasureRefusedException::SUBJECT_GONE, $e->reason);
+        }
+
+        $this->assertSame(0, $this->countWhere('privacy_erasures', '1 = 1'));
+        $this->assertFalse($this->pdo->inTransaction());
+        $this->pdo->prepare("INSERT INTO members (id, desk_id) VALUES (?, 'DESK-77')")->execute([$ghost]);
+        $this->assertSame([], (new ErasureLog($this->pdo))->stillPresent()['member'], 'Somebody new under that id is left alone.');
+    }
+
+    /**
+     * PR #1694 review: a note another connection writes between the
+     * preview asked again and the deletes is not deleted unseen. The
+     * erasure's transaction is SERIALIZABLE: its reads lock what they
+     * counted, so the write waits for the commit (here, it gives up after
+     * one second).
+     */
+    public function testAWriteBetweenThePreviewAndTheDeletesWaitsForTheCommit(): void
+    {
+        $lea = $this->member('DESK-1');
+        $this->note($lea);
+        $other = self::productionEngineConnection((string) $this->pdo->query('SELECT DATABASE()')->fetchColumn())->getPdo();
+        $other->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $body = $this->encryption->encrypt('Écrite pendant l\'effacement', 'member_notes.body');
+        $outcome = 'not run';
+        InterleavingDataProvider::$whileErasing = static function () use ($other, $lea, $body, &$outcome): void {
+            try {
+                $other->prepare('INSERT INTO member_notes (member_id, body) VALUES (?, ?)')->execute([$lea, $body]);
+                $outcome = 'written';
+            } catch (\PDOException $e) {
+                $outcome = 'waited: ' . ($e->errorInfo[1] ?? '?');
+            }
+        };
+
+        $this->contextWith([InterleavingDataProvider::class => 'm_interleaving'])
+            ->privacy()->erase(new PrivacySubject([$lea]), self::retention());
+
+        $this->assertSame('waited: 1205', $outcome, 'The note written meanwhile waits for the commit (lock wait timeout).');
+        $this->assertSame(0, $this->countWhere('members', 'id = ?', [$lea]));
     }
 
     /** D7: a record a restore brought back is found again; an id reused by somebody else is not. */

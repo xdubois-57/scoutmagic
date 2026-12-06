@@ -22,7 +22,9 @@ use Core\Privacy\ErasureOrigin;
  *
  * A record is designated by its id AND its own `created_at`: an id that a
  * later import happened to reuse, on a database restored from before the
- * erasure, is somebody else's, and is never erased in their place.
+ * erasure, is somebody else's, and is never erased in their place. So an
+ * entry is never written without that stamp — {@see record()} refuses a
+ * record that is not there — and an entry without one matches nothing.
  */
 class ErasureLog
 {
@@ -33,11 +35,11 @@ class ErasureLog
     private const STILL_PRESENT = [
         self::KIND_MEMBER => 'SELECT DISTINCT t.id FROM privacy_erasures e
              JOIN members t ON t.id = e.subject_id
-             WHERE e.subject_kind = ? AND (e.subject_created_at IS NULL OR t.created_at = e.subject_created_at)
+             WHERE e.subject_kind = ? AND t.created_at = e.subject_created_at
              ORDER BY t.id',
         self::KIND_USER_ACCOUNT => 'SELECT DISTINCT t.id FROM privacy_erasures e
              JOIN user_accounts t ON t.id = e.subject_id
-             WHERE e.subject_kind = ? AND (e.subject_created_at IS NULL OR t.created_at = e.subject_created_at)
+             WHERE e.subject_kind = ? AND t.created_at = e.subject_created_at
              ORDER BY t.id',
     ];
 
@@ -56,6 +58,9 @@ class ErasureLog
      *
      * @param list<int> $memberIds
      * @param list<int> $userAccountIds
+     * @throws ErasureRefusedException when one of them no longer exists: an
+     *         entry without its creation stamp would designate whoever gets
+     *         the id next
      */
     public function record(array $memberIds, array $userAccountIds, ErasureOrigin $origin, \DateTimeImmutable $at): void
     {
@@ -65,7 +70,8 @@ class ErasureLog
         );
         foreach ([self::KIND_MEMBER => $memberIds, self::KIND_USER_ACCOUNT => $userAccountIds] as $kind => $ids) {
             foreach ($ids as $id) {
-                $insert->execute([$kind, $id, $this->createdAt($kind, $id), $origin->value, $at->format('Y-m-d H:i:s')]);
+                $createdAt = $this->createdAt($kind, $id) ?? throw ErasureRefusedException::subjectGone();
+                $insert->execute([$kind, $id, $createdAt, $origin->value, $at->format('Y-m-d H:i:s')]);
             }
         }
     }

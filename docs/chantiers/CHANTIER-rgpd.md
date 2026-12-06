@@ -539,13 +539,17 @@ Reprend #1471 et le moteur de #740.
 par `TaskContext` seulement) : une transaction ; l'aperçu redemandé dedans, en rondes, et son
 contexte final transmis aux fournisseurs (références de `rental` vers `inbound_mail`) ; **refus**
 d'un aperçu incomplet, et d'un aperçu qui diffère de celui qu'on lui passe comme approuvé (mêmes
-lignes, mêmes actions, mêmes nombres, module par module) ; la liste des effacements (D7) et les
-statistiques (D3) écrites **avant** toute suppression ; les modules, puis le cœur ; validation ; les
-fichiers ensuite seulement. Chaque fournisseur est appelé sous la clé du registre (l'identifiant
+lignes, mêmes actions, mêmes nombres, module par module) ; la transaction est SERIALIZABLE, pour
+qu'une écriture concurrente sur ce que l'aperçu a lu attende la validation au lieu d'être supprimée
+sans avoir été vue ; la liste des effacements (D7) et les statistiques (D3) écrites **avant** toute
+suppression, une fiche déjà disparue étant refusée plutôt qu'écrite sans son `created_at` ; les
+modules, puis le cœur ; les fichiers et leurs miniatures notés dans `privacy_pending_file_deletions`
+**dans** la transaction ; validation ; les fichiers supprimés ensuite seulement, chaque ligne partant
+avec son fichier. Rien de ce qui suit la validation ne fait échouer l'effacement. Chaque fournisseur est appelé sous la clé du registre (l'identifiant
 vérifié une fois à sa construction), jamais en lui redemandant `moduleId()` ; le registre rend le
-cœur en premier, le moteur le place en dernier. Un fichier qui ne part pas est noté dans
-`privacy_pending_file_deletions` (`ErasedFileDeleter`), journalisé, et réessayé à chaque passe de la
-purge. Un échec n'efface rien et lève `ErasureRefusedException` (raison fixe, aucun nom). Tests sur
+cœur en premier, le moteur le place en dernier. Un fichier qui ne part pas — ou que l'arrêt du
+processus juste après la validation a laissé — reste noté dans `privacy_pending_file_deletions`
+(`ErasedFileDeleter`), journalisé, et réessayé à chaque passe de la purge. Un échec n'efface rien et lève `ErasureRefusedException` (raison fixe, aucun nom). Tests sur
 MariaDB : `tests/Core/Privacy/Erasure/PrivacyErasureEngineOnMysqlTest.php` (un module qui échoue
 après qu'un autre a supprimé : rien n'est perdu ; un fichier qui résiste : noté puis repris).
 

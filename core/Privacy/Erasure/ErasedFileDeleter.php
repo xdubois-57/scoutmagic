@@ -8,15 +8,26 @@ declare(strict_types=1);
 
 namespace Core\Privacy\Erasure;
 
+use Core\Photo\ImageVariantService;
 use Core\Privacy\PersonalFile;
 
 /**
- * Deletes the files an erasure handed back, once its transaction has
- * committed (Core\Privacy\PersonalFile). A file that cannot be deleted is
- * personal data left on the disk: it is noted in
- * `privacy_pending_file_deletions` and {@see retryPending()} tries again —
- * the retention task calls it on every pass. The caller journals the
- * failures; a path never reaches the journal, it may carry a name.
+ * The files an erasure handed back (Core\Privacy\PersonalFile), deleted
+ * once its transaction has committed — and never forgotten in between.
+ *
+ * 1. {@see queue()}, INSIDE the erasure's transaction: every path, with
+ *    the derivatives of a photo (Core\Photo\ImageVariantService — a
+ *    thumbnail has no `files` row of its own, nothing else would ever find
+ *    it), is written to `privacy_pending_file_deletions`. The obligation
+ *    commits with the erasure, or rolls back with it.
+ * 2. {@see deleteQueued()}, after the commit: each file is deleted and its
+ *    row goes; a file that resists keeps its row. A process that stops
+ *    between the commit and the unlink leaves the rows too.
+ * 3. {@see retryPending()}, on every pass of the retention task: whatever
+ *    is still queued is tried again.
+ *
+ * The caller journals the failures; a path never reaches the journal, it
+ * may carry a name.
  */
 class ErasedFileDeleter
 {
@@ -27,32 +38,74 @@ class ErasedFileDeleter
     }
 
     /**
+     * Queues $files and their derivatives, once each. Call it inside the
+     * erasure's transaction.
+     *
      * @param list<PersonalFile> $files
-     * @return int how many could not be deleted (and were noted)
+     * @return list<int> the queue rows, for {@see deleteQueued()}
      */
-    public function delete(array $files, \DateTimeImmutable $now): int
+    public function queue(array $files, \DateTimeImmutable $now): array
     {
-        $failed = 0;
-        $paths = array_values(array_unique(array_map(static fn(PersonalFile $file): string => $file->relativePath, $files)));
-        foreach ($paths as $path) {
-            if (!$this->unlink($path)) {
-                $this->note($path, $now);
-                $failed++;
+        $paths = [];
+        foreach ($files as $file) {
+            $paths[$file->relativePath] = true;
+            foreach (ImageVariantService::derivativeRelativePaths($file->relativePath) as $derivative) {
+                $paths[$derivative] = true;
             }
         }
+        $ids = [];
+        foreach (array_keys($paths) as $path) {
+            $ids[] = $this->note((string) $path, $now);
+        }
 
-        return $failed;
+        return array_values(array_unique($ids));
     }
 
     /**
-     * Tries every noted file again.
+     * Deletes the queued files after the commit; a row goes with its file.
+     *
+     * @param list<int> $ids from {@see queue()}
+     * @return int how many could not be deleted (and stay queued)
+     */
+    public function deleteQueued(array $ids, \DateTimeImmutable $now): int
+    {
+        if ($ids === []) {
+            return 0;
+        }
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $statement = $this->pdo->prepare(
+            "SELECT id, relative_path FROM privacy_pending_file_deletions WHERE id IN ({$placeholders}) ORDER BY id"
+        );
+        $statement->execute($ids);
+
+        return $this->attempt($statement->fetchAll(\PDO::FETCH_ASSOC), $now)['failed'];
+    }
+
+    /**
+     * Tries every queued file again.
      *
      * @return array{deleted: int, failed: int}
      */
     public function retryPending(\DateTimeImmutable $now): array
     {
         $statement = $this->pdo->query('SELECT id, relative_path FROM privacy_pending_file_deletions ORDER BY id');
-        $rows = $statement !== false ? $statement->fetchAll(\PDO::FETCH_ASSOC) : [];
+
+        return $this->attempt($statement !== false ? $statement->fetchAll(\PDO::FETCH_ASSOC) : [], $now);
+    }
+
+    public function pendingCount(): int
+    {
+        $statement = $this->pdo->query('SELECT COUNT(*) FROM privacy_pending_file_deletions');
+
+        return $statement !== false ? (int) $statement->fetchColumn() : 0;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows id, relative_path
+     * @return array{deleted: int, failed: int}
+     */
+    private function attempt(array $rows, \DateTimeImmutable $now): array
+    {
         $deleted = 0;
         $failed = 0;
         $done = $this->pdo->prepare('DELETE FROM privacy_pending_file_deletions WHERE id = ?');
@@ -70,13 +123,6 @@ class ErasedFileDeleter
         }
 
         return ['deleted' => $deleted, 'failed' => $failed];
-    }
-
-    public function pendingCount(): int
-    {
-        $statement = $this->pdo->query('SELECT COUNT(*) FROM privacy_pending_file_deletions');
-
-        return $statement !== false ? (int) $statement->fetchColumn() : 0;
     }
 
     /** Gone, or deleted now. A path that climbs out of the storage root is never touched. */
@@ -98,21 +144,20 @@ class ErasedFileDeleter
         return @unlink($absolute);
     }
 
-    private function note(string $relativePath, \DateTimeImmutable $now): void
+    /** The queue row of $relativePath: the one already there, or a new one, not yet attempted. */
+    private function note(string $relativePath, \DateTimeImmutable $now): int
     {
         $existing = $this->pdo->prepare('SELECT id FROM privacy_pending_file_deletions WHERE relative_path = ?');
         $existing->execute([$relativePath]);
         $id = $existing->fetchColumn();
-        $stamp = $now->format('Y-m-d H:i:s');
         if ($id !== false) {
-            $this->pdo->prepare(
-                'UPDATE privacy_pending_file_deletions SET attempts = attempts + 1, last_attempt_at = ? WHERE id = ?'
-            )->execute([$stamp, (int) $id]);
-
-            return;
+            return (int) $id;
         }
+        $stamp = $now->format('Y-m-d H:i:s');
         $this->pdo->prepare(
-            'INSERT INTO privacy_pending_file_deletions (relative_path, attempts, noted_at, last_attempt_at) VALUES (?, 1, ?, ?)'
+            'INSERT INTO privacy_pending_file_deletions (relative_path, attempts, noted_at, last_attempt_at) VALUES (?, 0, ?, ?)'
         )->execute([$relativePath, $stamp, $stamp]);
+
+        return (int) $this->pdo->lastInsertId();
     }
 }
