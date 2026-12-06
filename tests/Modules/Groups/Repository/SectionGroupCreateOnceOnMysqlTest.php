@@ -126,7 +126,7 @@ final class SectionGroupCreateOnceOnMysqlTest extends TestCase
      */
     public function testAFailureHalfwayLeavesNoGroupBehind(): void
     {
-        [$pdo] = $this->twoConnections();
+        [$pdo, $other] = $this->twoConnections();
         $repository = new GroupRepository($pdo);
 
         try {
@@ -140,9 +140,16 @@ final class SectionGroupCreateOnceOnMysqlTest extends TestCase
         }
 
         $this->assertSame(0, $this->countGroups($pdo, self::SECTION));
+        // From the OTHER connection: GET_LOCK() is re-entrant within one
+        // session, so a retry on $pdo would succeed even if the lock had
+        // never been released.
         $this->assertNotNull(
-            $repository->createSectionGroupOnce(self::SECTION, self::YEAR, fn (): int => $this->writeGroup($pdo, self::SECTION, null)),
-            'the lock was released: the next attempt goes through'
+            (new GroupRepository($other))->createSectionGroupOnce(
+                self::SECTION,
+                self::YEAR,
+                fn (): int => $this->writeGroup($other, self::SECTION, null)
+            ),
+            'the lock was released: another connection gets through'
         );
     }
 
