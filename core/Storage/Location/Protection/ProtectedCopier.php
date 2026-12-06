@@ -163,7 +163,7 @@ class ProtectedCopier
                         'La source a cessé de répondre après %d octets sur %d.',
                         $offset,
                         $expectedSizeBytes
-                    ));
+                    ), CopyOutcome::CODE_SOURCE_STOPPED);
                 }
 
                 $destination->appendToPartial($key, $slice);
@@ -178,7 +178,7 @@ class ProtectedCopier
             // The partial object is left in place on purpose: it is the
             // resume offset, and the next run continues from it. What is
             // NOT left in place is a disagreement — see verify() below.
-            return CopyOutcome::failed($this->shortReason($e));
+            return CopyOutcome::failed($this->shortReason($e), CopyOutcome::CODE_TRANSFER_ERROR);
         }
 
         $md5 = $context !== null ? hash_final($context) : null;
@@ -199,14 +199,14 @@ class ProtectedCopier
                 . 'pas être copié sans tenir en mémoire en entier. Choisissez une destination qui sait le '
                 . 'faire, ou laissez ce fichier hors de la copie.',
                 \Core\Storage\ByteFormatter::format($expectedSizeBytes)
-            ));
+            ), CopyOutcome::CODE_TOO_LARGE_FOR_DESTINATION);
         }
 
         try {
             $contents = $source->get($key);
             $destination->put($key, $contents, $mimeType);
         } catch (\Throwable $e) {
-            return CopyOutcome::failed($this->shortReason($e));
+            return CopyOutcome::failed($this->shortReason($e), CopyOutcome::CODE_TRANSFER_ERROR);
         }
 
         return $this->verify($destination, $key, $expectedSizeBytes, md5($contents));
@@ -250,7 +250,8 @@ class ProtectedCopier
             // Neither is a copy that was checked.
             return CopyOutcome::failed(
                 'La taille de la copie n\'a pas pu être lue sur la destination : la copie n\'est pas vérifiée '
-                . 'et sera refaite au prochain passage.'
+                . 'et sera refaite au prochain passage.',
+                CopyOutcome::CODE_SIZE_UNREADABLE
             );
         }
         if ($storedSize !== $expectedSizeBytes) {
@@ -260,7 +261,7 @@ class ProtectedCopier
                 $expectedSizeBytes
             );
 
-            return $this->disagree($destination, $key, $reason);
+            return $this->disagree($destination, $key, $reason, CopyOutcome::CODE_SIZE_MISMATCH);
         }
 
         try {
@@ -268,11 +269,17 @@ class ProtectedCopier
         } catch (\Throwable $e) {
             return CopyOutcome::failed(
                 'La destination n\'a pas pu être interrogée pour vérifier la copie, qui sera refaite au prochain '
-                . 'passage : ' . $this->shortReason($e)
+                . 'passage : ' . $this->shortReason($e),
+                CopyOutcome::CODE_VERIFY_UNREACHABLE
             );
         }
         if ($md5 !== null && $announced !== null && !hash_equals($announced, $md5)) {
-            return $this->disagree($destination, $key, 'L\'empreinte de la copie ne correspond pas à la source.');
+            return $this->disagree(
+                $destination,
+                $key,
+                'L\'empreinte de la copie ne correspond pas à la source.',
+                CopyOutcome::CODE_CHECKSUM_MISMATCH
+            );
         }
         if ($announced === null) {
             // « Nothing comparable » is the answer of a destination that
@@ -290,7 +297,8 @@ class ProtectedCopier
                 // tell apart (see above): the cause is not claimed.
                 return CopyOutcome::failed(
                     'La copie n\'a pas pu être relue sur la destination pendant sa vérification : elle sera '
-                    . 'refaite au prochain passage.'
+                    . 'refaite au prochain passage.',
+                    CopyOutcome::CODE_VERIFY_UNREACHABLE
                 );
             }
             if ($again !== $expectedSizeBytes) {
@@ -301,7 +309,8 @@ class ProtectedCopier
                         'La copie fait %d octets alors que la source en annonce %d.',
                         $again,
                         $expectedSizeBytes
-                    )
+                    ),
+                    CopyOutcome::CODE_SIZE_MISMATCH
                 );
             }
         }
@@ -340,7 +349,12 @@ class ProtectedCopier
      * outcome that cannot be misread — the file is copied again on the
      * next pass, which is what a failure should cost.
      */
-    private function disagree(StorageBackendInterface $destination, string $key, string $reason): CopyOutcome
+    private function disagree(
+        StorageBackendInterface $destination,
+        string $key,
+        string $reason,
+        string $code
+    ): CopyOutcome
     {
         try {
             $destination->delete($key);
@@ -352,7 +366,7 @@ class ProtectedCopier
             // next pass copies the file again.
         }
 
-        return CopyOutcome::failed($reason);
+        return CopyOutcome::failed($reason, $code);
     }
 
     /**

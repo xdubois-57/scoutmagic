@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Storage\Location\Protection\Task;
 
 use Core\Exception\UserFacingMessage;
+use Core\Journal\JournalService;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
@@ -16,6 +17,7 @@ use Core\Scheduler\TaskHandlerInterface;
 use Core\Storage\Location\Backend\StorageBackendFactory;
 use Core\Storage\Location\Protection\ProtectedCopier;
 use Core\Storage\Location\Protection\ProtectionPass;
+use Core\Storage\Location\Protection\ProtectionPassTotals;
 use Core\Storage\Location\Protection\StorageInventoryStore;
 use Core\Storage\Location\Protection\StorageProtection;
 use Core\Storage\Location\Protection\StorageProtectionRepository;
@@ -148,10 +150,15 @@ class RunStorageProtectionsHandler implements TaskHandlerInterface
                     . 'répondent, puis relancez un test depuis la page Stockage.'
             );
             $protections->recordPassFailed($protection->id, $reason);
-            $this->journalFailure($context, $source->label, $destination->label);
+            $this->journalFailure($context, $protection, $source->label, $destination->label, $e);
 
             return false;
         }
+
+        // **Summed here, slice by slice**: the counters of one run start at
+        // zero, and a pass over a large source is many runs (issue #1457).
+        // What the previous slices did comes back out of the working state.
+        $totals = ProtectionPassTotals::fromJson($protection->passTotals)->plus($result);
 
         if (!$result->finished) {
             $protections->recordPassProgress(
@@ -162,14 +169,15 @@ class RunStorageProtectionsHandler implements TaskHandlerInterface
                 $result->seenCount,
                 // The stamp the RUN used on its entries, not one computed
                 // at persist time — see recordPassProgress()'s docblock.
-                $result->passStartedAt
+                $result->passStartedAt,
+                $totals
             );
 
             return true;
         }
 
-        $protections->recordPassCompleted($protection->id);
-        $this->journalCompletion($context, $source->label, $destination->label, $result);
+        $protections->recordPassCompleted($protection->id, $totals->failed);
+        $this->journalCompletion($context, $source->label, $destination->label, $totals);
 
         return false;
     }
@@ -178,50 +186,93 @@ class RunStorageProtectionsHandler implements TaskHandlerInterface
         TaskContext $context,
         string $sourceLabel,
         string $destinationLabel,
-        \Core\Storage\Location\Protection\ProtectionPassResult $result
+        ProtectionPassTotals $totals
     ): void {
         // **Counts, never keys.** A journal entry is carried by a support
         // package that leaves the installation, and an object key is a
         // path — which on a local location is a path somebody chose and
         // may well carry a person's name. What an administrator needs
-        // from this line is how much moved, not which file.
-        $context->journal->log(
-            'core',
-            'storage_protection_pass',
-            $result->refusedMassDisappearance ? 'warning' : 'info',
-            $result->refusedMassDisappearance
+        // from this line is how much moved, not which file: a failure is
+        // counted under the CODE of its reason, never quoted.
+        //
+        // **The totals of the WHOLE pass**, summed over the slices it took
+        // (issue #1457), and a warning as soon as one file could not be
+        // copied: « 3 fichier(s) copié(s) » at `info` was what a pass that
+        // had refused a file said, and nobody reads an `info` line.
+        if ($totals->refusedMassDisappearance) {
+            $level = 'warning';
+            $message = sprintf(
+                'Copie de secours « %s » vers « %s » : trop de fichiers ont disparu de la source en une '
+                . 'seule passe, rien n\'a été marqué. Vérifiez que la source répond correctement.',
+                $sourceLabel,
+                $destinationLabel
+            );
+        } else {
+            $level = $totals->failed > 0 ? 'warning' : 'info';
+            $message = sprintf(
+                'Copie de secours « %s » vers « %s » : %d fichier(s) copié(s), %d marqué(s) absent(s), '
+                . '%d supprimé(s) de la copie',
+                $sourceLabel,
+                $destinationLabel,
+                $totals->copied,
+                $totals->markedAbsent,
+                $totals->deleted
+            ) . ($totals->failed > 0
                 ? sprintf(
-                    'Copie de secours « %s » vers « %s » : trop de fichiers ont disparu de la source en une '
-                    . 'seule passe, rien n\'a été marqué. Vérifiez que la source répond correctement.',
-                    $sourceLabel,
-                    $destinationLabel
+                    ', et %d fichier(s) n\'ont pas pu être copiés (la cause est comptée dans le contexte de '
+                    . 'cette ligne ; ils seront retentés à la prochaine passe).',
+                    $totals->failed
                 )
-                : sprintf(
-                    'Copie de secours « %s » vers « %s » : %d fichier(s) copié(s), %d marqué(s) absent(s), '
-                    . '%d supprimé(s) de la copie.',
-                    $sourceLabel,
-                    $destinationLabel,
-                    $result->copiedCount,
-                    $result->markedAbsentCount,
-                    $result->deletedCount
-                ),
-            ['failures' => count($result->failures)]
-        );
+                : '.');
+        }
+
+        $context->journal->log('core', 'storage_protection_pass', $level, $message, $totals->toArray());
     }
 
-    private function journalFailure(TaskContext $context, string $sourceLabel, string $destinationLabel): void
-    {
+    private function journalFailure(
+        TaskContext $context,
+        StorageProtection $protection,
+        string $sourceLabel,
+        string $destinationLabel,
+        \Throwable $cause
+    ): void {
+        // **The cause goes to the journal, which is where the page sends
+        // the reader** — the location's page only ever shows the generic
+        // sentence of UserFacingMessage. It is the exception's class and
+        // the part of its message before the first colon: our backends
+        // write « what failed: <key> », and the key is a path that may
+        // carry a person's name, so it is cut off rather than quoted.
         $context->journal->log(
             'core',
             'storage_protection_failed',
             'warning',
             sprintf(
-                'La copie de secours « %s » vers « %s » n\'a pas abouti. Le détail est sur la fiche de '
-                . 'l\'emplacement ; rien n\'a été supprimé de la copie.',
+                'La copie de secours « %s » vers « %s » n\'a pas abouti. La cause technique est dans le '
+                . 'contexte de cette ligne ; rien n\'a été supprimé de la copie.',
                 $sourceLabel,
                 $destinationLabel
-            )
+            ),
+            [
+                'protection_id' => $protection->id,
+                'error_class' => $cause::class,
+                'error' => self::technicalCause($cause),
+            ]
         );
+    }
+
+    /**
+     * What an exception says WITHOUT the object key our backends append
+     * after a colon, bounded.
+     */
+    public static function technicalCause(\Throwable $cause): string
+    {
+        $message = $cause->getMessage();
+        $colon = strpos($message, ':');
+        if ($colon !== false) {
+            $message = substr($message, 0, $colon);
+        }
+
+        return JournalService::fit(trim($message), 150);
     }
 
     /**

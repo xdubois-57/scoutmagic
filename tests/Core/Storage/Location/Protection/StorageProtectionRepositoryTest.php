@@ -186,6 +186,69 @@ final class StorageProtectionRepositoryTest extends TestCase
         $this->assertNotNull($done->lastCompletedPassAt);
     }
 
+    /** The running sum of a pass survives a pause and goes with the pass (issue #1457). */
+    public function testThePassTotalsSurviveAPauseAndGoWithThePass(): void
+    {
+        $id = $this->protections->save(3, 5, 30, 24, true);
+        $totals = new \Core\Storage\Location\Protection\ProtectionPassTotals(4, 1, 0, 0, 1, false, ['transfer_error' => 1]);
+
+        $this->protections->recordPassProgress(
+            $id,
+            StorageProtection::PHASE_INVENTORY,
+            'token-1',
+            '12/a.jpg',
+            10,
+            '2026-01-01 02:00:00',
+            $totals
+        );
+
+        $paused = $this->protections->findById($id);
+        $this->assertNotNull($paused);
+        $this->assertEquals($totals, \Core\Storage\Location\Protection\ProtectionPassTotals::fromJson($paused->passTotals));
+
+        $this->protections->recordPassFailed($id, 'La source a cessé de répondre.');
+        $this->assertNull($this->protections->findById($id)?->passTotals, 'a failure clears the sum with the cursor');
+
+        $this->protections->recordPassProgress(
+            $id,
+            StorageProtection::PHASE_INVENTORY,
+            'token-1',
+            '12/a.jpg',
+            10,
+            '2026-01-01 02:00:00',
+            $totals
+        );
+        $this->protections->recordPassCompleted($id, 1);
+        $this->assertNull($this->protections->findById($id)?->passTotals, 'a completed pass clears the sum');
+    }
+
+    /** What the last completed pass could not copy is kept for the page, and replaced by the next pass. */
+    public function testACompletedPassKeepsHowManyFilesItCouldNotCopy(): void
+    {
+        $id = $this->protections->save(3, 5, 30, 24, true);
+        $this->assertNull($this->protections->findById($id)?->lastPassFailedCount, 'no pass has completed yet');
+
+        $this->protections->recordPassCompleted($id, 4);
+        $this->assertSame(4, $this->protections->findById($id)?->lastPassFailedCount);
+
+        $this->protections->recordPassCompleted($id);
+        $this->assertSame(0, $this->protections->findById($id)?->lastPassFailedCount);
+    }
+
+    /** A new destination has copied nothing yet: the old one's failures are not its own. */
+    public function testChangingTheDestinationForgetsTheFilesTheOldOneRefused(): void
+    {
+        $id = $this->protections->save(3, 5, 30, 24, true);
+        $this->protections->recordPassCompleted($id, 4);
+
+        $this->protections->save(3, 7, 30, 24, true);
+        $this->assertNull($this->protections->findById($id)?->lastPassFailedCount);
+
+        $this->protections->recordPassCompleted($id, 2);
+        $this->protections->save(3, 7, 60, 24, true);
+        $this->assertSame(2, $this->protections->findById($id)?->lastPassFailedCount, 'same destination: kept');
+    }
+
     /**
      * **A failure clears the working state too, and that is D15.**
      *

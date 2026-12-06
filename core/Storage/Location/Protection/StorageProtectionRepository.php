@@ -143,13 +143,14 @@ class StorageProtectionRepository
                 // no, on storage class — and the clause silently never
                 // fired.
                 $clearsCadence = $existing->destinationLocationId !== $destinationLocationId
-                    ? ', last_completed_pass_at = NULL'
+                    ? ', last_completed_pass_at = NULL, last_pass_failed_count = NULL'
                     : '';
                 $stmt = $this->pdo->prepare(
                     'UPDATE storage_protections
                         SET destination_location_id = ?, enabled = ?, grace_period_days = ?, cadence_hours = ?,
                             pass_phase = NULL, pass_started_at = NULL, pass_cursor = NULL,
-                            pass_page_last_key = NULL, pass_seen_count = 0, last_error = NULL' . $clearsCadence . '
+                            pass_page_last_key = NULL, pass_seen_count = 0, pass_totals = NULL,
+                            last_error = NULL' . $clearsCadence . '
                       WHERE id = ?'
                 );
                 $stmt->execute([
@@ -220,30 +221,42 @@ class StorageProtectionRepository
         ?string $cursor,
         ?string $pageLastKey,
         int $seenCount,
-        string $passStartedAt
+        string $passStartedAt,
+        ?ProtectionPassTotals $totals = null
     ): void {
         $stmt = $this->pdo->prepare(
             'UPDATE storage_protections
                 SET pass_phase = ?, pass_cursor = ?, pass_page_last_key = ?,
-                    pass_seen_count = ?, pass_started_at = ?
+                    pass_seen_count = ?, pass_started_at = ?, pass_totals = ?
               WHERE id = ?'
         );
-        $stmt->execute([$phase, $cursor, $pageLastKey, $seenCount, $passStartedAt, $id]);
+        $stmt->execute([
+            $phase,
+            $cursor,
+            $pageLastKey,
+            $seenCount,
+            $passStartedAt,
+            $totals?->toJson(),
+            $id,
+        ]);
     }
 
     /**
-     * A pass that finished: the working state goes, the date stays.
+     * A pass that finished: the working state goes, the date stays — and so
+     * does how many files it could not copy, which the location's page shows
+     * (issue #1457). That one is not working state: it is the answer to
+     * « is the copy complete? », and it is replaced by the next pass's.
      */
-    public function recordPassCompleted(int $id): void
+    public function recordPassCompleted(int $id, int $failedCount = 0): void
     {
         $stmt = $this->pdo->prepare(
             'UPDATE storage_protections
                 SET pass_phase = NULL, pass_cursor = NULL, pass_page_last_key = NULL,
-                    pass_seen_count = 0, pass_started_at = NULL,
-                    last_completed_pass_at = ?, last_error = NULL
+                    pass_seen_count = 0, pass_started_at = NULL, pass_totals = NULL,
+                    last_completed_pass_at = ?, last_pass_failed_count = ?, last_error = NULL
               WHERE id = ?'
         );
-        $stmt->execute([date('Y-m-d H:i:s'), $id]);
+        $stmt->execute([date('Y-m-d H:i:s'), $failedCount, $id]);
     }
 
     /**
@@ -261,7 +274,7 @@ class StorageProtectionRepository
         $stmt = $this->pdo->prepare(
             'UPDATE storage_protections
                 SET pass_phase = NULL, pass_cursor = NULL, pass_page_last_key = NULL,
-                    pass_seen_count = 0, pass_started_at = NULL,
+                    pass_seen_count = 0, pass_started_at = NULL, pass_totals = NULL,
                     last_error = ?
               WHERE id = ?'
         );
@@ -291,7 +304,11 @@ class StorageProtectionRepository
                 ? (string) $row['last_completed_pass_at']
                 : null,
             lastError: $row['last_error'] !== null ? (string) $row['last_error'] : null,
-            createdAt: $row['created_at'] !== null ? (string) $row['created_at'] : null
+            createdAt: $row['created_at'] !== null ? (string) $row['created_at'] : null,
+            passTotals: ($row['pass_totals'] ?? null) !== null ? (string) $row['pass_totals'] : null,
+            lastPassFailedCount: ($row['last_pass_failed_count'] ?? null) !== null
+                ? (int) $row['last_pass_failed_count']
+                : null
         );
     }
 }

@@ -2649,7 +2649,17 @@ CREATE TABLE IF NOT EXISTS storage_protections (
     -- an inventory phase that finished, and this is what the phase counts
     -- towards saying so.
     pass_seen_count INT UNSIGNED NOT NULL DEFAULT 0,
+    -- What this pass has done so far, summed over the slices it took —
+    -- copied, failed, marked, deleted, slices, failures by reason code
+    -- (JSON, counts only: never a key). Without it the line the journal
+    -- writes at the end reports the last twenty-second slice as if it
+    -- were the pass (issue #1457). Disposable, like the rest of the
+    -- working state.
+    pass_totals TEXT NULL,
     last_completed_pass_at DATETIME NULL,
+    -- How many files the last COMPLETED pass could not copy. NULL until a
+    -- pass has completed. Not working state: the location's page shows it.
+    last_pass_failed_count INT UNSIGNED NULL,
     last_error TEXT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uniq_storage_protections_source (source_location_id),

@@ -161,6 +161,7 @@ class ProtectionPass
         $seen = $protection->passSeenCount;
         $copied = 0;
         $failures = [];
+        $failureCodes = [];
 
         while (true) {
             $listing = $source->list('', $cursor);
@@ -216,7 +217,8 @@ class ProtectionPass
                         $pageLastKey,
                         $seen,
                         $copied,
-                        $failures
+                        $failures,
+                        $failureCodes
                     );
                 }
 
@@ -274,7 +276,8 @@ class ProtectionPass
                             $pageLastKey,
                             $seen,
                             $copied,
-                            $failures
+                            $failures,
+                            $failureCodes
                         );
                     }
 
@@ -294,6 +297,8 @@ class ProtectionPass
                         // (D14). What must NOT happen is an entry
                         // recording a file the destination does not hold.
                         $failures[$object->key] = $outcome->reason ?? 'Échec sans motif.';
+                        $code = $outcome->code ?? CopyOutcome::CODE_UNSPECIFIED;
+                        $failureCodes[$code] = ($failureCodes[$code] ?? 0) + 1;
                         $inventory->remove($object->key);
                     }
                 } else {
@@ -310,7 +315,8 @@ class ProtectionPass
                     $passStartedAt,
                     $seen,
                     $copied,
-                    $failures
+                    $failures,
+                    $failureCodes
                 );
             }
             // A whole page done: the next one starts from the backend's
@@ -331,7 +337,8 @@ class ProtectionPass
                     $pageLastKey,
                     $seen,
                     $copied,
-                    $failures
+                    $failures,
+                    $failureCodes
                 );
             }
         }

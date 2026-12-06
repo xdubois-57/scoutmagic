@@ -148,6 +148,19 @@
                 {% if protection.lastError %}
                     <div class="alert alert-warning small mb-3">{{ protection.lastError }}</div>
                 {% endif %}
+                {# What the last COMPLETED pass could not copy (issue #1457): a
+                   copy that is « à jour » with files missing from it is the
+                   state this line exists to make visible. A count, never
+                   a file name — the journal carries the reasons by code. #}
+                {% if protection.lastPassFailedCount %}
+                    <div class="alert alert-warning small mb-3">
+                        {{ protection.lastPassFailedCount }}
+                        {{ protection.lastPassFailedCount == 1 ? 'fichier n\'a pas pu être copié' : 'fichiers n\'ont pas pu être copiés' }}
+                        lors de la dernière passe ; {{ protection.lastPassFailedCount == 1 ? 'il sera retenté' : 'ils seront retentés' }}
+                        à la prochaine. Les causes sont comptées dans le journal des événements (ligne
+                        « storage_protection_pass »).
+                    </div>
+                {% endif %}
             {% endif %}
             {# ————— The safety copy (IT-04) —————
 

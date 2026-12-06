@@ -56,12 +56,21 @@ final class ProtectionPassResult
          * It is a refusal to act on one conclusion, and the thing an
          * administrator has to be told about.
          */
-        public readonly bool $refusedMassDisappearance = false
+        public readonly bool $refusedMassDisappearance = false,
+        /**
+         * How many of those failures each reason code accounts for
+         * ({@see CopyOutcome::$code}) — the only form of a reason that is
+         * allowed into the journal.
+         *
+         * @var array<string, int>
+         */
+        public readonly array $failureCodes = []
     ) {
     }
 
     /**
      * @param array<string, string> $failures
+     * @param array<string, int> $failureCodes
      */
     public static function paused(
         string $phase,
@@ -70,22 +79,51 @@ final class ProtectionPassResult
         ?string $pageLastKey,
         int $seenCount,
         int $copiedCount,
-        array $failures
+        array $failures,
+        array $failureCodes = []
     ): self {
-        return new self($phase, false, $passStartedAt, $cursor, $pageLastKey, $seenCount, $copiedCount, $failures);
+        return new self(
+            $phase,
+            false,
+            $passStartedAt,
+            $cursor,
+            $pageLastKey,
+            $seenCount,
+            $copiedCount,
+            $failures,
+            0,
+            0,
+            false,
+            $failureCodes
+        );
     }
 
     /**
      * @param array<string, string> $failures
+     * @param array<string, int> $failureCodes
      */
     public static function finished(
         string $phase,
         string $passStartedAt,
         int $seenCount,
         int $copiedCount,
-        array $failures
+        array $failures,
+        array $failureCodes = []
     ): self {
-        return new self($phase, true, $passStartedAt, null, null, $seenCount, $copiedCount, $failures);
+        return new self(
+            $phase,
+            true,
+            $passStartedAt,
+            null,
+            null,
+            $seenCount,
+            $copiedCount,
+            $failures,
+            0,
+            0,
+            false,
+            $failureCodes
+        );
     }
 
     public static function finishedSweep(
@@ -157,7 +195,8 @@ final class ProtectionPassResult
             $inventoryPhase->failures,
             $this->markedAbsentCount,
             $this->deletedCount,
-            $this->refusedMassDisappearance
+            $this->refusedMassDisappearance,
+            $inventoryPhase->failureCodes
         );
     }
 }

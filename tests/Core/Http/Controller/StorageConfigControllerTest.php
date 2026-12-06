@@ -2499,6 +2499,44 @@ class StorageConfigControllerTest extends TestCase
         $this->assertStringNotContainsString('bi-shield-check', $body);
     }
 
+    /**
+     * **A copy that is up to date but missing files says so** (issue #1457):
+     * the pass completed, the badge is green, and `n` files were refused. A
+     * count only — never a name — and the singular is a singular.
+     */
+    public function testTheEditPageCountsTheFilesTheLastPassCouldNotCopy(): void
+    {
+        $source = $this->declareLocal('Galerie', 'gallery');
+        $destination = $this->declareLocal('NAS', 'nas');
+        $protections = new StorageProtectionRepository($this->pdo);
+        $id = $protections->save($source, $destination, 30, 24, true);
+        $protections->recordPassCompleted($id, 3);
+
+        // The sentence is laid out over several lines of the template.
+        $body = (string) preg_replace('~\s+~', ' ', $this->editPage($source));
+
+        $this->assertStringContainsString('3 fichiers n\'ont pas pu être copiés lors de la dernière passe', $body);
+        $this->assertStringContainsString('ils seront retentés', $body);
+
+        $protections->recordPassCompleted($id, 1);
+        $single = (string) preg_replace('~\s+~', ' ', $this->editPage($source));
+        $this->assertStringContainsString('1 fichier n\'a pas pu être copié lors de la dernière passe', $single);
+        $this->assertStringContainsString('il sera retenté', $single);
+    }
+
+    /** A clean pass leaves no such line. */
+    public function testTheEditPageSaysNothingAboutFailedFilesAfterACleanPass(): void
+    {
+        $source = $this->declareLocal('Galerie', 'gallery');
+        $destination = $this->declareLocal('NAS', 'nas');
+        $protections = new StorageProtectionRepository($this->pdo);
+        $id = $protections->save($source, $destination, 30, 24, true);
+        $protections->recordPassCompleted($id, 2);
+        $protections->recordPassCompleted($id);
+
+        $this->assertStringNotContainsString('pas pu être copié', $this->editPage($source));
+    }
+
     /** A copy that works stays green. */
     public function testTheEditPageShowsAWorkingCopyAsWorking(): void
     {

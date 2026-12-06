@@ -26,9 +26,25 @@ final class CopyOutcome
         public readonly string $status,
         public readonly int $bytesTransferred = 0,
         public readonly ?string $md5 = null,
-        public readonly ?string $reason = null
+        public readonly ?string $reason = null,
+        /**
+         * A stable, closed word for WHY (issue #1457), counted by the
+         * journal instead of the sentence: the sentence can carry a size,
+         * a count, a backend's own words — the code never carries a key.
+         */
+        public readonly ?string $code = null
     ) {
     }
+
+    /** @see self::$code */
+    public const CODE_SOURCE_STOPPED = 'source_stopped';
+    public const CODE_TOO_LARGE_FOR_DESTINATION = 'too_large_for_destination';
+    public const CODE_TRANSFER_ERROR = 'transfer_error';
+    public const CODE_SIZE_UNREADABLE = 'size_unreadable';
+    public const CODE_SIZE_MISMATCH = 'size_mismatch';
+    public const CODE_CHECKSUM_MISMATCH = 'checksum_mismatch';
+    public const CODE_VERIFY_UNREACHABLE = 'verify_unreachable';
+    public const CODE_UNSPECIFIED = 'unspecified';
 
     public const COMPLETED = 'completed';
     public const PAUSED = 'paused';
@@ -45,14 +61,14 @@ final class CopyOutcome
         return new self(self::PAUSED, $bytesTransferred);
     }
 
-    public static function refused(string $reason): self
+    public static function refused(string $reason, string $code = self::CODE_UNSPECIFIED): self
     {
-        return new self(self::REFUSED, 0, null, $reason);
+        return new self(self::REFUSED, 0, null, $reason, $code);
     }
 
-    public static function failed(string $reason): self
+    public static function failed(string $reason, string $code = self::CODE_UNSPECIFIED): self
     {
-        return new self(self::FAILED, 0, null, $reason);
+        return new self(self::FAILED, 0, null, $reason, $code);
     }
 
     public function isCompleted(): bool
