@@ -91,14 +91,19 @@ class PrivacyPolicyService
      * The facts the unit's text was last saved or reviewed against
      * (RgpdContentService::factsFingerprint()), so a module enabled or a
      * sub-processor added since can be pointed out (IT-07, « Décidé »).
-     * Empty for a text nobody saved since the facts were first recorded.
+     * Empty for a text nobody saved since the facts were first recorded,
+     * and for one saved while they could not be read (a module's provider
+     * failing): either way nobody knows what the text was written against.
      */
     public const REVIEWED_FACTS_SETTING = 'privacy_policy_reviewed_facts';
 
     /** {@see reviewReason()}: the facts changed since the text was saved or reviewed. */
     public const REVIEW_FACTS_CHANGED = 'facts_changed';
 
-    /** {@see reviewReason()}: the text predates the record of the facts. */
+    /**
+     * {@see reviewReason()}: the facts the text was saved against were
+     * never noted — it predates their record, or they were unreadable.
+     */
     public const REVIEW_NOT_RECORDED = 'not_recorded';
 
     /** The current version, once per request: read, archived if need be. */
@@ -191,6 +196,9 @@ class PrivacyPolicyService
         if (!in_array($origin, [PrivacyPolicyVersion::ORIGIN_EDIT, PrivacyPolicyVersion::ORIGIN_AI], true)) {
             throw new \InvalidArgumentException('A unit text comes from an edit or from an AI draft.');
         }
+        // Unreadable facts are recorded as none: REVIEW_NOT_RECORDED then
+        // asks for a reread once they can be read again, rather than a
+        // stale fingerprint passing for the one this text was saved against.
         $facts = $this->rgpdContent->factsFingerprint() ?? '';
 
         /** @var array{stored: string, version: PrivacyPolicyVersion, created: bool} $saved */

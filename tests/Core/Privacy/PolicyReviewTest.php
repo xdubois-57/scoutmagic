@@ -114,6 +114,26 @@ final class PolicyReviewTest extends TestCase
         $this->assertFalse($this->policy()->markReviewed());
     }
 
+    /** Saved while a module could not answer: to reread once it can, and said so. */
+    public function testATextSavedWhileTheFactsWereUnreadableIsToReviewOnceTheyAre(): void
+    {
+        $this->policy()->saveUnitText('<p>Premier.</p>', PrivacyPolicyVersion::ORIGIN_EDIT, 1);
+        $this->facts = null;
+        $this->policy()->saveUnitText('<p>Second.</p>', PrivacyPolicyVersion::ORIGIN_EDIT, 1);
+        $this->assertNull($this->policy()->reviewReason(), 'Nothing to compare while they are unreadable.');
+
+        $this->facts = 'a';
+
+        $this->assertSame(
+            PrivacyPolicyService::REVIEW_NOT_RECORDED,
+            $this->policy()->reviewReason(),
+            'The fingerprint of the first save must not pass for the one of the second.'
+        );
+        $this->assertStringContainsString('ne répondait pas', $this->provider()->collect(1)[0]->why);
+        $this->assertTrue($this->policy()->markReviewed());
+        $this->assertNull($this->policy()->reviewReason());
+    }
+
     public function testResetBringsBackTheLivingNoticeAndClearsThePoint(): void
     {
         $this->policy()->saveUnitText('<p>Notre texte.</p>', PrivacyPolicyVersion::ORIGIN_EDIT, 1);

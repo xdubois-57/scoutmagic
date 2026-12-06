@@ -49,7 +49,7 @@
     {% if review_reason == 'facts_changed' %}
         <strong>Les faits ont changé depuis l'enregistrement de votre texte.</strong> Un module, un prestataire ou une durée de conservation n'est plus ce qu'il était. Le site ne modifie jamais votre texte : relisez-le face à la notice remplie par le site, corrigez-le avec « Modifier » si besoin.
     {% else %}
-        <strong>Votre texte date d'avant la nouvelle notice.</strong> Il a été enregistré avant que le site ne note les faits sur lesquels il repose : relisez-le face à la notice remplie par le site, corrigez-le avec « Modifier » si besoin.
+        <strong>Le site ne sait pas sur quels faits votre texte repose.</strong> Il a été enregistré sans que le site ait pu les noter — avant la nouvelle notice, ou un jour où un module ne répondait pas : relisez-le face à la notice remplie par le site, corrigez-le avec « Modifier » si besoin.
     {% endif %}
     <form method="post" action="/config/rgpd/review" class="mt-2">
         {{ csrf_field()|raw }}

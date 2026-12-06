@@ -42,7 +42,8 @@ final class PolicyReviewAttentionProvider implements AttentionPointProvider
                 . 'une durée de conservation modifiée. Le site ne met jamais ce texte à jour lui-même : la page '
                 . 'publique peut ne plus dire vrai.',
             PrivacyPolicyService::REVIEW_NOT_RECORDED => 'La politique publiée est le texte de l\'unité, enregistré '
-                . 'avant que le site ne note les faits sur lesquels il repose. Le site ne le met jamais à jour '
+                . 'sans que le site ait pu noter les faits sur lesquels il repose — avant la nouvelle notice, ou un '
+                . 'jour où un module ne répondait pas. Le site ne le met jamais à jour '
                 . 'lui-même : relisez-le face à la notice remplie par le site.',
             default => null,
         };
