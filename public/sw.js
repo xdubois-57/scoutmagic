@@ -2025,10 +2025,15 @@ self.addEventListener('notificationclick', function (event) {
     // « open » does (NotificationController::markRead()).
     const url = internalNotificationPath(event.notification.data?.url) ?? '/notifications';
 
+    // A window's `url` is always absolute while the notification's address
+    // is a path: compared as they are they never matched, and every click
+    // opened a new window even with the page already open (#1483).
+    const target = new URL(url, self.location.origin).href;
+
     event.waitUntil(
         self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clientList) {
             for (const client of clientList) {
-                if (client.url === url && 'focus' in client) {
+                if (client.url === target && 'focus' in client) {
                     return client.focus();
                 }
             }

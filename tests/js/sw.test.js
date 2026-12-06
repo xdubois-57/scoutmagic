@@ -1278,6 +1278,41 @@ describe('sw.js: a notification opens only a path of this site (issue #1274)', (
         expect(openWindow).toHaveBeenCalledWith('/notifications');
     });
 
+    it('a click on a notification whose page is already open brings that window forward (#1483)', async () => {
+        const openWindow = vi.fn(() => Promise.resolve());
+        const focus = vi.fn(() => Promise.resolve());
+        const other = { url: new URL('/agenda', global.self.location.origin).href, focus: vi.fn() };
+        const open = { url: new URL('/chefs/camps/sejours/7', global.self.location.origin).href, focus };
+        global.self.clients = { matchAll: vi.fn(() => Promise.resolve([other, open])), openWindow };
+
+        const waits = [];
+        const event = new Event('notificationclick');
+        event.notification = { close: vi.fn(), data: { url: '/chefs/camps/sejours/7' } };
+        event.waitUntil = (promise) => waits.push(promise);
+        global.self.dispatchEvent(event);
+        await Promise.all(waits);
+
+        expect(focus).toHaveBeenCalledTimes(1);
+        expect(other.focus).not.toHaveBeenCalled();
+        expect(openWindow).not.toHaveBeenCalled();
+    });
+
+    it('a click opens a window when no open one is on that page (#1483)', async () => {
+        const openWindow = vi.fn(() => Promise.resolve());
+        const other = { url: new URL('/agenda', global.self.location.origin).href, focus: vi.fn() };
+        global.self.clients = { matchAll: vi.fn(() => Promise.resolve([other])), openWindow };
+
+        const waits = [];
+        const event = new Event('notificationclick');
+        event.notification = { close: vi.fn(), data: { url: '/chefs/camps/sejours/7' } };
+        event.waitUntil = (promise) => waits.push(promise);
+        global.self.dispatchEvent(event);
+        await Promise.all(waits);
+
+        expect(other.focus).not.toHaveBeenCalled();
+        expect(openWindow).toHaveBeenCalledWith('/chefs/camps/sejours/7');
+    });
+
     it('a click on a notification of this site opens it', async () => {
         const openWindow = vi.fn(() => Promise.resolve());
         global.self.clients = { matchAll: vi.fn(() => Promise.resolve([])), openWindow };
