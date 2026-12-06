@@ -60,8 +60,40 @@ class GalleryChiefController extends AbstractController
          * §7.6) — the object, not a snapshot: a module registering after
          * this controller was built still reaches it. Null: no buttons.
          */
-        private ?\Modules\Gallery\Service\AlbumActionRegistry $albumActions = null
+        private ?\Modules\Gallery\Service\AlbumActionRegistry $albumActions = null,
+        /**
+         * Who created, changed or deleted an album, or added or removed media
+         * (#1459). Trailing/nullable like the rest: without it the gestures
+         * work and leave no line.
+         */
+        private ?\Core\Journal\JournalService $journal = null
     ) {
+    }
+
+    /**
+     * One info line for an album or media gesture, written once it has
+     * succeeded: who did it and the album's id — never a title or a file name
+     * (ARCHITECTURE.md §8.6) — plus the counts that answer « how many photos
+     * were lost ? ».
+     *
+     * @param array<string, mixed> $context
+     */
+    private function recordGesture(string $type, string $description, array $context): void
+    {
+        // The gesture has already happened: a journal that cannot be written
+        // must not turn a saved album into an error page (a second submit
+        // would create a second album). The line goes to the PHP error log.
+        try {
+            $this->journal?->log('gallery', $type, 'info', $description, $context, AuthSession::getUserAccountId());
+        } catch (\Throwable $e) {
+            error_log(sprintf(
+                'ScoutMagic gallery: could not journal %s %s (%s: %s)',
+                $type,
+                json_encode($context, JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR) ?: '{}',
+                $e::class,
+                \Core\Journal\JournalService::fit($e->getMessage(), 300)
+            ));
+        }
     }
 
     /**
@@ -162,6 +194,8 @@ class GalleryChiefController extends AbstractController
             return $this->render('@gallery/album_form.html.twig', $context)->setStatusCode(422);
         }
 
+        $this->recordGesture('album_created', 'Album créé', ['album_id' => $album->id]);
+
         return $this->redirect('/gallery/' . $album->id . '/edit');
     }
 
@@ -229,7 +263,40 @@ class GalleryChiefController extends AbstractController
             return $this->render('@gallery/album_form.html.twig', $context)->setStatusCode(422);
         }
 
+        $changed = $this->changedFields($album, $this->albumService->findById($album->id));
+        if ($changed !== []) {
+            $this->recordGesture('album_updated', 'Album modifié', ['album_id' => $album->id, 'changed' => $changed]);
+        }
+
         return $this->redirect('/gallery/' . $album->id . '/edit');
+    }
+
+    /**
+     * The names — never the values — of the album fields a save changed.
+     *
+     * @return list<string>
+     */
+    private function changedFields(Album $before, ?Album $after): array
+    {
+        if ($after === null) {
+            return [];
+        }
+
+        $changed = [];
+        $pairs = [
+            'title' => [$before->title, $after->title],
+            'subtitle' => [$before->subtitle, $after->subtitle],
+            'album_date' => [$before->albumDate, $after->albumDate],
+            'section_id' => [$before->sectionId, $after->sectionId],
+            'external_url' => [$before->externalUrl, $after->externalUrl],
+        ];
+        foreach ($pairs as $field => [$old, $new]) {
+            if ($old !== $new) {
+                $changed[] = $field;
+            }
+        }
+
+        return $changed;
     }
 
     /**
@@ -245,12 +312,18 @@ class GalleryChiefController extends AbstractController
         }
 
         [$role, $email] = $this->currentIdentity();
+        $albumId = (int) $params['id'];
+        // Counted before the delete takes the rows with it: the number of
+        // photos lost is the whole point of the line.
+        $mediaCount = count($this->mediaRepository->findByAlbumId($albumId));
 
         try {
-            $this->albumService->delete((int) $params['id'], $role, $email);
+            $this->albumService->delete($albumId, $role, $email);
         } catch (GalleryException $e) {
             return $this->json(['success' => false, 'error' => $e->getMessage()], 422);
         }
+
+        $this->recordGesture('album_deleted', 'Album supprimé', ['album_id' => $albumId, 'media_count' => $mediaCount]);
 
         return $this->json(['success' => true]);
     }
@@ -448,7 +521,54 @@ class GalleryChiefController extends AbstractController
             return $this->json(['success' => false, 'error' => $e->getMessage()], 422);
         }
 
+        // One line per gesture, and a gesture removes one media.
+        $this->recordGesture('media_deleted', 'Média supprimé', ['album_id' => $album->id, 'count' => 1]);
+
         return $this->json(['success' => true]);
+    }
+
+    /**
+     * POST /gallery/{id}/media/uploaded — the browser's « this batch is
+     * finished » call, so a batch of forty photos leaves ONE journal line
+     * and not forty (each file travels in a request of its own).
+     *
+     * The count is not taken on the browser's word: only the ids that really
+     * belong to this album are counted.
+     *
+     * @param array<string, string> $params
+     */
+    public function recordUploadedMedia(Request $request, array $params): Response
+    {
+        $data = json_decode($request->getRawBody(), true);
+        if (!is_array($data) || !CsrfGuard::validateToken((string) ($data['_csrf_token'] ?? ''))) {
+            return $this->json(['success' => false, 'error' => 'Requête invalide.'], 400);
+        }
+
+        $album = $this->albumService->findById((int) $params['id']);
+        if ($album === null || $album->isDelegated()) {
+            return $this->json(['success' => false, 'error' => 'Album introuvable.'], 404);
+        }
+        [$role, $email] = $this->currentIdentity();
+        if (!$this->accessService->canManageAlbum($role, $album->sectionId, $email)) {
+            return $this->json(['success' => false, 'error' => 'Vous ne gérez pas cette section.'], 403);
+        }
+
+        $ids = IntegerInput::idList($data['media_ids'] ?? []);
+        if ($ids === null) {
+            return $this->json(['success' => false, 'error' => 'Identifiant invalide.'], 400);
+        }
+
+        $own = [];
+        foreach ($this->mediaRepository->findByAlbumId($album->id) as $row) {
+            $own[$row->id] = true;
+        }
+        // Each id once: [7, 7] is one photo.
+        $count = count(array_filter(array_unique($ids), static fn (int $id): bool => isset($own[$id])));
+        if ($count > 0) {
+            $this->recordGesture('media_uploaded', 'Médias ajoutés à un album', ['album_id' => $album->id, 'count' => $count]);
+        }
+
+        return $this->json(['success' => true, 'count' => $count]);
     }
 
     /**

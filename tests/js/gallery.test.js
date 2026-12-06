@@ -382,4 +382,100 @@ describe('gallery.js upload zone — chunked delegation for large files (audit M
         expect(window.ScoutMagicChunkedUpload.uploadInChunks).not.toHaveBeenCalled();
         expect(sent).toHaveLength(1);
     });
+    // Issue #1459: a batch of forty photos is ONE journal line, written by the
+    // « this batch is finished » call the page makes before it reloads.
+    describe('the journal call of a finished batch', () => {
+        function buildZoneWithJournalUrl() {
+            buildUploadZone();
+            document.getElementById('gallery-upload-zone').dataset.uploadedUrl = '/gallery/5/media/uploaded';
+            const reload = vi.fn();
+            Object.defineProperty(window, 'location', { configurable: true, value: { href: '/gallery/5/edit', reload } });
+            global.fetch = vi.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ success: true }) }));
+            return reload;
+        }
+
+        it('reports the ids of the media that arrived, once, then reloads', async () => {
+            const reload = buildZoneWithJournalUrl();
+            let next = 10;
+            window.ScoutMagicChunkedUpload = {
+                CHUNK_THRESHOLD: 1,
+                uploadInChunks: vi.fn(() => Promise.resolve({ data: { media_id: next++ } })),
+            };
+            await loadGallery();
+
+            selectFiles([fileOfSize(100, 'a.jpg'), fileOfSize(100, 'b.jpg'), fileOfSize(100, 'c.jpg')]);
+            await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+
+            expect(fetch).toHaveBeenCalledTimes(1);
+            expect(fetch.mock.calls[0][0]).toBe('/gallery/5/media/uploaded');
+            const body = JSON.parse(fetch.mock.calls[0][1].body);
+            expect(body.media_ids.sort()).toEqual([10, 11, 12]);
+            expect(body._csrf_token).toBe('tok');
+        });
+
+        it('counts only what arrived: a failed file is not reported', async () => {
+            const reload = buildZoneWithJournalUrl();
+            window.ScoutMagicChunkedUpload = {
+                CHUNK_THRESHOLD: 1,
+                uploadInChunks: vi.fn((file) => (file.name === 'bad.jpg'
+                    ? Promise.reject(new Error('Refusé'))
+                    : Promise.resolve({ data: { media_id: 7 } }))),
+            };
+            await loadGallery();
+
+            selectFiles([fileOfSize(100, 'ok.jpg'), fileOfSize(100, 'bad.jpg')]);
+            await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+
+            expect(JSON.parse(fetch.mock.calls[0][1].body).media_ids).toEqual([7]);
+        });
+
+        it('sends nothing when no file arrived, and still reloads', async () => {
+            const reload = buildZoneWithJournalUrl();
+            window.ScoutMagicChunkedUpload = {
+                CHUNK_THRESHOLD: 1,
+                uploadInChunks: vi.fn(() => Promise.reject(new Error('Refusé'))),
+            };
+            await loadGallery();
+
+            selectFiles([fileOfSize(100, 'bad.jpg')]);
+            await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+
+            expect(fetch).not.toHaveBeenCalled();
+        });
+
+        it('reloads even when the journal call fails', async () => {
+            const reload = buildZoneWithJournalUrl();
+            global.fetch = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+            window.ScoutMagicChunkedUpload = {
+                CHUNK_THRESHOLD: 1,
+                uploadInChunks: vi.fn(() => Promise.resolve({ data: { media_id: 3 } })),
+            };
+            await loadGallery();
+
+            selectFiles([fileOfSize(100, 'a.jpg')]);
+            await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+        });
+
+        it('reloads anyway when the journal call never answers', async () => {
+            vi.useFakeTimers();
+            try {
+                const reload = buildZoneWithJournalUrl();
+                global.fetch = vi.fn(() => new Promise(() => {}));
+                window.ScoutMagicChunkedUpload = {
+                    CHUNK_THRESHOLD: 1,
+                    uploadInChunks: vi.fn(() => Promise.resolve({ data: { media_id: 3 } })),
+                };
+                await loadGallery();
+
+                selectFiles([fileOfSize(100, 'a.jpg')]);
+                await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+                expect(reload).not.toHaveBeenCalled();
+
+                await vi.advanceTimersByTimeAsync(6000);
+                expect(reload).toHaveBeenCalledTimes(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+    });
 });

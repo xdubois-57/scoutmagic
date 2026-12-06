@@ -155,7 +155,8 @@ class GalleryChiefControllerTest extends TestCase
         mkdir($this->chunkStorageDir, 0755, true);
         $this->controller = new GalleryChiefController(
             $twig, $albumService, $mediaService, $this->mediaRepository, $accessService, $sectionService, $settingService,
-            $storageLocationRepository, $storageLocationService, $this->galleryLocationService, new \Core\File\ChunkedUploadStore($this->chunkStorageDir)
+            $storageLocationRepository, $storageLocationService, $this->galleryLocationService, new \Core\File\ChunkedUploadStore($this->chunkStorageDir),
+            journal: new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo))
         );
 
         if (session_status() === PHP_SESSION_NONE) {
@@ -188,7 +189,7 @@ class GalleryChiefControllerTest extends TestCase
      * services keep the permissive mock, so what is under test is the
      * controller's own guard, not theirs.
      */
-    private function controllerDenyingEveryAlbum(): GalleryChiefController
+    private function controllerDenyingEveryAlbum(?\Core\Journal\JournalService $journal = null): GalleryChiefController
     {
         $accessService = $this->createStub(GalleryAccessService::class);
         $accessService->method('canManageAlbum')->willReturn(false);
@@ -197,7 +198,8 @@ class GalleryChiefControllerTest extends TestCase
         return new GalleryChiefController(
             $this->twig, $this->albumService, $this->mediaService, $this->mediaRepository, $accessService,
             $this->sectionService, $this->settingService, $this->storageLocationRepository, $this->storageLocationService, $this->galleryLocationService,
-            new \Core\File\ChunkedUploadStore($this->chunkStorageDir)
+            new \Core\File\ChunkedUploadStore($this->chunkStorageDir),
+            journal: $journal
         );
     }
 
@@ -1179,5 +1181,246 @@ class GalleryChiefControllerTest extends TestCase
         $this->assertFalse($decoded['success']);
         $this->assertStringContainsString("n'appartient pas à cet album", $decoded['error']);
         $this->assertNull($this->albumRepository->findById($albumId)?->coverMediaId, 'a foreign media became the cover');
+    }
+    // ————— The journal line of each album and media gesture (issue #1459) —————
+
+    /**
+     * @return list<array<string, mixed>> the gallery's journal lines, oldest first, context decoded
+     */
+    private function galleryJournal(): array
+    {
+        $rows = $this->pdo->query("SELECT * FROM event_log WHERE category = 'gallery' ORDER BY id")->fetchAll(\PDO::FETCH_ASSOC);
+
+        return array_map(static function (array $row): array {
+            $row['context'] = json_decode((string) $row['context'], true);
+
+            return $row;
+        }, $rows);
+    }
+
+    private function createMediaIn(int $albumId): int
+    {
+        $this->pdo->prepare("INSERT INTO files (relative_path, original_name, mime_type, size_bytes, role_min) VALUES (?, 'secret-name.jpg', 'image/jpeg', 1, 'identified')")
+            ->execute([uniqid('gallery/', true)]);
+
+        return $this->mediaRepository->create($albumId, 'photo', (int) $this->pdo->lastInsertId(), 0, null);
+    }
+
+    public function testCreatingAnAlbumWritesAnAlbumCreatedLineWithItsIdAndAuthorButNoTitle(): void
+    {
+        $token = $this->csrfToken();
+        $this->controller->store(new Request('POST', '/gallery', [], [
+            'type' => 'local', 'title' => 'Camp secret d\'été', 'album_date' => '2026-07-01', '_csrf_token' => $token,
+        ], [], []), []);
+
+        $lines = $this->galleryJournal();
+        $this->assertCount(1, $lines);
+        $this->assertSame('album_created', $lines[0]['event_type']);
+        $this->assertSame('info', $lines[0]['level']);
+        $this->assertSame($this->authorId, (int) $lines[0]['user_account_id']);
+        $albumId = (int) $this->pdo->query('SELECT id FROM gallery_albums')->fetchColumn();
+        $this->assertSame(['album_id' => $albumId], $lines[0]['context']);
+        $this->assertStringNotContainsString('secret', json_encode($lines[0], JSON_THROW_ON_ERROR));
+    }
+
+    public function testARefusedCreationWritesNoLine(): void
+    {
+        $token = $this->csrfToken();
+        $this->controller->store(new Request('POST', '/gallery', [], [
+            'type' => 'local', 'title' => '', 'album_date' => '2026-07-01', '_csrf_token' => $token,
+        ], [], []), []);
+
+        $this->assertSame([], $this->galleryJournal());
+    }
+
+    public function testUpdatingAnAlbumWritesAnAlbumUpdatedLineNamingTheChangedFieldsOnly(): void
+    {
+        $id = $this->createLocalAlbum();
+        $token = $this->csrfToken();
+        $this->controller->update(new Request('POST', '/gallery/' . $id, [], [
+            'title' => 'Titre confidentiel', 'album_date' => '2026-02-02', '_csrf_token' => $token,
+        ], [], []), ['id' => (string) $id]);
+
+        $lines = $this->galleryJournal();
+        $this->assertCount(1, $lines);
+        $this->assertSame('album_updated', $lines[0]['event_type']);
+        $this->assertSame($this->authorId, (int) $lines[0]['user_account_id']);
+        $this->assertSame(['album_id' => $id, 'changed' => ['title', 'album_date']], $lines[0]['context']);
+        $this->assertStringNotContainsString('confidentiel', json_encode($lines[0], JSON_THROW_ON_ERROR));
+    }
+
+    public function testASaveThatChangesNothingWritesNoLine(): void
+    {
+        $id = $this->createLocalAlbum();
+        $token = $this->csrfToken();
+        $this->controller->update(new Request('POST', '/gallery/' . $id, [], [
+            'title' => 'Camp', 'album_date' => '2026-01-01', '_csrf_token' => $token,
+        ], [], []), ['id' => (string) $id]);
+
+        $this->assertSame([], $this->galleryJournal());
+    }
+
+    public function testDeletingAnAlbumWritesAnAlbumDeletedLineWithTheNumberOfMediaLost(): void
+    {
+        $id = $this->createLocalAlbum();
+        $this->createMediaIn($id);
+        $this->createMediaIn($id);
+        $token = $this->csrfToken();
+
+        $this->controller->delete($this->jsonRequest(['_csrf_token' => $token]), ['id' => (string) $id]);
+
+        $lines = $this->galleryJournal();
+        $this->assertCount(1, $lines);
+        $this->assertSame('album_deleted', $lines[0]['event_type']);
+        $this->assertSame($this->authorId, (int) $lines[0]['user_account_id']);
+        $this->assertSame(['album_id' => $id, 'media_count' => 2], $lines[0]['context']);
+        $this->assertStringNotContainsString('Camp', json_encode($lines[0], JSON_THROW_ON_ERROR));
+    }
+
+    public function testARefusedDeletionWritesNoLine(): void
+    {
+        $response = $this->controller->delete(
+            $this->jsonRequest(['_csrf_token' => $this->csrfToken()]),
+            ['id' => '999']
+        );
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertSame([], $this->galleryJournal());
+    }
+
+    public function testDeletingAMediaWritesOneMediaDeletedLineWithoutItsName(): void
+    {
+        $id = $this->createLocalAlbum();
+        $mediaId = $this->createMediaIn($id);
+        $token = $this->csrfToken();
+
+        $response = $this->controller->deleteMedia(
+            $this->jsonRequest(['_csrf_token' => $token]),
+            ['id' => (string) $id, 'media_id' => (string) $mediaId]
+        );
+
+        $this->assertTrue(json_decode($response->getBody(), true)['success']);
+        $lines = $this->galleryJournal();
+        $this->assertCount(1, $lines);
+        $this->assertSame('media_deleted', $lines[0]['event_type']);
+        $this->assertSame($this->authorId, (int) $lines[0]['user_account_id']);
+        $this->assertSame(['album_id' => $id, 'count' => 1], $lines[0]['context']);
+        $this->assertStringNotContainsString('secret-name', json_encode($lines[0], JSON_THROW_ON_ERROR));
+    }
+
+    public function testAFinishedBatchWritesOneMediaUploadedLineCountingOnlyTheAlbumsOwnMedia(): void
+    {
+        $id = $this->createLocalAlbum();
+        $other = $this->albumRepository->create(Album::TYPE_LOCAL, 'Autre', null, '2026-01-01', null, $this->scoutYearId, null, $this->locationId, $this->authorId);
+        $mine = [$this->createMediaIn($id), $this->createMediaIn($id), $this->createMediaIn($id)];
+        $foreign = $this->createMediaIn($other);
+        $token = $this->csrfToken();
+
+        $response = $this->controller->recordUploadedMedia(
+            $this->jsonRequest(['_csrf_token' => $token, 'media_ids' => [...$mine, $foreign, 99999]]),
+            ['id' => (string) $id]
+        );
+
+        $this->assertSame(['success' => true, 'count' => 3], json_decode($response->getBody(), true));
+        $lines = $this->galleryJournal();
+        $this->assertCount(1, $lines);
+        $this->assertSame('media_uploaded', $lines[0]['event_type']);
+        $this->assertSame($this->authorId, (int) $lines[0]['user_account_id']);
+        $this->assertSame(['album_id' => $id, 'count' => 3], $lines[0]['context']);
+    }
+
+    public function testAnIdSentTwiceIsCountedOnce(): void
+    {
+        $id = $this->createLocalAlbum();
+        $other = $this->albumRepository->create(Album::TYPE_LOCAL, 'Autre', null, '2026-01-01', null, $this->scoutYearId, null, $this->locationId, $this->authorId);
+        $mine = $this->createMediaIn($id);
+        $foreign = $this->createMediaIn($other);
+
+        $response = $this->controller->recordUploadedMedia(
+            $this->jsonRequest(['_csrf_token' => $this->csrfToken(), 'media_ids' => [$mine, $mine, $foreign]]),
+            ['id' => (string) $id]
+        );
+
+        $this->assertSame(['success' => true, 'count' => 1], json_decode($response->getBody(), true));
+        $this->assertSame(['album_id' => $id, 'count' => 1], $this->galleryJournal()[0]['context']);
+    }
+
+    public function testAJournalThatCannotBeWrittenDoesNotTurnASavedGestureIntoAnError(): void
+    {
+        $repository = $this->createStub(\Core\Journal\JournalRepository::class);
+        $repository->method('insert')->willThrowException(new \RuntimeException('journal down'));
+        $accessService = $this->createStub(GalleryAccessService::class);
+        $accessService->method('canManageAlbum')->willReturn(true);
+        $accessService->method('getManagedSectionIds')->willReturn([]);
+        $controller = new GalleryChiefController(
+            $this->twig, $this->albumService, $this->mediaService, $this->mediaRepository, $accessService,
+            $this->sectionService, $this->settingService, $this->storageLocationRepository, $this->storageLocationService, $this->galleryLocationService,
+            new \Core\File\ChunkedUploadStore($this->chunkStorageDir),
+            journal: new \Core\Journal\JournalService($repository)
+        );
+        $id = $this->createLocalAlbum();
+        $mediaId = $this->createMediaIn($id);
+        $logFile = tempnam(sys_get_temp_dir(), 'errlog');
+        $previous = ini_set('error_log', $logFile);
+
+        try {
+            $response = $controller->recordUploadedMedia(
+                $this->jsonRequest(['_csrf_token' => $this->csrfToken(), 'media_ids' => [$mediaId]]),
+                ['id' => (string) $id]
+            );
+            $log = (string) file_get_contents($logFile);
+        } finally {
+            ini_set('error_log', $previous === false ? '' : $previous);
+            @unlink($logFile);
+        }
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(['success' => true, 'count' => 1], json_decode($response->getBody(), true));
+        $this->assertStringContainsString('could not journal media_uploaded', $log);
+        $this->assertStringContainsString('journal down', $log);
+    }
+
+    public function testABatchOfForeignIdsWritesNoLine(): void
+    {
+        $id = $this->createLocalAlbum();
+        $other = $this->albumRepository->create(Album::TYPE_LOCAL, 'Autre', null, '2026-01-01', null, $this->scoutYearId, null, $this->locationId, $this->authorId);
+        $foreign = $this->createMediaIn($other);
+
+        $response = $this->controller->recordUploadedMedia(
+            $this->jsonRequest(['_csrf_token' => $this->csrfToken(), 'media_ids' => [$foreign]]),
+            ['id' => (string) $id]
+        );
+
+        $this->assertSame(['success' => true, 'count' => 0], json_decode($response->getBody(), true));
+        $this->assertSame([], $this->galleryJournal());
+    }
+
+    public function testTheBatchCallRequiresCsrfAnExistingAlbumAndTheRightToManageIt(): void
+    {
+        $id = $this->createLocalAlbum();
+
+        $this->assertSame(
+            400,
+            $this->controller->recordUploadedMedia($this->jsonRequest(['_csrf_token' => 'bad', 'media_ids' => [1]]), ['id' => (string) $id])->getStatusCode()
+        );
+        $this->assertSame(
+            404,
+            $this->controller->recordUploadedMedia($this->jsonRequest(['_csrf_token' => $this->csrfToken(), 'media_ids' => [1]]), ['id' => '999'])->getStatusCode()
+        );
+        // A media of the album itself and a real journal: were the refusal
+        // checked after the line is written, this test would see it.
+        $mediaId = $this->createMediaIn($id);
+        $this->assertSame(
+            403,
+            $this->controllerDenyingEveryAlbum(new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo)))->recordUploadedMedia(
+                $this->jsonRequest(['_csrf_token' => $this->csrfToken(), 'media_ids' => [$mediaId]]),
+                ['id' => (string) $id]
+            )->getStatusCode()
+        );
+        $this->assertSame(
+            400,
+            $this->controller->recordUploadedMedia($this->jsonRequest(['_csrf_token' => $this->csrfToken(), 'media_ids' => ['x']]), ['id' => (string) $id])->getStatusCode()
+        );
+        $this->assertSame([], $this->galleryJournal());
     }
 }
