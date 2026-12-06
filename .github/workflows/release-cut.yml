@@ -1,0 +1,331 @@
+# scripts/release.sh, on a runner instead of on the maintainer's machine.
+#
+# WHY THIS EXISTS
+# ---------------------------------------------------------------------------
+# Cutting a release used to need one particular laptop: the one holding
+# SONAR_TOKEN in a gitignored file, a `gh` login allowed to read the
+# CodeQL and Dependabot alerts, PHP 8.4, Composer, npm — and awake for the
+# hour the Release workflow takes. A Claude Code cloud session has none of
+# that by design: its GitHub access is scoped to this repository (so the
+# dependency freshness gate cannot read `twbs/bootstrap`), it is refused the
+# two alert endpoints (so the security gate degrades to a warning), and it
+# may push to its own branch only (so it can neither tag nor publish).
+#
+# This workflow is the same script on a machine that has all of it. Nothing
+# is reimplemented: the eight gates, their order, their refusals, the tag,
+# the wait for release.yml, the artifact, the notes and the publication are
+# scripts/release.sh's, exactly as a local run does them. What starts it —
+# a cloud session, the Actions tab, a phone — only needs to be able to
+# dispatch a workflow and read its log.
+#
+# THE TWO THINGS A RUNNER CANNOT DO, AND WHAT IS DONE INSTEAD
+# ---------------------------------------------------------------------------
+# Both are answered by the script's `--on-runner` flag (its header says so
+# at length), and both come from the workflow token rather than from the
+# machine:
+#
+#   1. It cannot push to `main` — the branch ruleset requires a pull
+#      request. So VERSION must already read the version being released,
+#      merged through a pull request beforehand; the script checks that
+#      before the first gate. This is how every release since v1.0.42 has
+#      been cut in practice (#192, #697, #1073): the script's own push of a
+#      VERSION commit is refused by the same ruleset from any machine.
+#   2. A tag it pushes starts no workflow — GitHub ignores pushes made with
+#      the workflow token. The script dispatches release.yml on the tag
+#      instead, which is why this job holds `actions: write`.
+#
+# REHEARSING IT
+# ---------------------------------------------------------------------------
+# `gates_only` runs the eight gates and stops before anything is committed,
+# tagged, built or published. It is how a change to this file is tested
+# without cutting a version, and how the gates are checked on an ordinary
+# day (AGENTS.md § Leaving the release gates green).
+#
+# WHEN THE RELEASE WORKFLOW GOES RED AFTER THE TAG
+# ---------------------------------------------------------------------------
+# The tag then exists and points at nothing published, and the script's
+# recovery is: fix the cause on main, delete the tag, release again. A cloud
+# session cannot delete a tag any more than it can push one, so
+# `discard_tag` does it — and nothing else: with it set, no gate runs and
+# nothing is released. It refuses a tag that is not a `vX.Y.Z`, and a tag
+# that has a Release of any kind, draft included: a published one is a
+# version sites have installed, and a draft is a release to finish by hand,
+# not to throw away.
+#
+# WHO MAY START A RELEASE
+# ---------------------------------------------------------------------------
+# Anybody with write access can dispatch a workflow, and that includes every
+# agent session. What decides is the `release` ENVIRONMENT both jobs that
+# change anything run in: with required reviewers configured on it
+# (Settings → Environments → release), the run stops before its first step
+# and waits for one of them to approve — from the Actions tab or the mobile
+# app — whoever dispatched it. Its deployment branches are restricted to
+# `main` there as well.
+#
+# THE PROTECTION LIVES IN THE REPOSITORY'S SETTINGS, NOT IN THIS FILE.
+# GitHub creates a missing environment on first use, with no rule at all:
+# until the reviewers are configured, this line protects nothing and says
+# nothing about it (docs/quality-pipeline.md § The GitHub configuration this
+# all depends on).
+#
+# A `gates_only` rehearsal is deliberately outside it: it releases nothing,
+# and an agent leaving the gates green must not have to wake the maintainer.
+#
+# WHAT THIS FILE MUST NEVER BECOME
+# ---------------------------------------------------------------------------
+# A second definition of a gate. Every check lives in scripts/release.sh (or
+# in the scripts it calls) and every test in checks.yml; a step added here
+# that judges anything would be a verdict the local path does not reach.
+# tests/Architecture/ReleasePipelineIsWiredTest pins that.
+
+name: Cut release
+
+# What the approver of the `release` environment reads before saying yes,
+# so it names what the run will actually do — a tag deletion first, since
+# with `discard_tag` set nothing else happens whatever the other inputs say.
+run-name: >-
+  ${{ inputs.discard_tag != '' && format('Discard tag ({0})', inputs.discard_tag) || (inputs.gates_only && 'Release gates (rehearsal)' || format('Cut release ({0})', inputs.bump)) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Which component of the version moves'
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      notes:
+        description: 'Release notes, in French Markdown (AGENTS.md § Release notes). Empty: the generated commit list — manual releases only'
+        type: string
+        default: ''
+      gates_only:
+        description: 'Run the eight gates and stop: nothing is committed, tagged or published'
+        type: boolean
+        default: false
+      discard_tag:
+        description: 'RECOVERY — delete this vX.Y.Z tag (red Release workflow, nothing published) and do nothing else'
+        type: string
+        default: ''
+      # The bypass flags, one input each, named after the flag it passes.
+      # Emergency use only, on the maintainer's explicit decision — AGENTS.md
+      # § Bypass flags says what each one leaves unchecked. Each is reported
+      # as « ignoré » in the published notes by the script itself.
+      skip_deployment_check:
+        description: 'EMERGENCY — pass --skip-deployment-check'
+        type: boolean
+        default: false
+      skip_ci_gate:
+        description: 'EMERGENCY — pass --skip-ci-gate'
+        type: boolean
+        default: false
+      skip_security_gate:
+        description: 'EMERGENCY — pass --skip-security-gate'
+        type: boolean
+        default: false
+      skip_dependency_check:
+        description: 'EMERGENCY — pass --skip-dependency-check'
+        type: boolean
+        default: false
+      skip_dependency_age_gate:
+        description: 'EMERGENCY — pass --skip-dependency-age-gate'
+        type: boolean
+        default: false
+      skip_deprecated_api_gate:
+        description: 'EMERGENCY — pass --skip-deprecated-api-gate'
+        type: boolean
+        default: false
+      skip_sonar_gate:
+        description: 'EMERGENCY — pass --skip-sonar-gate'
+        type: boolean
+        default: false
+      skip_sources_gate:
+        description: 'EMERGENCY — pass --skip-sources-gate'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One release at a time, and never cancelled halfway: a run interrupted
+# between the tag and the publication leaves a tag pointing at a draft
+# nobody finishes.
+concurrency:
+  group: release-cut
+  cancel-in-progress: false
+
+jobs:
+  # The recovery from a red Release workflow — see the header. Its own job,
+  # so that the one that releases never runs in the same dispatch.
+  discard-tag:
+    name: Discard an unpublished tag
+    if: ${{ inputs.discard_tag != '' }}
+    environment: release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.discard_tag }}
+    steps:
+      - name: Delete the tag, unless anything was released from it
+        run: |
+          set -euo pipefail
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'${TAG}' is not a release tag (vMAJOR.MINOR.PATCH) — refusing to delete it."
+            exit 1
+          fi
+          # The list, not `releases/tags/<tag>`: that endpoint does not see
+          # drafts, and a draft is exactly what must not be orphaned.
+          #
+          # EVERY page of it. The endpoint answers a hundred releases at
+          # most, newest first; reading the first page alone would report
+          # « no Release » for any tag older than that, and the delete below
+          # would follow. Paged by hand, until a page comes back empty: a
+          # failed call ends the script (set -e), never the loop.
+          released=""
+          page=1
+          while :; do
+            names="$(gh api "repos/${GH_REPO}/releases?per_page=100&page=${page}" --jq '.[].tag_name')"
+            if [ -z "${names}" ]; then break; fi
+            released+="${names}"$'\n'
+            page=$((page + 1))
+          done
+          if grep -qxF -- "${TAG}" <<< "${released}"; then
+            echo "::error::${TAG} has a Release (published or draft) — it is not an unpublished tag. Finish or remove that Release by hand; this workflow does not delete one."
+            exit 1
+          fi
+          gh api -X DELETE "repos/${GH_REPO}/git/refs/tags/${TAG}"
+          echo "Tag ${TAG} deleted. Fix the cause on main, then cut the release again: the same version is recomputed."
+
+  cut:
+    name: Gates, tag, publish
+    if: ${{ inputs.discard_tag == '' }}
+    # Empty for a rehearsal — no environment, no approval. See the header.
+    # Negated on purpose, so that the empty string is the LAST operand: in
+    # an Actions expression `a && b || c` yields c whenever b is falsy, and
+    # '' is falsy — with the empty string in the middle, the result is
+    # 'release' for every input, rehearsals included.
+    environment: ${{ !inputs.gates_only && 'release' || '' }}
+    runs-on: ubuntu-26.04
+    # The gates take a minute; the wait for release.yml is the rest. Its
+    # slowest job is bounded at sixty minutes (checks.yml, evidence run) and
+    # the whole pass has taken about forty-five.
+    timeout-minutes: 180
+    permissions:
+      # The tag, the assets on the draft, the notes, the publication.
+      contents: write
+      # Dispatching release.yml on the tag, then finding and watching the run.
+      actions: write
+      # The CI gate reads the `All checks` verdict of the released commit.
+      checks: read
+      # The security gate reads the open CodeQL and Dependabot alerts — the
+      # two calls a person's or a session's access is often refused, and the
+      # reason that gate has a warning-and-carry-on path at all. Here they
+      # are read for real. Same scopes as release.yml's own evidence job.
+      security-events: read
+      vulnerability-alerts: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # check-sonar-release.sh reads it from the environment and fails closed
+      # without it; no terminal is attached here, so it never prompts.
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      # The gates judge the commit being released, and the Sonar gate asks
+      # SonarCloud about `main`: a run dispatched from any other branch
+      # would be refused by that gate a minute in, with a message about a
+      # commit mismatch. Said here instead, by name.
+      - name: Refuse to release anything but main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "${REF}" != "refs/heads/main" ]; then
+            echo "::error::a release is cut from main, and this run was started on ${REF}. Start it again on main."
+            exit 1
+          fi
+
+      # Whole history and every tag: the script computes the next version
+      # from the latest `vX.Y.Z` tag (git describe), and a shallow checkout
+      # has none — it would read v0.0.0 and try to release 0.0.1.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo, pdo_mysql, openssl, imagick, sockets, curl
+          coverage: none
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      # Both installs are what the gates read: `composer audit` and
+      # `composer outdated` need vendor/, `npm audit` refuses without
+      # node_modules/, and the external sources checker loads the autoloader.
+      # Neither leaves the working tree dirty (both directories are ignored),
+      # which the CI gate would refuse.
+      - name: Install PHP dependencies
+        run: composer install --prefer-dist --no-progress
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      # The annotated tag needs an author. No commit is ever made here — the
+      # script refuses, under --on-runner, when VERSION is not already right.
+      - name: Identify the tagger
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      # Every input reaches the shell through the environment, never through
+      # `${{ }}` inside the script: the notes are free text written by
+      # whoever dispatched the run.
+      - name: Run scripts/release.sh
+        env:
+          BUMP: ${{ inputs.bump }}
+          NOTES: ${{ inputs.notes }}
+          GATES_ONLY: ${{ inputs.gates_only }}
+          SKIP_DEPLOYMENT_CHECK: ${{ inputs.skip_deployment_check }}
+          SKIP_CI_GATE: ${{ inputs.skip_ci_gate }}
+          SKIP_SECURITY_GATE: ${{ inputs.skip_security_gate }}
+          SKIP_DEPENDENCY_CHECK: ${{ inputs.skip_dependency_check }}
+          SKIP_DEPENDENCY_AGE_GATE: ${{ inputs.skip_dependency_age_gate }}
+          SKIP_DEPRECATED_API_GATE: ${{ inputs.skip_deprecated_api_gate }}
+          SKIP_SONAR_GATE: ${{ inputs.skip_sonar_gate }}
+          SKIP_SOURCES_GATE: ${{ inputs.skip_sources_gate }}
+        run: |
+          set -euo pipefail
+          args=(--on-runner)
+
+          case "${BUMP}" in
+            patch) ;;
+            minor) args+=(--minor) ;;
+            major) args+=(--major) ;;
+            *) echo "::error::unknown bump '${BUMP}'"; exit 1 ;;
+          esac
+
+          if [ "${GATES_ONLY}" = "true" ]; then args+=(--gates-only); fi
+          if [ "${SKIP_DEPLOYMENT_CHECK}" = "true" ]; then args+=(--skip-deployment-check); fi
+          if [ "${SKIP_CI_GATE}" = "true" ]; then args+=(--skip-ci-gate); fi
+          if [ "${SKIP_SECURITY_GATE}" = "true" ]; then args+=(--skip-security-gate); fi
+          if [ "${SKIP_DEPENDENCY_CHECK}" = "true" ]; then args+=(--skip-dependency-check); fi
+          if [ "${SKIP_DEPENDENCY_AGE_GATE}" = "true" ]; then args+=(--skip-dependency-age-gate); fi
+          if [ "${SKIP_DEPRECATED_API_GATE}" = "true" ]; then args+=(--skip-deprecated-api-gate); fi
+          if [ "${SKIP_SONAR_GATE}" = "true" ]; then args+=(--skip-sonar-gate); fi
+          if [ "${SKIP_SOURCES_GATE}" = "true" ]; then args+=(--skip-sources-gate); fi
+
+          # Outside the checkout: a notes file inside it would be an
+          # untracked change, and the CI gate refuses a dirty tree.
+          if [ -n "${NOTES}" ]; then
+            notes_file="${RUNNER_TEMP}/release-notes.md"
+            printf '%s\n' "${NOTES}" > "${notes_file}"
+            args+=(--notes-file "${notes_file}")
+          fi
+
+          echo "scripts/release.sh ${args[*]}"
+          ./scripts/release.sh "${args[@]}"

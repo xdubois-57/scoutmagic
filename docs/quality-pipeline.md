@@ -22,7 +22,7 @@ catches what, and what each one cannot see.
 | **SonarQube Cloud** | CI; release gate | Quality, duplication, security hotspots | Intent |
 | **AI triage** | Every issue opened or reopened, plus a nightly pass over the untriaged backlog | Whether a report is a real defect, the one fact a blocked report is missing, and the workaround when the behaviour is correct — and, when the reporter cited a support ticket, what that site's anonymised logs show | Anything a running installation shows that its diagnostic archive does not — it reads the code and an extract, but reproduces nothing, changes nothing, and gates nothing |
 | **AI review** | Pull requests it is eligible for — not drafts, and `Claude review` not on forks | Cross-file reasoning, stale documentation, intent mismatches | Nothing reliably — it is a reader, not a gate |
-| **Release gates** | `scripts/release.sh` | Deployment state, the CI verdict on the released commit, security advisories, dependency freshness, how long since each dependency last released (a warning), whether an engine has removed the deprecated browser API the editors need, Sonar | What the AI reviewers read — intent, cross-file reasoning, stale docs. It runs no test and no scan of its own: it reads the runner's verdict on all of them |
+| **Release gates** | `scripts/release.sh`, on the releaser's machine or on a runner through `release-cut.yml` | Deployment state, the CI verdict on the released commit, security advisories, dependency freshness, how long since each dependency last released (a warning), whether an engine has removed the deprecated browser API the editors need, Sonar | What the AI reviewers read — intent, cross-file reasoning, stale docs. It runs no test and no scan of its own: it reads the runner's verdict on all of them |
 | **Release workflow** | `.github/workflows/release.yml`, on the tag | The same gates a second time, on a runner nobody configured by hand, with each tool's native output kept, signed and attached to the Release | Nothing the gates themselves are blind to — it is a record of them, not a new judge |
 
 No single layer is trusted alone, and the ones that overlap do so on
@@ -1226,7 +1226,9 @@ exposed to those runs. Absence of the comment there is not a failure.
 
 ## Releases
 
-`scripts/release.sh [--minor|--major] [--notes-file <path>]`.
+`scripts/release.sh [--minor|--major] [--notes-file <path>]`, or the same
+script on a runner through `.github/workflows/release-cut.yml` — see
+§ Cutting a release on a runner below.
 
 Both are optional: without a bump flag the patch component moves, and
 without `--notes-file` the notes are the auto-generated commit list, which is
@@ -1296,7 +1298,9 @@ against those two sources; the warning names the Security-tab URL to read by
 hand. `AGENTS.md` § Releases governs what to do about it.
 
 That exception belongs to **`scripts/release.sh`**, which runs with whatever
-access the person (or session) running it has. **The Release workflow's own
+access the person (or session) running it has — and under `release-cut.yml`
+that access includes both alert scopes, so the exception should not fire
+there. **The Release workflow's own
 `github-security-evidence` job no longer shares it for Dependabot** (issue
 #831): the job asks for `vulnerability-alerts: read`, and a Dependabot source
 it still cannot read **fails the job**, after the evidence has been uploaded —
@@ -1359,14 +1363,22 @@ has been tested by nobody until the tag's own workflow says otherwise, and
 that runs *after* the tag exists.
 
 After the gates pass, the script bumps `VERSION`, commits, tags `vX.Y.Z`
-and pushes the tag — and that push starts the second half.
+and pushes the tag — and that push starts the second half. On a runner
+(`--on-runner`) there is no commit, `VERSION` having been bumped by a pull
+request beforehand, and the push starts nothing: the script dispatches
+`release.yml` on the tag instead.
 
 ### The Release workflow and the evidence pack
 
-`.github/workflows/release.yml` runs on every `v*` tag (and on
-`workflow_dispatch`, which is how the chain is rehearsed without cutting a
-version — a dispatch run keeps the pack as a workflow artifact and creates
-no Release). It calls `checks.yml` with `evidence: true`, so **every gate
+`.github/workflows/release.yml` runs on every `v*` tag, and on
+`workflow_dispatch`, which means two different things depending on the ref
+it is dispatched on. **On a branch** it is how the chain is rehearsed
+without cutting a version: the run keeps the pack as a workflow artifact
+and creates no Release. **On a `v*` tag** it is exactly a tag push — the
+tag's name and commit, SonarCloud's analysis of that commit required, the
+draft created — which is how `release-cut.yml` starts every release, and how
+a run that never started for a pushed tag is started by hand. Both are told
+apart by one condition, `github.ref_type == 'tag'`, on the last step. It calls `checks.yml` with `evidence: true`, so **every gate
 runs a second time, on a runner nobody configured by hand**, with each
 tool's native output kept. Beside them it records the repository's open
 CodeQL and Dependabot alerts as GitHub's API returns them (for CodeQL, or a
@@ -1443,7 +1455,8 @@ same tag, the workflow lands last, and it would quietly turn a published
 Release back into a draft. While the runners work it builds the
 installable artifact through `scripts/build-artifact.sh`; then it waits
 for the run, **refuses on anything but `success`** (the tag then exists
-and points at nothing: fix the cause on `main`, delete the tag, re-run —
+and points at nothing: fix the cause on `main`, delete the tag — by hand,
+or with `release-cut.yml`'s `discard_tag` — re-run —
 the script recomputes the same version and leaves an already-bumped
 `VERSION` alone), attaches `release-vX.Y.Z.zip` and `bootstrap/bootstrap.php`
 to the draft, checks that exactly one `.zip` and the evidence pack are on
@@ -1464,8 +1477,56 @@ seen is printed as *à examiner* rather than reassured about, and
 appears without a written verdict. Nobody writes that list by hand.
 
 **Release notes are mandatory when releasing from Claude**: write a French
-Markdown file and pass `--notes-file`. The auto-generated commit list is for
-manual releases only.
+Markdown file and pass `--notes-file` (through `release-cut.yml`, its `notes`
+input). The auto-generated commit list is for manual releases only.
+
+### Cutting a release on a runner: `release-cut.yml`
+
+`.github/workflows/release-cut.yml` ("Cut release", `workflow_dispatch`
+only) runs `scripts/release.sh --on-runner` on a GitHub runner, so that a
+release can be started from anything that can dispatch a workflow and read
+its log — a Claude Code cloud session, the Actions tab, a phone — with all
+eight gates and no degraded mode. It exists because a cloud session cannot
+run the script properly itself: its GitHub access is scoped to this one
+repository (the dependency freshness gate's reads of `twbs/bootstrap` and
+the other upstreams are refused, and the dependency age gate leaves the five
+vendored libraries « non datée »), the CodeQL and Dependabot alert endpoints
+answer `403 Resource not accessible by integration` (the Security gate's
+warning path), and it may push to its own `claude/…` branch only — no tag,
+no publication. On the runner none of that applies: the job holds
+`security-events: read` and `vulnerability-alerts: read`, and `SONAR_TOKEN`
+comes from the repository secret.
+
+The workflow token has two limitations of its own, and `--on-runner`
+answers each:
+
+| Limitation | Answer |
+|---|---|
+| It cannot push to `main` — the ruleset requires a pull request | `VERSION` must already read the version being released, merged through a pull request; the script checks it **before the first gate** and refuses otherwise, rather than an hour later at the push. Releases v1.0.42, v1.1.0 and v1.2.0 were cut that way already (#192, #697, #1073) |
+| A tag it pushes raises no `push` event, so `release.yml` would never start | the script dispatches `release.yml` on the tag (`gh workflow run release.yml --ref vX.Y.Z`), which § The Release workflow and the evidence pack describes as equivalent to a tag push |
+
+Its inputs: `bump` (`patch`, `minor`, `major`), `notes` (the French notes;
+empty means the generated commit list), `gates_only`, `discard_tag`, and
+one boolean per bypass flag (`skip_ci_gate` passes `--skip-ci-gate`, and so
+on). It refuses to run on any ref but `main`. **`gates_only`** passes
+`--gates-only`: the eight gates, the « Vérifications effectuées » block they
+would write, and a stop before any commit, tag, artifact or publication.
+**`discard_tag`** is the recovery from a Release workflow that went red
+after the tag: in a job of its own it deletes that `vX.Y.Z` tag and does
+nothing else, and refuses a name that is not a release tag or a tag that has
+any Release, draft included. Permissions: read-only by default; the release
+job holds `contents: write`, `actions: write` (dispatching and watching
+`release.yml`), `checks: read` (the CI gate) and the two alert scopes, the
+tag job `contents: write` only. Runs are serialised and never cancelled
+halfway.
+
+What it is blind to is what the script is blind to: it is the same script,
+not a new judge, and its header forbids it ever growing a check of its own.
+What it cannot have is a rehearsal on a pull request — `workflow_dispatch`
+only exists for a file already on `main`, so a change to it is first
+exercised after merging. A `gates_only` run is that rehearsal, and should be
+the first run of the workflow and of every change to it. `AGENTS.md`
+§ Releases has the procedure a session follows.
 
 ## The GitHub configuration this all depends on
 
@@ -1487,7 +1548,7 @@ change to either.
 
 | Secret | Used by | Without it |
 |---|---|---|
-| `SONAR_TOKEN` | the `sonarqube` job in `checks.yml`, `check-sonar-release.sh`, `release.yml`'s SonarCloud evidence job | no Quality Gate on pull requests; the release gate fails closed; a tag's Release workflow refuses for want of the analysis |
+| `SONAR_TOKEN` | the `sonarqube` job in `checks.yml`, `check-sonar-release.sh` (locally, and through `release-cut.yml`, which passes it in the environment), `release.yml`'s SonarCloud evidence job | no Quality Gate on pull requests; the release gate fails closed, on a runner as on a laptop; a tag's Release workflow refuses for want of the analysis |
 | `CLAUDE_CODE_OAUTH_TOKEN` | `claude-review.yml`, `issue-triage.yml`, `issue-backlog-scan.yml`, `external-sources-check.yml` | the review job fails at authentication, and no issue is ever triaged — neither on arrival nor overnight; a divergent external source still gets its issue, with the script's report and no analysis |
 | `SUPPORT_TRIAGE_TOKEN` | the `extract` step of `issue-triage.yml` and `issue-backlog-scan.yml` | no support ticket extract is ever fetched: a cited reference is reported in the step's log and the triage runs on the issue alone, green |
 | `PROJECTS_TOKEN` | one step each of `issue-triage.yml`, `issue-backlog-scan.yml`, `project-canceled-sync.yml`, `backlog-project.yml` and `project-backfill.yml` — the only places `ProjectWorkflowsTest` lets name it | `Effort` is never filled (the step goes red **after** the verdict is posted, which stays intact); Canceled issues are not closed (the hourly run goes red); `backlog-project.yml` fails, so a session without `gh` cannot read the queue or record a claim. Nothing is silent |
@@ -1571,7 +1632,10 @@ an error.
 
 *Settings → Rules → Rulesets*
 
-- **Require a pull request before merging.**
+- **Require a pull request before merging** — with no bypass, for the
+  workflow token included. That is why `release-cut.yml` cannot commit the
+  `VERSION` bump and a pull request carries it instead (§ Cutting a release
+  on a runner).
 - **Require conversation resolution before merging.** Every review thread —
   including a bot's — must be resolved before the merge button unlocks.
   This is what makes an AI reviewer's finding a hard blocker rather than a
@@ -1668,6 +1732,54 @@ is already mergeable, so waiting for green sent the last click back to the
 maintainer. What the ruleset cannot hold — the PR checklist being true — is
 settled before the pull request is opened, and an agent that learns a pull
 request must not land disarms it first.
+
+### Actions and the workflow token
+
+*Settings → Actions → General*
+
+`release-cut.yml` is the one workflow here whose token must do more than
+read and comment: tag, publish, delete a tag, and dispatch another
+workflow. Its jobs declare exactly what they need (§ Cutting a release on a
+runner), and that only works while Actions may run here and the token may
+be granted those permissions. A setting that restricts either makes the
+run fail where the token is first refused — the tag push, the dispatch of
+`release.yml`, or an alert query — and nothing in the repository warns of
+it beforehand. A `gates_only` run exercises the reads, not the writes.
+
+### The `release` environment
+
+*Settings → Environments → release*
+
+Who may start a release. Both jobs of `release-cut.yml` that change
+anything — the one that cuts a release and the one that deletes an
+unpublished tag — run in the `release` environment, and what that means is
+entirely decided here:
+
+- **Required reviewers: the maintainer.** With it, a dispatched run stops
+  before its first step and waits for an approval, from the Actions tab or
+  the mobile app, whoever dispatched it — a cloud session included. That is
+  the point: any account or agent with write access can dispatch a
+  workflow, and AGENTS.md's « only when the maintainer asks » is a rule, not
+  a lock. *Prevent self-review* must stay **off** while the repository has
+  one collaborator, or the maintainer could never approve a run they
+  dispatched themselves.
+- **Deployment branches: `main` only.** The workflow already refuses any
+  other ref in its first step; this refuses it before the job starts.
+
+**GitHub creates a missing environment on first use, with no rule at
+all.** Until the reviewers are configured the `environment:` line protects
+nothing, and the run looks exactly the same — the failure mode this
+section opens with. Verify after creating it: dispatch with a
+`discard_tag` that does not exist and check that the run waits.
+
+A `gates_only` rehearsal is deliberately outside the environment: it
+releases nothing, and an agent leaving the gates green (AGENTS.md § Leaving
+the release gates green) must not need an approval for it.
+
+What this does not stop: somebody with write access pushing a `v*` tag by
+hand, which starts `release.yml` and its draft directly. A draft is
+published by nobody but the script, and write access is the maintainer's
+alone today; the day it is not, a tag ruleset is the missing half.
 
 ### Private vulnerability reporting
 

@@ -8,10 +8,11 @@ use Core\Maintenance\GitHubReleaseClient;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The release pipeline is three workflow files and a shell script that no
+ * The release pipeline is four workflow files and a shell script that no
  * compiler connects: checks.yml holds the gates, ci.yml and release.yml
  * both call it, release.yml builds the evidence pack and the draft
- * Release, and scripts/release.sh finishes that draft. Each of them can be
+ * Release, scripts/release.sh finishes that draft, and release-cut.yml
+ * runs that script on a runner for whoever cannot run it themselves. Each of them can be
  * edited into a shape that still runs and proves less — a gate dropped
  * from the release job's `needs:`, an evidence upload left without its
  * guard, a second workflow quietly growing its own copy of the gates — and
@@ -43,6 +44,7 @@ final class ReleasePipelineIsWiredTest extends TestCase
     private const CHECKS = '.github/workflows/checks.yml';
     private const CI = '.github/workflows/ci.yml';
     private const RELEASE = '.github/workflows/release.yml';
+    private const CUT = '.github/workflows/release-cut.yml';
     private const RELEASE_SCRIPT = 'scripts/release.sh';
 
     private static function read(string $relativePath): string
@@ -211,7 +213,7 @@ final class ReleasePipelineIsWiredTest extends TestCase
 
         $this->assertStringContainsString("  push:\n    tags:\n      - 'v*'", $release);
         $this->assertStringContainsString('workflow_dispatch:', $release, 'the rehearsal trigger is gone — a change to this file could only be tested by cutting a version');
-        $this->assertStringContainsString("if: \${{ github.ref_type == 'tag' }}", $release, 'a dispatch run must never create a Release');
+        $this->assertStringContainsString("if: \${{ github.ref_type == 'tag' }}", $release, 'a dispatch run on a branch must never create a Release — only a run on a tag may');
         $this->assertMatchesRegularExpression('/gh release create .*\n\s+--draft/s', $release, 'the Release is not created as a draft');
         $this->assertStringContainsString('actions/attest-build-provenance', $release, 'the pack is no longer signed');
         $this->assertStringContainsString('SHA256SUMS', $release);
@@ -445,6 +447,382 @@ final class ReleasePipelineIsWiredTest extends TestCase
             self::read('scripts/sonar-evidence.php'),
             'the SonarCloud evidence no longer refuses an analysis that may not ship'
         );
+    }
+
+    // ── The script on a runner: release-cut.yml ──────────────────────────
+
+    /**
+     * The shell of every `run:` step of a workflow, without the YAML
+     * around it.
+     */
+    private static function runBlocks(string $workflow): string
+    {
+        $blocks = self::runBlocksOf(self::read($workflow));
+        self::assertNotSame('', $blocks, $workflow . ' has no run step');
+
+        return $blocks;
+    }
+
+    /**
+     * Every spelling of a `run:` step, not only the one this file uses
+     * most: a block scalar (`run: |`, `run: >-`), a one-line command
+     * (`run: composer install`), and either of them written on the step's
+     * own dash (`- run: …`). A guard that reads the shell of a workflow
+     * and cannot see one of those forms forbids nothing in it.
+     */
+    private static function runBlocksOf(string $yaml): string
+    {
+        $blocks = '';
+        $indent = null;
+        foreach (explode("\n", $yaml) as $line) {
+            if ($indent !== null) {
+                if ($line === '' || strlen($line) - strlen(ltrim($line)) > $indent) {
+                    $blocks .= $line . "\n";
+                    continue;
+                }
+                $indent = null;
+            }
+            if (preg_match('/^(\s*(?:- )?)run:\s*(.*)$/', $line, $found) !== 1) {
+                continue;
+            }
+            if (preg_match('/^[|>][+-]?\d*\s*(?:#.*)?$/', $found[2]) === 1) {
+                // The column of the `run` key itself: after the dash, when
+                // there is one, since the block is indented deeper than that.
+                $indent = strlen($found[1]);
+            } elseif ($found[2] !== '') {
+                $blocks .= $found[2] . "\n";
+            }
+        }
+
+        return $blocks;
+    }
+
+    public function testTheShellOfAWorkflowIsReadInEveryFormAStepCanTake(): void
+    {
+        $yaml = <<<'YAML'
+            jobs:
+              one:
+                steps:
+                  - name: Block
+                    run: |
+                      echo block-literal
+                      echo second-line
+                  - name: Folded
+                    run: >-
+                      echo block-folded
+                  - name: One line
+                    run: echo single-line
+                  - run: echo dash-single-line
+                  - run: |
+                      echo dash-block
+                    env:
+                      NOT_SHELL: env-value
+                  - name: After
+                    uses: some/action@v1
+                    with:
+                      not-shell: with-value
+            YAML;
+
+        $shell = self::runBlocksOf($yaml);
+
+        foreach (['block-literal', 'second-line', 'block-folded', 'single-line', 'dash-single-line', 'dash-block'] as $command) {
+            $this->assertStringContainsString($command, $shell, 'a run step written this way is invisible to the guards: ' . $command);
+        }
+        foreach (['env-value', 'with-value', 'some/action'] as $notShell) {
+            $this->assertStringNotContainsString($notShell, $shell, 'what follows a run block is read as part of it');
+        }
+
+        // And on the real file: its two one-line steps are among what the
+        // guards below read.
+        $cut = self::runBlocks(self::CUT);
+        $this->assertStringContainsString('composer install --prefer-dist --no-progress', $cut);
+        $this->assertStringContainsString("npm ci\n", $cut);
+    }
+
+    /**
+     * A release is cut by one script. The workflow that runs it on a
+     * runner must stay a way of RUNNING it: the day it grows a check of
+     * its own, a release cut from a cloud session and one cut from a
+     * machine are judged by different rules.
+     */
+    public function testTheCutWorkflowRunsTheScriptAndJudgesNothingItself(): void
+    {
+        $cut = self::read(self::CUT);
+        $runs = self::runBlocks(self::CUT);
+
+        $this->assertStringContainsString('./scripts/release.sh "${args[@]}"', $runs);
+        $this->assertStringContainsString('args=(--on-runner)', $runs, 'without --on-runner the script pushes VERSION to main and waits for a workflow nothing starts');
+        $this->assertStringNotContainsString('uses: ./.github/workflows/checks.yml', $cut, 'the gates are called by ci.yml and release.yml; a third caller is a third verdict');
+        foreach (['vendor/bin/phpunit', 'vendor/bin/phpstan', 'npm test', 'npm run', 'composer audit', 'npm audit', 'check-sonar-release', 'sonar-evidence', 'gh release'] as $own) {
+            $this->assertStringNotContainsString($own, $runs, 'release-cut.yml runs `' . $own . '` itself — that belongs to scripts/release.sh, where a local release reaches it too');
+        }
+    }
+
+    public function testTheCutWorkflowIsStartedByHandAndOnlyOnMain(): void
+    {
+        $cut = self::read(self::CUT);
+
+        $this->assertStringContainsString("\non:\n  workflow_dispatch:\n", $cut);
+        foreach (["\n  push:", "\n  pull_request", "\n  schedule:", "\n  workflow_run:", "\n  workflow_call:", "\n  issue"] as $trigger) {
+            $this->assertStringNotContainsString($trigger, $cut, 'a release must never start by itself: ' . trim($trigger));
+        }
+        $this->assertStringContainsString('"${REF}" != "refs/heads/main"', self::runBlocks(self::CUT), 'a run dispatched off main is no longer refused by name');
+        // Two releases at once would compute the same version; one
+        // cancelled between the tag and the publication leaves a tag
+        // pointing at a draft nobody finishes.
+        $this->assertStringContainsString("concurrency:\n  group: release-cut\n  cancel-in-progress: false\n", $cut);
+        // git describe needs the tags: a shallow checkout reads v0.0.0.
+        $this->assertStringContainsString("fetch-depth: 0\n", $cut);
+    }
+
+    /**
+     * The notes are free text written by whoever dispatched the run. An
+     * input interpolated into a script is that text executed.
+     */
+    public function testNoInputOfTheCutWorkflowIsInterpolatedIntoAShell(): void
+    {
+        $this->assertStringNotContainsString('${{', self::runBlocks(self::CUT));
+        $this->assertStringContainsString('NOTES: ${{ inputs.notes }}', self::read(self::CUT));
+        $this->assertStringContainsString('"${RUNNER_TEMP}/release-notes.md"', self::runBlocks(self::CUT), 'a notes file inside the checkout is an untracked change, which the CI gate refuses');
+    }
+
+    public function testTheCutWorkflowHoldsThePermissionsTheGatesNeedAndNoOthers(): void
+    {
+        $cut = self::read(self::CUT);
+
+        $this->assertStringContainsString("\npermissions:\n  contents: read\n", $cut, 'the workflow default is not read-only');
+        // One per job: the release, and the tag recovery.
+        $this->assertSame(2, substr_count($cut, "\n      contents: write\n"));
+        // Dispatching release.yml on the tag.
+        $this->assertSame(1, substr_count($cut, "\n      actions: write\n"));
+        // What makes this the full security gate rather than the degraded
+        // one a session gets: both alert sources actually read.
+        $this->assertStringContainsString("      security-events: read\n", $cut);
+        $this->assertStringContainsString("      vulnerability-alerts: read\n", $cut);
+        $this->assertStringContainsString("      checks: read\n", $cut);
+        $this->assertStringContainsString('SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}', $cut, 'the SonarQube gate fails closed without its token');
+        foreach (['issues: write', 'pull-requests: write', 'security-events: write', 'id-token: write', 'packages: write', 'PROJECTS_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'] as $forbidden) {
+            $this->assertStringNotContainsString($forbidden, $cut, $forbidden . ' has no business in the cut workflow');
+        }
+    }
+
+    /**
+     * Every bypass the script accepts can be asked of the workflow, and
+     * the workflow passes nothing the script does not accept. Read out of
+     * the script, so a ninth gate makes this red until it has its input.
+     */
+    public function testEveryBypassFlagOfTheScriptHasItsInputAndNoOther(): void
+    {
+        preg_match_all('/^\s*(--skip-[a-z-]+)\)\s*SKIP_/m', self::read(self::RELEASE_SCRIPT), $accepted);
+        $this->assertNotSame([], $accepted[1]);
+        $cut = self::read(self::CUT);
+        $runs = self::runBlocks(self::CUT);
+
+        foreach ($accepted[1] as $flag) {
+            $input = str_replace('-', '_', substr($flag, 2));
+            $this->assertStringContainsString("\n      " . $input . ":\n", $cut, 'no input for ' . $flag);
+            $this->assertStringContainsString(
+                'if [ "${' . strtoupper($input) . '}" = "true" ]; then args+=(' . $flag . '); fi',
+                $runs,
+                $flag . ' is not passed when its input is set'
+            );
+        }
+
+        preg_match_all('/args\+=\((--[a-z-]+)/', $runs, $passed);
+        $known = array_merge($accepted[1], ['--minor', '--major', '--gates-only', '--notes-file']);
+        $this->assertSame([], array_values(array_diff($passed[1], $known)), 'the workflow passes a flag the script does not have');
+    }
+
+    /**
+     * The recovery from a red Release workflow deletes a tag. It must be
+     * unable to delete one that anything was released from.
+     */
+    public function testTheTagRecoveryRefusesATagThatHasARelease(): void
+    {
+        $cut = self::read(self::CUT);
+        $start = strpos($cut, "\n  discard-tag:\n");
+        $end = strpos($cut, "\n  cut:\n");
+        $this->assertNotFalse($start, 'release-cut.yml no longer has its discard-tag job');
+        $this->assertNotFalse($end, 'release-cut.yml no longer has its cut job after the recovery one');
+        $job = substr($cut, $start, $end - $start);
+
+        $this->assertStringContainsString("if: \${{ inputs.discard_tag != '' }}", $job);
+        $this->assertStringContainsString("if: \${{ inputs.discard_tag == '' }}", substr($cut, $end), 'a dispatch that discards a tag would also cut a release');
+        $this->assertStringContainsString('=~ ^v[0-9]+\.[0-9]+\.[0-9]+$', $job, 'any ref could be deleted, dev-latest included');
+        // The list endpoint: releases/tags/<tag> does not see a draft.
+        $this->assertStringContainsString('releases?per_page=100&page=${page}', $job, 'only the first hundred releases are read');
+        $guard = 'if grep -qxF -- "${TAG}" <<< "${released}"; then';
+        $this->assertStringContainsString($guard, $job);
+        $deleteAt = strpos($job, 'gh api -X DELETE');
+        $this->assertNotFalse($deleteAt);
+        $this->assertGreaterThan(strpos($job, $guard), $deleteAt, 'the tag is deleted before the check that protects a Release');
+        $this->assertStringNotContainsString('actions: write', $job);
+    }
+
+    /**
+     * The guard's real shell, run against a `gh` that answers a release
+     * list of any length, a page at a time.
+     *
+     * @param list<string> $releasedTags newest first, as GitHub lists them
+     * @return array{int, string, string} exit code, output, what `gh` was asked
+     */
+    private static function runTagRecovery(string $tag, array $releasedTags): array
+    {
+        $cut = self::read(self::CUT);
+        $start = strpos($cut, "\n  discard-tag:\n");
+        self::assertNotFalse($start);
+        $run = strpos($cut, "        run: |\n", $start);
+        self::assertNotFalse($run);
+        $lines = [];
+        foreach (explode("\n", substr($cut, $run + strlen("        run: |\n"))) as $line) {
+            if ($line !== '' && !str_starts_with($line, '          ')) {
+                break;
+            }
+            $lines[] = substr($line, 10);
+        }
+
+        $directory = sys_get_temp_dir() . '/release_discard_' . uniqid();
+        mkdir($directory . '/bin', 0700, true);
+        file_put_contents($directory . '/recovery.sh', implode("\n", $lines) . "\n");
+        file_put_contents($directory . '/tags', $releasedTags === [] ? '' : implode("\n", $releasedTags) . "\n");
+        // One hundred tag names per page, like the endpoint; a DELETE is
+        // recorded and nothing else.
+        file_put_contents($directory . '/bin/gh', <<<'GH'
+            #!/usr/bin/env bash
+            here="$(cd "$(dirname "$0")/.." && pwd)"
+            printf '%s\n' "$*" >> "${here}/calls"
+            if [[ "$*" == *"-X DELETE"* ]]; then exit 0; fi
+            page="$(sed -n 's/.*[?&]page=\([0-9]*\).*/\1/p' <<< "$*")"
+            page="${page:-1}"
+            sed -n "$(( (page - 1) * 100 + 1 )),$(( page * 100 ))p" "${here}/tags"
+            GH);
+        chmod($directory . '/bin/gh', 0700);
+
+        $output = [];
+        $code = 0;
+        exec(
+            'cd ' . escapeshellarg($directory) . ' && PATH=' . escapeshellarg($directory . '/bin') . ':"$PATH" GH_REPO=o/r TAG='
+            . escapeshellarg($tag) . ' bash recovery.sh 2>&1',
+            $output,
+            $code
+        );
+        $calls = is_file($directory . '/calls') ? (string) file_get_contents($directory . '/calls') : '';
+
+        foreach (['recovery.sh', 'tags', 'calls', 'bin/gh'] as $file) {
+            if (is_file($directory . '/' . $file)) {
+                unlink($directory . '/' . $file);
+            }
+        }
+        rmdir($directory . '/bin');
+        rmdir($directory);
+
+        return [$code, implode("\n", $output), $calls];
+    }
+
+    public function testTheTagRecoveryDeletesATagNothingWasReleasedFrom(): void
+    {
+        [$code, $output, $calls] = self::runTagRecovery('v1.2.1', ['v1.2.0', 'v1.1.0']);
+
+        $this->assertSame(0, $code, $output);
+        $this->assertStringContainsString('-X DELETE repos/o/r/git/refs/tags/v1.2.1', $calls);
+    }
+
+    /**
+     * The hundred-and-fiftieth release back is on the second page. A guard
+     * that read one page reported « no Release » for it and deleted the tag
+     * of a version sites had installed.
+     */
+    public function testTheTagRecoveryFindsAReleaseBeyondTheFirstHundred(): void
+    {
+        $tags = [];
+        for ($patch = 250; $patch >= 1; $patch--) {
+            $tags[] = 'v1.0.' . $patch;
+        }
+
+        foreach (['v1.0.250', 'v1.0.101', 'v1.0.1'] as $released) {
+            [$code, $output, $calls] = self::runTagRecovery($released, $tags);
+
+            $this->assertSame(1, $code, $released . ' has a Release and was not refused: ' . $output);
+            $this->assertStringContainsString('has a Release', $output);
+            $this->assertStringNotContainsString('DELETE', $calls, $released . ' was deleted');
+        }
+    }
+
+    public function testTheTagRecoveryRefusesAnythingThatIsNotAReleaseTag(): void
+    {
+        foreach (['dev-latest', 'main', 'v1.2', 'v1.2.3-rc1', 'v1.2.3 v1.2.4'] as $notATag) {
+            [$code, $output, $calls] = self::runTagRecovery($notATag, []);
+
+            $this->assertSame(1, $code, $notATag . ' was accepted: ' . $output);
+            $this->assertSame('', $calls, 'GitHub was asked about ' . $notATag);
+        }
+    }
+
+    /**
+     * Who may start a release is decided by the reviewers of the
+     * `release` environment. A job that changes something outside it
+     * would be a release nobody approved.
+     */
+    public function testEveryJobThatChangesSomethingRunsInTheReleaseEnvironment(): void
+    {
+        $cut = self::read(self::CUT);
+        $start = strpos($cut, "\n  discard-tag:\n");
+        $end = strpos($cut, "\n  cut:\n");
+        $this->assertNotFalse($start);
+        $this->assertNotFalse($end);
+
+        $this->assertStringContainsString("\n    environment: release\n", substr($cut, $start, $end - $start), 'a tag can be deleted without approval');
+        // Only the rehearsal, which releases nothing, is outside it.
+        $this->assertStringContainsString(
+            "\n    environment: \${{ !inputs.gates_only && 'release' || '' }}\n",
+            substr($cut, $end),
+            'a release can be cut without approval'
+        );
+        // `a && b || c` yields c whenever b is falsy, and '' is falsy: this
+        // spelling is 'release' for a rehearsal too, which then waits for an
+        // approval nobody was meant to give.
+        $this->assertStringNotContainsString("&& '' ||", $cut, 'an expression whose middle operand is empty always yields its last one');
+        $this->assertSame(['discard-tag', 'cut'], self::jobIds(self::CUT), 'a new job in release-cut.yml needs its environment decided here');
+        // The run's name is what the approver is shown. A tag deletion
+        // titled « Cut release (patch) » asks for a yes to something else.
+        $this->assertStringContainsString(
+            "inputs.discard_tag != '' && format('Discard tag ({0})', inputs.discard_tag) ||",
+            $cut,
+            'a discard_tag run is not named for what it does'
+        );
+        $this->assertStringContainsString('Settings → Environments', self::read('docs/quality-pipeline.md'), 'the map no longer says where the approval is configured');
+    }
+
+    /**
+     * The two answers to what a workflow token cannot do, in the order
+     * that makes them answers: the VERSION check before the first gate,
+     * the dispatch after the tag push and before the wait.
+     */
+    public function testTheScriptAnswersTheTwoLimitsOfAWorkflowToken(): void
+    {
+        $script = self::read(self::RELEASE_SCRIPT);
+
+        $versionCheck = strpos($script, 'if [[ "${ON_RUNNER}" -eq 1 && "${GATES_ONLY}" -eq 0 ]]; then');
+        $firstGate = strpos($script, "\n    run_gate deployment ");
+        $this->assertNotFalse($versionCheck, 'the VERSION check of --on-runner is gone');
+        $this->assertNotFalse($firstGate);
+        $this->assertLessThan($firstGate, $versionCheck, 'an unbumped VERSION is only noticed after the gates');
+
+        $tagPush = strpos($script, 'git push origin "${TAG}"');
+        $dispatch = strpos($script, 'gh workflow run release.yml --ref "${TAG}"');
+        $wait = strpos($script, 'gh run list --workflow=release.yml --branch "${TAG}"');
+        $this->assertNotFalse($tagPush);
+        $this->assertNotFalse($dispatch, 'on a runner nothing starts the Release workflow');
+        $this->assertNotFalse($wait);
+        $this->assertLessThan($dispatch, $tagPush);
+        $this->assertLessThan($wait, $dispatch);
+
+        // The rehearsal stops before the first thing that changes anything.
+        $gatesOnlyExit = strpos($script, '--gates-only: stopping here');
+        $versionWrite = strpos($script, 'echo "${NEW_VERSION}" > VERSION');
+        $this->assertNotFalse($gatesOnlyExit);
+        $this->assertNotFalse($versionWrite);
+        $this->assertLessThan($versionWrite, $gatesOnlyExit, '--gates-only writes VERSION before stopping');
     }
 
     // ── The script that finishes the draft ───────────────────────────────
