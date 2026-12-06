@@ -244,6 +244,37 @@ final class CaptureAllowedRecipientsTest extends TestCase
     }
 
     /**
+     * A mass mailing sends one message per recipient through one transport:
+     * the cause is written down once for the run, not once per message,
+     * and every one of those messages is still captured.
+     */
+    public function testAnUnreadableListIsJournaledOncePerTransport(): void
+    {
+        $this->pdo->exec('DROP TABLE mail_capture_allowed_recipients');
+        $passThrough = $this->recorder();
+        $transport = $this->transport($passThrough);
+
+        foreach ([self::ALLOWED, self::PARENT, self::ALLOWED] as $recipient) {
+            $this->deliver($transport, $this->message(to: [$recipient]), MailPurpose::Ordinary);
+        }
+
+        $this->assertSame(0, $passThrough->calls);
+        $this->assertCount(3, $this->repository->findPage(10, 0));
+        $this->assertSame(1, $this->unreadableEntries());
+
+        $this->deliver($this->transport($passThrough), $this->message(to: [self::ALLOWED]), MailPurpose::Ordinary);
+
+        $this->assertSame(2, $this->unreadableEntries(), 'the next run says it again');
+    }
+
+    private function unreadableEntries(): int
+    {
+        return (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'mail_capture_allowed_recipients_unreadable'"
+        )->fetchColumn();
+    }
+
+    /**
      * The decision is taken on the blind index alone, never on the
      * ciphertext: an address whose stored copy no longer decrypts is still
      * on the list, and nothing on the send path decrypts it. Pinned so the

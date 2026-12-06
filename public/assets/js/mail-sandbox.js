@@ -84,8 +84,12 @@
         );
     }
 
+    // An unreadable saved list still lets its addresses through, so the
+    // « aucun e-mail ne part » of the empty state would be false there.
+    var listUnreadable = form.dataset.listUnreadable !== undefined;
+
     function refreshEmptyState() {
-        empty.classList.toggle('d-none', list.children.length > 0);
+        empty.classList.toggle('d-none', listUnreadable || list.children.length > 0);
     }
 
     /** @param {string} address */

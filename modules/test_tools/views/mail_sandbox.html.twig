@@ -126,6 +126,7 @@
               data-saved-recipients="{{ allowed_recipients|json_encode }}"
               data-max-recipients="{{ max_allowed_recipients }}"
               {% if recipient_errors is not empty %}data-open-on-load{% endif %}
+              {% if allowed_recipients_unreadable %}data-list-unreadable{% endif %}
               novalidate>
             {{ csrf_field()|raw }}
             {% if allowed_recipients_unreadable %}
@@ -164,7 +165,11 @@
                     </li>
                 {% endfor %}
             </ul>
-            <p class="small text-body-secondary mb-0 {{ shown_recipients is empty ? '' : 'd-none' }}"
+            {# Never while the saved list is unreadable: it still lets its    #}
+            {# addresses through (blind index), so « aucun e-mail ne part »   #}
+            {# would be false — the warning above says what holds instead.    #}
+            {% set show_empty_state = shown_recipients is empty and not allowed_recipients_unreadable %}
+            <p class="small text-body-secondary mb-0 {{ show_empty_state ? '' : 'd-none' }}"
                id="sandbox-recipient-empty">
                 Aucune adresse autorisée : pendant la capture, aucun e-mail ne part, à part les liens de
                 connexion si vous les laissez partir.

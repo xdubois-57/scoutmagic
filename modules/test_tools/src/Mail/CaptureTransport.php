@@ -83,6 +83,14 @@ final class CaptureTransport implements MailTransportInterface
     private const STORAGE_SUBDIRECTORY = 'modules/test_tools/mail';
 
     /**
+     * Whether this transport already journaled an unreadable list. One
+     * transport serves a whole request or scheduled-task run, and a mass
+     * mailing sends one message per recipient: one entry per run says it,
+     * one per message would bury it.
+     */
+    private bool $unreadableListJournaled = false;
+
+    /**
      * @param MailTransportInterface $passThrough How an exempted message is
      *   actually delivered — the ordinary transport, built by the factory,
      *   so an exempted mail goes out through exactly the code path it
@@ -190,10 +198,16 @@ final class CaptureTransport implements MailTransportInterface
      * The list could not be read, so this message was captured whatever it
      * said. Written down because an operator expecting a message in an
      * inbox needs to know why it is on the sandbox page instead; no address
-     * in the entry, and never able to fail the capture.
+     * in the entry, never able to fail the capture, and once per transport
+     * — the next run, with the list still unreadable, says it again.
      */
     private function journalUnreadableList(\Throwable $e): void
     {
+        if ($this->unreadableListJournaled) {
+            return;
+        }
+        $this->unreadableListJournaled = true;
+
         try {
             $this->journal?->log(
                 self::MODULE_ID,

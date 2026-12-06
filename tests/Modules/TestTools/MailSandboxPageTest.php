@@ -473,6 +473,9 @@ class MailSandboxPageTest extends TestCase
         $this->assertStringContainsString('Elle reste appliquée telle quelle', $body);
         $this->assertStringContainsString('Enregistrer remplace entièrement la liste', $body);
         $this->assertStringNotContainsString('id="sandbox-recipient-count"', $body);
+        // Its addresses still go out, so « aucun e-mail ne part » would be false.
+        $this->assertMatchesRegularExpression('/class="[^"]*\bd-none\b[^"]*"\s+id="sandbox-recipient-empty"/', $body);
+        $this->assertStringContainsString('data-list-unreadable', $body);
     }
 
     public function testAnEmptyListSaysWhatThatMeans(): void
@@ -481,6 +484,8 @@ class MailSandboxPageTest extends TestCase
 
         $this->assertStringContainsString('Aucune adresse autorisée', $body);
         $this->assertStringContainsString('data-saved-recipients="[]"', $body);
+        $this->assertDoesNotMatchRegularExpression('/\bd-none\b[^"]*"\s+id="sandbox-recipient-empty"/', $body);
+        $this->assertStringNotContainsString('data-list-unreadable', $body);
     }
 
     public function testTheListIsSaidToApplyOnlyWhileTheCaptureIsActive(): void

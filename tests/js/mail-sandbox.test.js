@@ -199,6 +199,21 @@ describe('mail-sandbox.js — destinataires autorisés', () => {
         expect(document.activeElement).toBe(input());
     });
 
+    it('never shows the empty state while the saved list is unreadable', async () => {
+        const form = document.getElementById('sandbox-recipients-form');
+        form.dataset.savedRecipients = '[]';
+        form.dataset.listUnreadable = '';
+        document.getElementById('sandbox-recipient-list').innerHTML = '';
+        await boot();
+
+        typeAndPressEnter('autre@exemple.be');
+        document.querySelector('[data-remove-recipient]').click();
+        expect(empty().classList.contains('d-none')).toBe(true);
+
+        document.getElementById('sandbox-recipients-dialog').dispatchEvent(new Event('hidden.bs.modal'));
+        expect(empty().classList.contains('d-none')).toBe(true);
+    });
+
     it('brings the saved list back when the dialog closes without saving', async () => {
         await boot();
         document.querySelector('[data-remove-recipient]').click();
