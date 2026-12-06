@@ -158,7 +158,10 @@ final class GenerationModeRetirement
             $this->contents->canonicaliseKey(PrivacyPolicyService::STORED_TEXT_KEY);
         }
         $value = (string) ($row['content_value'] ?? '');
-        if ($value === $target || trim($value) === '' || $this->archive->isArchived($value)) {
+        // An empty row is no save to keep either: left as it is, the text
+        // the mode designated would be deleted below without ever having
+        // been moved.
+        if ($value === $target || $this->archive->isArchived($value)) {
             return;
         }
 

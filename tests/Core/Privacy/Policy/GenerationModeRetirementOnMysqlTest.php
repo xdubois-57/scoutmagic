@@ -374,6 +374,21 @@ final class GenerationModeRetirementOnMysqlTest extends TestCase
         $this->assertSame(1, $this->rows('editable_contents'));
     }
 
+    /** An empty row left before the upgrade must not cost the unit its text. */
+    public function testAnEmptyRowLeftBeforeTheUpgradeDoesNotLoseTheUnitsText(): void
+    {
+        $this->contents->upsert(PrivacyPolicyService::STORED_TEXT_KEY, 'rich_text', '', null, $this->account());
+        $this->contents->upsert(GenerationModeRetirement::LEGACY_TEXT_KEY, 'rich_text', '<p>Texte de l\'unité</p>', null, $this->account());
+
+        $this->assertSame(GenerationModeRetirement::OUTCOME_UNIT_TEXT, $this->retirement()->run('custom'));
+
+        $this->assertSame(
+            '<p>Texte de l\'unité</p>',
+            $this->contents->findByKey(PrivacyPolicyService::STORED_TEXT_KEY)['content_value'] ?? null
+        );
+        $this->assertCount(1, $this->versions(), 'The moved text is archived.');
+    }
+
     #[DataProvider('spellingsOfAnAliasedRow')]
     public function testTheGenericEditorCannotWriteThePolicyStoredUnderAnAlias(string $key): void
     {
