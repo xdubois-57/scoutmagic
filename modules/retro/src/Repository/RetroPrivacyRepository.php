@@ -15,7 +15,7 @@ use Core\Security\EncryptionService;
  * What the retrospectives hold on one person, for its RGPD provider
  * (docs/privacy/inventory.md, « retro »): the boards an account created,
  * and the boards whose closing notice goes to one of the person's
- * addresses (`close_notify_email`, a plain address compared normalised).
+ * addresses (`close_notify_email_encrypted`, found by its blind index).
  * Comments and votes are anonymous by construction: nothing ties them to
  * anybody.
  */
@@ -23,9 +23,12 @@ class RetroPrivacyRepository
 {
     private PrivacyRows $rows;
 
+    private NotifyAddressCarryOver $notifyAddress;
+
     public function __construct(private readonly \PDO $pdo, EncryptionService $encryption)
     {
         $this->rows = new PrivacyRows($pdo, $encryption);
+        $this->notifyAddress = new NotifyAddressCarryOver($pdo, $encryption);
     }
 
     /**
@@ -52,6 +55,12 @@ class RetroPrivacyRepository
     /**
      * The boards whose closing notice goes to one of $addresses.
      *
+     * By blind index, once the plaintext column an upgraded installation
+     * may still carry has been carried over — and, should that carry-over
+     * have failed for this request, by reading what is left of that column
+     * too: an RGPD copy or erasure must not miss an address because it is
+     * still in clear.
+     *
      * @param list<string> $addresses normalised
      * @return list<array{id: int, title: string}>
      */
@@ -60,24 +69,62 @@ class RetroPrivacyRepository
         if ($addresses === []) {
             return [];
         }
-        $wanted = array_fill_keys($addresses, true);
-        $statement = $this->pdo->query(
-            "SELECT id, title, close_notify_email FROM retro_boards
-             WHERE close_notify_email IS NOT NULL AND close_notify_email <> '' ORDER BY id"
-        );
+
+        // First: a carry-over that runs between the two reads below would
+        // move a value out of the second after the first had looked.
+        $legacyColumnPresent = $this->notifyAddress->legacyColumnPresent();
+
         $found = [];
-        foreach ($statement === false ? [] : $statement->fetchAll(\PDO::FETCH_ASSOC) as $row) {
-            if (isset($wanted[EncryptionService::normalizeEmailForIndex((string) $row['close_notify_email'])])) {
-                $found[] = ['id' => (int) $row['id'], 'title' => (string) $row['title']];
+        $indexes = array_values(array_unique(array_map(
+            fn(string $address): string => $this->notifyAddress->blindIndex($address),
+            $addresses
+        )));
+        foreach ($this->rows->fetchAll(
+            'SELECT id, title FROM retro_boards WHERE close_notify_email_blind_index IN ({in}) ORDER BY id',
+            $indexes
+        ) as $row) {
+            $found[(int) $row['id']] = ['id' => (int) $row['id'], 'title' => (string) $row['title']];
+        }
+
+        if ($legacyColumnPresent) {
+            $wanted = array_fill_keys(array_map(
+                static fn(string $address): string => EncryptionService::normalizeEmailForIndex($address),
+                $addresses
+            ), true);
+            $statement = $this->pdo->query(
+                "SELECT id, title, close_notify_email FROM retro_boards
+                 WHERE close_notify_email IS NOT NULL AND close_notify_email <> '' ORDER BY id"
+            );
+            foreach ($statement === false ? [] : $statement->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                if (isset($wanted[EncryptionService::normalizeEmailForIndex((string) $row['close_notify_email'])])) {
+                    $found[(int) $row['id']] = ['id' => (int) $row['id'], 'title' => (string) $row['title']];
+                }
             }
         }
 
-        return $found;
+        ksort($found);
+
+        return array_values($found);
     }
 
-    /** @param list<int> $boardIds */
+    /**
+     * Erases the closing address of these boards — the encrypted one, its
+     * blind index, and the plaintext column while it still exists.
+     *
+     * @param list<int> $boardIds
+     */
     public function clearNotifyAddresses(array $boardIds): int
     {
-        return $this->rows->execute('UPDATE retro_boards SET close_notify_email = NULL WHERE id IN ({in})', $boardIds);
+        $cleared = 0;
+        $this->notifyAddress->write(function (bool $emptyTheRetiredColumn) use ($boardIds, &$cleared): void {
+            $cleared = $this->rows->execute(
+                'UPDATE retro_boards SET close_notify_email_encrypted = NULL, close_notify_email_blind_index = NULL'
+                . ($emptyTheRetiredColumn ? ', close_notify_email = NULL' : '')
+                . ' WHERE id IN ({in})',
+                $boardIds
+            );
+        });
+
+        return $cleared;
     }
 }

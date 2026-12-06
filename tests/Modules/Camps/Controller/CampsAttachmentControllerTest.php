@@ -56,7 +56,7 @@ class CampsAttachmentControllerTest extends TestCase
         CampsTestHelper::createTables($this->pdo);
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
 
-        $places = new PlaceRepository($this->pdo);
+        $places = new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $camps = new CampRepository($this->pdo, $encryption);
         $placeId = $places->create('Domaine de Mozet', null, null, 'Mozet', 'Belgique', null);
         $this->campId = $camps->create(
@@ -106,7 +106,7 @@ class CampsAttachmentControllerTest extends TestCase
     {
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $audit = new AuditService(new AuditRepository($this->pdo, $encryption));
-        $places = new PlaceRepository($this->pdo);
+        $places = new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $links = new LinkRepository($this->pdo);
         $documents = new DocumentRepository($this->pdo);
         $reviews = new ReviewRepository($this->pdo);

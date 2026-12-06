@@ -46,7 +46,7 @@ final class CampsSeeder
         private readonly ?int $actorId,
     ) {
         $audit = new AuditService(new AuditRepository($pdo, $encryption));
-        $places = new PlaceRepository($pdo);
+        $places = new PlaceRepository($pdo, $encryption);
 
         $this->placeService = new PlaceService($places, $audit);
         $this->campService = new CampService(new CampRepository($pdo, $encryption), $audit, $places);

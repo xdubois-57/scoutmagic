@@ -11651,7 +11651,7 @@ if ($isEnabled('camps')) {
         $journalService
     ));
     \Core\Debug\RequestTimeline::mark('module_camps');
-    $campsPlaceRepo = new \Modules\Camps\Repository\PlaceRepository($pdo);
+    $campsPlaceRepo = new \Modules\Camps\Repository\PlaceRepository($pdo, $encryptionService);
     $campsCampRepo = new \Modules\Camps\Repository\CampRepository($pdo, $encryptionService);
     $campsContactRepo = new \Modules\Camps\Repository\ContactRepository($pdo, $encryptionService);
     $campsLinkRepo = new \Modules\Camps\Repository\LinkRepository($pdo);

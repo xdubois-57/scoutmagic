@@ -16,7 +16,7 @@ class CampsTestHelper
         $pdo->exec('CREATE TABLE camp_places (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
-            address TEXT NULL,
+            address_encrypted BLOB NULL,
             postal_code TEXT NULL,
             city TEXT NULL,
             country TEXT NULL,

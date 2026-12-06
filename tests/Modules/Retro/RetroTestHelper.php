@@ -27,7 +27,8 @@ class RetroTestHelper
             ai_summary TEXT NULL,
             created_by INTEGER NULL,
             close_notify_enabled INTEGER NOT NULL DEFAULT 1,
-            close_notify_email TEXT NULL,
+            close_notify_email_encrypted BLOB NULL,
+            close_notify_email_blind_index TEXT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             closed_at TEXT NULL,
             FOREIGN KEY (created_by) REFERENCES user_accounts(id)

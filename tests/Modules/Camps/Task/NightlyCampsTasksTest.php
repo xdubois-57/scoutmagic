@@ -254,7 +254,7 @@ class NightlyCampsTasksTest extends TestCase
 
     private function createPlace(string $name, bool $stale): int
     {
-        $id = (new PlaceRepository($this->pdo))->create($name, 'Rue du Camp 1', '5000', 'Namur', null, null);
+        $id = (new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))->create($name, 'Rue du Camp 1', '5000', 'Namur', null, null);
 
         // A dated stay AND something worth saying about it — a price or a
         // review. Without either, the service clears the summary rather

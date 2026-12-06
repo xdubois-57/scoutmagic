@@ -143,6 +143,28 @@ class BoardRepositoryTest extends TestCase
         $this->assertNull($updated->closeNotifyEmail);
     }
 
+    public function testTheCloseNotifyAddressIsStoredEncryptedWithABlindIndex(): void
+    {
+        $id = $this->createBoard(['closeNotifyEmail' => 'Chief@Example.com']);
+        $board = $this->repository->findById($id);
+        $this->repository->update(
+            $id, $board->title, $board->boardDate, null, $board->accessMode, $board->voteMode, $board->voteBudget,
+            $board->votesVisible, $board->maxCommentLength, $board->autoCloseDelay,
+            null, true, 'staff@example.com'
+        );
+
+        $this->assertSame('staff@example.com', $this->repository->findById($id)->closeNotifyEmail);
+        $row = $this->pdo->query('SELECT * FROM retro_boards WHERE id = ' . $id)->fetch(\PDO::FETCH_ASSOC);
+        foreach ($row as $column => $value) {
+            $this->assertStringNotContainsStringIgnoringCase('example.com', (string) $value, $column);
+        }
+        $encryption = new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $this->assertSame(
+            $encryption->blindIndex('staff@example.com', 'retro_board_close_notify_email'),
+            $row['close_notify_email_blind_index']
+        );
+    }
+
     public function testRegenerateLinkChangesTokenAndInvalidatesOld(): void
     {
         $id = $this->createBoard(['token' => 'old-token']);

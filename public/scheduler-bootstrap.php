@@ -887,7 +887,7 @@ function scoutmagicBootstrapScheduler(
                 // shared box every consumer the operator allowed is asked.
                 if ($inboundMail !== null && in_array('camps', $enabledModuleIds, true)) {
                     $llm = $context->getOptional(\Modules\LlmConnector\Api\LlmConnectorInterface::class);
-                    $campsPlaceRepo = new \Modules\Camps\Repository\PlaceRepository($pdo);
+                    $campsPlaceRepo = new \Modules\Camps\Repository\PlaceRepository($pdo, $encryptionService);
                     $campsCampRepo = new \Modules\Camps\Repository\CampRepository($pdo, $encryptionService);
                     $campsMessageReader = new \Modules\Camps\Mail\MessageReader();
 

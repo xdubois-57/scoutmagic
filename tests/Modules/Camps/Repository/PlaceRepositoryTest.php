@@ -24,7 +24,7 @@ class PlaceRepositoryTest extends TestCase
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         CampsTestHelper::createTables($this->pdo);
-        $this->places = new PlaceRepository($this->pdo);
+        $this->places = new PlaceRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $this->camps = new CampRepository(
             $this->pdo,
             new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
@@ -123,6 +123,70 @@ class PlaceRepositoryTest extends TestCase
         // or "%" alone would silently match every place.
         $this->assertSame([], $this->places->search('%'));
         $this->assertSame([], $this->places->search('_ozet'));
+    }
+
+    public function testTheStreetIsFoundOnceDecryptedIgnoringCaseAndAccents(): void
+    {
+        $this->places->create('Le pré', 'Chaussée de Waterloo 12', null, null, null, null);
+
+        $this->assertCount(1, $this->places->search('chaussee de WATERLOO'));
+        $this->assertSame([], $this->places->search('_aterloo'), 'a LIKE wildcard is a literal in the address too');
+        $this->assertSame([], $this->places->search('Waterloo 13'));
+    }
+
+    public function testTheStreetAddressIsStoredEncrypted(): void
+    {
+        $id = $this->places->create('Le pré', 'Chemin du Bois-Haut 12', '5360', 'Hamois', null, null);
+        $this->places->update($id, 'Le pré', 'Rue de la Ferme 3', '5360', 'Hamois', null, null);
+
+        $this->assertSame('Rue de la Ferme 3', $this->places->findById($id)?->address);
+        $row = $this->pdo->query('SELECT * FROM camp_places WHERE id = ' . $id)->fetch(\PDO::FETCH_ASSOC);
+        foreach ($row as $column => $value) {
+            $this->assertStringNotContainsString('Ferme', (string) $value, $column);
+            $this->assertStringNotContainsString('Bois-Haut', (string) $value, $column);
+        }
+
+        $this->places->update($id, 'Le pré', null, '5360', 'Hamois', null, null);
+        $this->assertNull($this->places->findById($id)?->address);
+    }
+
+    /**
+     * An upgraded database still has the plaintext column: its value is
+     * read, encrypted and emptied, and a later save that clears the address
+     * leaves nothing for a later pass to restore.
+     */
+    public function testAClearAddressOfAnUpgradedDatabaseIsCarriedOverAndEmptied(): void
+    {
+        $this->pdo->exec('ALTER TABLE camp_places ADD COLUMN address TEXT NULL');
+        $id = $this->places->create('Le pré', null, null, null, null, null);
+        $this->pdo->prepare('UPDATE camp_places SET address = ?, updated_at = ? WHERE id = ?')
+            ->execute(['Rue du Tronquoy 4', '2020-01-01 00:00:00', $id]);
+        self::resetCarryOver();
+
+        $this->assertSame('Rue du Tronquoy 4', $this->places->findById($id)?->address);
+        $row = $this->pdo->query('SELECT address, address_encrypted, updated_at FROM camp_places WHERE id = ' . $id)
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertNull($row['address']);
+        $this->assertNotNull($row['address_encrypted']);
+        $this->assertSame('2020-01-01 00:00:00', $row['updated_at']);
+
+        // A stale clear value beside a cleared address is emptied by the
+        // save itself, so a later pass cannot bring it back.
+        $this->pdo->prepare('UPDATE camp_places SET address = ? WHERE id = ?')->execute(['Rue du Tronquoy 4', $id]);
+        $this->places->update($id, 'Le pré', null, null, null, null, null);
+        self::resetCarryOver();
+        $this->assertNull($this->places->findById($id)?->address);
+    }
+
+    protected function tearDown(): void
+    {
+        self::resetCarryOver();
+    }
+
+    private static function resetCarryOver(): void
+    {
+        (new \ReflectionProperty(PlaceRepository::class, 'clearAddressesCarriedOver'))->setValue(null, false);
+        (new \ReflectionProperty(PlaceRepository::class, 'legacyAddressColumnPresent'))->setValue(null, null);
     }
 
     public function testSearchDoesNotReachArchivedPlaces(): void

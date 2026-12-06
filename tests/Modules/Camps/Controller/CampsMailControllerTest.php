@@ -74,7 +74,7 @@ class CampsMailControllerTest extends TestCase
 
         $this->inbound = new RecordingInboundMail([$message]);
 
-        $places = new PlaceRepository($this->pdo);
+        $places = new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $camps = new CampRepository($this->pdo, $encryption);
         $placeId = $places->create('Domaine de Mozet', null, null, 'Mozet', null, null);
         $this->campId = $camps->create(

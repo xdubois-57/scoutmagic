@@ -40,7 +40,7 @@ final class CampsTriageScreenTest extends TestCase
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
 
         $camps = new CampRepository($pdo, $encryption);
-        $placeId = (new PlaceRepository($pdo))->create('Domaine de Mozet', null, null, 'Mozet', null, null);
+        $placeId = (new PlaceRepository($pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))->create('Domaine de Mozet', null, null, 'Mozet', null, null);
         $this->campId = $camps->create(
             $placeId,
             Camp::STAY_GRAND_CAMP,

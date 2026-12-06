@@ -60,7 +60,7 @@ final class CampsMailScopeTest extends TestCase
         $mailboxes->setPurpose($this->rentalBox, MailboxPurpose::DEDICATED, 'rental');
 
         $camps = new CampRepository($this->pdo, $encryption);
-        $placeId = (new PlaceRepository($this->pdo))->create('Domaine', null, null, 'Mozet', null, null);
+        $placeId = (new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))->create('Domaine', null, null, 'Mozet', null, null);
         $this->campId = $camps->create(
             $placeId,
             Camp::STAY_GRAND_CAMP,

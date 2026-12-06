@@ -70,7 +70,7 @@ class GeocodePlacesHandler implements TaskHandlerInterface
         }
 
         $pdo = $context->connection->getPdo();
-        $places = new PlaceRepository($pdo);
+        $places = new PlaceRepository($pdo, $context->encryption);
 
         $place = $places->findNextToGeocode();
         if ($place === null) {

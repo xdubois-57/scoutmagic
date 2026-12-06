@@ -15,16 +15,24 @@ use Core\Security\EncryptionService;
  * The board token is a long-lived bearer credential the chief re-displays
  * (share link, QR), so it is encrypted at rest with a blind index for
  * lookup — same pattern as user_accounts.email — never plaintext.
+ *
+ * The closing address is personal data and is encrypted too, through
+ * NotifyAddressCarryOver, which also carries over the plaintext column an
+ * upgraded installation still has: every method reading boards runs it
+ * first.
  */
 class BoardRepository
 {
     private const TOKEN_ENCRYPTION_CONTEXT = 'retro_boards.token';
     private const TOKEN_BLIND_INDEX_PURPOSE = 'retro_board_token';
 
+    private NotifyAddressCarryOver $notifyAddress;
+
     public function __construct(
         private \PDO $pdo,
         private EncryptionService $encryption
     ) {
+        $this->notifyAddress = new NotifyAddressCarryOver($pdo, $encryption);
     }
 
     public function create(
@@ -49,16 +57,17 @@ class BoardRepository
                 title, board_date, calendar_event_id, token_encrypted, token_blind_index, short_code, access_mode, '
                 . 'vote_mode, vote_budget,
                 votes_visible, max_comment_length, auto_close_delay, auto_close_at, created_by,
-                close_notify_enabled, close_notify_email
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                close_notify_enabled, close_notify_email_encrypted, close_notify_email_blind_index
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
+        [$notifyEncrypted, $notifyIndex] = $this->notifyAddress->seal($closeNotifyEmail);
         $stmt->execute([
             $title, $boardDate, $calendarEventId,
             $this->encryption->encrypt($token, self::TOKEN_ENCRYPTION_CONTEXT),
             $this->encryption->blindIndex($token, self::TOKEN_BLIND_INDEX_PURPOSE),
             $shortCode, $accessMode, $voteMode, $voteBudget,
             $votesVisible ? 1 : 0, $maxCommentLength, $autoCloseDelay, $autoCloseAt, $createdBy,
-            $closeNotifyEnabled ? 1 : 0, $closeNotifyEmail,
+            $closeNotifyEnabled ? 1 : 0, $notifyEncrypted, $notifyIndex,
         ]);
 
         return (int) $this->pdo->lastInsertId();
@@ -66,6 +75,7 @@ class BoardRepository
 
     public function findById(int $id): ?Board
     {
+        $this->notifyAddress->carryOver();
         $stmt = $this->pdo->prepare('SELECT * FROM retro_boards WHERE id = ?');
         $stmt->execute([$id]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
@@ -75,6 +85,7 @@ class BoardRepository
 
     public function findByToken(string $token): ?Board
     {
+        $this->notifyAddress->carryOver();
         $stmt = $this->pdo->prepare('SELECT * FROM retro_boards WHERE token_blind_index = ?');
         $stmt->execute([$this->encryption->blindIndex($token, self::TOKEN_BLIND_INDEX_PURPOSE)]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
@@ -95,6 +106,7 @@ class BoardRepository
      */
     public function findByCalendarEventId(int $calendarEventId): ?Board
     {
+        $this->notifyAddress->carryOver();
         $stmt = $this->pdo->prepare('SELECT * FROM retro_boards WHERE calendar_event_id = ? ORDER BY id DESC LIMIT 1');
         $stmt->execute([$calendarEventId]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
@@ -107,6 +119,7 @@ class BoardRepository
      */
     public function findAllOrderedByCreated(): array
     {
+        $this->notifyAddress->carryOver();
         $stmt = $this->pdo->query('SELECT * FROM retro_boards ORDER BY created_at DESC, id DESC');
 
         return array_map(fn(array $row) => $this->hydrate($row), $stmt->fetchAll(\PDO::FETCH_ASSOC));
@@ -122,6 +135,7 @@ class BoardRepository
      */
     public function findUnarchivedOrderedByCreated(): array
     {
+        $this->notifyAddress->carryOver();
         $stmt = $this->pdo->prepare("SELECT * FROM retro_boards WHERE status <> 'archived' ORDER BY created_at DESC, "
             . "id DESC");
         $stmt->execute();
@@ -137,6 +151,7 @@ class BoardRepository
      */
     public function findRecentArchived(int $limit): array
     {
+        $this->notifyAddress->carryOver();
         $stmt = $this->pdo->prepare("SELECT * FROM retro_boards WHERE status = 'archived' ORDER BY created_at DESC, "
             . "id DESC LIMIT ?");
         $stmt->bindValue(1, $limit, \PDO::PARAM_INT);
@@ -161,6 +176,7 @@ class BoardRepository
      */
     public function findOpen(): array
     {
+        $this->notifyAddress->carryOver();
         $stmt = $this->pdo->query("SELECT * FROM retro_boards WHERE status = 'open' ORDER BY created_at DESC");
 
         return array_map(fn(array $row) => $this->hydrate($row), $stmt->fetchAll(\PDO::FETCH_ASSOC));
@@ -181,19 +197,26 @@ class BoardRepository
         bool $closeNotifyEnabled = true,
         ?string $closeNotifyEmail = null
     ): void {
-        $stmt = $this->pdo->prepare(
-            'UPDATE retro_boards SET
-                title = ?, board_date = ?, calendar_event_id = ?, access_mode = ?, vote_mode = ?, vote_budget = ?,
-                votes_visible = ?, max_comment_length = ?, auto_close_delay = ?, '
-                . 'auto_close_at = ?,
-                close_notify_enabled = ?, close_notify_email = ?
-             WHERE id = ?'
-        );
-        $stmt->execute([
+        [$notifyEncrypted, $notifyIndex] = $this->notifyAddress->seal($closeNotifyEmail);
+        $values = [
             $title, $boardDate, $calendarEventId, $accessMode, $voteMode, $voteBudget,
             $votesVisible ? 1 : 0, $maxCommentLength, $autoCloseDelay, $autoCloseAt,
-            $closeNotifyEnabled ? 1 : 0, $closeNotifyEmail, $id,
-        ]);
+            $closeNotifyEnabled ? 1 : 0, $notifyEncrypted, $notifyIndex, $id,
+        ];
+
+        // The retired plaintext column is emptied in the same statement
+        // while it exists (NotifyAddressCarryOver::write()).
+        $this->notifyAddress->write(function (bool $emptyTheRetiredColumn) use ($values): void {
+            $this->pdo->prepare(
+                'UPDATE retro_boards SET
+                    title = ?, board_date = ?, calendar_event_id = ?, access_mode = ?, vote_mode = ?, vote_budget = ?,
+                    votes_visible = ?, max_comment_length = ?, auto_close_delay = ?, '
+                    . 'auto_close_at = ?,
+                    close_notify_enabled = ?, close_notify_email_encrypted = ?, close_notify_email_blind_index = ?'
+                . ($emptyTheRetiredColumn ? ', close_notify_email = NULL' : '')
+                . ' WHERE id = ?'
+            )->execute($values);
+        });
     }
 
     /**
@@ -281,7 +304,7 @@ class BoardRepository
             aiSummary: $row['ai_summary'] !== null ? (string) $row['ai_summary'] : null,
             createdBy: $row['created_by'] !== null ? (int) $row['created_by'] : null,
             closeNotifyEnabled: (bool) $row['close_notify_enabled'],
-            closeNotifyEmail: $row['close_notify_email'] !== null ? (string) $row['close_notify_email'] : null,
+            closeNotifyEmail: $this->notifyAddress->open($row['close_notify_email_encrypted'] ?? null),
             createdAt: (string) $row['created_at'],
             closedAt: $row['closed_at'] !== null ? (string) $row['closed_at'] : null
         );

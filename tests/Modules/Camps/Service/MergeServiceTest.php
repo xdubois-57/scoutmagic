@@ -53,7 +53,7 @@ class MergeServiceTest extends TestCase
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $this->encryption = $encryption;
 
-        $this->places = new PlaceRepository($this->pdo);
+        $this->places = new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $this->camps = new CampRepository($this->pdo, $encryption);
         $this->contacts = new ContactRepository($this->pdo, $encryption);
         $this->links = new LinkRepository($this->pdo);
