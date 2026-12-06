@@ -248,11 +248,7 @@ class ReportController extends AbstractController
 
         return $this->render('@groups/reports.html.twig', [
             'group' => $group,
-            'group_label' => GroupLabel::withYear(
-                $group,
-                $context->effectiveScoutYearId,
-                $context->effectiveScoutYearLabel
-            ),
+            'group_label' => GroupLabel::withYear($group, $this->archiveRule?->yearLabelOf($group)),
             'badges' => [
                 'is_invitation' => $group->sectionId === null,
                 'section_names' => [],

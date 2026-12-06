@@ -75,8 +75,7 @@ class GroupSessionContextFactory
             $roleEnum,
             $linkedMemberIds,
             $effectiveYear->id,
-            $hasCompleteProfile,
-            $effectiveYear->label
+            $hasCompleteProfile
         );
     }
 }

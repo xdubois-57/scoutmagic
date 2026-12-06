@@ -333,6 +333,10 @@ test('with money due and unread group activity at once, the home page shows one 
     // and it also makes the other member a member without an invitation,
     // because they have a period in that section — the same derivation
     // specs/groups-discussion.spec.js leans on.
+    //
+    // A section has ONE group per year (issue #1685) and opening /groups
+    // already created it, so asking for it leads to that group rather
+    // than making another — whatever name an earlier spec gave it.
     // ---------------------------------------------------------------
     await page.goto('/groups', { waitUntil: 'domcontentloaded' });
     await openCreateGroupForm(page);
@@ -348,7 +352,9 @@ test('with money due and unread group activity at once, the home page shows one 
     // Recorded for the teardown, which has to be able to clear this group
     // even when an assertion below never lets the scenario finish.
     createdGroupPath = groupUrl;
-    await expect(page.getByRole('heading', { level: 1, name: GROUP_NAME })).toBeVisible();
+    await expect(page.getByText('Cette section a déjà son groupe pour cette année : le voici.')).toBeVisible();
+    // Its own year after its name (issue #1685).
+    await expect(page.getByRole('heading', { level: 1, name: /\(\d{4}-\d{4}\)$/ })).toBeVisible();
     await waitForGroupsJsReady(page);
 
     const memberContext = await browser.newContext();

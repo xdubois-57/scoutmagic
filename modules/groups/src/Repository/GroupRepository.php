@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Groups\Repository;
 
+use Core\Database\AdvisoryLock;
 use Modules\Groups\Support\Timestamps;
 
 class GroupRepository
@@ -27,6 +28,60 @@ class GroupRepository
         $stmt->execute([$name, $scoutYearId, $sectionId, $now, $createdByMemberId, $now, $now]);
 
         return (int) $this->pdo->lastInsertId();
+    }
+
+    /**
+     * Runs $create — the writes that make a section's group for one year —
+     * unless that group already exists, so that there is only ever one
+     * (issue #1685). Returns the new group's id, or null when nothing was
+     * created: the group already exists, or another request is creating it
+     * at this very moment.
+     *
+     * The schema has no unique index on (section_id, scout_year_id), and
+     * the maintainer chose not to add one: existing installs are left
+     * exactly as they are, with no migration. So the guarantee is a named
+     * advisory lock per couple around the find-then-create — the daily
+     * task, a page load and a chief's manual creation all go through here,
+     * and a second one arriving while the first holds the lock stands down
+     * at once (Core\Database\AdvisoryLock never waits) rather than reading
+     * "absent" a moment too early. The writes themselves run in one
+     * transaction, so a failure between the group and its section link
+     * leaves neither behind.
+     *
+     * @param callable(): int $create performs the inserts and returns the group id
+     */
+    public function createSectionGroupOnce(int $sectionId, int $scoutYearId, callable $create): ?int
+    {
+        $lock = 'groups_section_group:' . $sectionId . ':' . $scoutYearId;
+        if (!AdvisoryLock::acquire($this->pdo, $lock)) {
+            return null;
+        }
+
+        try {
+            if ($this->findSectionGroup($sectionId, $scoutYearId) !== null) {
+                return null;
+            }
+
+            $ownTransaction = !$this->pdo->inTransaction();
+            if ($ownTransaction) {
+                $this->pdo->beginTransaction();
+            }
+            try {
+                $groupId = $create();
+                if ($ownTransaction) {
+                    $this->pdo->commit();
+                }
+            } catch (\Throwable $e) {
+                if ($ownTransaction) {
+                    $this->pdo->rollBack();
+                }
+                throw $e;
+            }
+
+            return $groupId;
+        } finally {
+            AdvisoryLock::release($this->pdo, $lock);
+        }
     }
 
     public function findById(int $id): ?DiscussionGroup

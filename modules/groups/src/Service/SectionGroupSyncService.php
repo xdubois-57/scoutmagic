@@ -72,8 +72,13 @@ class SectionGroupSyncService
                 continue;
             }
 
-            $this->create($sectionId, $this->nameFor($section), $scoutYearId);
-            $created++;
+            // Checked again under the couple's lock (issue #1685): the
+            // check above only spares the lock on the common path where
+            // the group exists. null means another caller already has it
+            // or is creating it right now — the next run finds it.
+            if ($this->create($sectionId, $this->nameFor($section), $scoutYearId) !== null) {
+                $created++;
+            }
         }
 
         return $created;
@@ -91,12 +96,22 @@ class SectionGroupSyncService
      * repeated here rather than reached through a nullable parameter on
      * that method, because "a chief created this group" and "the site
      * created this group" are genuinely different acts and reading either
-     * call site should say which one it is.
+     * call site should say which one it is. Both go through
+     * GroupRepository::createSectionGroupOnce(), which is what keeps them
+     * from making a second group for the same section and year.
      */
-    private function create(int $sectionId, string $name, int $scoutYearId): void
+    private function create(int $sectionId, string $name, int $scoutYearId): ?int
     {
-        $groupId = $this->groupRepository->create($name, $scoutYearId, $sectionId, null);
-        $this->sectionRepository->add($groupId, $sectionId);
+        return $this->groupRepository->createSectionGroupOnce(
+            $sectionId,
+            $scoutYearId,
+            function () use ($name, $sectionId, $scoutYearId): int {
+                $groupId = $this->groupRepository->create($name, $scoutYearId, $sectionId, null);
+                $this->sectionRepository->add($groupId, $sectionId);
+
+                return $groupId;
+            }
+        );
     }
 
     /**
