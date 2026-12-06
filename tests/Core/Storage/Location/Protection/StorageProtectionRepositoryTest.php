@@ -235,6 +235,40 @@ final class StorageProtectionRepositoryTest extends TestCase
         $this->assertSame(0, $this->protections->findById($id)?->lastPassFailedCount);
     }
 
+    /**
+     * A pass takes a time budget, and the destination can be changed in the
+     * meantime: what the old pass writes late describes the OLD destination
+     * and must not land on the row of the new one (issue #1457).
+     */
+    public function testALatePassOnTheOldDestinationWritesNothingOnTheNewOne(): void
+    {
+        $id = $this->protections->save(3, 5, 30, 24, true);
+        $this->protections->save(3, 7, 30, 24, true);
+
+        $this->protections->recordPassProgress(
+            $id,
+            StorageProtection::PHASE_INVENTORY,
+            'token-1',
+            '12/a.jpg',
+            10,
+            '2026-01-01 02:00:00',
+            new \Core\Storage\Location\Protection\ProtectionPassTotals(4),
+            5
+        );
+        $this->protections->recordPassCompleted($id, 9, 5);
+
+        $row = $this->protections->findById($id);
+        $this->assertNotNull($row);
+        $this->assertFalse($row->isPassInProgress(), 'no progress of the old destination');
+        $this->assertNull($row->passTotals);
+        $this->assertNull($row->lastCompletedPassAt, 'no completion of the old destination');
+        $this->assertNull($row->lastPassFailedCount, 'no failed count of the old destination');
+
+        // The same writes aimed at the destination the row points to apply.
+        $this->protections->recordPassCompleted($id, 2, 7);
+        $this->assertSame(2, $this->protections->findById($id)?->lastPassFailedCount);
+    }
+
     /** A new destination has copied nothing yet: the old one's failures are not its own. */
     public function testChangingTheDestinationForgetsTheFilesTheOldOneRefused(): void
     {

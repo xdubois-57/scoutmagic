@@ -222,15 +222,16 @@ class StorageProtectionRepository
         ?string $pageLastKey,
         int $seenCount,
         string $passStartedAt,
-        ?ProtectionPassTotals $totals = null
+        ?ProtectionPassTotals $totals = null,
+        ?int $destinationLocationId = null
     ): void {
         $stmt = $this->pdo->prepare(
             'UPDATE storage_protections
                 SET pass_phase = ?, pass_cursor = ?, pass_page_last_key = ?,
                     pass_seen_count = ?, pass_started_at = ?, pass_totals = ?
-              WHERE id = ?'
+              WHERE id = ?' . $this->onlyForDestination($destinationLocationId)
         );
-        $stmt->execute([
+        $params = [
             $phase,
             $cursor,
             $pageLastKey,
@@ -238,7 +239,23 @@ class StorageProtectionRepository
             $passStartedAt,
             $totals?->toJson(),
             $id,
-        ]);
+        ];
+        if ($destinationLocationId !== null) {
+            $params[] = $destinationLocationId;
+        }
+        $stmt->execute($params);
+    }
+
+    /**
+     * Restricts a write to the row as long as it still points at the
+     * destination a pass was working on. A pass takes up to a time budget
+     * and the destination can be changed meanwhile: the late write of the
+     * old pass would otherwise stamp the new destination with a progress,
+     * a completion and a failed-file count it did not produce.
+     */
+    private function onlyForDestination(?int $destinationLocationId): string
+    {
+        return $destinationLocationId === null ? '' : ' AND destination_location_id = ?';
     }
 
     /**
@@ -247,16 +264,20 @@ class StorageProtectionRepository
      * (issue #1457). That one is not working state: it is the answer to
      * « is the copy complete? », and it is replaced by the next pass's.
      */
-    public function recordPassCompleted(int $id, int $failedCount = 0): void
+    public function recordPassCompleted(int $id, int $failedCount = 0, ?int $destinationLocationId = null): void
     {
         $stmt = $this->pdo->prepare(
             'UPDATE storage_protections
                 SET pass_phase = NULL, pass_cursor = NULL, pass_page_last_key = NULL,
                     pass_seen_count = 0, pass_started_at = NULL, pass_totals = NULL,
                     last_completed_pass_at = ?, last_pass_failed_count = ?, last_error = NULL
-              WHERE id = ?'
+              WHERE id = ?' . $this->onlyForDestination($destinationLocationId)
         );
-        $stmt->execute([date('Y-m-d H:i:s'), $failedCount, $id]);
+        $params = [date('Y-m-d H:i:s'), $failedCount, $id];
+        if ($destinationLocationId !== null) {
+            $params[] = $destinationLocationId;
+        }
+        $stmt->execute($params);
     }
 
     /**

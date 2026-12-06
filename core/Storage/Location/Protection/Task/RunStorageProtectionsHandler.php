@@ -170,13 +170,16 @@ class RunStorageProtectionsHandler implements TaskHandlerInterface
                 // The stamp the RUN used on its entries, not one computed
                 // at persist time — see recordPassProgress()'s docblock.
                 $result->passStartedAt,
-                $totals
+                $totals,
+                // Only while the relation still points where this pass
+                // worked: the destination may have been changed meanwhile.
+                $protection->destinationLocationId
             );
 
             return true;
         }
 
-        $protections->recordPassCompleted($protection->id, $totals->failed);
+        $protections->recordPassCompleted($protection->id, $totals->failed, $protection->destinationLocationId);
         $this->journalCompletion($context, $source->label, $destination->label, $totals);
 
         return false;

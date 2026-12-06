@@ -483,6 +483,7 @@ final class ProtectionPassTest extends TestCase
 
         $this->assertTrue($result->refusedMassDisappearance);
         $this->assertSame(0, $result->deletedCount);
+        $this->assertSame(0, $result->markedAbsentCount);
         foreach ($this->inventory()->entries() as $key => $entry) {
             $this->assertNull($entry->absentFromSourceSince, "{$key} was marked despite the refusal");
         }
@@ -679,6 +680,99 @@ final class ProtectionPassTest extends TestCase
         foreach (['a', 'b', 'c'] as $name) {
             $this->assertFalse($this->destination->exists('12/' . $name . '.jpg'));
         }
+    }
+
+    /**
+     * **Every failure is counted once per KEY** (issue #1457): a listing can
+     * hold two entries under one name — a Drive folder whose cleanup failed —
+     * and the reasons must add up to the failures they explain, not to the
+     * entries that were met.
+     */
+    public function testADuplicateListedKeyIsCountedOnceInTheReasonBreakdown(): void
+    {
+        $this->source->put('12/a.jpg', 'photo-a', 'image/jpeg');
+        $this->source->put('12/b.jpg', 'photo-b', 'image/jpeg');
+
+        $duplicating = new class ($this->root . '/source') extends LocalStorageBackend {
+            public function list(string $prefix, ?string $cursor = null, int $limit = 1000): StorageListing
+            {
+                $all = parent::list($prefix, null, 10_000)->objects;
+
+                return new StorageListing(array_merge($all, $all), null);
+            }
+        };
+        $refusing = new class extends ProtectedCopier {
+            public function copy(
+                \Core\Storage\Location\Backend\StorageBackendInterface $source,
+                \Core\Storage\Location\Backend\StorageBackendInterface $destination,
+                string $key,
+                int $expectedSizeBytes,
+                string $mimeType,
+                callable $hasTimeLeft
+            ): \Core\Storage\Location\Protection\CopyOutcome {
+                return \Core\Storage\Location\Protection\CopyOutcome::refused(
+                    'Trop volumineux.',
+                    \Core\Storage\Location\Protection\CopyOutcome::CODE_TOO_LARGE_FOR_DESTINATION
+                );
+            }
+        };
+
+        $result = (new ProtectionPass(new StorageInventoryStore(), $refusing))->run(
+            $this->protection(),
+            $duplicating,
+            $this->destination,
+            'Galerie',
+            $this->always()
+        );
+
+        $this->assertCount(2, $result->failures);
+        $this->assertSame(['too_large_for_destination' => 2], $result->failureCodes);
+    }
+
+    /**
+     * **The sweep reports the marks it APPLIED** (issue #1457). A refused
+     * sweep that pauses on its deletions is run again, and the resumed sweep
+     * marks the same entries: reporting them from the refused run would have
+     * the pass total count each of them twice.
+     */
+    public function testARefusedSweepReportsNoMarkAndSoDoesNotDoubleCountOnResume(): void
+    {
+        foreach (range(0, 21) as $i) {
+            $this->source->put("12/{$i}.jpg", "content-{$i}", 'image/jpeg');
+        }
+        $this->firstPassAt('2026-01-01 02:00:00');
+
+        // Two files marked absent on a small, ordinary disappearance…
+        $this->source->delete('12/0.jpg');
+        $this->source->delete('12/1.jpg');
+        $this->pass(new \DateTimeImmutable('2026-01-02 02:00:00'))->run(
+            $this->protection(startedAt: '2026-01-02 02:00:00'),
+            $this->source,
+            $this->destination,
+            'Galerie',
+            $this->always()
+        );
+
+        // …then eight more go missing at once, past the share allowed, on
+        // the night those two have come out of their grace period. The
+        // sweep refuses to mark, deletes ONE of the two and runs out of time.
+        foreach (range(2, 9) as $i) {
+            $this->source->delete("12/{$i}.jpg");
+        }
+        $destination = $this->destination;
+        $oneDeletion = static fn(): bool => $destination->exists('12/0.jpg') && $destination->exists('12/1.jpg');
+
+        $first = $this->pass(new \DateTimeImmutable('2026-03-01 02:00:00'))->run(
+            $this->protection(startedAt: '2026-03-01 02:00:00'),
+            $this->source,
+            $this->destination,
+            'Galerie',
+            $oneDeletion
+        );
+
+        $this->assertFalse($first->finished, 'the sweep was expected to pause on its budget');
+        $this->assertTrue($first->refusedMassDisappearance);
+        $this->assertSame(0, $first->markedAbsentCount, 'nothing was marked, so nothing is reported as marked');
     }
 
     /**
