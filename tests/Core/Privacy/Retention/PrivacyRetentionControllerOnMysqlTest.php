@@ -8,11 +8,14 @@ declare(strict_types=1);
 
 namespace Tests\Core\Privacy\Retention;
 
+use Core\Config\AppConfig;
 use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\Database\Connection;
 use Core\Http\Controller\PrivacyRetentionController;
+use Core\Http\FrontController;
 use Core\Http\Request;
+use Core\Http\Router;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
@@ -22,9 +25,10 @@ use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\Security\UserAccountRepository;
 use Core\Scheduler\TaskContext;
-use Core\View\TwigFactory;
 use PHPUnit\Framework\Attributes\Group;
+use Tests\Core\Http\Controller\PrivacyRetentionControllerRbacTest;
 use Tests\Support\Privacy\ModulePrivacyTestCase;
+use Tests\TestTwig;
 
 /**
  * The preview page of the retention purge (RGPD IT-04): it shows numbers,
@@ -50,13 +54,10 @@ final class PrivacyRetentionControllerOnMysqlTest extends ModulePrivacyTestCase
         $this->settings = new SettingService(new SettingRepository($this->pdo));
         $this->settings->register(FormerMemberRetention::SETTING_KEY, '5', 'number', 'Conservation', 'Années.', null, '^[1-9][0-9]*$');
         $this->settings->register(FormerMemberRetention::CONFIRMED_SETTING_KEY, '', 'text', 'Confirmé', 'Années.', null, '^([1-9][0-9]*)?$', null, false);
-        $twig = TwigFactory::create(dirname(__DIR__, 4) . '/core/View/templates', false);
-        $twig->addGlobal('site_name', 'Unité Test');
+        // The page as a superadmin reaches it, under Configuration > RGPD.
+        $twig = TestTwig::create();
         $twig->addGlobal('is_authenticated', true);
         $twig->addGlobal('current_user_role', 'superadmin');
-        $twig->addGlobal('config_mode', false);
-        $twig->addGlobal('cookie_consent_given', true);
-        $twig->addGlobal('menus', null);
         $twig->addGlobal('route_breadcrumb', ['label' => 'Effacement des anciens membres', 'parents' => ['Configuration']]);
         $twig->addGlobal('route_breadcrumb_ancestors', [['label' => 'RGPD', 'url' => '/config/rgpd']]);
         $context = new TaskContext(
@@ -114,6 +115,50 @@ final class PrivacyRetentionControllerOnMysqlTest extends ModulePrivacyTestCase
         $this->controller->confirm(new Request('POST', '/config/rgpd/purge/confirm', [], ['years' => '5'], [], []), []);
 
         $this->assertNull((new FormerMemberRetention($this->pdo, new SettingService(new SettingRepository($this->pdo))))->confirmedYears());
+    }
+
+    /**
+     * PR #1694 review: the confirmation through the real Router, RbacGuard
+     * and FrontController, at the role public/index.php registers it at,
+     * with a valid token — a superadmin's confirmation is stored; the same
+     * form from a « chef d'unité » is refused and stores nothing.
+     */
+    public function testARoutedConfirmationFromASuperadminIsStored(): void
+    {
+        $response = $this->routed()->handle($this->form(['years' => '5']));
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame(5, (new FormerMemberRetention($this->pdo, new SettingService(new SettingRepository($this->pdo))))->confirmedYears());
+    }
+
+    public function testARoutedConfirmationFromAnAdminIsRefusedAndStoresNothing(): void
+    {
+        AuthSession::login(2, 'chef-unite@test.be', 'admin');
+
+        $response = $this->routed()->handle($this->form(['years' => '5']));
+
+        $this->assertSame(403, $response->getStatusCode());
+        $this->assertNull((new FormerMemberRetention($this->pdo, new SettingService(new SettingRepository($this->pdo))))->confirmedYears());
+    }
+
+    private function routed(): FrontController
+    {
+        $path = '/config/rgpd/purge/confirm';
+        $router = new Router();
+        $router->addRoute(
+            'POST',
+            $path,
+            PrivacyRetentionController::class,
+            'confirm',
+            PrivacyRetentionControllerRbacTest::registeredRoleMin('POST', $path)
+        );
+        $configFile = sys_get_temp_dir() . '/test_privacy_retention_config_' . uniqid() . '.php';
+        file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");
+        $front = new FrontController($router, TestTwig::create(), new AppConfig($configFile));
+        $front->registerController(PrivacyRetentionController::class, $this->controller);
+        @unlink($configFile);
+
+        return $front;
     }
 
     /** @param array<string, string> $fields */

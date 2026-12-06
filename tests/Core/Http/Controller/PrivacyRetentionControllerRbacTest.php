@@ -71,7 +71,8 @@ final class PrivacyRetentionControllerRbacTest extends TestCase
         $this->assertSame(403, $response->getStatusCode());
     }
 
-    private static function registeredRoleMin(string $method, string $path): string
+    /** The role public/index.php registers $method $path at, for the routed tests too. */
+    public static function registeredRoleMin(string $method, string $path): string
     {
         $contents = file_get_contents(dirname(__DIR__, 4) . '/public/index.php');
         self::assertNotFalse($contents);
