@@ -8,10 +8,16 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Rental\Privacy;
 
+use Core\Privacy\BusinessReference;
 use Core\Privacy\CoreProvider\CorePersonalDataProvider;
 use Core\Privacy\CoreProvider\CorePersonalDataRepository;
+use Core\Privacy\ErasureResult;
+use Core\Privacy\PersonalDataProvider;
 use Core\Privacy\PrivacySubject;
 use Core\Security\EncryptionService;
+use Modules\InboundMail\Api\LinkOrigin;
+use Modules\InboundMail\Privacy\InboundMailPersonalDataProvider;
+use Modules\InboundMail\Repository\InboundMessageRepository;
 use Modules\Rental\Privacy\RentalPersonalDataProvider;
 use Modules\Rental\Privacy\RentalProcessingDeclarations;
 use PHPUnit\Framework\Attributes\Group;
@@ -121,6 +127,101 @@ final class RentalPrivacyTest extends ModulePrivacyTestCase
         $this->assertSame(0, $this->countWhere('rental_booking_emails', 'booking_id = ?', [$foreign]));
     }
 
+    public function testAFileAKeptBookingStillNamesStaysAndIsHandedOverToItWhileAnUnsharedOneGoes(): void
+    {
+        $request = $this->booking('LOC-1', 'renter@example.org', 'Léa Dupont', 'received');
+        $contract = $this->booking('LOC-2', 'renter@example.org', 'Léa Dupont', 'confirmed');
+        $shared = $this->file('modules/rental/documents/shared.pdf');
+        $this->pdo->prepare("UPDATE files SET owner_type = 'rental_document', owner_id = ? WHERE id = ?")->execute([$request, $shared]);
+        $unshared = $this->file('modules/rental/documents/unshared.pdf');
+        $this->document($request, $shared);
+        $this->document($request, $unshared);
+        $this->document($contract, $shared);
+        $subject = new PrivacySubject([], [], ['renter@example.org']);
+        $provider = new RentalPersonalDataProvider($this->context);
+
+        $preview = $provider->erasurePreview($subject, self::erasureContext());
+        $this->assertSame(['modules/rental/documents/unshared.pdf'], self::paths($preview->files));
+
+        $result = $this->eraseAsPreviewed($provider, $subject);
+
+        $this->assertSame(['modules/rental/documents/unshared.pdf'], self::paths($result->filesToDelete));
+        $this->assertSame(0, $this->countWhere('files', 'id = ?', [$unshared]));
+        $this->assertSame(
+            1,
+            $this->countWhere('files', 'id = ? AND owner_id = ?', [$shared, $contract]),
+            'The kept contract still names it: it stays, and is now filed under that booking.'
+        );
+        $this->assertSame(1, $this->countWhere('rental_documents', 'booking_id = ? AND file_id = ?', [$contract, $shared]));
+    }
+
+    /**
+     * A document that came by e-mail points at the message's own file. The
+     * mail's provider deletes it with the message, whichever of the two
+     * providers runs first; the rental one never does, so it is deleted —
+     * and listed — exactly once.
+     *
+     * @return iterable<string, array{bool}>
+     */
+    public static function providerOrders(): iterable
+    {
+        yield 'rental first' => [true];
+        yield 'inbound mail first' => [false];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('providerOrders')]
+    public function testAFileAMessageStillHoldsIsLeftToTheMailAndDeletedByItInEitherOrder(bool $rentalFirst): void
+    {
+        $request = $this->booking('LOC-1', 'renter@example.org', 'Léa Dupont', 'received');
+        $messages = new InboundMessageRepository($this->pdo, $this->encryption);
+        $this->pdo->prepare('INSERT INTO inbound_mailboxes (username_encrypted, password_encrypted) VALUES (?, ?)')->execute([
+            $this->encryption->encrypt('unite@example.org', 'inbound_mailboxes.username'),
+            $this->encryption->encrypt('secret', 'inbound_mailboxes.password'),
+        ]);
+        $message = $messages->create(
+            (int) $this->pdo->lastInsertId(),
+            'INBOX',
+            1,
+            1,
+            'contrat@example.org',
+            null,
+            'Contrat signé',
+            'renter@example.org',
+            'Léa Dupont',
+            'Bonjour',
+            '<p>Bonjour</p>',
+            new \DateTimeImmutable('2026-11-20 10:00:00')
+        );
+        $messages->addLink($message, 'rental', 'LOC-1', LinkOrigin::REFERENCE);
+        $mailFile = $this->file('inbound/contrat.pdf');
+        $this->pdo->prepare("UPDATE files SET owner_type = 'inbound_message', owner_id = ? WHERE id = ?")->execute([$message, $mailFile]);
+        $messages->addAttachment($message, $mailFile, 'contrat.pdf', 'application/pdf', 10, hash('sha256', 'contrat'));
+        $this->pdo->prepare("INSERT INTO rental_documents (booking_id, file_id, document_type, source) VALUES (?, ?, 'unsorted', 'email')")
+            ->execute([$request, $mailFile]);
+        $subject = new PrivacySubject([], [], ['renter@example.org']);
+        $rental = new RentalPersonalDataProvider($this->context);
+        $mail = new InboundMailPersonalDataProvider($this->context);
+        $context = self::erasureContext()->withDeletedReferences([new BusinessReference('rental', 'LOC-1')]);
+
+        $this->assertSame([], self::paths($rental->erasurePreview($subject, $context)->files), 'The mail\'s file, not the booking\'s.');
+        $this->assertSame(['inbound/contrat.pdf'], self::paths($mail->erasurePreview($subject, $context)->files));
+
+        $erase = fn(PersonalDataProvider $provider): ErasureResult => $this->eraseAsPreviewed($provider, $subject, $context);
+        if ($rentalFirst) {
+            $rentalResult = $erase($rental);
+            $mailResult = $erase($mail);
+        } else {
+            $mailResult = $erase($mail);
+            $rentalResult = $erase($rental);
+        }
+
+        $this->assertSame([], self::paths($rentalResult->filesToDelete));
+        $this->assertSame(['inbound/contrat.pdf'], self::paths($mailResult->filesToDelete));
+        $this->assertSame(0, $this->countWhere('files', 'id = ?', [$mailFile]), 'Deleted, not leaked by both.');
+        $this->assertSame(0, $this->countWhere('rental_documents', 'file_id = ?', [$mailFile]));
+        $this->assertSame(0, $this->countWhere('inbound_messages', 'id = ?', [$message]));
+    }
+
     public function testAManagersActionsLoseTheirAuthorAndTheCoreCanDeleteTheMember(): void
     {
         $tom = $this->member('DESK-2', 'Martin', 'Tom');
@@ -172,6 +273,21 @@ final class RentalPrivacyTest extends ModulePrivacyTestCase
         ]);
 
         return (int) $this->pdo->lastInsertId();
+    }
+
+    private function document(int $booking, int $file): void
+    {
+        $this->pdo->prepare("INSERT INTO rental_documents (booking_id, file_id, document_type) VALUES (?, ?, 'other')")
+            ->execute([$booking, $file]);
+    }
+
+    /**
+     * @param list<\Core\Privacy\PersonalFile> $files
+     * @return list<string>
+     */
+    private static function paths(array $files): array
+    {
+        return array_map(static fn($file): string => $file->relativePath, $files);
     }
 
     /**

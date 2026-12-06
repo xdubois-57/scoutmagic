@@ -79,6 +79,25 @@ class RentalPrivacyRepository
         'UPDATE rental_bookings SET requested_by_account_id = NULL WHERE requested_by_account_id IN ({in})',
     ];
 
+    /**
+     * A file still filed under a deleted booking but named by another
+     * booking's row goes to that booking ({@see deleteBookings()}). Run in
+     * order, after the deletion: once handed over, a file no longer
+     * matches the next statement.
+     */
+    private const HAND_OVER_FILES = [
+        "UPDATE files f SET f.owner_id = (SELECT MIN(d.booking_id) FROM rental_documents d
+                                         WHERE d.file_id = f.id OR d.review_file_id = f.id)
+         WHERE f.owner_type = 'rental_document' AND f.owner_id IN ({in})
+           AND EXISTS (SELECT 1 FROM rental_documents d WHERE d.file_id = f.id OR d.review_file_id = f.id)",
+        "UPDATE files f SET f.owner_id = (SELECT MIN(p.booking_id) FROM rental_incident_photos p WHERE p.file_id = f.id)
+         WHERE f.owner_type = 'rental_document' AND f.owner_id IN ({in})
+           AND EXISTS (SELECT 1 FROM rental_incident_photos p WHERE p.file_id = f.id)",
+        "UPDATE files f SET f.owner_id = (SELECT MIN(r.booking_id) FROM rental_meter_readings r WHERE r.file_id = f.id)
+         WHERE f.owner_type = 'rental_document' AND f.owner_id IN ({in})
+           AND EXISTS (SELECT 1 FROM rental_meter_readings r WHERE r.file_id = f.id)",
+    ];
+
     private PrivacyRows $rows;
 
     public function __construct(\PDO $pdo, EncryptionService $encryption)
@@ -176,41 +195,54 @@ class RentalPrivacyRepository
     }
 
     /**
-     * Every file a booking owns: its documents (and their review copies),
-     * the photos of its incidents and meter readings, and whatever else is
-     * filed under one of its documents.
+     * The files an erasure of $bookingIds releases: their documents (and
+     * their review copies), the photos of their incidents and meter
+     * readings, and whatever else is filed under one of them — those of
+     * them nothing else points at once these bookings are gone.
+     *
+     * Two kinds of file stay, as the module's own deletion leaves them
+     * (`RentalDocumentService::delete()`, `Core\File\AttachedFileRemover`):
+     *
+     * - a file another booking still names — the same file filed on two
+     *   bookings, one of them kept. {@see deleteBookings()} hands it over
+     *   to that booking, so its managers can still open it;
+     * - a file the mail owns (`owner_type = 'inbound_message'`, written
+     *   literally like the rest of the statement): a document that came by
+     *   e-mail points at the message's own file, not at a copy (§8.59). It
+     *   is the mail's to delete, with the message, by its own provider —
+     *   in either order: before this one, it takes the file while the
+     *   document row still names it, a row this erasure deletes anyway;
+     *   after, it finds the file held by no document. Never by neither:
+     *   the message filed under a deleted booking is deleted with it, and
+     *   one that stays still serves the file.
+     *
+     * The preview and the erasure both read this, before any write: what
+     * the preview lists is what the erasure deletes.
      *
      * @param list<int> $bookingIds
      * @return list<array{id: int, relative_path: string, encrypted: bool, mime_type: string}>
      */
     public function filesOf(array $bookingIds): array
     {
-        $fileIds = array_values(array_unique([
-            ...$this->rows->ids('SELECT file_id FROM rental_documents WHERE booking_id IN ({in})', $bookingIds),
-            ...$this->rows->ids(
-                'SELECT review_file_id FROM rental_documents WHERE booking_id IN ({in}) AND review_file_id IS NOT NULL',
-                $bookingIds
-            ),
-            ...$this->rows->ids('SELECT file_id FROM rental_incident_photos WHERE booking_id IN ({in})', $bookingIds),
-            ...$this->rows->ids(
-                'SELECT file_id FROM rental_meter_readings WHERE booking_id IN ({in}) AND file_id IS NOT NULL',
-                $bookingIds
-            ),
-            ...$this->rows->ids(
-                "SELECT id FROM files WHERE owner_type = 'rental_document' AND owner_id IN ({in})",
-                $bookingIds
-            ),
-        ]));
-        sort($fileIds);
-
         return array_map(static fn(array $row): array => [
             'id' => (int) $row['id'],
             'relative_path' => (string) $row['relative_path'],
             'encrypted' => (bool) $row['encrypted'],
             'mime_type' => (string) $row['mime_type'],
         ], $this->rows->fetchAll(
-            'SELECT id, relative_path, encrypted, mime_type FROM files WHERE id IN ({in}) ORDER BY id',
-            $fileIds
+            "SELECT f.id, f.relative_path, f.encrypted, f.mime_type FROM files f
+             WHERE (f.id IN (SELECT d.file_id FROM rental_documents d WHERE d.booking_id IN ({in}))
+                    OR f.id IN (SELECT d.review_file_id FROM rental_documents d WHERE d.booking_id IN ({in}))
+                    OR f.id IN (SELECT p.file_id FROM rental_incident_photos p WHERE p.booking_id IN ({in}))
+                    OR f.id IN (SELECT r.file_id FROM rental_meter_readings r WHERE r.booking_id IN ({in}))
+                    OR (f.owner_type = 'rental_document' AND f.owner_id IN ({in})))
+               AND (f.owner_type IS NULL OR f.owner_type <> 'inbound_message')
+               AND NOT EXISTS (SELECT 1 FROM rental_documents o
+                               WHERE (o.file_id = f.id OR o.review_file_id = f.id) AND o.booking_id NOT IN ({in}))
+               AND NOT EXISTS (SELECT 1 FROM rental_incident_photos o WHERE o.file_id = f.id AND o.booking_id NOT IN ({in}))
+               AND NOT EXISTS (SELECT 1 FROM rental_meter_readings o WHERE o.file_id = f.id AND o.booking_id NOT IN ({in}))
+             ORDER BY f.id",
+            $bookingIds
         ));
     }
 
@@ -246,13 +278,17 @@ class RentalPrivacyRepository
     /**
      * Delete $bookingIds and everything keyed on them: their rows cascade,
      * their change history and reminder traces do not and go explicitly.
-     * The files rows go last — nothing in this module points at `files`
-     * through a key.
+     * The files rows of $releasedFileIds ({@see filesOf()}, read before)
+     * go last — nothing in this module points at `files` through a key.
+     * A file of theirs another booking still names stays, and is handed
+     * over to that booking: `RentalDocumentOwnershipChecker` resolves a
+     * file through its owner booking, and refuses one whose booking is
+     * gone.
      *
      * @param list<int> $bookingIds
-     * @param list<int> $fileIds
+     * @param list<int> $releasedFileIds
      */
-    public function deleteBookings(array $bookingIds, array $fileIds): int
+    public function deleteBookings(array $bookingIds, array $releasedFileIds): int
     {
         $this->rows->execute(
             "DELETE FROM entity_changes WHERE entity_type = 'rental_booking' AND entity_id IN ({in})",
@@ -264,7 +300,11 @@ class RentalPrivacyRepository
         );
         $this->rows->execute('DELETE FROM rental_documents WHERE booking_id IN ({in})', $bookingIds);
         $deleted = $this->rows->execute('DELETE FROM rental_bookings WHERE id IN ({in})', $bookingIds);
-        $this->rows->execute('DELETE FROM files WHERE id IN ({in})', $fileIds);
+        $this->rows->execute('DELETE FROM files WHERE id IN ({in})', $releasedFileIds);
+        // What is left under a deleted booking is held by another one.
+        foreach (self::HAND_OVER_FILES as $sql) {
+            $this->rows->execute($sql, $bookingIds);
+        }
 
         return $deleted;
     }
