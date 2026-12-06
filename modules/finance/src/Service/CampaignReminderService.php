@@ -12,6 +12,7 @@ use Core\Member\MemberService;
 use Modules\Finance\Api\FinanceException;
 use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\Campaign;
+use Modules\Finance\Repository\CampaignRow;
 use Modules\Finance\Repository\CampaignRowRepository;
 use Modules\Finance\Repository\ExpectedReceivable;
 use Modules\Finance\Repository\ExpectedReceivableRepository;
@@ -216,7 +217,9 @@ class CampaignReminderService
         );
         $settlements = $this->allocations->refreshAndSettle(array_values($receivablesByRowId));
 
-        $memberIds = array_map(static fn($row): int => $row->memberId, $rows);
+        // A line whose person was erased (RGPD) has nobody left to remind.
+        $rows = array_values(array_filter($rows, static fn(CampaignRow $row): bool => $row->memberId !== null));
+        $memberIds = array_map(static fn(CampaignRow $row): int => (int) $row->memberId, $rows);
         $emails = $this->members->findEmailsByMemberIds($memberIds, $campaign->scoutYearId);
 
         $names = [];

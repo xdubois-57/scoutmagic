@@ -4,6 +4,10 @@
   "description": "Envois groupés et listes de diffusion.",
   "member_merge_stays": "les envois déjà partis et les audiences déjà importées gardent leur destinataire d'origine, la fiche recréée.",
   "version": "1.20.0",
+  "privacy": {
+    "declarations": "Modules\\MassMail\\Privacy\\MassMailProcessingDeclarations",
+    "data_provider": "Modules\\MassMail\\Privacy\\MassMailPersonalDataProvider"
+  },
   "enabled_by_default": false,
   "routes": [
     {

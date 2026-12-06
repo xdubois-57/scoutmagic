@@ -807,7 +807,8 @@ without its menu.
   (`keptUntil`). A count may be null when it cannot be known (« ce fichier
   peut vous mentionner »). Name in `deletedReferences` the
   `BusinessReference`s of your records that the erasure deletes
-  (`new BusinessReference('rental_booking', (string) $id)`): a module whose
+  (`new BusinessReference('rental', $booking->reference)` — the consumer id
+  and reference under which `inbound_mail` files a message): a module whose
   rows hang off them finds them in `$context->deletedReferencesOf(...)` —
   the core runs the previews in rounds until those references stop
   growing — however long the chain, up to a safety stop of
@@ -845,7 +846,61 @@ The core's own implementation is the example to read:
 badges and section totems, accounts and their notification choices,
 addresses, photos — replaced ones included —, private documents, staff
 notes, notifications, sign-in and mail traces) and
-`CoreProcessingDeclarations`.
+`CoreProcessingDeclarations`. Among the modules,
+`Modules\Fees\Privacy\` is the short one and `Modules\Groups\Privacy\` the
+one with a cascade to defuse.
+
+**Things the core deletes after you.** The core's provider runs last: it
+deletes the member's own `files`, then their `member_years`, then the
+`members` row. A column of yours that points at `members` **without** a
+cascade blocks that delete — let go of the member in `erase()` (delete the
+row, or set the column to NULL where the row must survive; a NOT NULL
+column then becomes nullable in `schema.sql`). A column **with** a
+cascade can be worse: `ON DELETE CASCADE` on a « created by » takes
+everyone else's rows with it — set it to NULL first. Count what a cascade
+takes along on a line of its own, so the person approving sees it.
+
+**Helpers.** `Core\Privacy\PrivacyRows` runs your queries over the
+subject's id list (`{in}` in the SQL, an empty list answers 0 or [] without
+a query) and decrypts without failing (« (illisible) ») — fine for a value
+shown in a copy, never for a value you must look for: when an erasure
+scrubs something by value (a name in a history), a value that does not
+decrypt must make your preview **throw**, so the report is incomplete and
+never executed, rather than leave it behind in silence (`Modules\Camps\Privacy\`).
+
+**What never goes into a copy.** Free text the staff wrote about a person
+(a remark, a note, a reason) is said to exist — « oui » / « non », a date —
+never copied, and is best not even read (`SELECT … IS NOT NULL`); nor is
+anybody's signature image. A row that owns files is erased with them, and
+a plan approving one without the other is refused before the first
+delete. Test with
+`Tests\Support\Privacy\ModulePrivacyTestCase` — database-backed, so the
+tests run on MariaDB/MySQL and *skip* without one: it checks a declaration
+is complete, builds members, merges, accounts and files, and erases exactly
+what a preview showed; erase with the core's provider afterwards to prove
+nothing of yours blocks the member's deletion. `eraseAsPreviewed()` takes
+an `ErasureContext` as third argument when the test needs the references
+another module deletes (`self::erasureContext()->withDeletedReferences([...])`).
+
+**Files.** A file of yours with a `files` row: delete the row in `erase()`
+— it is a row of the transaction — and return the file in the
+`ErasureResult`; the bytes go after the commit. A file with no row (a
+cache, a thumbnail derived from a photo) is returned the same way, by its
+path relative to the storage root: `Modules\Trombinoscope\Privacy\` empties
+its PDF cache like this, `Modules\Rental\Privacy\` adds a photo's
+derivatives. A file several of your records share goes only with the last
+of them (`Modules\InboundMail\Privacy\`).
+
+**Holding nobody.** A module that processes data without keeping any of a
+person (`llm_connector` hands text to an AI provider, `usage_stats` counts
+pages) declares only `"declarations"` in its `privacy` block.
+`Tests\Architecture\ModulesHoldingPersonalDataAnswerTheRgpdContractTest`
+reads every `schema.sql`: a module with an encrypted column, a key to
+`members`, `member_years` or `user_accounts`, or a column named like a
+reference to them (`*_member_id`, `*_account_id`, `created_by`…) must name
+a `data_provider` — or be listed there, with the reason it needs none. A
+module whose schema holds nobody is listed too, so a new one has to place
+itself.
 
 ## Filling a block on a member's page (`Core\Module\…Provider`)
 

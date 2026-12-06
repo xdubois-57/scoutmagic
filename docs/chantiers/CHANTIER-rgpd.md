@@ -378,6 +378,124 @@ c'est attendu, la transaction est annulée entière.
 
 ## IT-03 — Les modules répondent
 
+### Résultat (livré) — premier groupe : les modules qui référencent un membre
+
+Dix modules répondent au contrat, chacun par un bloc `"privacy"` de son `module.json`, une classe
+de déclarations et un fournisseur dans son espace de noms, un dépôt dédié et trois ou quatre tests
+sur MariaDB (`tests/Modules/<Module>/Privacy/`) :
+
+- `presences`, `official_documents`, `sos_staff`, `attestations`, `fees` ;
+- `camps` : les contacts d'un lieu, retrouvés par l'index de l'adresse, sont **anonymisés** comme
+  le fait le bouton « Anonymiser » du module (et non supprimés comme le disait l'inventaire), leurs
+  valeurs retirées de l'historique des séjours ; le réservant et l'auteur d'un avis ne sont plus
+  nommés ;
+- `finance` : **`finance_campaign_rows.member_id` devient nullable** (`schema.sql`, comparé par
+  `SchemaComparator`) ; la ligne garde son montant et sa créance, perd le membre, les colonnes du
+  fichier et la note ; les créances perdent membre et libellé, jamais une imputation ; mouvements et
+  justificatifs restent (ligne « conservé », compte inconnu). Rappels, notifications et étiquettes
+  ignorent une ligne sans membre, la vue de campagne l'affiche « Personne effacée » ;
+- `mass_mail` : un message envoyé à l'adresse d'une famille qui suit aussi le mail d'un frère ou
+  d'une sœur reste, sans le lien de la personne ; les désinscriptions sont gardées (ligne
+  « conservé ») ;
+- `registration` : une demande est retrouvée par `linked_member_id`, par l'index d'une adresse
+  (principale ou secondaire) ou par la clé nom + naissance ; les vœux d'autres enfants qui nomment
+  la personne sont anonymisés ;
+- `groups` : `created_by_member_id` (en cascade) passe à NULL **avant** la suppression du membre ;
+  les réponses des autres sous les messages de la personne, emportées par la cascade, ont leur ligne
+  dans l'aperçu ; les photos jointes restent dans l'album du groupe (ligne « conservé »).
+
+Outils communs : `Core\Privacy\PrivacyRows` (requêtes sur la liste des identifiants du sujet,
+déchiffrement qui rend « (illisible) » plutôt que d'échouer) et
+`Tests\Support\Privacy\ModulePrivacyTestCase` (fixtures, vérification d'une déclaration
+complète, effacement tel que l'aperçu l'a montré). Les tests qui comptent vérifient aussi que le
+fournisseur du cœur supprime ensuite le membre sans erreur de clé étrangère.
+
+### Résultat (livré) — deuxième partie : `news`, `rental`, les comptes et les autres
+
+Treize modules de plus répondent ; avec le premier groupe, **vingt et un modules** ont un
+fournisseur, deux ne font que déclarer, et le test d'architecture est actif.
+
+- `news` : **`news_articles.created_by` devient nullable** ; un article survit à son auteur et ne
+  montre alors aucun auteur, comme un article importé (pas de mention « auteur effacé ») ; la
+  publication programmée d'un article sans auteur ne notifie personne. Les réponses aux formulaires
+  (par `member_year_id` de toutes les fiches, par compte, par l'index de l'adresse de contact) sont
+  supprimées et la capacité des champs plafonnés recomptée ; l'adresse de synthèse d'un formulaire
+  est retirée quand c'est celle de la personne.
+- `rental` : une réservation (par l'index de l'adresse du locataire ou le compte demandeur) est
+  supprimée avec ses pièces, photos et relevés — **sauf** si un contrat existe (confirmée ou close,
+  conditions acceptées, créance ou caution) : ligne « conservé » avec l'échéance de
+  `purge_retention_years` (7 ans par défaut) après la fin de l'année scoute du séjour. Les références
+  supprimées (`BusinessReference('rental', <référence>)`) passent à `inbound_mail`. Gestionnaires
+  retirés ; les quatorze colonnes `*_member_id` sans clé étrangère et les colonnes de compte des
+  actions de gestion passent à NULL.
+- `gallery` : **`gallery_albums.created_by` devient nullable** ; l'album et ses photos survivent à
+  leur créateur (`Album`, `AlbumRepository`, `AlbumService`, `OgImageStore` acceptent un créateur
+  absent). Les traces de téléchargement groupé du compte sont supprimées ; les photos, qui ne sont
+  rattachées à personne, ont leur ligne « conservé » sans compte.
+- `calendar` (lien d'abonnement personnel supprimé, jamais recopié ; évènements sans auteur),
+  `covoiturage` (trajets et demandes supprimés ; les demandes d'autres familles sur ses trajets,
+  emportées par la cascade, ont leur ligne), `retro` (tableaux sans créateur, adresse d'avis de
+  clôture retirée), `social` (historique et communications sans auteur — colonnes sans clé
+  étrangère ; ce qui est paru chez Meta : ligne « conservé »).
+- `inbound_mail` (D4) : un message de la personne (index `email` de l'expéditeur) est supprimé, sauf
+  s'il est classé dans un dossier qu'un autre module garde : ligne « conservé », il suit le dossier.
+  Un message classé sous une référence supprimée perd ce classement et, classé nulle part, est
+  supprimé quel que soit l'expéditeur. Les pièces jointes qu'aucun autre message ne partage sont
+  rendues pour suppression ; une pièce partagée est confiée au message qui la garde. Les
+  destinataires d'un message envoyé n'ont pas d'index : ils ne sont pas recherchés.
+- `support_dashboard` (demandes par l'index de l'adresse de contact, avec leur archive ; un ticket
+  GitHub ouvert depuis une demande : ligne « conservé »), `test_tools` (courriels capturés par
+  l'index du destinataire, avec tous leurs fichiers).
+- `trombinoscope` : aucune ligne, mais le **cache PDF** (`storage/temp/trombinoscope/`, sept jours,
+  noms et portraits) est vidé entier à l'effacement d'un membre — le nom d'un fichier est une
+  empreinte, on ne sait pas qui il montre.
+- `llm_connector` (D4) et `usage_stats` : déclarations seulement, sans fournisseur.
+
+**Les règles de la relecture de l'IT-02, appliquées aux modules** :
+
+- **le texte libre du staff sur une personne n'est jamais recopié**, seulement son existence (et
+  ses dates quand il y en a) : remarque d'une présence (`presences`), note du trésorier
+  (`finance`), raison d'un foyer mis de côté (`fees`), notes internes d'une demande et notes de
+  passage (`registration`), note de résolution du mainteneur (`support_dashboard`). Le dépôt ne
+  lit même pas ce texte (sauf `registration`, dont la demande est relue par son propre dépôt).
+  Sa communication sur demande d'accès reste à trancher à l'IT-11, comme pour les notes du cœur ;
+- `rental` ne joint à la copie que les documents remis au locataire (`is_for_renter`) et les copies
+  signées qu'il a renvoyées ; les documents de travail des gestionnaires (copies de relecture,
+  photos d'incident et de relevé, preuves, feuille signée sur papier) n'y sont pas, mais sont
+  effacés avec la réservation ;
+- **une valeur illisible qu'il faudrait chercher fait échouer le module** plutôt que de passer en
+  silence : `camps` retire de l'historique des séjours les valeurs du réservant et des contacts ;
+  si l'une ne se déchiffre pas, son aperçu échoue, le rapport est incomplet et n'est pas exécuté ;
+- **une ligne et les fichiers qu'elle possède partent ensemble** : `attestations` refuse, avant
+  toute suppression, un plan qui efface les lignes sans leurs fichiers ou l'inverse.
+
+**Fichiers hors base** : un fournisseur rend les fichiers à supprimer dans `ErasureResult` et
+supprime lui-même leurs lignes `files` ; le moteur de l'IT-04 efface les octets après la validation.
+
+**Test d'architecture** (`tests/Architecture/ModulesHoldingPersonalDataAnswerTheRgpdContractTest.php`) :
+un module dont le `schema.sql` a une colonne chiffrée (`*_encrypted`, BLOB), une clé vers
+`members`, `member_years` ou `user_accounts`, ou une colonne nommée comme une telle référence
+(`*_member_id`, `*_account_id`, `created_by`…) a un fournisseur, ou figure dans une exception
+commentée : `documents` et `data_migration` (auteurs détachés par leur clé `ON DELETE SET NULL`),
+`llm_connector` (clé de fournisseur). Les modules sans personne sont nommés eux aussi (`banner`,
+`leadership`, `member_stats`, `usage_stats`) : un module nouveau doit se placer. Une exception
+devenue fausse fait échouer le test.
+
+**Effacement d'un compte de bout en bout** (`tests/Core/Privacy/AccountErasureAcrossModulesOnMysqlTest.php`) :
+un compte auteur dans chaque module est effacé sur MariaDB, par les fournisseurs lus dans les
+manifestes et construits par le registre, le cœur en dernier ; aucun fournisseur n'échoue.
+
+**Pour l'IT-04** :
+
+- l'ordre : tous les modules, puis le cœur ; les aperçus refaits dans la transaction, avec le
+  contexte final de l'orchestrateur (références de `rental` vers `inbound_mail`) ;
+- les fichiers : `filesToDelete` de chaque résultat, après la validation seulement ;
+- les réservations gardées ont une échéance (`keptUntil`) que la purge devra appliquer ;
+- la réponse d'un formulaire de `news` peut avoir une créance dans `finance` : elle n'est pas
+  touchée par `news` ;
+- le cache de la liste de section du cœur (`SectionRosterPdfService`, `storage/temp`) n'est pas
+  traité par le fournisseur du cœur.
+
 ### À faire
 
 - Chaque module qui détient des données personnelles implémente le contrat, d'après l'inventaire

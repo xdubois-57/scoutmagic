@@ -101,7 +101,14 @@ CREATE TABLE IF NOT EXISTS gallery_albums (
     -- Renamed with location_id above, and for the same reason.
     migration_target_id INT UNSIGNED NULL,
     migration_error TEXT NULL,
-    created_by INT UNSIGNED NOT NULL,
+    -- The account that created the album. Always set when an album is
+    -- made; NULL for one reason only: that account was erased under the
+    -- RGPD (chantier #1672, IT-03, Privacy\GalleryPersonalDataProvider),
+    -- and the unit's album outlives it. No foreign-key cascade on purpose:
+    -- the provider lets go of the account before the core deletes it, and
+    -- a delete that skipped it fails loudly rather than taking every photo
+    -- of the album with it.
+    created_by INT UNSIGNED NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_gallery_albums_scout_year (scout_year_id),
     INDEX idx_gallery_albums_section (section_id),

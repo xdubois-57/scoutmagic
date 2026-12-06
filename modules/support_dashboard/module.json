@@ -3,6 +3,10 @@
   "name": "Tableau de bord support",
   "description": "Réception et consultation des rapports d'utilisation envoyés par les installations ScoutMagic.",
   "version": "1.15.0",
+  "privacy": {
+    "declarations": "Modules\\SupportDashboard\\Privacy\\SupportProcessingDeclarations",
+    "data_provider": "Modules\\SupportDashboard\\Privacy\\SupportPersonalDataProvider"
+  },
   "enabled_by_default": false,
   "visible_when": [
     "statistics_receiver"

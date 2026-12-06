@@ -226,7 +226,7 @@ class FinanceTestHelper
         $pdo->exec('CREATE TABLE finance_campaign_rows (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             campaign_id INTEGER NOT NULL,
-            member_id INTEGER NOT NULL,
+            member_id INTEGER NULL,
             amount_cents INTEGER NOT NULL,
             source_line INTEGER NOT NULL DEFAULT 0,
             merge_data BLOB NULL,

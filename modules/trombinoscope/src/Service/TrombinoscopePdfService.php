@@ -51,7 +51,14 @@ class TrombinoscopePdfService
      * `trombinoscope_show_contacts` is on — so nothing here argues for a
      * longer bound than the section roster's.
      */
-    private const CACHE_TTL_DAYS = 7;
+    public const CACHE_TTL_DAYS = 7;
+
+    /**
+     * The folder the sheets are kept in, under the cache directory. The
+     * RGPD provider empties it when a person is erased
+     * (Privacy\TrombinoscopePersonalDataProvider).
+     */
+    public const CACHE_SUBDIRECTORY = 'trombinoscope';
 
     public function __construct(
         private TrombinoscopeService $trombinoscopeService,
@@ -207,7 +214,7 @@ class TrombinoscopePdfService
             ])
         );
 
-        return $this->cacheDirectory . '/trombinoscope/' . $scoutYearId . '-' . $signature . '.pdf';
+        return $this->cacheDirectory . '/' . self::CACHE_SUBDIRECTORY . '/' . $scoutYearId . '-' . $signature . '.pdf';
     }
 
     private function store(string $cacheFile, string $pdf, int $scoutYearId): void

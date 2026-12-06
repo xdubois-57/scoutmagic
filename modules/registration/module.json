@@ -3,6 +3,10 @@
   "name": "Inscriptions",
   "description": "Inscriptions, réinscriptions, passages de branche et départs.",
   "version": "6.25.0",
+  "privacy": {
+    "declarations": "Modules\\Registration\\Privacy\\RegistrationProcessingDeclarations",
+    "data_provider": "Modules\\Registration\\Privacy\\RegistrationPersonalDataProvider"
+  },
   "enabled_by_default": false,
   "routes": [
     {

@@ -3,6 +3,10 @@
   "name": "Présences",
   "description": "Une feuille de présence par réunion.",
   "version": "1.6.5",
+  "privacy": {
+    "declarations": "Modules\\Presences\\Privacy\\PresencesProcessingDeclarations",
+    "data_provider": "Modules\\Presences\\Privacy\\PresencesPersonalDataProvider"
+  },
   "requires": [
     "calendar"
   ],
