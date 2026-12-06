@@ -15,13 +15,16 @@ class SectionMembershipRepository
      * still open, or closed on its scout year's own end date — where the
      * rollover safety net of SectionMembershipService::syncForMember()
      * puts it, which says « until the end of the year » and nothing more.
-     * A period closed before that is a departure: the member left the
-     * section (or the unit) that day. One definition for every caller
+     * That includes a period that started on the end date itself, which
+     * the rollover closes on that same day. A period closed before that is
+     * a departure: the member left the section (or the unit) that day; one
+     * that started after the year's end (an ended year imported again in
+     * configuration mode) is closed for good once it has an end date. One definition for every caller
      * that asks « is this member in that section that year », so they
      * cannot disagree.
      */
     private const LIVE_PERIOD = '(msp.end_date IS NULL'
-        . ' OR (msp.end_date >= sy.end_date AND msp.start_date < sy.end_date))';
+        . ' OR (msp.end_date >= sy.end_date AND msp.start_date <= sy.end_date))';
 
     public function __construct(private \PDO $pdo)
     {

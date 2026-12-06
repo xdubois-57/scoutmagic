@@ -168,6 +168,31 @@ class SectionMembershipRepositoryTest extends TestCase
         self::assertSame([$this->memberId], $bySection[$this->sectionB]);
     }
 
+    /**
+     * A member who joins on the year's last day and is then closed by the
+     * rollover (at max(year end, start), so on that same day) was in the
+     * section until the end of the year, like any other rolled-over period.
+     * Only a period that started AFTER the year's end — which an ended year
+     * imported again in configuration mode can open — stays closed for good.
+     */
+    public function testAPeriodStartedOnTheYearsLastDayStaysLiveOnceTheRolloverClosesIt(): void
+    {
+        $year = (new ScoutYearService($this->pdo))->ensureYear('2025-2026');
+        $yearEnd = (string) $this->pdo->query('SELECT end_date FROM scout_years WHERE id = ' . $year)->fetchColumn();
+        $dayAfter = (new \DateTimeImmutable($yearEnd))->modify('+1 day')->format('Y-m-d');
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK4')");
+        $lastDay = (int) $this->pdo->lastInsertId();
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK5')");
+        $afterEnd = (int) $this->pdo->lastInsertId();
+
+        $this->insertPeriod($year, $this->sectionA, $yearEnd, $yearEnd, $lastDay);
+        $this->insertPeriod($year, $this->sectionA, $dayAfter, $dayAfter, $afterEnd);
+
+        self::assertTrue($this->repository->hasLivePeriod($lastDay, $this->sectionA, $year));
+        self::assertFalse($this->repository->hasLivePeriod($afterEnd, $this->sectionA, $year));
+        self::assertSame([$lastDay], $this->repository->findMemberIdsForSections([$this->sectionA], $year));
+    }
+
     private function createSection(string $deskCode, int $branchId): int
     {
         $stmt = $this->pdo->prepare('INSERT INTO sections (desk_code, age_branch_id) VALUES (?, ?)');
