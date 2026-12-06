@@ -11,7 +11,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * Days blocked or released on the managed calendar become periods again
  * (#708, IT-07): extended, cut, removed, merged only on the same reason —
- * and an undo rebuilds exactly what was there.
+ * and changing one's mind with a second gesture (#1657: there is no
+ * « Annuler » any more) puts back exactly what was there.
  */
 class BlockDayPlannerTest extends TestCase
 {
@@ -143,24 +144,25 @@ class BlockDayPlannerTest extends TestCase
         $this->assertTrue($this->planner->plan($blocks, [], BlockDayPlanner::MODE_BLOCK)->isEmpty());
     }
 
-    public function testUndoingABlockGestureRestoresThePeriods(): void
+    public function testReleasingTheDaysJustBlockedRestoresThePeriods(): void
     {
         $before = [$this->block(1, '2027-07-10', '2027-07-11', 'Camp')];
         $plan = $this->planner->plan($before, ['2027-07-12', '2027-07-13'], BlockDayPlanner::MODE_BLOCK);
 
         $after = self::asBlocks($plan->periods);
-        $undo = $this->planner->plan($after, array_keys($plan->changed), BlockDayPlanner::MODE_RELEASE, $plan->changed);
+        $undo = $this->planner->plan($after, array_keys($plan->changed), BlockDayPlanner::MODE_RELEASE);
 
         $this->assertSame([['2027-07-10', '2027-07-11', 'Camp']], self::flat($undo->periods));
     }
 
-    public function testUndoingAReleaseGestureRestoresThePeriodWithItsReason(): void
+    public function testBlockingAgainTheDaysJustReleasedRestoresThePeriodWithItsReason(): void
     {
         $before = [$this->block(1, '2027-07-10', '2027-07-14', 'Camp')];
         $plan = $this->planner->plan($before, ['2027-07-11', '2027-07-12'], BlockDayPlanner::MODE_RELEASE);
 
         $after = self::asBlocks($plan->periods);
-        $undo = $this->planner->plan($after, array_keys($plan->changed), BlockDayPlanner::MODE_BLOCK, $plan->changed);
+        // No reason is sent: the days take the one of the piece they extend.
+        $undo = $this->planner->plan($after, array_keys($plan->changed), BlockDayPlanner::MODE_BLOCK);
 
         $this->assertSame([['2027-07-10', '2027-07-14', 'Camp']], self::flat($undo->periods));
     }

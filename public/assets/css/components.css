@@ -1087,9 +1087,13 @@
 .daygrid-day--free[data-unit-block="1"] {
     --daygrid-day-color: var(--bs-secondary-bg, #e9ecef);
 }
-/* While a gesture runs: the days it covers, and no text selection or
-   system menu under the finger. */
+/* The days a gesture covers, and no text selection or system menu under
+   the finger. `pan-y`: a stroke that starts up or down scrolls the page,
+   one that starts sideways is the script's to select with, at once — no
+   long press (#1657, rental-block-days.js). Pinch-zoom stays the
+   browser's. */
 .rental-block-calendar .daygrid {
+    touch-action: pan-y pinch-zoom;
     -webkit-user-select: none;
     user-select: none;
     -webkit-touch-callout: none;

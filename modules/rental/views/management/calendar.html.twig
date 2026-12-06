@@ -23,7 +23,8 @@
   it DISTINGUISHES what occupies each day. A visitor sees one undifferentiated
   "occupé" because there is nothing in an Occupancy to tell a booking from a
   block; a manager needs to know which is which before deciding anything, so
-  the two are listed separately below the grid rather than merged.
+  the grid hatches the unit's days over the bookings' colours, and the
+  bookings are listed below it.
 #}
 {% block content %}
     <div class="page-medium">
@@ -74,9 +75,12 @@
                 </div>
                 <p class="form-text mt-2 mb-0">
                     Touchez un jour pour le réserver pour l'unité, ou pour le remettre en location.
-                    Pour plusieurs jours, gardez le doigt appuyé un instant puis glissez — à la
-                    souris, cliquez et glissez. Les jours rayés sont réservés par l'unité ; un jour
-                    peut l'être en plus d'une réservation.
+                    Pour plusieurs jours, posez le doigt sur le premier et glissez aussitôt vers
+                    les suivants en partant sur le côté : la sélection peut ensuite descendre sur
+                    les semaines suivantes. Un glissé qui part vers le haut ou le bas fait défiler
+                    la page. À la souris, cliquez et glissez. Les jours rayés sont réservés par
+                    l'unité ; un jour peut l'être en plus d'une réservation. Pour changer d'avis,
+                    touchez ou sélectionnez à nouveau les mêmes jours.
                 </p>
             </div>
         </div>
@@ -105,25 +109,11 @@
                 {% endif %}
             </div>
         </div>
-
-        <div class="card">
-            <div class="card-body">
-                <h2 class="h5 mb-2">Périodes réservées par l'unité</h2>
-                <p class="text-body-secondary small">
-                    Les dates que vous retirez de la location — un week-end d'unité, des travaux,
-                    un camp — pour qu'aucune demande ne puisse tomber dessus. Le calendrier public
-                    les montre comme « occupé » et ne dit jamais pourquoi. Une période peut
-                    recouvrir une réservation existante : les deux coexistent et apparaissent
-                    toutes les deux ici, à traiter chacune de son côté. Les dates se bloquent sur le
-                    calendrier ci-dessus ; le motif se donne ici, et une période se supprime d'un
-                    geste.
-                </p>
-
-                <div id="rental-block-list">
-                    {% include '@rental/management/_block_list.html.twig' %}
-                </div>
-            </div>
-        </div>
+        {#
+          No list of the unit's periods under these two any more (#1657):
+          the grid shows them hatched and is where they are drawn and freed,
+          so a second place to edit them only doubled it.
+        #}
     </div>
 {% endblock %}
 

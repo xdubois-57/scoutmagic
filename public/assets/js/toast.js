@@ -16,7 +16,16 @@
 // IIFE exposing a global, same reasoning as api.js. Uses the Bootstrap
 // bundle already loaded on every page; if it is somehow absent, the toast
 // still shows and removes itself on a timer.
+//
+// One contract for every toast on the site (#1657, design.md §7.5): it
+// disappears after exactly DURATION_MS whatever its variant and whoever
+// called, and its close cross is the only thing in it a reader can act on.
+// No « Annuler », no « Réessayer », no link: an action that matters lives
+// on the page or in the dialog it concerns, where it does not vanish
+// under the reader's thumb. A caller still passing `delayMs` or `action`
+// gets the same toast as everybody else.
 (function () {
+    var DURATION_MS = 3000;
     var container = null;
 
     function ensureContainer() {
@@ -36,12 +45,9 @@
     /**
      * @param {string} message      plain text — always set via textContent,
      *                              a message must never inject markup
-     * @param {{variant?: 'success'|'error'|'warning'|'info', delayMs?: number, action?: {label: string, onClick: () => void}}} [options]
-     *        variant defaults to 'success'; 'error' sticks around longer
-     *        by default because it is the one worth reading twice.
-     *        `action` adds one button — « Annuler » after a calendar gesture
-     *        — that runs its callback and closes the toast. Optional: a
-     *        toast without one is exactly what it always was.
+     * @param {{variant?: 'success'|'error'|'warning'|'info'}} [options]
+     *        variant defaults to 'success'. Nothing else is read: the
+     *        duration and the absence of actions are the same for all.
      * @returns {HTMLElement} the toast element (tests grip it; callers
      *                        can ignore it)
      */
@@ -51,7 +57,6 @@
         // The flash-message vocabulary (success|error|warning) plus info,
         // mapped onto Bootstrap's contrast-guaranteed text-bg-* tones.
         var tone = { success: 'success', error: 'danger', warning: 'warning', info: 'info' }[variant] || 'success';
-        var delayMs = opts.delayMs || (variant === 'error' ? 8000 : 4000);
 
         var toast = document.createElement('div');
         toast.className = 'toast align-items-center text-bg-' + tone + ' border-0 show';
@@ -67,15 +72,6 @@
         close.className = 'btn-close btn-close-white me-2 m-auto';
         close.setAttribute('aria-label', 'Fermer');
         flex.appendChild(body);
-        /** @type {HTMLButtonElement|null} */
-        var actionButton = null;
-        if (opts.action?.label) {
-            actionButton = document.createElement('button');
-            actionButton.type = 'button';
-            actionButton.className = 'btn btn-sm btn-light my-auto me-2';
-            actionButton.textContent = opts.action.label;
-            flex.appendChild(actionButton);
-        }
         flex.appendChild(close);
         toast.appendChild(flex);
         ensureContainer().appendChild(toast);
@@ -83,28 +79,21 @@
         var dismiss;
         var Toast = window.bootstrap?.Toast;
         if (Toast) {
-            var instance = new Toast(toast, { delay: delayMs });
+            var instance = new Toast(toast, { delay: DURATION_MS, autohide: true });
             toast.addEventListener('hidden.bs.toast', function () { toast.remove(); });
             dismiss = function () { instance.hide(); };
             instance.show();
         } else {
-            var timer = setTimeout(function () { toast.remove(); }, delayMs);
+            var timer = setTimeout(function () { toast.remove(); }, DURATION_MS);
             dismiss = function () {
                 clearTimeout(timer);
                 toast.remove();
             };
         }
         close.addEventListener('click', dismiss);
-        if (actionButton && opts.action) {
-            var onAction = opts.action.onClick;
-            actionButton.addEventListener('click', function () {
-                dismiss();
-                onAction();
-            });
-        }
 
         return toast;
     }
 
-    window.ScoutMagicToast = { show: show };
+    window.ScoutMagicToast = { show: show, DURATION_MS: DURATION_MS };
 })();

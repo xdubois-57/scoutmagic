@@ -400,6 +400,24 @@ rappels existants passant par la même règle ; avertissement et signalement sur
 - La suppression d'une période entière depuis la liste, avec sa confirmation, ne change pas : c'est la
   façon la plus rapide de libérer une longue période.
 
+### Ce qui a changé depuis — #1657 (décembre 2026)
+
+Les décisions ci-dessus sont celles prises pour IT-07 et restent écrites telles quelles. Le mainteneur
+en a revu trois après usage sur téléphone (ticket #1657) :
+
+- **Plus d'appui prolongé.** Le glissé sélectionne aussitôt. C'est la direction du premier mouvement
+  qui distingue la sélection du défilement : un départ de côté ou en diagonale sélectionne, puis peut
+  descendre sur les semaines suivantes ; un départ franchement vertical fait défiler la page (la grille
+  porte `touch-action: pan-y`). Une sélection d'une seule colonne de haut en bas commence donc par un
+  petit glissé de côté.
+- **Plus de « Annuler » dans le message.** Le message dit seulement ce qui a changé et disparaît après
+  3 secondes, comme tous les messages du site. On change d'avis par un nouveau geste sur la grille.
+- **Plus de liste « Périodes réservées par l'unité » sous le calendrier**, ni donc de motif à y
+  donner ni de période à y supprimer : la grille est le seul endroit où l'on bloque et libère. Les
+  routes `/mes-locations/blocage-motif` et `/mes-locations/blocage-supprimer` sont retirées. Les motifs
+  déjà donnés restent en base, suivent leurs jours lors des coupures et prolongements, et restent
+  affichés dans l'aperçu du bien.
+
 ### Le gabarit partagé
 
 L'interaction est **activée sur ce seul calendrier**, par un script à lui. Le gabarit partagé

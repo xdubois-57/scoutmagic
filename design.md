@@ -655,7 +655,16 @@ helpers; a page-level primary action that happens to call an AI
   - **`window.ScoutMagicToast.show(message, {variant})`** for a result —
     variants `success` | `error` | `warning` | `info`, matching the flash
     vocabulary. It announces itself to screen readers; a native box does
-    not.
+    not. **Every toast disappears after exactly 3 seconds
+    (`ScoutMagicToast.DURATION_MS`), whatever its variant and whoever
+    calls it, and its close cross is the only thing in it a reader can
+    act on** (#1657): no « Annuler », no « Réessayer », no link, and no
+    option to lengthen it — `show()` reads none. A toast says what
+    happened; it never holds the only way to act on it. What must stay
+    readable, or must be acted on, lives on the page or in the dialog
+    concerned: the SOS line's warning in `[data-sos-routing-notice]`, a
+    discovery choice that failed in its reopened dialog (ARCHITECTURE.md
+    §8.95), a calendar date released by touching it again.
   - **`window.ScoutMagicConfirm.ask(message)`** → `Promise<boolean>` for a
     question. Options: `{message, title, confirmLabel, cancelLabel,
     variant}`; `variant` is `danger` (default) or `primary` for a

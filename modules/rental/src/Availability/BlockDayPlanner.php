@@ -22,9 +22,9 @@ use Modules\Rental\Repository\RentalBlock;
  * whole period removes it. Two periods merge only when they carry the same
  * reason — so a period with a reason never swallows one with another.
  *
- * **Undo is the same call the other way round.** Releasing days reports
- * the reason each one had (`BlockDayPlan::$changed`); blocking them again
- * with those reasons rebuilds exactly the periods there were.
+ * Days blocked by a gesture carry no reason of their own: they take the
+ * one of the period they extend, or none. Reasons already given stay with
+ * their days through every cut and extension.
  *
  * Only the periods the gesture touches or borders are rebuilt. Two periods
  * the manager created side by side, far from the gesture, stay exactly as
@@ -40,10 +40,8 @@ final class BlockDayPlanner
     /**
      * @param RentalBlock[] $blocks The asset's blocks.
      * @param string[] $days The gesture's days, `Y-m-d`.
-     * @param array<string, string|null> $reasons The reason a day should carry when blocked — an undo gives each day
-     *     back the reason it had; a fresh gesture gives none.
      */
-    public function plan(array $blocks, array $days, string $mode, array $reasons = []): BlockDayPlan
+    public function plan(array $blocks, array $days, string $mode): BlockDayPlan
     {
         $days = array_values(array_unique(array_filter($days, static fn(string $d): bool => $d !== '')));
         sort($days);
@@ -80,12 +78,8 @@ final class BlockDayPlanner
         $inheriting = [];
         foreach ($days as $day) {
             if ($mode === self::MODE_BLOCK && !array_key_exists($day, $held)) {
-                if (array_key_exists($day, $reasons)) {
-                    $held[$day] = self::cleanReason($reasons[$day]);
-                } else {
-                    $held[$day] = null;
-                    $inheriting[$day] = true;
-                }
+                $held[$day] = null;
+                $inheriting[$day] = true;
                 $changed[$day] = null;
             } elseif ($mode === self::MODE_RELEASE && array_key_exists($day, $held)) {
                 $changed[$day] = $held[$day];
@@ -139,13 +133,6 @@ final class BlockDayPlanner
         }
 
         return new BlockDayPlan(array_keys($touched), $periods, $changed);
-    }
-
-    private static function cleanReason(?string $reason): ?string
-    {
-        $reason = $reason !== null ? trim($reason) : null;
-
-        return $reason !== null && $reason !== '' ? mb_substr($reason, 0, 255) : null;
     }
 
     private static function shift(string $day, int $by): string

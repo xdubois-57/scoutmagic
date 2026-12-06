@@ -134,6 +134,7 @@ const PAGE_DOM = `
         </tr>
     </tbody></table>
     <div id="oncall-save-status" class="small text-body-secondary mb-4"></div>
+    <div class="alert alert-warning small d-none" role="alert" data-sos-routing-notice></div>
 
     <div id="planned-transitions-list">
         <ul class="list-group"><li>page 1</li></ul>
@@ -544,7 +545,7 @@ describe('sos-admin.js', () => {
             await vi.waitFor(() => {
                 expect(window.ScoutMagicToast.show).toHaveBeenCalledWith(
                     'Enregistré. Les appels arrivent maintenant chez le numéro par défaut.',
-                    { variant: 'success', delayMs: 6000 },
+                    { variant: 'success' },
                 );
             });
         });
@@ -560,9 +561,13 @@ describe('sos-admin.js', () => {
             await vi.waitFor(() => {
                 expect(window.ScoutMagicToast.show).toHaveBeenCalledWith(
                     "Enregistré. Attention : la redirection n'a pas pu être modifiée chez l'opérateur.",
-                    { variant: 'warning', delayMs: 12000 },
+                    { variant: 'warning' },
                 );
             });
+            // The toast is gone in three seconds (#1657); the page keeps the warning.
+            const notice = document.querySelector('[data-sos-routing-notice]');
+            expect(notice.classList.contains('d-none')).toBe(false);
+            expect(notice.textContent).toBe("Attention : la redirection n'a pas pu être modifiée chez l'opérateur.");
         });
 
         it('reports a {success:false} save as an error toast, never inline', async () => {

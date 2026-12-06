@@ -205,21 +205,20 @@ test.describe('Rentals — running an asset', () => {
         await expectRendersAsACalendar(page.locator('.daygrid').first());
 
         // ── A day taken off the market, straight on the calendar (#708,
-        //    IT-07): a tap blocks it, the list under the grid gives it its
-        //    reason. ─────────────────────────────────────────────────────
+        //    IT-07): a tap blocks it, and the toast only reports it — no
+        //    « Annuler », no list of periods under the grid (#1657). ────
         await page.goto(`/mes-locations/${ASSET_SLUG}/calendrier?month=${BLOCK_START.slice(0, 7)}`);
         const blockDay = page.locator(`#rental-block-calendar [data-date="${BLOCK_START}"]`);
         await blockDay.click();
         await expect(blockDay).toHaveAttribute('data-unit-block', '1');
-        await expect(page.locator('.toast')).toContainText('1 jour bloqué');
+        const toast = page.locator('.toast').filter({ hasText: '1 jour bloqué' });
+        await expect(toast).toBeVisible();
+        await expect(toast.getByRole('button')).toHaveCount(1);
+        await expect(toast.getByRole('button', { name: 'Fermer' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: "Périodes réservées par l'unité" })).toHaveCount(0);
+        await expect(page.getByRole('heading', { name: 'Réservations sur la période' })).toBeVisible();
 
-        const reasonForm = page.locator('#rental-block-list form[action="/mes-locations/blocage-motif"]').first();
-        await reasonForm.locator('input[name="reason"]').fill('Chantier toiture');
-        await reasonForm.getByRole('button', { name: 'Enregistrer' }).click();
-
-        await expect(page.locator('#rental-block-list input[name="reason"]').first()).toHaveValue('Chantier toiture');
-
-        // ── What the public sees of it: that the days are taken, and not
+        // ── What the public sees of it: that the day is taken, and not
         //    one word about why (specifications.md §22.2). ───────────────────────────────────
         await page.context().clearCookies();
         await page.goto(`/locations/${ASSET_SLUG}?month=${BLOCK_START.slice(0, 7)}`);
@@ -229,8 +228,6 @@ test.describe('Rentals — running an asset', () => {
 
         const blockedDay = publicGrid.locator(`[data-date="${BLOCK_START}"]`);
         await expect(blockedDay).toHaveClass(/daygrid-day--occupied/);
-        await expect(page.locator('#rental-calendar')).not.toContainText('Chantier');
-        await expect(page.locator('#rental-calendar')).not.toContainText('toiture');
 
         // ── A visitor asks for other dates, and is quoted the tariff the
         //    chief typed. ──────────────────────────────────────────────────

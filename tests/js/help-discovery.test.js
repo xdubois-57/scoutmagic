@@ -379,7 +379,20 @@ describe('help-discovery.js', () => {
         expect(reload).toHaveBeenCalledTimes(action === 'more' ? 1 : 0);
     });
 
-    it('offers a retry through the common toast when an ordinary dismissal cannot be recorded', async () => {
+    // A toast carries no action (#1657): a choice that could not be recorded
+    // after the reader closed the dialog brings the dialog back, once, with
+    // the error and its « Réessayer ». Closed again, a plain toast says the
+    // choice was not recorded — never a silent loss, never an endless loop.
+
+    function errorVisible() {
+        return !document.querySelector('[data-discovery-error]').classList.contains('d-none');
+    }
+
+    function isOpen() {
+        return document.getElementById('help-discovery-modal').classList.contains('show');
+    }
+
+    it('reopens the dialog with its retry when an ordinary dismissal cannot be recorded', async () => {
         await load(dialog(['un', 'deux']));
         const post = vi.fn()
             .mockResolvedValueOnce({ ok: false, status: 403, data: { success: false, error: 'Session expirée.' } })
@@ -387,17 +400,20 @@ describe('help-discovery.js', () => {
         window.ScoutMagicApi.postJson = post;
         dismiss();
         await afterRequest();
-        expect(hidden).toBe(0);
-        expect(window.ScoutMagicToast.show).toHaveBeenCalledWith('Session expirée.', expect.objectContaining({ variant: 'error' }));
-        window.ScoutMagicToast.show.mock.calls[0][1].action.onClick();
+
+        expect([isOpen(), shown, errorVisible(), document.querySelector('[data-discovery-error-message]').textContent])
+            .toEqual([true, 2, true, 'Session expirée.']);
+        expect(window.ScoutMagicToast.show).not.toHaveBeenCalled();
+
+        click('data-discovery-retry');
         await afterRequest();
         expect(post.mock.calls.map((call) => call[1])).toEqual([
             { ids: ['un'], action: 'close' }, { ids: ['un'], action: 'close' },
         ]);
-        expect(hidden).toBe(0);
+        expect(errorVisible()).toBe(false);
     });
 
-    it('offers the pending choice through the toast if the reader dismissed before its failure', async () => {
+    it('reopens on the pending choice if the reader dismissed before its failure', async () => {
         await load(dialog(['un']));
         let respond;
         const post = vi.fn()
@@ -409,11 +425,13 @@ describe('help-discovery.js', () => {
         dismiss();
         respond({ ok: false, status: 0, data: null });
         await afterRequest();
-        expect(post).toHaveBeenCalledOnce();
-        expect(document.querySelector('[data-discovery-error]').classList.contains('d-none')).toBe(true);
-        window.ScoutMagicToast.show.mock.calls[0][1].action.onClick();
+
+        expect([post.mock.calls.length, isOpen(), errorVisible()]).toEqual([1, true, true]);
+        click('data-discovery-retry');
         await afterRequest();
         expect(post.mock.calls.map(call => call[1].action)).toEqual(['snooze', 'snooze']);
+        expect(hidden).toBe(1);
+        expect(window.ScoutMagicToast.show).not.toHaveBeenCalled();
     });
 
     it.each(['snooze', 'never'])('preserves failed %s when dismissed after its failure', async (action) => {
@@ -428,34 +446,24 @@ describe('help-discovery.js', () => {
         dismiss();
         await afterRequest();
 
-        const toast = window.ScoutMagicToast.show.mock.calls.at(-1);
-        const beforeRetry = {
-            requests: post.mock.calls.map(([, body]) => body),
-            toast: toast ? [toast[0], toast[1].variant, toast[1].action.label, typeof toast[1].action.onClick] : null,
-        };
-        toast?.[1]?.action?.onClick?.();
-        await afterRequest();
-        dismiss();
+        const beforeRetry = [isOpen(), errorVisible(), post.mock.calls.length];
+        click('data-discovery-retry');
         await afterRequest();
 
-        expect([beforeRetry, post.mock.calls.map(([, body]) => body)]).toEqual([
-            {
-                requests: [{ ids: ['un'], action }],
-                toast: [message, 'error', 'Réessayer', 'function'],
-            },
+        expect([beforeRetry, post.mock.calls.map(([, body]) => body), hidden]).toEqual([
+            [true, true, 1],
             [{ ids: ['un'], action }, { ids: ['un'], action }],
+            1,
         ]);
+        expect(window.ScoutMagicToast.show).not.toHaveBeenCalled();
     });
 
-    it.each(['snooze', 'never'])('reports each failed %s once across the dismissal transition', async (action) => {
+    it.each(['snooze', 'never'])('reopens once across the dismissal transition, then says the choice was lost', async (action) => {
         await load(dialog(['un']));
         const message = 'Le choix ne peut pas être enregistré.';
-        const retryMessage = 'Le nouvel essai ne peut pas être enregistré.';
         let respond;
         const post = vi.fn()
-            .mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }))
-            .mockResolvedValueOnce({ ok: false, status: 503, data: { success: false, error: retryMessage } })
-            .mockResolvedValueOnce({ ok: true, status: 200, data: { success: true } });
+            .mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }));
         window.ScoutMagicApi.postJson = post;
         click('data-discovery-' + action);
         await afterRequest();
@@ -465,19 +473,24 @@ describe('help-discovery.js', () => {
         modal.classList.remove('show');
         respond({ ok: false, status: 503, data: { success: false, error: message } });
         await afterRequest();
-        const duringFade = window.ScoutMagicToast.show.mock.calls.map(([text]) => text);
+        const duringFade = [isOpen(), shown];
         modal.dispatchEvent(new Event('hidden.bs.modal'));
         await afterRequest();
-        const afterHidden = window.ScoutMagicToast.show.mock.calls.map(([text]) => text);
-        window.ScoutMagicToast.show.mock.calls.at(-1)?.[1]?.action?.onClick?.();
+        const afterHidden = [isOpen(), shown, errorVisible()];
+
+        // Closed again without retrying: one plain toast, no action, no reopening.
+        dismiss();
         await afterRequest();
-        const afterFailedRetry = window.ScoutMagicToast.show.mock.calls.map(([text]) => text);
-        window.ScoutMagicToast.show.mock.calls.at(-1)?.[1]?.action?.onClick?.();
+        dismiss();
         await afterRequest();
 
-        expect([duringFade, afterHidden, afterFailedRetry, post.mock.calls.map(([, body]) => body.action)]).toEqual([
-            [message], [message], [message, retryMessage], [action, action, action],
+        expect([duringFade, afterHidden, shown, post.mock.calls.length]).toEqual([
+            [false, 1], [true, 2, true], 2, 1,
         ]);
+        expect(window.ScoutMagicToast.show.mock.calls).toEqual([[
+            "Votre choix n'a pas pu être enregistré : ces astuces vous seront proposées à nouveau.",
+            { variant: 'error' },
+        ]]);
     });
 
     it.each(['snooze', 'never'])('keeps failed account-wide %s visible while browsing cards', async (action) => {

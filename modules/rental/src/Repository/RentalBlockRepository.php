@@ -58,12 +58,6 @@ class RentalBlockRepository implements OccupancyProvider
         return (int) $this->pdo->lastInsertId();
     }
 
-    public function updateReason(int $id, ?string $reason): void
-    {
-        $stmt = $this->pdo->prepare('UPDATE rental_blocks SET reason = ? WHERE id = ?');
-        $stmt->execute([$reason, $id]);
-    }
-
     /**
      * Every block of an asset, past ones included — what a calendar gesture
      * is planned against (Availability\BlockDayPlanner), since a gesture may
@@ -211,12 +205,6 @@ class RentalBlockRepository implements OccupancyProvider
         $stmt->execute([...array_values($assetIds), $to, $from]);
 
         return array_map(fn(array $row) => $this->hydrate($row), $stmt->fetchAll(\PDO::FETCH_ASSOC));
-    }
-
-    public function delete(int $id): void
-    {
-        $stmt = $this->pdo->prepare('DELETE FROM rental_blocks WHERE id = ?');
-        $stmt->execute([$id]);
     }
 
     // ── OccupancyProvider ───────────────────────────────────────────────
