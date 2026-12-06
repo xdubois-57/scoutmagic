@@ -100,9 +100,26 @@ class RentalPrivacyRepository
 
     private PrivacyRows $rows;
 
-    public function __construct(\PDO $pdo, EncryptionService $encryption)
+    public function __construct(private readonly \PDO $pdo, EncryptionService $encryption)
     {
         $this->rows = new PrivacyRows($pdo, $encryption);
+    }
+
+    /**
+     * The versions of the site's privacy policy the bookings cite — each
+     * the version its renter took note of (chantier RGPD, IT-06).
+     *
+     * @return list<string>
+     */
+    public function citedPolicyVersions(): array
+    {
+        $statement = $this->pdo->query(
+            'SELECT DISTINCT privacy_version FROM rental_bookings WHERE privacy_version IS NOT NULL'
+        );
+
+        return $statement === false
+            ? []
+            : array_values(array_map('strval', $statement->fetchAll(\PDO::FETCH_COLUMN)));
     }
 
     /**

@@ -244,7 +244,7 @@ class PublicRegistrationControllerTest extends TestCase
             // it. « Non » is the ordinary case and keeps every test below
             // about whatever it was already about.
             'previous_unit_answer' => 'no',
-            'rgpd_accepted' => '1',
+            'policy_acknowledged' => '1',
         ], $overrides);
     }
 

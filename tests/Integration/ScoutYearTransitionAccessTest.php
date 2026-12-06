@@ -706,7 +706,7 @@ class ScoutYearTransitionAccessTest extends TestCase
             new Request('POST', '/login/magic-link', [], [
                 'email' => $email,
                 '_csrf_token' => CsrfGuard::generateToken(),
-                'rgpd_consent' => '1',
+                'policy_acknowledged' => '1',
             ], [], []),
             []
         );

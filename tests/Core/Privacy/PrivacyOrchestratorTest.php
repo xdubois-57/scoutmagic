@@ -35,6 +35,7 @@ use Core\Security\UserAccountRepository;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Tests\Core\Privacy\Fixtures\ChainedReferencesDataProvider;
+use Tests\Core\Privacy\Fixtures\CitingDataProvider;
 use Tests\Core\Privacy\Fixtures\ConsumerDataProvider;
 use Tests\Core\Privacy\Fixtures\EmptyProcessingDeclarations;
 use Tests\Core\Privacy\Fixtures\EndlessReferencesDataProvider;
@@ -46,6 +47,7 @@ use Tests\Core\Privacy\Fixtures\OnceOnlyModuleIdDataProvider;
 use Tests\Core\Privacy\Fixtures\OnceOnlyModuleIdDeclarations;
 use Tests\Core\Privacy\Fixtures\OwnerDataProvider;
 use Tests\Core\Privacy\Fixtures\OwnerProcessingDeclarations;
+use Tests\Core\Privacy\Fixtures\ThrowingCitingDataProvider;
 use Tests\Core\Privacy\Fixtures\ThrowingDataProvider;
 use Tests\Core\Privacy\Fixtures\ThrowingModuleIdDataProvider;
 use Tests\DatabaseTestHelper;
@@ -209,6 +211,53 @@ final class PrivacyOrchestratorTest extends TestCase
             $reasons[$failure->moduleId] = $failure->reason;
         }
         $this->assertSame(['unreadable' => ProviderFailure::UNREADABLE_MANIFEST], $reasons);
+    }
+
+    /**
+     * Chantier RGPD, IT-06: the versions of the privacy policy the modules'
+     * rows cite, each once — and null, « do not know », as soon as one
+     * module could not be asked, so the daily purge deletes no version.
+     */
+    public function testTheVersionsTheModulesCiteAreGatheredOnce(): void
+    {
+        $cited = $this->orchestrator([
+            new ModulePrivacyEntry('citing', 'Location', true, null, CitingDataProvider::class),
+            new ModulePrivacyEntry('owner', 'Propriétaire', true, null, OwnerDataProvider::class),
+        ])->citedPolicyVersions();
+
+        $this->assertNotNull($cited);
+        sort($cited);
+        $this->assertSame(['0123456789ab', 'ba9876543210'], $cited);
+        $this->assertSame([], $this->orchestrator([])->citedPolicyVersions());
+    }
+
+    /** @return array<string, array{class-string}> */
+    public static function modulesThatCannotSay(): array
+    {
+        return [
+            'throws when asked' => [ThrowingCitingDataProvider::class],
+            'does not build' => [ExplodingConstructorDataProvider::class],
+        ];
+    }
+
+    /** @param class-string $class */
+    #[\PHPUnit\Framework\Attributes\DataProvider('modulesThatCannotSay')]
+    public function testAModuleThatCannotSayWhatItCitesMakesTheAnswerUnknown(string $class): void
+    {
+        $this->assertNull($this->orchestrator([
+            new ModulePrivacyEntry('citing', 'Location', true, null, CitingDataProvider::class),
+            new ModulePrivacyEntry('unsure', 'Incertain', true, null, $class),
+        ])->citedPolicyVersions());
+    }
+
+    public function testWithoutAModuleSourceTheCitedVersionsAreUnknown(): void
+    {
+        $orchestrator = new PrivacyOrchestrator(
+            new PrivacyProviderRegistry(null, $this->context, null, new SilentCoreProvider()),
+            $this->context->settings
+        );
+
+        $this->assertNull($orchestrator->citedPolicyVersions());
     }
 
     public function testAContextWithoutAModuleSourceSaysOnlyTheCoreAnswered(): void

@@ -51,7 +51,7 @@ preg_match('/id="csrf-token" value="([^"]+)"/', $html, $m);
 perfRequest(
     $base . '/login/password',
     $jar,
-    json_encode(['_csrf_token' => $m[1] ?? '', 'email' => $email, 'password' => $password, 'rgpd_consent' => true]),
+    json_encode(['_csrf_token' => $m[1] ?? '', 'email' => $email, 'password' => $password, 'policy_acknowledged' => true]),
 );
 
 $pdo = new PDO(

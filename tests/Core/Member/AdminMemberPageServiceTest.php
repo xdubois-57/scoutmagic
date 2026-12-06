@@ -14,6 +14,9 @@ use Core\Member\SectionMembershipRepository;
 use Core\Member\SectionService;
 use Core\Photo\MemberPhotoRepository;
 use Core\Photo\MemberPhotoService;
+use Core\Privacy\Policy\PolicyAcknowledgementRepository;
+use Core\Privacy\Policy\PrivacyPolicyVersion;
+use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
 use Core\Security\EncryptionService;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
@@ -121,7 +124,8 @@ class AdminMemberPageServiceTest extends TestCase
         ?\Core\Module\FormationPathProvider $formation = null,
         ?\Core\Module\MemberCampStayProvider $camps = null,
         ?\Core\Module\MemberDiscussionGroupProvider $groups = null,
-        ?\Core\Member\MemberEmailService $emails = null
+        ?\Core\Member\MemberEmailService $emails = null,
+        ?PolicyAcknowledgementRepository $acknowledgements = null
     ): AdminMemberPageService {
         $hooks = new \Core\Module\HookRegistry();
         if ($payments !== null) {
@@ -149,7 +153,8 @@ class AdminMemberPageServiceTest extends TestCase
             $this->emailRepository,
             new \Core\Member\MemberDocumentService(new \Core\Member\MemberDocumentRepository($this->pdo)),
             $hooks,
-            $emails
+            $emails,
+            $acknowledgements
         );
     }
 
@@ -761,5 +766,83 @@ class AdminMemberPageServiceTest extends TestCase
                 return $this->settled;
             }
         };
+    }
+
+    // ── « Protection des données » (chantier RGPD, IT-06) ────────────────
+
+    /**
+     * @return array{shown: bool, latest: array{version: string, acknowledged_at: \DateTimeImmutable, address: string}|null}
+     */
+    private function policyCard(?PolicyAcknowledgementRepository $acknowledgements): array
+    {
+        return $this->serviceWith(null, null, acknowledgements: $acknowledgements)->buildPageData(
+            $this->memberService->getMemberProfile($this->memberYearId),
+            $this->currentYearId
+        )['policy_acknowledgement'];
+    }
+
+    private function acknowledge(PolicyAcknowledgementRepository $repository, string $email, string $at): string
+    {
+        $version = PrivacyPolicyVersion::of('<p>Politique du ' . $at . '</p>', new \DateTimeImmutable($at));
+        (new PrivacyPolicyVersionRepository($this->pdo))->insert($version);
+        $repository->record(null, $email, $version->version, new \DateTimeImmutable($at));
+
+        return $version->version;
+    }
+
+    public function testThePolicyCardIsNotShownWithoutItsRepository(): void
+    {
+        $this->assertSame(['shown' => false, 'latest' => null], $this->policyCard(null));
+    }
+
+    public function testThePolicyCardSaysNothingWasRecordedForAMemberWhoNeverSignedIn(): void
+    {
+        $this->assertSame(
+            ['shown' => true, 'latest' => null],
+            $this->policyCard(new PolicyAcknowledgementRepository($this->pdo, $this->enc))
+        );
+    }
+
+    /**
+     * The latest acknowledgement across the member's addresses — the Desk
+     * one and the confirmed secondary ones — with its version; never one by
+     * an address the member did not confirm, which may be somebody else's.
+     */
+    public function testThePolicyCardShowsTheLatestAcknowledgementOfTheMembersConfirmedAddresses(): void
+    {
+        $repository = new PolicyAcknowledgementRepository($this->pdo, $this->enc);
+        $this->emailRepository->create($this->memberId, 'margaux@ex.be', 'manual', 'valid', null, null);
+        $this->emailRepository->create($this->memberId, 'voisin@ex.be', 'manual', 'pending', 'h', new \DateTimeImmutable('+1 day'));
+        $this->acknowledge($repository, 'famille@ex.be', '2026-02-01 10:00:00');
+        $secondary = $this->acknowledge($repository, 'Margaux@ex.be', '2026-03-01 10:00:00');
+        $this->acknowledge($repository, 'voisin@ex.be', '2026-04-01 10:00:00');
+        $this->acknowledge($repository, 'quelquun@ailleurs.be', '2026-05-01 10:00:00');
+
+        $card = $this->policyCard($repository);
+
+        $this->assertTrue($card['shown']);
+        $this->assertNotNull($card['latest']);
+        $this->assertSame($secondary, $card['latest']['version']);
+        $this->assertSame('margaux@ex.be', $card['latest']['address']);
+        $this->assertSame('2026-03-01 10:00', $card['latest']['acknowledged_at']->format('Y-m-d H:i'));
+    }
+
+    /** The card's body: the date, the address, and the version linked to its own text. */
+    public function testThePolicyCardLinksToTheVersionRead(): void
+    {
+        $twig = \Tests\TestTwig::create();
+        $html = $twig->render('admin/members/_policy_acknowledgement.html.twig', ['acknowledgement' => [
+            'version' => 'abcdef012345',
+            'acknowledged_at' => new \DateTimeImmutable('2026-03-01 10:00:00'),
+            'address' => 'margaux@ex.be',
+        ]]);
+
+        $this->assertStringContainsString('href="/rgpd/abcdef012345"', $html);
+        $this->assertStringContainsString('01/03/2026', $html);
+        $this->assertStringContainsString('margaux@ex.be', $html);
+        $this->assertStringContainsString(
+            'Aucune prise de connaissance',
+            $twig->render('admin/members/_policy_acknowledgement.html.twig', ['acknowledgement' => null])
+        );
     }
 }

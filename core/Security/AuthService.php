@@ -92,7 +92,7 @@ class AuthService
      * for every address. A host that cannot finish the answer first sends it inside the request
      * and then waits a random half-second to two, for every address alike.
      */
-    public function requestMagicLink(string $email): MagicLinkResult
+    public function requestMagicLink(string $email, ?string $policyVersion = null): MagicLinkResult
     {
         $normalizedEmail = strtolower(trim($email));
         $blindIndex = $this->encryption->blindIndex($normalizedEmail, 'email');
@@ -153,7 +153,11 @@ class AuthService
             $blindIndex,
             $tokenHash,
             $expiresAt,
-            password_hash($matchCode, PASSWORD_DEFAULT)
+            password_hash($matchCode, PASSWORD_DEFAULT),
+            // The version of the privacy policy whose box was ticked travels
+            // with the link until the session opens (chantier RGPD, IT-06).
+            // Only the shape is checked here; AuthController records it.
+            self::policyVersionOrNull($policyVersion)
         );
 
         $this->journalBestEffort(fn() => $this->journalService?->log(
@@ -512,6 +516,25 @@ class AuthService
         // verifyMagicLink() has necessarily run for a confirmed link, so
         // the account exists by now — a plain lookup, never a creation.
         return $this->userRepo->findByBlindIndex($record->emailBlindIndex);
+    }
+
+    /**
+     * The version of the privacy policy whose box was ticked when this link
+     * was asked for (chantier RGPD, IT-06), or null — read when the session
+     * opens, to record the acknowledgement.
+     */
+    public function policyVersionOfLink(int $id): ?string
+    {
+        return $this->magicLinkRepo->findById($id)?->policyVersion;
+    }
+
+    /**
+     * A policy version as Core\Privacy\PrivacyPolicyService writes them —
+     * twelve lowercase hexadecimal characters — or null for anything else.
+     */
+    private static function policyVersionOrNull(?string $version): ?string
+    {
+        return $version !== null && preg_match('/^[0-9a-f]{12}$/', $version) === 1 ? $version : null;
     }
 
     /**

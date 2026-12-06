@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests\Core\Http\Controller;
 
 use Core\Config\ScoutYearService;
-use Core\Config\SettingService;
 use Core\Database\Connection;
 use Core\Http\Controller\PageController;
 use Core\Http\Request;
@@ -22,7 +21,8 @@ use Core\Security\AuthSession;
 use Core\Security\EncryptionService;
 use Core\View\EditableContentRepository;
 use Core\View\EditableContentService;
-use Core\View\RgpdContentService;
+use Core\Privacy\Policy\PrivacyPolicyVersion;
+use Core\Privacy\PrivacyPolicyService;
 use Core\Service\TextNormalizerService;
 use Core\View\SectionRepository;
 use PHPUnit\Framework\TestCase;
@@ -42,8 +42,7 @@ class PageControllerTest extends TestCase
     private Environment $twig;
     private EditableContentService $editableService;
     private SectionRepository $sectionRepo;
-    private SettingService $settingService;
-    private RgpdContentService $rgpdContentService;
+    private PrivacyPolicyService $privacyPolicy;
     private SectionService $sectionService;
     private UnitStaffSectionService $unitStaffSectionService;
     private ScoutYearService $scoutYearService;
@@ -80,23 +79,20 @@ class PageControllerTest extends TestCase
         $unitStaffSectionService = new UnitStaffSectionService(new \Core\Member\Repository\UnitStaffSectionRepository($this->pdo));
         $scoutYearService = new ScoutYearService($this->pdo);
 
-        $settingService = $this->createStub(SettingService::class);
-        $settingService->method('get')->willReturn('default');
-
-        $rgpdContentService = $this->createStub(RgpdContentService::class);
-        $rgpdContentService->method('getDefaultContent')->willReturn('<h2>Protection des données</h2>');
-        $rgpdContentService->method('getDefaultContentLastModified')->willReturn(new \DateTimeImmutable('2026-01-01T00:00:00+00:00'));
+        $privacyPolicy = $this->createStub(PrivacyPolicyService::class);
+        $privacyPolicy->method('current')->willReturn(
+            PrivacyPolicyVersion::of('<h2>Protection des données</h2>', new \DateTimeImmutable('2026-01-01 00:00:00'))
+        );
 
         $this->twig = $twig;
         $this->editableService = $editableService;
         $this->sectionRepo = $sectionRepo;
-        $this->settingService = $settingService;
-        $this->rgpdContentService = $rgpdContentService;
+        $this->privacyPolicy = $privacyPolicy;
         $this->sectionService = $sectionService;
         $this->unitStaffSectionService = $unitStaffSectionService;
         $this->scoutYearService = $scoutYearService;
         $this->controller = new PageController(
-            $twig, $editableService, $sectionRepo, $settingService, $rgpdContentService,
+            $twig, $sectionRepo, $privacyPolicy,
             $sectionService, $unitStaffSectionService, $scoutYearService
         );
     }
@@ -127,7 +123,7 @@ class PageControllerTest extends TestCase
                 return '<p>Message important</p>';
             }
         };
-        $controller = new PageController($this->twig, $this->editableService, $this->sectionRepo, $this->settingService, $this->rgpdContentService, $this->sectionService, $this->unitStaffSectionService, $this->scoutYearService, $this->hooksWith(\Core\Module\HomeBannerProvider::class, $provider));
+        $controller = new PageController($this->twig, $this->sectionRepo, $this->privacyPolicy, $this->sectionService, $this->unitStaffSectionService, $this->scoutYearService, $this->hooksWith(\Core\Module\HomeBannerProvider::class, $provider));
 
         $request = new Request('GET', '/', [], [], [], []);
         $response = $controller->home($request, []);
@@ -491,7 +487,7 @@ class PageControllerTest extends TestCase
         }
 
         return new PageController(
-            $this->twig, $this->editableService, $this->sectionRepo, $this->settingService, $this->rgpdContentService,
+            $this->twig, $this->sectionRepo, $this->privacyPolicy,
             $this->sectionService, $this->unitStaffSectionService, $this->scoutYearService, $registry
         );
     }
@@ -520,7 +516,7 @@ class PageControllerTest extends TestCase
                 return null;
             }
         };
-        $controller = new PageController($this->twig, $this->editableService, $this->sectionRepo, $this->settingService, $this->rgpdContentService, $this->sectionService, $this->unitStaffSectionService, $this->scoutYearService, $this->hooksWith(\Core\Module\HomeBannerProvider::class, $provider));
+        $controller = new PageController($this->twig, $this->sectionRepo, $this->privacyPolicy, $this->sectionService, $this->unitStaffSectionService, $this->scoutYearService, $this->hooksWith(\Core\Module\HomeBannerProvider::class, $provider));
 
         if (session_status() === PHP_SESSION_NONE) {
             session_start();
@@ -541,7 +537,7 @@ class PageControllerTest extends TestCase
                 return null;
             }
         };
-        $controller = new PageController($this->twig, $this->editableService, $this->sectionRepo, $this->settingService, $this->rgpdContentService, $this->sectionService, $this->unitStaffSectionService, $this->scoutYearService, $this->hooksWith(\Core\Module\HomeBannerProvider::class, $provider));
+        $controller = new PageController($this->twig, $this->sectionRepo, $this->privacyPolicy, $this->sectionService, $this->unitStaffSectionService, $this->scoutYearService, $this->hooksWith(\Core\Module\HomeBannerProvider::class, $provider));
 
         $request = new Request('GET', '/', [], [], [], []);
         $response = $controller->home($request, []);
@@ -572,7 +568,7 @@ class PageControllerTest extends TestCase
                 ];
             }
         };
-        $controller = new PageController($this->twig, $this->editableService, $this->sectionRepo, $this->settingService, $this->rgpdContentService, $this->sectionService, $this->unitStaffSectionService, $this->scoutYearService, $this->hooksWith(\Core\Module\HomeNewsProvider::class, $provider));
+        $controller = new PageController($this->twig, $this->sectionRepo, $this->privacyPolicy, $this->sectionService, $this->unitStaffSectionService, $this->scoutYearService, $this->hooksWith(\Core\Module\HomeNewsProvider::class, $provider));
 
         $request = new Request('GET', '/', [], [], [], []);
         $response = $controller->home($request, []);
@@ -600,7 +596,7 @@ class PageControllerTest extends TestCase
                 ]];
             }
         };
-        $controller = new PageController($this->twig, $this->editableService, $this->sectionRepo, $this->settingService, $this->rgpdContentService, $this->sectionService, $this->unitStaffSectionService, $this->scoutYearService, $this->hooksWith(\Core\Module\HomeNewsProvider::class, $provider));
+        $controller = new PageController($this->twig, $this->sectionRepo, $this->privacyPolicy, $this->sectionService, $this->unitStaffSectionService, $this->scoutYearService, $this->hooksWith(\Core\Module\HomeNewsProvider::class, $provider));
 
         $body = $controller->home(new Request('GET', '/', [], [], [], []), [])->getBody();
 
@@ -616,7 +612,7 @@ class PageControllerTest extends TestCase
                 return [];
             }
         };
-        $controller = new PageController($this->twig, $this->editableService, $this->sectionRepo, $this->settingService, $this->rgpdContentService, $this->sectionService, $this->unitStaffSectionService, $this->scoutYearService, $this->hooksWith(\Core\Module\HomeNewsProvider::class, $provider));
+        $controller = new PageController($this->twig, $this->sectionRepo, $this->privacyPolicy, $this->sectionService, $this->unitStaffSectionService, $this->scoutYearService, $this->hooksWith(\Core\Module\HomeNewsProvider::class, $provider));
 
         $request = new Request('GET', '/', [], [], [], []);
         $response = $controller->home($request, []);
@@ -954,7 +950,7 @@ class PageControllerTest extends TestCase
         };
 
         $controller = new PageController(
-            $this->twig, $this->editableService, $this->sectionRepo, $this->settingService, $this->rgpdContentService,
+            $this->twig, $this->sectionRepo, $this->privacyPolicy,
             $this->sectionService, $this->unitStaffSectionService, $this->scoutYearService, $this->hooksWith(\Core\Module\SectionResponsableProvider::class, $provider)
         );
 

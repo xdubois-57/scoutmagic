@@ -114,7 +114,7 @@ class AuthControllerHumanCheckTest extends TestCase
 
         sleep(2);
 
-        $body = array_merge(['email' => 'human@test.com', '_csrf_token' => $token, 'rgpd_consent' => '1'], $fields);
+        $body = array_merge(['email' => 'human@test.com', '_csrf_token' => $token, 'policy_acknowledged' => '1'], $fields);
         $request = new Request('POST', '/login/magic-link', [], $body, [], []);
         $response = $this->controller->requestMagicLink($request, []);
 
@@ -132,7 +132,7 @@ class AuthControllerHumanCheckTest extends TestCase
 
         $this->authService->expects($this->never())->method('requestMagicLink');
 
-        $body = array_merge(['email' => 'bot@test.com', '_csrf_token' => $token, 'rgpd_consent' => '1'], $fields);
+        $body = array_merge(['email' => 'bot@test.com', '_csrf_token' => $token, 'policy_acknowledged' => '1'], $fields);
         $request = new Request('POST', '/login/magic-link', [], $body, [], []);
         $response = $this->controller->requestMagicLink($request, []);
 
@@ -150,7 +150,7 @@ class AuthControllerHumanCheckTest extends TestCase
 
         // No sleep() — submitted the same instant the challenge was
         // rendered, well under the 2-second minimum delay.
-        $body = array_merge(['email' => 'bot@test.com', '_csrf_token' => $token, 'rgpd_consent' => '1'], $fields);
+        $body = array_merge(['email' => 'bot@test.com', '_csrf_token' => $token, 'policy_acknowledged' => '1'], $fields);
         $request = new Request('POST', '/login/magic-link', [], $body, [], []);
         $response = $this->controller->requestMagicLink($request, []);
 
@@ -175,7 +175,7 @@ class AuthControllerHumanCheckTest extends TestCase
             ->willReturn(new MagicLinkResult(true, 42, null));
 
         $send = function (string $email, string $ip) use ($token, $fields): array {
-            $body = array_merge(['email' => $email, '_csrf_token' => $token, 'rgpd_consent' => '1'], $fields);
+            $body = array_merge(['email' => $email, '_csrf_token' => $token, 'policy_acknowledged' => '1'], $fields);
             $request = new Request('POST', '/login/magic-link', [], $body, [], ['REMOTE_ADDR' => $ip]);
 
             return json_decode($this->controller->requestMagicLink($request, [])->getBody(), true);

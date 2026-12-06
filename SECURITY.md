@@ -124,6 +124,19 @@ appliquées, mots de passe et clés gérés par l'unité déployante.
   line. The same holds for a refusal's line, for a rejected assertion's, and for a reconfirmation whose session was
   signed out or renewed meanwhile — `AuthSession::markAuthenticatedNow()` answers that nothing was stamped, and
   nothing is recorded.
+- **The box « J'ai pris connaissance de la politique de protection des données » is recorded at the same door, and
+  never decides it** (chantier RGPD #1672, IT-06, ARCHITECTURE.md §8.7ter). The box is still required by every method
+  (`AuthController::POLICY_FIELD`); its value is the version of the policy the form showed, and that value comes from
+  the client. It is therefore trusted for nothing but itself: `PrivacyPolicyService::acknowledgedVersion()` keeps it
+  only when it has the shape of a version (twelve lowercase hexadecimal characters) **and** names a version actually
+  archived; anything else — a form from before IT-06, a forged string — records the version in force. A stale
+  version is recorded as shown and never refuses a sign-in. For the magic link, the version is fixed when the link is
+  requested (`magic_links.policy_version`, validated the same way) and read back by whichever request collects it, so
+  another browser's poll cannot choose it. The row (`privacy_policy_acknowledgements`) is written by `admit()` after
+  the session is open, best-effort like the journal line above — a failed write reaches the PHP error log and the
+  sign-in stands — and carries the address encrypted with the core's `email` blind index, never in clear. It writes
+  **no journal line**: one per sign-in would drown the journal, and the table is the record. It feeds no list, no
+  reminder and no « late » state; an administrator sees only the latest row of one member, on the member's page.
 - **A registration request never hands a login on a child who was already a member** (issue #1518, audit A3-01,
   High). A request's confirmed secondary addresses become `valid` `member_emails` rows — logins on the child's record
   and health record, and the child's role — when the request is linked to its member (`MigrationService::migrate()`).

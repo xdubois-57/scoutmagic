@@ -44,9 +44,10 @@ final class PrivacyNotice
     public const DOCUMENTATION_PATH = 'docs/privacy/README.md';
 
     /**
-     * Replaced by Core\Http\Controller\PageController::rgpd() with the
-     * date the notice was last changed — still the deployment's date until
-     * IT-06 versions the notice.
+     * Replaced with the date of the version shown
+     * (Core\Privacy\Policy\PrivacyPolicyVersion::renderedHtml(), chantier
+     * RGPD IT-06): the text is hashed with this placeholder still in it, so
+     * a date never makes a new version.
      */
     public const LAST_UPDATED_PLACEHOLDER = '<span id="rgpd-last-updated">Date de publication</span>';
 
@@ -59,7 +60,10 @@ final class PrivacyNotice
         [null, 'Gérer l\'unité : membres, sections, présences',
             'Identité, coordonnées, date de naissance, section, fonction',
             'Intérêt légitime de l\'unité à organiser ses activités'],
-        [null, 'Vous donner accès au site', 'Adresse e-mail, mot de passe ou clé d\'accès', 'Intérêt légitime'],
+        [null, 'Vous donner accès au site',
+            'Adresse e-mail, mot de passe ou clé d\'accès, version de cette politique dont vous avez pris '
+                . 'connaissance',
+            'Intérêt légitime'],
         [null, 'Communiquer avec les familles', 'Adresse e-mail, téléphone',
             'Intérêt légitime ; vous pouvez vous désinscrire des envois groupés'],
         ['registration', 'Traiter une demande d\'inscription', 'Identité de l\'enfant et des parents, coordonnées',
@@ -93,6 +97,7 @@ final class PrivacyNotice
         ['Journal de sécurité', PrivacyProviderRegistry::CORE_MODULE_ID, 'security'],
         ['Liens de connexion', PrivacyProviderRegistry::CORE_MODULE_ID, 'sign_in'],
         ['Sauvegardes', PrivacyProviderRegistry::CORE_MODULE_ID, 'backups'],
+        ['Prises de connaissance de cette politique', PrivacyProviderRegistry::CORE_MODULE_ID, 'privacy_policy'],
     ];
 
     /** @var \Closure(string, ProcessingDeclaration): string */
@@ -346,7 +351,8 @@ final class PrivacyNotice
             . '<a href="' . self::e(self::documentationUrl($this->version)) . '" target="_blank" rel="noopener">'
             . 'la documentation de ScoutMagic sur la protection des données</a>. Ce document décrit le logiciel, '
             . 'pas ce site : seuls les modules et les prestataires cités plus haut y sont utilisés. Cette page est '
-            . 'mise à jour quand nos pratiques changent.</p>';
+            . 'mise à jour quand nos pratiques changent. Les versions précédentes restent consultables tant '
+            . 'qu\'elles sont conservées.</p>';
     }
 
     private function contactLink(): string

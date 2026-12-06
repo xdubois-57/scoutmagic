@@ -478,7 +478,7 @@ class MagicLinkWindowIdentityTest extends TestCase
             new Request('POST', '/login/magic-link', [], [
                 'email' => $email,
                 '_csrf_token' => $csrfToken,
-                'rgpd_consent' => '1',
+                'policy_acknowledged' => '1',
             ], [], []),
             []
         );

@@ -7,6 +7,7 @@ namespace Tests\Modules\SupportDashboard;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Security\EncryptionService;
+use Modules\InboundMail\Api\CandidateMessage;
 use Modules\InboundMail\Api\InboundMailInterface;
 use Modules\SupportDashboard\Mail\SupportMessageConsumer;
 use Modules\SupportDashboard\Repository\SupportInstallationRepository;
@@ -376,6 +377,65 @@ class MailProbeServiceTest extends TestCase
         $this->assertTrue($consumer->wantsRawHeaders());
         $this->assertFalse($consumer->wantsBody());
         $this->assertFalse($consumer->canRead('SMP-ABCDEFGHJK', [], 'superadmin'));
+    }
+
+    /**
+     * Issue #1479: the delay is read through the consumer, from a message
+     * sent at T and picked up at T + 40 minutes — the greylist the probe
+     * exists to reveal. Measured against the sender's `Date:` header it
+     * came out at about a second, whatever the message went through.
+     */
+    public function testAMessageHeldFortyMinutesIsReportedAsFortyMinutes(): void
+    {
+        $service = $this->service(['support@scoutmagic.be']);
+        $issued = $service->issueFor('unite-de-test', 'Bearer ' . $this->secret, true, $this->now(), self::CLIENT_IP);
+        $sentAt = $this->now()->modify('+1 second');
+        $pickedUpAt = $this->now()->modify('+40 minutes');
+
+        $consumer = new SupportMessageConsumer($service, static fn (): \DateTimeImmutable => $pickedUpAt);
+        $result = $consumer->analyze($this->candidate(
+            '[Unité test] Sonde de diagnostic ' . (string) $issued['correlation_key'],
+            $sentAt
+        ));
+
+        $this->assertFalse($result->isEmpty(), 'the probe was claimed');
+        $probe = $service->resultsFor($this->installationRowId())[0];
+        $this->assertSame(40 * 60, $probe['delay_seconds']);
+        $this->assertSame($pickedUpAt->format('Y-m-d H:i:s'), $probe['received_at']);
+    }
+
+    public function testTheSendersDateDoesNotMoveTheRecordedDelay(): void
+    {
+        $service = $this->service(['support@scoutmagic.be']);
+        $issued = $service->issueFor('unite-de-test', 'Bearer ' . $this->secret, true, $this->now(), self::CLIENT_IP);
+        $pickedUpAt = $this->now()->modify('+5 minutes');
+        $consumer = new SupportMessageConsumer($service, static fn (): \DateTimeImmutable => $pickedUpAt);
+
+        // A sender whose clock is hours off, or who writes no sensible
+        // date at all: the pickup instant is the only one that counts.
+        $consumer->analyze($this->candidate(
+            '[Unité test] Sonde de diagnostic ' . (string) $issued['correlation_key'],
+            $this->now()->modify('-3 hours')
+        ));
+
+        $this->assertSame(300, $service->resultsFor($this->installationRowId())[0]['delay_seconds']);
+    }
+
+    private function candidate(string $subject, \DateTimeImmutable $sentAt): CandidateMessage
+    {
+        return new CandidateMessage(
+            1,
+            $subject,
+            'sender@unite.be',
+            null,
+            '<probe@unite.be>',
+            null,
+            [],
+            ['support@scoutmagic.be'],
+            $sentAt,
+            '',
+            ''
+        );
     }
 
     public function testTheJournalEntryCountsTheMailboxesAndNamesNoneOfThem(): void

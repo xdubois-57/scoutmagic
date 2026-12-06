@@ -63,6 +63,7 @@ class AuthServiceTest extends TestCase
                 match_code_hash VARCHAR(255),
                 match_attempts INTEGER NOT NULL DEFAULT 0,
                 collected_at DATETIME,
+                policy_version CHAR(12),
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         ');

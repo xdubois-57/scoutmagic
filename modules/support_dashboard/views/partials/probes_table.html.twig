@@ -119,3 +119,15 @@
         </tbody>
     </table>
 </div>
+{# What the delay measures — said once, under the table. It runs from the
+   issue of the probe to the moment THIS site picks the message up, so it
+   includes the wait for the next pickup: a delay of a few minutes does not
+   necessarily mean an anomaly. Probes received before this rule measured
+   something else (the send, from the sender's Date header, hence almost
+   always a second or two) and cannot be measured again afterwards. #}
+<p class="small text-body-secondary mt-2 mb-0">
+    Le délai court de l'émission à la relève du message par ce site : il comprend l'attente
+    jusqu'à la relève suivante, et quelques minutes ne signalent pas forcément une anomalie. Une sonde reçue
+    avant cette règle affiche un délai trop court (l'heure d'envoi, pas celle d'arrivée) :
+    <strong>émettez une nouvelle sonde</strong> pour une mesure fiable.
+</p>

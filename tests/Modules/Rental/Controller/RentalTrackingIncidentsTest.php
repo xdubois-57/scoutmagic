@@ -156,7 +156,6 @@ class RentalTrackingIncidentsTest extends TestCase
                 $journal
             ),
             new ScoutYearService($this->pdo),
-            $editable,
             new HumanCheckService(
                 $this->encryption,
                 new HumanCheckRateLimitRepository($this->pdo),

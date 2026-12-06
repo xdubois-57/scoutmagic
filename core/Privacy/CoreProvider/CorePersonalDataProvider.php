@@ -44,6 +44,11 @@ use Core\Scheduler\TaskContext;
  * `user_account_photos`) is deleted explicitly instead, its file handed
  * back to be removed after the commit.
  *
+ * The privacy policy (chantier RGPD, IT-06): an address's acknowledgements
+ * are copied and deleted with the address; a version of the policy an
+ * account published stays — people took note of it, a booking may cite
+ * it — and loses its author.
+ *
  * Two things are KEPT, said in the preview with their reason: the Desk
  * import files, each a whole roster that is never edited and goes at its
  * own retention; and the security journal (decision D6), which holds no
@@ -81,6 +86,7 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         'account_files',
         'push_subscription_request_log',
         'security_alert_slots',
+        'privacy_policy_version_authors',
     ];
 
     private const EMAIL_ROWS = [
@@ -88,6 +94,7 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         'password_reset_tokens' => 'Demandes de nouveau mot de passe',
         'mail_bounce_states' => 'État de distribution des e-mails',
         'mail_send_receipts' => 'Date du dernier e-mail envoyé',
+        'privacy_policy_acknowledgements' => 'Prises de connaissance de la politique de protection des données',
     ];
 
     /** The section roster sheets' cache, relative to the storage root. */
@@ -247,6 +254,14 @@ final class CorePersonalDataProvider implements PersonalDataProvider
             new PersonalDataBlock('Dernier e-mail envoyé', array_map(static fn(array $row): array => [
                 'Envoyé le' => $row['last_send_at'],
             ], $this->repository->sendReceipts($emails))),
+            new PersonalDataBlock(
+                'Prises de connaissance de la politique de protection des données',
+                array_map(static fn(array $row): array => [
+                    'Version' => $row['policy_version'],
+                    'Le' => $row['acknowledged_at'],
+                ], $this->repository->policyAcknowledgements($emails)),
+                'Chaque version reste consultable sur la page /rgpd/ suivie de son numéro.'
+            ),
         ];
 
         return new PersonalDataExport($blocks, self::files([
@@ -329,6 +344,13 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                 $accounts
             );
             $lines[] = $this->deleteLine('security_alert_slots', 'Traces des alertes de sécurité envoyées', $accounts);
+            $lines[] = new ErasurePreviewLine(
+                'privacy_policy_version_authors',
+                'Versions de la politique de protection des données publiées depuis le compte : le texte reste, '
+                    . 'son auteur est retiré',
+                ErasureAction::Anonymise,
+                $this->repository->countPolicyVersionsAuthored($accounts)
+            );
             $files = [...$files, ...self::files($accountFiles)];
         }
 
@@ -401,13 +423,16 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         }
         $deleted += $this->deleteIfCovered($plan, 'push_subscription_request_log', $accounts);
         $deleted += $this->deleteIfCovered($plan, 'security_alert_slots', $accounts);
+        $anonymised = $plan->covers('privacy_policy_version_authors')
+            ? $this->repository->anonymisePolicyVersionAuthors($accounts)
+            : 0;
         $deleted += $this->deleteIfCovered($plan, 'user_accounts', $accounts);
 
         foreach (array_keys(self::EMAIL_ROWS) as $kind) {
             $deleted += $this->deleteIfCovered($plan, $kind, $emails);
         }
 
-        return new ErasureResult($deleted, 0, $files);
+        return new ErasureResult($deleted, $anonymised, $files);
     }
 
     /** @return list<PersonalFile> */
