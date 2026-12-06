@@ -1746,7 +1746,17 @@ class PostControllerTest extends TestCase
 
     public function testSeenByIs404ForAPostFromAnotherGroup(): void
     {
-        $otherGroupId = $this->groupService->createSectionGroup('Autre', GroupsTestHelper::createSection($this->pdo, 'ECL', 'Éclaireurs'), $this->currentYearId, $this->moderatorMemberId);
+        // The member reads both groups: the 404 can only come from the
+        // post not belonging to the group in the URL.
+        $year = $this->currentYearId;
+        $eclaireurs = GroupsTestHelper::createSectionAlsoHolding(
+            $this->pdo,
+            'ECL',
+            'Éclaireurs',
+            $this->memberId,
+            $year
+        );
+        $otherGroupId = $this->groupService->createSectionGroup('Autre', $eclaireurs, $year, $this->moderatorMemberId);
         $foreignPostId = GroupsTestHelper::createPostAt($this->pdo, $otherGroupId, 'Ailleurs', '2026-01-10 10:00:00', self::AUTHOR_ACCOUNT, $this->memberId);
 
         $response = $this->controller([$this->memberId])
@@ -1799,7 +1809,17 @@ class PostControllerTest extends TestCase
     {
         // The group in the URL is what was authorised — a post id from
         // elsewhere must not be reachable through it.
-        $otherGroupId = $this->groupService->createSectionGroup('Autre', GroupsTestHelper::createSection($this->pdo, 'ECL', 'Éclaireurs'), $this->currentYearId, $this->moderatorMemberId);
+        // The member reads both groups: the 404 can only come from the
+        // post not belonging to the group in the URL.
+        $year = $this->currentYearId;
+        $eclaireurs = GroupsTestHelper::createSectionAlsoHolding(
+            $this->pdo,
+            'ECL',
+            'Éclaireurs',
+            $this->memberId,
+            $year
+        );
+        $otherGroupId = $this->groupService->createSectionGroup('Autre', $eclaireurs, $year, $this->moderatorMemberId);
         $foreignPostId = GroupsTestHelper::createPostAt($this->pdo, $otherGroupId, 'Ailleurs', '2026-01-01 10:00:00', self::AUTHOR_ACCOUNT, $this->memberId);
         $this->withCsrf([]);
 

@@ -202,7 +202,13 @@ class ReportControllerTest extends GroupsControllerTestCase
     {
         $otherGroupId = $this->groupService->createSectionGroup(
             'Autre',
-            GroupsTestHelper::createSection($this->pdo, 'ECL', 'Éclaireurs'),
+            GroupsTestHelper::createSectionAlsoHolding(
+                $this->pdo,
+                'ECL',
+                'Éclaireurs',
+                $this->memberId,
+                $this->currentYearId
+            ),
             $this->currentYearId,
             $this->moderatorMemberId
         );
@@ -228,7 +234,13 @@ class ReportControllerTest extends GroupsControllerTestCase
     {
         $otherGroupId = $this->groupService->createSectionGroup(
             'Autre',
-            GroupsTestHelper::createSection($this->pdo, 'ECL', 'Éclaireurs'),
+            GroupsTestHelper::createSectionAlsoHolding(
+                $this->pdo,
+                'ECL',
+                'Éclaireurs',
+                $this->memberId,
+                $this->currentYearId
+            ),
             $this->currentYearId,
             $this->moderatorMemberId
         );
