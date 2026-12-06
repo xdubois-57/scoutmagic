@@ -65,19 +65,28 @@ describe('ScoutMagicToast.show()', () => {
         expect(document.querySelectorAll('.toast')).toHaveLength(0);
     });
 
-    it('hands Bootstrap the same 3000 ms when it is loaded', async () => {
+    it('hides a Bootstrap toast after 3000 ms by its own timer, hovered or not', async () => {
+        vi.useFakeTimers();
         const constructed = [];
+        let hidden = 0;
         window.bootstrap = /** @type {any} */ ({
             Toast: class {
                 constructor(element, options) { constructed.push(options); }
                 show() {}
-                hide() {}
+                hide() { hidden += 1; }
             },
         });
         const toast = await loadToast();
-        toast.show('erreur', /** @type {any} */ ({ variant: 'error', delayMs: 8000 }));
+        const element = toast.show('erreur', /** @type {any} */ ({ variant: 'error', delayMs: 8000 }));
 
-        expect(constructed).toEqual([{ delay: 3000, autohide: true }]);
+        // Bootstrap's autohide pauses on hover and focus: it is never used.
+        expect(constructed).toEqual([{ autohide: false }]);
+        element.dispatchEvent(new Event('mouseover', { bubbles: true }));
+        vi.advanceTimersByTime(2999);
+        expect(hidden).toBe(0);
+        vi.advanceTimersByTime(1);
+        expect(hidden).toBe(1);
+        vi.useRealTimers();
     });
 
     it('closes on its button without waiting', async () => {

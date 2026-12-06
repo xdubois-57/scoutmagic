@@ -411,6 +411,10 @@ describe('help-discovery.js', () => {
             { ids: ['un'], action: 'close' }, { ids: ['un'], action: 'close' },
         ]);
         expect(errorVisible()).toBe(false);
+        // Recorded: the reopened dialog goes away, and its closing sends nothing more.
+        expect(isOpen()).toBe(false);
+        await afterRequest();
+        expect(post).toHaveBeenCalledTimes(2);
     });
 
     it('reopens on the pending choice if the reader dismissed before its failure', async () => {

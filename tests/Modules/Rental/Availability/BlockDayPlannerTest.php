@@ -10,9 +10,11 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Days blocked or released on the managed calendar become periods again
- * (#708, IT-07): extended, cut, removed, merged only on the same reason —
- * and changing one's mind with a second gesture (#1657: there is no
- * « Annuler » any more) puts back exactly what was there.
+ * (#708, IT-07): extended, cut, removed, merged only on the same reason.
+ * Changing one's mind with a second gesture (#1657: there is no « Annuler »
+ * any more) puts back what was there while a piece of the period still
+ * holds its reason; a period released whole loses it, and blocking its
+ * days again gives them none.
  */
 class BlockDayPlannerTest extends TestCase
 {

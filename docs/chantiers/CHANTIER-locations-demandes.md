@@ -416,7 +416,7 @@ en a revu trois après usage sur téléphone (ticket #1657) :
   donner ni de période à y supprimer : la grille est le seul endroit où l'on bloque et libère. Les
   routes `/mes-locations/blocage-motif` et `/mes-locations/blocage-supprimer` sont retirées. Les motifs
   déjà donnés restent en base, suivent leurs jours lors des coupures et prolongements, et restent
-  affichés dans l'aperçu du bien.
+  affichés dans l'aperçu du bien ; une période libérée en entier perd le sien.
 
 ### Le gabarit partagé
 

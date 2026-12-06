@@ -218,7 +218,9 @@
             }
             if (action === 'more') {
                 window.location.reload();
-            } else if (action !== 'close') {
+            } else if (action !== 'close' || modal.classList.contains('show')) {
+                // An ordinary close is already closing; the one retried
+                // from the reopened dialog still has the dialog up.
                 hide();
             }
         });

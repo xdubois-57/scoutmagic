@@ -76,21 +76,24 @@
         toast.appendChild(flex);
         ensureContainer().appendChild(toast);
 
+        // The timer is ours, never Bootstrap's autohide: that one stops
+        // while the toast is hovered or focused and starts the full delay
+        // again afterwards, so a toast under the pointer outlived its 3 s.
         var dismiss;
         var Toast = window.bootstrap?.Toast;
         if (Toast) {
-            var instance = new Toast(toast, { delay: DURATION_MS, autohide: true });
+            var instance = new Toast(toast, { autohide: false });
             toast.addEventListener('hidden.bs.toast', function () { toast.remove(); });
             dismiss = function () { instance.hide(); };
             instance.show();
         } else {
-            var timer = setTimeout(function () { toast.remove(); }, DURATION_MS);
-            dismiss = function () {
-                clearTimeout(timer);
-                toast.remove();
-            };
+            dismiss = function () { toast.remove(); };
         }
-        close.addEventListener('click', dismiss);
+        var timer = setTimeout(dismiss, DURATION_MS);
+        close.addEventListener('click', function () {
+            clearTimeout(timer);
+            dismiss();
+        });
 
         return toast;
     }
