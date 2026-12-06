@@ -106,7 +106,8 @@ final class RegistrationRequestValidator
     public const MESSAGE_GENDER = 'Genre invalide.';
     public const MESSAGE_BIRTH_DATE = 'Date de naissance invalide.';
     public const MESSAGE_EMAIL = 'Adresse email invalide.';
-    public const MESSAGE_PRIVACY = 'Merci d\'accepter la politique de confidentialité.';
+    public const MESSAGE_PRIVACY = 'Merci d\'indiquer que vous avez pris connaissance de la politique de protection '
+        . 'des données.';
     public const MESSAGE_PREVIOUS_UNIT_ANSWER =
         'Merci d\'indiquer si cette personne fait ou a fait partie d\'une autre unité Les Scouts.';
     public const MESSAGE_PREVIOUS_UNIT_NAME = 'Merci d\'indiquer de quelle unité il s\'agit.';
@@ -119,13 +120,15 @@ final class RegistrationRequestValidator
      * lengths.
      *
      * @param array<string, ?string> $fields trimmed, optional ones null
-     * @param bool|null $privacyAccepted whether the privacy policy of this
-     *        site was accepted; null when this caller cannot ask (an import)
+     * @param bool|null $policyAcknowledged whether the box « J'ai pris
+     *        connaissance de la politique de protection des données » was
+     *        ticked — an acknowledgement, not a consent (chantier RGPD,
+     *        IT-06); null when this caller cannot ask (an import)
      * @param bool $previousUnitAsked whether the question about a previous
      *        unit was put — then an answer is required
      * @return list<RegistrationRequestViolation>
      */
-    public function violations(array $fields, ?bool $privacyAccepted, bool $previousUnitAsked): array
+    public function violations(array $fields, ?bool $policyAcknowledged, bool $previousUnitAsked): array
     {
         $violations = [];
 
@@ -156,7 +159,7 @@ final class RegistrationRequestValidator
                 : self::invalid('email', self::MESSAGE_EMAIL);
         }
 
-        if ($privacyAccepted === false) {
+        if ($policyAcknowledged === false) {
             $violations[] = self::missing('privacy', self::MESSAGE_PRIVACY);
         }
 

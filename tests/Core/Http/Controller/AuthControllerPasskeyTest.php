@@ -85,7 +85,7 @@ class AuthControllerPasskeyTest extends TestCase
                 'authenticatorData' => self::b64url(hash('sha256', 'localhost', true) . "\x05\x00\x00\x00\x01"),
                 'signature' => self::b64url(random_bytes(64)),
             ],
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ]));
         $_SESSION['webauthn_auth_challenge'] = ['challenge' => base64_encode(random_bytes(32)), 'issued_at' => time()];
 
@@ -113,7 +113,7 @@ class AuthControllerPasskeyTest extends TestCase
                 'authenticatorData' => self::b64url(hash('sha256', 'localhost', true) . "\x05\x00\x00\x00\x01"),
                 'signature' => self::b64url(random_bytes(64)),
             ],
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ];
         $with = static function (array $changes) use ($valid): string {
             return (string) json_encode(array_replace_recursive($valid, $changes));
@@ -159,7 +159,7 @@ class AuthControllerPasskeyTest extends TestCase
                 'authenticatorData' => self::b64url(hash('sha256', 'localhost', true) . "\x05\x00\x00\x00\x01"),
                 'signature' => self::b64url(random_bytes(64)),
             ],
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ]));
 
         $response = $this->controller->passkeyVerify($request, []);
@@ -185,7 +185,7 @@ class AuthControllerPasskeyTest extends TestCase
                 'authenticatorData' => 'dGVzdA',
                 'signature' => 'dGVzdA',
             ],
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ]));
 
         $response = $this->controller->passkeyVerify($request, []);
@@ -238,7 +238,7 @@ class AuthControllerPasskeyTest extends TestCase
 
         $request = new RequestWithInput('POST', '/login/passkey/verify', [], [], [], [], json_encode([
             'id' => 'x',
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ]));
         $data = json_decode($controller->passkeyVerify($request, [])->getBody(), true);
 
@@ -265,7 +265,7 @@ class AuthControllerPasskeyTest extends TestCase
 
         $request = new RequestWithInput('POST', '/login/passkey/verify', [], [], [], [], (string) json_encode([
             'id' => 'x',
-            'rgpd_consent' => true,
+            'policy_acknowledged' => true,
         ]));
         $data = json_decode($controller->passkeyVerify($request, [])->getBody(), true);
 

@@ -15,6 +15,7 @@ use Core\Http\Response;
 use Core\Http\SafeRedirect;
 use Core\Member\TemporaryMemberSession;
 use Core\Notification\NotificationService;
+use Core\Privacy\PrivacyPolicyService;
 use Core\ScoutYear\AuthorizationYearService;
 use Core\ScoutYear\ScoutYearResolver;
 use Core\ScoutYear\ScoutYearSession;
@@ -52,11 +53,23 @@ class AuthController extends AbstractController
     /** Core\Security\HumanCheck form key for the magic-link request form. */
     private const HUMAN_CHECK_FORM_KEY = 'magic_link_request';
 
+    /**
+     * The field of the box « J'ai pris connaissance de la politique de
+     * protection des données » (chantier RGPD, IT-06), on every method. Its
+     * value is the version of the policy the page showed.
+     */
+    public const POLICY_FIELD = 'policy_acknowledged';
+
+    /** The answer to a login submitted without that box ticked. */
+    public const POLICY_NOT_ACKNOWLEDGED = 'Cochez la case pour indiquer que vous avez pris connaissance de la '
+        . 'politique de protection des données.';
+
     private ?PasswordAuthMethod $passwordAuth = null;
     private ?WebAuthnService $webAuthnService = null;
     private ?HumanCheckService $humanCheck = null;
     private ?PasskeyVerifyThrottle $passkeyThrottle = null;
     private ?NotificationService $notificationService = null;
+    private ?PrivacyPolicyService $privacyPolicy = null;
     private string $installationGeneration;
 
     public function __construct(
@@ -111,6 +124,16 @@ class AuthController extends AbstractController
     }
 
     /**
+     * Where the box's version is read and the acknowledgement recorded
+     * when the session opens (chantier RGPD, IT-06). Unset, the box is
+     * still required and nothing is recorded.
+     */
+    public function setPrivacyPolicy(PrivacyPolicyService $privacyPolicy): void
+    {
+        $this->privacyPolicy = $privacyPolicy;
+    }
+
+    /**
      * GET /login — render the login page.
      *
      * `?return=<path>` is where the visitor goes once logged in
@@ -149,6 +172,9 @@ class AuthController extends AbstractController
             // the address already typed — it is the account being confirmed.
             'reauth_notice' => $reauth ? RecentAuthentication::LOGIN_NOTICE : null,
             'prefill_email' => $reauth ? (string) AuthSession::getEmail() : '',
+            // The value of the three boxes: the version this page shows,
+            // which the session records once it opens.
+            'policy_version' => $this->shownPolicyVersion(),
         ]);
     }
 
@@ -165,9 +191,9 @@ class AuthController extends AbstractController
             return $guard;
         }
 
-        if (!$this->hasRgpdConsent($request)) {
-            return $this->json(['success' => false, 'error' => 'Vous devez accepter la politique de protection des '
-                . 'données pour vous connecter.']);
+        $policyShown = $this->acknowledgedPolicy($request);
+        if ($policyShown === null) {
+            return $this->json(['success' => false, 'error' => self::POLICY_NOT_ACKNOWLEDGED]);
         }
 
         // Core\Security\HumanCheck: honeypot, minimum delay, and — since issue
@@ -199,7 +225,11 @@ class AuthController extends AbstractController
             return $this->json(['success' => false, 'error' => 'Veuillez entrer une adresse email valide.']);
         }
 
-        $result = $this->authService->requestMagicLink($email);
+        // The version travels in the link's row until the session opens.
+        $result = $this->authService->requestMagicLink(
+            $email,
+            $this->privacyPolicy?->acknowledgedVersion($policyShown)
+        );
 
         if (!$result->success) {
             return $this->json(['success' => false, 'error' => $result->error]);
@@ -344,7 +374,12 @@ class AuthController extends AbstractController
         }
 
         if ($isRequestingSession) {
-            if (!$this->admit($verified->userAccountId, $verified->email, LoginMethod::MagicLink)) {
+            if (!$this->admit(
+                $verified->userAccountId,
+                $verified->email,
+                LoginMethod::MagicLink,
+                policyShown: $this->linkPolicyVersion($id)
+            )) {
                 return $this->render('auth/verify.html.twig', ['valid' => false, 'not_a_member' => true]);
             }
             // AND THE PENDING LINK IS LEFT ALONE, deliberately. On a phone
@@ -483,7 +518,7 @@ class AuthController extends AbstractController
             )) {
                 return $this->json(['confirmed' => false]);
             }
-            $this->admit($user->id, $user->email, LoginMethod::MagicLink);
+            $this->admit($user->id, $user->email, LoginMethod::MagicLink, policyShown: $this->linkPolicyVersion($id));
         } else {
             // A signed-in session that asked for a link for its OWN account
             // — « confirmez votre identité » (issue #1115) — has just proved
@@ -499,7 +534,13 @@ class AuthController extends AbstractController
             $user = $this->authService->getUserForConfirmedLink($id);
             if ($user !== null && $user->id === AuthSession::getUserAccountId()) {
                 if ($this->authService->collectConfirmedLink($id) !== null) {
-                    $this->admit($user->id, $user->email, LoginMethod::MagicLink, reconfirmation: true);
+                    $this->admit(
+                        $user->id,
+                        $user->email,
+                        LoginMethod::MagicLink,
+                        reconfirmation: true,
+                        policyShown: $this->linkPolicyVersion($id)
+                    );
                 } else {
                     AuthSession::markAuthenticatedNow();
                 }
@@ -536,9 +577,9 @@ class AuthController extends AbstractController
             return $guard;
         }
 
-        if (!$this->hasRgpdConsent($request, $body)) {
-            return $this->json(['success' => false, 'error' => 'Vous devez accepter la politique de protection des '
-                . 'données pour vous connecter.']);
+        $policyShown = $this->acknowledgedPolicy($request, $body);
+        if ($policyShown === null) {
+            return $this->json(['success' => false, 'error' => self::POLICY_NOT_ACKNOWLEDGED]);
         }
 
         $email = trim((string) ($body['email'] ?? ''));
@@ -568,7 +609,7 @@ class AuthController extends AbstractController
 
         $account = $result['account'];
 
-        if (!$this->admit($account->id, $account->email, LoginMethod::Password)) {
+        if (!$this->admit($account->id, $account->email, LoginMethod::Password, policyShown: $policyShown)) {
             return $this->json(['success' => false, 'error' => 'Aucun membre actif n\'est associé à cette adresse '
                 . 'email. Contactez un(e) responsable de l\'unité.']);
         }
@@ -625,9 +666,9 @@ class AuthController extends AbstractController
             return $this->json(['success' => false, 'error' => WebAuthnMalformedRequest::USER_MESSAGE], 400);
         }
 
-        if (!$this->hasRgpdConsent($request, $body)) {
-            return $this->json(['success' => false, 'error' => 'Vous devez accepter la politique de protection des '
-                . 'données pour vous connecter.']);
+        $policyShown = $this->acknowledgedPolicy($request, $body);
+        if ($policyShown === null) {
+            return $this->json(['success' => false, 'error' => self::POLICY_NOT_ACKNOWLEDGED]);
         }
 
         try {
@@ -642,7 +683,7 @@ class AuthController extends AbstractController
             return $this->json(['success' => false, 'error' => 'L\'authentification a échoué.']);
         }
 
-        if (!$this->admit($account->id, $account->email, LoginMethod::Passkey)) {
+        if (!$this->admit($account->id, $account->email, LoginMethod::Passkey, policyShown: $policyShown)) {
             return $this->json(['success' => false, 'error' => 'Aucun membre actif n\'est associé à cette adresse '
                 . 'email. Contactez un(e) responsable de l\'unité.']);
         }
@@ -731,10 +772,21 @@ class AuthController extends AbstractController
      * error page over a session that is in fact open would be worse than a
      * missing line. The refusal's line is best-effort in the same way.
      *
+     * **The acknowledgement of the privacy policy is recorded here too**
+     * (chantier RGPD, IT-06), when the session opens, for every method and
+     * best-effort like the rest: $policyShown is the version the ticked box
+     * carried — through the link's row for a magic link — and a stale one
+     * blocks nothing; it is what the person read, and what is recorded.
+     *
      * @return bool whether access was granted
      */
-    private function admit(int $accountId, string $email, LoginMethod $method, bool $reconfirmation = false): bool
-    {
+    private function admit(
+        int $accountId,
+        string $email,
+        LoginMethod $method,
+        bool $reconfirmation = false,
+        ?string $policyShown = null
+    ): bool {
         if (!$this->isMemberAuthorized($email)) {
             $this->bestEffort(fn() => $this->authService->recordLoginRefused($accountId, $method), 'login refusal');
 
@@ -752,6 +804,10 @@ class AuthController extends AbstractController
         }
 
         $this->bestEffort(fn() => $this->authService->recordLogin($accountId, $method), 'login');
+        $this->bestEffort(
+            fn() => $this->privacyPolicy?->acknowledge($accountId, $email, $policyShown),
+            'privacy policy acknowledgement'
+        );
 
         return true;
     }
@@ -836,17 +892,52 @@ class AuthController extends AbstractController
     }
 
     /**
-     * Module addendum: the RGPD policy checkbox is mandatory on every
-     * login submission, every method. $jsonBody is passed for the two
-     * methods whose payload is raw JSON rather than a form body.
+     * The box « J'ai pris connaissance de la politique de protection des
+     * données » is mandatory on every login submission, every method
+     * (chantier RGPD, IT-06). $jsonBody is passed for the two methods whose
+     * payload is raw JSON rather than a form body.
      *
      * @param array<string, mixed>|null $jsonBody
+     * @return string|null null when the box was not ticked; otherwise what it
+     *         carried — the version the page showed, or, from a page older
+     *         than the versions, any other true value, which
+     *         PrivacyPolicyService::acknowledgedVersion() reads as the
+     *         version in force
      */
-    private function hasRgpdConsent(Request $request, ?array $jsonBody = null): bool
+    private function acknowledgedPolicy(Request $request, ?array $jsonBody = null): ?string
     {
-        $value = $jsonBody !== null ? ($jsonBody['rgpd_consent'] ?? null) : $request->getBody('rgpd_consent');
+        $value = $jsonBody !== null ? ($jsonBody[self::POLICY_FIELD] ?? null) : $request->getBody(self::POLICY_FIELD);
+        if ($value === true || $value === 1) {
+            return '1';
+        }
+        if (!is_string($value)) {
+            return null;
+        }
+        $value = trim($value);
 
-        return $value === true || $value === '1' || $value === 1 || $value === 'true';
+        return $value === '' || $value === '0' || $value === 'false' ? null : $value;
+    }
+
+    /** The version the login page shows, or null when it cannot be read — the box then carries « 1 ». */
+    private function shownPolicyVersion(): ?string
+    {
+        try {
+            return $this->privacyPolicy?->current()->version;
+        } catch (\Throwable $e) {
+            error_log('ScoutMagic: the privacy policy version could not be read (' . $e::class . ').');
+
+            return null;
+        }
+    }
+
+    /** The version that travelled in the magic link's row; null when it cannot be read. */
+    private function linkPolicyVersion(int $id): ?string
+    {
+        try {
+            return $this->authService->policyVersionOfLink($id);
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**

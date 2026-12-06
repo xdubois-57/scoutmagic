@@ -11,6 +11,7 @@ namespace Modules\Rental\Privacy;
 use Core\Config\SettingService;
 use Core\Photo\ImageVariantService;
 use Core\Privacy\BusinessReference;
+use Core\Privacy\CitesPolicyVersions;
 use Core\Privacy\ErasureAction;
 use Core\Privacy\ErasureContext;
 use Core\Privacy\ErasurePlan;
@@ -50,13 +51,16 @@ use Modules\Rental\Service\RentalRetentionService;
  * - an address of the person learned for somebody else's booking is
  *   removed from it; that booking stays.
  *
+ * Its bookings cite a version of the privacy policy
+ * ({@see CitesPolicyVersions}), which the core keeps archived for them.
+ *
  * **As a manager** (a member): the management rights are deleted, and every
  * action recorded under their member or account id — a comment, a block,
  * a validation — keeps its content and loses its author. Those columns have
  * no foreign key, so without this they would point at an id that no longer
  * exists.
  */
-final class RentalPersonalDataProvider implements PersonalDataProvider
+final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPolicyVersions
 {
     private const BOOKINGS = 'bookings';
     private const KEPT_BOOKINGS = 'kept_bookings';
@@ -84,6 +88,15 @@ final class RentalPersonalDataProvider implements PersonalDataProvider
     public function moduleId(): string
     {
         return 'rental';
+    }
+
+    /**
+     * A booking records the version of the privacy policy its renter took
+     * note of: the version stays archived while a booking cites it.
+     */
+    public function citedPolicyVersions(): array
+    {
+        return $this->repository->citedPolicyVersions();
     }
 
     public function export(PrivacySubject $subject): PersonalDataExport

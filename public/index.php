@@ -4536,6 +4536,9 @@ $router->addRoute(
     'public',
     ['label' => 'Protection des données', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_NOTRE_UNITE)]],
 );
+// One archived version of the privacy policy (chantier RGPD, IT-06): public,
+// like the page itself — a version is the text every visitor was shown.
+$router->addRoute('GET', '/rgpd/{version}', PageController::class, 'rgpdVersion', 'public');
 
 // Auth routes
 $router->addRoute('GET', '/login', AuthController::class, 'login', 'public', ['label' => 'Connexion', 'parents' => []]);
@@ -7092,6 +7095,21 @@ if ($llmSubProcessorProvider !== null) {
     $rgpdContentService->addSubProcessorProvider($llmSubProcessorProvider);
 }
 
+// The privacy policy in force, its archived versions and who took note of
+// which (chantier RGPD, IT-06): the one reading of the text /rgpd, the
+// configuration page, the login form and the rental request share. The
+// notice it reads is rendered at request time, after every module block
+// above and below has added its sub-processors.
+$policyAcknowledgementRepository = new \Core\Privacy\Policy\PolicyAcknowledgementRepository($pdo, $encryptionService);
+$privacyPolicyService = new \Core\Privacy\PrivacyPolicyService(
+    $settingService,
+    $editableContentService,
+    $rgpdContentService,
+    new \Core\Privacy\Policy\PrivacyPolicyVersionRepository($pdo),
+    $policyAcknowledgementRepository,
+    $journalService
+);
+
 // Core-hook implementations (the sections page's responsable, the home
 // page's banner/news/activity/payment bands, the member pages' payment,
 // origin and parcours blocks, the offline manifest's staff directory)
@@ -7141,10 +7159,8 @@ $frontController->registerController(
     PageController::class,
     new PageController(
         $twig,
-        $editableContentService,
         $sectionRepository,
-        $settingService,
-        $rgpdContentService,
+        $privacyPolicyService,
         $sectionService,
         $unitStaffSectionService,
         $scoutYearService,
@@ -7201,6 +7217,9 @@ $authController->setPasskeyThrottle(new \Core\Security\PasskeyVerifyThrottle(
     $journalService
 ));
 $authController->setNotificationService($notificationService);
+// The box « J'ai pris connaissance… » carries the version shown; the
+// session records it when it opens (chantier RGPD, IT-06).
+$authController->setPrivacyPolicy($privacyPolicyService);
 $frontController->registerController(AuthController::class, $authController);
 // Tells an account's holder, by e-mail and in-app, whenever a way into
 // their account is added, changed or removed — a password, a passkey, a
@@ -13932,7 +13951,6 @@ if ($isEnabled('rental')) {
             $rentalBookingMailService,
             $rentalManagerService,
             $scoutYearService,
-            $editableContentService,
             $humanCheckService,
             $settingService,
             $rentalOperationsService,
@@ -13961,7 +13979,10 @@ if ($isEnabled('rental')) {
             // The decided incidents, and that one is being assessed (#980).
             stayService: $rentalStayService,
             // Managers who could not be told of a request are said (#1221).
-            journalService: $journalService
+            journalService: $journalService,
+            // The privacy policy the renter takes note of, and its archived
+            // version the booking cites (chantier RGPD, IT-06).
+            privacyPolicy: $privacyPolicyService
         )
     );
 
@@ -14429,7 +14450,9 @@ $frontController->registerController(
             // Which shown address the site has suspended after repeated
             // bounces (issue #1497) — the same service, and so the same
             // proof-of-control rule, as the member's own page.
-            $memberEmailService
+            $memberEmailService,
+            // The « Protection des données » card (chantier RGPD, IT-06).
+            $policyAcknowledgementRepository
         ),
         $memberYearRepo,
         new \Core\Member\MemberNoteService(
@@ -14691,6 +14714,7 @@ $frontController->registerController(
         $settingService,
         $moduleManager,
         $journalService,
+        $privacyPolicyService,
         $rgpdGenerationRunner
     )
 );

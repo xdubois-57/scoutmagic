@@ -72,6 +72,8 @@ final class CoreTaskHandlers
             // members and unused accounts past the configured duration.
             \Core\Privacy\Task\PurgeFormerMembersHandler::TASK_KEY =>
                 \Core\Privacy\Task\PurgeFormerMembersHandler::class,
+            \Core\Privacy\Task\PurgePolicyAcknowledgementsHandler::TASK_KEY =>
+                \Core\Privacy\Task\PurgePolicyAcknowledgementsHandler::class,
             \Core\File\Task\BackfillFilePublicIdsHandler::TASK_KEY =>
                 \Core\File\Task\BackfillFilePublicIdsHandler::class,
             \Core\Help\Assistant\Task\PurgeHelpAssistantHandler::TASK_KEY =>

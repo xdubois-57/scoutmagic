@@ -109,7 +109,7 @@ test.describe('Document reader', () => {
         await expect(page.getByRole('tab', { name: 'Mot de passe' })).toHaveClass(/\bactive\b/);
         await expect(passwordTab).toBeVisible();
         await expect(passwordTab.getByLabel(/^Adresse email(\s*\*)?$/)).toHaveValue('famille.dupont@example.test');
-        await expect(passwordTab.getByRole('checkbox', { name: /J'accepte la politique/ })).not.toBeChecked();
+        await expect(passwordTab.getByRole('checkbox', { name: /J'ai pris connaissance de la politique/ })).not.toBeChecked();
         await expect(passwordTab.getByRole('link', { name: 'politique de protection des données' })).toBeFocused();
         expect(failures).toEqual([]);
     });

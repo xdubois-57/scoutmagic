@@ -58,6 +58,10 @@ class CorePersonalDataRepository
         'password_reset_tokens' => ['password_reset_tokens', ['email_blind_index'], 'email'],
         'mail_bounce_states' => ['mail_bounce_states', ['email_blind_index'], 'email'],
         'mail_send_receipts' => ['mail_send_receipts', ['email_blind_index'], 'email'],
+        // By address, as they are read back (chantier RGPD, IT-06): the
+        // account column is set to NULL by its foreign key when the
+        // account goes, and the address is what the row is about.
+        'privacy_policy_acknowledgements' => ['privacy_policy_acknowledgements', ['email_blind_index'], 'email'],
     ];
 
     /** Shown in a copy for a value that no longer decrypts, rather than failing the whole copy. */
@@ -642,6 +646,69 @@ class CorePersonalDataRepository
             'SELECT last_send_at FROM mail_send_receipts WHERE email_blind_index IN (%s) ORDER BY id',
             $emailIndexes
         ));
+    }
+
+    /**
+     * Which version of the privacy policy these addresses took note of,
+     * and when — never the index nor the address the subject already knows.
+     *
+     * @param list<string> $emailIndexes
+     * @return list<array<string, string>>
+     */
+    public function policyAcknowledgements(array $emailIndexes): array
+    {
+        return array_map(static fn(array $row): array => [
+            'policy_version' => (string) $row['policy_version'],
+            'acknowledged_at' => (string) $row['acknowledged_at'],
+        ], $this->select(
+            'SELECT policy_version, acknowledged_at FROM privacy_policy_acknowledgements
+             WHERE email_blind_index IN (%s) ORDER BY acknowledged_at, id',
+            $emailIndexes
+        ));
+    }
+
+    /**
+     * How many archived versions of the privacy policy these accounts
+     * published — the text the unit wrote or had the AI write
+     * (`privacy_policy_versions.created_by_user_account_id`).
+     *
+     * @param list<int> $accountIds
+     */
+    public function countPolicyVersionsAuthored(array $accountIds): int
+    {
+        if ($accountIds === []) {
+            return 0;
+        }
+        $statement = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM privacy_policy_versions WHERE created_by_user_account_id IN ('
+                . self::placeholders($accountIds) . ')'
+        );
+        $statement->execute($accountIds);
+
+        return (int) $statement->fetchColumn();
+    }
+
+    /**
+     * The versions stay — a person may have taken note of them, and a
+     * booking may cite them —; only their author goes. Written out rather
+     * than left to `fk_privacy_policy_versions_author` so the preview
+     * counts exactly what the erasure does.
+     *
+     * @param list<int> $accountIds
+     * @return int versions anonymised
+     */
+    public function anonymisePolicyVersionAuthors(array $accountIds): int
+    {
+        if ($accountIds === []) {
+            return 0;
+        }
+        $statement = $this->pdo->prepare(
+            'UPDATE privacy_policy_versions SET created_by_user_account_id = NULL WHERE created_by_user_account_id IN ('
+                . self::placeholders($accountIds) . ')'
+        );
+        $statement->execute($accountIds);
+
+        return $statement->rowCount();
     }
 
     /**

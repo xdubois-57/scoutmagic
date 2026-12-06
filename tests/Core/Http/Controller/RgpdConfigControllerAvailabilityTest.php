@@ -9,6 +9,9 @@ use Core\Http\Controller\RgpdConfigController;
 use Core\Http\Request;
 use Core\Journal\JournalService;
 use Core\Module\ModuleManager;
+use Core\Privacy\Policy\PolicyAcknowledgementRepository;
+use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
+use Core\Privacy\PrivacyPolicyService;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\View\EditableContentService;
@@ -56,7 +59,14 @@ class RgpdConfigControllerAvailabilityTest extends TestCase
             $rgpdContentService,
             $settingService,
             $moduleManager,
-            $this->createStub(JournalService::class)
+            $this->createStub(JournalService::class),
+            new PrivacyPolicyService(
+                $settingService,
+                $editableContentService,
+                $rgpdContentService,
+                $this->createStub(PrivacyPolicyVersionRepository::class),
+                $this->createStub(PolicyAcknowledgementRepository::class)
+            )
         );
     }
 

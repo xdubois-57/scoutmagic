@@ -1189,6 +1189,14 @@ function scoutmagicBootstrapScheduler(
         \Core\Privacy\Task\PurgeFormerMembersHandler::REFERENCE,
         new \DateTimeImmutable()
     );
+    // The retention of the privacy policy's acknowledgements and of the
+    // versions nothing cites any more (chantier #1672 IT-06).
+    $schedulerService->seed(
+        'core',
+        \Core\Privacy\Task\PurgePolicyAcknowledgementsHandler::TASK_KEY,
+        \Core\Privacy\Task\PurgePolicyAcknowledgementsHandler::REFERENCE,
+        new \DateTimeImmutable()
+    );
 
     if (in_array('rental', $enabledModuleIds, true)) {
         \Modules\Rental\Task\SendRentalRemindersHandler::bootstrap($schedulerService);

@@ -64,13 +64,22 @@
         return params;
     }
 
-    // --- Mandatory RGPD consent (module addendum) — one checkbox per tab, each inside its own login box. ---
-    function hasRgpdConsent(tab) {
-        var checkbox = /** @type {HTMLInputElement} */ (document.getElementById('rgpd-consent-checkbox-' + tab));
-        var error = document.getElementById('rgpd-consent-error-' + tab);
+    // --- Mandatory acknowledgement of the privacy policy (chantier RGPD, IT-06) — one checkbox per tab,
+    // each inside its own login box. Its value is the version of the policy the page shows: it is sent
+    // as `policy_acknowledged`, and the session records it when it opens. ---
+    function hasAcknowledgedPolicy(tab) {
+        var checkbox = /** @type {HTMLInputElement} */ (document.getElementById('policy-acknowledged-checkbox-' + tab));
+        var error = document.getElementById('policy-acknowledged-error-' + tab);
         var ok = checkbox.checked;
         error.classList.toggle('d-none', ok);
         return ok;
+    }
+
+    // The server reads anything that names no archived version — « 1 » from a page that could not read
+    // it — as the version in force (Core\Privacy\PrivacyPolicyService::acknowledgedVersion()).
+    function acknowledgedPolicyVersion(tab) {
+        var checkbox = /** @type {HTMLInputElement} */ (document.getElementById('policy-acknowledged-checkbox-' + tab));
+        return checkbox.value;
     }
 
     // --- Magic Link ---
@@ -129,7 +138,8 @@
     function magicLinkBody(email) {
         return 'email=' + encodeURIComponent(email)
             + '&_csrf_token=' + encodeURIComponent(getCsrf())
-            + '&rgpd_consent=1' + humanCheckParams();
+            + '&policy_acknowledged=' + encodeURIComponent(acknowledgedPolicyVersion('magic-link'))
+            + humanCheckParams();
     }
 
     function showState(state) {
@@ -152,7 +162,7 @@
         hideError();
         var email = emailInput.value.trim();
 
-        if (!hasRgpdConsent('magic-link')) {
+        if (!hasAcknowledgedPolicy('magic-link')) {
             return;
         }
 
@@ -331,7 +341,7 @@
             errorEl.classList.add('d-none');
             lockoutEl.classList.add('d-none');
 
-            if (!hasRgpdConsent('password')) {
+            if (!hasAcknowledgedPolicy('password')) {
                 return;
             }
 
@@ -345,7 +355,12 @@
                 var res = await fetch('/login/password', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ email: email, password: password, _csrf_token: csrf, rgpd_consent: true })
+                    body: JSON.stringify({
+                        email: email,
+                        password: password,
+                        _csrf_token: csrf,
+                        policy_acknowledged: acknowledgedPolicyVersion('password')
+                    })
                 });
                 var data = await res.json();
 
@@ -442,7 +457,7 @@
             var errorEl = document.getElementById('passkey-error');
             errorEl.classList.add('d-none');
 
-            if (!hasRgpdConsent('passkey')) {
+            if (!hasAcknowledgedPolicy('passkey')) {
                 return;
             }
 
@@ -474,7 +489,7 @@
                                 ? bufferToBase64(assertionResponse.userHandle) : null
                         },
                         type: credential.type,
-                        rgpd_consent: true
+                        policy_acknowledged: acknowledgedPolicyVersion('passkey')
                     })
                 });
                 var result = await verifyRes.json();

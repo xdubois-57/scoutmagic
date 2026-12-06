@@ -294,3 +294,39 @@ final class InvalidProcessingDeclarations implements \Core\Privacy\ProcessingDec
         return null;
     }
 }
+
+/** A module whose rows cite two versions of the privacy policy (IT-06). */
+final class CitingDataProvider extends AbstractSilentDataProvider implements \Core\Privacy\CitesPolicyVersions
+{
+    public function __construct(TaskContext $context)
+    {
+    }
+
+    public function moduleId(): string
+    {
+        return 'citing';
+    }
+
+    public function citedPolicyVersions(): array
+    {
+        return ['0123456789ab', 'ba9876543210', '0123456789ab'];
+    }
+}
+
+/** Builds fine, then throws when asked which versions it cites. */
+final class ThrowingCitingDataProvider extends AbstractSilentDataProvider implements \Core\Privacy\CitesPolicyVersions
+{
+    public function __construct(TaskContext $context)
+    {
+    }
+
+    public function moduleId(): string
+    {
+        return 'unsure';
+    }
+
+    public function citedPolicyVersions(): array
+    {
+        throw new \RuntimeException('the module could not read its bookings');
+    }
+}

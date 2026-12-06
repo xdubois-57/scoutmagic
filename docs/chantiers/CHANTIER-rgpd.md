@@ -831,6 +831,61 @@ les inscriptions ni l'IA ne sont actives. Le journal de sécurité est affiché 
 
 Reprend les IT-01 à IT-03 de l'ancienne roadmap « acceptations », reformulées.
 
+### Résultat (livré)
+
+**Les versions** : table `privacy_policy_versions` (index unique sur `text_hash`, auteur à
+`ON DELETE SET NULL`), `Core\Privacy\Policy\PrivacyPolicyVersion` (le nom est les douze premiers
+caractères du SHA-256 du texte **sans** sa date ; `renderedHtml()` y injecte le `created_at`) et
+`Core\Privacy\PrivacyPolicyService`. `currentHtml()` est la seule lecture du texte en vigueur
+(page `/rgpd`, Configuration › RGPD, location, formulaire de connexion) ; `current()` cherche le hash,
+insère sinon, et sur le doublon (23000) relit la ligne gagnante — un seul journal
+`privacy_policy_version_created` (`version`, `origin` `notice` / `edit` / `ai`, auteur = dernier
+`editable_contents.modified_by` de `rgpd.text`, retiré si le compte a disparu entre-temps).
+`RgpdContentService::getDefaultContentLastModified()` (le `filemtime()`) est supprimé.
+
+**Les pages** : `GET /rgpd` et `GET /rgpd/{version}` (publique, 404 pour un nom mal formé ou
+inconnu) ; seule une version qui n'est plus en vigueur affiche « Cette version n'est plus celle en
+vigueur. » et « Consulter la version actuelle ». La notice dit désormais « Les versions précédentes
+restent consultables. »
+
+**Les cases** : « J'ai pris connaissance de la politique de protection des données » aux trois
+onglets de connexion (valeur = version affichée) et une phrase équivalente sur l'inscription
+publique ; `rgpd_consent` / `hasRgpdConsent()` / `rgpd_accepted` deviennent `policy_acknowledged` /
+`acknowledgedPolicy()` / `$policyAcknowledged`. Les cases restent obligatoires.
+
+**La prise de connaissance** : table `privacy_policy_acknowledgements` (adresse chiffrée, index
+aveugle `email`), écrite par `AuthController::admit()` quand la session s'ouvre, pour les trois
+méthodes, au mieux (un échec va au journal PHP, la connexion tient), sans ligne de journal. La
+version cochée n'est gardée que si elle a la forme d'une version **et** existe ; sinon c'est la
+version en vigueur. Pour le lien par e-mail, elle voyage dans `magic_links.policy_version`. La fiche
+d'un membre a une carte « Protection des données » (dernière prise de connaissance parmi ses
+adresses Desk et ses adresses secondaires confirmées, lien vers `/rgpd/{version}`).
+
+**La location** : `privacyText()` / `privacyVersion()` lisent `PrivacyPolicyService::current()` ; les
+anciennes réservations gardent `e3b0c44298fc`, dit dans le docblock.
+
+**Rétention et effacement** : déclaration `core` / `privacy_policy` (trois ans,
+`PrivacyPolicyService::RETENTION_YEARS`), ligne du tableau de conservation de la notice ; tâche
+quotidienne `Core\Privacy\Task\PurgePolicyAcknowledgementsHandler` (ligne
+`privacy_policy_acknowledgements_purged` avec les deux comptes quand elle a supprimé quelque chose) ;
+une version de plus de trois ans n'est supprimée que si aucune prise de connaissance, aucune
+réservation (`Core\Privacy\CitesPolicyVersions`) ne la cite et qu'elle n'est pas la dernière — et
+aucune si un module n'a pas pu répondre. Le fournisseur du cœur copie et efface les prises de
+connaissance avec l'adresse, et retire l'auteur des versions publiées par un compte effacé.
+
+**Les tests** : `PrivacyPolicyVersionsOnMysqlTest` (course sur l'index unique, auteur disparu, clés
+étrangères, purges, tâche de bout en bout, sur MariaDB), `PrivacyPolicyServiceTest`,
+`RgpdPageTest` (archivage à la lecture, origines, mention de version périmée, 404, routes publiques),
+`LoginJournalTest` (trois méthodes, version périmée, forgée, lien magique, échec d'écriture),
+`LoginPageTest`, `AdminMemberPageServiceTest`, `CorePersonalDataOnMysqlTest`,
+`PrivacyOrchestratorTest`, `RentalPrivacyTest`, `RentalRequestControllerTest`,
+`SchedulerBootstrapTest`, `PrivacyNoticeTest` (deux rendus identiques).
+
+**Lectures retenues** : une valeur de case inconnue (formulaire d'avant l'IT-06) enregistre la version
+en vigueur ; l'inscription publique n'enregistre rien (aucune session ne s'ouvre) ; aucune page ne
+liste les versions, chacune se lit à son adresse ; l'URL de la documentation contient la version
+installée, donc une mise à jour du logiciel crée une nouvelle version de la notice par défaut.
+
 ### À faire
 
 - Table `privacy_policy_versions` : `version CHAR(12)`, `text_hash CHAR(64)` unique,

@@ -20,7 +20,6 @@ use Core\Security\CsrfGuard;
 use Core\Security\HumanCheck\HumanCheckService;
 use Core\Service\DateInput;
 use Core\Service\IntegerInput;
-use Core\View\EditableContentService;
 use Modules\Calendar\Api\IcsFeedBuilderInterface;
 use Modules\Rental\Availability\BookingConstraints;
 use Modules\Rental\Booking\RentalBooking;
@@ -73,7 +72,6 @@ class RentalRequestController extends AbstractController
         private RentalBookingMailService $mailService,
         private RentalManagerService $managerService,
         private ScoutYearService $scoutYearService,
-        private EditableContentService $editableContentService,
         private HumanCheckService $humanCheckService,
         private SettingService $settingService,
         private RentalOperationsService $operationsService,
@@ -128,7 +126,14 @@ class RentalRequestController extends AbstractController
          * (#1221). Null — a controller built without it — leaves that to
          * the server's log.
          */
-        private ?\Core\Journal\JournalService $journalService = null
+        private ?\Core\Journal\JournalService $journalService = null,
+        /**
+         * The site's privacy policy in force (chantier RGPD, IT-06): the
+         * text a renter takes note of, and its archived version, which the
+         * booking cites. Null — a controller built without it — records
+         * the empty text.
+         */
+        private ?\Core\Privacy\PrivacyPolicyService $privacyPolicy = null
     ) {
         parent::__construct($twig);
     }
@@ -945,14 +950,30 @@ class RentalRequestController extends AbstractController
         return $request->getBody($field) !== null;
     }
 
+    /**
+     * The privacy policy the renter took note of: the version in force,
+     * archived on this read if it is new (Core\Privacy\PrivacyPolicyService::
+     * current()), WITHOUT its date — the text the version's hash is taken
+     * on, so the booking's `privacy_hash` is that version's `text_hash`, and
+     * the text stays readable at `/rgpd/{privacy_version}`.
+     *
+     * **The bookings recorded before chantier RGPD IT-06 keep what they
+     * have.** This read an editable key nothing ever wrote, so every one of
+     * them hashed the empty text: `privacy_hash` is the hash of the empty
+     * string and `privacy_version` its first twelve characters, which names
+     * no archived version. Nothing can tell which text those renters were
+     * shown, and nothing here pretends to.
+     */
     private function privacyText(): string
     {
-        return (string) ($this->editableContentService->get('rgpd_content', '') ?? '');
+        return $this->privacyPolicy?->current()->bodyHtml ?? '';
     }
 
+    /** The version {@see privacyText()} is archived under — the same text, so the same hash. */
     private function privacyVersion(): string
     {
-        return substr(RentalBookingService::hashAcceptedText($this->privacyText()), 0, 12);
+        return $this->privacyPolicy?->current()->version
+            ?? substr(RentalBookingService::hashAcceptedText($this->privacyText()), 0, 12);
     }
 
     /** $min for a blank field, the whole number within [$min, $max] otherwise, null for anything else. */

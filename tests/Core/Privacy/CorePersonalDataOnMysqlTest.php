@@ -14,6 +14,9 @@ use Core\Privacy\ErasureContext;
 use Core\Privacy\ErasureOrigin;
 use Core\Privacy\ErasurePlan;
 use Core\Privacy\ErasurePreview;
+use Core\Privacy\Policy\PolicyAcknowledgementRepository;
+use Core\Privacy\Policy\PrivacyPolicyVersion;
+use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
 use Core\Privacy\PrivacySubject;
 use Core\Privacy\PrivacySubjectRepository;
 use Core\Privacy\PrivacySubjectResolver;
@@ -580,6 +583,78 @@ final class CorePersonalDataOnMysqlTest extends TestCase
         $journal = array_values(array_filter($preview->lines, static fn($line) => $line->key === 'security_journal'))[0];
         $this->assertStringContainsString('adresse IP', (string) $journal->reason);
         $this->assertStringNotContainsString('ne mèneront plus à personne', (string) $journal->reason);
+    }
+
+    /**
+     * Chantier RGPD, IT-06: an address's acknowledgements of the privacy
+     * policy are handed over and erased with the address; a version an
+     * account published stays — people took note of it — and loses its
+     * author; nobody else's acknowledgement is touched.
+     */
+    public function testThePolicyAcknowledgementsGoWithTheAddressAndThePublishedVersionsLoseTheirAuthor(): void
+    {
+        $account = $this->account('parent@example.org');
+        $version = PrivacyPolicyVersion::of('<p>Texte de l\'unité</p>', new \DateTimeImmutable('2026-10-01 09:00:00'), $account);
+        (new PrivacyPolicyVersionRepository($this->pdo))->insert($version);
+        $acknowledgements = new PolicyAcknowledgementRepository($this->pdo, $this->encryption);
+        $acknowledgements->record($account, 'Parent@Example.org', $version->version, new \DateTimeImmutable('2026-10-02 08:00:00'));
+        $acknowledgements->record(null, 'other@example.org', $version->version, new \DateTimeImmutable('2026-10-03 08:00:00'));
+        $subject = new PrivacySubject([], [$account], ['parent@example.org']);
+
+        $export = $this->provider()->export($subject);
+        $block = null;
+        foreach ($export->blocks as $candidate) {
+            if ($candidate->title === 'Prises de connaissance de la politique de protection des données') {
+                $block = $candidate;
+            }
+        }
+        $this->assertNotNull($block);
+        $this->assertSame([['Version' => $version->version, 'Le' => '2026-10-02 08:00:00']], $block->records);
+
+        $preview = $this->provider()->erasurePreview($subject, self::context());
+        $this->assertSame(1, self::line($preview, 'privacy_policy_acknowledgements'));
+        $this->assertSame(1, self::line($preview, 'privacy_policy_version_authors'));
+
+        $this->pdo->beginTransaction();
+        $result = $this->provider()->erase($subject, ErasurePlan::approve('core', $preview), self::context());
+        $this->pdo->commit();
+
+        $this->assertSame(1, $result->anonymised);
+        $this->assertSame(0, $this->countWhere('user_accounts', 'id = ?', [$account]));
+        $this->assertSame(1, $this->countWhere(
+            'privacy_policy_versions',
+            'version = ? AND created_by_user_account_id IS NULL',
+            [$version->version]
+        ), 'The text stays, without its author.');
+        $this->assertSame(1, $this->countWhere('privacy_policy_acknowledgements', '1 = ?', [1]), 'Only the other address\'s.');
+        $this->assertSame(0, $this->countWhere(
+            'privacy_policy_acknowledgements',
+            'email_blind_index = ?',
+            [$this->encryption->blindIndex('parent@example.org', 'email')]
+        ));
+    }
+
+    public function testAPlanThatErasesAnAccountButKeepsItNamedAsAPolicyAuthorIsRefused(): void
+    {
+        $account = $this->account('parent@example.org');
+        (new PrivacyPolicyVersionRepository($this->pdo))->insert(
+            PrivacyPolicyVersion::of('<p>Texte</p>', new \DateTimeImmutable('2026-10-01 09:00:00'), $account)
+        );
+        $subject = new PrivacySubject([], [$account], ['parent@example.org']);
+        $preview = $this->provider()->erasurePreview($subject, self::context());
+        $withoutAuthors = new ErasurePlan('core', array_values(array_filter(
+            $preview->lines,
+            static fn($line) => $line->key !== 'privacy_policy_version_authors'
+        )));
+
+        $this->expectException(\LogicException::class);
+
+        try {
+            $this->provider()->erase($subject, $withoutAuthors, self::context());
+        } finally {
+            $this->assertSame(1, $this->countWhere('user_accounts', 'id = ?', [$account]));
+            $this->assertSame(1, $this->countWhere('privacy_policy_versions', 'created_by_user_account_id = ?', [$account]));
+        }
     }
 
     private function provider(): CorePersonalDataProvider

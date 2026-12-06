@@ -15,6 +15,7 @@ use Core\Http\Request;
 use Core\Http\Response;
 use Core\Journal\JournalService;
 use Core\Module\ModuleManager;
+use Core\Privacy\PrivacyPolicyService;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\View\EditableContentService;
@@ -35,6 +36,11 @@ class RgpdConfigController extends AbstractController
         private ModuleManager $moduleManager,
         private JournalService $journalService,
         /**
+         * The one reading of the text in force (chantier RGPD, IT-06):
+         * the page shows what /rgpd publishes, by construction.
+         */
+        private PrivacyPolicyService $privacyPolicy,
+        /**
          * Where the generation actually happens — a scheduled task, not
          * this request. Null on an installation with no scheduler wired,
          * which answers « indisponible » rather than silently going back
@@ -53,16 +59,7 @@ class RgpdConfigController extends AbstractController
     {
         $mode = $this->settingService->get('rgpd_generation_mode', null, 'default');
         $prompt = $this->settingService->get('rgpd_custom_prompt', null, '');
-        $defaultContent = $this->rgpdContentService->getDefaultContent();
-
-        if ($mode === 'default') {
-            $currentContent = $defaultContent;
-        } else {
-            $currentContent = $this->editableContentService->get('rgpd.text', '');
-            if ($currentContent === '') {
-                $currentContent = $defaultContent;
-            }
-        }
+        $currentContent = $this->privacyPolicy->currentHtml();
 
         // Real availability, not just "the module is installed": an enabled
         // llm_connector with no provider configured (or no model on the

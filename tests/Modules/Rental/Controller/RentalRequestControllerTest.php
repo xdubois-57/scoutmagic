@@ -265,7 +265,6 @@ class RentalRequestControllerTest extends TestCase
             $mailService,
             new RentalManagerService($this->managerRepository, $memberService, $journalService),
             $scoutYearService,
-            $this->editableContentService,
             new HumanCheckService(
                 $this->encryption,
                 new HumanCheckRateLimitRepository($this->pdo),
@@ -299,7 +298,9 @@ class RentalRequestControllerTest extends TestCase
                 $this->bookingRepository,
                 \Tests\Modules\Rental\RentalTestHelper::bookingAudit($this->pdo, $this->encryption)
             ),
-            journalService: $journalService
+            journalService: $journalService,
+            // The privacy policy in force, archived on read (chantier RGPD, IT-06).
+            privacyPolicy: $this->privacyPolicy()
         );
 
         if (session_status() === PHP_SESSION_NONE) {
@@ -771,6 +772,44 @@ class RentalRequestControllerTest extends TestCase
     }
 
     // ── What a submission stores ────────────────────────────────────────
+
+    /**
+     * The privacy policy a renter took note of is the version in force
+     * (chantier RGPD, IT-06): archived on read, its version on the booking,
+     * and the booking's hash that version's — taken on the text without its
+     * date, so it stays readable at /rgpd/{version} and proves what was shown.
+     */
+    public function testThePrivacyPolicyTakenNoteOfIsTheArchivedVersionInForce(): void
+    {
+        $this->createAsset();
+
+        $this->submit($this->validBody());
+
+        $booking = $this->bookingRepository->findById(1);
+        $this->assertNotNull($booking);
+        $archived = $this->pdo->query('SELECT version, text_hash FROM privacy_policy_versions')->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $archived);
+        $this->assertSame($archived[0]['version'], $booking->privacyVersion);
+        $this->assertSame($archived[0]['text_hash'], $booking->privacyHash);
+        $this->assertSame(RentalBookingService::hashAcceptedText(self::PRIVACY_POLICY), $booking->privacyHash);
+    }
+
+    private const PRIVACY_POLICY = '<p>La politique de protection des données de l\'unité. '
+        . '<span id="rgpd-last-updated">Date de publication</span></p>';
+
+    private function privacyPolicy(): \Core\Privacy\PrivacyPolicyService
+    {
+        $notice = $this->createStub(\Core\View\RgpdContentService::class);
+        $notice->method('getDefaultContent')->willReturn(self::PRIVACY_POLICY);
+
+        return new \Core\Privacy\PrivacyPolicyService(
+            new \Core\Config\SettingService(new \Core\Config\SettingRepository($this->pdo)),
+            $this->editableContentService,
+            $notice,
+            new \Core\Privacy\Policy\PrivacyPolicyVersionRepository($this->pdo),
+            new \Core\Privacy\Policy\PolicyAcknowledgementRepository($this->pdo, $this->encryption)
+        );
+    }
 
     public function testTheAcceptedConditionsTextIsRecordedAsItWasShown(): void
     {

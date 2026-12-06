@@ -276,13 +276,31 @@ final class PrivacyNoticeTest extends TestCase
         $this->assertStringNotContainsString('1a2b3c4d5e6f', $html);
     }
 
-    public function testTheNoticeKeepsThePublicationDatePlaceholderAndNotTheArchiveSentence(): void
+    /**
+     * The date is the archived version's (chantier RGPD, IT-06): the notice
+     * carries the placeholder, never a date of its own, and says — now that
+     * it is true — that the earlier versions stay readable at /rgpd/{version}.
+     */
+    public function testTheNoticeKeepsThePublicationDatePlaceholderAndTheArchiveSentence(): void
     {
         $html = $this->notice([], [])->render();
 
         $this->assertStringContainsString(PrivacyNotice::LAST_UPDATED_PLACEHOLDER, $html);
-        // IT-06 archives the versions; until then the notice may not say so.
-        $this->assertStringNotContainsString('versions précédentes', $html);
+        $this->assertStringContainsString('Les versions précédentes restent consultables.', self::plainText($html));
+        $this->assertDoesNotMatchRegularExpression('#\d{2}/\d{2}/\d{4}#', $html, 'No date of its own.');
+    }
+
+    /**
+     * Nothing in the notice varies from one rendering to the next — no
+     * date, no token: PrivacyPolicyService archives the text on read, and
+     * a text that changed with every request would make a version each time.
+     */
+    public function testTwoRenderingsAreIdentical(): void
+    {
+        $this->assertSame(
+            $this->notice(self::everyModuleId(), self::everyKindOfProcessor())->render(),
+            $this->notice(self::everyModuleId(), self::everyKindOfProcessor())->render()
+        );
     }
 
     /**

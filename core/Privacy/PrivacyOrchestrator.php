@@ -95,6 +95,37 @@ final class PrivacyOrchestrator
         return $rule->describe(is_scalar($value) ? (string) $value : null);
     }
 
+    /**
+     * Every version of the privacy policy a module's rows cite
+     * ({@see CitesPolicyVersions}) — or null when a module could not be
+     * asked: a provider that failed to build, or one that threw. Null
+     * means « do not know », and a caller deleting the versions nothing
+     * cites then deletes none.
+     *
+     * @return list<string>|null
+     */
+    public function citedPolicyVersions(): ?array
+    {
+        $providers = $this->registry->dataProviders();
+        if ($this->registry->dataFailures() !== []) {
+            return null;
+        }
+
+        $cited = [];
+        foreach ($providers as $provider) {
+            if (!$provider instanceof CitesPolicyVersions) {
+                continue;
+            }
+            try {
+                array_push($cited, ...$provider->citedPolicyVersions());
+            } catch (\Throwable) {
+                return null;
+            }
+        }
+
+        return array_values(array_unique($cited));
+    }
+
     public function export(PrivacySubject $subject): PersonalDataReport
     {
         self::assertSubject($subject);
