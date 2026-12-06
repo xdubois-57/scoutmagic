@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\SupportDashboard\Mail;
 
+use Core\Config\AppClock;
 use Modules\InboundMail\Api\AnalysisResult;
 use Modules\InboundMail\Api\CandidateMessage;
 use Modules\InboundMail\Api\InboundMessage;
@@ -40,7 +41,11 @@ class SupportMessageConsumer implements MessageConsumerInterface, MessageRetenti
 {
     public const CONSUMER_ID = 'support';
 
-    public function __construct(private MailProbeService $probes)
+    /**
+     * @param \Closure():\DateTimeImmutable|null $clock the instant this site
+     *        picks a message up; the application's clock when omitted
+     */
+    public function __construct(private MailProbeService $probes, private ?\Closure $clock = null)
     {
     }
 
@@ -62,14 +67,24 @@ class SupportMessageConsumer implements MessageConsumerInterface, MessageRetenti
         }
 
         // The probe is recorded now, from what the candidate carries: the
-        // arrival time and the subject are all the correlation needs, and
-        // the headers reach the store through the retention preference
-        // below.
+        // subject is all the correlation needs, and the headers reach the
+        // store through the retention preference below.
+        //
+        // **The arrival is the instant this site picks the message up, not
+        // the candidate's `sentAt`.** That one is the `Date:` header the
+        // SENDING installation wrote when it sent, so a delay measured
+        // against it is the gap between issuing the key and sending the
+        // message — about a second, whatever happened in between. A
+        // greylist holding the message for forty minutes was reported as
+        // « reçue en 1 s » (issue #1479), which is the one thing a probe
+        // exists to tell apart. The price is that the delay includes the
+        // wait for the next pickup, which the screen says.
+        $pickedUpAt = $this->clock !== null ? ($this->clock)() : AppClock::now();
         $claimed = $this->probes->claim(
             $message->subject,
             $message->rawHeaders,
-            $message->sentAt,
-            new \DateTimeImmutable(),
+            $pickedUpAt,
+            $pickedUpAt,
             $message->toEmails
         );
 

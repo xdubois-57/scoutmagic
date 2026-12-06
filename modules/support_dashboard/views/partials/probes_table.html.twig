@@ -119,3 +119,16 @@
         </tbody>
     </table>
 </div>
+{# Ce que le délai mesure — dit une fois, sous le tableau. Il court de
+   l'émission à l'instant où CE site relève le message : il comprend donc
+   l'attente jusqu'à la relève suivante, et un délai de quelques minutes
+   n'est pas une anomalie. Les sondes reçues avant cette correction
+   mesuraient autre chose (l'envoi, d'après l'en-tête Date de l'expéditeur,
+   donc presque toujours une ou deux secondes) et ne peuvent pas être
+   remesurées après coup. #}
+<p class="small text-body-secondary mt-2 mb-0">
+    Le délai court de l'émission à la relève du message par ce site : il comprend l'attente
+    jusqu'à la relève suivante, et quelques minutes ne sont pas une anomalie. Une sonde reçue
+    avant cette règle affiche un délai trop court (l'heure d'envoi, pas celle d'arrivée) :
+    <strong>émettez une nouvelle sonde</strong> pour une mesure fiable.
+</p>
