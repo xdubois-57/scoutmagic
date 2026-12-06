@@ -160,6 +160,17 @@ class EditableContentService
 
     /**
      * The role a reserved key requires ({@see RESERVED_KEYS}), or null.
+     *
+     * By the spelling, case folded, and then by the ROW: $key is reserved
+     * when the database finds for it the very row it finds for a reserved
+     * key — the same `WHERE content_key = ?`, so the collation's own
+     * equivalence decides, never a re-parse of it. Comparing the row's
+     * stored spelling with this list instead missed a row stored under a
+     * spelling the collation merely equates with the reserved key
+     * (`prívacy.policy_text`, created by an `admin` before the key was
+     * reserved): the policy reads that row, and its own spelling is in no
+     * list (review of #1715). Two rows cannot hold collation-equal keys —
+     * the unique index — so the same stored spelling is the same row.
      */
     private function reservedRoleFor(string $key): ?string
     {
@@ -168,9 +179,18 @@ class EditableContentService
             return $spelled;
         }
 
-        $storedKey = (string) ($this->findRow($key)['content_key'] ?? '');
+        $row = $this->findRow($key);
+        if ($row === null) {
+            return null;
+        }
+        foreach (self::RESERVED_KEYS as $reservedKey => $role) {
+            $reservedRow = $this->findRow($reservedKey);
+            if ($reservedRow !== null && $reservedRow['content_key'] === $row['content_key']) {
+                return $role;
+            }
+        }
 
-        return self::RESERVED_KEYS[$storedKey] ?? null;
+        return null;
     }
 
     /**

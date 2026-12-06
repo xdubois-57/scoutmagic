@@ -223,6 +223,35 @@ class RgpdGenerationRunnerTest extends TestCase
         $this->assertNull($this->runner()->draft());
     }
 
+    /**
+     * The journal line follows the commit of the draft: a journal that
+     * cannot be written leaves the draft in place, never « failed » over
+     * the only stored copy of it (review of #1715).
+     */
+    public function testAJournalThatCannotBeWrittenLeavesTheStoredDraft(): void
+    {
+        $content = $this->createStub(RgpdContentService::class);
+        $content->method('generateWithAi')->willReturn('<p>Brouillon</p>');
+        $journal = $this->createStub(JournalService::class);
+        $journal->method('log')->willThrowException(new \PDOException('event_log is gone'));
+        $runner = new RgpdGenerationRunner(
+            static fn (): RgpdContentService => $content,
+            $this->settings,
+            $this->scheduler,
+            $journal
+        );
+
+        $previous = ini_set('error_log', '/dev/null');
+        try {
+            $runner->runInBackground('', 7);
+        } finally {
+            ini_set('error_log', $previous === false ? '' : $previous);
+        }
+
+        $this->assertSame('done', $runner->status()['status']);
+        $this->assertSame('<p>Brouillon</p>', $runner->draft()['content'] ?? null);
+    }
+
     public function testNoDraftWhileARunIsInFlight(): void
     {
         $content = $this->createStub(RgpdContentService::class);

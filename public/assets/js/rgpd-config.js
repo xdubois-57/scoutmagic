@@ -14,8 +14,9 @@
 //   (Core\View\RgpdGenerationRunner), so the POST only queues it and the
 //   page polls for the outcome, with an elapsed-seconds ticker. A finished
 //   draft is rendered by the server beside the text in force, so the page
-//   reloads to show it. Nothing is published before « Enregistrer », which
-//   is a plain form under the draft.
+//   reloads to show it — once the editor is closed, never over it. Nothing
+//   is published before « Enregistrer », which is a plain form under the
+//   draft.
 //
 // « Réinitialiser », « Enregistrer » / « Abandonner le brouillon » and
 // « Confirmer la relecture » are plain forms (confirm.js asks the question),
@@ -73,31 +74,30 @@
             var modalEl = document.getElementById('richTextEditorModal');
             var editorContent = document.getElementById('richTextEditorContent');
             var newContent = editorContent.innerHTML;
-            var previousContent = preview.innerHTML;
-            preview.innerHTML = newContent;
-            var modal = window.bootstrap ? window.bootstrap.Modal.getOrCreateInstance(modalEl) : null;
-            if (modal) modal.hide();
 
+            // Nothing is painted before the server answers: the preview
+            // only ever shows what the server sanitised and STORED. The
+            // editor stays open meanwhile, so a refused save loses nothing.
             void api.postJson('/config/rgpd/save', { content: newContent }).then(function (res) {
-                if (res.data?.success === true) {
-                    // Repaint with what the server STORED: the sanitiser
-                    // prunes markup a browser leaves behind (issue #306).
-                    if (typeof res.data.content === 'string') {
-                        preview.innerHTML = res.data.content;
-                    }
-                    // The text is the unit's from now on: the page says
-                    // so, and offers « Réinitialiser ».
-                    reloadPage();
+                if (res.data?.success !== true) {
+                    window.ScoutMagicToast.show(res.data?.error || "Erreur lors de l'enregistrement.", { variant: 'error' });
                     return;
                 }
-                preview.innerHTML = previousContent;
-                window.ScoutMagicToast.show(res.data?.error || "Erreur lors de l'enregistrement.", { variant: 'error' });
+                // Repaint with what the server STORED: the sanitiser
+                // prunes markup a browser leaves behind (issue #306).
+                if (typeof res.data.content === 'string') {
+                    preview.innerHTML = res.data.content;
+                }
+                var modal = window.bootstrap ? window.bootstrap.Modal.getOrCreateInstance(modalEl) : null;
+                if (modal) modal.hide();
+                // Restore the modal's own Save button for whoever opens it next.
+                var defaultSaveBtn = document.getElementById('richTextEditorSave');
+                if (defaultSaveBtn) defaultSaveBtn.style.display = 'inline-block';
+                customSaveBtn.style.display = 'none';
+                // The text is the unit's from now on: the page says
+                // so, and offers « Réinitialiser ».
+                reloadPage();
             });
-
-            // Restore the modal's own Save button for whoever opens it next.
-            var defaultSaveBtn = document.getElementById('richTextEditorSave');
-            if (defaultSaveBtn) defaultSaveBtn.style.display = 'inline-block';
-            customSaveBtn.style.display = 'none';
         });
 
         var defaultSave = document.getElementById('richTextEditorSave');
@@ -146,6 +146,23 @@
         }
     }
 
+    /**
+     * Shows a finished draft — by reloading, since the server renders it —
+     * but never over the editor: a superadmin may be writing in it while
+     * the run finishes, and a reload would throw that away. The reload then
+     * waits for the editor to close (a save reloads by itself).
+     */
+    function reloadWhenNoEditorIsOpen() {
+        var modalEl = document.getElementById('richTextEditorModal');
+        if (!modalEl?.classList.contains('show')) {
+            generateStatus.textContent = 'Brouillon prêt : affichage…';
+            reloadPage();
+            return;
+        }
+        generateStatus.textContent = "Brouillon prêt : il s'affichera à la fermeture de l'éditeur.";
+        modalEl.addEventListener('hidden.bs.modal', reloadPage, { once: true });
+    }
+
     /** How often the page asks whether the background run has finished. */
     var POLL_INTERVAL_MS = 3000;
 
@@ -174,8 +191,7 @@
             stopGenerationTimer();
 
             if (data.status === 'done') {
-                generateStatus.textContent = 'Brouillon prêt : affichage…';
-                reloadPage();
+                reloadWhenNoEditorIsOpen();
                 return undefined;
             }
 

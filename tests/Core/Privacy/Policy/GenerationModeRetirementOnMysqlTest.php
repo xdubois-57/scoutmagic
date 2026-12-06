@@ -159,14 +159,139 @@ final class GenerationModeRetirementOnMysqlTest extends TestCase
     public function testANewerTextWinsOverTheMove(): void
     {
         $this->contents->upsert('rgpd.text', 'rich_text', '<p>Ancien texte</p>', null, $this->account());
-        $this->assertTrue($this->contents->insertIfAbsent(PrivacyPolicyService::STORED_TEXT_KEY, 'rich_text', '<p>Plus récent</p>', null, null));
+        $this->assertTrue($this->contents->insertIfAbsent(PrivacyPolicyService::STORED_TEXT_KEY, 'rich_text', '', null, null));
+        $superadmin = $this->account();
+        AuthSession::login($superadmin, 'super@example.org', 'superadmin');
+        $this->policy()->saveUnitText('<p>Plus récent</p>', PrivacyPolicyVersion::ORIGIN_EDIT, $superadmin);
 
         $outcome = $this->retirement()->run('custom');
 
         $this->assertSame(GenerationModeRetirement::OUTCOME_UNIT_TEXT, $outcome);
         $this->assertSame('<p>Plus récent</p>', $this->contents->findByKey(PrivacyPolicyService::STORED_TEXT_KEY)['content_value'] ?? null);
         $this->assertNull($this->contents->findByKey('rgpd.text'));
-        $this->assertSame([], $this->versions(), 'The old text, never in force again, is not archived.');
+        $this->assertSame(
+            [PrivacyPolicyVersion::versionOf(PrivacyPolicyVersion::hashOf('<p>Plus récent</p>'))],
+            $this->versions(),
+            'The old text, never in force again, is not archived.'
+        );
+    }
+
+    /**
+     * Before IT-07 `privacy.policy_text` was not reserved: an `admin` could
+     * create it through the generic editor, and it had no effect. Found by
+     * the retirement — under the key's own spelling or one the collation
+     * equates with it —, it is no save of the policy and is never published
+     * (review of #1715): the text the installation's mode named takes its
+     * place, under the key's own spelling.
+     *
+     * @return array<string, array{string, ?string, string}>
+     */
+    public static function rowsLeftBeforeTheUpgrade(): array
+    {
+        return [
+            'default, the exact key' => [PrivacyPolicyService::STORED_TEXT_KEY, 'default', ''],
+            'default, an accented key' => ['prívacy.policy_text', 'default', ''],
+            'default, a fullwidth letter' => ["\u{FF50}rivacy.policy_text", 'default', ''],
+            'default, a trailing space' => [PrivacyPolicyService::STORED_TEXT_KEY . ' ', 'default', ''],
+            'a fresh installation, a cased key' => ['Privacy.Policy_Text', null, ''],
+            'custom, the exact key' => [PrivacyPolicyService::STORED_TEXT_KEY, 'custom', '<p>Le texte de l\'unité.</p>'],
+            'ai, an accented key' => ['prívacy.policy_text', 'ai', '<p>Le texte de l\'unité.</p>'],
+        ];
+    }
+
+    #[DataProvider('rowsLeftBeforeTheUpgrade')]
+    public function testARowLeftBeforeTheUpgradeIsNeverPublished(string $key, ?string $mode, string $legacy): void
+    {
+        $admin = $this->account();
+        $this->contents->upsert($key, 'rich_text', '<p>Politique d\'un admin</p>', null, $admin);
+        if ($legacy !== '') {
+            $this->contents->upsert('rgpd.text', 'rich_text', $legacy, null, $this->account());
+        }
+
+        $this->retirement()->run($mode);
+        $this->retirement()->run($mode);
+
+        $row = $this->contents->findByKey(PrivacyPolicyService::STORED_TEXT_KEY);
+        $this->assertSame(
+            [PrivacyPolicyService::STORED_TEXT_KEY, $legacy],
+            [$row['content_key'] ?? null, $row['content_value'] ?? null],
+            'The legacy text, or nothing, under the key\'s own spelling.'
+        );
+        $this->assertSame(1, $this->rows('editable_contents'));
+        $this->assertSame(
+            $legacy === '' ? ['html' => self::NOTICE, 'unitText' => false] : ['html' => $legacy, 'unitText' => true],
+            $this->policy()->currentText()
+        );
+        $this->assertNotContains(
+            PrivacyPolicyVersion::versionOf(PrivacyPolicyVersion::hashOf('<p>Politique d\'un admin</p>')),
+            $this->versions()
+        );
+    }
+
+    /**
+     * A superadmin's save between two passes is archived by its own
+     * transaction, and the late pass keeps it.
+     */
+    public function testASaveBetweenTwoPassesIsKept(): void
+    {
+        $this->contents->upsert(PrivacyPolicyService::STORED_TEXT_KEY, 'rich_text', '<p>Politique d\'un admin</p>', null, $this->account());
+        $this->retirement()->run('default');
+        $superadmin = $this->account();
+        AuthSession::login($superadmin, 'super@example.org', 'superadmin');
+        $this->policy()->saveUnitText('<p>Enregistré par un superadmin</p>', PrivacyPolicyVersion::ORIGIN_EDIT, $superadmin);
+
+        $this->retirement()->run('default');
+
+        $this->assertSame(
+            ['html' => '<p>Enregistré par un superadmin</p>', 'unitText' => true],
+            $this->policy()->currentText()
+        );
+    }
+
+    /**
+     * The conditional rewrite compares the text as bytes: a text written
+     * meanwhile that differs from the one read only by case or accents —
+     * which the collation of `content_value` calls equal — is not replaced.
+     */
+    public function testTheConditionalRewriteYieldsToATextDifferingOnlyByCaseOrAccents(): void
+    {
+        $this->contents->upsert(PrivacyPolicyService::STORED_TEXT_KEY, 'rich_text', '<p>ÉTÉ</p>', null, $this->account());
+        $equal = $this->pdo->prepare('SELECT COUNT(*) FROM editable_contents WHERE content_value = ?');
+        $equal->execute(['<p>ete</p>']);
+        $this->assertSame(1, (int) $equal->fetchColumn(), 'Premise: the collation calls them equal.');
+
+        $this->assertFalse($this->contents->replaceIfUnchanged(PrivacyPolicyService::STORED_TEXT_KEY, '<p>ete</p>', '', null, null));
+        $this->assertSame('<p>ÉTÉ</p>', $this->contents->findByKey(PrivacyPolicyService::STORED_TEXT_KEY)['content_value'] ?? null);
+        $this->assertTrue($this->contents->replaceIfUnchanged(PrivacyPolicyService::STORED_TEXT_KEY, '<p>ÉTÉ</p>', '', null, null));
+        $this->assertSame('', $this->contents->findByKey(PrivacyPolicyService::STORED_TEXT_KEY)['content_value'] ?? null);
+    }
+
+    /**
+     * The AI's last outcome before IT-07 was stored unsanitised — the old
+     * runner only removed the document's wrapper — and was the text it had
+     * just published: it is never offered as a draft (review of #1715).
+     */
+    public function testAnAiOutcomeStoredBeforeTheUpgradeIsNoDraft(): void
+    {
+        $settings = $this->settings();
+        $settings->register(RgpdGenerationRunner::OUTCOME_SETTING_KEY, '', 'text', 'x', 'x', null, null, null, false);
+        $settings->setInternal(
+            RgpdGenerationRunner::OUTCOME_SETTING_KEY,
+            (string) json_encode(['status' => 'done', 'content' => '<p onclick="x()">Ancienne génération</p>'])
+        );
+        $runner = new RgpdGenerationRunner(
+            fn (): RgpdContentService => $this->content(),
+            $settings,
+            new SchedulerService(new SchedulerRepository($this->pdo)),
+            new JournalService(new JournalRepository($this->pdo))
+        );
+        $this->assertNotNull($runner->draft(), 'Premise: such an outcome reads as a draft.');
+
+        $this->retirement()->run('ai');
+
+        $settings->clearCache();
+        $this->assertNull($runner->draft());
+        $this->assertSame('idle', $runner->status()['status']);
     }
 
     /** Interrupted or run twice, it finds what it already did. */
@@ -199,6 +324,86 @@ final class GenerationModeRetirementOnMysqlTest extends TestCase
             'an accent' => ['privacy.pólicy_text'],
             'the old key' => ['rgpd.text'],
         ];
+    }
+
+    /**
+     * The row the policy reads may be stored under a spelling the collation
+     * merely equates with its key — an empty row an `admin` created before
+     * the key was reserved, which the retirement keeps since it publishes
+     * nothing. Written through that very spelling, or another one, it is
+     * still the policy's row, and still refused (review of #1715).
+     *
+     * @return array<string, array{string}>
+     */
+    public static function spellingsOfAnAliasedRow(): array
+    {
+        return [
+            'the stored spelling' => ['prívacy.policy_text'],
+            'the key itself' => [PrivacyPolicyService::STORED_TEXT_KEY],
+            'another accent' => ['privacy.pólicy_text'],
+            'case' => ['PRIVACY.policy_text'],
+            'a trailing space' => [PrivacyPolicyService::STORED_TEXT_KEY . ' '],
+            'a fullwidth letter' => ["\u{FF50}rivacy.policy_text"],
+        ];
+    }
+
+    /**
+     * An empty row left under an alias publishes nothing and is kept, but
+     * the retirement gives it the key's own spelling (review of #1715).
+     *
+     * @return array<string, array{string}>
+     */
+    public static function aliasesOfTheKey(): array
+    {
+        return [
+            'an accent' => ['prívacy.policy_text'],
+            'case' => ['Privacy.Policy_Text'],
+            'a fullwidth letter' => ["\u{FF50}rivacy.policy_text"],
+        ];
+    }
+
+    #[DataProvider('aliasesOfTheKey')]
+    public function testAnEmptyRowUnderAnAliasEndsUnderTheKeysOwnSpelling(string $alias): void
+    {
+        $this->contents->upsert($alias, 'rich_text', '', null, $this->account());
+        $this->assertSame($alias, $this->contents->findByKey(PrivacyPolicyService::STORED_TEXT_KEY)['content_key'] ?? null, 'Premise: the collation equates them.');
+
+        $this->retirement()->run('default');
+
+        $this->assertSame(PrivacyPolicyService::STORED_TEXT_KEY, $this->contents->findByKey(PrivacyPolicyService::STORED_TEXT_KEY)['content_key'] ?? null);
+        $this->assertSame(1, $this->rows('editable_contents'));
+    }
+
+    #[DataProvider('spellingsOfAnAliasedRow')]
+    public function testTheGenericEditorCannotWriteThePolicyStoredUnderAnAlias(string $key): void
+    {
+        // Not through the retirement, which gives the row its own spelling
+        // (below): the service decides by the row whatever spelling holds it.
+        $this->contents->upsert('prívacy.policy_text', 'rich_text', '', null, $this->account());
+        $this->assertSame('prívacy.policy_text', $this->contents->findByKey(PrivacyPolicyService::STORED_TEXT_KEY)['content_key'] ?? null);
+        AuthSession::login(1, 'admin@example.org', 'admin');
+
+        $service = new EditableContentService($this->contents);
+        $this->assertSame('superadmin', $service->roleMinToWrite($key));
+        try {
+            $service->set($key, '<p>Politique d\'un admin</p>', 'rich_text', $this->account());
+            $this->fail('An admin wrote the published privacy policy.');
+        } catch (EditableContentForbiddenException) {
+            // Refused.
+        }
+
+        $this->assertSame(['html' => self::NOTICE, 'unitText' => false], $this->policy()->currentText());
+    }
+
+    /** A key that is no alias of a reserved one stays the endpoint's to decide. */
+    public function testAnOrdinaryKeyIsNotReserved(): void
+    {
+        $this->retirement()->run('default');
+        $this->contents->upsert('home.intro', 'rich_text', '<p>Bienvenue</p>', null, $this->account());
+
+        $service = new EditableContentService($this->contents);
+        $this->assertNull($service->roleMinToWrite('home.intro'));
+        $this->assertNull($service->roleMinToWrite('home.nothing_yet'));
     }
 
     #[DataProvider('spellingsOfTheReservedKey')]
@@ -277,7 +482,8 @@ final class GenerationModeRetirementOnMysqlTest extends TestCase
             new PolicyArchive(
                 new PrivacyPolicyVersionRepository($this->pdo),
                 new JournalService(new JournalRepository($this->pdo))
-            )
+            ),
+            new SettingRepository($this->pdo)
         );
     }
 

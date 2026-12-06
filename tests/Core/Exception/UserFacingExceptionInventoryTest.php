@@ -130,6 +130,7 @@ final class UserFacingExceptionInventoryTest extends TestCase
         \Core\Module\ModuleException::class => 'about fifty English manifest-validation messages, one with a filesystem path',
         \Core\Security\DecryptionException::class => 'English, and describes the shape of the ciphertext',
         \Core\Statistics\StatisticsException::class => 'English, names an unregistered setting key',
+        \Core\View\RgpdDraftChangedException::class => 'English; RgpdConfigController::saveDraft() catches it and writes its own French sentence',
         // Carries structured data instead: the catcher composes the French.
         \Core\ScoutYear\ScoutYearActivationBlockedException::class => 'by design — English, names a year id; the catcher reads getBlockers() and writes its own sentence',
         \Core\ScoutYear\StaffYearActivationBlockedException::class => 'by design — English, names a year id; the catcher reads getBlockers() and writes its own sentence',

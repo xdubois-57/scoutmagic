@@ -503,6 +503,24 @@ class RgpdContentServiceTest extends TestCase
         $this->assertSame(4, RgpdContentService::wordCount('<h2>Vos</h2><p>droits&nbsp;et <strong>recours</strong></p>'));
     }
 
+    /**
+     * Inline markup inside a word leaves one word; a block boundary, or a
+     * line break, separates two (review of #1715).
+     */
+    public function testInlineMarkupSplitsNoWordAndBlocksDo(): void
+    {
+        $this->assertSame(
+            [1, 2, 3, 2, 2],
+            [
+                RgpdContentService::wordCount('<p>Con<strong>fi</strong>dentialité</p>'),
+                RgpdContentService::wordCount('<p>Vos <a href="/rgpd">dr<em>oi</em>ts</a></p>'),
+                RgpdContentService::wordCount('<h2>Titre</h2><p>un</p><ul><li>deux</li></ul>'),
+                RgpdContentService::wordCount('ligne<br>suivante'),
+                RgpdContentService::wordCount('<td>a</td><td>b</td>'),
+            ]
+        );
+    }
+
     // ── IT-07: the facts a unit's text is reviewed against ──────────────
 
     public function testTheFactsFingerprintIsStableAndFollowsTheModulesTheSubProcessorsAndTheDelegate(): void
@@ -520,6 +538,16 @@ class RgpdContentServiceTest extends TestCase
             }
         }), 'A sub-processor engaged is a change.');
         $this->assertNotSame($none, $this->fingerprint([], dpo: 'dpo@example.org'), 'A delegate designated is a change.');
+        $this->assertNotSame(
+            $this->fingerprint([], dpo: 'dpo@example.org'),
+            $this->fingerprint([], dpo: 'autre-dpo@example.org'),
+            'A delegate replaced by another is a change.'
+        );
+        $this->assertSame(
+            $this->fingerprint([], dpo: 'dpo@example.org'),
+            $this->fingerprint([], dpo: "  dpo@example.org\n"),
+            'Surrounding whitespace is no change of delegate.'
+        );
     }
 
     /**

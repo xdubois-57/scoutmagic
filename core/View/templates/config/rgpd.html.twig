@@ -34,6 +34,19 @@
                     <i class="bi bi-arrow-counterclockwise"></i> Réinitialiser
                 </button>
             </form>
+            {# The living notice, read-only: what a review compares the unit's
+               text with. Rendered here only; nothing publishes it. #}
+            {% if notice_content %}
+            <details class="mt-3" id="rgpd-notice-preview">
+                <summary>Voir la notice remplie par le site (non publiée)</summary>
+                <p class="small text-body-secondary mt-2 mb-2">
+                    Ce que le site publierait aujourd'hui à la place de votre texte. Lecture seule : rien n'est modifié.
+                </p>
+                <div class="rich-text border rounded p-3">
+                    {{ notice_content|raw }}
+                </div>
+            </details>
+            {% endif %}
         {% else %}
             <p class="mb-2"><span class="badge text-bg-success">Notice remplie par le site</span></p>
             <p class="mb-0">
@@ -47,9 +60,9 @@
 <div class="alert alert-info" role="status" id="rgpd-review">
     <i class="bi bi-info-circle-fill me-2"></i>
     {% if review_reason == 'facts_changed' %}
-        <strong>Les faits ont changé depuis l'enregistrement de votre texte.</strong> Un module, un prestataire ou une durée de conservation n'est plus ce qu'il était. Le site ne modifie jamais votre texte : relisez-le face à la notice remplie par le site, corrigez-le avec « Modifier » si besoin.
+        <strong>Les faits ont changé depuis l'enregistrement de votre texte.</strong> Un module, un prestataire ou une durée de conservation n'est plus ce qu'il était. Le site ne modifie jamais votre texte : relisez-le face à la notice remplie par le site (« Voir la notice remplie par le site », plus haut), corrigez-le avec « Modifier » si besoin.
     {% else %}
-        <strong>Le site ne sait pas sur quels faits votre texte repose.</strong> Il a été enregistré sans que le site ait pu les noter — avant la nouvelle notice, ou un jour où un module ne répondait pas : relisez-le face à la notice remplie par le site, corrigez-le avec « Modifier » si besoin.
+        <strong>Le site ne sait pas sur quels faits votre texte repose.</strong> Il a été enregistré sans que le site ait pu les noter — avant la nouvelle notice, ou un jour où un module ne répondait pas : relisez-le face à la notice remplie par le site (« Voir la notice remplie par le site », plus haut), corrigez-le avec « Modifier » si besoin.
     {% endif %}
     <form method="post" action="/config/rgpd/review" class="mt-2">
         {{ csrf_field()|raw }}

@@ -171,4 +171,30 @@ final class ConstraintViolation
             default => false,
         };
     }
+
+    /**
+     * Whether $e is a foreign key refusing a row whose referenced row does
+     * not exist — 1452 on MySQL and MariaDB, SQLite's 19 with its
+     * « FOREIGN KEY constraint failed » message — and nothing else: not a
+     * duplicate, not a NOT NULL, and above all not a deadlock or a lock
+     * wait timeout, after which the engine may already have rolled the
+     * whole transaction back and a retry would run outside it.
+     *
+     * For the insert that retries without the reference which went between
+     * its read and its write (Core\Privacy\Policy\PolicyArchive).
+     */
+    public static function isMissingReference(\PDOException $e): bool
+    {
+        $errorInfo = is_array($e->errorInfo) ? $e->errorInfo : [];
+
+        if (($errorInfo[0] ?? null) !== '23000') {
+            return false;
+        }
+
+        return match ($errorInfo[1] ?? null) {
+            1452 => true,
+            19 => str_starts_with((string) ($errorInfo[2] ?? ''), 'FOREIGN KEY constraint failed'),
+            default => false,
+        };
+    }
 }

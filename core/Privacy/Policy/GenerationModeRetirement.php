@@ -8,8 +8,10 @@ declare(strict_types=1);
 
 namespace Core\Privacy\Policy;
 
+use Core\Config\SettingRepository;
 use Core\Privacy\PrivacyPolicyService;
 use Core\View\EditableContentRepository;
+use Core\View\RgpdGenerationRunner;
 
 /**
  * The one-time move from the three generation modes to one document
@@ -29,6 +31,12 @@ use Core\View\EditableContentRepository;
  *   installation's `rgpd.text` was never published (the old page wrote a
  *   copy of the default content there on every switch to « Par défaut »)
  *   and must not become so now;
+ * - a row the new key already had before the upgrade — an `admin` could
+ *   create it through the generic editor while the key was not reserved,
+ *   and it then had no effect — is never published: its text is replaced
+ *   by the one above unless a legitimate writer left it there
+ *   ({@see neutralisePreexistingRow()});
+ * - an AI outcome stored before the upgrade, unsanitised, is cleared;
  * - in every case `rgpd.text` goes.
  *
  * **Why a new key rather than the old one rewritten in place.** The move
@@ -36,7 +44,8 @@ use Core\View\EditableContentRepository;
  * text on the new page at that very moment. Writing the new key only when
  * it has no row ({@see EditableContentRepository::insertIfAbsent()}) lets
  * the unique index decide: whatever a newer writer put there wins,
- * untouched, and the old key is never published again whatever the order.
+ * untouched — a concurrent pass, or a save on the new page, which archives
+ * its text —, and the old key is never published again whatever the order.
  * The new key always has a row afterwards, which is what lets
  * EditableContentService reserve it to superadmins whatever spelling the
  * generic editing endpoints are sent.
@@ -59,7 +68,8 @@ final class GenerationModeRetirement
 
     public function __construct(
         private readonly EditableContentRepository $contents,
-        private readonly PolicyArchive $archive
+        private readonly PolicyArchive $archive,
+        private readonly SettingRepository $settings
     ) {
     }
 
@@ -77,18 +87,21 @@ final class GenerationModeRetirement
             'ai' => PrivacyPolicyVersion::ORIGIN_AI,
             default => null,
         };
+        $moving = $origin !== null && trim($text) !== '';
+        // What the new key must hold once this has run: the unit's text, or
+        // nothing — the living notice.
+        $target = $moving ? $text : '';
+        $author = $moving && isset($legacy['modified_by']) && (int) $legacy['modified_by'] > 0
+            ? (int) $legacy['modified_by']
+            : null;
+        $modifiedAt = $moving && is_string($legacy['modified_at'] ?? null) ? $legacy['modified_at'] : null;
 
-        if ($origin !== null && trim($text) !== '') {
-            $author = isset($legacy['modified_by']) && (int) $legacy['modified_by'] > 0
-                ? (int) $legacy['modified_by']
-                : null;
-            $this->contents->insertIfAbsent(
-                PrivacyPolicyService::STORED_TEXT_KEY,
-                'rich_text',
-                $text,
-                is_string($legacy['modified_at'] ?? null) ? $legacy['modified_at'] : null,
-                $author
-            );
+        $key = PrivacyPolicyService::STORED_TEXT_KEY;
+        if (!$this->contents->insertIfAbsent($key, 'rich_text', $target, $modifiedAt, $author)) {
+            $this->neutralisePreexistingRow($target, $modifiedAt, $author);
+        }
+
+        if ($moving) {
             // Archived whenever the new key holds this very text — also on
             // a second pass, after an interruption between the two writes.
             $moved = $this->contents->findByKey(PrivacyPolicyService::STORED_TEXT_KEY);
@@ -98,9 +111,13 @@ final class GenerationModeRetirement
                     $this->archive->announce($archived['version'], $origin);
                 }
             }
-        } else {
-            $this->contents->insertIfAbsent(PrivacyPolicyService::STORED_TEXT_KEY, 'rich_text', '', null, null);
         }
+
+        // A draft the AI wrote before IT-07 was stored unsanitised — the
+        // old runner only stripped the document's wrapper — and was the
+        // text it had just published. It is neither a draft nor safe to
+        // render as one now.
+        $this->settings->updateValue(null, RgpdGenerationRunner::OUTCOME_SETTING_KEY, '');
 
         $this->contents->delete(self::LEGACY_TEXT_KEY);
 
@@ -109,5 +126,43 @@ final class GenerationModeRetirement
         return trim((string) ($inForce['content_value'] ?? '')) !== ''
             ? self::OUTCOME_UNIT_TEXT
             : self::OUTCOME_NOTICE;
+    }
+
+    /**
+     * The new key already had a row when this pass tried to create it.
+     * Either a concurrent pass or a save on the new page put it there —
+     * and both are kept —, or it predates the upgrade: before IT-07 the key
+     * was not reserved, an `admin` could create it through the generic
+     * editor, and it had no effect. Published now, it would be a text no
+     * superadmin ever saved as the policy.
+     *
+     * They are told apart by what every legitimate writer leaves behind:
+     * a concurrent pass writes the same $target, and a save on the new page
+     * archives its text as a version in the same transaction
+     * (PrivacyPolicyService::saveUnitText()). A non-empty text that is
+     * neither is replaced by $target — one conditional write on its exact
+     * bytes, which yields to any save landing in between. Kept or
+     * replaced, the row takes the key's own spelling, whatever spelling
+     * the collation equated with it (case, accents, trailing spaces,
+     * fullwidth forms).
+     */
+    private function neutralisePreexistingRow(string $target, ?string $modifiedAt, ?int $author): void
+    {
+        $row = $this->contents->findByKey(PrivacyPolicyService::STORED_TEXT_KEY);
+        if ($row === null) {
+            return;
+        }
+        if ($row['content_key'] !== PrivacyPolicyService::STORED_TEXT_KEY) {
+            // Kept or not, the row is the policy's from now on: under the
+            // key's own spelling.
+            $this->contents->canonicaliseKey(PrivacyPolicyService::STORED_TEXT_KEY);
+        }
+        $value = (string) ($row['content_value'] ?? '');
+        if ($value === $target || trim($value) === '' || $this->archive->isArchived($value)) {
+            return;
+        }
+
+        $key = PrivacyPolicyService::STORED_TEXT_KEY;
+        $this->contents->replaceIfUnchanged($key, $value, $target, $modifiedAt, $author);
     }
 }

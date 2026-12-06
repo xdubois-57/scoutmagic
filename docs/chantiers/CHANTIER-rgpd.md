@@ -1032,6 +1032,19 @@ l'unité change de clé (`privacy.policy_text`) pour que la reprise soit sans co
 réécrire le texte ; un brouillon s'enregistre tel quel et se modifie ensuite avec « Modifier » ; le
 plafond du brouillon est celui de la notice.
 
+**Revue de #1715** : la réservation de la clé se décide par la ligne que la base renvoie (la même
+que pour la clé réservée, quelle que soit l'orthographe qui la porte : accent, casse, forme pleine
+chasse, espace final) ; la reprise ne publie jamais une ligne `privacy.policy_text` antérieure à la mise
+à jour (un texte non vide, ni celui que le mode désignait ni une version archivée, est remplacé par
+compare-and-swap sur ses octets, et la ligne prend l'orthographe de la clé) et vide le dernier résultat
+de l'IA d'avant IT-07, non nettoyé ; l'empreinte des faits porte l'identité du délégué (hachée) — sans
+coût, aucune empreinte n'ayant encore été enregistrée par une version publiée ; la page montre la notice
+vivante en lecture seule sous un texte de l'unité ; une relecture refusée faute de faits lisibles le
+dit ; un journal en échec après l'enregistrement du brouillon ne le transforme plus en échec ; le
+compare-and-swap des réglages compare des octets ; l'archivage ne réessaie sans auteur que sur le refus
+de la clé étrangère et relit la version gagnante par une lecture verrouillante ; seul le refus du
+brouillon (`RgpdDraftChangedException`) est présenté comme un brouillon changé.
+
 ### Journal
 
 - `core` / `rgpd_content_updated` (`origin` : `edit` ou `ai`), `rgpd_content_reset`,

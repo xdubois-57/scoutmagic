@@ -11,6 +11,7 @@ namespace Tests\Core\Http\Controller;
 use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\Http\Controller\RgpdConfigController;
+use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Journal\JournalService;
 use Core\Module\ModuleManager;
@@ -191,6 +192,66 @@ final class RgpdConfigSaveTest extends TestCase
         $this->assertNotNull($this->runner()->draft(), 'The newer draft is still on the page.');
     }
 
+    /**
+     * The draft consumed by another save between the page's read and this
+     * transaction: the compare-and-swap refuses inside it, nothing is
+     * written, and the page says the draft changed.
+     */
+    public function testADraftConsumedMeanwhileIsRefusedInsideTheTransaction(): void
+    {
+        $this->propose('<p>Brouillon</p>');
+        $shown = $this->runner()->draft();
+        $this->assertNotNull($shown);
+        $runner = new class (
+            static fn (): RgpdContentService => throw new \LogicException('not generating'),
+            new SettingService(new SettingRepository($this->pdo)),
+            new SchedulerService(new SchedulerRepository($this->pdo)),
+            $this->createStub(JournalService::class)
+        ) extends RgpdGenerationRunner {
+            public function consumeDraft(string $token): bool
+            {
+                return false;
+            }
+        };
+        FlashMessage::get();
+
+        $this->controller(runner: $runner)
+            ->saveDraft($this->formRequest('/config/rgpd/draft/save', ['draft_token' => $shown['token']]), []);
+
+        $this->assertNull($this->storedText());
+        $this->assertSame([], $this->versions());
+        $this->assertSame([], $this->journal);
+        $this->assertSame('error', FlashMessage::get()['type'] ?? null);
+    }
+
+    /**
+     * A database failure while the draft is published is no « changed
+     * meanwhile »: it reaches the caller, as in save(), and writes nothing
+     * (review of #1715).
+     */
+    public function testADatabaseFailureWhilePublishingTheDraftIsNotToldAsAChangedDraft(): void
+    {
+        $this->propose('<p>Brouillon</p>');
+        $shown = $this->runner()->draft();
+        $this->assertNotNull($shown);
+        $versions = $this->createStub(PrivacyPolicyVersionRepository::class);
+        $versions->method('findByHash')->willReturn(null);
+        $versions->method('insert')->willThrowException(new \PDOException('disque plein'));
+        FlashMessage::get();
+
+        try {
+            $this->controller($versions)
+                ->saveDraft($this->formRequest('/config/rgpd/draft/save', ['draft_token' => $shown['token']]), []);
+            $this->fail('The failed write reaches the caller.');
+        } catch (\PDOException $e) {
+            $this->assertSame('disque plein', $e->getMessage());
+        }
+
+        $this->assertNull($this->storedText());
+        $this->assertNull(FlashMessage::get());
+        $this->assertNotNull($this->runner()->draft(), 'The draft is still there.');
+    }
+
     public function testAForgedRequestDoesNotPublishTheDraft(): void
     {
         $this->propose('<p>Brouillon</p>');
@@ -240,11 +301,45 @@ final class RgpdConfigSaveTest extends TestCase
 
     public function testThereIsNothingToReviewUnderTheLivingNotice(): void
     {
+        FlashMessage::get();
         $this->controller()->review($this->formRequest('/config/rgpd/review'), []);
 
         $this->settings->clearCache();
         $this->assertSame('', $this->settings->get(PrivacyPolicyService::REVIEWED_FACTS_SETTING));
         $this->assertSame([], $this->journal);
+        $this->assertSame(
+            ['type' => 'warning', 'message' => 'Il n\'y a rien à relire : la notice remplie par le site suit les faits d\'elle-même.'],
+            FlashMessage::get()
+        );
+    }
+
+    /**
+     * Facts that cannot be read whole while the unit's text is in force:
+     * nothing is recorded, and the page says the review is not done and
+     * the unit's text still published — never that the notice is (review
+     * of #1715).
+     */
+    public function testAReviewAgainstUnreadableFactsIsNotRecordedAndSaysSo(): void
+    {
+        $this->controller()->save($this->saveRequest('<p>Notre texte.</p>'), []);
+        $this->settings->setInternal(PrivacyPolicyService::REVIEWED_FACTS_SETTING, str_repeat('0', 64));
+        $this->journal = [];
+        FlashMessage::get();
+
+        $this->controller(facts: null)->review($this->formRequest('/config/rgpd/review'), []);
+
+        $this->settings->clearCache();
+        $this->assertSame(str_repeat('0', 64), $this->settings->get(PrivacyPolicyService::REVIEWED_FACTS_SETTING));
+        $this->assertSame([], $this->journal);
+        $this->assertSame('<p>Notre texte.</p>', $this->storedText());
+        $this->assertSame(
+            [
+                'type' => 'warning',
+                'message' => 'La relecture n\'est pas enregistrée : le site ne parvient pas à lire tous les faits déclarés '
+                    . 'pour l\'instant (un module ne répond pas). Le texte de l\'unité reste publié. Réessayez plus tard.',
+            ],
+            FlashMessage::get()
+        );
     }
 
     private function propose(string $html): void
@@ -268,11 +363,13 @@ final class RgpdConfigSaveTest extends TestCase
 
     private function controller(
         ?PrivacyPolicyVersionRepository $versions = null,
-        ?EditableContentService $editable = null
+        ?EditableContentService $editable = null,
+        ?string $facts = 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+        ?RgpdGenerationRunner $runner = null
     ): RgpdConfigController {
         $content = $this->createStub(RgpdContentService::class);
         $content->method('getDefaultContent')->willReturn('<h2>Notice</h2>');
-        $content->method('factsFingerprint')->willReturn(str_repeat('f', 64));
+        $content->method('factsFingerprint')->willReturn($facts);
         $journal = $this->createStub(JournalService::class);
         $journal->method('log')->willReturnCallback(
             function (string $category, string $type, string $level, string $description, array $context = []): void {
@@ -294,7 +391,7 @@ final class RgpdConfigSaveTest extends TestCase
                 $this->createStub(PolicyAcknowledgementRepository::class),
                 $journal
             ),
-            $this->runner()
+            $runner ?? $this->runner()
         );
     }
 

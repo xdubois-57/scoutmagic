@@ -58,7 +58,7 @@ class RgpdGenerationRunner
     /** When the current run was queued, as a UNIX timestamp. '0' = none. */
     private const RUNNING_SETTING_KEY = 'rgpd_generation_started_at';
     /** The last run's outcome, as JSON — what the polling endpoint reads. */
-    private const OUTCOME_SETTING_KEY = 'rgpd_generation_last_outcome';
+    public const OUTCOME_SETTING_KEY = 'rgpd_generation_last_outcome';
     /** The instructions of the last run, shown again in the prompt field. */
     public const PROMPT_SETTING_KEY = 'rgpd_custom_prompt';
 
@@ -249,18 +249,27 @@ class RgpdGenerationRunner
                 $this->settingService->setInternal(self::PROMPT_SETTING_KEY, $prompt);
                 $this->storeOutcome(['status' => 'done', 'content' => $content]);
             });
-            $this->journalService->log(
-                'core',
-                'rgpd_content_generated',
-                'info',
-                'Brouillon de politique RGPD proposé par l\'IA, en attente de relecture',
-                [
-                    'prompt_length' => strlen($prompt),
-                    'words' => $words,
-                    'over_ceiling' => $words > RgpdContentService::DRAFT_WORD_CEILING,
-                ],
-                $userAccountId
-            );
+            // The draft is committed by now: a journal that cannot be
+            // written must not turn it into a failure, which would replace
+            // the only stored copy of it with « Échec de génération ».
+            try {
+                $this->journalService->log(
+                    'core',
+                    'rgpd_content_generated',
+                    'info',
+                    'Brouillon de politique RGPD proposé par l\'IA, en attente de relecture',
+                    [
+                        'prompt_length' => strlen($prompt),
+                        'words' => $words,
+                        'over_ceiling' => $words > RgpdContentService::DRAFT_WORD_CEILING,
+                    ],
+                    $userAccountId
+                );
+            } catch (\Throwable $journalFailure) {
+                error_log(
+                    'ScoutMagic: RGPD draft stored without its journal line (' . $journalFailure::class . ').'
+                );
+            }
         } catch (\Throwable $e) {
             $this->storeOutcome([
                 'status' => 'failed',

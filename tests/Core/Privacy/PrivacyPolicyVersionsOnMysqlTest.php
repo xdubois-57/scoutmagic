@@ -19,6 +19,7 @@ use Core\Mail\MailService;
 use Core\Privacy\ModulePrivacyEntry;
 use Core\Privacy\ModulePrivacySource;
 use Core\Privacy\Policy\PolicyAcknowledgementRepository;
+use Core\Privacy\Policy\PolicyArchive;
 use Core\Privacy\Policy\PrivacyPolicyVersion;
 use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
 use Core\Privacy\PrivacyPolicyService;
@@ -106,6 +107,56 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
         $this->assertEquals($winner->createdAt, $current->createdAt, 'The winner\'s row, not the loser\'s candidate.');
         $this->assertSame(1, $this->rows('privacy_policy_versions'));
         $this->assertSame(0, $this->journalLines('privacy_policy_version_created'), 'The loser wrote no line.');
+    }
+
+    /**
+     * The same race inside the save's transaction, as « Enregistrer » runs
+     * it: the loser's look-up fixed a REPEATABLE READ snapshot in which the
+     * winner's row does not exist, so a plain read after the refused insert
+     * would find nothing and fail the save. The read after the refusal is a
+     * locking one, and sees the row committed meanwhile.
+     */
+    public function testTheLoserInsideATransactionReadsTheRowCommittedAfterItsSnapshot(): void
+    {
+        $other = $this->secondConnection();
+        $winner = PrivacyPolicyVersion::of(self::NOTICE, new \DateTimeImmutable('2026-01-15 08:00:00', AppClock::zone()));
+        $versions = new class ($this->pdo, static function () use ($other, $winner): void {
+            (new PrivacyPolicyVersionRepository($other))->insert($winner);
+        }) extends PrivacyPolicyVersionRepository {
+            private bool $missed = false;
+
+            public function __construct(\PDO $pdo, private readonly \Closure $meanwhile)
+            {
+                parent::__construct($pdo);
+            }
+
+            public function findByHash(string $textHash): ?PrivacyPolicyVersion
+            {
+                // A real read: it is what fixes the snapshot.
+                $found = parent::findByHash($textHash);
+                if (!$this->missed) {
+                    $this->missed = true;
+                    ($this->meanwhile)();
+                }
+
+                return $found;
+            }
+        };
+
+        $this->pdo->beginTransaction();
+        try {
+            $archived = (new PolicyArchive($versions))->archive(self::NOTICE, null);
+            $this->assertNull(
+                $versions->findByHash($winner->textHash),
+                'Premise: a plain read in this transaction still does not see the winner\'s row.'
+            );
+        } finally {
+            $this->pdo->rollBack();
+        }
+
+        $this->assertFalse($archived['created']);
+        $this->assertSame($winner->version, $archived['version']->version);
+        $this->assertEquals($winner->createdAt, $archived['version']->createdAt, 'The winner\'s row.');
     }
 
     public function testTwoRequestsInTurnArchiveTheTextOnceAndJournalItOnce(): void

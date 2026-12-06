@@ -35,11 +35,11 @@ voulez pouvoir y revenir.
 
 ## Quand le site change sous votre texte
 
-Un module activé, un prestataire ajouté, une durée de conservation
-modifiée : la notice suit, votre texte non. Un point d'attention « La
-politique de protection des données est à revoir » vous le signale, et
-un encadré sur cette page. Corrigez le texte avec « Modifier », ou, s'il
-reste exact, « Confirmer la relecture ».
+Un module activé, un prestataire ajouté, un autre délégué : la notice
+suit, votre texte non. Un point d'attention « La politique de protection
+des données est à revoir » vous le signale. « Voir la notice remplie par
+le site » l'affiche pour comparer, sans la publier. Corrigez le texte
+avec « Modifier », ou, s'il reste exact, « Confirmer la relecture ».
 
 ## Personnaliser avec l'IA
 

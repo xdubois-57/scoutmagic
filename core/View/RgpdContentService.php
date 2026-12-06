@@ -108,7 +108,7 @@ class RgpdContentService
      * A fingerprint of the facts the notice is built from — the active
      * modules with what each declares (data, recipients, legal bases and
      * the duration in force), the sub-processors engaged and where they
-     * process, and whether a delegate is designated — or null when they
+     * process, and the delegate designated, if any — or null when they
      * cannot be read whole: a module whose declarations failed would
      * otherwise read as a change.
      *
@@ -152,7 +152,12 @@ class RgpdContentService
         return hash('sha256', (string) json_encode([
             'modules' => $modules,
             'processors' => $processors,
-            'dpo' => trim((string) $this->settingService->get(self::DPO_SETTING)) !== '',
+            // Who, not only whether: a delegate replaced by another is a
+            // change the unit's text has to follow. Hashed on its own, so
+            // the contact never appears in what is hashed next to it.
+            'dpo' => ($dpo = trim((string) $this->settingService->get(self::DPO_SETTING))) === ''
+                ? ''
+                : hash('sha256', $dpo),
         ]));
     }
 
@@ -163,7 +168,15 @@ class RgpdContentService
      */
     public static function wordCount(string $html): int
     {
-        $text = trim(html_entity_decode(strip_tags(str_replace('<', ' <', $html)), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        // A block boundary separates words; inline markup does not:
+        // `Con<strong>fi</strong>dentialité` is one word to a reader.
+        $blocks = (string) preg_replace(
+            '#<(?:br|hr|/?(?:p|div|h[1-6]|ul|ol|li|dl|dt|dd|table|thead|tbody|tfoot|tr|td|th|caption|blockquote|pre|'
+                . 'section|article|header|footer|nav|aside|figure|figcaption|address|details|summary))\\b[^>]*>#i',
+            ' ',
+            $html
+        );
+        $text = trim(html_entity_decode(strip_tags($blocks), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
 
         return $text === '' ? 0 : count(preg_split('/\s+/u', $text) ?: []);
     }

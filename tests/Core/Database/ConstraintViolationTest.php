@@ -175,5 +175,40 @@ class ConstraintViolationTest extends TestCase
             'no driver code' => ['23000', null, 'boom', false],
         ];
     }
+
+    /**
+     * A foreign key refusing a reference that does not resolve, on each
+     * engine — and never a deadlock or a lock wait, after which a retry
+     * would run outside a transaction the engine already rolled back.
+     */
+    #[DataProvider('missingReferenceVerdicts')]
+    public function testIsMissingReferenceRecognisesOnlyAForeignKeyRefusal(
+        string $sqlstate,
+        ?int $driverCode,
+        string $message,
+        bool $expected
+    ): void {
+        $this->assertSame(
+            $expected,
+            ConstraintViolation::isMissingReference($this->pdoException($sqlstate, $driverCode, $message))
+        );
+    }
+
+    /**
+     * @return array<string, array{string, ?int, string, bool}>
+     */
+    public static function missingReferenceVerdicts(): array
+    {
+        return [
+            'MySQL foreign key' => ['23000', 1452, 'Cannot add or update a child row', true],
+            'SQLite foreign key' => ['23000', 19, 'FOREIGN KEY constraint failed', true],
+            'MySQL duplicate entry' => ['23000', 1062, "Duplicate entry '1' for key 'uniq'", false],
+            'MySQL parent row still referenced' => ['23000', 1451, 'Cannot delete or update a parent row', false],
+            'SQLite unique index' => ['23000', 19, 'UNIQUE constraint failed: t.a', false],
+            'a deadlock' => ['40001', 1213, 'Deadlock found when trying to get lock', false],
+            'a lock wait timeout' => ['HY000', 1205, 'Lock wait timeout exceeded', false],
+            'no driver code' => ['23000', null, 'boom', false],
+        ];
+    }
 }
 

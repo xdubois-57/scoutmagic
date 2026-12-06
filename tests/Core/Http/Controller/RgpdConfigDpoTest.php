@@ -23,6 +23,7 @@ use Core\View\EditableContentService;
 use Core\View\RgpdContentService;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Tests\TestTwig;
 use Twig\Environment;
 use Twig\Loader\ArrayLoader;
 
@@ -168,6 +169,40 @@ final class RgpdConfigDpoTest extends TestCase
         $this->assertStringContainsString($unitText ? 'TEXTE_UNITE' : 'NOTICE_VIVANTE', $body);
     }
 
+    /**
+     * Under a unit's text the page shows the living notice read-only, for
+     * the review that asks to compare the two — and the text in force stays
+     * the unit's (review of #1715). Under the notice there is nothing to
+     * compare.
+     */
+    public function testUnderTheUnitsTextThePageShowsTheLivingNoticeReadOnly(): void
+    {
+        $body = $this->controller('<p>Notre texte</p>', twig: TestTwig::create())
+            ->index(new Request('GET', '/config/rgpd', [], [], [], []), [])
+            ->getBody();
+
+        $this->assertMatchesRegularExpression(
+            '#id="rgpd-current-text"[^>]*>\s*<p>Notre texte</p>\s*</div>#',
+            $body,
+            'The text in force is the unit\'s.'
+        );
+        $this->assertMatchesRegularExpression(
+            '#<details[^>]*id="rgpd-notice-preview"[^>]*>\s*<summary>Voir la notice remplie par le site \(non publiée\)</summary>'
+                . '.*?<h2>Notice</h2>\s*</div>\s*</details>#s',
+            $body
+        );
+    }
+
+    public function testUnderTheLivingNoticeThereIsNoSecondCopyOfIt(): void
+    {
+        $body = $this->controller('', twig: TestTwig::create())
+            ->index(new Request('GET', '/config/rgpd', [], [], [], []), [])
+            ->getBody();
+
+        $this->assertStringNotContainsString('rgpd-notice-preview', $body);
+        $this->assertSame(1, substr_count($body, '<h2>Notice</h2>'));
+    }
+
     public function testThePageShowsTheSavedDelegate(): void
     {
         $body = $this->controller('', 'Jeanne Dupont')
@@ -179,7 +214,7 @@ final class RgpdConfigDpoTest extends TestCase
 
     // ── Helpers ─────────────────────────────────────────────────────────
 
-    private function controller(string $stored = '', string $dpo = ''): RgpdConfigController
+    private function controller(string $stored = '', string $dpo = '', ?Environment $twig = null): RgpdConfigController
     {
         $settings = $this->createStub(SettingService::class);
         $settings->method('get')->willReturnCallback(
@@ -200,7 +235,7 @@ final class RgpdConfigDpoTest extends TestCase
         $content = $this->createStub(RgpdContentService::class);
         $content->method('getDefaultContent')->willReturn('<h2>Notice</h2>');
 
-        $twig = new Environment(new ArrayLoader([
+        $twig ??= new Environment(new ArrayLoader([
             'config/rgpd.html.twig' => '{{ unit_text ? "TEXTE_UNITE" : "NOTICE_VIVANTE" }} DPO={{ dpo_contact }}',
         ]));
 

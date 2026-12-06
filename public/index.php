@@ -2723,7 +2723,8 @@ if ($settingService->get('rgpd_generation_mode_retired') !== '1') {
         new \Core\Privacy\Policy\PolicyArchive(
             new \Core\Privacy\Policy\PrivacyPolicyVersionRepository($pdo),
             $journalService
-        )
+        ),
+        $settingRepo
     ))->run(is_string($legacyRgpdMode) ? $legacyRgpdMode : null);
     $settingRepo->deleteCoreSettings(['rgpd_generation_mode']);
     $settingRepo->updateValue(null, 'rgpd_generation_mode_retired', '1');

@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Privacy\Policy;
 
 use Core\Config\AppClock;
+use Core\Database\ConstraintViolation;
 use Core\Journal\JournalService;
 
 /**
@@ -53,7 +54,12 @@ final class PolicyArchive
         try {
             $inserted = $this->versions->insert($candidate);
         } catch (\PDOException $e) {
-            if ($author === null) {
+            // Only the foreign key's refusal is retried: any other failure
+            // — a deadlock above all, after which the engine has already
+            // rolled the caller's whole transaction back — is thrown, so
+            // that the save around it aborts rather than carrying on in
+            // autocommit.
+            if ($author === null || !ConstraintViolation::isMissingReference($e)) {
                 throw $e;
             }
             // The author's account went between the two reads: the
@@ -65,14 +71,22 @@ final class PolicyArchive
 
         if (!$inserted) {
             // Another request archived the same text first: its row wins.
+            // Read as committed, not through the snapshot the look-up
+            // above fixed, in which that row does not exist yet.
             return [
-                'version' => $this->versions->findByHash($hash)
+                'version' => $this->versions->findByHashLatest($hash)
                     ?? throw new \RuntimeException('A privacy policy version collides with another text.'),
                 'created' => false,
             ];
         }
 
         return ['version' => $candidate, 'created' => true];
+    }
+
+    /** Whether $html is archived as a version — byte for byte, by its hash. */
+    public function isArchived(string $html): bool
+    {
+        return $this->versions->findByHash(PrivacyPolicyVersion::hashOf($html)) !== null;
     }
 
     /**

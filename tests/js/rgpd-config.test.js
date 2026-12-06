@@ -144,17 +144,36 @@ describe('rgpd-config.js: « Modifier » saves the unit\'s text', () => {
         expect(reload).toHaveBeenCalledTimes(1);
     });
 
-    it('a refused save puts the previous text back and says why, without reloading', async () => {
+    it('a refused save leaves the published text and the editor as they were, and says why', async () => {
         global.fetch = vi.fn(() => jsonResponse({ success: false, error: 'Le texte est vide.' }));
         await openEditor();
-        document.getElementById('richTextEditorContent').innerHTML = '';
+        document.getElementById('richTextEditorContent').innerHTML = '<p>Mon brouillon.</p>';
 
         document.getElementById('rgpd-modal-save').dispatchEvent(new Event('click'));
         await settle();
 
         expect(document.getElementById('rgpd-current-text').innerHTML).toBe('<p>Texte actuel.</p>');
+        expect(document.getElementById('richTextEditorContent').innerHTML).toBe('<p>Mon brouillon.</p>');
+        expect(document.getElementById('rgpd-modal-save').style.display).toBe('inline-block');
         expect(window.ScoutMagicToast.show).toHaveBeenCalledWith('Le texte est vide.', { variant: 'error' });
         expect(reload).not.toHaveBeenCalled();
+    });
+
+    // The server sanitises; until it has answered, the page shows nothing
+    // of what was typed (review of #1715).
+    it('paints nothing into the preview before the server has answered', async () => {
+        let answer;
+        global.fetch = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+        await openEditor();
+        document.getElementById('richTextEditorContent').innerHTML = '<img src="x" onerror="alert(1)">';
+
+        document.getElementById('rgpd-modal-save').dispatchEvent(new Event('click'));
+        await settle();
+
+        expect(document.getElementById('rgpd-current-text').innerHTML).toBe('<p>Texte actuel.</p>');
+        answer({ ok: true, status: 200, json: () => Promise.resolve({ success: true, content: '<p>Nettoyé.</p>' }) });
+        await settle();
+        expect(document.getElementById('rgpd-current-text').innerHTML).toBe('<p>Nettoyé.</p>');
     });
 
     it('puts the modal\'s own save button back for whoever opens it next', async () => {
@@ -210,6 +229,31 @@ describe('rgpd-config.js: « Proposer un brouillon »', () => {
         expect(fetchedUrls()).toEqual(['/config/rgpd/generate', '/config/rgpd/generate/status']);
         expect(reload).toHaveBeenCalledTimes(1);
         expect(document.getElementById('rgpd-current-text').innerHTML).toBe('<p>Texte actuel.</p>');
+    });
+
+    // The superadmin may be writing in the editor when the run finishes: a
+    // reload there would lose the text (review of #1715). It waits for the
+    // editor to close.
+    it('does not reload over an open editor, and reloads once it is closed', async () => {
+        global.fetch = vi.fn((url) => (String(url).includes('/status')
+            ? jsonResponse({ success: true, running: false, status: 'done' })
+            : jsonResponse({ success: true, queued: true })));
+        await boot();
+        const modal = document.getElementById('richTextEditorModal');
+        document.getElementById('edit-content-btn').dispatchEvent(new Event('click'));
+        modal.classList.add('show');
+        document.getElementById('richTextEditorContent').innerHTML = '<p>En cours d\'écriture.</p>';
+
+        document.getElementById('generate-btn').click();
+        await settle();
+
+        expect(reload).not.toHaveBeenCalled();
+        expect(document.getElementById('generate-status').textContent)
+            .toBe("Brouillon prêt : il s'affichera à la fermeture de l'éditeur.");
+
+        modal.classList.remove('show');
+        modal.dispatchEvent(new Event('hidden.bs.modal'));
+        expect(reload).toHaveBeenCalledTimes(1);
     });
 
     it('keeps polling while the run is still going, and reports the failure it ends on', async () => {

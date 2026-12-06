@@ -195,6 +195,52 @@ class EditableContentRepository
         return true;
     }
 
+    /**
+     * Rewrites the row of $key — its spelling included, so a row stored
+     * under a spelling the collation merely equates with $key ends up
+     * under $key itself — only while its text is still exactly $expected:
+     * true when this call rewrote it, false when another writer changed
+     * the text first, whose text then stays.
+     *
+     * Compared as bytes on MySQL and MariaDB: `content_value` carries the
+     * table's case- and accent-insensitive collation, so a plain `=` would
+     * take a text written meanwhile that differs only that way for the one
+     * read. SQLite's `=` is already binary. For the retirement of the RGPD
+     * generation modes (Core\Privacy\Policy\GenerationModeRetirement),
+     * which neutralises a row that predates the upgrade without ever
+     * touching a save made since.
+     */
+    public function replaceIfUnchanged(
+        string $key,
+        string $expected,
+        string $value,
+        ?string $modifiedAt,
+        ?int $modifiedBy
+    ): bool {
+        $sameBytes = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql'
+            ? 'CAST(content_value AS BINARY) = CAST(? AS BINARY)'
+            : 'content_value = ?';
+        $statement = $this->pdo->prepare(
+            'UPDATE editable_contents SET content_key = ?, content_value = ?, modified_at = ?, modified_by = ? '
+                . "WHERE content_key = ? AND {$sameBytes}"
+        );
+        $statement->execute([$key, $value, $modifiedAt ?? self::now(), $modifiedBy, $key, $expected]);
+
+        return $statement->rowCount() > 0;
+    }
+
+    /**
+     * Gives the row the collation takes $key to be the spelling $key
+     * itself — for a row stored under a spelling the collation merely
+     * equates with it (case, accents, trailing spaces, fullwidth forms).
+     * The same row, never another: the unique index admits no second one.
+     */
+    public function canonicaliseKey(string $key): void
+    {
+        $this->pdo->prepare('UPDATE editable_contents SET content_key = ? WHERE content_key = ?')
+            ->execute([$key, $key]);
+    }
+
     public function upsert(string $key, string $type, string $value, ?string $moduleId, int $modifiedBy): void
     {
         $existing = $this->findByKey($key);

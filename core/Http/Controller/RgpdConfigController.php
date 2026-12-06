@@ -18,6 +18,7 @@ use Core\Privacy\Policy\PrivacyPolicyVersion;
 use Core\Privacy\PrivacyPolicyService;
 use Core\Security\AuthSession;
 use Core\View\RgpdContentService;
+use Core\View\RgpdDraftChangedException;
 use Core\View\RgpdGenerationRunner;
 use Twig\Environment;
 
@@ -81,6 +82,10 @@ class RgpdConfigController extends AbstractController
         return $this->render('config/rgpd.html.twig', [
             'current_content' => $policy['html'],
             'unit_text' => $policy['unitText'],
+            // The living notice, read-only, beside a unit text: what the
+            // review compares that text with. Never the text in force,
+            // which stays `current_content`.
+            'notice_content' => $policy['unitText'] ? $this->rgpdContentService->getDefaultContent() : null,
             'review_reason' => $policy['unitText'] ? $this->privacyPolicy->reviewReason() : null,
             'prompt' => (string) $this->settingService->get(RgpdGenerationRunner::PROMPT_SETTING_KEY, null, ''),
             'llm_available' => $llmAvailable,
@@ -203,6 +208,15 @@ class RgpdConfigController extends AbstractController
                 AuthSession::getUserAccountId()
             );
             FlashMessage::set('success', 'Relecture enregistrée.');
+        } elseif ($this->privacyPolicy->currentText()['unitText']) {
+            // The unit's text is still in force: the facts could not be
+            // read whole just now (a module did not answer), and a review
+            // against them would record facts nobody saw.
+            FlashMessage::set(
+                'warning',
+                'La relecture n\'est pas enregistrée : le site ne parvient pas à lire tous les faits déclarés '
+                    . 'pour l\'instant (un module ne répond pas). Le texte de l\'unité reste publié. Réessayez plus tard.'
+            );
         } else {
             FlashMessage::set('warning', 'Il n\'y a rien à relire : la notice remplie par le site suit les faits d\'elle-même.');
         }
@@ -241,11 +255,13 @@ class RgpdConfigController extends AbstractController
                 $userId,
                 static function () use ($runner, $token): void {
                     if (!$runner->consumeDraft($token)) {
-                        throw new \RuntimeException('The AI draft changed while it was being saved.');
+                        throw new RgpdDraftChangedException('The AI draft changed while it was being saved.');
                     }
                 }
             );
-        } catch (\InvalidArgumentException | \RuntimeException) {
+        } catch (\InvalidArgumentException | RgpdDraftChangedException) {
+            // Only these two: the draft is gone or empty. A database
+            // failure is no « changed meanwhile » and surfaces as in save().
             FlashMessage::set('error', 'Ce brouillon n\'a pas pu être publié : il a changé entre-temps, ou il est vide. Rien n\'a été modifié.');
 
             return $this->redirect(self::PAGE);
