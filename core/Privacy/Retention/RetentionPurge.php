@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Privacy\Retention;
 
+use Core\Privacy\CoreProvider\CorePersonalDataProvider;
 use Core\Privacy\Erasure\ErasedFileDeleter;
 use Core\Privacy\Erasure\ErasureLog;
 use Core\Privacy\Erasure\ErasureRefusedException;
@@ -33,9 +34,17 @@ use Core\Scheduler\TaskContext;
  * 3. **Nobody is erased by the duration until a superadmin confirmed it**
  *    on the preview page ({@see FormerMemberRetention::isConfirmedFor()}).
  * 4. Then at most {@see BATCH} former members, then at most as many unused
- *    accounts — each one its own erasure, its own transaction. One that is
- *    refused is journaled by the engine and skipped; the pass goes on.
- * 5. The statistics the erasures kept are folded (D3) at the end.
+ *    accounts — each one its own erasure, its own transaction, in which
+ *    its eligibility is checked again under the erasure's locks (a sign-in,
+ *    a superadmin role, a scout year imported since the selection keeps
+ *    it). One that is refused is journaled by the engine and skipped; the
+ *    pass goes on. Each kind starts after the subject the previous pass
+ *    stopped at ({@see FormerMemberRetention::CURSOR_SETTING_KEY}) and
+ *    wraps round: subjects refused on every pass are retried once per
+ *    round, and never keep the ones after them waiting.
+ * 5. The statistics the erasures kept are folded (D3) at the end, and the
+ *    printable section lists' cache is emptied again after any recent
+ *    erasure (see {@see sweepRosterSheets()}).
  *
  * It says how many are left, so the task comes back within the hour
  * rather than the next day while there are.
@@ -44,6 +53,9 @@ class RetentionPurge
 {
     /** Subjects of each kind one pass erases, at most. */
     public const BATCH = 25;
+
+    /** How far back an erasure makes a pass empty the section lists' cache again. */
+    private const ROSTER_SWEEP_WINDOW = '-2 days';
 
     private readonly \PDO $pdo;
 
@@ -87,14 +99,28 @@ class RetentionPurge
         $remaining = 0;
         if ($confirmed) {
             $cutoff = $this->retention->cutoff($now, $years);
-            $members = $this->retention->formerMembers($cutoff, $batch + 1);
-            foreach (array_slice($members, 0, $batch) as $memberId) {
-                $this->eraseOne($this->resolver->forMember($memberId), $now) ? $erased++ : $skipped++;
+            [$memberCursor, $accountCursor] = $this->retention->cursor();
+            $members = FormerMemberRetention::fromCursor(
+                fn(int $limit, int $after, int $upTo): array => $this->retention->formerMembers($cutoff, $limit, $after, $upTo),
+                $batch,
+                $memberCursor
+            );
+            foreach ($members as $memberId) {
+                $stillEligible = fn(): bool => $this->retention->isFormerMember($memberId, $cutoff);
+                $this->eraseOne($this->resolver->forMember($memberId), $now, $stillEligible) ? $erased++ : $skipped++;
+                $memberCursor = $memberId;
             }
-            $accounts = $this->retention->unusedAccounts($cutoff, $batch + 1);
-            foreach (array_slice($accounts, 0, $batch) as $accountId) {
-                $this->eraseOne($this->resolver->forUserAccount($accountId), $now) ? $erased++ : $skipped++;
+            $accounts = FormerMemberRetention::fromCursor(
+                fn(int $limit, int $after, int $upTo): array => $this->retention->unusedAccounts($cutoff, $limit, $after, $upTo),
+                $batch,
+                $accountCursor
+            );
+            foreach ($accounts as $accountId) {
+                $stillEligible = fn(): bool => $this->retention->isUnusedAccount($accountId, $cutoff);
+                $this->eraseOne($this->resolver->forUserAccount($accountId), $now, $stillEligible) ? $erased++ : $skipped++;
+                $accountCursor = $accountId;
             }
+            $this->retention->saveCursor($memberCursor, $accountCursor);
             // More than a batch, or a refusal that the next pass may not
             // meet: come back soon. A subject refused every time stays
             // counted, and the journal says why each time.
@@ -103,6 +129,7 @@ class RetentionPurge
         }
 
         (new ErasedMemberStatisticsRepository($this->pdo, $this->context->encryption))->settle();
+        $this->sweepRosterSheets($now);
 
         if ($erased + $replayed > 0) {
             $this->context->journal->log(
@@ -185,13 +212,20 @@ class RetentionPurge
         ];
     }
 
-    private function eraseOne(?PrivacySubject $subject, \DateTimeImmutable $now): bool
+    /** @param (\Closure(): bool)|null $stillEligible null for a replay: it was erased once, whatever the duration */
+    private function eraseOne(?PrivacySubject $subject, \DateTimeImmutable $now, ?\Closure $stillEligible = null): bool
     {
         if ($subject === null) {
             return false;
         }
         try {
-            $this->context->privacy()->erase($subject, new ErasureContext(ErasureOrigin::Retention, $now));
+            $this->context->privacy()->erase(
+                $subject,
+                new ErasureContext(ErasureOrigin::Retention, $now),
+                null,
+                null,
+                $stillEligible
+            );
 
             return true;
         } catch (ErasureRefusedException) {
@@ -199,6 +233,29 @@ class RetentionPurge
             // module and the class; nothing of this subject was erased.
             return false;
         }
+    }
+
+    /**
+     * The printable section lists (Core\Member\SectionRosterPdfService)
+     * are a cache of PDFs full of names. The erasure of a member empties
+     * it (CorePersonalDataProvider), but a sheet whose rendering read the
+     * roster just before that erasure can be written just after: its name
+     * is a hash of the old roster, so no request will ever serve it again,
+     * yet it is personal data on the disk. So every pass within
+     * {@see ROSTER_SWEEP_WINDOW} of an erasure empties the cache again —
+     * passes run at least daily, so such a sheet lives a day at most.
+     */
+    private function sweepRosterSheets(\DateTimeImmutable $now): void
+    {
+        if (!(new ErasureLog($this->pdo))->anySince($now->modify(self::ROSTER_SWEEP_WINDOW))) {
+            return;
+        }
+        $sheets = CorePersonalDataProvider::cachedRosterSheetsIn($this->context->storagePath);
+        if ($sheets === []) {
+            return;
+        }
+        $files = new ErasedFileDeleter($this->pdo, $this->context->storagePath);
+        $files->deleteQueued($files->queue($sheets, $now), $now);
     }
 
     private function retryFiles(\DateTimeImmutable $now): void

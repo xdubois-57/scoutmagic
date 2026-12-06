@@ -14,7 +14,9 @@
 {% if preview.incomplete %}
 <div class="alert alert-danger" role="alert">
     <i class="bi bi-x-octagon-fill me-2"></i>
-    Un module n'a pas pu répondre à l'aperçu. Rien ne sera effacé tant que ce n'est pas réglé : le journal dit lequel.
+    Un module n'a pas pu répondre à l'aperçu d'au moins une personne : celle-ci ne sera pas effacée tant que ce
+    n'est pas réglé, et le journal dit quel module est en cause. Les autres personnes sont effacées normalement une
+    fois l'effacement confirmé ; tant que l'aperçu est incomplet, il ne peut pas être confirmé.
 </div>
 {% endif %}
 

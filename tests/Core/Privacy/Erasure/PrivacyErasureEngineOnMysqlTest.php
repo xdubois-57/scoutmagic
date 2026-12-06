@@ -330,6 +330,35 @@ final class PrivacyErasureEngineOnMysqlTest extends ModulePrivacyTestCase
         $this->assertSame(0, $this->countWhere('members', 'id = ?', [$lea]));
     }
 
+    /** The caller's eligibility rule, asked inside the transaction, refuses before anything is written. */
+    public function testASubjectNoLongerEligibleIsRefusedBeforeAnythingIsWritten(): void
+    {
+        $lea = $this->member('DESK-1');
+        $inTransaction = null;
+
+        try {
+            $this->contextWith([])->privacy()->erase(
+                new PrivacySubject([$lea]),
+                self::retention(),
+                null,
+                null,
+                function () use (&$inTransaction): bool {
+                    $inTransaction = $this->pdo->inTransaction();
+
+                    return false;
+                }
+            );
+            $this->fail('An erasure its caller no longer finds eligible must be refused.');
+        } catch (ErasureRefusedException $e) {
+            $this->assertSame(ErasureRefusedException::NO_LONGER_ELIGIBLE, $e->reason);
+        }
+
+        $this->assertTrue($inTransaction, 'Asked inside the erasure\'s transaction.');
+        $this->assertSame(1, $this->countWhere('members', 'id = ?', [$lea]));
+        $this->assertSame(0, $this->countWhere('privacy_erasures', '1 = 1'));
+        $this->assertFalse($this->pdo->inTransaction());
+    }
+
     /** D7: a record a restore brought back is found again; an id reused by somebody else is not. */
     public function testTheErasureListFindsARestoredRecordAndNotAnIdReusedBySomebodyElse(): void
     {

@@ -410,11 +410,20 @@ final class CorePersonalDataProvider implements PersonalDataProvider
     /** @return list<PersonalFile> */
     private function cachedRosterSheets(): array
     {
-        if ($this->storagePath === null) {
-            return [];
-        }
+        return $this->storagePath === null ? [] : self::cachedRosterSheetsIn($this->storagePath);
+    }
+
+    /**
+     * Every printable section list in the cache under $storagePath — what
+     * an erasure empties, and what the retention purge empties again
+     * (Core\Privacy\Retention\RetentionPurge::sweepRosterSheets()).
+     *
+     * @return list<PersonalFile>
+     */
+    public static function cachedRosterSheetsIn(string $storagePath): array
+    {
         $files = [];
-        foreach (glob($this->storagePath . '/' . self::ROSTER_CACHE_PATH . '/*.pdf') ?: [] as $path) {
+        foreach (glob($storagePath . '/' . self::ROSTER_CACHE_PATH . '/*.pdf') ?: [] as $path) {
             $files[] = new PersonalFile(
                 'Liste de section imprimable',
                 self::ROSTER_CACHE_PATH . '/' . basename($path),

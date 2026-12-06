@@ -963,6 +963,21 @@ $settingService->register(
     false,
     102
 );
+// Where the purge stopped last (member id:account id): the next pass starts
+// after it, so subjects refused on every pass do not keep the others
+// waiting. Written by the purge only.
+$settingService->register(
+    \Core\Privacy\Retention\FormerMemberRetention::CURSOR_SETTING_KEY,
+    '',
+    'text',
+    'Effacement des anciens membres : reprise',
+    'Dernière fiche et dernier compte examinés par l\'effacement des anciens membres.',
+    null,
+    '^([0-9]+:[0-9]+)?$',
+    null,
+    false,
+    103
+);
 $settingService->register(
     'update_github_owner',
     'xdubois-57',

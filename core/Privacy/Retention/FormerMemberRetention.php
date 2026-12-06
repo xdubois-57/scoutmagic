@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Privacy\Retention;
 
+use Core\Config\SettingException;
 use Core\Config\SettingService;
 use Core\Journal\JournalService;
 use Core\Privacy\RetentionRule;
@@ -43,6 +44,17 @@ class FormerMemberRetention
     public const CONFIRMED_SETTING_KEY = 'privacy_retention_confirmed_years';
 
     public const DEFAULT_YEARS = 5;
+
+    /**
+     * Where the purge stopped last, « member id:account id » (internal,
+     * never by hand): the next pass starts after it and wraps round, so
+     * subjects refused on every pass cannot keep the ones after them
+     * waiting for ever.
+     */
+    public const CURSOR_SETTING_KEY = 'privacy_retention_cursor';
+
+    /** The largest `INT UNSIGNED` id: « no upper bound ». */
+    private const MAX_ID = 4294967295;
 
     public function __construct(
         private readonly \PDO $pdo,
@@ -132,11 +144,12 @@ class FormerMemberRetention
     }
 
     /**
-     * Persistent member records whose last scout year ended before $cutoff.
+     * Persistent member records whose last scout year ended before $cutoff,
+     * by id, within ($afterId, $upToId].
      *
      * @return list<int>
      */
-    public function formerMembers(string $cutoff, int $limit): array
+    public function formerMembers(string $cutoff, int $limit, int $afterId = 0, int $upToId = self::MAX_ID): array
     {
         $statement = $this->pdo->prepare(
             'SELECT m.id
@@ -152,10 +165,11 @@ class FormerMemberRetention
                    JOIN scout_years sy ON sy.id = my.scout_year_id
                    WHERE (x.id = m.id OR x.merged_into_member_id = m.id) AND sy.end_date >= ?
                )
+               AND m.id > ? AND m.id <= ?
              ORDER BY m.id
              LIMIT ' . max(1, $limit)
         );
-        $statement->execute([$cutoff]);
+        $statement->execute([$cutoff, $afterId, $upToId]);
 
         return array_map('intval', $statement->fetchAll(\PDO::FETCH_COLUMN));
     }
@@ -165,9 +179,11 @@ class FormerMemberRetention
      * used since $cutoff. Read after the members of the pass are erased:
      * an account their record kept becomes eligible in the same pass.
      *
+     * By id, within ($afterId, $upToId].
+     *
      * @return list<int>
      */
-    public function unusedAccounts(string $cutoff, int $limit): array
+    public function unusedAccounts(string $cutoff, int $limit, int $afterId = 0, int $upToId = self::MAX_ID): array
     {
         $statement = $this->pdo->prepare(
             'SELECT ua.id
@@ -176,12 +192,68 @@ class FormerMemberRetention
                AND COALESCE(ua.last_login_at, ua.created_at) < ?
                AND NOT EXISTS (SELECT 1 FROM member_years my WHERE my.email_blind_index = ua.email_blind_index)
                AND NOT EXISTS (SELECT 1 FROM member_emails me WHERE me.email_blind_index = ua.email_blind_index)
+               AND ua.id > ? AND ua.id <= ?
              ORDER BY ua.id
              LIMIT ' . max(1, $limit)
         );
-        $statement->execute([$cutoff . ' 00:00:00']);
+        $statement->execute([$cutoff . ' 00:00:00', $afterId, $upToId]);
 
         return array_map('intval', $statement->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /**
+     * Whether $memberId is still a former member past $cutoff — asked again
+     * inside its erasure's transaction, where a new scout year imported
+     * meanwhile waits for the commit (Core\Privacy\PrivacyOrchestrator::erase()).
+     */
+    public function isFormerMember(int $memberId, string $cutoff): bool
+    {
+        return $this->formerMembers($cutoff, 1, $memberId - 1, $memberId) === [$memberId];
+    }
+
+    /** The same for an account: not signed in since, not made superadmin, not carried by a record. */
+    public function isUnusedAccount(int $accountId, string $cutoff): bool
+    {
+        return $this->unusedAccounts($cutoff, 1, $accountId - 1, $accountId) === [$accountId];
+    }
+
+    /**
+     * Up to $limit of $ids' kind, starting after $afterId and wrapping round
+     * to the start: a pass resumes where the last one stopped.
+     *
+     * @param \Closure(int, int, int): list<int> $select limit, after, up to
+     * @return list<int>
+     */
+    public static function fromCursor(\Closure $select, int $limit, int $afterId): array
+    {
+        $ids = $select($limit, $afterId, self::MAX_ID);
+        if (count($ids) < $limit && $afterId > 0) {
+            array_push($ids, ...$select($limit - count($ids), 0, $afterId));
+        }
+
+        return $ids;
+    }
+
+    /** @return array{0: int, 1: int} the member and account ids the last pass stopped at */
+    public function cursor(): array
+    {
+        $value = $this->settings->get(self::CURSOR_SETTING_KEY);
+        $value = is_scalar($value) ? (string) $value : '';
+        if (preg_match('/^(\d+):(\d+)$/', $value, $m) !== 1) {
+            return [0, 0];
+        }
+
+        return [(int) $m[1], (int) $m[2]];
+    }
+
+    public function saveCursor(int $memberId, int $accountId): void
+    {
+        try {
+            $this->settings->setInternal(self::CURSOR_SETTING_KEY, $memberId . ':' . $accountId);
+        } catch (SettingException) {
+            // Not registered yet (a cron before the first page): the next
+            // pass starts from the beginning, as before this cursor existed.
+        }
     }
 
     /** @return array{members: int, accounts: int} how many are past the duration right now */
@@ -196,7 +268,9 @@ class FormerMemberRetention
     /**
      * Accounts eligible once the former members are gone: those the
      * members' records alone keep are counted too, since the same pass
-     * erases them after the members.
+     * erases them after the members. A record is kept by the same rule as
+     * {@see formerMembers()}: its persistent record's years and those of
+     * every record merged into it.
      */
     private function countUnusedAccounts(string $cutoff): int
     {
@@ -210,8 +284,12 @@ class FormerMemberRetention
                    JOIN members x ON x.id = my.member_id
                    WHERE my.email_blind_index = ua.email_blind_index
                      AND EXISTS (
-                         SELECT 1 FROM member_years ky JOIN scout_years sy ON sy.id = ky.scout_year_id
-                         WHERE ky.member_id = COALESCE(x.merged_into_member_id, x.id) AND sy.end_date >= ?
+                         SELECT 1 FROM member_years ky
+                         JOIN members kx ON kx.id = ky.member_id
+                         JOIN scout_years sy ON sy.id = ky.scout_year_id
+                         WHERE (kx.id = COALESCE(x.merged_into_member_id, x.id)
+                                OR kx.merged_into_member_id = COALESCE(x.merged_into_member_id, x.id))
+                           AND sy.end_date >= ?
                      )
                )
                AND NOT EXISTS (
@@ -220,11 +298,18 @@ class FormerMemberRetention
                    WHERE me.email_blind_index = ua.email_blind_index
                      AND (
                          EXISTS (
-                             SELECT 1 FROM member_years ky JOIN scout_years sy ON sy.id = ky.scout_year_id
-                             WHERE ky.member_id = COALESCE(x.merged_into_member_id, x.id) AND sy.end_date >= ?
+                             SELECT 1 FROM member_years ky
+                             JOIN members kx ON kx.id = ky.member_id
+                             JOIN scout_years sy ON sy.id = ky.scout_year_id
+                             WHERE (kx.id = COALESCE(x.merged_into_member_id, x.id)
+                                    OR kx.merged_into_member_id = COALESCE(x.merged_into_member_id, x.id))
+                               AND sy.end_date >= ?
                          )
                          OR NOT EXISTS (
-                             SELECT 1 FROM member_years ky WHERE ky.member_id = COALESCE(x.merged_into_member_id, x.id)
+                             SELECT 1 FROM member_years ky
+                             JOIN members kx ON kx.id = ky.member_id
+                             WHERE kx.id = COALESCE(x.merged_into_member_id, x.id)
+                                OR kx.merged_into_member_id = COALESCE(x.merged_into_member_id, x.id)
                          )
                      )
                )'

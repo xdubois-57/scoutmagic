@@ -576,8 +576,12 @@ déclarée dans `CoreTaskHandlers::all()`, amorcée par `public/scheduler-bootst
 deux racines), réarmée dans `finally` — tous les jours, toutes les heures tant qu'il en reste. Une
 passe (`RetentionPurge`) : rejoue la liste des effacements, réessaie les fichiers, puis — si un
 superadmin a confirmé la durée — efface au plus 25 anciens membres puis 25 comptes, chacun dans sa
-propre transaction ; un refus est journalisé par le moteur et passé ; enfin les statistiques sont
-repliées. Sélection (`FormerMemberRetention`) :
+propre transaction, où son éligibilité est vérifiée à nouveau sous les verrous de l'effacement (une
+connexion, un rôle superadmin, une année importée depuis la sélection le gardent) ; un refus est
+journalisé par le moteur et passé ; chaque passe reprend après la dernière fiche et le dernier compte
+examinés (réglage interne `privacy_retention_cursor`) et repart du début une fois au bout, pour qu'un
+sujet toujours refusé ne bloque pas les suivants ; enfin les statistiques sont repliées, et le cache
+des listes de section imprimables est vidé à nouveau si un effacement date de moins de deux jours. Sélection (`FormerMemberRetention`) :
 
 - un **ancien membre** : une fiche non fusionnée dont la dernière année scoute (la sienne ou celle
   d'une fiche fusionnée dans elle) s'est terminée avant aujourd'hui moins la durée ; la fiche
@@ -613,7 +617,9 @@ quelqu'un d'autre n'est jamais visé — confirmation ou non.
 **Le cœur** : `member_records` et les deux traitements « avec la fiche du membre » sont appliqués
 (`enforced`) ; `user_accounts` suit la règle de D2, sous le même réglage. Le cache des listes de
 section imprimables (`storage/temp/section-roster/`) est vidé à l'effacement d'un membre, comme
-celui du trombinoscope.
+celui du trombinoscope. Une liste dont le rendu a lu les sections juste avant l'effacement peut
+être écrite juste après : son nom est le hachage de l'ancienne liste, aucune requête ne la sert
+plus, et la passe suivante de la purge (au plus un jour après) vide le cache à nouveau.
 
 **Les réservations gardées** (`keptUntil`) : l'échéance est celle de la purge du module `rental`
 (`RentalRetentionService`), qui supprime la réservation ce jour-là ; un test le garde

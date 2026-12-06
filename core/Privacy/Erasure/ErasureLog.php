@@ -94,6 +94,15 @@ class ErasureLog
         return $found;
     }
 
+    /** Whether anything was erased at or after $since. */
+    public function anySince(\DateTimeImmutable $since): bool
+    {
+        $statement = $this->pdo->prepare('SELECT 1 FROM privacy_erasures WHERE erased_at >= ? LIMIT 1');
+        $statement->execute([$since->format('Y-m-d H:i:s')]);
+
+        return $statement->fetchColumn() !== false;
+    }
+
     public function count(): int
     {
         $statement = $this->pdo->query('SELECT COUNT(*) FROM privacy_erasures');

@@ -38,6 +38,8 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
 
     private TaskContext $purgeContext;
 
+    private string $storage;
+
     private SettingService $settings;
 
     private int $year2030;
@@ -53,21 +55,15 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
         $this->settings = new SettingService(new SettingRepository($this->pdo));
         $this->settings->register(FormerMemberRetention::SETTING_KEY, '5', 'number', 'Conservation', 'Années.', null, '^[1-9][0-9]*$');
         $this->settings->register(FormerMemberRetention::CONFIRMED_SETTING_KEY, '', 'text', 'Confirmé', 'Années.', null, '^([1-9][0-9]*)?$', null, false);
-        $this->purgeContext = new TaskContext(
-            Connection::withPdo($this->pdo),
-            $this->encryption,
-            $this->createStub(MailService::class),
-            new JournalService(new JournalRepository($this->pdo)),
-            $this->settings,
-            new UserAccountRepository($this->pdo, $this->encryption),
-            sys_get_temp_dir(),
-            privacySource: new class () implements ModulePrivacySource {
-                public function modulePrivacyEntries(): array
-                {
-                    return [];
-                }
-            }
-        );
+        $this->settings->register(FormerMemberRetention::CURSOR_SETTING_KEY, '', 'text', 'Reprise', 'Reprise.', null, '^([0-9]+:[0-9]+)?$', null, false);
+        $this->storage = sys_get_temp_dir() . '/retention-purge-' . bin2hex(random_bytes(6));
+        mkdir($this->storage, 0777, true);
+        $this->purgeContext = $this->contextOn($this->pdo);
+    }
+
+    protected function tearDown(): void
+    {
+        exec('rm -rf ' . escapeshellarg($this->storage));
     }
 
     public function testNobodyIsErasedByTheDurationBeforeASuperadminConfirmed(): void
@@ -244,6 +240,122 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
         $this->assertSame(0, $this->countWhere('members', 'id = ?', [$lea]));
     }
 
+    /**
+     * PR #1694 review: subjects refused on every pass must not keep the
+     * ones after them waiting. With a batch of one, a former member whose
+     * record cannot be read (refused: the preview is incomplete) took the
+     * whole batch on every pass; the next pass now starts after it.
+     */
+    public function testASubjectRefusedOnEveryPassDoesNotKeepTheNextOnesWaiting(): void
+    {
+        $stuck = $this->member('DESK-1');
+        $this->pdo->prepare('UPDATE member_years SET birth_date_encrypted = ? WHERE member_id = ?')->execute(['illisible', $stuck]);
+        $next = $this->member('DESK-2', 'Martin', 'Tom');
+        $this->confirm(5);
+
+        $first = (new RetentionPurge($this->purgeContext))->runPass(new \DateTimeImmutable(self::NOW), 1);
+        $this->assertSame(['erased' => 0, 'skipped' => 1], ['erased' => $first['erased'], 'skipped' => $first['skipped']]);
+
+        $second = (new RetentionPurge($this->purgeContext))->runPass(new \DateTimeImmutable(self::NOW), 1);
+
+        $this->assertSame(1, $second['erased']);
+        $this->assertSame(0, $this->countWhere('members', 'id = ?', [$next]), 'The next one was reached.');
+        $this->assertSame(1, $this->countWhere('members', 'id = ?', [$stuck]), 'The refused one is still refused, and kept.');
+
+        $third = (new RetentionPurge($this->purgeContext))->runPass(new \DateTimeImmutable(self::NOW), 1);
+        $this->assertSame(1, $third['skipped'], 'Wrapped round: the refused one is tried again.');
+    }
+
+    /**
+     * PR #1694 review: eligibility is checked again inside each erasure's
+     * transaction. A scout year imported for a selected member, or a
+     * sign-in on a selected account, between the selection and the
+     * erasure keeps them.
+     */
+    public function testASubjectThatStopsBeingEligibleAfterTheSelectionIsKept(): void
+    {
+        $lea = $this->member('DESK-1');
+        $account = $this->oldAccount('orphelin@example.org');
+        $this->confirm(5);
+        $probe = function (string $query): void {
+            if (str_starts_with($query, 'SELECT merged_into_member_id FROM members WHERE id = ?')) {
+                // Desk imports her in the current year meanwhile.
+                $this->pdo->prepare(
+                    'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted) VALUES (?, ?, ?, ?)'
+                )->execute([
+                    (int) $this->pdo->query("SELECT id FROM members WHERE desk_id = 'DESK-1'")->fetchColumn(),
+                    $this->year2034,
+                    $this->encryption->encrypt('Léa', 'member_years.first_name'),
+                    $this->encryption->encrypt('Dupont', 'member_years.last_name'),
+                ]);
+            }
+            if (str_starts_with($query, 'SELECT email_encrypted FROM user_accounts WHERE id = ?')) {
+                // The parent signs in meanwhile.
+                $this->pdo->exec("UPDATE user_accounts SET last_login_at = '2034-09-01 20:00:00'");
+            }
+        };
+
+        $result = (new RetentionPurge($this->contextOn($this->connectionThatInterleaves($probe))))
+            ->runPass(new \DateTimeImmutable(self::NOW));
+
+        $this->assertSame(['erased' => 0, 'skipped' => 2], ['erased' => $result['erased'], 'skipped' => $result['skipped']]);
+        $this->assertSame(1, $this->countWhere('members', 'id = ?', [$lea]));
+        $this->assertSame(1, $this->countWhere('user_accounts', 'id = ?', [$account]));
+        $this->assertSame(0, $this->countWhere('privacy_erasures', '1 = 1'));
+    }
+
+    /**
+     * PR #1694 review: the preview counts an account as erasable by the
+     * same rule that keeps its record — a merged record's recent year keeps
+     * the persistent one, and so the account its old year carries.
+     */
+    public function testTheAccountCountFollowsTheYearsOfAnAbsorbedRecordToo(): void
+    {
+        $kept = $this->memberIn('DESK-1', [$this->yearId], 'parent@example.org');
+        $absorbed = $this->memberIn('DESK-9', [$this->year2034]);
+        $this->merge($absorbed, $kept);
+        $this->oldAccount('parent@example.org');
+        $retention = $this->retention();
+        $cutoff = $retention->cutoff(new \DateTimeImmutable(self::NOW), 5);
+
+        $this->assertSame([], $retention->formerMembers($cutoff, 10), 'The absorbed record\'s recent year keeps it.');
+        $this->assertSame(['members' => 0, 'accounts' => 0], $retention->counts($cutoff));
+    }
+
+    /**
+     * PR #1694 review: a printable section list rendered from the roster
+     * read just before an erasure can be written to the cache after it.
+     * Every pass within two days of an erasure empties the cache again.
+     */
+    public function testAPassAfterAnErasureEmptiesTheSectionListsCacheAgain(): void
+    {
+        $cache = $this->storage . '/temp/section-roster';
+        mkdir($cache, 0700, true);
+        file_put_contents($cache . '/2026-all-late.pdf', '%PDF');
+
+        $this->pass();
+        $this->assertFileExists($cache . '/2026-all-late.pdf', 'No erasure recently: the cache is left alone.');
+
+        $this->pdo->prepare(
+            "INSERT INTO privacy_erasures (subject_kind, subject_id, subject_created_at, origin, erased_at)
+             VALUES ('member', 999, '2020-01-01 00:00:00', 'retention', ?)"
+        )->execute(['2034-09-01 10:00:00']);
+        $this->pass();
+
+        $this->assertFileDoesNotExist($cache . '/2026-all-late.pdf');
+        $this->assertSame(0, $this->countWhere('privacy_pending_file_deletions', '1 = 1'));
+    }
+
+    public function testTheAttentionPointNamesWhatIsWaiting(): void
+    {
+        $this->oldAccount('orphelin@example.org');
+        $points = (new RetentionAttentionProvider($this->retention(), new \DateTimeImmutable(self::NOW)))->collect($this->yearId);
+
+        $this->assertCount(1, $points);
+        $this->assertStringContainsString('comptes d\'accès inutilisés', $points[0]->why);
+        $this->assertStringNotContainsString('année scoute', $points[0]->why, 'An account has no scout year.');
+    }
+
     public function testTheTaskIsDeclaredAndReArmsItself(): void
     {
         $this->assertSame(
@@ -262,6 +374,56 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
     private function pass(): array
     {
         return (new RetentionPurge($this->purgeContext))->runPass(new \DateTimeImmutable(self::NOW));
+    }
+
+    private function contextOn(\PDO $pdo): TaskContext
+    {
+        return new TaskContext(
+            Connection::withPdo($pdo),
+            $this->encryption,
+            $this->createStub(MailService::class),
+            new JournalService(new JournalRepository($pdo)),
+            new SettingService(new SettingRepository($pdo)),
+            new UserAccountRepository($pdo, $this->encryption),
+            $this->storage,
+            privacySource: new class () implements ModulePrivacySource {
+                public function modulePrivacyEntries(): array
+                {
+                    return [];
+                }
+            }
+        );
+    }
+
+    /** A connection that runs $probe with each query it prepares, before preparing it. */
+    private function connectionThatInterleaves(\Closure $probe): \PDO
+    {
+        $credentials = self::productionEngineCredentials();
+        $database = (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn();
+
+        return new class (
+            sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $credentials['host'], $credentials['port'], $database),
+            $credentials['user'],
+            $credentials['password'],
+            $probe
+        ) extends \PDO {
+            public function __construct(string $dsn, string $user, string $password, private \Closure $probe)
+            {
+                parent::__construct($dsn, $user, $password, [
+                    \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
+                    \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC,
+                    \PDO::ATTR_EMULATE_PREPARES => false,
+                ]);
+            }
+
+            /** @param array<int, mixed> $options */
+            public function prepare(string $query, array $options = []): \PDOStatement|false
+            {
+                ($this->probe)($query);
+
+                return parent::prepare($query, $options);
+            }
+        };
     }
 
     private function retention(): FormerMemberRetention
