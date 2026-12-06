@@ -29,9 +29,9 @@ final class UsageStatsProcessingDeclarations implements ProcessingDeclarationPro
         return 'usage_stats';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/usage_stats/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

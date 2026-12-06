@@ -26,9 +26,9 @@ final class RetroProcessingDeclarations implements ProcessingDeclarationProvider
         return 'retro';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/retro/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

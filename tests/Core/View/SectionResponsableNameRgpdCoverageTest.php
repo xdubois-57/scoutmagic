@@ -31,13 +31,14 @@ use PHPUnit\Framework\TestCase;
  * that is incomplete about who can see a surname is the kind of thing
  * this project treats as a defect rather than as wording.
  *
- * So both halves say it now, and this test is about the words, in the
- * manner of Tests\Core\View\RemoteBackupRgpdCoverageTest: the default
- * notice a family reads (`core/View/rgpd_default.html`) and the prompt
- * that regenerates a tailored one
- * (`Core\View\RgpdContentService::buildSystemPrompt()`). What is
- * mechanical here — and what this catches — is the sentence deleted in a
- * refactor, or a later change to the page that leaves it false.
+ * So the documentation says it now, and this test is about the words, in
+ * the manner of Tests\Core\View\RemoteBackupRgpdCoverageTest: the core's
+ * privacy documentation (`docs/privacy/core.md`, where IT-05 of the RGPD
+ * chantier moved the former default notice). The prompt that regenerated
+ * a tailored notice carried the same fact until its per-feature rules went
+ * (#616). What is mechanical here — and what this catches — is the
+ * sentence deleted in a refactor, or a later change to the page that
+ * leaves it false.
  *
  * It is the pair to Tests\Core\Http\Controller\PageControllerTest's
  * `testSectionsPageWithholdsTheResponsableSurnameFromThePublic`, which
@@ -46,8 +47,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class SectionResponsableNameRgpdCoverageTest extends TestCase
 {
-    private const NOTICE = 'core/View/rgpd_default.html';
-    private const PROMPT = 'core/View/RgpdContentService.php';
+    private const NOTICE = 'docs/privacy/core.md';
 
     private static function read(string $path): string
     {
@@ -77,7 +77,7 @@ final class SectionResponsableNameRgpdCoverageTest extends TestCase
         $this->assertStringContainsString(
             'qu\'il soit ou non lié à cette section',
             $notice,
-            'the RGPD notice no longer says that the Sections page shows the responsable\'s full name '
+            'the privacy documentation no longer says that the Sections page shows the responsable\'s full name '
             . 'to signed-in visitors who are NOT linked to that section. That is wider than the member '
             . 'page rule it sits next to, and the difference is the entire reason this sentence exists.',
         );
@@ -107,14 +107,14 @@ final class SectionResponsableNameRgpdCoverageTest extends TestCase
         $this->assertStringContainsString(
             'le totem, ou le prénom à défaut',
             $notice,
-            'the RGPD notice claims an anonymous visitor sees only the totem. A responsable without '
+            'the privacy documentation claims an anonymous visitor sees only the totem. A responsable without '
             . 'one is named by their FIRST NAME on that page, so the sentence has to say so — a '
             . 'privacy notice that overstates the protection is worse than one that says nothing.',
         );
         $this->assertStringContainsString(
             'jamais le nom de famille',
             $notice,
-            'the RGPD notice no longer names what is actually withheld from an anonymous visitor, '
+            'the privacy documentation no longer names what is actually withheld from an anonymous visitor, '
             . 'which is the surname — the only part of this the code really guarantees.',
         );
     }
@@ -129,29 +129,9 @@ final class SectionResponsableNameRgpdCoverageTest extends TestCase
         $this->assertStringContainsString(
             'jamais son adresse',
             self::flattened(self::NOTICE),
-            'the RGPD notice no longer distinguishes the responsable\'s NAME, now shown on the Sections '
+            'the privacy documentation no longer distinguishes the responsable\'s NAME, now shown on the Sections '
             . 'page, from their postal ADDRESS, which is not — and the paragraph is titled after the '
             . 'address, so the two are one careless edit apart.',
-        );
-    }
-
-    /**
-     * A tailored notice is generated from the prompt rather than from the
-     * default file, so a fact written in only one of the two survives
-     * exactly until an installation regenerates its page.
-     */
-    public function testTheGenerationPromptCarriesTheSameFact(): void
-    {
-        $prompt = self::flattened(self::PROMPT);
-
-        $this->assertStringContainsString('la page « Sections »', $prompt);
-        $this->assertStringContainsString('le totem, ou le prénom à défaut', $prompt);
-        $this->assertStringContainsString(
-            'à tout visiteur connecté, lié ou non à cette section',
-            $prompt,
-            'buildSystemPrompt() no longer tells the model that the Sections page shows the '
-            . 'responsable\'s full name to any signed-in visitor, so a regenerated notice would omit a '
-            . 'disclosure the default one makes.',
         );
     }
 }

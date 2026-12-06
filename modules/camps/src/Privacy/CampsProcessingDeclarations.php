@@ -26,9 +26,9 @@ final class CampsProcessingDeclarations implements ProcessingDeclarationProvider
         return 'camps';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/camps/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

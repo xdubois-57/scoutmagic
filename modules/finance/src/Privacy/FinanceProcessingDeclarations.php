@@ -29,9 +29,9 @@ final class FinanceProcessingDeclarations implements ProcessingDeclarationProvid
         return 'finance';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/finance/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

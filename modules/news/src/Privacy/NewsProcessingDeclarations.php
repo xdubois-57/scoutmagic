@@ -25,9 +25,9 @@ final class NewsProcessingDeclarations implements ProcessingDeclarationProvider
         return 'news';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/news/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

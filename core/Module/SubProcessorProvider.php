@@ -10,9 +10,10 @@ namespace Core\Module;
 
 /**
  * A module declares the sub-processors ("sous-traitants", RGPD art. 28)
- * its CURRENT configuration actually engages, so the RGPD page's
- * generation prompt can state them without core reading any module's
- * tables (ARCHITECTURE.md §7.4 — core defines the interface, the module
+ * its CURRENT configuration actually engages, so the privacy notice
+ * (Core\Privacy\Notice\PrivacyNotice: recipients and transfers outside the
+ * EEA) and the RGPD page's generation prompt can state them without core
+ * reading any module's tables (ARCHITECTURE.md §7.4 — core defines the interface, the module
  * implements it, the composition root wires it only while the module is
  * enabled).
  *

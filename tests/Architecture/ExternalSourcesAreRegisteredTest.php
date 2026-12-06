@@ -33,8 +33,13 @@ use PHPUnit\Framework\TestCase;
  */
 final class ExternalSourcesAreRegisteredTest extends TestCase
 {
-    /** Shipped code: what an installed site runs or renders. */
-    private const SCANNED = ['core', 'modules', 'public', 'schema', 'config', 'docs/help'];
+    /**
+     * Shipped code: what an installed site runs or renders — and the
+     * privacy documentation its notice links to (docs/privacy and each
+     * module's PRIVACY.md, chantier RGPD IT-05), which the notice
+     * publishes at the installed version.
+     */
+    private const SCANNED = ['core', 'modules', 'public', 'schema', 'config', 'docs/help', 'docs/privacy'];
 
     private const EXTENSIONS = ['php', 'twig', 'json', 'sql', 'html', 'js', 'md', 'dist', 'css'];
 
@@ -325,7 +330,7 @@ final class ExternalSourcesAreRegisteredTest extends TestCase
      * Shipped files the application reads at request time, so a release
      * that edits them reaches every installed site as it is deployed.
      */
-    private const DEFAULTS_READ_LIVE = ['core/View/rgpd_default.html'];
+    private const DEFAULTS_READ_LIVE = ['core/Privacy/Notice/PrivacyNotice.php'];
 
     /**
      * Fixing a moved page in the register and in its shipped default is

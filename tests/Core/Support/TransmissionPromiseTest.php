@@ -34,8 +34,7 @@ final class TransmissionPromiseTest extends TestCase
             'the security note' => ['SECURITY.md', ['IT-26', 'server-side']],
             'the specification' => ['specifications.md', ['archive non transmise']],
             "the archive's own README" => ['core/Support/SupportPackageService.php', ['Configuration > Diagnostic']],
-            'the RGPD default content' => ['core/View/rgpd_default.html', ['sous-traitante']],
-            'the RGPD prompt' => ['core/View/RgpdContentService.php', ['sous-traitante']],
+            'the core\'s privacy documentation' => ['docs/privacy/core.md', ['sous-traitante']],
             'the support page' => ['core/View/templates/config/support.html.twig', ['Envoyer des informations techniques']],
             'the help topic' => ['docs/help/support.md', ['archive non transmise']],
         ];
@@ -72,7 +71,7 @@ final class TransmissionPromiseTest extends TestCase
             'security' => ['SECURITY.md', 'an administrator sends it by hand or it goes nowhere'],
             'specification' => ['specifications.md', '**Nothing is ever transmitted automatically**'],
             'readme' => ['core/Support/SupportPackageService.php', "Rien n'a été transmis automatiquement"],
-            'rgpd' => ['core/View/rgpd_default.html', "seule une action manuelle d'un administrateur peut l'envoyer"],
+            'rgpd' => ['docs/privacy/core.md', "seule une action manuelle d'un administrateur peut l'envoyer"],
         ];
     }
 

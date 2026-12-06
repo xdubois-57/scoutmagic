@@ -11,13 +11,13 @@ namespace Core\Phone;
 /**
  * The two messaging services a phone number can open, named once.
  *
- * Three places have to agree about them, in three languages, as with
+ * Two places have to agree about them, in two languages, as with
  * Core\Geo\MapTiles: the links in JavaScript (public/assets/js/phone-link.js,
- * the only place each link's format is written), and the RGPD page — both
- * its default text (core/View/rgpd_default.html) and the rule the
- * generated policy must keep (Core\View\RgpdContentService). A host that
- * changes in the script and not in the policy tells families the number
- * goes somewhere it no longer goes.
+ * the only place each link's format is written), and the core's privacy
+ * documentation (docs/privacy/core.md, section 2.15), which the notice
+ * links to. A host that changes in the script and not in the
+ * documentation tells families the number goes somewhere it no longer
+ * goes.
  *
  * Neither service is a sub-processor: the site sends them nothing. A
  * member who taps « WhatsApp » or « Signal » follows a link, and their own

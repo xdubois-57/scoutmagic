@@ -15,7 +15,7 @@ namespace Core\Geo;
  * languages: the Content-Security-Policy built in PHP
  * (Core\Http\Response::addImgSrcOrigin), the tile URL in JavaScript
  * (public/assets/js/map.js, which every map on the site draws through),
- * and the subprocessor list in the RGPD page (Core\View\RgpdContentService). A tile host that changes in one
+ * and the privacy documentation that names the provider (modules/camps/PRIVACY.md). A tile host that changes in one
  * and not the others gives a blocked map, or worse, a privacy notice that
  * names the wrong company.
  *

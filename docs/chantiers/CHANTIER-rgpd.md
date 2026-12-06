@@ -717,6 +717,50 @@ action `keep`). Par fournisseur :
 **Compte rendu au mainteneur**, non bloquant : la PR rappelle les « Points juridiques à faire
 valider » plus bas, qui restent à confirmer avant qu'une unité publie la notice en production.
 
+### Résultat (livré)
+
+**La notice** : `Core\Privacy\Notice\PrivacyNotice`, un rendu pur (aucune lecture de base ni de
+réglage, tout échappé) des sections 1 à 13 du texte de départ, construit par
+`RgpdContentService::notice()` à partir du nom de l'unité, de l'adresse de contact (à défaut, « l'adresse
+indiquée sur la page de contact du site »), du délégué (réglage interne `privacy_dpo_contact`, carte
+« Délégué à la protection des données » de Configuration › RGPD, route `POST /config/rgpd/dpo`,
+`superadmin`, 500 caractères au plus ; vide, la notice n'en dit rien), de
+`PrivacyOrchestrator::processings()` (cœur et modules actifs, construit par `TaskContext` dans les
+deux racines) et des sous-traitants. Les durées du tableau de conservation sont lues par
+`retentionText()` dans onze déclarations (`PrivacyNotice::RETENTION_ROWS`) ; aucune n'est écrite dans
+le gabarit. Avec tous les modules actifs et tous les genres de prestataires : **1 158 mots**.
+
+**Les sous-traitants du cœur** : `Core\Privacy\Notice\CoreSubProcessors` déclare l'hébergeur, chaque
+relais d'envoi configuré et la copie distante des sauvegardes. `SubProcessorView` gagne
+`transfersOutsideEea` (vrai par défaut) ; faux seulement pour Hetzner, Scaleway et OVHcloud (stockage,
+`Core\Storage\Location\LocationProcessor`, partagé avec la galerie), Mistral et Scaleway (IA), un
+relais sur un domaine européen connu, et l'hébergeur (présumé européen : point à confirmer par le
+mainteneur). Le paragraphe des transferts s'en déduit ; la phrase des notifications push est
+toujours ajoutée (le site les réactive de lui-même). Avec le téléphone d'urgence (`sos_staff`) actif,
+`RgpdContentService` ajoute OVH Télécom à la liste.
+
+**Le déménagement** : `docs/privacy/core.md`, `docs/privacy/README.md` et un `modules/<id>/PRIVACY.md`
+par module que l'ancienne page décrivait (25), contenu déplacé à l'identique ; les déclarations
+renvoient à leur fichier par `privacyDocument()`. `core/View/rgpd_default.html` est supprimé. Le lien
+de la notice vise `docs/privacy/README.md` à l'étiquette `v{version}` installée, à défaut `main`, jamais
+le commit (`PrivacyNotice::documentationUrl()`).
+
+**Le prompt** part de la notice rendue et des sous-traitants déclarés, sous dix règles générales ;
+les règles par module et les règles 2, 4, 7, 12, 13 et 16 ont disparu (#616). La page de
+configuration signale la refonte quand un texte `custom` ou `ai` est enregistré, et ne le touche pas.
+
+**Les tests** : `tests/Core/Privacy/Notice/` (taille, une assertion par mention obligatoire, lignes de
+module, transferts avec et sans prestataire hors Europe, chaque durée vient d'une déclaration, lien
+à l'étiquette ou à `main`, date et « versions précédentes » absentes), `RgpdConfigDpoTest` (route,
+RBAC, enregistrement, encadré), `RgpdPageTest::testAStoredTextSurvivesTheNewNotice`. Les
+`*RgpdCoverageTest` lisent le `PRIVACY.md` du module ou `docs/privacy/core.md` ; les assertions sur
+une règle du prompt sont parties avec elle.
+
+**Hypothèses corrigées** : le texte de départ prévoyait « traitées aux États-Unis » ; la notice dit
+« hors de l'Espace économique européen » et nomme les prestataires, parce que le drapeau ne dit pas
+le pays. La section 9 dit « Le site ne prend aucune décision automatisée vous concernant » quand ni
+les inscriptions ni l'IA ne sont actives. Le journal de sécurité est affiché en jours (730 jours).
+
 ### À faire
 
 - **La notice** devient un gabarit rempli par le site : nom de l'unité, adresse de contact, modules
@@ -765,6 +809,11 @@ valider » plus bas, qui restent à confirmer avant qu'une unité publie la noti
 - chaque durée affichée vient d'une déclaration ;
 - le lien vise la version installée ;
 - un texte `custom` existant survit à la mise à jour.
+
+### Journal
+
+- `core` / `rgpd_dpo_updated`, `info` : `designated` (oui ou non) — jamais le nom ni les
+  coordonnées du délégué.
 
 ### Pièges
 

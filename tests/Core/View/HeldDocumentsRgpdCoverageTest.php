@@ -11,16 +11,19 @@ use PHPUnit\Framework\TestCase;
 /**
  * The documents the installed application puts aside (issue #502) are
  * personal data kept for a while — a health sheet, a parental
- * authorisation — so both the default RGPD notice and the generation
- * prompt say so, and say for how long (AGENTS.md § RGPD page maintenance).
+ * authorisation — so the core's privacy documentation
+ * (`docs/privacy/core.md`, where IT-05 of the RGPD chantier moved the
+ * former default notice) says so, and says for how long (AGENTS.md § RGPD
+ * — documenting what the site processes). The generation prompt that
+ * repeated it no longer carries per-feature rules (#616).
  *
  * The durations are pinned to the constants that apply them: a lifetime
- * changed in HeldDocumentService without the notice is a notice that lies.
+ * changed in HeldDocumentService without the documentation is a
+ * documentation that lies.
  */
 final class HeldDocumentsRgpdCoverageTest extends TestCase
 {
-    private const NOTICE = 'core/View/rgpd_default.html';
-    private const PROMPT = 'core/View/RgpdContentService.php';
+    private const NOTICE = 'docs/privacy/core.md';
 
     private static function read(string $path): string
     {
@@ -44,17 +47,15 @@ final class HeldDocumentsRgpdCoverageTest extends TestCase
      * @param list<string> $needles
      */
     #[DataProvider('factProvider')]
-    public function testBothDocumentsCarryTheFact(array $needles): void
+    public function testThePrivacyDocumentCarriesTheFact(array $needles): void
     {
-        foreach ([self::NOTICE, self::PROMPT] as $path) {
-            $content = self::read($path);
-            foreach ($needles as $needle) {
-                $this->assertStringContainsStringIgnoringCase(
-                    $needle,
-                    $content,
-                    $path . ' no longer says this about the documents the installed application puts aside.'
-                );
-            }
+        $content = self::read(self::NOTICE);
+        foreach ($needles as $needle) {
+            $this->assertStringContainsStringIgnoringCase(
+                $needle,
+                $content,
+                self::NOTICE . ' no longer says this about the documents the installed application puts aside.'
+            );
         }
     }
 
@@ -65,11 +66,11 @@ final class HeldDocumentsRgpdCoverageTest extends TestCase
      */
     public function testTheDurationsWrittenAreTheOnesApplied(): void
     {
-        $this->assertSame(5, HeldDocumentService::BROWSER_LIFETIME_MINUTES, 'Update « cinq minutes » in both RGPD documents.');
+        $this->assertSame(5, HeldDocumentService::BROWSER_LIFETIME_MINUTES, 'Update « cinq minutes » in docs/privacy/core.md.');
         $this->assertSame(
             90,
             HeldDocumentService::LIFETIME_MINUTES + 60,
-            'The lifetime plus the hourly purge is no longer « une heure et demie »: update both RGPD documents.'
+            'The lifetime plus the hourly purge is no longer « une heure et demie »: update docs/privacy/core.md.'
         );
     }
 }

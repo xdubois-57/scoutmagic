@@ -16,12 +16,15 @@ use Core\View\EditableContentService;
 use Core\View\RgpdContentService;
 use Core\View\SectionRepository;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\Privacy\BuildsPrivacyOrchestrator;
 use Tests\TestTwig;
 use Twig\Environment;
 
 #[\PHPUnit\Framework\Attributes\Group('database')]
 class RgpdPageTest extends TestCase
 {
+    use BuildsPrivacyOrchestrator;
+
     private Environment $twig;
     private EditableContentService $editableService;
     private SectionRepository $sectionRepo;
@@ -98,9 +101,11 @@ class RgpdPageTest extends TestCase
         // a dynamic cookie list — it links to the dedicated /cookies page.
         // The default content mock above doesn't include this link, so we
         // exercise the real default content here instead.
+        $settings = $this->createStub(SettingService::class);
         $realRgpdContentService = new RgpdContentService(
             $this->createStub(\Core\Module\ModuleManager::class),
-            $this->createStub(SettingService::class)
+            $settings,
+            self::privacyOrchestrator($settings, [])
         );
         $settingService = $this->createStub(SettingService::class);
         $settingService->method('get')->willReturn('default');
@@ -164,6 +169,31 @@ class RgpdPageTest extends TestCase
         $body = $response->getBody();
         $this->assertStringContainsString('Contenu personnalisé', $body);
         $this->assertStringNotContainsString('01/01/2026 10:30', $body);
+    }
+
+    /**
+     * The notice was redesigned (chantier RGPD, IT-05): an installation in
+     * « Par défaut » sees the new one, but a text an administrator saved in
+     * « Personnalisé » or « Généré par IA » survives the update untouched —
+     * it is what the page keeps publishing.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function storedModes(): array
+    {
+        return ['custom' => ['custom'], 'ai' => ['ai']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('storedModes')]
+    public function testAStoredTextSurvivesTheNewNotice(string $mode): void
+    {
+        $this->editableService->set('rgpd.text', '<h2>Notre politique</h2><p>Texte de l\'unité</p>', 'rich_text', 1);
+
+        $body = $this->makeController($mode)->rgpd(new Request('GET', '/rgpd', [], [], [], []), [])->getBody();
+
+        $this->assertStringContainsString('<h2>Notre politique</h2>', $body);
+        $this->assertStringContainsString('Texte de l', $body);
+        $this->assertStringNotContainsString('<h2>Protection des données</h2><p><span', $body);
     }
 
     public function testCustomModeFallsBackToDefaultDateWhenNoContentSaved(): void

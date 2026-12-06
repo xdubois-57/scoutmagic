@@ -1366,6 +1366,23 @@ $settingService->register(
     false,
     240
 );
+// The data protection officer, if the unit designated one: shown by the
+// privacy notice (Core\Privacy\Notice\PrivacyNotice), which says nothing
+// about one while this is empty. Edited on the RGPD configuration page,
+// next to the notice it changes, never on the generic settings page.
+$settingService->register(
+    \Core\View\RgpdContentService::DPO_SETTING,
+    '',
+    'textarea',
+    'Délégué à la protection des données',
+    'Nom et coordonnées du délégué à la protection des données de l\'unité, si elle en a désigné un. Vide, la '
+        . 'notice n\'en parle pas.',
+    null,
+    null,
+    null,
+    false,
+    245
+);
 // Section documents (Core\Member\SectionDocumentOwnershipChecker /
 // SectionMembershipRepository::hasPeriodCovering()) — the calendar date
 // within a scout year used to decide "who was active in which section
@@ -6414,6 +6431,7 @@ $router->addRoute('POST', '/config/rgpd/save', RgpdConfigController::class, 'sav
 $router->addRoute('POST', '/config/rgpd/generate', RgpdConfigController::class, 'generate', 'superadmin');
 $router->addRoute('GET', '/config/rgpd/generate/status', RgpdConfigController::class, 'generateStatus', 'superadmin');
 $router->addRoute('POST', '/config/rgpd/reset', RgpdConfigController::class, 'reset', 'superadmin');
+$router->addRoute('POST', '/config/rgpd/dpo', RgpdConfigController::class, 'saveDpo', 'superadmin');
 // The retention purge's preview and confirmation (RGPD chantier, IT-04).
 $router->addRoute(
     'GET',
@@ -7052,7 +7070,24 @@ $twig->addGlobal(
 // effective sub-processors reach it through the Core\Module\
 // SubProcessorProvider hook (§7.4), registered from the module's own
 // block — core never reads a module's tables for the RGPD page.
-$rgpdContentService = new RgpdContentService($moduleManager, $settingService, $llmConnectorForOthers);
+//
+// The page's default content is the short privacy notice (chantier RGPD,
+// IT-05): it reads the active modules and their durations through the
+// context's privacy orchestrator, and names core's own sub-processors —
+// the host, the mail relays, the remote backup copy — next to the
+// modules'. Push notifications are always offered: the VAPID keys heal
+// themselves at boot (see the top of this file).
+$rgpdContentService = new RgpdContentService(
+    $moduleManager,
+    $settingService,
+    $schedulerTaskContext->privacy(),
+    $llmConnectorForOthers,
+    \Core\Maintenance\VersionFile::read(dirname(__DIR__)),
+    true
+);
+$rgpdContentService->addSubProcessorProvider(
+    \Core\Privacy\Notice\CoreSubProcessors::fromServices($mailProviderDirectory, $remoteBackupDestination)
+);
 if ($llmSubProcessorProvider !== null) {
     $rgpdContentService->addSubProcessorProvider($llmSubProcessorProvider);
 }

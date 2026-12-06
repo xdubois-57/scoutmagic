@@ -369,17 +369,20 @@ function scoutmagicBootstrapScheduler(
             $schedulerService,
             $journalService,
             $moduleManager,
-            $enabledModuleIds
+            $enabledModuleIds,
+            $mailProviderDirectory
         ): \Core\Scheduler\TaskHandlerInterface {
             return new \Core\View\Task\GenerateRgpdContentHandler(
                 new \Core\View\RgpdGenerationRunner(
                     static function () use (
+                        $context,
                         $pdo,
                         $encryptionService,
                         $settingService,
                         $journalService,
                         $moduleManager,
-                        $enabledModuleIds
+                        $enabledModuleIds,
+                        $mailProviderDirectory
                     ): \Core\View\RgpdContentService {
                         $providerRepository = new \Modules\LlmConnector\Repository\ProviderRepository(
                             $pdo,
@@ -391,6 +394,7 @@ function scoutmagicBootstrapScheduler(
                         $service = new \Core\View\RgpdContentService(
                             $moduleManager,
                             $settingService,
+                            $context->privacy(),
                             $hasLlm
                                 ? new \Modules\LlmConnector\Service\LlmConnectorService(
                                     $providerRepository,
@@ -400,8 +404,30 @@ function scoutmagicBootstrapScheduler(
                                     // reaches the attention page too.
                                     new \Modules\LlmConnector\Service\LastFailureStore($settingService)
                                 )
-                                : null
+                                : null,
+                            \Core\Maintenance\VersionFile::read(dirname(__DIR__)),
+                            true
                         );
+
+                        // Core's own sub-processors, as on the page
+                        // (public/index.php): the host, the relays — when
+                        // this bootstrap was handed the directory — and
+                        // the remote backup copy.
+                        $storageLocations = new \Core\Storage\Location\StorageLocationRepository(
+                            $pdo,
+                            $encryptionService
+                        );
+                        $service->addSubProcessorProvider(\Core\Privacy\Notice\CoreSubProcessors::fromServices(
+                            $mailProviderDirectory,
+                            new \Core\Maintenance\Remote\RemoteBackupDestination(
+                                $settingService,
+                                $storageLocations,
+                                new \Core\Storage\Location\Backend\StorageBackendFactory(
+                                    $storageLocations,
+                                    $context->storagePath
+                                )
+                            )
+                        ));
 
                         if ($hasLlm) {
                             $service->addSubProcessorProvider(
@@ -414,9 +440,7 @@ function scoutmagicBootstrapScheduler(
 
                         if (in_array('gallery', $enabledModuleIds, true)) {
                             $service->addSubProcessorProvider(
-                                new \Modules\Gallery\Service\GalleryStorageSubProcessorService(
-                                    new \Core\Storage\Location\StorageLocationRepository($pdo, $encryptionService)
-                                )
+                                new \Modules\Gallery\Service\GalleryStorageSubProcessorService($storageLocations)
                             );
                         }
 

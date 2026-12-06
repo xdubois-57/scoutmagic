@@ -29,9 +29,9 @@ final class InboundMailProcessingDeclarations implements ProcessingDeclarationPr
         return 'inbound_mail';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/inbound_mail/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

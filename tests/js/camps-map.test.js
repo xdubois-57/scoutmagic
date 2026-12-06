@@ -184,7 +184,7 @@ describe('camps-map.js', () => {
         // question this screen answers is "où est-on déjà allés", and a
         // map nobody unfolds answers it for nobody. The cost — the tile
         // provider seeing the reader's IP from the first visit — is
-        // stated in core/View/rgpd_default.html rather than avoided.
+        // stated in modules/camps/PRIVACY.md rather than avoided.
         const calls = await load();
 
         expect(calls.tileLayers).toHaveLength(1);

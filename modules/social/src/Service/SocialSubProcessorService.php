@@ -44,7 +44,8 @@ final class SocialSubProcessorService implements SubProcessorProvider
                 . 'États-Unis)',
             "Raccordement des comptes de l'unité au site et publications décidées par un animateur (titre, "
                 . 'légende, image — floutée pour un album)',
-            'Comptes raccordés : ' . implode(' et ', $connected)
+            'Comptes raccordés : ' . implode(' et ', $connected),
+            true
         )];
     }
 }

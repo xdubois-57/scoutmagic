@@ -10,7 +10,7 @@ namespace Core\Module;
 
 /**
  * One EFFECTIVE sub-processor a module's current configuration engages,
- * as the RGPD page's generation prompt states it.
+ * as the privacy notice and the RGPD page's generation prompt state it.
  *
  * Presentation-ready, like every DTO in this folder, and in French: the
  * module hands over the processor's name with its location already
@@ -47,6 +47,21 @@ final class SubProcessorView
     public const CATEGORY_SOCIAL_PUBLISHING = 'social_publishing';
 
     /**
+     * Declared by core itself (Core\Privacy\Notice\CoreSubProcessors),
+     * never by a module: the server that hosts the site, the relays that
+     * send its mail, and the remote copy of its backups.
+     */
+    public const CATEGORY_HOSTING = 'hosting';
+    public const CATEGORY_MAIL_RELAY = 'mail_relay';
+    public const CATEGORY_BACKUP = 'backup';
+
+    /**
+     * The SOS line's telephony provider (module `sos_staff`), still named
+     * by core itself (Core\View\RgpdContentService::phoneProvider()).
+     */
+    public const CATEGORY_TELEPHONY = 'telephony';
+
+    /**
      * @param string $category one of the CATEGORY_* constants
      * @param string $name     the processor and its data location, worded
      *        for the RGPD document — « Hetzner Object Storage
@@ -57,12 +72,19 @@ final class SubProcessorView
      * @param string|null $details anything the document should state
      *        beyond name and purpose — the AI models in use, a bucket
      *        region. Null when name and purpose say it all.
+     * @param bool $transfersOutsideEea whether the data may leave the
+     *        European Economic Area with this processor. The notice's
+     *        paragraph on transfers is deduced from it (chantier RGPD,
+     *        IT-05), so a provider states it for each processor it names.
+     *        True by default: a processor whose location nobody checked
+     *        is named as a transfer, never hidden as a local one.
      */
     public function __construct(
         public readonly string $category,
         public readonly string $name,
         public readonly string $purpose,
         public readonly ?string $details = null,
+        public readonly bool $transfersOutsideEea = true,
     ) {
     }
 }

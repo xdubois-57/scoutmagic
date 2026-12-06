@@ -26,9 +26,9 @@ final class SocialProcessingDeclarations implements ProcessingDeclarationProvide
         return 'social';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/social/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

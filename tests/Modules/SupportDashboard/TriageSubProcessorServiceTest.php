@@ -69,6 +69,7 @@ class TriageSubProcessorServiceTest extends TestCase
         $this->assertStringContainsString('GitHub', $views[0]->name);
         $this->assertStringContainsString('Anthropic', $views[0]->name);
         $this->assertStringContainsString('hors UE', $views[0]->name);
+        $this->assertTrue($views[0]->transfersOutsideEea);
         $this->assertStringContainsString('anonymisée', $views[0]->purpose);
     }
 

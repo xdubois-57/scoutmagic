@@ -26,9 +26,9 @@ final class AttestationsProcessingDeclarations implements ProcessingDeclarationP
         return 'attestations';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/attestations/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

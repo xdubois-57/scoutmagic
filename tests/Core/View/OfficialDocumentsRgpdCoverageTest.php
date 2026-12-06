@@ -17,14 +17,17 @@ use PHPUnit\Framework\TestCase;
  * What the site tells a family about the official documents it pre-fills
  * for them.
  *
- * AGENTS.md § RGPD page maintenance is blunt about it — « A PR that adds
- * personal data processing without updating the RGPD documentation is
- * incomplete » — and this module writes a member's legal name, their
+ * AGENTS.md § RGPD — documenting what the site processes is blunt about
+ * it — « A PR that adds personal data processing without updating its
+ * declaration […] is incomplete » — and this module writes a member's legal name, their
  * section responsable's name and postal address, and the signing parent's
- * own name onto a document. So the facts have to reach two places: the
- * default privacy notice (`core/View/rgpd_default.html`, which
- * `RgpdContentService::getDefaultContent()` serves) and the prompt that
- * regenerates a tailored one (`buildSystemPrompt()`, rule 33bis).
+ * own name onto a document. So the facts have to be in the module's privacy
+ * documentation, `modules/official_documents/PRIVACY.md` — where IT-05 of
+ * the RGPD chantier moved the section of the former default notice — and
+ * the health sheet's purpose, legal basis and duration in the short notice
+ * (Tests\Core\Privacy\Notice\PrivacyNoticeTest). The prompt's rule 33bis,
+ * which repeated the section, went with the prompt's per-module rules
+ * (#616), and its assertions with it.
  *
  * **Deliberately about the words.** What a family reads is not enforced by
  * a unit test of a service; it is enforced by the sentence being there and
@@ -36,8 +39,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class OfficialDocumentsRgpdCoverageTest extends TestCase
 {
-    private const NOTICE = 'core/View/rgpd_default.html';
-    private const PROMPT = 'core/View/RgpdContentService.php';
+    private const NOTICE = 'modules/official_documents/PRIVACY.md';
 
     private static function read(string $path): string
     {
@@ -45,38 +47,30 @@ final class OfficialDocumentsRgpdCoverageTest extends TestCase
     }
 
     /**
-     * Only this module's own words, cut out of a document that runs to
-     * several hundred paragraphs.
+     * Only the section that describes what the module processes — not the
+     * file's introduction, which names the module's id and its declaration,
+     * nor the sections on durations and providers.
      *
-     * Searching the whole file would be a test that cannot fail: « signée »,
-     * « chef d'unité » and « aucun sous-traitant » all appear in the
-     * Attestations section a few lines above, so deleting the official
-     * documents paragraph outright would leave every assertion green. What
-     * this pins is that the sentence is in the section a reader looking for
-     * THIS module would land on.
+     * What this pins is that the sentence is in the section a reader
+     * looking for THIS module would land on.
      */
     private static function officialDocumentsSectionOf(string $path): string
     {
         $content = self::read($path);
-        [$start, $end] = $path === self::NOTICE
-            ? ['<h4>Module Documents officiels</h4>', '<h4>Module Trombinoscope</h4>']
-            : ['33bis. **Module Documents officiels', "\n\n34. **Assistant d'aide"];
 
-        $from = strpos($content, $start);
+        $from = strpos($content, '## Ce que le module traite');
         self::assertNotFalse($from, $path . ' — the « Documents officiels » section is gone.');
 
-        $to = strpos($content, $end, $from);
-        self::assertNotFalse($to, $path . ' — the end marker of the section moved, so this test now bounds nothing.');
+        $to = strpos($content, "\n## ", $from + 1);
+        $to = $to === false ? strlen($content) : $to;
 
-        // Whitespace collapsed: both files wrap their prose, so « un chef
-        // d'unité » is split across two lines in the prompt and across none
-        // in the notice. Where a paragraph happens to break is not one of
-        // the facts this test is about.
+        // Whitespace collapsed: where a paragraph happens to break is not
+        // one of the facts this test is about.
         return (string) preg_replace('/\s+/u', ' ', substr($content, $from, $to - $from));
     }
 
     /**
-     * The facts a family reads, which therefore belong in BOTH documents.
+     * The facts a family reads.
      *
      * @return array<string, array{string}>
      */
@@ -91,38 +85,23 @@ final class OfficialDocumentsRgpdCoverageTest extends TestCase
     }
 
     #[DataProvider('factProvider')]
-    public function testBothDocumentsCarryTheFact(string $needle): void
+    public function testTheDocumentCarriesTheFact(string $needle): void
     {
-        foreach ([self::NOTICE, self::PROMPT] as $path) {
-            $this->assertStringContainsStringIgnoringCase(
-                $needle,
-                self::officialDocumentsSectionOf($path),
-                $path . ' no longer says this about official documents, so a family reading it would know '
-                . 'less than what actually happens to its data.'
-            );
-        }
+        $this->assertStringContainsStringIgnoringCase(
+            $needle,
+            self::officialDocumentsSectionOf(self::NOTICE),
+            self::NOTICE . ' no longer says this about official documents, so a family reading it would know '
+            . 'less than what actually happens to its data.'
+        );
     }
 
     /**
-     * The module's technical id belongs in the PROMPT and nowhere else: it
-     * is what rule 33bis matches on to keep or drop the section, and a
-     * notice a parent reads has no business carrying it.
+     * The document exists at all, under the name the module carries in the
+     * interface.
      */
-    public function testTheModuleIdSteersThePromptAndStaysOutOfTheNotice(): void
+    public function testTheDocumentIsTitledWithTheModulesName(): void
     {
-        $this->assertStringContainsString('official_documents', self::read(self::PROMPT));
-        $this->assertStringNotContainsString('official_documents', self::read(self::NOTICE));
-    }
-
-    /**
-     * The section exists at all, under the name the module carries in the
-     * interface — a fact the prompt's rule 33bis depends on to keep or drop
-     * it.
-     */
-    public function testTheNoticeHasASectionForThisModule(): void
-    {
-        $this->assertStringContainsString('<h4>Module Documents officiels</h4>', self::read(self::NOTICE));
-        $this->assertStringContainsString('33bis.', self::read(self::PROMPT));
+        $this->assertStringStartsWith('# Documents officiels — protection des données', self::read(self::NOTICE));
     }
 
     /**
@@ -161,7 +140,7 @@ final class OfficialDocumentsRgpdCoverageTest extends TestCase
     }
 
     /**
-     * **The retention rule, in both documents.**
+     * **The retention rule.**
      *
      * A privacy notice that says data is kept and never says for how long
      * is missing the one fact a family asks about first, and art. 5.1.e is
@@ -183,24 +162,13 @@ final class OfficialDocumentsRgpdCoverageTest extends TestCase
     /**
      * And that the erasure is silent, which is a promise about what the
      * site will NOT do: no warning e-mail about a child's medical record.
-     *
-     * In the prompt too, with « n'invente pas » — a model asked to write a
-     * privacy notice will otherwise reach for the reassuring sentence and
-     * describe a notification that does not exist.
      */
-    public function testBothDocumentsSayTheErasureIsSilentAndFinal(): void
+    public function testTheDocumentSaysTheErasureIsSilentAndFinal(): void
     {
-        foreach ([self::NOTICE, self::PROMPT] as $path) {
-            $section = self::officialDocumentsSectionOf($path);
+        $section = self::officialDocumentsSectionOf(self::NOTICE);
 
-            $this->assertStringContainsString('silencieux', $section, $path);
-            $this->assertStringContainsStringIgnoringCase('avertissement préalable', $section, $path);
-        }
-
-        $this->assertStringContainsString(
-            "n'invente pas de notification",
-            self::officialDocumentsSectionOf(self::PROMPT)
-        );
+        $this->assertStringContainsString('silencieux', $section);
+        $this->assertStringContainsStringIgnoringCase('avertissement préalable', $section);
     }
 
     /**
@@ -239,23 +207,21 @@ final class OfficialDocumentsRgpdCoverageTest extends TestCase
     }
 
     /**
-     * **The legal basis of the health sheet is consent, in both documents**
-     * (issue #1671): health data is a special category (GDPR art. 9), which
-     * a legitimate interest — an art. 6 basis — does not lift. The notice
-     * names the explicit consent as the basis, says it is withdrawn at any
-     * time by « Tout effacer », and no longer offers a legitimate interest
-     * for keeping the sheet; the prompt that regenerates the notice carries
-     * the same instruction, so a tailored notice cannot drift back.
+     * **The legal basis of the health sheet is consent** (issue #1671):
+     * health data is a special category (GDPR art. 9), which a legitimate
+     * interest — an art. 6 basis — does not lift. The documentation names
+     * the explicit consent as the basis, says it is withdrawn at any time by
+     * « Tout effacer », and no longer offers a legitimate interest for
+     * keeping the sheet; the short notice says « Votre consentement
+     * explicite » (Core\Privacy\Notice\PrivacyNotice).
      */
-    public function testBothDocumentsRestTheHealthSheetOnExplicitConsent(): void
+    public function testTheDocumentRestsTheHealthSheetOnExplicitConsent(): void
     {
-        foreach ([self::NOTICE, self::PROMPT] as $path) {
-            $section = self::officialDocumentsSectionOf($path);
+        $section = self::officialDocumentsSectionOf(self::NOTICE);
 
-            $this->assertStringContainsStringIgnoringCase('consentement explicite', $section, $path);
-            $this->assertStringContainsString('« Tout effacer »', $section, $path);
-            $this->assertMatchesRegularExpression('/retir/u', $section, $path);
-        }
+        $this->assertStringContainsStringIgnoringCase('consentement explicite', $section);
+        $this->assertStringContainsString('« Tout effacer »', $section);
+        $this->assertMatchesRegularExpression('/retir/u', $section);
     }
 
     public function testTheNoticeNamesTheArticleAndNoLongerBasesTheStorageOnALegitimateInterest(): void
@@ -272,7 +238,7 @@ final class OfficialDocumentsRgpdCoverageTest extends TestCase
             'pour le seul pré-remplissage de l\'autorisation parentale, qui ne conserve aucune donnée',
             $section
         );
-        // The notice is HTML: read what a family reads, not the markup around it.
+        // Read what a family reads, not the markup around it.
         // Every sentence that names a legitimate interest must be about the
         // authorization, which stores nothing — whatever its wording, and
         // never about keeping the health sheet.
@@ -286,15 +252,5 @@ final class OfficialDocumentsRgpdCoverageTest extends TestCase
         $this->assertStringContainsString('enregistrées avant l\'introduction de cette case', $section);
         $this->assertStringContainsString('jamais cochée d\'avance', $section);
         $this->assertStringContainsString('rien n\'est enregistré', $section);
-    }
-
-    public function testThePromptForbidsALegitimateInterestForTheHealthSheet(): void
-    {
-        $section = self::officialDocumentsSectionOf(self::PROMPT);
-
-        $this->assertStringContainsString('jamais sur l\'intérêt légitime', $section);
-        $this->assertStringContainsString('art. 9.2.a', $section);
-        $this->assertStringContainsString('jamais cochée d\'avance', $section);
-        $this->assertStringContainsString('avant l\'introduction de la case', $section);
     }
 }

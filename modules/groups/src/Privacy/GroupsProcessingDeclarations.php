@@ -28,9 +28,9 @@ final class GroupsProcessingDeclarations implements ProcessingDeclarationProvide
         return 'groups';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/groups/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

@@ -26,9 +26,9 @@ final class FeesProcessingDeclarations implements ProcessingDeclarationProvider
         return 'fees';
     }
 
-    public function privacyDocument(): ?string
+    public function privacyDocument(): string
     {
-        return null;
+        return 'modules/fees/PRIVACY.md';
     }
 
     public function processingDeclarations(): array

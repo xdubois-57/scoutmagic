@@ -26,8 +26,8 @@
 //
 // Where the map IS shown it is built as the page loads, so the tile
 // provider receives the reader's IP from the first visit — which the RGPD
-// page states in those words (core/View/rgpd_default.html, « Fond de carte
-// et géocodage »). Folded away on a phone, nothing is requested at all
+// documentation states in those words (modules/camps/PRIVACY.md, « Fond de
+// carte et géocodage »). Folded away on a phone, nothing is requested at all
 // until the reader unfolds it, which is strictly less than before.
 //
 // The fold is REMEMBERED from one visit to the next, and remembering it is

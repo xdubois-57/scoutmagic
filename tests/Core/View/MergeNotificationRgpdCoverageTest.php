@@ -24,12 +24,13 @@ use PHPUnit\Framework\TestCase;
  * not a missing feature but a **false statement to a family**, which no
  * test of the purge itself would ever catch.
  *
- * Three surfaces, because a reader meets the claim in three places and
- * they are maintained by different hands: the default privacy notice, the
- * notification centre that repeats it in one sentence, and the prompt that
- * regenerates a tailored notice for a unit — a prompt that did not know
- * about the exception would quietly reintroduce the false version on the
- * next regeneration.
+ * Two surfaces, because a reader meets the claim in two places and they
+ * are maintained by different hands: the core's privacy documentation
+ * (`docs/privacy/core.md`, where IT-05 of the RGPD chantier moved the
+ * former default notice) and the notification centre that repeats it in
+ * one sentence. The prompt that regenerated a tailored notice used to be a
+ * third; it now starts from the short notice, which does not carry the
+ * promise, and its per-feature rules are gone (#616).
  *
  * Deliberately about the words, like Tests\Core\View\
  * RemoteBackupRgpdCoverageTest. What is mechanical, and what this catches,
@@ -47,9 +48,9 @@ final class MergeNotificationRgpdCoverageTest extends TestCase
         return $contents;
     }
 
-    public function testThePrivacyNoticeStatesTheExceptionBesideThePromise(): void
+    public function testThePrivacyDocumentStatesTheExceptionBesideThePromise(): void
     {
-        $notice = self::read('core/View/rgpd_default.html');
+        $notice = self::read('docs/privacy/core.md');
 
         // The promise itself must still be there — the exception only
         // makes sense next to it.
@@ -75,19 +76,5 @@ final class MergeNotificationRgpdCoverageTest extends TestCase
 
         $this->assertStringContainsString('gardée sans limite', $page);
         $this->assertStringContainsString('publipostage', $page);
-    }
-
-    /**
-     * A unit that regenerates its notice gets one written from this
-     * prompt. Without the rule, the regenerated page states the
-     * unqualified promise — and is wrong the day it is published.
-     */
-    public function testTheRegenerationPromptCarriesTheRule(): void
-    {
-        $prompt = self::read('core/View/RgpdContentService.php');
-
-        $this->assertStringContainsString('10bis', $prompt);
-        $this->assertStringContainsString('« Nouvel email » d\'un', $prompt);
-        $this->assertStringContainsString('lue ou non', $prompt);
     }
 }

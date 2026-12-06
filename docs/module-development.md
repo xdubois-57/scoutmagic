@@ -596,8 +596,10 @@ uses the core's map rather than a copy of it (ARCHITECTURE.md §8.119):
   = \Core\Geo\MapTiles::ORIGIN` in your wiring block of `public/index.php`
   so the CSP lets the tiles through. Never name the tile host in your own
   script: `Tests\Core\Geo\MapTilesTest` fails on it.
-- **Say so on the RGPD page**: the tiles hand the reader's IP to
-  OpenStreetMap, and the geocoder sends it an address.
+- **Say so in your module's `PRIVACY.md`**: the tiles hand the reader's IP
+  to OpenStreetMap, and the geocoder sends it an address
+  (`modules/camps/PRIVACY.md`, « Fond de carte et géocodage », is the
+  passage to follow).
 
 ## Contributing menu entries (`Core\Module\MenuEntryProvider`)
 
@@ -688,8 +690,10 @@ Each point carries four things, and they are the four a reader needs: what is wr
 
 If your module's configuration can engage an external data processor — an
 object-storage provider, an AI provider, any third party the unit's data
-reaches — implement `Core\Module\SubProcessorProvider` so the RGPD page's
-generation prompt states it without core ever reading your tables:
+reaches — implement `Core\Module\SubProcessorProvider` so the privacy
+notice names it among the recipients — and, when it may leave the European
+Economic Area, in the transfers paragraph — without core ever reading your
+tables. The AI generation of the page reads the same list:
 
 ```php
 class MyStorageSubProcessorService implements \Core\Module\SubProcessorProvider
@@ -703,7 +707,8 @@ class MyStorageSubProcessorService implements \Core\Module\SubProcessorProvider
         return [new \Core\Module\SubProcessorView(
             \Core\Module\SubProcessorView::CATEGORY_MEDIA_STORAGE,
             'Hetzner Object Storage (Allemagne/Finlande, UE)',   // name + location, in French
-            'Hébergement des photos et vidéos de la galerie'
+            'Hébergement des photos et vidéos de la galerie',
+            transfersOutsideEea: false   // every region inside the EEA
         )];
     }
 }
@@ -714,6 +719,11 @@ class MyStorageSubProcessorService implements \Core\Module\SubProcessorProvider
   its assigned models — with its data location worded for the RGPD
   document. Declaring a merely *possible* processor would make the
   document claim a data flow that does not exist.
+- **`transfersOutsideEea` defaults to `true`.** Pass `false` only for a
+  processor whose every region is inside the European Economic Area
+  (Hetzner, Scaleway, OVHcloud, Mistral). A processor you cannot place is
+  presumed outside: the notice then says too much rather than too little,
+  and its transfers paragraph is deduced from this flag alone.
 - `category` comes from the closed `SubProcessorView::CATEGORY_*`
   vocabulary, because the generation prompt has to branch on it — the
   same "small set of constants core declares" rule as the member-page
@@ -727,8 +737,11 @@ class MyStorageSubProcessorService implements \Core\Module\SubProcessorProvider
   (one view per configured S3 provider, none for local storage) and
   `Modules\LlmConnector\Service\LlmSubProcessorService` (the active AI
   provider and its assigned models, none when unconfigured).
-- This complements — never replaces — AGENTS.md § RGPD page maintenance:
-  the *default* RGPD content is still a static document to keep in step.
+- This complements — never replaces — AGENTS.md § RGPD — documenting what
+  the site processes: the flow is also explained, once, in your module's
+  `PRIVACY.md`. The core declares its own processors the same way
+  (`Core\Privacy\Notice\CoreSubProcessors`: the host, the mail relays, the
+  remote copy of the backups).
 
 ## Declaring your processing (`Core\Privacy`) — « Déclarer ses traitements »
 
@@ -763,7 +776,19 @@ name, purpose, `DataSubjectCategory`s, data categories, source, recipients,
 `LegalBasis`(es) and a `RetentionRule`. Static: a declaration describes what
 the code does, never what the current configuration happens to enable.
 Sub-processors stay with `SubProcessorProvider` (above). `privacyDocument()`
-names the module's `docs/privacy/<module>.md`, or null.
+names the module's `modules/<id>/PRIVACY.md`, or null when there is nothing
+to tell beyond the declarations.
+
+**The notice is short, and it is not where you explain.** The public page
+(`Core\Privacy\Notice\PrivacyNotice`, rendered by
+`RgpdContentService::getDefaultContent()`) is a template filled from these
+declarations, the active modules and the real sub-processors; it stays
+under 1 500 words with every module active (`PrivacyNoticeTest` guards it)
+and links to `docs/privacy/README.md` at the installed version for the
+detail. The why and the how of your processing go in your module's
+`PRIVACY.md`, in French, for anybody who follows that link. A line of the
+notice proper to a module appears only while the module is enabled; add
+one only for a new category of data, purpose or recipient.
 
 ```php
 new ProcessingDeclaration(

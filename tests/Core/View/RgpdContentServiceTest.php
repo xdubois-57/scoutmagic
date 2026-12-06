@@ -12,9 +12,12 @@ use Modules\LlmConnector\Api\LlmConnectorInterface;
 use Modules\LlmConnector\Api\LlmRequest;
 use Modules\LlmConnector\Api\LlmResponse;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\Privacy\BuildsPrivacyOrchestrator;
 
 class RgpdContentServiceTest extends TestCase
 {
+    use BuildsPrivacyOrchestrator;
+
     private ModuleManager $moduleManager;
     private SettingService $settingService;
 
@@ -36,7 +39,7 @@ class RgpdContentServiceTest extends TestCase
             ->with($this->callback(fn(LlmRequest $request) => $request->maxTokens === 8192))
             ->willReturn(new LlmResponse(content: '<h2>Titre</h2><p>Contenu. Unité scoute est responsable du traitement.</p>', parsed: null, inputTokens: 10, outputTokens: 20, truncated: false));
 
-        $service = new RgpdContentService($this->moduleManager, $this->settingService, $llmConnector);
+        $service = new RgpdContentService($this->moduleManager, $this->settingService, self::privacyOrchestrator($this->settingService, []), $llmConnector);
 
         $result = $service->generateWithAi('Instructions');
 
@@ -54,7 +57,7 @@ class RgpdContentServiceTest extends TestCase
                 new LlmResponse(content: ' et fin du contenu. Unité scoute est responsable du traitement.</p>', parsed: null, inputTokens: 10, outputTokens: 50, truncated: false)
             );
 
-        $service = new RgpdContentService($this->moduleManager, $this->settingService, $llmConnector);
+        $service = new RgpdContentService($this->moduleManager, $this->settingService, self::privacyOrchestrator($this->settingService, []), $llmConnector);
 
         $result = $service->generateWithAi('Instructions');
 
@@ -77,7 +80,7 @@ class RgpdContentServiceTest extends TestCase
                 return new LlmResponse(content: ' et fin. Unité scoute est responsable du traitement.</p>', parsed: null, inputTokens: 10, outputTokens: 50, truncated: false);
             });
 
-        $service = new RgpdContentService($this->moduleManager, $this->settingService, $llmConnector);
+        $service = new RgpdContentService($this->moduleManager, $this->settingService, self::privacyOrchestrator($this->settingService, []), $llmConnector);
         $service->generateWithAi('Instructions');
 
         $this->assertNotNull($capturedContinuationRequest);
@@ -95,7 +98,7 @@ class RgpdContentServiceTest extends TestCase
             new LlmResponse(content: '<h2>Titre</h2><p>Contenu incompl', parsed: null, inputTokens: 10, outputTokens: 8192, truncated: true)
         );
 
-        $service = new RgpdContentService($this->moduleManager, $this->settingService, $llmConnector);
+        $service = new RgpdContentService($this->moduleManager, $this->settingService, self::privacyOrchestrator($this->settingService, []), $llmConnector);
 
         // RgpdGenerationException, not a plain \RuntimeException: this
         // sentence is meant to reach the admin (see that class, and
@@ -107,7 +110,7 @@ class RgpdContentServiceTest extends TestCase
 
     public function testGenerateWithAiThrowsWhenNoConnectorIsConfigured(): void
     {
-        $service = new RgpdContentService($this->moduleManager, $this->settingService, null);
+        $service = new RgpdContentService($this->moduleManager, $this->settingService, self::privacyOrchestrator($this->settingService, []), null);
 
         $this->expectException(RgpdGenerationException::class);
         $service->generateWithAi('Instructions');
@@ -127,7 +130,7 @@ class RgpdContentServiceTest extends TestCase
             new LlmResponse(content: '<h2>Titre</h2><p>Le site traite vos données.</p>', parsed: null, inputTokens: 10, outputTokens: 20, truncated: false)
         );
 
-        $service = new RgpdContentService($this->moduleManager, $settingService, $llmConnector);
+        $service = new RgpdContentService($this->moduleManager, $settingService, self::privacyOrchestrator($settingService, []), $llmConnector);
 
         $this->expectException(RgpdGenerationException::class);
         $this->expectExceptionMessageMatches('/responsable du traitement/');
@@ -149,7 +152,7 @@ class RgpdContentServiceTest extends TestCase
         $llmConnector->method('complete')->willReturn(
             new LlmResponse(content: $answer, parsed: null, inputTokens: 10, outputTokens: 20, truncated: false)
         );
-        $service = new RgpdContentService($this->moduleManager, $this->settingService, $llmConnector);
+        $service = new RgpdContentService($this->moduleManager, $this->settingService, self::privacyOrchestrator($this->settingService, []), $llmConnector);
         $log = (string) tempnam(sys_get_temp_dir(), 'rgpd-log');
         $previousLog = ini_set('error_log', $log);
 
@@ -174,10 +177,14 @@ class RgpdContentServiceTest extends TestCase
         );
     }
 
-    public function testDefaultContentDisclosesTheUsageStatisticsAndDiagnosticPackage(): void
+    /**
+     * Moved with the page it read (chantier RGPD, IT-05): the core's
+     * privacy documentation keeps disclosing what the usage report and the
+     * diagnostic archive carry.
+     */
+    public function testTheCorePrivacyDocumentDisclosesTheUsageStatisticsAndDiagnosticPackage(): void
     {
-        $service = new RgpdContentService($this->moduleManager, $this->settingService);
-        $content = $service->getDefaultContent();
+        $content = (string) file_get_contents(dirname(__DIR__, 3) . '/docs/privacy/core.md');
 
         $this->assertStringContainsString('Statistiques d\'utilisation', $content);
         $this->assertStringContainsString('n\'est pas anonyme', $content);
@@ -187,34 +194,127 @@ class RgpdContentServiceTest extends TestCase
         $this->assertStringContainsString('adresses IP', $content);
     }
 
-    public function testTheSystemPromptDescribesTheSameProcessing(): void
+    /**
+     * The default content is the short notice (chantier RGPD, IT-05),
+     * filled in by the site — no longer a static page covering every
+     * module there is.
+     */
+    public function testTheDefaultContentIsTheNoticeFilledInBySite(): void
     {
-        $captured = null;
-        $connector = $this->createStub(LlmConnectorInterface::class);
-        $connector->method('isTierAvailable')->willReturn(true);
-        $connector->method('complete')->willReturnCallback(
-            function (LlmRequest $request) use (&$captured): LlmResponse {
-                $captured = $request->systemPrompt;
-                return new LlmResponse(content: '<h2>Contenu</h2><p>Unité scoute est responsable du traitement.</p>', parsed: null, inputTokens: 10, outputTokens: 10, truncated: false);
-            }
+        $settings = $this->createStub(SettingService::class);
+        $settings->method('get')->willReturnCallback(
+            fn(string $key) => ['site_name' => 'Unité Test', 'contact_email' => 'rgpd@unite.be'][$key] ?? ''
         );
 
-        $service = new RgpdContentService($this->moduleManager, $this->settingService, $connector);
-        $service->generateWithAi('Instructions.');
+        $content = (new RgpdContentService($this->moduleManager, $settings, self::privacyOrchestrator($settings, [])))
+            ->getDefaultContent();
 
-        $this->assertIsString($captured);
-        // Whitespace-normalised: these assertions are about what the prompt
-        // SAYS, not where its lines happen to break, and the prompt is prose
-        // that gets re-wrapped. Matching the raw text made a sentence
-        // assertion fail the moment a line was folded.
-        $captured = (string) preg_replace('/\s+/u', ' ', $captured);
-
-        $this->assertStringContainsString('Statistiques d\'utilisation et archive de diagnostic', $captured);
-        $this->assertStringContainsString('jamais transmise automatiquement', $captured);
-        $this->assertStringContainsString('ne le décris jamais comme anonyme', $captured);
+        $this->assertStringContainsString('L\'unité scoute Unité Test', $content);
+        $this->assertStringContainsString('responsable du traitement', $content);
+        $this->assertStringContainsString('rgpd@unite.be', $content);
+        $this->assertStringContainsString('<span id="rgpd-last-updated">Date de publication</span>', $content);
     }
 
-    // ── The SubProcessorProvider hook (§7.4, chantier IT-05) ────────────
+    public function testTheDelegateSettingReachesTheNotice(): void
+    {
+        $settings = $this->createStub(SettingService::class);
+        $settings->method('get')->willReturnCallback(
+            fn(string $key) => $key === RgpdContentService::DPO_SETTING ? 'Jeanne Dupont, dpo@unite.be' : ''
+        );
+        $service = new RgpdContentService($this->moduleManager, $settings, self::privacyOrchestrator($settings, []));
+
+        $this->assertStringContainsString(
+            'Délégué à la protection des données : Jeanne Dupont, dpo@unite.be',
+            $service->getDefaultContent()
+        );
+        $this->assertStringNotContainsString(
+            'Délégué à la protection',
+            (new RgpdContentService(
+                $this->moduleManager,
+                $this->settingService,
+                self::privacyOrchestrator($this->settingService, [])
+            ))->getDefaultContent()
+        );
+    }
+
+    /**
+     * The date the page shows is still the deployment's — the modification
+     * time of the file that writes the notice — until IT-06 dates each
+     * version of the notice.
+     */
+    public function testTheLastModifiedDateIsTheNoticeFiles(): void
+    {
+        $service = new RgpdContentService(
+            $this->moduleManager,
+            $this->settingService,
+            self::privacyOrchestrator($this->settingService, [])
+        );
+        $file = (string) (new \ReflectionClass(\Core\Privacy\Notice\PrivacyNotice::class))->getFileName();
+
+        $this->assertSame((int) filemtime($file), $service->getDefaultContentLastModified()->getTimestamp());
+    }
+
+    public function testTheDocumentationLinkTargetsTheInstalledVersion(): void
+    {
+        $service = new RgpdContentService(
+            $this->moduleManager,
+            $this->settingService,
+            self::privacyOrchestrator($this->settingService, []),
+            null,
+            '1.2.0'
+        );
+
+        $this->assertStringContainsString('/blob/v1.2.0/docs/privacy/README.md', $service->getDefaultContent());
+    }
+
+    /**
+     * The telephony provider of the SOS line is named while `sos_staff` is
+     * enabled, in Europe.
+     */
+    public function testTheSosLineNamesItsTelephonyProviderWhileEnabled(): void
+    {
+        $moduleManager = $this->createStub(ModuleManager::class);
+        $moduleManager->method('getEnabledModuleIds')->willReturn(['sos_staff']);
+        $privacy = self::privacyOrchestrator($this->settingService, ['sos_staff']);
+
+        $enabled = (new RgpdContentService($moduleManager, $this->settingService, $privacy))->getDefaultContent();
+        $disabled = (new RgpdContentService(
+            $this->moduleManager,
+            $this->settingService,
+            self::privacyOrchestrator($this->settingService, [])
+        ))->getDefaultContent();
+
+        $this->assertStringContainsString('OVH Télécom (France, UE)', $enabled);
+        $this->assertStringContainsString('dans l\'Espace économique européen', $enabled);
+        $this->assertStringNotContainsString('OVH Télécom', $disabled);
+    }
+
+    // ── The prompt (chantier RGPD, IT-05: ten rules, from the notice) ───
+
+    /**
+     * The prompt starts from the notice and the declared facts — the
+     * 135 KB reference page and its forty rules are gone with it.
+     */
+    public function testThePromptStartsFromTheNoticeAndKeepsTenRules(): void
+    {
+        $prompt = $this->capturePrompt([]);
+        $notice = (new RgpdContentService(
+            $this->moduleManager,
+            $this->settingService,
+            self::privacyOrchestrator($this->settingService, [])
+        ))->getDefaultContent();
+
+        $this->assertStringContainsString("Notice de référence :\n" . $notice, $prompt);
+        $this->assertStringContainsString("\n10. ", $prompt);
+        $this->assertStringNotContainsString("\n11. ", $prompt);
+        $this->assertStringContainsString('responsable du traitement', $prompt);
+        $this->assertStringContainsString('Ne change aucune durée', $prompt);
+        $this->assertStringContainsString('Suis les instructions de l\'administrateur', $prompt);
+        $this->assertStringContainsString('Ne demande jamais d\'accepter la notice', $prompt);
+        $this->assertLessThan(20000, strlen($prompt), 'The prompt no longer carries a reference page.');
+    }
+
+    // ── The SubProcessorProvider hook (§7.4) ────────────────────────────
 
     /**
      * @param string[] $enabledModuleIds
@@ -234,7 +334,12 @@ class RgpdContentServiceTest extends TestCase
             }
         );
 
-        $service = new RgpdContentService($moduleManager, $this->settingService, $connector);
+        $service = new RgpdContentService(
+            $moduleManager,
+            $this->settingService,
+            self::privacyOrchestrator($this->settingService, $enabledModuleIds),
+            $connector
+        );
         foreach ($providers as $provider) {
             $service->addSubProcessorProvider($provider);
         }
@@ -257,7 +362,11 @@ class RgpdContentServiceTest extends TestCase
         $this->assertStringContainsString(\Core\ExternalSource\ExternalSources::DATA_PROTECTION_PAGE, $prompt);
         $this->assertStringContainsString(
             \Core\ExternalSource\ExternalSources::DATA_PROTECTION_PAGE,
-            (new RgpdContentService($this->moduleManager, $this->settingService))->getDefaultContent()
+            (new RgpdContentService(
+                $this->moduleManager,
+                $this->settingService,
+                self::privacyOrchestrator($this->settingService, [])
+            ))->getDefaultContent()
         );
     }
 
@@ -282,17 +391,30 @@ class RgpdContentServiceTest extends TestCase
                     return [new \Core\Module\SubProcessorView(
                         \Core\Module\SubProcessorView::CATEGORY_MEDIA_STORAGE,
                         'Hetzner Object Storage (Allemagne/Finlande, UE)',
-                        'Hébergement des photos et vidéos de la galerie'
+                        'Hébergement des photos et vidéos de la galerie',
+                        null,
+                        false
                     )];
                 }
             }
         );
 
-        // The prompt's established slots, fed by the hook — same facts,
-        // same wording as when core read the modules' tables itself.
-        $this->assertStringContainsString('Fournisseur IA : Anthropic (États-Unis, hors UE)', $prompt);
-        $this->assertStringContainsString('Modèles IA : Claude Haiku (économique, OCR)', $prompt);
-        $this->assertStringContainsString('Stockage galerie : Hetzner Object Storage (Allemagne/Finlande, UE)', $prompt);
+        // In the declared facts, with what the notice cannot carry (the
+        // models), and in the notice itself, with the transfer it implies.
+        $this->assertStringContainsString(
+            '- Anthropic (États-Unis, hors UE) — Traitement par intelligence artificielle (Claude Haiku (économique, '
+                . 'OCR)) — transfert hors EEE possible',
+            $prompt
+        );
+        $this->assertStringContainsString(
+            '- Hetzner Object Storage (Allemagne/Finlande, UE) — Hébergement des photos et vidéos de la galerie — '
+                . 'dans l\'EEE',
+            $prompt
+        );
+        $this->assertStringContainsString(
+            'hors de l\'Espace économique européen par : Anthropic (États-Unis, hors UE).',
+            $prompt
+        );
     }
 
     public function testThePromptNamesNoSubProcessorWhenTheProvidingModulesAreDisabledOrUnconfigured(): void
@@ -301,9 +423,8 @@ class RgpdContentServiceTest extends TestCase
         // composition root only ever registers an enabled module's hook).
         $prompt = $this->capturePrompt([]);
 
-        $this->assertStringContainsString('Fournisseur IA : Non configuré', $prompt);
-        $this->assertStringContainsString('Modèles IA : Non configuré', $prompt);
-        $this->assertStringContainsString('Stockage galerie : Aucun (module galerie inactif)', $prompt);
+        $this->assertStringContainsString("- Prestataires engagés :\n\nRègles :", $prompt);
+        $this->assertStringNotContainsString('Anthropic', $prompt);
     }
 
     public function testAnEnabledButUnconfiguredModuleDeclaresNothingAndThePromptSaysSo(): void
@@ -319,10 +440,7 @@ class RgpdContentServiceTest extends TestCase
         };
         $prompt = $this->capturePrompt(['llm_connector', 'gallery'], $emptyProvider, $emptyProvider);
 
-        $this->assertStringContainsString('Fournisseur IA : Non configuré', $prompt);
-        $this->assertStringContainsString(
-            'Stockage galerie : Stockage local (disque du serveur, pas de sous-traitant externe)',
-            $prompt
-        );
+        $this->assertStringContainsString("- Prestataires engagés :\n\nRègles :", $prompt);
+        $this->assertStringContainsString('Nos prestataires traitent vos données dans l\'Espace économique européen.', $prompt);
     }
 }
