@@ -42,9 +42,15 @@ elle efface alors moins de monde que ce que vous avez vu.
 - Certaines données sont **gardées** pour une raison donnée : une
   pièce comptable que la loi impose de conserver, par exemple.
 - Une donnée retrouvée **seulement par une adresse e-mail ou postale
-  partagée** avec d'autres membres de la famille n'est jamais effacée
-  automatiquement : elle peut concerner un frère ou une sœur. L'aperçu
-  la signale « à vérifier à la main ».
+  partagée** avec d'autres membres de la famille, et qui concerne un
+  autre membre (la demande d'inscription d'un frère ou d'une sœur, la
+  réponse à un formulaire faite pour une autre fiche, un foyer où vit un
+  autre membre de la même année, un envoi qui ne visait que d'autres
+  membres), n'est jamais effacée automatiquement. L'aperçu la signale
+  « à vérifier à la main ».
+- En revanche, une **demande d'inscription** ou une **réponse à un
+  formulaire** rattachée à aucune fiche est effacée si elle a été envoyée
+  depuis l'adresse de la personne, même quand cette adresse est partagée.
 - Les **statistiques** des années passées continuent de compter les
   membres effacés, en nombres seulement et par groupes d'au moins
   5 personnes : un groupe plus petit est fondu dans un groupe plus large,
