@@ -77,3 +77,23 @@ CREATE TABLE captured_email_attachments (
     CONSTRAINT fk_captured_email_attachments_email
         FOREIGN KEY (captured_email_id) REFERENCES captured_emails(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- The addresses that still receive their mail while the capture is armed
+-- (issue #1702). An allowlist on the REAL recipients of a message, never a
+-- redirection: a message leaves only when every one of its To, Cc and Bcc
+-- addresses is here (Modules\TestTools\Mail\CaptureTransport), and nothing
+-- is ever copied or rerouted to these addresses.
+--
+-- A recipient is personal data, so the address is encrypted under its own
+-- context and matched through a blind index with its own purpose
+-- (`mail_capture_allowed_recipient`): nothing else in the database can be
+-- linked to this list by comparing indexes. The unique index is what makes
+-- a duplicate impossible rather than merely unlikely. Read and written only
+-- by Modules\TestTools\Repository\AllowedRecipientRepository.
+CREATE TABLE mail_capture_allowed_recipients (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    address BLOB NOT NULL,
+    address_blind_index CHAR(64) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_mail_capture_allowed_recipients_index (address_blind_index)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

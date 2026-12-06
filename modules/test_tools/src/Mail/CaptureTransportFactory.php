@@ -20,6 +20,7 @@ use Core\Module\InstallationProfile;
 use Core\Module\ModuleRegistryRepository;
 use Core\Security\EncryptionService;
 use Core\Security\SandboxLossState;
+use Modules\TestTools\Repository\AllowedRecipientRepository;
 use Modules\TestTools\Repository\CapturedEmailRepository;
 use Modules\TestTools\Service\MailSandboxService;
 
@@ -44,12 +45,14 @@ use Modules\TestTools\Service\MailSandboxService;
  * in a factory rather than inline in public/index.php is what makes the
  * three conditions testable at all — nothing in the composition root is.
  *
- * A fourth setting rides along but is **not** a fourth condition: whether
+ * Two exceptions ride along but are **not** further conditions: whether
  * the sign-in link is exempted from the capture
- * (`mail_capture_deliver_magic_links`). It never decides whether capture
- * happens, only what one category of message does once it has — so it is
- * read here and handed to the transport, and it is deliberately absent
- * from shouldCapture().
+ * (`mail_capture_deliver_magic_links`), and the list of allowed recipients
+ * (issue #1702). Neither ever decides whether capture happens, only what a
+ * message does once it has — so both are handed to the transport, and both
+ * are deliberately absent from shouldCapture(). Nor do they reach the
+ * suspended transport transportFor() builds for a lost capture: there, only
+ * the sign-in link the capture was already letting out may leave.
  */
 final class CaptureTransportFactory
 {
@@ -160,10 +163,14 @@ final class CaptureTransportFactory
             // that could drift from it.
             new PhpMailerTransport(),
             MailSandboxService::deliversMagicLinks($settingService),
-            // Only ever written to on one path: a sign-in link that left
-            // the server and could not be filed (CaptureTransport::
-            // journalUnfiledDelivery()).
-            new JournalService(new JournalRepository($pdo))
+            // Written to on two paths only: a message that left the server
+            // and could not be filed (CaptureTransport::
+            // journalUnfiledDelivery()), and a list that could not be read.
+            new JournalService(new JournalRepository($pdo)),
+            // Read on every message rather than here, so a change made on
+            // the sandbox page applies to the very next message, in a
+            // scheduled task already running too.
+            new AllowedRecipientRepository($pdo, $encryption)
         );
     }
 }

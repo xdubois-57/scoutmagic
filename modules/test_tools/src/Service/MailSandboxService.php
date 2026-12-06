@@ -11,6 +11,8 @@ namespace Modules\TestTools\Service;
 use Core\Config\SettingService;
 use Core\File\EncryptedFileStorageService;
 use Core\Journal\JournalService;
+use Core\Security\EncryptionService;
+use Modules\TestTools\Repository\AllowedRecipientRepository;
 use Modules\TestTools\Repository\CapturedEmailRepository;
 
 /**
@@ -28,10 +30,11 @@ class MailSandboxService
     public const SETTING_ARMED = 'mail_capture_armed';
 
     /**
-     * The one exception to the capture: whether the sign-in link still
-     * leaves the server while everything else is captured. Registered
-     * non-editable and toggled only from here, exactly like the arm switch
-     * — it changes what does and does not reach a real inbox.
+     * The exception by category: whether the sign-in link still leaves the
+     * server while everything else is captured. Registered non-editable and
+     * toggled only from here, exactly like the arm switch — it changes what
+     * does and does not reach a real inbox. Independent of the allowed
+     * recipients (issue #1702), which are the exception by address.
      */
     public const SETTING_DELIVER_MAGIC_LINKS = 'mail_capture_deliver_magic_links';
 
@@ -47,12 +50,149 @@ class MailSandboxService
      */
     public const CONFIRMATION_WORD = 'EFFACER';
 
+    /**
+     * How many addresses the allowed-recipient list may hold (issue #1702).
+     * A test installation needs a handful of inboxes the team controls; a
+     * list long enough to approach a mailing list has stopped being one.
+     */
+    public const MAX_ALLOWED_RECIPIENTS = 50;
+
+    /** RFC 5321's limit on a forward path, which is what an address must fit in. */
+    private const MAX_ADDRESS_LENGTH = 254;
+
+    /**
+     * @param AllowedRecipientRepository|null $allowedRecipients The
+     *   allowed-recipient list. Nullable for the callers that never touch
+     *   it (the retention purge); reading it without one answers an empty
+     *   list, and saving without one is refused.
+     */
     public function __construct(
         private CapturedEmailRepository $repository,
         private SettingService $settingService,
         private EncryptedFileStorageService $fileStorage,
-        private JournalService $journalService
+        private JournalService $journalService,
+        private ?AllowedRecipientRepository $allowedRecipients = null
     ) {
+    }
+
+    /**
+     * The addresses that still receive their mail while the capture is
+     * armed, in the order the dialog lists them.
+     *
+     * @return list<string>
+     */
+    public function allowedRecipients(): array
+    {
+        return $this->allowedRecipients?->addresses() ?? [];
+    }
+
+    public function allowedRecipientCount(): int
+    {
+        return $this->allowedRecipients?->count() ?? 0;
+    }
+
+    /**
+     * Replaces the whole allowed-recipient list with $submitted, or changes
+     * nothing and says why.
+     *
+     * One decision for the whole list, as the dialog's « Enregistrer »
+     * promises: a single invalid line refuses the save outright rather
+     * than keeping the valid half, because an operator who reads « liste
+     * enregistrée » must be looking at exactly the list now in force.
+     *
+     * Journaled at `security`, like the two switches above it: the list
+     * decides which real inboxes the captured site can still reach. The
+     * entry carries the two counts and the account, never an address.
+     *
+     * @param array<array-key, mixed> $submitted
+     * @return list<string> The errors, in French; empty when the list was saved.
+     */
+    public function saveAllowedRecipients(array $submitted, ?int $userId = null): array
+    {
+        if ($this->allowedRecipients === null) {
+            throw new \LogicException('MailSandboxService was built without the allowed-recipient repository.');
+        }
+
+        ['addresses' => $addresses, 'errors' => $errors] = self::normalizedRecipients($submitted);
+        if ($errors !== []) {
+            return $errors;
+        }
+
+        $change = $this->allowedRecipients->replaceAll($addresses);
+
+        $this->journalService->log(
+            self::MODULE_ID,
+            'mail_capture_allowed_recipients_saved',
+            'security',
+            'Destinataires autorisés du bac à sable modifiés : ' . $change['added'] . ' ajoutée(s), '
+                . $change['removed'] . ' retirée(s), ' . count($addresses) . ' au total.',
+            ['added' => $change['added'], 'removed' => $change['removed'], 'total' => count($addresses)],
+            $userId
+        );
+
+        return [];
+    }
+
+    /**
+     * Validates and normalises a submitted list: blank lines dropped,
+     * every address trimmed and lower-cased the way every blind index in
+     * this codebase spells it (EncryptionService::normalizeEmailForIndex()),
+     * duplicates and malformed addresses reported, the size bounded.
+     *
+     * Strict on purpose. An exact address, nothing else — no wildcard, no
+     * bare domain, no pattern: `filter_var()` refuses all three, and it
+     * refuses a non-ASCII address too, which is what keeps an
+     * internationalised domain (whose envelope form PHPMailer only decides
+     * at send time) from ever matching.
+     *
+     * @param array<array-key, mixed> $submitted
+     * @return array{addresses: list<string>, errors: list<string>}
+     */
+    public static function normalizedRecipients(array $submitted): array
+    {
+        $addresses = [];
+        $errors = [];
+
+        foreach ($submitted as $value) {
+            if (!is_string($value)) {
+                $errors[] = 'La liste envoyée est mal formée.';
+                continue;
+            }
+
+            $normalized = EncryptionService::normalizeEmailForIndex($value);
+            if ($normalized === '') {
+                continue;
+            }
+
+            // `*`, `?` and `%` are legal in a local part, and nothing here
+            // would ever read them as a pattern — but an operator who typed
+            // `*@exemple.be` meant one, and accepting it would let them
+            // believe a whole domain is allowed when only that literal
+            // address is.
+            if (
+                strlen($normalized) > self::MAX_ADDRESS_LENGTH
+                || strpbrk($normalized, '*?%') !== false
+                || filter_var($normalized, FILTER_VALIDATE_EMAIL) === false
+            ) {
+                $errors[] = '« ' . mb_substr(trim($value), 0, 80) . ' » n\'est pas une adresse e-mail valide.';
+                continue;
+            }
+
+            if (in_array($normalized, $addresses, true)) {
+                $errors[] = '« ' . $normalized . ' » figure deux fois dans la liste.';
+                continue;
+            }
+
+            $addresses[] = $normalized;
+        }
+
+        if (count($addresses) > self::MAX_ALLOWED_RECIPIENTS) {
+            $errors[] = 'La liste ne peut pas dépasser ' . self::MAX_ALLOWED_RECIPIENTS . ' adresses.';
+        }
+
+        sort($addresses, SORT_STRING);
+
+        return ['addresses' => array_values(array_unique($addresses)), 'errors' => array_values(array_unique($errors))];
     }
 
     /**
@@ -118,7 +258,7 @@ class MailSandboxService
             'security',
             $delivered
                 ? 'Liens de connexion exemptés de la capture : ils repartent vers leur destinataire.'
-                : 'Liens de connexion à nouveau capturés : plus aucun ne quitte le serveur.',
+                : 'Liens de connexion à nouveau capturés, sauf vers un destinataire autorisé.',
             [],
             $userId
         );
@@ -144,7 +284,7 @@ class MailSandboxService
             $armed ? 'mail_capture_armed' : 'mail_capture_disarmed',
             'security',
             $armed
-                ? 'Capture des e-mails sortants activée : plus aucun message ne quitte le serveur.'
+                ? 'Capture des e-mails sortants activée : seuls les e-mails autorisés quittent encore le serveur.'
                 : 'Capture des e-mails sortants désactivée : les messages repartent normalement.',
             [],
             $userId

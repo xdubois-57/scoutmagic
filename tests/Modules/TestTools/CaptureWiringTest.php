@@ -258,6 +258,22 @@ class CaptureWiringTest extends TestCase
         $this->assertTrue($exempting->deliversMagicLinks());
     }
 
+    /**
+     * Issue #1702: both composition roots build the transport through this
+     * factory, so the list reaching it here is the list reaching a visitor's
+     * mail and a scheduled task's alike.
+     */
+    public function testTheAllowedRecipientListReachesTheCaptureTransport(): void
+    {
+        $this->enableModule();
+        $this->arm();
+
+        $transport = $this->buildTransport();
+
+        $this->assertInstanceOf(CaptureTransport::class, $transport);
+        $this->assertTrue($transport->readsAllowedRecipients());
+    }
+
     public function testTheMagicLinkExemptionIsRegisteredNonEditableAndOffByDefault(): void
     {
         $setting = $this->manifestSetting(MailSandboxService::SETTING_DELIVER_MAGIC_LINKS);

@@ -13,6 +13,7 @@ use Core\Journal\JournalService;
 use Core\Mail\MailErrorRedaction;
 use Core\Mail\MailPurpose;
 use Core\Mail\MailTransportInterface;
+use Modules\TestTools\Repository\AllowedRecipientRepository;
 use Modules\TestTools\Repository\CapturedEmailRepository;
 use PHPMailer\PHPMailer\PHPMailer;
 
@@ -21,37 +22,52 @@ use PHPMailer\PHPMailer\PHPMailer;
  * message exactly as it would have been sent, then store it instead of
  * putting it on the wire.
  *
- * Capture has **exactly one exception, and it is a category, never an
- * address**: the sign-in link (`MailPurpose::MagicLink`). Without it the
- * sandbox deadlocks the installation it is meant to make testable — with
- * capture armed the sign-in e-mail lands on the sandbox page instead of in
- * an inbox, so nobody can sign in to the site being tested, and nobody who
- * signed in that way can get back to disarm the capture. The exception is
- * off by default and the operator turns it on knowingly
- * (`mail_capture_deliver_magic_links`).
+ * Capture admits **two exceptions, and they are independent**:
  *
- * **A third purpose exists and is deliberately NOT exempted.**
- * `MailPurpose::Bulk` was added for the provider chain
- * (`Core\Mail\Transport`, ARCHITECTURE.md §8.106), which routes a
- * message from the same enum. It changes nothing here, and that is the
- * decision rather than an omission: the sandbox's whole value is
- * answering "what did this feature actually send?",
- * and a publipostage to four hundred parents is the single thing an
- * operator most wants captured before it leaves. The exemption stays
- * what it was — the one category without which the tool deadlocks the
- * installation it is testing — and `Tests\Modules\TestTools\
+ *  - **a category**, the sign-in link (`MailPurpose::MagicLink`). Without
+ *    it the sandbox deadlocks the installation it is meant to make
+ *    testable — with capture armed the sign-in e-mail lands on the sandbox
+ *    page instead of in an inbox, so nobody can sign in to the site being
+ *    tested, and nobody who signed in that way can get back to disarm the
+ *    capture. Off by default; the operator turns it on knowingly
+ *    (`mail_capture_deliver_magic_links`), and once on it lets the link
+ *    out whoever it is addressed to;
+ *  - **a list of exact addresses** (issue #1702,
+ *    `Repository\AllowedRecipientRepository`), so a team can watch a real
+ *    publipostage reach the inboxes it controls. A message leaves only
+ *    when **every** one of its recipients — `To`, `Cc` **and `Bcc`**, the
+ *    addresses PHPMailer has not yet punycoded included — is on the list.
+ *    One recipient off the list and the whole message is captured: nothing
+ *    is split, no header is rewritten, and no address on the list is ever
+ *    added to a message or substituted for its recipient. The list is an
+ *    allowlist on a message's own recipients, never a redirection.
+ *
+ * This replaces a rule this class used to state — « no whitelist of
+ * addresses, ever » — by the maintainer's decision on issue #1702. What
+ * made that rule worth having still holds, and is what the list is held
+ * to: the sandbox must keep answering "what did this feature actually
+ * send?". A message the list let through is **still filed here**, flagged
+ * `delivered`, exactly like a sign-in link; and because a partly allowed
+ * message is captured whole, an operator never has to reason about which
+ * half of one left the server.
+ *
+ * The list is read **on every message**, not once when this transport is
+ * built: an address taken off the list stops receiving mail at once, in a
+ * scheduled task already running included. Reading it can fail, and a
+ * failure captures — a list that cannot be read allows nobody.
+ *
+ * **`MailPurpose::Bulk` gets no category exception**, deliberately: a
+ * publipostage to four hundred parents is the single thing an operator
+ * most wants captured before it leaves. It goes out only to recipients on
+ * the list, like any other message, and `Tests\Modules\TestTools\
  * CaptureTransportTest` pins that a `Bulk` message is captured even with
  * the sign-in exemption armed.
  *
- * There is still no whitelist of addresses that really go out and no
- * per-recipient exception, and there never will be: an operator who has to
- * reason about which half of the mail left the server has a tool that
- * cannot answer "what did this feature actually send?". The one exception
- * survives that test because it stays answerable — a sign-in link that
- * went out is **still filed in the sandbox**, flagged `delivered`, rather
- * than becoming invisible. Nothing leaves the server without leaving a
- * trace behind: the row when it can be written, and an `error`-level
- * journal entry naming the gap when the filing itself fails.
+ * Nothing leaves the server without leaving a trace behind: the row when
+ * it can be written, and an `error`-level journal entry naming the gap
+ * when the filing itself fails. A lost or suspended capture is a different
+ * transport altogether (`Core\Mail\SuspendedMailTransport`), and the list
+ * plays no part in it.
  */
 final class CaptureTransport implements MailTransportInterface
 {
@@ -78,13 +94,17 @@ final class CaptureTransport implements MailTransportInterface
      *   could not be filed is written down — see sendThenCapture(). Nullable
      *   for the same reason MailService's is: a caller that has no journal to
      *   give must still be able to build one of these.
+     * @param AllowedRecipientRepository|null $allowedRecipients The list of
+     *   addresses that still receive their mail. Null means no list at all,
+     *   which allows nobody — the capture as it was before issue #1702.
      */
     public function __construct(
         private CapturedEmailRepository $repository,
         private EncryptedFileStorageService $fileStorage,
         private MailTransportInterface $passThrough,
         private bool $deliversMagicLinks = false,
-        private ?JournalService $journal = null
+        private ?JournalService $journal = null,
+        private ?AllowedRecipientRepository $allowedRecipients = null
     ) {
     }
 
@@ -101,6 +121,16 @@ final class CaptureTransport implements MailTransportInterface
         return $this->deliversMagicLinks;
     }
 
+    /**
+     * Whether this transport consults the allowed-recipient list — for the
+     * same reason as deliversMagicLinks(): the wiring can be asserted
+     * without delivering anything.
+     */
+    public function readsAllowedRecipients(): bool
+    {
+        return $this->allowedRecipients !== null;
+    }
+
     public function deliver(PHPMailer $mail, MailPurpose $purpose): void
     {
         // Read off the instance BEFORE anything assembles or sends: the
@@ -110,13 +140,71 @@ final class CaptureTransport implements MailTransportInterface
         // has to parse MIME to offer a download.
         $attachments = $this->storeAttachments($mail);
 
-        if ($purpose === MailPurpose::MagicLink && $this->deliversMagicLinks) {
-            $this->sendThenCapture($mail, $attachments);
+        if (
+            ($purpose === MailPurpose::MagicLink && $this->deliversMagicLinks)
+            || $this->everyRecipientIsAllowed($mail)
+        ) {
+            $this->sendThenCapture($mail, $purpose, $attachments);
 
             return;
         }
 
         $this->captureWithoutSending($mail, $attachments);
+    }
+
+    /**
+     * Whether every recipient of $mail is on the allowed list.
+     *
+     * Every recipient means the envelope, not the first `To:`: the visible
+     * copies and the blind ones are read too, and so is PHPMailer's queue —
+     * an address with an internationalised domain sits there, outside the
+     * three lists, until send() decides how to encode it. The union is
+     * taken, so an address any one of these sources knows is checked.
+     *
+     * Fails closed: no list, an empty message, or a list that cannot be read
+     * all answer false, and the message is captured.
+     */
+    private function everyRecipientIsAllowed(PHPMailer $mail): bool
+    {
+        if ($this->allowedRecipients === null) {
+            return false;
+        }
+
+        $recipients = array_map('strval', array_keys($mail->getAllRecipientAddresses(true)));
+        foreach ([$mail->getToAddresses(true), $mail->getCcAddresses(true), $mail->getBccAddresses(true)] as $kind) {
+            foreach ($kind as $address) {
+                $recipients[] = (string) ($address[0] ?? '');
+            }
+        }
+
+        try {
+            return $this->allowedRecipients->allowsAll(array_values(array_unique($recipients)));
+        } catch (\Throwable $e) {
+            $this->journalUnreadableList($e);
+
+            return false;
+        }
+    }
+
+    /**
+     * The list could not be read, so this message was captured whatever it
+     * said. Written down because an operator expecting a message in an
+     * inbox needs to know why it is on the sandbox page instead; no address
+     * in the entry, and never able to fail the capture.
+     */
+    private function journalUnreadableList(\Throwable $e): void
+    {
+        try {
+            $this->journal?->log(
+                self::MODULE_ID,
+                'mail_capture_allowed_recipients_unreadable',
+                'error',
+                'La liste des destinataires autorisés n\'a pas pu être lue : le message a été capturé.',
+                ['reason' => MailErrorRedaction::withoutAddresses($e->getMessage())]
+            );
+        } catch (\Throwable) {
+            // Swallowed on purpose: the capture is the safe outcome already.
+        }
     }
 
     /**
@@ -165,8 +253,9 @@ final class CaptureTransport implements MailTransportInterface
     }
 
     /**
-     * The exempted path: hand the message to the ordinary transport, then
-     * file what it actually sent.
+     * The exempted path — a sign-in link let through, or a message whose
+     * every recipient is allowed: hand the message to the ordinary
+     * transport under its own purpose, then file what it actually sent.
      *
      * Sending FIRST is what makes the stored copy honest. `send()` leaves
      * the assembled message on the instance, so `getSentMIMEMessage()`
@@ -178,10 +267,10 @@ final class CaptureTransport implements MailTransportInterface
      *
      * @param array<int, array{file_name: string, mime_type: string, size_bytes: int, file_id: int|null}> $attachments
      */
-    private function sendThenCapture(PHPMailer $mail, array $attachments): void
+    private function sendThenCapture(PHPMailer $mail, MailPurpose $purpose, array $attachments): void
     {
         try {
-            $this->passThrough->deliver($mail, MailPurpose::MagicLink);
+            $this->passThrough->deliver($mail, $purpose);
         } catch (\Exception $e) {
             // Same contract as a failed assembly: the row is written, the
             // exception continues to the caller. `delivered` stays false,
@@ -193,10 +282,11 @@ final class CaptureTransport implements MailTransportInterface
 
         // PAST THIS LINE THE MESSAGE HAS LEFT THE SERVER, and everything
         // that follows is bookkeeping. Letting a failed write out of here
-        // would make MailService journal `mail_send_failed` and hand
-        // AuthService a MailException for a sign-in link that is already
-        // in somebody's inbox — the site telling a visitor their e-mail
-        // could not be sent while they are reading it. A storage or
+        // would make MailService journal `mail_send_failed` and hand the
+        // caller a MailException for a message that is already in
+        // somebody's inbox — the site telling a visitor their e-mail could
+        // not be sent while they are reading it, or a mailing retrying a
+        // message that was in fact delivered. A storage or
         // database fault is not a delivery fault and must not be reported
         // as one.
         //
@@ -230,7 +320,7 @@ final class CaptureTransport implements MailTransportInterface
                 self::MODULE_ID,
                 'mail_capture_delivery_unfiled',
                 'error',
-                'Un lien de connexion est bien parti mais n\'a pas pu être rangé dans le bac à sable.',
+                'Un e-mail est bien parti mais n\'a pas pu être rangé dans le bac à sable.',
                 ['reason' => MailErrorRedaction::withoutAddresses($e->getMessage())]
             );
         } catch (\Throwable) {
