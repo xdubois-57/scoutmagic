@@ -3,7 +3,7 @@
 # scripts/check-sonar-release.test.sh covers the Sonar gate's — mocked,
 # no network, no release, nothing published.
 #
-# Three things are pinned here, and the first two are things that went
+# Four things are pinned here, and the first two are things that went
 # wrong for real rather than things that looked fragile.
 #
 # 1. THE VERSION ARITHMETIC. `git describe --tags --abbrev=0` returns the
@@ -26,6 +26,15 @@
 #    left behind would be the untrustworthy verdict again, on one engine,
 #    proving nothing the pack can show. So their absence is asserted
 #    rather than assumed.
+#
+# 4. THE RUNNER PATH (--on-runner, --gates-only), which is how a release
+#    is cut from somewhere that cannot run this script — a Claude Code
+#    cloud session. Its two differences from a person's machine are both
+#    about the workflow token: it cannot push VERSION to main, and a tag
+#    it pushes starts no workflow. Getting either wrong fails late and
+#    badly — every gate green, then a refused push; or a tag pushed and a
+#    wait that times out on a workflow that never started.
+
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -272,6 +281,131 @@ if grep -q 'git status --porcelain' "${RELEASE_SH}"; then
 else
     fail "a dirty working tree is no longer refused — the artifact would ship untested files"
 fi
+
+# ---------------------------------------------------------------
+# 4. On a runner, and gates only
+# ---------------------------------------------------------------
+echo "On a runner (--on-runner) and rehearsals (--gates-only):"
+
+# The REAL script, run in a scratch repository with a bare remote beside
+# it and a `gh` that only records what it was asked. Every gate is
+# skipped: each one is covered above or in its own test, and what is
+# pinned here is what happens AROUND them — before the first, and after
+# the last.
+ALL_SKIPS=(--skip-deployment-check --skip-ci-gate --skip-security-gate
+    --skip-dependency-check --skip-dependency-age-gate
+    --skip-deprecated-api-gate --skip-sonar-gate --skip-sources-gate)
+
+runner_scratch="$(mktemp -d)"
+mkdir -p "${runner_scratch}/bin" "${runner_scratch}/repo"
+git init -q --bare "${runner_scratch}/remote.git"
+cat > "${runner_scratch}/bin/gh" <<'GH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${GH_CALLS}"
+# The dispatch is refused on purpose: the script must then stop, and
+# stopping there is what keeps this test from building an artifact.
+[[ "$1 $2" == "workflow run" ]] && exit 1
+exit 0
+GH
+chmod +x "${runner_scratch}/bin/gh"
+# No caffeinate on this PATH's front: the script re-executes itself under
+# it on macOS, which changes nothing here but is not what is being tested.
+export SCOUTMAGIC_RELEASE_AWAKE=1
+export GH_CALLS="${runner_scratch}/gh-calls"
+: > "${GH_CALLS}"
+(
+    cd "${runner_scratch}/repo" || exit 1
+    git init -q .
+    git config user.email t@test.invalid
+    git config user.name T
+    git remote add origin "${runner_scratch}/remote.git"
+    echo "1.0.38" > VERSION
+    git add VERSION
+    git commit -q -m one
+    git tag v1.0.38
+) > /dev/null 2>&1
+
+run_release() {
+    ( cd "${runner_scratch}/repo" && PATH="${runner_scratch}/bin:${PATH}" "${RELEASE_SH}" "$@" ) 2>&1
+    return $?
+}
+
+# VERSION still reads the previous release: on a runner the bump cannot be
+# pushed, so the refusal must come before any gate has run.
+output="$(run_release --on-runner)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "VERSION reads '1.0.38'" <<< "${output}" && grep -q "release 1.0.39" <<< "${output}"; then
+    ok "on a runner, a VERSION that was not bumped by a pull request refuses the release"
+else
+    fail "on a runner, an unbumped VERSION was not refused (exit ${status}): ${output}"
+fi
+if grep -q -- "── " <<< "${output}" || grep -q "skip-" <<< "${output}"; then
+    fail "the unbumped VERSION was only noticed after a gate had started"
+else
+    ok "and it is refused before the first gate, not at a push an hour later"
+fi
+
+# --gates-only commits nothing, so it is not asked for a bumped VERSION —
+# and it must leave nothing behind, on either side.
+output="$(run_release --on-runner --gates-only "${ALL_SKIPS[@]}")"; status=$?
+if [[ "${status}" -eq 0 ]] && grep -q "## Vérifications effectuées pour cette release" <<< "${output}" && grep -q -- "--gates-only: stopping here" <<< "${output}"; then
+    ok "--gates-only prints the gates' report and stops with success"
+else
+    fail "--gates-only did not end on the gates' report (exit ${status}): ${output}"
+fi
+if grep -q "Sources externes" <<< "${output}" && grep -q "Déploiement" <<< "${output}"; then
+    ok "and the report carries a line per gate, first to last"
+else
+    fail "the --gates-only report is missing gates: ${output}"
+fi
+left_behind="$(cd "${runner_scratch}/repo" && git tag --list 'v1.0.39'; git -C "${runner_scratch}/remote.git" tag --list; cd "${runner_scratch}/repo" && git status --porcelain; ls release-*.zip 2>/dev/null)"
+if [[ -z "${left_behind}" && "$(cat "${runner_scratch}/repo/VERSION")" == "1.0.38" && ! -s "${GH_CALLS}" ]]; then
+    ok "--gates-only leaves no tag, no VERSION change, no artifact, and asks GitHub for nothing"
+else
+    fail "--gates-only left something behind: '${left_behind}' VERSION=$(cat "${runner_scratch}/repo/VERSION") gh=$(cat "${GH_CALLS}")"
+fi
+
+# The bump merged, as a pull request would have: the release goes ahead,
+# pushes the tag, and — because that push starts nothing under a workflow
+# token — dispatches the Release workflow on it.
+(
+    cd "${runner_scratch}/repo" || exit 1
+    echo "1.0.39" > VERSION
+    git commit -q -am bump
+) > /dev/null 2>&1
+output="$(run_release --on-runner "${ALL_SKIPS[@]}")"; status=$?
+if [[ -n "$(git -C "${runner_scratch}/remote.git" tag --list 'v1.0.39')" ]]; then
+    ok "with VERSION already bumped, the tag is pushed"
+else
+    fail "the tag never reached the remote (exit ${status}): ${output}"
+fi
+if grep -qx "workflow run release.yml --ref v1.0.39" "${GH_CALLS}"; then
+    ok "and the Release workflow is dispatched on that tag — a tag pushed by a workflow token starts nothing"
+else
+    fail "on a runner the Release workflow was not dispatched on the tag; gh was asked: $(cat "${GH_CALLS}")"
+fi
+if [[ "${status}" -ne 0 ]] && grep -q "could not start the Release workflow on v1.0.39" <<< "${output}"; then
+    ok "a refused dispatch stops the release and says the tag points at nothing"
+else
+    fail "a refused dispatch did not stop the release (exit ${status}): ${output}"
+fi
+if [[ "$(git -C "${runner_scratch}/repo" rev-list --count HEAD)" == "2" ]]; then
+    ok "and no VERSION commit was made by the script itself"
+else
+    fail "the script committed on a runner, where it cannot push to main"
+fi
+
+# Without --on-runner nothing is dispatched: a person's tag push starts the
+# workflow by itself, and a second run for the same tag would be refused
+# by release.yml as a Release that already exists.
+if [[ "$(grep -c 'gh workflow run' "${RELEASE_SH}")" == "1" ]] \
+    && awk '/^if \[\[ "\$\{ON_RUNNER\}" -eq 1 \]\]; then$/{inside=1} inside && /gh workflow run release.yml --ref "\$\{TAG\}"/{found=1} /^fi$/{inside=0} END{exit !found}' "${RELEASE_SH}"; then
+    ok "the dispatch exists once, and only under --on-runner"
+else
+    fail "release.sh dispatches the Release workflow outside --on-runner — a local release would start it twice"
+fi
+
+unset SCOUTMAGIC_RELEASE_AWAKE GH_CALLS
+rm -rf "${runner_scratch}"
 
 echo ""
 if [[ "${FAILURES}" -eq 0 ]]; then

@@ -869,6 +869,16 @@ notes file and its own hour of runner time. An agent that releases because
 the gates happened to go green has done something nobody asked for, to a
 production site.
 
+The one form of the script that is not a release is `--gates-only`: it runs
+the eight gates, prints the « Vérifications effectuées » block they would
+write, and stops before any commit, tag, artifact or publication. It is the
+complete check of this section's goal, and from a session whose environment
+cannot run every gate (§ Releases, § Cutting a release from a cloud session)
+it is the only complete one: dispatch `release-cut.yml` with
+`gates_only=true`. So the rule, precisely: never run the script here without
+`--gates-only`, and never dispatch `release-cut.yml` here without
+`gates_only`.
+
 A gate you cannot make green is what this sends back: a major version bump
 that takes the suite red, a finding whose fix is a design decision. Finish
 the others, then say which one and why.
@@ -1020,7 +1030,7 @@ a push from an account without write access.
 
 ## Releases
 
-When the user asks to release a new version (`scripts/release.sh`), do this **in this order**:
+When the user asks to release a new version (`scripts/release.sh`), do this **in this order**. From a Claude Code cloud session the script runs on a GitHub runner instead, through `.github/workflows/release-cut.yml` — the same script and the same steps, with a pull request in front; § Cutting a release from a cloud session below says how.
 
 1. **Fix first, release later.** Before running the script, query, fix (or dismiss, only when truly not applicable) every open GitHub security item in the `xdubois-57/scoutmagic` repository:
    - open CodeQL scanning findings (`gh api "repos/{owner}/{repo}/code-scanning/alerts" --paginate --jq '.[] | select(.state == "open")'`)
@@ -1059,7 +1069,7 @@ Three things about the exemption are easy to get wrong, and the gate is written 
 
 An exempt finding is still a finding. The exemption exists so that formatting and naming preferences do not hold a release hostage, not to make them acceptable — fix them in the normal flow when touching the file.
 
-`SONAR_TOKEN` is read from the environment, or from `.sonar-token` at the repo root if the environment doesn't have it (gitignored, one line, never committed — see `.gitignore`). With no token in either place and a real terminal attached, the script prompts for it (hidden input) and offers to save it to `.sonar-token`, but only after confirming with `git check-ignore` that the file is actually gitignored — it refuses to write the token and fails closed otherwise. Without a terminal (this is normally how Claude runs it), a missing token fails closed exactly as before this convenience existed — never assume or fabricate a token.
+`SONAR_TOKEN` is read from the environment, or from `.sonar-token` at the repo root if the environment doesn't have it (gitignored, one line, never committed — see `.gitignore`). With no token in either place and a real terminal attached, the script prompts for it (hidden input) and offers to save it to `.sonar-token`, but only after confirming with `git check-ignore` that the file is actually gitignored — it refuses to write the token and fails closed otherwise. Without a terminal (this is normally how Claude runs it), a missing token fails closed exactly as before this convenience existed — never assume or fabricate a token. Under `release-cut.yml` the token is the `SONAR_TOKEN` repository secret, passed in the environment; nobody types or stores it.
 
 `--skip-sonar-gate` bypasses this gate the same way `--skip-security-gate` bypasses CodeQL/Dependabot — see § Bypass flags below. Prefer fixing the finding, or resolving/dismissing it in SonarQube Cloud with a real justification (same standard as a Dependabot alert, see below), over bypassing. Test the gate's own logic with `scripts/check-sonar-release.test.sh` (mocked, no live API calls) rather than by manipulating real findings.
 
@@ -1085,7 +1095,7 @@ What it detects is a removal that has **shipped** (`version_removed`). Deprecati
 
 ### Release notes — mandatory when releasing from Claude
 
-`scripts/release.sh` accepts `--notes-file <path>`. Every time a release is started from Claude, you **must** write a release-notes file and pass it via `--notes-file` — never rely on the auto-generated commit-list notes (the default when the flag is omitted, intended for manual/human-triggered releases only). Write the file to a temp path (e.g. `mktemp`) since the notes are multi-line Markdown; do not attempt to pass this inline.
+`scripts/release.sh` accepts `--notes-file <path>`. Every time a release is started from Claude, you **must** write a release-notes file and pass it via `--notes-file` — never rely on the auto-generated commit-list notes (the default when the flag is omitted, intended for manual/human-triggered releases only). Write the file to a temp path (e.g. `mktemp`) since the notes are multi-line Markdown; do not attempt to pass this inline. Through `release-cut.yml` the same text goes into the `notes` input, read from that file (`-F notes=@<path>`); the workflow writes it back to a file and passes `--notes-file`, so everything below applies unchanged.
 
 The notes file must be a human-readable Markdown document, in French, covering (omit a section if genuinely empty, but check first):
 
@@ -1098,7 +1108,27 @@ The notes file must be a human-readable Markdown document, in French, covering (
 
 Derive this from the actual diff/commit list since the last tag — do not guess or copy the commit subjects verbatim; summarize what changed and why it matters to someone deciding whether to update.
 
-The script appends two more things after the note and the "Vérifications effectuées" block, and neither is yours to write: the Release workflow's description of the **evidence pack** (`evidence-vX.Y.Z.tar.gz` — every gate re-run on a GitHub runner with each tool's native output kept, SonarCloud's full analysis of the released commit, the open CodeQL and Dependabot alerts, a manifest, checksums and a Sigstore signature; `docs/quality-pipeline.md` § The Release workflow and the evidence pack) and the dependency inventory above. Nothing is published until that workflow is green: `.github/workflows/release.yml` is what creates that draft; `scripts/release.sh` waits for the workflow, refuses on any other conclusion, attaches the installable zip and `bootstrap.php` to the draft **the workflow** created, and only then publishes — so a release takes about an hour, and a red runner-side gate after the tag is pushed is handled the way the script's error message says (fix on `main`, delete the tag, run it again), never by publishing the draft by hand around it.
+The script appends two more things after the note and the "Vérifications effectuées" block, and neither is yours to write: the Release workflow's description of the **evidence pack** (`evidence-vX.Y.Z.tar.gz` — every gate re-run on a GitHub runner with each tool's native output kept, SonarCloud's full analysis of the released commit, the open CodeQL and Dependabot alerts, a manifest, checksums and a Sigstore signature; `docs/quality-pipeline.md` § The Release workflow and the evidence pack) and the dependency inventory above. Nothing is published until that workflow is green: `.github/workflows/release.yml` is what creates that draft; `scripts/release.sh` waits for the workflow, refuses on any other conclusion, attaches the installable zip and `bootstrap.php` to the draft **the workflow** created, and only then publishes — so a release takes about an hour, and a red runner-side gate after the tag is pushed is handled the way the script's error message says (fix on `main`, delete the tag, run it again — from a session, the tag is deleted by `release-cut.yml`'s `discard_tag`, below), never by publishing the draft by hand around it.
+
+### Cutting a release from a cloud session: `release-cut.yml`
+
+A Claude Code cloud session cannot run `scripts/release.sh` with all eight gates, and this was established on a real session rather than assumed. Its GitHub access is scoped to this one repository, so the dependency freshness gate's reads of the vendored libraries' upstreams (`gh api repos/twbs/bootstrap/releases/latest` and the like) are refused and the dependency age gate leaves those five libraries « non datée »; the CodeQL and Dependabot alert endpoints answer `403 Resource not accessible by integration`, so the security gate degrades to its warning; and it may push only to its own `claude/…` branch — no tag, no publication, no tag deletion. `.github/workflows/release-cut.yml` ("Cut release", `workflow_dispatch` only) runs the same script with `--on-runner` on a GitHub runner, where none of that applies: CodeQL and Dependabot are read for real, `SONAR_TOKEN` is the repository secret, and the workflow token may tag, publish and dispatch. There is no degraded mode to accept. What it adds is two constraints of that token, each answered by `--on-runner`: it cannot push to `main` (the ruleset requires a pull request), so `VERSION` must already read the new version, and a tag it pushes raises no `push` event, so the script dispatches `release.yml` on the tag itself.
+
+The workflow changes how the release is started, not who decides it: the instruction to release still comes from the maintainer, and § Leaving the release gates green still forbids releasing because the gates happen to be green. The procedure, in this order:
+
+1. **Fix first, release later** — step 1 above, unchanged.
+2. **Bump `VERSION` through a pull request.** The new version is the latest `vX.Y.Z` tag with the requested component moved. Open a pull request that sets `VERSION` to it and changes nothing else, and merge it under § Merging a pull request. That is how v1.0.42, v1.1.0 and v1.2.0 were cut in practice (#192, #697, #1073): the script's own push of a `VERSION` commit is refused by the same ruleset from any machine. Under `--on-runner` the script checks this before the first gate and refuses if `VERSION` does not read the version it would release — a missing pull request or a `bump` that does not match it. Then wait for `All checks` to be green on the resulting commit of `main`, and for the deployment gate to be satisfiable: production on the previous release, or, if it runs the dev channel, on that very commit.
+3. **Write the release notes** (§ Release notes above, unchanged) **and dispatch the workflow on `main`** — it refuses any other ref:
+   `gh workflow run release-cut.yml --ref main -f bump=patch -F notes=@/path/to/notes.md`
+   or, without `gh workflow`, the REST equivalent:
+   `gh api -X POST repos/{owner}/{repo}/actions/workflows/release-cut.yml/dispatches -f ref=main -f 'inputs[bump]=patch' -F 'inputs[notes]=@/path/to/notes.md'`.
+   `bump` is `patch`, `minor` or `major` and must match the `VERSION` pull request. GitHub limits all inputs of one dispatch together to 65,535 characters, so the notes must fit. An empty `notes` means the generated commit list, which is for manual releases only.
+4. **Follow the run to its end** (`gh run list --workflow=release-cut.yml --limit 1`, then `gh run view <id> --log`), read the log rather than only the conclusion — the gate lines, a warning, the Release workflow's outcome — and report it. It takes about an hour, most of it the wait for `release.yml`. Never report a release as done before that run has concluded `success`.
+5. **If it goes red:** a gate that refuses stops the run before any tag exists — fix the cause on `main` and dispatch again. If the Release workflow goes red *after* the tag, the tag points at nothing published: fix the cause on `main`, dispatch `release-cut.yml` with `discard_tag=vX.Y.Z` — which deletes that tag and does nothing else, and refuses a tag that has any Release, draft included — then dispatch the release again. The same version is recomputed and `VERSION` already reads it.
+
+`gates_only=true` runs the eight gates and stops before anything is committed, tagged, built or published; it is how the gates are checked without releasing (§ Leaving the release gates green). The workflow cannot be tried on a pull request — a `workflow_dispatch` trigger only exists once the file is on `main` — so its first run, and the first after any change to it, should be a `gates_only` rehearsal.
+
+The `skip_*` boolean inputs (`skip_deployment_check`, `skip_ci_gate`, `skip_security_gate`, `skip_dependency_check`, `skip_dependency_age_gate`, `skip_deprecated_api_gate`, `skip_sonar_gate`, `skip_sources_gate`) pass the bypass flag of the same name. § Bypass flags applies to them word for word: the maintainer's explicit decision only.
 
 ### Bypass flags — emergency use only
 
@@ -1113,11 +1143,11 @@ The script appends two more things after the note and the "Vérifications effect
 
 ### A gate that cannot be verified from the current environment
 
-**The CodeQL/Dependabot permission gap specifically is already handled inside `check_security_gate` itself** and no longer needs any of the steps below: a `403 Resource not accessible by integration` on either query (GitHub's exact message when the calling token/App is authenticated and can reach the repo for everything else, but was never granted that one repository permission) prints a warning and lets the gate continue, rather than aborting the release — `composer audit`/`npm audit` still ran first and still block on a real finding, and are themselves entirely unaffected by this permission (they query FriendsOfPHP's/npm's public advisory databases directly, no GitHub API involved at all). Read the warning it prints; it names the exact Security-tab URL to check by hand as a real substitute for what it couldn't query. Any OTHER error from either query (auth failure, rate limit, an unreachable host, an unexpected response) still fails closed exactly as before.
+**The CodeQL/Dependabot permission gap specifically is already handled inside `check_security_gate` itself** and no longer needs any of the steps below: a `403 Resource not accessible by integration` on either query (GitHub's exact message when the calling token/App is authenticated and can reach the repo for everything else, but was never granted that one repository permission) prints a warning and lets the gate continue, rather than aborting the release — `composer audit`/`npm audit` still ran first and still block on a real finding, and are themselves entirely unaffected by this permission (they query FriendsOfPHP's/npm's public advisory databases directly, no GitHub API involved at all). Read the warning it prints; it names the exact Security-tab URL to check by hand as a real substitute for what it couldn't query. Under `release-cut.yml` the job holds `security-events: read` and `vulnerability-alerts: read`, so this warning should not appear there at all. Any OTHER error from either query (auth failure, rate limit, an unreachable host, an unexpected response) still fails closed exactly as before.
 
 The bypass flags above are for a **real** finding/failure the user knowingly accepts. A different, more general situation — this is what the rest of this section is about — is some OTHER gate whose own tooling cannot run in the current environment for a similar reason (the dependency-freshness gate's vendored-library check hitting the same kind of access wall against `twbs/bootstrap` et al. is the case this section was first written for), independent of whether any finding actually exists. Do not guess, and do not silently pass or silently skip:
 
-1. Try to resolve it first, the same way as any other environment gap (install a missing CLI, start a needed daemon, look for another already-authorized path to the same data — as was done for `gh` and Docker before this note was added). Only move to step 2 once the check genuinely cannot run.
+1. Try to resolve it first, the same way as any other environment gap (install a missing CLI, start a needed daemon, look for another already-authorized path to the same data — as was done for `gh` and Docker before this note was added). For a session, the first such path is now `release-cut.yml` (§ Cutting a release from a cloud session above): on its runner every gate can run, the two alert queries included, so dispatch it — with `gates_only=true` when you are checking rather than releasing — before asking the maintainer to check anything by hand. Only move to step 2 once the check genuinely cannot run there either.
 2. Ask the user to check manually, and be specific: give them the exact URL(s) to look at (e.g. `https://github.com/{owner}/{repo}/security/code-scanning`, `https://github.com/{owner}/{repo}/security/dependabot`), and ask them to confirm either "empty" or, if not, the actual list of what's open.
 3. If the user confirms it's empty, proceed with the release, passing that gate's `--skip-*-gate` flag (its own tooling still can't run, so the script would otherwise abort on the environment gap, not on a finding) — but say plainly, in your own reply and in the release notes' "Vérifications effectuées" section, that this gate was verified manually by the user rather than by the script, and how.
 4. If the user reports something open, treat it exactly like any other real finding under § 1 above — fix or dismiss it — before running the script at all.

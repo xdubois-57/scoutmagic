@@ -9,12 +9,15 @@
 #
 # WHO STARTS IT, AND WHO FINISHES IT
 # ---------------------------------------------------------------------------
-# scripts/release.sh. It runs five gates on the releaser's machine first
+# scripts/release.sh — on the releaser's machine, or on a runner through
+# release-cut.yml, which is the same script. It runs its own gates first
 # (AGENTS.md § Releases) — none of which is a test: one of them is a read
 # of the `All checks` verdict THIS repository's ci.yml already reported for
 # the commit being released, which is how a red test stops a release before
 # any tag exists. Only then does it commit VERSION, push the tag and start
-# this. This workflow runs every gate again on GitHub's runners — a second
+# this — by the tag push itself from a person's machine, or by dispatching
+# this workflow ON THE TAG from release-cut.yml, since a tag pushed with a
+# workflow's own token raises no push event. This workflow runs every gate again on GitHub's runners — a second
 # verdict, from a machine nobody configured by hand, with each tool's
 # native output kept — and creates the Release as a DRAFT with the
 # evidence pack attached. The script then waits for this run, attaches the
@@ -48,12 +51,22 @@
 #
 # ON workflow_dispatch
 # ---------------------------------------------------------------------------
-# The same pass, without a Release: the pack is kept as a workflow artifact
-# instead. It is how the whole chain is rehearsed after a change to it, and
-# how evidence is produced for a commit without cutting a version. No draft
-# is created on purpose — on this repository a stray Release, even a draft
-# somebody publishes by mistake, is something every installed site would
-# try to install.
+# Two different things, told apart by the ref the run is dispatched on —
+# `github.ref_type`, the one condition the last step reads.
+#
+# ON A BRANCH: the same pass, without a Release — the pack is kept as a
+# workflow artifact instead. It is how the whole chain is rehearsed after a
+# change to it, and how evidence is produced for a commit without cutting a
+# version. No draft is created on purpose — on this repository a stray
+# Release, even a draft somebody publishes by mistake, is something every
+# installed site would try to install.
+#
+# ON A `v*` TAG: exactly a tag push. The run has the tag's name and commit,
+# requires SonarCloud's analysis of that commit, and creates the draft.
+# release-cut.yml starts every release this way (scripts/release.sh
+# --on-runner); it is also how a run that never started for a pushed tag is
+# started by hand. A second run for a tag that already has a Release is
+# refused by the last step.
 
 name: Release
 
@@ -439,7 +452,7 @@ jobs:
           cat > "${NOTES}" <<EOF
           ## Preuves (\`${EVIDENCE_ASSET}\`)
 
-          Chaque verrou de \`.github/workflows/checks.yml\` a été rejoué sur le commit \`${GITHUB_SHA}\` par le workflow \`Release\` de GitHub Actions, en plus des verrous que \`scripts/release.sh\` avait déjà passés sur la machine du mainteneur : PHPStan, PHPUnit sur MySQL 8 et sur MariaDB 10.11, l'analyse statique JavaScript, Vitest, la suite Playwright complète (niveau \`full\`), la matrice d'autorisation, l'analyse dynamique passive OWASP ZAP et \`composer audit\`. L'analyse SonarCloud complète de ce commit — Quality Gate, chaque mesure, chaque signalement ouvert, chaque *security hotspot* — et l'état des alertes CodeQL et Dependabot du dépôt y sont joints.
+          Chaque verrou de \`.github/workflows/checks.yml\` a été rejoué sur le commit \`${GITHUB_SHA}\` par le workflow \`Release\` de GitHub Actions, en plus des verrous que \`scripts/release.sh\` avait déjà passés avant de créer l'étiquette : PHPStan, PHPUnit sur MySQL 8 et sur MariaDB 10.11, l'analyse statique JavaScript, Vitest, la suite Playwright complète (niveau \`full\`), la matrice d'autorisation, l'analyse dynamique passive OWASP ZAP et \`composer audit\`. L'analyse SonarCloud complète de ce commit — Quality Gate, chaque mesure, chaque signalement ouvert, chaque *security hotspot* — et l'état des alertes CodeQL et Dependabot du dépôt y sont joints.
 
           L'archive ne contient que ce que chaque outil produit lui-même, plus un \`manifest.json\` qui nomme le commit et l'exécution qui l'a produite, et un \`SHA256SUMS\` couvrant chaque fichier.
 

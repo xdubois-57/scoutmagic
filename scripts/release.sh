@@ -7,6 +7,7 @@ set -euo pipefail
 #                             [--skip-dependency-age-gate]
 #                             [--skip-deprecated-api-gate] [--skip-sonar-gate]
 #                             [--skip-sources-gate]
+#                             [--gates-only] [--on-runner]
 # Default: increments patch level, computes release notes from the commit
 # list (fetched via the same GitHub API `--generate-notes` itself calls),
 # and requires eight gates to pass, in order, before anything is committed
@@ -78,6 +79,45 @@ set -euo pipefail
 # Fix the cause on main, delete the tag (`git push --delete origin vX.Y.Z
 # && git tag -d vX.Y.Z`) and run this script again: it recomputes the same
 # version, and leaves VERSION alone when it already reads it.
+#
+# WHERE THIS RUNS
+# ---------------------------------------------------------------
+# On the releaser's machine, or on a GitHub runner through
+# .github/workflows/release-cut.yml — the same script, the same eight
+# gates, the same refusals. The workflow exists so that a release can be
+# started from anywhere that can dispatch a workflow (a Claude Code cloud
+# session, a phone) without that place needing SONAR_TOKEN, the security
+# alert permissions, PHP or a tag push of its own. Two flags exist for it:
+#
+#   --on-runner                The script is running inside
+#                               release-cut.yml, under GitHub's own
+#                               workflow token, which differs from a
+#                               person's access in exactly two ways —
+#                               and each has its answer here.
+#                               (1) It cannot push to `main`: the branch
+#                               ruleset requires a pull request. So
+#                               VERSION must ALREADY read the version
+#                               being released (merged through a pull
+#                               request beforehand), and that is checked
+#                               before the first gate rather than
+#                               discovered at the push, an hour of gates
+#                               later.
+#                               (2) A tag it pushes starts no workflow:
+#                               GitHub deliberately ignores pushes made
+#                               with that token, so a workflow cannot
+#                               trigger itself forever. The Release
+#                               workflow is therefore dispatched on the
+#                               tag explicitly, which is the one event
+#                               that token IS allowed to raise.
+#   --gates-only               Run the eight gates, print the
+#                               « Vérifications effectuées » block they
+#                               would add to the notes, and stop: no
+#                               VERSION commit, no tag, no artifact,
+#                               nothing published. It is how the gates
+#                               are checked without cutting a version
+#                               (AGENTS.md § Leaving the release gates
+#                               green) and how release-cut.yml is
+#                               rehearsed after a change to it.
 #
 #   --notes-file <path>        Use the release notes from this file
 #                               instead of the auto-generated commit list.
@@ -172,6 +212,8 @@ SKIP_DEPLOYMENT_CHECK=0
 SKIP_SONAR_GATE=0
 SKIP_DEPRECATED_API_GATE=0
 SKIP_SOURCES_GATE=0
+GATES_ONLY=0
+ON_RUNNER=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -191,9 +233,11 @@ while [[ $# -gt 0 ]]; do
         --skip-sonar-gate) SKIP_SONAR_GATE=1; shift ;;
         --skip-deprecated-api-gate) SKIP_DEPRECATED_API_GATE=1; shift ;;
         --skip-sources-gate) SKIP_SOURCES_GATE=1; shift ;;
+        --gates-only) GATES_ONLY=1; shift ;;
+        --on-runner) ON_RUNNER=1; shift ;;
         *)
             echo "ERROR: unknown argument: $1" >&2
-            echo "Usage: $0 [--minor|--major] [--notes-file <path>] [--skip-deployment-check] [--skip-ci-gate] [--skip-security-gate] [--skip-dependency-check] [--skip-dependency-age-gate] [--skip-sonar-gate] [--skip-deprecated-api-gate] [--skip-sources-gate]" >&2
+            echo "Usage: $0 [--minor|--major] [--notes-file <path>] [--skip-deployment-check] [--skip-ci-gate] [--skip-security-gate] [--skip-dependency-check] [--skip-dependency-age-gate] [--skip-sonar-gate] [--skip-deprecated-api-gate] [--skip-sources-gate] [--gates-only] [--on-runner]" >&2
             exit 1
             ;;
     esac
@@ -255,7 +299,30 @@ if [[ ! "${NEW_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     exit 1
 fi
 
-echo "Bumping version: ${CURRENT} → ${NEW_VERSION}"
+if [[ "${GATES_ONLY}" -eq 1 ]]; then
+    echo "Gates only (--gates-only): checking what a release of ${NEW_VERSION} would be refused for. Nothing will be committed, tagged or published."
+else
+    echo "Bumping version: ${CURRENT} → ${NEW_VERSION}"
+fi
+
+# --on-runner, first half (see the header): the workflow token cannot push
+# the VERSION commit to main, so the file has to read the new version
+# already. Checked HERE — before any gate — because the alternative is
+# every gate passing and the release then dying on a refused push, with
+# nothing wrong that the gates could have said.
+#
+# Not applied to --gates-only, which commits nothing and is run on any
+# day, bumped or not.
+if [[ "${ON_RUNNER}" -eq 1 && "${GATES_ONLY}" -eq 0 ]]; then
+    VERSION_ON_DISK="$(tr -d '[:space:]' < VERSION 2>/dev/null || true)"
+    if [[ "${VERSION_ON_DISK}" != "${NEW_VERSION}" ]]; then
+        echo "ERROR: VERSION reads '${VERSION_ON_DISK}', and this run would release ${NEW_VERSION}." >&2
+        echo "On a runner the script cannot push the VERSION commit to main (the branch ruleset requires a pull request)." >&2
+        echo "Merge a pull request that sets VERSION to ${NEW_VERSION}, let CI finish on main, then start the release again." >&2
+        echo "If VERSION is right and the bump is wrong, start it again with the matching bump (patch, minor or major)." >&2
+        exit 1
+    fi
+fi
 
 PRODUCTION_URL="https://www.scoutmagic.be"
 
@@ -915,7 +982,11 @@ else
 fi
 
 echo ""
-echo "Every gate passed. Committing the version, tagging, and handing over to the Release workflow."
+if [[ "${GATES_ONLY}" -eq 1 ]]; then
+    echo "Every gate passed."
+else
+    echo "Every gate passed. Committing the version, tagging, and handing over to the Release workflow."
+fi
 
 DEPLOYMENT_GATE_REPORT_LINE="${DEPLOYMENT_GATE_REPORT_LINE:-$(cat "${GATE_TMP_DIR}/deployment.report" 2>/dev/null)}"
 CI_GATE_REPORT_LINE="${CI_GATE_REPORT_LINE:-$(cat "${GATE_TMP_DIR}/ci.report" 2>/dev/null)}"
@@ -942,6 +1013,19 @@ GATE_REPORT="- **Déploiement** : ${DEPLOYMENT_GATE_REPORT_LINE}
 rm -rf "${GATE_TMP_DIR}"
 trap - EXIT
 
+# --gates-only stops here: after every gate has spoken, before the first
+# thing that changes anything. The block printed is the one the notes
+# would carry, so a rehearsal shows exactly what a release would say.
+if [[ "${GATES_ONLY}" -eq 1 ]]; then
+    echo ""
+    echo "## Vérifications effectuées pour cette release"
+    echo ""
+    printf '%s' "${GATE_REPORT}"
+    echo ""
+    echo "--gates-only: stopping here. Nothing was committed, tagged, built or published."
+    exit 0
+fi
+
 # The VERSION file is the running site's source of truth for its installed
 # version (Core\Maintenance\VersionFile, read by the Configuration >
 # Maintenance "Mise à jour" section) — it must be committed as part of the
@@ -963,6 +1047,18 @@ fi
 # Create annotated tag
 git tag -a "${TAG}" -m "Release ${TAG}"
 git push origin "${TAG}"
+
+# --on-runner, second half (see the header): a tag pushed with the
+# workflow token raises no `push` event, so the Release workflow would
+# never start and the wait below would time out on a tag pointing at
+# nothing. workflow_dispatch is the event that token may raise; dispatched
+# on the TAG, the run has github.ref_type == 'tag' and the same ref name
+# and commit a tag push gives it, so release.yml cannot tell the two
+# apart — and neither can the `--branch "${TAG}"` lookup below.
+if [[ "${ON_RUNNER}" -eq 1 ]]; then
+    gh workflow run release.yml --ref "${TAG}" \
+        || { echo "ERROR: could not start the Release workflow on ${TAG}. The tag is pushed and nothing is published: start it by hand (Actions → Release → Run workflow, on the tag ${TAG}), or delete the tag and release again." >&2; exit 1; }
+fi
 
 # Pushing the tag started the Release workflow (see the header). The
 # artifact is built HERE, while the runners work, and attached to the

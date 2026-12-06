@@ -141,7 +141,9 @@ request check red or block a merge: the first fires on `issues:`, the
 second on a cron, and the third on `pull_request: [closed]` filtered to a
 merge, so it starts only once the merge it reacts to has happened. There is
 nothing to reproduce when one misbehaves, and nothing to reproduce it with.
-`docs/quality-pipeline.md` covers them instead.
+`docs/quality-pipeline.md` covers them instead, and `release-cut.yml` too,
+which is `workflow_dispatch` only and never runs on a
+pull request (`AGENTS.md` § Releases).
 
 `issue-fixed-comment.yml` is still worth watching after you merge: it says
 on each issue the body named that the fix landed, then closes it, and it
