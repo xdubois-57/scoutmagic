@@ -257,6 +257,12 @@ final class PointSubmissionTest extends TestCase
             PointSubmission::showsManual(['latitude' => '', 'longitude' => ''], $saved, true),
             'both fields emptied on the refused form'
         );
+        $emptiedByHand = ['latitude' => '', 'longitude' => '', 'point_manual' => '1', 'point_automatic' => '0'];
+        $this->assertFalse(PointSubmission::fromInput($emptiedByHand, self::ADDRESS)->manual);
+        $this->assertFalse(
+            PointSubmission::showsManual($emptiedByHand, $saved, true),
+            'a human\'s point emptied without the script: a reset, as saving it would read it'
+        );
         $this->assertTrue(
             PointSubmission::showsManual(
                 ['latitude' => '50.2', 'longitude' => '5.1', 'point_reset' => '0'],

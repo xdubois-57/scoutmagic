@@ -150,16 +150,21 @@ final class PointSubmission
         if ($submitted === []) {
             return $savedIsManual;
         }
+        // Both fields posted and emptied: a reset, whatever `point_manual`
+        // says — the order fromInput() reads them in, so that the form
+        // shown again agrees with what saving it would do.
+        $emptied = (array_key_exists('latitude', $submitted) || array_key_exists('longitude', $submitted))
+            && trim((string) ($submitted['latitude'] ?? '')) === ''
+            && trim((string) ($submitted['longitude'] ?? '')) === '';
+        if ($emptied) {
+            return false;
+        }
         if ((string) ($submitted['point_manual'] ?? '') === '1') {
             return true;
         }
-        // Reset — « Réinitialiser », or both fields emptied — on the
-        // refused form: the point is the address's again, saved lock or not.
-        if (
-            (string) ($submitted['point_reset'] ?? '') === '1'
-            || (trim((string) ($submitted['latitude'] ?? '')) === ''
-                && trim((string) ($submitted['longitude'] ?? '')) === '')
-        ) {
+        // « Réinitialiser » on the refused form: the point is the
+        // address's again, saved lock or not.
+        if ((string) ($submitted['point_reset'] ?? '') === '1') {
             return false;
         }
         if ($savedIsManual) {
