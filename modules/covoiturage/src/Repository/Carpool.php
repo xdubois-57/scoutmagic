@@ -139,7 +139,8 @@ final class Carpool
             $this->returnDate,
             $this->sectionId,
             $this->createdBy,
-            $events
+            $events,
+            $this->updatedAt
         );
     }
 }

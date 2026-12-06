@@ -187,6 +187,22 @@ final class GeocodeCarpoolsHandlerTest extends TestCase
         $this->assertSame(0, $carpools->countPendingGeocoding());
     }
 
+    /**
+     * `updatedAt` is the fence's token: a carpool read with its events must
+     * keep it, or whoever hands it to the store would silently lose the fence
+     * (a null token means « no fence »).
+     */
+    public function testACarpoolKeepsItsUpdatedAtWhenItsEventsAreAttached(): void
+    {
+        $carpools = new CarpoolRepository($this->pdo);
+        $id = H::carpool($this->pdo);
+        $this->pdo->exec("UPDATE carpools SET updated_at = '2026-01-01 00:00:00'");
+
+        $this->assertSame('2026-01-01 00:00:00', $carpools->findNextToGeocode()?->updatedAt);
+        $this->assertSame('2026-01-01 00:00:00', $carpools->findById($id)?->updatedAt);
+        $this->assertSame('2026-01-01 00:00:00', $carpools->findNextToGeocode()?->withEvents([])->updatedAt);
+    }
+
     public function testAnUnknownAnswerForAChangedAddressLeavesNoLineAtAll(): void
     {
         // « Adresse non reconnue » would be said of an address the carpool
