@@ -9,27 +9,13 @@ declare(strict_types=1);
 namespace Modules\InboundMail\Task;
 
 use Core\Config\SettingService;
-use Core\File\EncryptedFileStorageService;
-use Core\File\FileRepository;
-use Core\File\UploadHandler;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
-use Core\Security\HtmlSanitizer;
 use Core\Service\DateInput;
-use Modules\InboundMail\Repository\InboundMailboxRepository;
-use Modules\InboundMail\Repository\InboundMessageRepository;
-use Modules\InboundMail\Service\AnalysisJournal;
-use Modules\InboundMail\Service\AnalysisResultApplier;
-use Modules\InboundMail\Service\AttachmentPolicy;
-use Modules\InboundMail\Service\MailboxClientFactory;
-use Modules\InboundMail\Service\MailboxErrorFormatter;
-use Modules\InboundMail\Service\MailboxSyncService;
-use Modules\InboundMail\Service\ReplyAddressService;
+use Modules\InboundMail\Service\MailboxSyncServiceFactory;
 use Modules\InboundMail\Service\MessageConsumerRegistry;
-use Modules\InboundMail\Service\MessageContentSanitizer;
-use Modules\InboundMail\Service\StorageQuotaService;
 
 /**
  * Polls every enabled mailbox (§7.4).
@@ -96,23 +82,7 @@ class SyncMailboxesHandler implements TaskHandlerInterface
     public const MAX_INTERVAL_MINUTES = 1440;
 
     public function __construct(
-        private ?MessageConsumerRegistry $consumerRegistry = null,
-        /**
-         * The disk ceiling (D5). Null simply means no quota is enforced,
-         * which is the right behaviour for a unit on its own server and
-         * the safe one for a test that does not care.
-         */
-        private ?StorageQuotaService $quotaService = null,
-        /**
-         * What the arrival pass leaves in the journal — one line per
-         * message stored, and one per consumer that threw. Null writes
-         * nothing.
-         */
-        private ?AnalysisJournal $analysisJournal = null,
-        /**
-         * Recognises the signed reply addresses this site minted (§8.58).
-         */
-        private ?ReplyAddressService $replyAddresses = null
+        private ?MessageConsumerRegistry $consumerRegistry = null
     ) {
     }
 
@@ -124,26 +94,17 @@ class SyncMailboxesHandler implements TaskHandlerInterface
         $pdo = $context->connection->getPdo();
 
         if ($this->consumerRegistry !== null && $this->consumerRegistry->hasConsumers()) {
-            $messageRepository = new InboundMessageRepository($pdo, $context->encryption);
-            $service = new MailboxSyncService(
-                new InboundMailboxRepository($pdo, $context->encryption),
-                $messageRepository,
+            // The same factory « Relever le courrier maintenant » goes
+            // through (issue #1489): the quota, its alert, the journals and
+            // the reply addresses are decided there, once, for both paths.
+            $service = MailboxSyncServiceFactory::create(
+                $pdo,
+                $context->encryption,
+                $context->storagePath,
+                $context->settings,
+                $context->journal,
                 $this->consumerRegistry,
-                new MessageContentSanitizer(new HtmlSanitizer()),
-                new AttachmentPolicy(),
-                new MailboxErrorFormatter(),
-                new MailboxClientFactory(),
-                new AnalysisResultApplier($messageRepository),
-                new UploadHandler(
-                    new FileRepository($pdo),
-                    $context->storagePath,
-                    new \Core\Storage\DiskBudget($context->storagePath, $context->settings)
-                ),
-                $this->quotaService,
-                new EncryptedFileStorageService(new FileRepository($pdo), $context->encryption, $context->storagePath),
-                $this->analysisJournal,
-                $this->replyAddresses,
-                journal: $context->journal
+                $context->notifications
             );
 
             $service->syncAll(new \DateTimeImmutable());
