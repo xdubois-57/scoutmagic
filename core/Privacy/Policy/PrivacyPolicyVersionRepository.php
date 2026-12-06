@@ -33,6 +33,25 @@ class PrivacyPolicyVersionRepository
     }
 
     /**
+     * {@see findByHash()}, as a locking read: the row committed last, not
+     * the one the transaction's snapshot saw. For the loser of an insert
+     * race, whose earlier look-up fixed a REPEATABLE READ snapshot in which
+     * the winner's row does not exist yet — a plain read would answer null
+     * there. ` FOR UPDATE` on MySQL and MariaDB, nothing on SQLite, which
+     * has no such clause and serialises its writers itself (the convention
+     * of Core\Security\PasswordResetRepository).
+     */
+    public function findByHashLatest(string $textHash): ?PrivacyPolicyVersion
+    {
+        return $this->one(
+            $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite'
+                ? 'SELECT * FROM privacy_policy_versions WHERE text_hash = ?'
+                : 'SELECT * FROM privacy_policy_versions WHERE text_hash = ? FOR UPDATE',
+            $textHash
+        );
+    }
+
+    /**
      * Archive a version. Returns false when the unique index on the hash —
      * or the version's own key — already holds it: two requests archiving
      * the same text at once both get here, and the loser reads the

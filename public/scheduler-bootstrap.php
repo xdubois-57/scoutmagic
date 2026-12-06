@@ -467,9 +467,6 @@ function scoutmagicBootstrapScheduler(
                     },
                     $settingService,
                     $schedulerService,
-                    new \Core\View\EditableContentService(
-                        new \Core\View\EditableContentRepository($pdo)
-                    ),
                     $journalService
                 )
             );

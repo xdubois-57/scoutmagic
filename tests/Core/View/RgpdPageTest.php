@@ -74,28 +74,22 @@ class RgpdPageTest extends TestCase
         $this->versions = new PrivacyPolicyVersionRepository($this->pdo);
     }
 
-    /**
-     * @param 'default'|'custom'|'ai' $mode
-     */
-    private function makeController(string $mode, ?RgpdContentService $content = null): PageController
+    private function makeController(?RgpdContentService $content = null): PageController
     {
         return new PageController(
             $this->twig,
             $this->sectionRepo,
-            $this->policy($mode, $content),
+            $this->policy($content),
             $this->createStub(SectionService::class),
             $this->createStub(UnitStaffSectionService::class),
             $this->createStub(ScoutYearService::class)
         );
     }
 
-    /**
-     * @param 'default'|'custom'|'ai' $mode
-     */
-    private function policy(string $mode, ?RgpdContentService $content = null): PrivacyPolicyService
+    private function policy(?RgpdContentService $content = null): PrivacyPolicyService
     {
         $settings = $this->createStub(SettingService::class);
-        $settings->method('get')->willReturn($mode);
+        $settings->method('transactionally')->willReturnCallback(static fn (callable $writes): mixed => $writes());
 
         if ($content === null) {
             $content = $this->createStub(RgpdContentService::class);
@@ -111,7 +105,9 @@ class RgpdPageTest extends TestCase
 
         return new PrivacyPolicyService(
             $settings,
-            $this->editableService,
+            // A fresh one per request, as on the site: rows are cached
+            // for the lifetime of an instance.
+            new EditableContentService(new EditableContentRepository($this->pdo)),
             $content,
             $this->versions,
             new PolicyAcknowledgementRepository(
@@ -120,6 +116,15 @@ class RgpdPageTest extends TestCase
             ),
             $journal
         );
+    }
+
+    /**
+     * The unit's own text, as a save would have left it — written through
+     * the repository: the service's own gate wants a superadmin session.
+     */
+    private function storeUnitText(string $html): void
+    {
+        (new EditableContentRepository($this->pdo))->upsert(PrivacyPolicyService::STORED_TEXT_KEY, 'rich_text', $html, null, 1);
     }
 
     /** The notice archived at a known date, as an earlier request would have. */
@@ -154,7 +159,7 @@ class RgpdPageTest extends TestCase
             self::privacyOrchestrator($settings, [])
         );
 
-        $body = $this->makeController('default', $realRgpdContentService)->rgpd(self::get('/rgpd'), [])->getBody();
+        $body = $this->makeController($realRgpdContentService)->rgpd(self::get('/rgpd'), [])->getBody();
 
         $this->assertStringContainsString('href="/cookies"', $body);
         $this->assertStringContainsString(
@@ -168,7 +173,7 @@ class RgpdPageTest extends TestCase
     {
         $this->archive(self::NOTICE, '2026-01-01 10:30:00');
 
-        $body = $this->makeController('default')->rgpd(self::get('/rgpd'), [])->getBody();
+        $body = $this->makeController()->rgpd(self::get('/rgpd'), [])->getBody();
 
         $this->assertStringContainsString('01/01/2026 10:30', $body);
         $this->assertStringNotContainsString(PrivacyNotice::LAST_UPDATED_PLACEHOLDER, $body);
@@ -181,7 +186,7 @@ class RgpdPageTest extends TestCase
         // every page load — it must reflect the actual last content change.
         $this->archive(self::NOTICE, '2026-01-01 10:30:00');
 
-        $body = $this->makeController('default')->rgpd(self::get('/rgpd'), [])->getBody();
+        $body = $this->makeController()->rgpd(self::get('/rgpd'), [])->getBody();
 
         $this->assertStringNotContainsString(AppClock::now()->format('d/m/Y'), $body);
     }
@@ -193,10 +198,10 @@ class RgpdPageTest extends TestCase
      */
     public function testTheFirstReadingArchivesTheTextAndTheNextOnesFindIt(): void
     {
-        $controller = $this->makeController('default');
+        $controller = $this->makeController();
 
         $first = $controller->rgpd(self::get('/rgpd'), [])->getBody();
-        $second = $this->makeController('default')->rgpd(self::get('/rgpd'), [])->getBody();
+        $second = $this->makeController()->rgpd(self::get('/rgpd'), [])->getBody();
 
         $this->assertSame(1, $this->versionCount());
         $this->assertStringContainsString(AppClock::now()->format('d/m/Y'), $first);
@@ -208,17 +213,12 @@ class RgpdPageTest extends TestCase
         );
     }
 
-    public function testCustomModeUsesTheStoredTextAndArchivesItAsAnEdit(): void
+    public function testTheUnitsTextIsInForceAndArchivedAsAnEditWhenNoSaveArchivedIt(): void
     {
         $this->archive(self::NOTICE, '2026-01-01 10:30:00');
-        $this->editableService->set(
-            'rgpd.text',
-            '<p><span id="rgpd-last-updated">Date de publication</span></p><p>Contenu personnalisé</p>',
-            'rich_text',
-            1
-        );
+        $this->storeUnitText('<p><span id="rgpd-last-updated">Date de publication</span></p><p>Contenu personnalisé</p>');
 
-        $body = $this->makeController('custom')->rgpd(self::get('/rgpd'), [])->getBody();
+        $body = $this->makeController()->rgpd(self::get('/rgpd'), [])->getBody();
 
         $this->assertStringContainsString('Contenu personnalisé', $body);
         $this->assertStringNotContainsString('01/01/2026 10:30', $body);
@@ -226,59 +226,69 @@ class RgpdPageTest extends TestCase
         $this->assertSame('edit', $this->journal[0][1]['origin']);
     }
 
-    public function testAnAiTextIsArchivedWithTheAiOrigin(): void
+    /**
+     * The origin of a version no longer comes from a mode (chantier RGPD,
+     * IT-07): the save archives its own text, with the origin it knows — a
+     * saved AI draft is `ai` — and /rgpd then finds it and journals nothing.
+     */
+    public function testASavedAiDraftIsArchivedWithTheAiOriginByItsSave(): void
     {
-        $this->editableService->set('rgpd.text', '<p>Rédigé par l\'IA</p>', 'rich_text', 1);
+        \Core\Security\AuthSession::login(1, 'super@example.org', 'superadmin');
+        try {
+            $this->policy()->saveUnitText('<p>Rédigé par l\'IA</p>', PrivacyPolicyVersion::ORIGIN_AI, 1);
+        } finally {
+            \Core\Security\AuthSession::logout();
+        }
 
-        $this->makeController('ai')->rgpd(self::get('/rgpd'), []);
+        $this->assertSame([['privacy_policy_version_created', [
+            'version' => PrivacyPolicyVersion::versionOf(PrivacyPolicyVersion::hashOf('<p>Rédigé par l\'IA</p>')),
+            'origin' => 'ai',
+        ]]], $this->journal);
 
-        $this->assertSame('ai', $this->journal[0][1]['origin']);
+        $body = $this->makeController()->rgpd(self::get('/rgpd'), [])->getBody();
+
+        $this->assertStringContainsString('Rédigé par l', $body);
+        $this->assertSame(1, $this->versionCount());
+        $this->assertCount(1, $this->journal, 'Read after its save, the text is found, not archived again.');
     }
 
     /**
-     * The notice was redesigned (chantier RGPD, IT-05): an installation in
-     * « Par défaut » sees the new one, but a text an administrator saved in
-     * « Personnalisé » or « Généré par IA » survives the update untouched —
-     * it is what the page keeps publishing.
-     *
-     * @return array<string, array{string}>
+     * A stored unit text survives the notice changing under it (chantier
+     * RGPD, IT-05 and IT-07): it is what the page keeps publishing.
      */
-    public static function storedModes(): array
+    public function testAStoredTextSurvivesTheNewNotice(): void
     {
-        return ['custom' => ['custom'], 'ai' => ['ai']];
-    }
+        $this->storeUnitText('<h2>Notre politique</h2><p>Texte de l\'unité</p>');
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('storedModes')]
-    public function testAStoredTextSurvivesTheNewNotice(string $mode): void
-    {
-        $this->editableService->set('rgpd.text', '<h2>Notre politique</h2><p>Texte de l\'unité</p>', 'rich_text', 1);
-
-        $body = $this->makeController($mode)->rgpd(self::get('/rgpd'), [])->getBody();
+        $body = $this->makeController()->rgpd(self::get('/rgpd'), [])->getBody();
 
         $this->assertStringContainsString('<h2>Notre politique</h2>', $body);
         $this->assertStringContainsString('Texte de l', $body);
         $this->assertStringNotContainsString('<h2>Protection des données</h2><p><em>', $body);
     }
 
-    public function testCustomModeFallsBackToTheNoticeWhenNoContentSaved(): void
+    /** An empty unit text — what « Réinitialiser » leaves — is the living notice. */
+    public function testAnEmptyUnitTextIsTheLivingNotice(): void
     {
         $this->archive(self::NOTICE, '2026-01-01 10:30:00');
+        $this->storeUnitText('');
 
-        $body = $this->makeController('custom')->rgpd(self::get('/rgpd'), [])->getBody();
+        $body = $this->makeController()->rgpd(self::get('/rgpd'), [])->getBody();
 
         $this->assertStringContainsString('01/01/2026 10:30', $body);
     }
 
     public function testSavingIdenticalContentDoesNotBumpLastUpdatedDate(): void
     {
-        // Regression test: re-saving unchanged content (e.g. auto-save on
-        // mode switch) must not shift the "last updated" date to now.
-        $this->editableService->set('rgpd.text', '<p>Contenu stable</p>', 'rich_text', 1);
-        $firstUpdate = $this->editableService->getLastUpdated('rgpd.text');
+        // Regression test: re-saving unchanged content must not shift the
+        // "last updated" date to now.
+        $this->storeUnitText('<p>Contenu stable</p>');
+        $firstUpdate = $this->editableService->getLastUpdated(PrivacyPolicyService::STORED_TEXT_KEY);
 
         sleep(1);
-        $this->editableService->set('rgpd.text', '<p>Contenu stable</p>', 'rich_text', 1);
-        $secondUpdate = $this->editableService->getLastUpdated('rgpd.text');
+        $this->storeUnitText('<p>Contenu stable</p>');
+        $secondUpdate = (new EditableContentService(new EditableContentRepository($this->pdo)))
+            ->getLastUpdated(PrivacyPolicyService::STORED_TEXT_KEY);
 
         $this->assertSame($firstUpdate, $secondUpdate);
     }
@@ -294,7 +304,7 @@ class RgpdPageTest extends TestCase
         $old = $this->archive('<p>Ancienne politique ' . PrivacyNotice::LAST_UPDATED_PLACEHOLDER . '</p>', '2025-03-04 08:15:00');
         $this->archive(self::NOTICE, '2026-01-01 10:30:00');
 
-        $response = $this->makeController('default')->rgpdVersion(self::get('/rgpd/' . $old->version), ['version' => $old->version]);
+        $response = $this->makeController()->rgpdVersion(self::get('/rgpd/' . $old->version), ['version' => $old->version]);
         $body = $response->getBody();
 
         $this->assertSame(200, $response->getStatusCode());
@@ -309,7 +319,7 @@ class RgpdPageTest extends TestCase
     {
         $current = $this->archive(self::NOTICE, '2026-01-01 10:30:00');
 
-        $response = $this->makeController('default')->rgpdVersion(
+        $response = $this->makeController()->rgpdVersion(
             self::get('/rgpd/' . $current->version),
             ['version' => $current->version]
         );
@@ -317,7 +327,7 @@ class RgpdPageTest extends TestCase
         $this->assertSame(200, $response->getStatusCode());
         $this->assertStringContainsString('01/01/2026 10:30', $response->getBody());
         $this->assertStringNotContainsString('n\'est plus celle en vigueur', $response->getBody());
-        $this->assertStringNotContainsString('n\'est plus celle en vigueur', $this->makeController('default')->rgpd(self::get('/rgpd'), [])->getBody());
+        $this->assertStringNotContainsString('n\'est plus celle en vigueur', $this->makeController()->rgpd(self::get('/rgpd'), [])->getBody());
     }
 
     /**
@@ -330,7 +340,7 @@ class RgpdPageTest extends TestCase
     {
         $old = $this->archive('<p>Ancienne politique</p>', '2025-03-04 08:15:00');
 
-        $response = $this->makeController('default')->rgpdVersion(
+        $response = $this->makeController()->rgpdVersion(
             self::get('/rgpd/' . $old->version),
             ['version' => $old->version]
         );
@@ -350,10 +360,10 @@ class RgpdPageTest extends TestCase
     public function testATextWithoutTheDatePlaceholderStillShowsItsDate(): void
     {
         $bare = $this->archive('<p>Notre politique</p>', '2025-03-04 08:15:00');
-        $this->editableService->set('rgpd.text', '<p>Notre politique</p>', 'rich_text', 1);
+        $this->storeUnitText('<p>Notre politique</p>');
 
-        $page = $this->makeController('custom')->rgpd(self::get('/rgpd'), [])->getBody();
-        $archive = $this->makeController('custom')->rgpdVersion(
+        $page = $this->makeController()->rgpd(self::get('/rgpd'), [])->getBody();
+        $archive = $this->makeController()->rgpdVersion(
             self::get('/rgpd/' . $bare->version),
             ['version' => $bare->version]
         )->getBody();
@@ -361,9 +371,11 @@ class RgpdPageTest extends TestCase
         $this->assertSame(1, $this->versionCount(), 'The bare text was found, not archived again.');
         $this->assertStringContainsString('Dernière mise à jour : 04/03/2025 08:15', $page);
         $this->assertStringContainsString('Dernière mise à jour : 04/03/2025 08:15', $archive);
+        // Back to the living notice, which carries the placeholder.
+        $this->storeUnitText('');
         $this->assertStringNotContainsString(
             'data-policy-date',
-            $this->makeController('default')->rgpd(self::get('/rgpd'), [])->getBody()
+            $this->makeController()->rgpd(self::get('/rgpd'), [])->getBody()
         );
     }
 
@@ -386,7 +398,7 @@ class RgpdPageTest extends TestCase
     {
         $this->archive(self::NOTICE, '2026-01-01 10:30:00');
 
-        $response = $this->makeController('default')->rgpdVersion(self::get('/rgpd/' . $version), ['version' => $version]);
+        $response = $this->makeController()->rgpdVersion(self::get('/rgpd/' . $version), ['version' => $version]);
 
         $this->assertSame(404, $response->getStatusCode());
     }

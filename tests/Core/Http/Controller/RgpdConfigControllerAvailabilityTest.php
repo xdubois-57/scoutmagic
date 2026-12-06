@@ -13,7 +13,6 @@ use Core\Privacy\Policy\PolicyAcknowledgementRepository;
 use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
 use Core\Privacy\PrivacyPolicyService;
 use Core\Security\AuthSession;
-use Core\Security\CsrfGuard;
 use Core\View\EditableContentService;
 use Core\View\RgpdContentService;
 use PHPUnit\Framework\TestCase;
@@ -39,12 +38,10 @@ class RgpdConfigControllerAvailabilityTest extends TestCase
             ->willReturn($moduleEnabled ? ['llm_connector'] : []);
 
         $settingService = $this->createStub(SettingService::class);
-        $settingService->method('get')->willReturn('default');
-        // save() writes the mode and the text as one transaction.
+        // save() writes the text and its version as one transaction.
         $settingService->method('transactionally')->willReturnCallback(static fn (callable $writes): mixed => $writes());
 
         $editableContentService = $this->createStub(EditableContentService::class);
-        $editableContentService->method('get')->willReturn('');
         // What set() ANSWERS is the behaviour under test in
         // testSaveAnswersWithTheStoredContent below: the string it stored,
         // which the sanitizer may have pruned.
@@ -55,9 +52,11 @@ class RgpdConfigControllerAvailabilityTest extends TestCase
             'config/rgpd.html.twig' => '{{ llm_available ? "IA_DISPONIBLE" : "IA_INDISPONIBLE" }}',
         ]));
 
+        $versions = $this->createStub(PrivacyPolicyVersionRepository::class);
+        $versions->method('insert')->willReturn(true);
+
         return new RgpdConfigController(
             $twig,
-            $editableContentService,
             $rgpdContentService,
             $settingService,
             $moduleManager,
@@ -66,7 +65,7 @@ class RgpdConfigControllerAvailabilityTest extends TestCase
                 $settingService,
                 $editableContentService,
                 $rgpdContentService,
-                $this->createStub(PrivacyPolicyVersionRepository::class),
+                $versions,
                 $this->createStub(PolicyAcknowledgementRepository::class)
             )
         );
@@ -140,9 +139,7 @@ class RgpdConfigControllerAvailabilityTest extends TestCase
         $response = $this->controller($this->rgpdService(true), storedContent: $stored)->save(
             $this->jsonRequest([
                 '_csrf_token' => $this->csrfToken(),
-                'mode' => 'custom',
                 'content' => '<div><h1>Titre</h1><span class="x">Texte.</span></div>',
-                'prompt' => '',
             ]),
             []
         );
@@ -151,24 +148,6 @@ class RgpdConfigControllerAvailabilityTest extends TestCase
         $decoded = json_decode($response->getBody(), true);
         $this->assertTrue($decoded['success']);
         $this->assertSame($stored, $decoded['content']);
-    }
-
-    public function testSaveRefusesAnUnknownGenerationMode(): void
-    {
-        AuthSession::login(1, 'super@example.org', 'superadmin');
-
-        $response = $this->controller($this->rgpdService(true))->save(
-            $this->jsonRequest([
-                '_csrf_token' => $this->csrfToken(),
-                'mode' => 'bogus',
-                'content' => '',
-                'prompt' => '',
-            ]),
-            []
-        );
-
-        $this->assertSame(400, $response->getStatusCode());
-        $this->assertFalse(json_decode($response->getBody(), true)['success']);
     }
 
     public function testGenerateRefusesCleanlyWhenNoTierIsUsable(): void

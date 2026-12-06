@@ -16,6 +16,29 @@ use Core\Security\Role;
 
 class EditableContentService
 {
+    /**
+     * Keys that are not page content: the role their text belongs to,
+     * narrower than the `admin` floor of the generic editing endpoints.
+     *
+     * `privacy.policy_text` is the unit's own privacy policy, published on
+     * `/rgpd` as soon as it is not empty (Core\Privacy\PrivacyPolicyService
+     * ::STORED_TEXT_KEY, chantier RGPD IT-07), and Configuration › RGPD is
+     * `superadmin` throughout. `rgpd.text` is where it lived before IT-07;
+     * the one-time retirement in public/index.php moves it and deletes the
+     * row, and the key stays reserved so nothing can bring it back.
+     *
+     * Asked of the spelling AND of the row ({@see reservedRoleFor()}), for
+     * the reason {@see assertMayWrite()} gives: the collation equates
+     * spellings no parser reproduces. The policy's row always exists once
+     * that retirement has run — an empty text stands for the living
+     * notice, a reset empties it rather than deleting it — so whatever
+     * spelling the collation takes to be that key finds that row.
+     */
+    public const RESERVED_KEYS = [
+        'privacy.policy_text' => 'superadmin',
+        'rgpd.text' => 'superadmin',
+    ];
+
     private HtmlSanitizer $sanitizer;
 
     /**
@@ -70,6 +93,15 @@ class EditableContentService
      */
     private function assertMayWrite(string $key): void
     {
+        $reserved = $this->reservedRoleFor($key);
+        if ($reserved !== null) {
+            if (!Role::fromString(AuthSession::getRole())->hasAccess(Role::fromString($reserved))) {
+                throw new EditableContentForbiddenException(UserFacingMessage::FORBIDDEN);
+            }
+
+            return;
+        }
+
         if ($this->authorizers === []) {
             return;
         }
@@ -106,6 +138,11 @@ class EditableContentService
      */
     public function roleMinToWrite(string $key): ?string
     {
+        $reserved = $this->reservedRoleFor($key);
+        if ($reserved !== null) {
+            return $reserved;
+        }
+
         $ownerId = $this->authorizers === [] ? null : $this->repository->ownerPageIdForKey($key);
         if ($ownerId === null) {
             return null;
@@ -119,6 +156,62 @@ class EditableContentService
         }
 
         return null;
+    }
+
+    /**
+     * The role a reserved key requires ({@see RESERVED_KEYS}), or null.
+     *
+     * By the spelling, case folded, and then by the ROW: $key is reserved
+     * when the database finds for it the very row it finds for a reserved
+     * key — the same `WHERE content_key = ?`, so the collation's own
+     * equivalence decides, never a re-parse of it. Comparing the row's
+     * stored spelling with this list instead missed a row stored under a
+     * spelling the collation merely equates with the reserved key
+     * (`prívacy.policy_text`, created by an `admin` before the key was
+     * reserved): the policy reads that row, and its own spelling is in no
+     * list (review of #1715). Two rows cannot hold collation-equal keys —
+     * the unique index — so the same stored spelling is the same row.
+     */
+    private function reservedRoleFor(string $key): ?string
+    {
+        $spelled = self::RESERVED_KEYS[strtolower(trim($key))] ?? null;
+        if ($spelled !== null) {
+            return $spelled;
+        }
+
+        $row = $this->findRow($key);
+        if ($row === null) {
+            return null;
+        }
+        foreach (self::RESERVED_KEYS as $reservedKey => $role) {
+            $reservedRow = $this->findRow($reservedKey);
+            if ($reservedRow !== null && $reservedRow['content_key'] === $row['content_key']) {
+                return $role;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * A key's value and who last saved it, from ONE read of its row — for
+     * a caller that must never pair a value with the author of another
+     * (Core\Privacy\PrivacyPolicyService). Null when the key has no row.
+     *
+     * @return array{value: string, modifiedBy: ?int}|null
+     */
+    public function getWithAuthor(string $key): ?array
+    {
+        $row = $this->findRow($key);
+        if ($row === null) {
+            return null;
+        }
+        $modifiedBy = (int) ($row['modified_by'] ?? 0);
+
+        return [
+            'value' => (string) ($row['content_value'] ?? ''),
+            'modifiedBy' => $modifiedBy > 0 ? $modifiedBy : null,
+        ];
     }
 
     /**

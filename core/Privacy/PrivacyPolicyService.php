@@ -13,6 +13,7 @@ use Core\Config\SettingException;
 use Core\Config\SettingService;
 use Core\Journal\JournalService;
 use Core\Privacy\Policy\PolicyAcknowledgementRepository;
+use Core\Privacy\Policy\PolicyArchive;
 use Core\Privacy\Policy\PrivacyPolicyVersion;
 use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
 use Core\View\EditableContentService;
@@ -20,22 +21,42 @@ use Core\View\RgpdContentService;
 
 /**
  * The privacy policy in force, its archived versions and the record of who
- * took note of which (chantier RGPD #1672, IT-06).
+ * took note of which (chantier RGPD #1672, IT-06 and IT-07).
  *
- * **One reading of the text in force**: {@see source()}, behind
- * {@see currentHtml()} and {@see current()}. The page `/rgpd`, the
- * configuration page, the rental request and the login form all go through
- * it, so they cannot disagree on what is published. `currentHtml()` only
- * reads — the configuration page's preview archives nothing —; `current()`
- * is the read that archives.
+ * **One document, read in ONE read** ({@see source()}). The text in force
+ * is the unit's own text when it has one — the row of
+ * {@see STORED_TEXT_KEY}, not empty — and the living notice otherwise,
+ * which the site fills with the active modules and the real sub-processors
+ * (RgpdContentService::getDefaultContent()). There is no mode any more
+ * (IT-07 retired `rgpd_generation_mode`): IT-06 read a mode and then the
+ * text it selected, and a reader between two saves could pair a mode with
+ * a text from another instant and archive a text that was never in force.
+ * Now the value and its author come from the same row, read once
+ * (EditableContentService::getWithAuthor()), so no such pair can exist —
+ * `Tests\Core\Privacy\PrivacyPolicySingleReadTest` holds it.
  *
- * **Archived on read** ({@see current()}): the text reaches the site
- * through several doors — the live notice, which changes the moment a
- * module is enabled; a text saved by hand; a text the AI wrote in a
- * background task — and only one of them passes through a controller.
- * Whoever reads the text first after it changed archives it. Two requests
- * doing so at once both insert on the unique index of the hash: the loser
- * catches the duplicate and reads the winner's row back.
+ * **One write per change.** {@see saveUnitText()} writes the text, archives
+ * it with its true origin (`edit` by hand, `ai` for a saved AI draft) and
+ * records the facts it was written against, in one transaction;
+ * {@see resetToNotice()} empties the text in a single statement. The row
+ * is emptied rather than deleted: it then always exists, which is what
+ * lets EditableContentService refuse it to the generic editing endpoints
+ * whatever spelling they are sent (its RESERVED_KEYS).
+ *
+ * The page `/rgpd`, the configuration page, the rental request and the
+ * login form all read through here, so they cannot disagree on what is
+ * published. `currentHtml()` and `currentText()` only read — the
+ * configuration page archives nothing —; `current()` is the read that
+ * archives.
+ *
+ * **Archived on read** ({@see current()}): the living notice changes the
+ * moment a module is enabled, without any save, so whoever reads it first
+ * after it changed archives it (origin `notice`). Two requests doing so at
+ * once both insert on the unique index of the hash: the loser catches the
+ * duplicate and reads the winner's row back (PolicyArchive). A unit text
+ * is archived by its save; one found unarchived on read — written past
+ * {@see saveUnitText()}, by a superadmin through the generic editor — is
+ * archived as `edit`, the unit's hand.
  *
  * The text is hashed BEFORE the date is put into it, and the date shown is
  * the version's own `created_at` (PrivacyPolicyVersion::renderedHtml()):
@@ -44,8 +65,12 @@ use Core\View\RgpdContentService;
  */
 class PrivacyPolicyService
 {
-    /** Where the text in force lives when the unit wrote or generated one. */
-    public const STORED_TEXT_KEY = 'rgpd.text';
+    /**
+     * Where the unit's own text lives: empty (or absent) means the living
+     * notice is in force. Reserved to superadmins in
+     * EditableContentService::RESERVED_KEYS.
+     */
+    public const STORED_TEXT_KEY = 'privacy.policy_text';
 
     /**
      * How long an acknowledgement is kept, beyond the latest of an address
@@ -62,8 +87,29 @@ class PrivacyPolicyService
      */
     public const IN_FORCE_SETTING = 'privacy_policy_version_in_force';
 
+    /**
+     * The facts the unit's text was last saved or reviewed against
+     * (RgpdContentService::factsFingerprint()), so a module enabled or a
+     * sub-processor added since can be pointed out (IT-07, « Décidé »).
+     * Empty for a text nobody saved since the facts were first recorded,
+     * and for one saved while they could not be read (a module's provider
+     * failing): either way nobody knows what the text was written against.
+     */
+    public const REVIEWED_FACTS_SETTING = 'privacy_policy_reviewed_facts';
+
+    /** {@see reviewReason()}: the facts changed since the text was saved or reviewed. */
+    public const REVIEW_FACTS_CHANGED = 'facts_changed';
+
+    /**
+     * {@see reviewReason()}: the facts the text was saved against were
+     * never noted — it predates their record, or they were unreadable.
+     */
+    public const REVIEW_NOT_RECORDED = 'not_recorded';
+
     /** The current version, once per request: read, archived if need be. */
     private ?PrivacyPolicyVersion $current = null;
+
+    private PolicyArchive $archive;
 
     public function __construct(
         private readonly SettingService $settings,
@@ -71,18 +117,28 @@ class PrivacyPolicyService
         private readonly RgpdContentService $rgpdContent,
         private readonly PrivacyPolicyVersionRepository $versions,
         private readonly PolicyAcknowledgementRepository $acknowledgements,
-        private readonly ?JournalService $journal = null
+        ?JournalService $journal = null
     ) {
+        $this->archive = new PolicyArchive($versions, $journal);
     }
 
-    /**
-     * The text in force, without its date: the live notice in the
-     * « Par défaut » mode or when no text is stored, the unit's text
-     * otherwise.
-     */
+    /** The text in force, without its date: the unit's text, or the living notice. */
     public function currentHtml(): string
     {
         return $this->source()['html'];
+    }
+
+    /**
+     * The text in force and whether it is the unit's own — from the same
+     * single read, for a page that says which of the two it shows.
+     *
+     * @return array{html: string, unitText: bool}
+     */
+    public function currentText(): array
+    {
+        $source = $this->source();
+
+        return ['html' => $source['html'], 'unitText' => $source['origin'] !== PrivacyPolicyVersion::ORIGIN_NOTICE];
     }
 
     /**
@@ -97,7 +153,12 @@ class PrivacyPolicyService
             return $this->current;
         }
 
-        return $this->current = $this->inForce($this->archived($source, $hash));
+        $archived = $this->archive->archive($source['html'], $source['author']);
+        if ($archived['created']) {
+            $this->archive->announce($archived['version'], $source['origin']);
+        }
+
+        return $this->current = $this->inForce($archived['version']);
     }
 
     /**
@@ -110,61 +171,123 @@ class PrivacyPolicyService
     }
 
     /**
-     * The archived row of this text, inserted first if there is none.
+     * Publish $html as the unit's text: sanitised and written, archived as
+     * a version with its origin, remembered as the version in force, the
+     * facts it was written against recorded — in ONE transaction, so no
+     * reader can see the text without its version or the version without
+     * its text. $alsoInTheSameTransaction runs inside it last, and throwing
+     * from it undoes everything (the AI draft is consumed that way, so a
+     * draft cannot be saved twice nor a newer one in its place).
      *
-     * @param array{html: string, origin: string} $source
+     * @param string $origin PrivacyPolicyVersion::ORIGIN_EDIT or ::ORIGIN_AI
+     * @param (callable(): void)|null $alsoInTheSameTransaction
+     * @return string what was stored, which the sanitiser may have pruned
+     * @throws \InvalidArgumentException when nothing is left to publish —
+     *         an empty text is the living notice, {@see resetToNotice()}
+     * @throws \RuntimeException when $alsoInTheSameTransaction refuses —
+     *         nothing is then written
      */
-    private function archived(array $source, string $hash): PrivacyPolicyVersion
-    {
-        $existing = $this->versions->findByHash($hash);
-        if ($existing !== null) {
-            return $existing;
+    public function saveUnitText(
+        string $html,
+        string $origin,
+        int $authorId,
+        ?callable $alsoInTheSameTransaction = null
+    ): string {
+        if (!in_array($origin, [PrivacyPolicyVersion::ORIGIN_EDIT, PrivacyPolicyVersion::ORIGIN_AI], true)) {
+            throw new \InvalidArgumentException('A unit text comes from an edit or from an AI draft.');
         }
+        // Unreadable facts are recorded as none: REVIEW_NOT_RECORDED then
+        // asks for a reread once they can be read again, rather than a
+        // stale fingerprint passing for the one this text was saved against.
+        $facts = $this->rgpdContent->factsFingerprint() ?? '';
 
-        $author = $source['origin'] === PrivacyPolicyVersion::ORIGIN_NOTICE
-            ? null
-            : $this->editableContent->getLastModifiedBy(self::STORED_TEXT_KEY);
-        $candidate = PrivacyPolicyVersion::of($source['html'], AppClock::now(), $author);
+        /** @var array{stored: string, version: PrivacyPolicyVersion, created: bool} $saved */
+        $saved = $this->settings->transactionally(
+            function () use ($html, $authorId, $facts, $alsoInTheSameTransaction): array {
+                $stored = $this->editableContent->set(self::STORED_TEXT_KEY, $html, 'rich_text', $authorId);
+                if (trim($stored) === '') {
+                    throw new \InvalidArgumentException('Nothing is left of this text once sanitised.');
+                }
+                $archived = $this->archive->archive($stored, $authorId);
+                $this->settings->setInternal(self::REVIEWED_FACTS_SETTING, $facts);
+                try {
+                    $this->settings->setInternal(self::IN_FORCE_SETTING, $archived['version']->version);
+                } catch (SettingException) {
+                    // Not declared by this composition root: see inForce().
+                }
+                if ($alsoInTheSameTransaction !== null) {
+                    $alsoInTheSameTransaction();
+                }
 
-        try {
-            $inserted = $this->versions->insert($candidate);
-        } catch (\PDOException $e) {
-            if ($author === null) {
-                throw $e;
+                return ['stored' => $stored] + $archived;
             }
-            // The author's account went between the two reads: the
-            // foreign key refuses the row. The version is archived
-            // without an author rather than not at all.
-            $candidate = PrivacyPolicyVersion::of($source['html'], $candidate->createdAt, null);
-            $inserted = $this->versions->insert($candidate);
+        );
+
+        if ($saved['created']) {
+            $this->archive->announce($saved['version'], $origin);
+        }
+        $this->current = $saved['version'];
+
+        return $saved['stored'];
+    }
+
+    /**
+     * « Réinitialiser »: the unit's text goes and the living notice is in
+     * force again — one statement, emptying the row (see the class
+     * docblock for why it is not deleted). The notice is archived by its
+     * first reading, like any change of the notice. Whether there was a
+     * text to remove.
+     */
+    public function resetToNotice(int $authorId): bool
+    {
+        if (!$this->currentText()['unitText']) {
+            return false;
+        }
+        $this->editableContent->set(self::STORED_TEXT_KEY, '', 'rich_text', $authorId);
+        $this->current = null;
+
+        return true;
+    }
+
+    /**
+     * Why the unit's text should be reread, or null: nothing to say while
+     * the living notice is in force — it follows the facts by itself —,
+     * nor when the facts cannot be read whole (a module that could not
+     * answer would otherwise look like a change).
+     *
+     * @return self::REVIEW_*|null
+     */
+    public function reviewReason(): ?string
+    {
+        if (!$this->currentText()['unitText']) {
+            return null;
+        }
+        $now = $this->rgpdContent->factsFingerprint();
+        if ($now === null) {
+            return null;
+        }
+        $reviewed = (string) ($this->settings->get(self::REVIEWED_FACTS_SETTING, null, '') ?? '');
+        if ($reviewed === '') {
+            return self::REVIEW_NOT_RECORDED;
         }
 
-        if (!$inserted) {
-            // Another request archived the same text first: its row wins.
-            return $this->versions->findByHash($hash)
-                ?? throw new \RuntimeException('A privacy policy version collides with another text.');
-        }
+        return hash_equals($reviewed, $now) ? null : self::REVIEW_FACTS_CHANGED;
+    }
 
-        // The version is committed: a journal that cannot be written must
-        // not take the page and the sign-in down with it. The line is
-        // then missing, and the PHP error log says so.
-        try {
-            $this->journal?->log(
-                'core',
-                'privacy_policy_version_created',
-                'info',
-                'Nouvelle version de la politique de protection des données archivée.',
-                ['version' => $candidate->version, 'origin' => $source['origin']],
-                $candidate->createdByUserAccountId
-            );
-        } catch (\Throwable $e) {
-            error_log(
-                'ScoutMagic: privacy policy version ' . $candidate->version
-                    . ' archived without its journal line (' . $e::class . ').'
-            );
+    /**
+     * « Confirmer la relecture » : the unit's text stays as it is, and the
+     * facts of today become the ones it was reviewed against. False when
+     * there is nothing to review — no unit text, or facts unreadable now.
+     */
+    public function markReviewed(): bool
+    {
+        $now = $this->rgpdContent->factsFingerprint();
+        if ($now === null || !$this->currentText()['unitText']) {
+            return false;
         }
+        $this->settings->setInternal(self::REVIEWED_FACTS_SETTING, $now);
 
-        return $candidate;
+        return true;
     }
 
     /**
@@ -237,24 +360,29 @@ class PrivacyPolicyService
     }
 
     /**
-     * The text in force and where it came from, for the journal line of a
-     * new version.
+     * The text in force, where it came from and who wrote it — from ONE
+     * read of the unit's row: its value and its author are the same
+     * instant's, and no setting is read beside it. A text found unarchived
+     * here is the unit's hand (`edit`): every save through this class
+     * archives its own, with its true origin.
      *
-     * @return array{html: string, origin: string}
+     * @return array{html: string, origin: string, author: ?int}
      */
     private function source(): array
     {
-        $mode = (string) $this->settings->get('rgpd_generation_mode', null, 'default');
-        if ($mode !== 'default') {
-            $stored = (string) ($this->editableContent->get(self::STORED_TEXT_KEY, '') ?? '');
-            if (trim($stored) !== '') {
-                return [
-                    'html' => $stored,
-                    'origin' => $mode === 'ai' ? PrivacyPolicyVersion::ORIGIN_AI : PrivacyPolicyVersion::ORIGIN_EDIT,
-                ];
-            }
+        $stored = $this->editableContent->getWithAuthor(self::STORED_TEXT_KEY);
+        if ($stored !== null && trim($stored['value']) !== '') {
+            return [
+                'html' => $stored['value'],
+                'origin' => PrivacyPolicyVersion::ORIGIN_EDIT,
+                'author' => $stored['modifiedBy'],
+            ];
         }
 
-        return ['html' => $this->rgpdContent->getDefaultContent(), 'origin' => PrivacyPolicyVersion::ORIGIN_NOTICE];
+        return [
+            'html' => $this->rgpdContent->getDefaultContent(),
+            'origin' => PrivacyPolicyVersion::ORIGIN_NOTICE,
+            'author' => null,
+        ];
     }
 }

@@ -1,77 +1,160 @@
 {% extends "base.html.twig" %}
 
-{% block title %}Configuration RGPD — {{ site_name }}{% endblock %}
+{% block title %}Politique de protection des données — {{ site_name }}{% endblock %}
 
 {% block content %}
 {% include 'partials/page_header.html.twig' with { title: 'Configuration RGPD' } only %}
 
+{% include 'config/rgpd/_nav.html.twig' %}
+
 <div class="alert alert-warning" role="alert">
     <i class="bi bi-exclamation-triangle-fill me-2"></i>
-    <strong>Responsabilité du staff d'unité</strong> : le staff d'unité reste responsable du contenu publié sur la page RGPD. Quelle que soit la méthode choisie (par défaut, personnalisée ou générée par IA), vous devez vérifier que les informations affichées sont exactes, complètes et reflètent fidèlement les traitements de données réellement effectués par votre unité.
+    <strong>Responsabilité du staff d'unité</strong> : le staff d'unité reste responsable de la politique publiée sur la page « Protection des données ». Que ce soit la notice remplie par le site, un texte modifié à la main ou un brouillon proposé par l'IA, vérifiez qu'elle est exacte, complète et fidèle aux traitements que votre unité effectue réellement.
 </div>
-
-{% if stored_text_kept|default(false) %}
-<div class="alert alert-info" role="status">
-    <i class="bi bi-info-circle-fill me-2"></i>
-    <strong>La notice par défaut a été refondue.</strong> Elle est désormais courte et remplie par le site : modules actifs, prestataires réellement configurés, durées de conservation en vigueur. Votre texte enregistré n'a pas été modifié et reste publié. Choisir « Par défaut » publie la nouvelle notice à sa place et remplace ce texte : copiez-le d'abord si vous voulez pouvoir y revenir.
-</div>
-{% endif %}
 
 <p>
     <a href="/config/rgpd/purge"><i class="bi bi-person-x me-1"></i>Effacement des anciens membres</a>
     — ce que le site efface après la durée de conservation, et la confirmation de la première exécution.
 </p>
 
-<div class="card mb-4">
+{# The state of the one document in force (IT-07): no modes any more. #}
+<div class="card mb-4" id="rgpd-policy-state">
     <div class="card-body">
-        <h2 class="h6 mb-3">Mode de génération du contenu</h2>
-        <p class="text-body-secondary">
-            Choisissez comment le contenu de la page RGPD publique est généré.
-        </p>
-
-        <div class="mb-3">
-            <div class="form-check">
-                <input class="form-check-input" type="radio" name="mode" id="mode-default" value="default" {{ mode == 'default' ? 'checked' : '' }}>
-                <label class="form-check-label" for="mode-default">
-                    <strong>Par défaut</strong> — Notice remplie par le site
-                </label>
-                <div class="form-text">
-                    Aucune personnalisation possible. La notice ne décrit que les modules actifs sur ce site, avec les prestataires réellement configurés et les durées de conservation en vigueur ; elle renvoie à la documentation détaillée du logiciel.
+        <h2 class="h6 mb-3">Politique publiée</h2>
+        {% if unit_text %}
+            <p class="mb-2"><span class="badge text-bg-primary">Texte de l'unité</span></p>
+            <p class="mb-3">
+                La page publique affiche le texte que l'unité a enregistré. Le site ne le met plus à jour : quand un module est activé ou un prestataire ajouté, un point d'attention vous invite à le relire.
+            </p>
+            <form method="post" action="/config/rgpd/reset"
+                  data-confirm="Supprimer le texte de l'unité et publier à sa place la notice remplie par le site ? Copiez-le d'abord si vous voulez pouvoir y revenir."
+                  data-confirm-label="Réinitialiser">
+                {{ csrf_field()|raw }}
+                <button type="submit" class="btn btn-outline-danger btn-sm" id="reset-btn">
+                    <i class="bi bi-arrow-counterclockwise"></i> Réinitialiser
+                </button>
+            </form>
+            {# The living notice, read-only: what a review compares the unit's
+               text with. Rendered here only; nothing publishes it. #}
+            {% if notice_content %}
+            <details class="mt-3" id="rgpd-notice-preview">
+                <summary>Voir la notice remplie par le site (non publiée)</summary>
+                <p class="small text-body-secondary mt-2 mb-2">
+                    Ce que le site publierait aujourd'hui à la place de votre texte. Lecture seule : rien n'est modifié.
+                </p>
+                <div class="rich-text border rounded p-3">
+                    {{ notice_content|raw }}
                 </div>
-            </div>
-
-            <div class="form-check mt-3">
-                <input class="form-check-input" type="radio" name="mode" id="mode-custom" value="custom" {{ mode == 'custom' ? 'checked' : '' }}>
-                <label class="form-check-label" for="mode-custom">
-                    <strong>Personnalisé</strong> — Modifiez le texte librement
-                </label>
-                <div class="form-text">
-                    Vous êtes responsable de la conformité RGPD du contenu saisi.
-                </div>
-            </div>
-
-            {% if llm_available %}
-            <div class="form-check mt-3">
-                <input class="form-check-input" type="radio" name="mode" id="mode-ai" value="ai" {{ mode == 'ai' ? 'checked' : '' }}>
-                <label class="form-check-label" for="mode-ai">
-                    <strong>Généré par IA</strong> — Le contenu est généré automatiquement
-                </label>
-                <div class="form-text">
-                    Basé sur la notice par défaut et votre prompt personnalisé.
-                </div>
-            </div>
-            {% else %}
-            <div class="form-check mt-3 disabled">
-                <input class="form-check-input" type="radio" name="mode" id="mode-ai" value="ai" disabled>
-                <label class="form-check-label text-muted" for="mode-ai">
-                    <strong>Généré par IA</strong> — Module IA non activé
-                </label>
-                <div class="form-text">
-                    Activez le module « Intelligence artificielle » pour utiliser cette option.
-                </div>
-            </div>
+            </details>
             {% endif %}
+        {% else %}
+            <p class="mb-2"><span class="badge text-bg-success">Notice remplie par le site</span></p>
+            <p class="mb-0">
+                La page publique affiche la notice que le site remplit lui-même : modules actifs, prestataires réellement configurés, durées de conservation en vigueur. Elle se met à jour toute seule. Dès que vous la modifiez, elle devient le texte de l'unité et cesse de suivre le site.
+            </p>
+        {% endif %}
+    </div>
+</div>
+
+{% if review_reason %}
+<div class="alert alert-info" role="status" id="rgpd-review">
+    <i class="bi bi-info-circle-fill me-2"></i>
+    {% if review_reason == 'facts_changed' %}
+        <strong>Les faits ont changé depuis l'enregistrement de votre texte.</strong> Un module, un prestataire ou une durée de conservation n'est plus ce qu'il était. Le site ne modifie jamais votre texte : relisez-le face à la notice remplie par le site (« Voir la notice remplie par le site », plus haut), corrigez-le avec « Modifier » si besoin.
+    {% else %}
+        <strong>Le site ne sait pas sur quels faits votre texte repose.</strong> Il a été enregistré sans que le site ait pu les noter — avant la nouvelle notice, ou un jour où un module ne répondait pas : relisez-le face à la notice remplie par le site (« Voir la notice remplie par le site », plus haut), corrigez-le avec « Modifier » si besoin.
+    {% endif %}
+    <form method="post" action="/config/rgpd/review" class="mt-2">
+        {{ csrf_field()|raw }}
+        <button type="submit" class="btn btn-sm btn-outline-primary">Confirmer la relecture</button>
+    </form>
+</div>
+{% endif %}
+
+<div class="row g-4 mb-4">
+    <div class="{{ draft ? 'col-lg-6' : 'col-12' }}">
+        <div class="card h-100">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h2 class="h6 mb-0">Texte publié</h2>
+                    <button type="button" class="btn btn-sm btn-outline-primary rich-text-field-edit-btn" id="edit-content-btn"
+                            data-key="privacy.policy_text" data-save-url="/config/rgpd/save" title="Modifier">
+                        <i class="bi bi-pencil"></i> Modifier
+                    </button>
+                </div>
+                <div class="rich-text-field-preview rich-text border rounded p-3" id="rgpd-current-text" data-key="privacy.policy_text" style="min-height: 200px;">
+                    {{ current_content|raw }}
+                </div>
+            </div>
         </div>
+    </div>
+    {% if draft %}
+    {# The AI draft, beside the text in force: nothing is published before
+       « Enregistrer », and the token names this very draft so a newer one
+       can never be saved in its place. Sanitised server-side before it was
+       stored (Core\View\RgpdGenerationRunner). #}
+    <div class="col-lg-6">
+        <div class="card h-100 border-primary" id="rgpd-draft">
+            <div class="card-body">
+                <h2 class="h6 mb-1">Brouillon proposé par l'IA</h2>
+                <p class="small text-body-secondary mb-3">Pas encore publié — {{ draft.words }} mots.</p>
+                {% if draft.words > draft_word_ceiling %}
+                <div class="alert alert-warning small" role="status">
+                    <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                    Ce brouillon compte {{ draft.words }} mots, au-delà des {{ draft_word_ceiling|number_format(0, ',', ' ') }} que la notice ne dépasse jamais. Une politique trop longue n'est pas lue : raccourcissez-la, ou demandez un nouveau brouillon plus court.
+                </div>
+                {% endif %}
+                <div class="rich-text border rounded p-3 mb-3">
+                    {{ draft.content|raw }}
+                </div>
+                <p class="small">
+                    « Enregistrer » publie ce brouillon à la place du texte actuel. Il devient alors le texte de l'unité : il cesse d'être rempli par le site, et vous pourrez le modifier comme tout texte.
+                </p>
+                <div class="d-flex flex-wrap gap-2">
+                    <form method="post" action="/config/rgpd/draft/save"
+                          data-confirm="Publier ce brouillon comme politique de protection des données de l'unité ?"
+                          data-confirm-label="Enregistrer" data-confirm-variant="primary">
+                        {{ csrf_field()|raw }}
+                        <input type="hidden" name="draft_token" value="{{ draft.token }}">
+                        <button type="submit" class="btn btn-primary">Enregistrer</button>
+                    </form>
+                    <form method="post" action="/config/rgpd/draft/discard">
+                        {{ csrf_field()|raw }}
+                        <input type="hidden" name="draft_token" value="{{ draft.token }}">
+                        <button type="submit" class="btn btn-outline-secondary">Abandonner le brouillon</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+</div>
+
+{# `data-generation-running` is read once by rgpd-config.js on load. Server
+   state and not a fetch: the run outlives the request that asked for it,
+   so the button has to be right on the first paint rather than after a
+   round trip. #}
+<div class="card mb-4" id="ai-prompt-card"
+     data-generation-running="{{ generation_running|default(false) ? '1' : '0' }}">
+    <div class="card-body">
+        <h2 class="h6 mb-3">Personnaliser avec l'IA</h2>
+        {% if llm_available %}
+        <p class="text-body-secondary">
+            L'IA part de la notice remplie par le site, des faits qu'il déclare et de vos instructions (ton, ajouts, précisions). Elle propose un brouillon, affiché à côté du texte publié : rien n'est publié avant « Enregistrer ». Vos instructions ne peuvent pas retirer une mention obligatoire.
+        </p>
+        <label class="form-label" for="ai-prompt">Vos instructions</label>
+        <textarea class="form-control" id="ai-prompt" rows="5" placeholder="Nous utilisons aussi un groupe Facebook réservé aux parents, sur lequel l'unité publie parfois des photos. Les fiches médicales sont collectées sur papier et utilisées uniquement pendant le camp.">{%- if prompt -%}{{ prompt }}{%- endif -%}</textarea>
+        <div class="mt-3">
+            <button type="button" class="btn btn-primary" id="generate-btn">
+                <i class="bi bi-stars"></i> Proposer un brouillon
+            </button>
+            <span class="text-body-secondary ms-3" id="generate-status" role="status"></span>
+        </div>
+        {% else %}
+        <p class="text-body-secondary mb-0">
+            Indisponible : il faut le module « Intelligence artificielle » avec un fournisseur configuré. Sans IA, la page reste pleinement utilisable : la notice est remplie par le site, et « Modifier » permet de l'adapter à la main.
+        </p>
+        {% endif %}
     </div>
 </div>
 
@@ -87,51 +170,6 @@
             <textarea class="form-control" id="dpo-contact" name="dpo_contact" rows="3" maxlength="500">{{ dpo_contact|default('') }}</textarea>
             <button type="submit" class="btn btn-primary mt-3">Enregistrer le délégué</button>
         </form>
-    </div>
-</div>
-
-{# `data-generation-running` is read once by rgpd-config.js on load. Server
-   state and not a fetch: the run outlives the request that asked for it,
-   so the button has to be right on the first paint rather than after a
-   round trip. #}
-<div class="card mb-4" id="ai-prompt-card" style="display: none;"
-     data-generation-running="{{ generation_running|default(false) ? '1' : '0' }}">
-    <div class="card-body">
-        <h2 class="h6 mb-3">Prompt de personnalisation (IA)</h2>
-        <p class="text-body-secondary">
-            Instructions pour personnaliser le contenu généré (ton, ajouts, précisions).
-            La notice par défaut, avec les modules actifs et les prestataires configurés, est toujours incluse automatiquement.
-        </p>
-        <label class="visually-hidden" for="ai-prompt">Prompt de personnalisation (IA)</label>
-        <textarea class="form-control font-monospace" id="ai-prompt" rows="6" placeholder="Nous utilisons les services Google (par exemple Drive, Gmail et Google Photos) pour stocker des documents pouvant contenir des données à caractère personnel, ainsi que des photos. Cela signifie que ces données peuvent être hébergées sur des serveurs situés aux États-Unis.
-Les fiches médicales sont collectées au format papier et sont utilisées uniquement dans le cadre du camp.
-L'unité dispose également d'un groupe Facebook destiné aux parents et aux anciens membres, sur lequel elle peut occasionnellement publier des photos.">{%- if prompt -%}{{ prompt }}{%- endif -%}</textarea>
-        <div class="mt-3">
-            <button type="button" class="btn btn-primary" id="generate-btn">
-                <i class="bi bi-stars"></i> Générer le contenu
-            </button>
-            <span class="text-body-secondary ms-3" id="generate-status"></span>
-        </div>
-    </div>
-</div>
-
-<div class="card mb-4">
-    <div class="card-body">
-        <div class="d-flex justify-content-between align-items-center mb-3">
-            <h2 class="h6 mb-0">Contenu actuel</h2>
-            <div>
-                <button type="button" class="btn btn-sm btn-outline-primary rich-text-field-edit-btn" id="edit-content-btn"
-                        data-key="rgpd.text" data-save-url="/config/rgpd/save" title="Modifier">
-                    <i class="bi bi-pencil"></i> Modifier
-                </button>
-                <button type="button" class="btn btn-sm btn-outline-secondary" id="reset-btn">
-                    <i class="bi bi-arrow-counterclockwise"></i> Réinitialiser
-                </button>
-            </div>
-        </div>
-        <div class="rich-text-field-preview rich-text border rounded p-3" data-key="rgpd.text" style="min-height: 200px;">
-            {{ current_content|raw }}
-        </div>
     </div>
 </div>
 

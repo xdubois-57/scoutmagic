@@ -378,9 +378,16 @@ class SettingRepository
             return true;
         }
 
+        // Compared as bytes on MySQL/MariaDB, like updateRule(): the
+        // column's collation calls « Été » and « ete » equal, so a value
+        // written meanwhile that differs only in case, accents or trailing
+        // spaces would pass for the one the caller read, and the swap would
+        // overwrite it (review of #1715). SQLite's `=` is already binary.
+        $asBytes = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql';
+        $stored = $asBytes ? 'CAST(setting_value AS BINARY)' : 'setting_value';
         $matchesExpected = $expected === ''
-            ? "(setting_value IS NULL OR setting_value = '')"
-            : 'setting_value = ?';
+            ? "(setting_value IS NULL OR {$stored} = '')"
+            : $stored . ' = ' . ($asBytes ? 'CAST(? AS BINARY)' : '?');
 
         $parameters = [$value];
         if ($moduleId === null) {

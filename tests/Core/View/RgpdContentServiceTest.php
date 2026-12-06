@@ -447,4 +447,125 @@ class RgpdContentServiceTest extends TestCase
         $this->assertStringContainsString("- Prestataires engagés :\n\nRègles :", $prompt);
         $this->assertStringContainsString('Nos prestataires traitent vos données dans l\'Espace économique européen.', $prompt);
     }
+
+    // ── IT-07: the prompt does not grow, the instructions prime ─────────
+
+    /**
+     * « Piège » of IT-07: personalising with the AI must not bring back the
+     * prompt IT-05 cut down — the rules, the facts and their framing are
+     * counted here without the two parts that are the unit's own (the
+     * notice, the instructions). It is the number of words today, exactly:
+     * a rule that needs more has to make room for itself, and whoever
+     * raises this number says why in the same change.
+     */
+    public function testThePromptAroundTheNoticeAndTheInstructionsDoesNotGrow(): void
+    {
+        $prompt = $this->capturePrompt([]);
+        $notice = (new RgpdContentService(
+            $this->moduleManager,
+            $this->settingService,
+            self::privacyOrchestrator($this->settingService, [])
+        ))->getDefaultContent();
+
+        $frame = str_replace(["Notice de référence :\n" . $notice, "Instructions de l'administrateur :\nInstructions."], '', $prompt);
+        $this->assertNotSame($prompt, $frame);
+        $words = count(preg_split('/\s+/u', trim($frame)) ?: []);
+
+        $this->assertLessThanOrEqual(self::PROMPT_FRAME_WORDS, $words, 'The prompt grew: make room rather than add.');
+    }
+
+    /** Measured when IT-07 shipped; see the test above. */
+    private const PROMPT_FRAME_WORDS = 377;
+
+    /**
+     * « Piège » of IT-07: the administrator's instructions override the
+     * starting text — but not the mandatory mentions, nor the durations,
+     * the controller and the sub-processors (rules 1 to 4). Said once, in
+     * the rule that gives them precedence; and the instructions come after
+     * the rules, so the model reads them as what the rules govern.
+     */
+    public function testTheInstructionsPrimeOverTheNoticeButNotOverTheMandatoryRules(): void
+    {
+        $prompt = $this->capturePrompt([]);
+
+        $this->assertStringContainsString(
+            '6. Suis les instructions de l\'administrateur : elles priment sur la notice de référence, sauf sur les règles 1 à 4.',
+            $prompt
+        );
+        $this->assertStringContainsString('2. Garde chaque mention obligatoire de la notice de référence', $prompt);
+        $this->assertGreaterThan(strpos($prompt, "\n10. "), strpos($prompt, "Instructions de l'administrateur :\nInstructions."));
+        $this->assertStringContainsString('pas plus long que la notice de référence', $prompt, 'A draft aims at the notice\'s size.');
+    }
+
+    public function testWordsAreCountedAsAReaderSeesThem(): void
+    {
+        $this->assertSame(0, RgpdContentService::wordCount('<p> </p>'));
+        $this->assertSame(4, RgpdContentService::wordCount('<h2>Vos</h2><p>droits&nbsp;et <strong>recours</strong></p>'));
+    }
+
+    /**
+     * Inline markup inside a word leaves one word; a block boundary, or a
+     * line break, separates two (review of #1715).
+     */
+    public function testInlineMarkupSplitsNoWordAndBlocksDo(): void
+    {
+        $this->assertSame(
+            [1, 2, 3, 2, 2],
+            [
+                RgpdContentService::wordCount('<p>Con<strong>fi</strong>dentialité</p>'),
+                RgpdContentService::wordCount('<p>Vos <a href="/rgpd">dr<em>oi</em>ts</a></p>'),
+                RgpdContentService::wordCount('<h2>Titre</h2><p>un</p><ul><li>deux</li></ul>'),
+                RgpdContentService::wordCount('ligne<br>suivante'),
+                RgpdContentService::wordCount('<td>a</td><td>b</td>'),
+            ]
+        );
+    }
+
+    // ── IT-07: the facts a unit's text is reviewed against ──────────────
+
+    public function testTheFactsFingerprintIsStableAndFollowsTheModulesTheSubProcessorsAndTheDelegate(): void
+    {
+        $none = $this->fingerprint([]);
+        $this->assertNotNull($none);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $none);
+        $this->assertSame($none, $this->fingerprint([]), 'The same facts, the same fingerprint.');
+
+        $this->assertNotSame($none, $this->fingerprint(['gallery']), 'A module enabled is a change.');
+        $this->assertNotSame($none, $this->fingerprint([], new class implements \Core\Module\SubProcessorProvider {
+            public function getSubProcessors(): array
+            {
+                return [new \Core\Module\SubProcessorView(\Core\Module\SubProcessorView::CATEGORY_AI, 'Anthropic', 'IA')];
+            }
+        }), 'A sub-processor engaged is a change.');
+        $this->assertNotSame($none, $this->fingerprint([], dpo: 'dpo@example.org'), 'A delegate designated is a change.');
+        $this->assertNotSame(
+            $this->fingerprint([], dpo: 'dpo@example.org'),
+            $this->fingerprint([], dpo: 'autre-dpo@example.org'),
+            'A delegate replaced by another is a change.'
+        );
+        $this->assertSame(
+            $this->fingerprint([], dpo: 'dpo@example.org'),
+            $this->fingerprint([], dpo: "  dpo@example.org\n"),
+            'Surrounding whitespace is no change of delegate.'
+        );
+    }
+
+    /**
+     * @param string[] $enabledModuleIds
+     */
+    private function fingerprint(array $enabledModuleIds, ?\Core\Module\SubProcessorProvider $provider = null, string $dpo = ''): ?string
+    {
+        $moduleManager = $this->createStub(ModuleManager::class);
+        $moduleManager->method('getEnabledModuleIds')->willReturn($enabledModuleIds);
+        $settings = $this->createStub(SettingService::class);
+        $settings->method('get')->willReturnCallback(
+            static fn (string $key): string => $key === RgpdContentService::DPO_SETTING ? $dpo : ''
+        );
+        $service = new RgpdContentService($moduleManager, $settings, self::privacyOrchestrator($settings, $enabledModuleIds));
+        if ($provider !== null) {
+            $service->addSubProcessorProvider($provider);
+        }
+
+        return $service->factsFingerprint();
+    }
 }

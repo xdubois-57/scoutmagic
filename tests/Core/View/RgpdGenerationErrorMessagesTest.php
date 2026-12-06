@@ -7,7 +7,6 @@ namespace Tests\Core\View;
 use Core\Config\SettingService;
 use Core\Journal\JournalService;
 use Core\Module\ModuleManager;
-use Core\View\EditableContentService;
 use Core\View\RgpdContentService;
 use Core\View\RgpdGenerationException;
 use PHPUnit\Framework\TestCase;
@@ -55,10 +54,10 @@ final class RgpdGenerationErrorMessagesTest extends TestCase
     }
 
     /**
-     * The catch is on \Throwable, so the auto-save's own failures land here
-     * too — and a PDO error names the table and column it choked on.
+     * The catch is on \Throwable, so the draft's own storage failures land
+     * here too — and a PDO error names the table and column it choked on.
      */
-    public function testADatabaseErrorFromTheAutoSaveNeverReachesTheAdminEither(): void
+    public function testADatabaseErrorNeverReachesTheAdminEither(): void
     {
         $error = $this->errorFrom(
             new \PDOException("SQLSTATE[42S22]: Column not found: 1054 Unknown column 'body' in 'editable_content'")
@@ -118,7 +117,6 @@ final class RgpdGenerationErrorMessagesTest extends TestCase
             static fn (): RgpdContentService => $rgpdContentService,
             $settingService,
             new \Core\Scheduler\SchedulerService(new \Core\Scheduler\SchedulerRepository($pdo)),
-            $this->createStub(EditableContentService::class),
             $journal ?? $this->createStub(JournalService::class)
         );
 

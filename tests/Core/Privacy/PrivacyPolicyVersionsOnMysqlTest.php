@@ -19,6 +19,7 @@ use Core\Mail\MailService;
 use Core\Privacy\ModulePrivacyEntry;
 use Core\Privacy\ModulePrivacySource;
 use Core\Privacy\Policy\PolicyAcknowledgementRepository;
+use Core\Privacy\Policy\PolicyArchive;
 use Core\Privacy\Policy\PrivacyPolicyVersion;
 use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
 use Core\Privacy\PrivacyPolicyService;
@@ -100,7 +101,7 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
             }
         };
 
-        $current = $this->service('default', $versions)->current();
+        $current = $this->service($versions)->current();
 
         $this->assertSame($winner->version, $current->version);
         $this->assertEquals($winner->createdAt, $current->createdAt, 'The winner\'s row, not the loser\'s candidate.');
@@ -108,10 +109,60 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
         $this->assertSame(0, $this->journalLines('privacy_policy_version_created'), 'The loser wrote no line.');
     }
 
+    /**
+     * The same race inside the save's transaction, as « Enregistrer » runs
+     * it: the loser's look-up fixed a REPEATABLE READ snapshot in which the
+     * winner's row does not exist, so a plain read after the refused insert
+     * would find nothing and fail the save. The read after the refusal is a
+     * locking one, and sees the row committed meanwhile.
+     */
+    public function testTheLoserInsideATransactionReadsTheRowCommittedAfterItsSnapshot(): void
+    {
+        $other = $this->secondConnection();
+        $winner = PrivacyPolicyVersion::of(self::NOTICE, new \DateTimeImmutable('2026-01-15 08:00:00', AppClock::zone()));
+        $versions = new class ($this->pdo, static function () use ($other, $winner): void {
+            (new PrivacyPolicyVersionRepository($other))->insert($winner);
+        }) extends PrivacyPolicyVersionRepository {
+            private bool $missed = false;
+
+            public function __construct(\PDO $pdo, private readonly \Closure $meanwhile)
+            {
+                parent::__construct($pdo);
+            }
+
+            public function findByHash(string $textHash): ?PrivacyPolicyVersion
+            {
+                // A real read: it is what fixes the snapshot.
+                $found = parent::findByHash($textHash);
+                if (!$this->missed) {
+                    $this->missed = true;
+                    ($this->meanwhile)();
+                }
+
+                return $found;
+            }
+        };
+
+        $this->pdo->beginTransaction();
+        try {
+            $archived = (new PolicyArchive($versions))->archive(self::NOTICE, null);
+            $this->assertNull(
+                $versions->findByHash($winner->textHash),
+                'Premise: a plain read in this transaction still does not see the winner\'s row.'
+            );
+        } finally {
+            $this->pdo->rollBack();
+        }
+
+        $this->assertFalse($archived['created']);
+        $this->assertSame($winner->version, $archived['version']->version);
+        $this->assertEquals($winner->createdAt, $archived['version']->createdAt, 'The winner\'s row.');
+    }
+
     public function testTwoRequestsInTurnArchiveTheTextOnceAndJournalItOnce(): void
     {
-        $first = $this->service('default')->current();
-        $second = $this->service('default')->current();
+        $first = $this->service()->current();
+        $second = $this->service()->current();
 
         $this->assertSame($first->version, $second->version);
         $this->assertSame(1, $this->rows('privacy_policy_versions'));
@@ -126,10 +177,9 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
     public function testATextWhoseAuthorIsGoneIsArchivedWithoutAnAuthor(): void
     {
         $editable = $this->createStub(EditableContentService::class);
-        $editable->method('get')->willReturn('<p>Le texte de l\'unité.</p>');
-        $editable->method('getLastModifiedBy')->willReturn(999999);
+        $editable->method('getWithAuthor')->willReturn(['value' => '<p>Le texte de l\'unité.</p>', 'modifiedBy' => 999999]);
 
-        $current = $this->service('custom', null, $editable)->current();
+        $current = $this->service(null, $editable)->current();
 
         $this->assertNull($current->createdByUserAccountId);
         $stored = (new PrivacyPolicyVersionRepository($this->pdo))->find($current->version);
@@ -140,7 +190,7 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
 
     public function testAnAcknowledgementIsRecordedAndCannotCiteAVersionNeverArchived(): void
     {
-        $service = $this->service('default');
+        $service = $this->service();
         $account = $this->account('parent@example.org');
 
         $service->acknowledge($account, 'Parent@Example.org', null);
@@ -421,14 +471,11 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
 
     // ── Fixtures ───────────────────────────────────────────────────────
 
-    /** @param 'default'|'custom'|'ai' $mode */
     private function service(
-        string $mode,
         ?PrivacyPolicyVersionRepository $versions = null,
         ?EditableContentService $editable = null
     ): PrivacyPolicyService {
         $settings = $this->createStub(SettingService::class);
-        $settings->method('get')->willReturn($mode);
         $content = $this->createStub(RgpdContentService::class);
         $content->method('getDefaultContent')->willReturn(self::NOTICE);
 

@@ -1,72 +1,77 @@
 ---
 id: config-rgpd
-title: Choisir le contenu de la page RGPD
-summary: Notice remplie par le site, texte personnalisé ou texte généré par IA ; délégué à la protection des données.
+title: La politique de protection des données
+summary: La notice remplie par le site ou le texte de l'unité, la personnalisation par IA, le délégué à la protection des données.
 category: Configuration
 role_min: superadmin
 discovery: off
-question: Comment rédiger la page de protection des données ?
-question: Comment faire générer la page RGPD par l'IA ?
+question: Comment modifier la page de protection des données ?
+question: Comment revenir à la notice remplie par le site ?
+question: Comment faire personnaliser la politique RGPD par l'IA ?
 question: Où indiquer notre délégué à la protection des données ?
 paths: /config/rgpd
-related: donnees-personnelles, reglages
+related: donnees-personnelles, points-attention, reglages
 ---
 
 La page publique « Protection des données » explique aux familles ce
-que le site fait de leurs informations. Cette page de configuration
-décide d'où vient son texte. Quel que soit le mode choisi, le Staff
-d'Unité reste responsable de ce qui est publié — l'encadré en haut de
-page le rappelle.
+que le site fait de leurs informations. Configuration › RGPD ›
+Politique montre le seul document publié et dit d'où il vient. Le Staff
+d'Unité reste responsable de ce qui est publié.
 
-## Les trois modes
+## Un seul document publié
 
-- **Par défaut** : une notice courte, remplie par le site lui-même. Elle
-  ne décrit que les modules actifs chez vous, nomme les prestataires
-  réellement configurés (hébergeur, relais d'envoi, stockage, IA…), dit
-  s'il y a des transferts hors d'Europe et affiche les durées de
-  conservation en vigueur. Pour le détail, elle renvoie à la
-  documentation du logiciel, à la version installée. C'est le choix sûr
-  pour la plupart des unités.
-- **Personnalisé** : vous rédigez librement, avec l'éditeur ouvert par
-  « Modifier ». À réserver au cas où votre unité traite des données en
-  dehors du site (fichiers papier, outils externes) et veut le dire.
-- **Généré par IA** : disponible si le module Intelligence artificielle est actif.
-  Le texte part de la notice par défaut et des prestataires configurés,
-  complétés par les précisions que vous donnez dans le champ de
-  consignes (par exemple : « nous utilisons aussi un groupe Facebook et
-  des fiches médicales papier »). « Générer le contenu » produit et
-  publie le résultat.
+- **Notice remplie par le site** : tant que l'unité n'a rien enregistré,
+  le site publie sa propre notice. Elle ne décrit que les modules actifs
+  chez vous, nomme les prestataires réellement configurés, dit s'il y a
+  des transferts hors d'Europe et affiche les durées de conservation en
+  vigueur. Elle se met à jour toute seule.
+- **Texte de l'unité** : dès que vous enregistrez un texte, c'est lui qui
+  est publié, tel quel. Le site ne le modifie plus jamais.
 
-## Après une mise à jour
-
-Un texte personnalisé ou généré par IA n'est jamais touché par une mise
-à jour. Quand la notice par défaut change en profondeur, un encadré le
-signale en haut de cette page. Choisir « Par défaut » publie alors la
-nouvelle notice à la place de votre texte : copiez-le d'abord si vous
+« Modifier » ouvre l'éditeur sur le texte publié ; son « Enregistrer »
+publie aussitôt. « Réinitialiser » supprime le texte de l'unité et
+republie la notice remplie par le site : copiez-le d'abord si vous
 voulez pouvoir y revenir.
+
+## Quand le site change sous votre texte
+
+Un module activé, un prestataire ajouté, un autre délégué : la notice
+suit, votre texte non. Un point d'attention « La politique de protection
+des données est à revoir » vous le signale. « Voir la notice remplie par
+le site » l'affiche pour comparer, sans la publier. Corrigez le texte
+avec « Modifier », ou, s'il reste exact, « Confirmer la relecture ».
+
+## Personnaliser avec l'IA
+
+Si le module Intelligence artificielle est actif, décrivez dans « Vos
+instructions » ce que le site ne sait pas (par exemple un groupe
+Facebook ou des fiches médicales papier), puis « Proposer un
+brouillon ». L'IA part de la notice remplie par le site et des faits
+qu'il déclare ; vos instructions priment sur la notice, pas sur les
+mentions obligatoires. La rédaction prend quelques minutes.
+
+Le brouillon s'affiche à côté du texte publié, avec son nombre de mots ;
+un brouillon nettement plus long que la notice est signalé. Rien n'est
+publié avant « Enregistrer » sous le brouillon, qui en fait le texte de
+l'unité. « Abandonner le brouillon » le retire sans rien changer.
+
+Sans IA, la page reste pleinement utilisable : la notice, « Modifier »
+et « Réinitialiser » suffisent.
 
 ## Chaque texte publié est archivé
 
-Dès qu'un nouveau texte est affiché — un mode changé, une modification,
-une génération, ou la notice par défaut qui suit un module activé —, le
-site en garde une version datée, consultable à sa propre adresse. Les
-familles cochent à la connexion la version qu'elles ont sous les yeux.
-Un texte inchangé ne crée pas de nouvelle version.
+Dès qu'un nouveau texte est affiché — une modification, un brouillon
+enregistré, une réinitialisation ou la notice qui suit un module
+activé —, le site en garde une version datée, consultable à sa propre
+adresse. Les familles cochent à la connexion la version qu'elles ont
+sous les yeux. Un texte inchangé ne crée pas de nouvelle version.
 
 ## Le délégué à la protection des données
 
 Si votre unité a désigné un délégué, indiquez son nom et ses
-coordonnées dans le cadre prévu, puis « Enregistrer le délégué » : la
-notice les affiche. Laissé vide, ce qui est le cas le plus courant, la
-notice n'en parle pas.
+coordonnées, puis « Enregistrer le délégué » : la notice les affiche.
+Laissé vide, ce qui est le cas le plus courant, la notice n'en parle
+pas.
 
-## L'enregistrement est immédiat
-
-Il n'y a pas de bouton « Enregistrer » global : changer de mode
-publie aussitôt. Repasser en « Par défaut » remplace le texte affiché
-par la notice du site ; « Réinitialiser » fait de même depuis les
-autres modes.
-
-> Relisez toujours le texte publié après un changement de mode ou une
-> génération — en particulier un texte généré par IA : c'est votre
-> unité qui s'engage sur son exactitude, pas l'outil.
+> Relisez toujours un brouillon de l'IA avant de l'enregistrer : c'est
+> votre unité qui s'engage sur son exactitude, pas l'outil.

@@ -10,7 +10,6 @@ use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
-use Core\View\EditableContentService;
 use Core\View\RgpdContentService;
 use Core\View\RgpdGenerationRunner;
 use PHPUnit\Framework\TestCase;
@@ -42,14 +41,13 @@ class RgpdGenerationRunnerTest extends TestCase
         $this->settings = new SettingService(new SettingRepository($this->pdo));
         $this->scheduler = new SchedulerService(new SchedulerRepository($this->pdo));
 
-        // Declared by public/index.php on every web request, so the rows
-        // exist by the time any background run happens. Repeated here
+        // Declared by public/index.php on every web request, so the row
+        // exists by the time any background run happens. Repeated here
         // rather than re-declared by the runner: re-registering a setting
         // from a task would let a background process rewrite the page's
-        // own declaration of it (this one is a `select` with three
-        // options), which is a worse failure than the one it would avoid.
-        $this->settings->register('rgpd_generation_mode', 'default', 'select', 'Mode de génération RGPD', 'x', null, null, ['default', 'custom', 'ai'], false);
-        $this->settings->register('rgpd_custom_prompt', '', 'textarea', 'Prompt RGPD personnalisé', 'x', null, null, null, false);
+        // own declaration of it, which is a worse failure than the one it
+        // would avoid.
+        $this->settings->register(RgpdGenerationRunner::PROMPT_SETTING_KEY, '', 'textarea', 'Prompt RGPD personnalisé', 'x', null, null, null, false);
     }
 
     private function runner(?RgpdContentService $content = null): RgpdGenerationRunner
@@ -58,7 +56,6 @@ class RgpdGenerationRunnerTest extends TestCase
             fn (): RgpdContentService => $content ?? $this->createStub(RgpdContentService::class),
             $this->settings,
             $this->scheduler,
-            $this->createStub(EditableContentService::class),
             new JournalService(new JournalRepository($this->pdo))
         );
     }
@@ -159,7 +156,6 @@ class RgpdGenerationRunnerTest extends TestCase
             fn (): RgpdContentService => $this->createStub(RgpdContentService::class),
             new SettingService(new SettingRepository($this->pdo)),
             new SchedulerService(new SchedulerRepository($this->pdo)),
-            $this->createStub(EditableContentService::class),
             new JournalService(new JournalRepository($this->pdo))
         );
 
@@ -167,44 +163,103 @@ class RgpdGenerationRunnerTest extends TestCase
     }
 
     /**
-     * The mode and the text are one write (chantier RGPD, IT-06, review of
-     * #1708): a page reading between them would archive the « ai » mode
-     * over the previous text as a version of its own. A text that cannot
-     * be stored leaves the mode and the prompt as they were; one that is
-     * stored brings them along.
+     * A run writes a DRAFT, never the policy (chantier RGPD, IT-07): nothing
+     * is published before « Enregistrer ». The draft is sanitised before it
+     * is stored — it is model output shown on a page as HTML —, the
+     * instructions are kept for the field, and no text key is touched.
      */
-    public function testTheModeIsWrittenOnlyWithTheText(): void
+    public function testARunProposesASanitisedDraftAndPublishesNothing(): void
     {
         $content = $this->createStub(RgpdContentService::class);
-        $content->method('generateWithAi')->willReturn('<h2>Politique</h2>');
+        $content->method('generateWithAi')->willReturn('<h2>Politique</h2><script>alert(1)</script><p onclick="x()">Texte</p>');
 
-        $failing = $this->createStub(EditableContentService::class);
-        $failing->method('set')->willThrowException(new \RuntimeException('disque plein'));
-        $this->runnerWith($content, $failing)->runInBackground('Nos outils.', 7);
+        $this->runner($content)->runInBackground('Nos outils.', 7);
 
+        $draft = $this->runner()->draft();
+        $this->assertNotNull($draft);
+        $this->assertSame('<h2>Politique</h2><p>Texte</p>', $draft['content']);
+        $this->assertSame(2, $draft['words']);
         $this->settings->clearCache();
-        $this->assertSame(
-            ['default', ''],
-            [$this->settings->get('rgpd_generation_mode'), $this->settings->get('rgpd_custom_prompt')]
-        );
-
-        $this->runnerWith($content, $this->createStub(EditableContentService::class))->runInBackground('Nos outils.', 7);
-
-        $this->settings->clearCache();
-        $this->assertSame(
-            ['ai', 'Nos outils.'],
-            [$this->settings->get('rgpd_generation_mode'), $this->settings->get('rgpd_custom_prompt')]
-        );
+        $this->assertSame('Nos outils.', $this->settings->get(RgpdGenerationRunner::PROMPT_SETTING_KEY));
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM editable_contents')->fetchColumn());
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_policy_versions')->fetchColumn());
     }
 
-    private function runnerWith(RgpdContentService $content, EditableContentService $editable): RgpdGenerationRunner
+    public function testADraftLeftEmptyBySanitisingIsAFailureNotADraft(): void
     {
-        return new RgpdGenerationRunner(
-            fn (): RgpdContentService => $content,
+        $content = $this->createStub(RgpdContentService::class);
+        $content->method('generateWithAi')->willReturn('<script>alert(1)</script>');
+
+        $runner = $this->runner($content);
+        $runner->runInBackground('', 7);
+
+        $this->assertNull($runner->draft());
+        $this->assertSame('failed', $runner->status()['status']);
+        $this->assertStringContainsString('vide', $runner->status()['error'] ?? '');
+    }
+
+    /**
+     * The token names exactly the draft the page showed: it is consumed
+     * once, and a newer draft is never taken for it.
+     */
+    public function testADraftIsConsumedOnceAndOnlyByItsOwnToken(): void
+    {
+        $first = $this->createStub(RgpdContentService::class);
+        $first->method('generateWithAi')->willReturn('<p>Premier brouillon</p>');
+        $second = $this->createStub(RgpdContentService::class);
+        $second->method('generateWithAi')->willReturn('<p>Second brouillon</p>');
+
+        $this->runner($first)->runInBackground('', 7);
+        $shown = $this->runner()->draft();
+        $this->assertNotNull($shown);
+        $this->runner($second)->runInBackground('', 7);
+
+        $this->assertFalse($this->runner()->consumeDraft($shown['token']), 'A newer draft is not the one shown.');
+        $current = $this->runner()->draft();
+        $this->assertNotNull($current);
+        $this->assertSame('<p>Second brouillon</p>', $current['content']);
+        $this->assertTrue($this->runner()->consumeDraft($current['token']));
+        $this->assertFalse($this->runner()->consumeDraft($current['token']), 'Consumed once.');
+        $this->assertNull($this->runner()->draft());
+    }
+
+    /**
+     * The journal line follows the commit of the draft: a journal that
+     * cannot be written leaves the draft in place, never « failed » over
+     * the only stored copy of it (review of #1715).
+     */
+    public function testAJournalThatCannotBeWrittenLeavesTheStoredDraft(): void
+    {
+        $content = $this->createStub(RgpdContentService::class);
+        $content->method('generateWithAi')->willReturn('<p>Brouillon</p>');
+        $journal = $this->createStub(JournalService::class);
+        $journal->method('log')->willThrowException(new \PDOException('event_log is gone'));
+        $runner = new RgpdGenerationRunner(
+            static fn (): RgpdContentService => $content,
             $this->settings,
             $this->scheduler,
-            $editable,
-            new JournalService(new JournalRepository($this->pdo))
+            $journal
         );
+
+        $previous = ini_set('error_log', '/dev/null');
+        try {
+            $runner->runInBackground('', 7);
+        } finally {
+            ini_set('error_log', $previous === false ? '' : $previous);
+        }
+
+        $this->assertSame('done', $runner->status()['status']);
+        $this->assertSame('<p>Brouillon</p>', $runner->draft()['content'] ?? null);
+    }
+
+    public function testNoDraftWhileARunIsInFlight(): void
+    {
+        $content = $this->createStub(RgpdContentService::class);
+        $content->method('generateWithAi')->willReturn('<p>Brouillon</p>');
+        $this->runner($content)->runInBackground('', 7);
+
+        $this->runner()->scheduleBackgroundRun('', 7);
+
+        $this->assertNull($this->runner()->draft());
     }
 }

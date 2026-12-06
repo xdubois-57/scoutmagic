@@ -25,7 +25,8 @@ use Modules\LlmConnector\Api\LlmTier;
  * itself (Core\Privacy\Notice\PrivacyNotice, chantier RGPD IT-05), and
  * the AI rewrite of that notice an administrator may ask for.
  *
- * The notice is what « Par défaut » publishes, and the AI starts from it:
+ * The notice is what is published while the unit has no text of its own
+ * (the living notice, chantier RGPD IT-07), and the AI starts from it:
  * there is no second reference text. The detail it no longer carries lives
  * in the repository — docs/privacy/README.md and each module's PRIVACY.md.
  *
@@ -40,6 +41,15 @@ class RgpdContentService
      * unless the unit designated one (RgpdConfigController::saveDpo()).
      */
     public const DPO_SETTING = 'privacy_dpo_contact';
+
+    /**
+     * Past this many words an AI draft is flagged on the configuration
+     * page (chantier RGPD, IT-07, « Décidé »): a generation aims at the
+     * notice's size, and the notice itself is held under this ceiling with
+     * every module active (PrivacyNoticeTest). Flagged, never refused —
+     * the unit reads it and decides.
+     */
+    public const DRAFT_WORD_CEILING = 1500;
 
     // How many extra "continue where you stopped" calls generateWithAi()
     // will make if the model's response comes back truncated — see
@@ -86,12 +96,89 @@ class RgpdContentService
 
     /**
      * The privacy notice, filled in with what this site processes today:
-     * published as-is when the mode is "default", and the starting point of
-     * the AI rewrite.
+     * published as-is while the unit has no text of its own (the living
+     * notice), and the starting point of the AI rewrite.
      */
     public function getDefaultContent(): string
     {
         return $this->notice()->render();
+    }
+
+    /**
+     * A fingerprint of the facts the notice is built from — the active
+     * modules with what each declares (data, recipients, legal bases and
+     * the duration in force), the sub-processors engaged and where they
+     * process, and the delegate designated, if any — or null when they
+     * cannot be read whole: a module whose declarations failed would
+     * otherwise read as a change.
+     *
+     * Not the rendered notice: its wording changes with the software, and
+     * its link names the installed version, so a hash of it would ask for
+     * a review at every update. What a unit's own text has to follow is
+     * the facts — a module enabled, a new sub-processor (chantier RGPD,
+     * IT-07, « Décidé ») — and they are compared, never applied: the text
+     * is never changed by the site.
+     */
+    public function factsFingerprint(): ?string
+    {
+        $processings = $this->privacy->processings();
+        if (!$processings->isComplete()) {
+            return null;
+        }
+
+        $modules = [];
+        foreach ($processings->modules as $module) {
+            $declarations = [];
+            foreach ($module->declarations as $declaration) {
+                $declarations[$declaration->key] = [
+                    $declaration->dataCategories,
+                    $declaration->recipients,
+                    $declaration->legalBases,
+                    $this->privacy->retentionText($module->moduleId, $declaration),
+                ];
+            }
+            ksort($declarations);
+            $modules[$module->moduleId] = $declarations;
+        }
+        ksort($modules);
+
+        $processors = array_map(
+            static fn (SubProcessorView $view): string => $view->category . '|' . $view->name . '|'
+                . ($view->transfersOutsideEea ? 'outside' : 'eea'),
+            $this->collectSubProcessors()
+        );
+        sort($processors);
+
+        return hash('sha256', (string) json_encode([
+            'modules' => $modules,
+            'processors' => $processors,
+            // Who, not only whether: a delegate replaced by another is a
+            // change the unit's text has to follow. Hashed on its own, so
+            // the contact never appears in what is hashed next to it.
+            'dpo' => ($dpo = trim((string) $this->settingService->get(self::DPO_SETTING))) === ''
+                ? ''
+                : hash('sha256', $dpo),
+        ]));
+    }
+
+    /**
+     * The words a reader sees in $html — the measure the notice's own
+     * ceiling uses (PrivacyNoticeTest), so a draft and the notice are
+     * counted alike.
+     */
+    public static function wordCount(string $html): int
+    {
+        // A block boundary separates words; inline markup does not:
+        // `Con<strong>fi</strong>dentialité` is one word to a reader.
+        $blocks = (string) preg_replace(
+            '#<(?:br|hr|/?(?:p|div|h[1-6]|ul|ol|li|dl|dt|dd|table|thead|tbody|tfoot|tr|td|th|caption|blockquote|pre|'
+                . 'section|article|header|footer|nav|aside|figure|figcaption|address|details|summary))\\b[^>]*>#i',
+            ' ',
+            $html
+        );
+        $text = trim(html_entity_decode(strip_tags($blocks), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+
+        return $text === '' ? 0 : count(preg_split('/\s+/u', $text) ?: []);
     }
 
     /**
@@ -364,7 +451,7 @@ Règles :
 5. N'ajoute aucun détail d'implémentation : ni table, ni module, ni réglage, ni fichier, ni algorithme.
 6. Suis les instructions de l'administrateur : elles priment sur la notice de référence, sauf sur les règles 1 à 4.
 7. Ne demande jamais d'accepter la notice : elle informe, elle ne se signe pas.
-8. Écris en français, au vouvoiement, simplement et brièvement.
+8. Écris en français, au vouvoiement, simplement et brièvement : pas plus long que la notice de référence.
 9. Garde tel quel, en tête, le paragraphe de date et son <span id="rgpd-last-updated">Date de publication</span>.
 10. Réponds uniquement par du HTML propre, prêt à insérer dans la page : h2, h3, p, ul, ol, li, table, thead, tbody,
     tr, th, td, strong, em, a. Ni document complet, ni style, ni script, ni bloc de code.
