@@ -303,7 +303,17 @@ class ReplyControllerTest extends GroupsControllerTestCase
 
     public function testReplyingToAPostFromAnotherGroupIs404(): void
     {
-        $otherGroupId = $this->groupService->createSectionGroup('Autre', $this->sectionId, $this->currentYearId, $this->moderatorMemberId);
+        // The member reads both groups: the 404 can only come from the
+        // post not belonging to the group in the URL.
+        $year = $this->currentYearId;
+        $eclaireurs = GroupsTestHelper::createSectionAlsoHolding(
+            $this->pdo,
+            'ECL',
+            'Éclaireurs',
+            $this->memberId,
+            $year
+        );
+        $otherGroupId = $this->groupService->createSectionGroup('Autre', $eclaireurs, $year, $this->moderatorMemberId);
         $foreignPostId = GroupsTestHelper::createPostAt($this->pdo, $otherGroupId, 'Ailleurs', '2026-01-01 10:00:00');
         $this->withCsrf(['body' => 'Coucou']);
 
@@ -621,7 +631,17 @@ class ReplyControllerTest extends GroupsControllerTestCase
 
     public function testAReplyFromAnotherGroupIs404EvenForAMemberOfBoth(): void
     {
-        $otherGroupId = $this->groupService->createSectionGroup('Autre', $this->sectionId, $this->currentYearId, $this->moderatorMemberId);
+        // The member reads both groups: the 404 can only come from the
+        // post not belonging to the group in the URL.
+        $year = $this->currentYearId;
+        $eclaireurs = GroupsTestHelper::createSectionAlsoHolding(
+            $this->pdo,
+            'ECL',
+            'Éclaireurs',
+            $this->memberId,
+            $year
+        );
+        $otherGroupId = $this->groupService->createSectionGroup('Autre', $eclaireurs, $year, $this->moderatorMemberId);
         $foreignPostId = GroupsTestHelper::createPostAt($this->pdo, $otherGroupId, 'Ailleurs', '2026-01-01 10:00:00');
         $foreignReplyId = GroupsTestHelper::createReplyAt($this->pdo, $foreignPostId, 'Ailleurs aussi', '2026-01-01 10:01:00');
         $this->withCsrf([]);

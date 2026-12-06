@@ -9,49 +9,46 @@ use Modules\Groups\Support\GroupLabel;
 use PHPUnit\Framework\TestCase;
 
 /**
- * How a group is named on screen — see Support\GroupLabel's own docblock
- * for why only the current year is ever appended.
+ * How a group is named on screen — always with its OWN year (issue #1685);
+ * see Support\GroupLabel's own docblock.
  */
 class GroupLabelTest extends TestCase
 {
-    public function testAGroupTiedToTheYearInEffectCarriesItAfterItsName(): void
+    public function testAGroupTiedToAYearCarriesItAfterItsName(): void
     {
-        $this->assertSame(
-            'Louveteaux (2025-2026)',
-            GroupLabel::withYear($this->group('Louveteaux', 4), 4, '2025-2026')
-        );
+        $this->assertSame('Louveteaux (2025-2026)', GroupLabel::withYear($this->group('Louveteaux', 4), '2025-2026'));
     }
 
     /**
-     * A past-year group is already marked as an archive wherever it
-     * appears; repeating the year there would say twice what the badge
-     * says once — and would say the WRONG year, since the label passed in
-     * is the effective one, not the group's.
+     * Two years' groups of one section — next year's prepared one, or two
+     * archives — used to share a bare « Louveteaux ». Each now says its own
+     * year.
      */
-    public function testAPastYearGroupIsNamedByItsNameAlone(): void
+    public function testTwoYearsOfTheSameSectionAreToldApart(): void
     {
-        $this->assertSame('Louveteaux', GroupLabel::withYear($this->group('Louveteaux', 3), 4, '2025-2026'));
+        $this->assertSame('Louveteaux (2026-2027)', GroupLabel::withYear($this->group('Louveteaux', 5), '2026-2027'));
+        $this->assertSame('Louveteaux (2027-2028)', GroupLabel::withYear($this->group('Louveteaux', 6), '2027-2028'));
+        $this->assertSame('Louveteaux (2024-2025)', GroupLabel::withYear($this->group('Louveteaux', 3), '2024-2025'));
     }
 
     public function testAGroupTiedToNoYearAtAllIsNamedByItsNameAlone(): void
     {
-        $this->assertSame(
-            'Coordination camp',
-            GroupLabel::withYear($this->group('Coordination camp', null), 4, '2025-2026')
-        );
+        $this->assertSame('Coordination camp', GroupLabel::withYear($this->group('Coordination camp', null), null));
     }
 
     public function testAGroupAlreadyNamedAfterTheYearDoesNotSayItTwice(): void
     {
         $this->assertSame(
             'Louveteaux 2025-2026',
-            GroupLabel::withYear($this->group('Louveteaux 2025-2026', 4), 4, '2025-2026')
+            GroupLabel::withYear($this->group('Louveteaux 2025-2026', 4), '2025-2026')
         );
     }
 
-    public function testAnEmptyYearLabelAddsNothing(): void
+    /** A year that no longer resolves, or an empty label, adds nothing rather than « () ». */
+    public function testAnUnknownOrEmptyYearLabelAddsNothing(): void
     {
-        $this->assertSame('Louveteaux', GroupLabel::withYear($this->group('Louveteaux', 4), 4, '  '));
+        $this->assertSame('Louveteaux', GroupLabel::withYear($this->group('Louveteaux', 4), null));
+        $this->assertSame('Louveteaux', GroupLabel::withYear($this->group('Louveteaux', 4), '  '));
     }
 
     private function group(string $name, ?int $scoutYearId): DiscussionGroup

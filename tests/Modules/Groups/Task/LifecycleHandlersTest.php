@@ -90,19 +90,60 @@ class LifecycleHandlersTest extends TestCase
     }
 
     /**
-     * A chief can prepare next year's groups before the public switch —
-     * the staff-year mechanism (ARCHITECTURE.md §8.26) already shows them
-     * that year's content, so the group only has to exist.
+     * A year that merely EXISTS gets no group (issue #1685): Finances
+     * declares the next two years ahead, and each used to receive a full
+     * set of empty section groups nobody could tell apart.
      */
-    public function testEnsureSectionGroupsAlsoCoversAFutureYearAlreadyImported(): void
+    public function testEnsureSectionGroupsIgnoresAFutureYearThatIsOnlyDeclared(): void
     {
         $sectionId = GroupsTestHelper::createSection($this->pdo, 'LOU', 'Louveteaux');
         $nextYearId = GroupsTestHelper::createScoutYear($this->pdo, \Tests\DatabaseTestHelper::scoutYear(1)[0], false);
+        $laterYearId = GroupsTestHelper::createScoutYear($this->pdo, \Tests\DatabaseTestHelper::scoutYear(2)[0], false);
+
+        (new EnsureSectionGroupsHandler())->handle([], $this->context);
+
+        $this->assertNotNull($this->groupRepo->findSectionGroup($sectionId, $this->currentYearId));
+        $this->assertNull($this->groupRepo->findSectionGroup($sectionId, $nextYearId));
+        $this->assertNull($this->groupRepo->findSectionGroup($sectionId, $laterYearId));
+        $this->assertSame(1, $this->countGroups());
+    }
+
+    /**
+     * A chief can prepare next year's groups before the public switch —
+     * the staff-year mechanism (ARCHITECTURE.md §8.26) already shows them
+     * that year's content, so the group only has to exist once that year
+     * is activated for the staff.
+     */
+    public function testEnsureSectionGroupsCoversTheYearActivatedForTheStaff(): void
+    {
+        $sectionId = GroupsTestHelper::createSection($this->pdo, 'LOU', 'Louveteaux');
+        $nextYearId = GroupsTestHelper::createScoutYear($this->pdo, \Tests\DatabaseTestHelper::scoutYear(1)[0], false);
+        $this->activateStaffYear($nextYearId);
 
         (new EnsureSectionGroupsHandler())->handle([], $this->context);
 
         $this->assertNotNull($this->groupRepo->findSectionGroup($sectionId, $this->currentYearId));
         $this->assertNotNull($this->groupRepo->findSectionGroup($sectionId, $nextYearId));
+    }
+
+    /**
+     * A stale staff setting — a year that is neither the public one nor
+     * the next — is not served to anyone (ScoutYearResolver), so it gets
+     * no group either.
+     */
+    public function testEnsureSectionGroupsIgnoresAStaffYearThatIsNotAdjacent(): void
+    {
+        $sectionId = GroupsTestHelper::createSection($this->pdo, 'LOU', 'Louveteaux');
+        $laterYearId = GroupsTestHelper::createScoutYear($this->pdo, \Tests\DatabaseTestHelper::scoutYear(2)[0], false);
+        $pastYearId = GroupsTestHelper::createScoutYear($this->pdo, '2020-2021', false);
+
+        foreach ([$laterYearId, $pastYearId] as $staffYearId) {
+            $this->activateStaffYear($staffYearId);
+            (new EnsureSectionGroupsHandler())->handle([], $this->context);
+
+            $this->assertNull($this->groupRepo->findSectionGroup($sectionId, $staffYearId));
+        }
+        $this->assertSame(1, $this->countGroups());
     }
 
     /**
@@ -289,6 +330,16 @@ class LifecycleHandlersTest extends TestCase
      * Every handler books tomorrow's run before returning. Without this,
      * each task would fire exactly once ever.
      */
+    private function activateStaffYear(int $scoutYearId): void
+    {
+        $this->pdo->prepare('DELETE FROM settings WHERE module_id IS NULL AND setting_key = ?')
+            ->execute(['staff_scout_year_id']);
+        $this->pdo->prepare(
+            'INSERT INTO settings (module_id, setting_key, setting_value, label, description) VALUES (NULL, ?, ?, ?, ?)'
+        )->execute(['staff_scout_year_id', (string) $scoutYearId, 'Année staff', '']);
+        $this->context->settings->clearCache();
+    }
+
     public function testEveryHandlerReschedulesItselfDaily(): void
     {
         foreach ([

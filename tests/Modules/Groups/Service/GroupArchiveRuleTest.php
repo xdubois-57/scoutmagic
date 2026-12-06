@@ -137,6 +137,21 @@ class GroupArchiveRuleTest extends TestCase
         $this->assertTrue($rule->isOfPastYear($this->group($laterId)));
     }
 
+    /**
+     * The group's OWN year's label (issue #1685), past, current or future,
+     * read from the same single load as the dates.
+     */
+    public function testYearLabelOfIsTheGroupsOwnYear(): void
+    {
+        $rule = $this->rule();
+
+        $this->assertSame('2024-2025', $rule->yearLabelOf($this->group($this->pastYearId)));
+        $this->assertSame('2025-2026', $rule->yearLabelOf($this->group($this->currentYearId)));
+        $this->assertSame('2026-2027', $rule->yearLabelOf($this->group($this->nextYearId)));
+        $this->assertNull($rule->yearLabelOf($this->group(null)));
+        $this->assertNull($rule->yearLabelOf($this->group(9999)));
+    }
+
     private function rule(): GroupArchiveRule
     {
         return GroupsTestHelper::archiveRule($this->pdo);

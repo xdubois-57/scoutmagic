@@ -58,6 +58,9 @@ class GroupArchiveRule
     /** @var array<int, ?string>|null scout year id => end_date, null for an id that resolves to no year */
     private ?array $endDates = null;
 
+    /** @var array<int, string> scout year id => label, filled with $endDates */
+    private array $labels = [];
+
     private ?string $publicYearStart = null;
 
     public function __construct(
@@ -115,12 +118,29 @@ class GroupArchiveRule
         return $this->publicYearStart ??= (string) $this->scoutYearResolver->getCurrentPublicYear()['start_date'];
     }
 
+    /**
+     * The label of the group's OWN scout year — "2026-2027" — for
+     * Support\GroupLabel (issue #1685), or null for a year-less group or a
+     * year that no longer resolves. Read here because this rule already
+     * loads every year once per request to date them; naming a list of
+     * groups therefore costs no query per group.
+     */
+    public function yearLabelOf(DiscussionGroup $group): ?string
+    {
+        if ($group->scoutYearId === null || $this->endDateOf($group->scoutYearId) === null) {
+            return null;
+        }
+
+        return $this->labels[$group->scoutYearId] ?? null;
+    }
+
     private function endDateOf(int $scoutYearId): ?string
     {
         if ($this->endDates === null || !array_key_exists($scoutYearId, $this->endDates)) {
             $this->endDates = [];
             foreach ($this->scoutYearService->getAll() as $year) {
                 $this->endDates[(int) $year['id']] = (string) $year['end_date'];
+                $this->labels[(int) $year['id']] = (string) $year['label'];
             }
             // Remembered as unknown, so a dangling id costs one reload and
             // not one per group that carries it.

@@ -498,10 +498,28 @@ test('a message notifies the group but never its own author, and a comment from 
     await page.getByLabel('Nom du groupe').fill(SECTION_GROUP_NAME);
     await page.getByLabel('Section').selectOption({ label: SECTION_NAME });
     await page.getByRole('button', { name: 'Créer' }).click();
+    await page.waitForURL(/\/groups\/\d+$/, { waitUntil: 'domcontentloaded' });
+    const groupUrl = new URL(page.url()).pathname;
+
+    // A section has ONE group per year (issue #1685), and opening /groups
+    // already created this one: asking for it again leads to it rather
+    // than making a second. Renamed after that, so the notifications below
+    // name this run's group and nothing an earlier run left behind.
+    await expect(page.getByText('Cette section a déjà son groupe pour cette année : le voici.')).toBeVisible();
+    await page.getByText('Modifier le groupe', { exact: true }).click();
+    const editForm = page.locator(`form[action="${groupUrl}/edit"]`);
+    await editForm.getByLabel('Nom du groupe').fill(SECTION_GROUP_NAME);
+    await Promise.all([
+        page.waitForResponse((response) =>
+            response.url().includes('/edit') && response.request().method() === 'POST'),
+        editForm.getByRole('button', { name: 'Enregistrer' }).click(),
+    ]);
+    await page.waitForLoadState('domcontentloaded');
     await waitForGroupsJsReady(page);
 
-    await expect(page.getByRole('heading', { name: SECTION_GROUP_NAME })).toBeVisible();
-    const groupUrl = new URL(page.url()).pathname;
+    // Its own year after its name, wherever it is written (issue #1685).
+    await expect(page.getByRole('heading', { level: 1, name: new RegExp(`^${SECTION_GROUP_NAME} \\(\\d{4}-\\d{4}\\)$`) }))
+        .toBeVisible();
 
     await openComposer(page);
     await page.getByLabel('Écrire un message').fill(ANNOUNCEMENT);

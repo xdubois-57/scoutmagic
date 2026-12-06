@@ -645,6 +645,31 @@ class GroupsTestHelper
      * it the public year would be the one computed from today's date, and
      * a fixture's « current » 2025-2026 would read as a year that is over.
      */
+    /**
+     * A second section, with $memberId given a period in it for that year
+     * — so the member is a derived member of BOTH sections' groups. The
+     * cross-group 404 tests need exactly that: the group in the URL and the
+     * foreign one must both be readable, or a 404 could come from access
+     * to the foreign group rather than from the post not belonging to the
+     * group in the URL (one group per section and year, issue #1685, is
+     * why the foreign group cannot simply share the first section).
+     */
+    public static function createSectionAlsoHolding(
+        \PDO $pdo,
+        string $deskCode,
+        string $name,
+        int $memberId,
+        int $scoutYearId
+    ): int {
+        $sectionId = self::createSection($pdo, $deskCode, $name);
+        $pdo->prepare(
+            'INSERT INTO member_section_periods (member_id, section_id, scout_year_id, start_date, end_date, created_at)
+             VALUES (?, ?, ?, ?, NULL, ?)'
+        )->execute([$memberId, $sectionId, $scoutYearId, '2025-09-01', '2026-01-01 00:00:00']);
+
+        return $sectionId;
+    }
+
     public static function createScoutYear(\PDO $pdo, string $label, bool $isCurrent): int
     {
         $stmt = $pdo->prepare(
