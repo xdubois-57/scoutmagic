@@ -184,6 +184,15 @@
       "label": ""
     },
     {
+      "path": "/gallery/{id}/media/uploaded",
+      "method": "POST",
+      "controller": "Modules\\Gallery\\Controller\\GalleryChiefController",
+      "action": "recordUploadedMedia",
+      "menu": "espace_chefs",
+      "role_min": "chief",
+      "label": ""
+    },
+    {
       "path": "/gallery/{id}/media/reorder",
       "method": "POST",
       "controller": "Modules\\Gallery\\Controller\\GalleryChiefController",

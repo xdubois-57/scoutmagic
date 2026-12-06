@@ -187,7 +187,7 @@
                 <h2 class="h6 mb-3">Ajouter des photos / vidéos</h2>
                 {% embed 'partials/drop_zone.html.twig' with {
                     id: 'gallery-upload-zone',
-                    data: { 'upload-url': '/gallery/' ~ album.id ~ '/media' },
+                    data: { 'upload-url': '/gallery/' ~ album.id ~ '/media', 'uploaded-url': '/gallery/' ~ album.id ~ '/media/uploaded' },
                     icon: 'bi-cloud-upload',
                     message: 'Glissez-déposez des fichiers ici, ou cliquez pour parcourir',
                     input_id: 'gallery-upload-input',

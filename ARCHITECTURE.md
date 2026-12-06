@@ -7173,6 +7173,15 @@ self-re-arming, seeded once from `public/index.php`) deletes rows older than two
 counted. Every archive actually handed over writes one `info` journal line, `gallery_album_zip_downloaded`, whose
 context is the album's id and nothing else, the account being the line's own user.
 
+**Every album and media gesture leaves one `info` line too (issue #1459)**, written by `GalleryChiefController` once the
+gesture has succeeded (a refusal writes nothing), the account being the line's own user, and never a title or a file name
+(§8.6): `album_created` (`album_id`), `album_updated` (`album_id`, `changed` — the NAMES of the fields a save changed, no
+line at all when nothing changed), `album_deleted` (`album_id`, `media_count` — counted before the rows go, it being the
+answer to « how many photos were lost »), `media_deleted` (`album_id`, `count`, one per gesture) and `media_uploaded`
+(`album_id`, `count`). Each file travels in a request of its own, so `media_uploaded` is written by one extra call, `POST
+/gallery/{id}/media/uploaded`, that the page makes when its batch is finished (`public/assets/js/gallery.js`, before the
+reload); the server counts only the ids that really belong to that album, so the count is never the browser's word.
+
 ### 8.128 Host security watch (`Core\Maintenance\Health\Security`, issue #1358)
 
 Santé de l'hébergement says whether what the site depends on at the host *works*; this says whether it is *patched*. Once a week (sooner on two conditions, below) `Core\Maintenance\Task\CheckHostSecurityHandler` (`host_security_check`, reference `weekly`, seeded in `public/index.php` beside `operational_checks`) compares the exact versions of PHP — the web's and the cron's, two subjects —, the database server, OpenSSL and cURL against reference data, stores one dated snapshot, and runs one operational alert per component and context against it. The box « Mises à jour et sécurité de l'hébergement » above « Ce dont le site dépend », the existing « N points à régler chez l'hébergeur » counter and the notifications all read that snapshot; nothing downstream compares a version a second time, and the page consults no source and arms no chain.

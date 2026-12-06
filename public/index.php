@@ -10615,7 +10615,8 @@ if ($isEnabled('gallery')) {
             new \Core\File\ChunkedUploadStore($storagePath, $diskBudget),
             $scoutYearService,
             $scoutYearResolver,
-            $galleryAlbumActions
+            $galleryAlbumActions,
+            $journalService
         )
     );
     // The data migration's « Galeries photo » import (Api\ExternalAlbumWriter):
