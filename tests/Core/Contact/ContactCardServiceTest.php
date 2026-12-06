@@ -178,6 +178,45 @@ class ContactCardServiceTest extends TestCase
     }
 
     /**
+     * #1474: a TEL line is dialled by another application, so a value that
+     * is not exactly one number is left out — never read as the digits it
+     * happens to contain. The other, well-formed number is still carried.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function notOneNumber(): array
+    {
+        return [
+            'two numbers' => ['0475 12 34 56 ou 02 123 45 67'],
+            'an incomplete number' => ['081/12.34'],
+            'a foreign number preceded by a word' => ['Tel +33 6 12 34 56 78'],
+            'words only' => ['voir avec le chef'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('notOneNumber')]
+    public function testAValueThatIsNotOneNumberGetsNoTelLine(string $raw): void
+    {
+        $this->setLandline($raw);
+
+        $this->assertSame(['+32 475 12 34 56'], $this->build()->phones);
+        $this->assertSame(['+32 475 12 34 56'], $this->build(VCardVariant::Qr)->phones);
+    }
+
+    public function testWellFormedBelgianAndInternationalNumbersAreCarriedUnchanged(): void
+    {
+        $this->setLandline('+33 6 12 34 56 78');
+
+        $this->assertSame(['+33 6 12 34 56 78', '+32 475 12 34 56'], $this->build()->phones);
+    }
+
+    private function setLandline(string $raw): void
+    {
+        $stmt = $this->pdo->prepare('UPDATE member_years SET phone_encrypted = ? WHERE id = ?');
+        $stmt->execute([$this->enc->encrypt($raw, 'member_years.phone'), $this->memberYearId]);
+    }
+
+    /**
      * The Desk address first, then every address the member configured and
      * confirmed. A « pending » one is not exported — nothing on the site
      * treats an unconfirmed address as belonging to anybody.

@@ -105,13 +105,22 @@ class GeocodeCarpoolsHandler implements TaskHandlerInterface
             return;
         }
 
-        $carpools->points()->recordGeocoding($carpool->id, $result->point, new \DateTimeImmutable());
+        // The answer is for the address READ above; a carpool saved with
+        // another address while the lookup was in flight is left in the
+        // queue, and the next pass looks up the address it holds now
+        // (#1701). Nothing to say either way: the pass simply goes on.
+        $recorded = $carpools->points()->recordGeocoding(
+            $carpool->id,
+            $result->point,
+            new \DateTimeImmutable(),
+            $carpool->updatedAt
+        );
 
         // « Unknown » is stamped and never retried; without this line a
         // carpool that never gets a point would have no explanation
         // anywhere. Its id and nothing else — the address is what was
         // refused, and a journal travels in a support archive.
-        if ($result->isUnknown()) {
+        if ($recorded && $result->isUnknown()) {
             $context->journal->log(
                 'covoiturage',
                 'carpool_not_geocoded',

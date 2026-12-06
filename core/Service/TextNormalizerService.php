@@ -140,11 +140,20 @@ class TextNormalizerService
     /**
      * A phone number as a page shows it — « +32 478 12 34 56 » — read by
      * {@see \Core\Phone\PhoneNumber}, the one place a number is
-     * interpreted. Returns '' for a text holding no digit.
+     * interpreted. Returns '' for a text holding no digit, and the text as
+     * typed (trimmed) when it holds digits but is not exactly one number.
      */
     public static function normalizePhone(string $raw): string
     {
-        return \Core\Phone\PhoneNumber::parse($raw)->display ?? '';
+        // A value that is not exactly one number (« 0475 12 34 56 ou
+        // 02 123 45 67 ») is returned as typed: reading it as one number
+        // would invent a number nobody wrote (#1474).
+        $one = \Core\Phone\PhoneNumber::parseOne($raw);
+        if ($one !== null) {
+            return $one->display;
+        }
+
+        return \Core\Phone\PhoneNumber::parse($raw) === null ? '' : trim($raw);
     }
 
     /**

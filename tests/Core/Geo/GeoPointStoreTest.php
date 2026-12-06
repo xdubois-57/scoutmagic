@@ -54,6 +54,92 @@ final class GeoPointStoreTest extends TestCase
         $this->assertSame('2026-09-24 10:00:00', $this->row()['geocoded_at']);
     }
 
+    /**
+     * Issue #1701: the answer to a lookup that was in flight while the row
+     * changed belongs to an address the row no longer has.
+     */
+    public function testAnAnswerForARowChangedSinceItWasReadIsNotRecorded(): void
+    {
+        $this->pdo->exec("UPDATE pins SET updated_at = '2026-01-01 00:00:00' WHERE id = 1");
+
+        // The task read the row here; the address is then changed, which
+        // puts the row back in the queue.
+        $this->store->forgetGeocoding(1);
+        $recorded = $this->store->recordGeocoding(
+            1,
+            new GeoPoint(50.44, 5.0),
+            new \DateTimeImmutable('2026-09-24 10:00'),
+            '2026-01-01 00:00:00'
+        );
+
+        $this->assertFalse($recorded);
+        $this->assertNull($this->row()['latitude']);
+        // Not stamped either: the row stays in the queue, and the next pass
+        // looks up the address it holds now.
+        $this->assertNull($this->row()['geocoded_at']);
+    }
+
+    public function testAnAnswerForAnUnchangedRowIsRecorded(): void
+    {
+        $this->pdo->exec("UPDATE pins SET updated_at = '2026-01-01 00:00:00' WHERE id = 1");
+
+        $recorded = $this->store->recordGeocoding(
+            1,
+            new GeoPoint(50.44, 5.0),
+            new \DateTimeImmutable('2026-09-24 10:00'),
+            '2026-01-01 00:00:00'
+        );
+
+        $this->assertTrue($recorded);
+        $this->assertSame('2026-09-24 10:00:00', $this->row()['geocoded_at']);
+    }
+
+    /**
+     * Every write that changes what a row means moves `updated_at`, so the
+     * fence does not depend on a caller remembering to move it.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('writesThatInvalidateAnInFlightLookup')]
+    public function testEveryWriteThatChangesTheRowFencesAnInFlightAnswer(\Closure $write): void
+    {
+        $this->pdo->exec("UPDATE pins SET updated_at = '2026-01-01 00:00:00' WHERE id = 1");
+
+        $write($this->store);
+
+        $this->assertFalse($this->store->recordGeocoding(
+            1,
+            new GeoPoint(50.44, 5.0),
+            new \DateTimeImmutable('2026-09-24 10:00'),
+            '2026-01-01 00:00:00'
+        ));
+    }
+
+    /** @return array<string, array{\Closure}> */
+    public static function writesThatInvalidateAnInFlightLookup(): array
+    {
+        $at = new \DateTimeImmutable('2026-09-24 09:00');
+
+        return [
+            'the address changed' => [static fn(GeoPointStore $s) => $s->forgetGeocoding(1)],
+            'a point reset to the address' => [static fn(GeoPointStore $s) => $s->release(1, null, $at)],
+            'a point placed by hand' => [static fn(GeoPointStore $s) => $s->setManual(1, new GeoPoint(50.0, 4.0), $at)],
+            'a point copied over' => [static fn(GeoPointStore $s) => $s->copy(1, new GeoPoint(50.0, 4.0), false, $at)],
+        ];
+    }
+
+    public function testARowPlacedByHandDuringTheLookupIsNotOverwrittenEvenWithoutAFence(): void
+    {
+        $this->store->setManual(1, new GeoPoint(50.0, 4.0), new \DateTimeImmutable('2026-09-24 09:00'));
+
+        $this->assertFalse($this->store->recordGeocoding(1, new GeoPoint(51.0, 5.0), new \DateTimeImmutable('2026-09-24 10:00')));
+        $this->assertEqualsWithDelta(50.0, (float) $this->row()['latitude'], 0.000001);
+    }
+
+    public function testAFormSavingTheFoundPointDoesNotNeedTheFence(): void
+    {
+        // The form is the one writing the row: no `updated_at` to hand back.
+        $this->assertTrue($this->store->recordGeocoding(1, new GeoPoint(50.44, 5.0), new \DateTimeImmutable('2026-09-24 10:00')));
+    }
+
     public function testAFailedLookupIsStampedWithoutErasingAnExistingPoint(): void
     {
         $this->store->recordGeocoding(1, new GeoPoint(50.44, 5.0), new \DateTimeImmutable('2026-09-01'));

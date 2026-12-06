@@ -202,24 +202,104 @@ class GeocodePlacesHandlerTest extends TestCase
         $this->assertSame([], (new JournalRepository($this->pdo))->search());
     }
 
+    /**
+     * Issue #1701: an address saved while the lookup is in flight. The
+     * answer belongs to the OLD address, so it records nothing, stamps
+     * nothing, and the place stays in the queue for its new address.
+     */
+    public function testAnAnswerForAnAddressChangedMeanwhileIsNotRecorded(): void
+    {
+        $places = new PlaceRepository($this->pdo);
+        $id = $places->create('Le pré du fond', 'Rue des Grottes 12', '5580', 'Han-sur-Lesse', 'Belgique', null);
+        $this->pdo->exec("UPDATE camp_places SET updated_at = '2026-01-01 00:00:00'");
+        $quiet = static function (int $us) : void {
+        };
+
+        // What PlaceService does when a chief changes the address: the row
+        // is updated, then put back in the queue — here, during the lookup.
+        $changeTheAddress = function () use ($places, $id): void {
+            $places->update($id, 'Le pré du fond', 'Rue des Grottes 14', '5580', 'Han-sur-Lesse', 'Belgique', null);
+            $places->clearGeocoding($id);
+        };
+
+        (new GeocodePlacesHandler(
+            $this->geocoder(['status' => 200, 'body' => '[{"lat":"50.12","lon":"5.19"}]'], $changeTheAddress),
+            $quiet
+        ))->handle([], $this->taskContext());
+
+        $this->assertNull($places->findById($id)?->latitude, 'the old address\'s point is not written');
+        $this->assertSame(1, $places->countPendingGeocoding(), 'the place keeps waiting for its new address');
+        $this->assertCount(1, $this->pendingRuns(), 'and the chain goes on');
+
+        // The next pass looks up the address the place holds now.
+        (new GeocodePlacesHandler(
+            $this->geocoder(['status' => 200, 'body' => '[{"lat":"51.2","lon":"6.2"}]']),
+            $quiet
+        ))->handle([], $this->taskContext());
+
+        $this->assertSame(51.2, $places->findById($id)?->latitude);
+        $this->assertSame(0, $places->countPendingGeocoding());
+    }
+
+    public function testAnUnknownAnswerForAChangedAddressLeavesNoLineAtAll(): void
+    {
+        // « Adresse non reconnue » would be said of an address the place no
+        // longer has, and the new one has not been tried yet.
+        $places = new PlaceRepository($this->pdo);
+        $id = $places->create('Le pré du fond', 'Rue des Grottes 12', '5580', 'Han-sur-Lesse', 'Belgique', null);
+        $this->pdo->exec("UPDATE camp_places SET updated_at = '2026-01-01 00:00:00'");
+
+        (new GeocodePlacesHandler(
+            $this->geocoder(['status' => 200, 'body' => '[]'], function () use ($places, $id): void {
+                $places->update($id, 'Le pré du fond', 'Rue des Grottes 14', '5580', 'Han-sur-Lesse', 'Belgique', null);
+                $places->clearGeocoding($id);
+            }),
+            static function (int $us): void {
+            }
+        ))->handle([], $this->taskContext());
+
+        $this->assertSame([], (new JournalRepository($this->pdo))->search());
+        $this->assertSame(1, $places->countPendingGeocoding());
+    }
+
+    public function testAPointPlacedByHandDuringTheLookupIsKept(): void
+    {
+        $places = new PlaceRepository($this->pdo);
+        $id = $places->create('Le pré du fond', 'Rue des Grottes 12', '5580', 'Han-sur-Lesse', 'Belgique', null);
+
+        (new GeocodePlacesHandler(
+            $this->geocoder(['status' => 200, 'body' => '[{"lat":"50.12","lon":"5.19"}]'], function () use ($places, $id): void {
+                $places->setManualCoordinates($id, 49.0, 4.0);
+            }),
+            static function (int $us): void {
+            }
+        ))->handle([], $this->taskContext());
+
+        $place = $places->findById($id);
+        $this->assertSame(49.0, $place?->latitude);
+        $this->assertTrue((bool) $place?->coordinatesAreManual);
+    }
+
     /** @var list<string> */
     private array $sent = [];
 
     /**
      * The real geocoder, minus the wire: every request answers $reply.
+     * `$beforeReply` runs between the request and its answer — whatever
+     * somebody else does to the row while the lookup is in flight.
      *
      * @param array{status: int, body: string}|null $reply
      */
-    private function geocoder(?array $reply): GeocodingService
+    private function geocoder(?array $reply, ?\Closure $beforeReply = null): GeocodingService
     {
         $sent = &$this->sent;
 
-        return new class ($reply, $sent) extends GeocodingService {
+        return new class ($reply, $sent, $beforeReply) extends GeocodingService {
             /**
              * @param array{status: int, body: string}|null $reply
              * @param list<string> $sent
              */
-            public function __construct(private ?array $reply, private array &$sent)
+            public function __construct(private ?array $reply, private array &$sent, private ?\Closure $beforeReply)
             {
                 parent::__construct('https://unit.test');
             }
@@ -227,6 +307,9 @@ class GeocodePlacesHandlerTest extends TestCase
             protected function fetch(string $url): ?array
             {
                 $this->sent[] = $url;
+                if ($this->beforeReply !== null) {
+                    ($this->beforeReply)();
+                }
 
                 return $this->reply;
             }
