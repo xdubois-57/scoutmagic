@@ -144,6 +144,8 @@ class SafeRedirectTest extends TestCase
             'another site' => ['https://evil.example/x', $origin, '/fallback'],
             'a look-alike host' => ['https://unite.example.evil.example/x', $origin, '/fallback'],
             'the right host with credentials of another' => ['https://unite.example@evil.example/x', $origin, '/fallback'],
+            'credentials with the trusted host' => ['https://user:secret@unite.example/x', $origin, '/fallback'],
+            'a user name with the trusted host' => ['https://user@unite.example/x', $origin, '/fallback'],
             'another port' => ['https://unite.example:8443/x', $origin, '/fallback'],
             'another scheme' => ['http://unite.example/x', $origin, '/fallback'],
             'a backslash that a browser reads as a slash' => ['https://unite.example\\@evil.example/x', $origin, '/fallback'],

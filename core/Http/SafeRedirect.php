@@ -144,6 +144,10 @@ final class SafeRedirect
         if ($parts === false || !isset($parts['scheme'], $parts['host'])) {
             return null;
         }
+        // Credentials have no place in an address the site stored for itself.
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            return null;
+        }
         $scheme = strtolower($parts['scheme']);
         if ($scheme !== 'http' && $scheme !== 'https') {
             return null;
