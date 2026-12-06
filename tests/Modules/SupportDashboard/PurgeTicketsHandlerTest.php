@@ -209,6 +209,9 @@ class PurgeTicketsHandlerTest extends TestCase
     public function testAnArchiveNoTicketPointsAtIsDeletedFromTheDiskAndTheTable(): void
     {
         $kept = $this->ticketWithArchive('-10 days');
+        // As old as the orphan: only « a ticket points at it » spares it, not
+        // the grace period.
+        $this->ageFile((int) $this->tickets->find($kept)['archive_file_id'], '-3 days');
         $orphan = $this->storage->store('PK' . str_repeat('y', 64), 'application/zip', 'support.zip', 'support-tickets', 'superadmin');
         $this->ageFile($orphan, '-3 days');
         $record = $this->files->findById($orphan);
