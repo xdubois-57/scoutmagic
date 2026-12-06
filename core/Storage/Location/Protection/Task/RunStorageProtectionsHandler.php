@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Storage\Location\Protection\Task;
 
+use Aws\Exception\AwsException;
 use Core\Exception\UserFacingMessage;
 use Core\Journal\JournalService;
 use Core\Scheduler\SchedulerRepository;
@@ -286,7 +287,7 @@ class RunStorageProtectionsHandler implements TaskHandlerInterface
     {
         $parts = [];
         for ($link = $cause; $link !== null && count($parts) < 3; $link = $link->getPrevious()) {
-            $message = $link->getMessage();
+            $message = $link instanceof AwsException ? self::describeAwsFailure($link) : $link->getMessage();
             // The two exceptions that CARRY a French sentence by contract
             // (every message a literal, no object key — see their class
             // docs) are kept whole: a colon in them is punctuation, and
@@ -305,6 +306,29 @@ class RunStorageProtectionsHandler implements TaskHandlerInterface
         }
 
         return JournalService::fit(implode(' — ', $parts), 250);
+    }
+
+    /**
+     * What an S3 refusal says, WITHOUT the SDK's own sentence: that one reads
+     * `Error executing "PutObject" on "https://host/bucket/<object key>"; …`,
+     * so it names the file, and its first colon sits inside `https:` — cutting
+     * there would leave nothing useful. The operation, the provider's error
+     * code and the HTTP status are the stable, key-free part; a request that
+     * never got an answer (DNS, TLS) says so, its transport cause being the
+     * previous exception.
+     */
+    private static function describeAwsFailure(AwsException $e): string
+    {
+        $operation = $e->getCommand()->getName();
+        $code = (string) $e->getAwsErrorCode();
+        $status = $e->getStatusCode();
+
+        return sprintf(
+            'S3 %s — %s%s',
+            $operation,
+            $code !== '' ? $code : 'no error code',
+            $status !== null ? ' (HTTP ' . $status . ')' : ' (no response)'
+        );
     }
 
     /**

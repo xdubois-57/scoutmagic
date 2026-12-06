@@ -683,6 +683,40 @@ final class RunStorageProtectionsHandlerTest extends TestCase
         );
     }
 
+    /**
+     * The SDK's own sentence names the object (`on "https://host/bucket/<key>"`)
+     * and its first colon is the scheme's: the cause is built from the
+     * operation, the provider's code and the HTTP status instead.
+     */
+    public function testAnS3RefusalIsSummarisedWithoutTheObjectKey(): void
+    {
+        $e = new \Aws\Exception\AwsException(
+            'Error executing "PutObject" on "https://s3.example.org/bucket/marie-dupont.jpg"; AccessDenied',
+            new \Aws\Command('PutObject'),
+            ['code' => 'AccessDenied', 'response' => new \GuzzleHttp\Psr7\Response(403)]
+        );
+
+        $text = RunStorageProtectionsHandler::technicalCause($e);
+
+        $this->assertSame('S3 PutObject — AccessDenied (HTTP 403)', $text);
+        $this->assertStringNotContainsString('marie-dupont', $text);
+    }
+
+    public function testAnS3RequestWithoutAnAnswerSaysSoAndKeepsItsTransportCause(): void
+    {
+        $e = new \Aws\Exception\AwsException(
+            'Error executing "HeadBucket" on "https://s3.example.org/bucket/x.jpg"; AWS HTTP error',
+            new \Aws\Command('HeadBucket'),
+            [],
+            new \RuntimeException('cURL error 6: Could not resolve host: s3.example.org for https://s3.example.org/bucket/x.jpg')
+        );
+
+        $this->assertSame(
+            'S3 HeadBucket — no error code (no response) — cURL error 6',
+            RunStorageProtectionsHandler::technicalCause($e)
+        );
+    }
+
     public function testTheTechnicalCauseIsBoundedAndKeptWholeWhenThereIsNoColon(): void
     {
         $this->assertSame(
