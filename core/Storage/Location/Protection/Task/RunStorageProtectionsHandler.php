@@ -149,7 +149,7 @@ class RunStorageProtectionsHandler implements TaskHandlerInterface
                 "La copie de secours n'a pas pu être poursuivie. Vérifiez que les deux emplacements "
                     . 'répondent, puis relancez un test depuis la page Stockage.'
             );
-            $protections->recordPassFailed($protection->id, $reason);
+            $protections->recordPassFailed($protection->id, $reason, $protection->destinationLocationId);
             $this->journalFailure($context, $protection, $source->label, $destination->label, $e);
 
             return false;

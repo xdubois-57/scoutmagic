@@ -290,16 +290,20 @@ class StorageProtectionRepository
      * the next run. D15 is the rule this serves: an inventory that did not
      * finish successfully never lets anything be marked as disappeared.
      */
-    public function recordPassFailed(int $id, string $error): void
+    public function recordPassFailed(int $id, string $error, ?int $destinationLocationId = null): void
     {
         $stmt = $this->pdo->prepare(
             'UPDATE storage_protections
                 SET pass_phase = NULL, pass_cursor = NULL, pass_page_last_key = NULL,
                     pass_seen_count = 0, pass_started_at = NULL, pass_totals = NULL,
                     last_error = ?
-              WHERE id = ?'
+              WHERE id = ?' . $this->onlyForDestination($destinationLocationId)
         );
-        $stmt->execute([mb_substr($error, 0, 2000), $id]);
+        $params = [mb_substr($error, 0, 2000), $id];
+        if ($destinationLocationId !== null) {
+            $params[] = $destinationLocationId;
+        }
+        $stmt->execute($params);
     }
 
     /**

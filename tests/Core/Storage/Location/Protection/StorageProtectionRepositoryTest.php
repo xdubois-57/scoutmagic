@@ -256,6 +256,7 @@ final class StorageProtectionRepositoryTest extends TestCase
             5
         );
         $this->protections->recordPassCompleted($id, 9, 5);
+        $this->protections->recordPassFailed($id, 'La source a cessé de répondre.', 5);
 
         $row = $this->protections->findById($id);
         $this->assertNotNull($row);
@@ -263,10 +264,14 @@ final class StorageProtectionRepositoryTest extends TestCase
         $this->assertNull($row->passTotals);
         $this->assertNull($row->lastCompletedPassAt, 'no completion of the old destination');
         $this->assertNull($row->lastPassFailedCount, 'no failed count of the old destination');
+        $this->assertNull($row->lastError, 'no failure of the old destination');
 
         // The same writes aimed at the destination the row points to apply.
         $this->protections->recordPassCompleted($id, 2, 7);
         $this->assertSame(2, $this->protections->findById($id)?->lastPassFailedCount);
+
+        $this->protections->recordPassFailed($id, 'La source a cessé de répondre.', 7);
+        $this->assertSame('La source a cessé de répondre.', $this->protections->findById($id)?->lastError);
     }
 
     /** A new destination has copied nothing yet: the old one's failures are not its own. */
