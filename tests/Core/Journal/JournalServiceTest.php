@@ -233,4 +233,69 @@ class JournalServiceTest extends TestCase
         $context = $this->pdo->query("SELECT context FROM event_log WHERE event_type = 'throwing_context'")->fetchColumn();
         $this->assertSame(['context_unencodable' => true], json_decode((string) $context, true));
     }
+
+    public function testTheSinkRedactsTheDescriptionAndTheFreeTextFieldsOnly(): void
+    {
+        $failure = new \PDOException(
+            "SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry 'jean@example.be' for key 'uniq'"
+        );
+
+        $this->service->log(
+            'core',
+            'redacted_line',
+            'error',
+            'Échec : ' . $failure->getMessage(),
+            [
+                'error' => $failure->getMessage(),
+                'error_detail' => '{"error":{"code":"invalid_api_key","key":"sk-proj-abcdefghij1234"}}',
+                'error_code' => 401,
+                'mailbox_address' => 'boite@unite.be',
+                'sha256' => str_repeat('0f', 32),
+                'url' => 'https://example.be/?token=keep',
+            ]
+        );
+
+        $row = $this->pdo->query("SELECT description, context FROM event_log WHERE event_type = 'redacted_line'")
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertSame(
+            "Échec : SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry '[valeur]' for key 'uniq'",
+            $row['description']
+        );
+        $this->assertEquals(
+            [
+                'error' => "SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry '[valeur]' "
+                    . "for key 'uniq'",
+                'error_detail' => '{"error":{"code":"invalid_api_key","key":"[secret]"}}',
+                'error_code' => 401,
+                // Not free text: what these keys hold is decided by the call
+                // site, and a hash or the mailbox's address (SECURITY.md §11)
+                // stays readable.
+                'mailbox_address' => 'boite@unite.be',
+                'sha256' => str_repeat('0f', 32),
+                'url' => 'https://example.be/?token=keep',
+            ],
+            json_decode((string) $row['context'], true)
+        );
+    }
+
+    public function testDeduplicationComparesTheRedactedDescription(): void
+    {
+        $description = 'Clé refusée : sk-proj-abcdefghij1234';
+        $this->service->log('core', 'dedup_redacted', 'warning', $description);
+
+        $this->assertTrue($this->service->hasEventWithDescription('core', 'dedup_redacted', $description));
+        $stored = $this->pdo->query("SELECT description FROM event_log WHERE event_type = 'dedup_redacted'")
+            ->fetchColumn();
+        $this->assertSame('Clé refusée : [secret]', $stored);
+    }
+
+    public function testANonUtf8ExceptionMessageIsStillWritten(): void
+    {
+        $this->service->log('core', 'latin1_error', 'error', "Relais : r\xE9ponse", ['error' => "Bo\xEEte pleine"]);
+
+        $row = $this->pdo->query("SELECT description, context FROM event_log WHERE event_type = 'latin1_error'")
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertTrue(mb_check_encoding((string) $row['description'], 'UTF-8'));
+        $this->assertStringStartsWith('Bo', (string) json_decode((string) $row['context'], true)['error']);
+    }
 }
