@@ -53,8 +53,8 @@ jour, catégorie par catégorie, avec la finalité et la durée de chacun.
 La ligne « Dernière mise à jour » donne la date de la version affichée :
 le jour où ce texte a été publié pour la première fois. Chaque
 changement du texte crée une nouvelle version, et les précédentes
-restent consultables à leur propre adresse — celle qu'indique, par
-exemple, votre copie de données. Une ancienne version le signale en
+restent consultables à leur propre adresse tant qu'elles sont
+conservées — celle qu'indique, par exemple, votre copie de données. Une ancienne version le signale en
 haut de page, avec un lien vers la version actuelle. Le contenu est
 sous la responsabilité du Staff d'Unité, qui peut utiliser le texte de
 référence fourni avec le site ou l'adapter à la situation de l'unité.

@@ -127,7 +127,8 @@ test.describe('Document reader', () => {
         ]);
         await notice.waitForLoadState('load');
 
-        await expect(notice).toHaveURL(/\/rgpd$/);
+        // The version the box carries, not whatever /rgpd shows by then.
+        await expect(notice).toHaveURL(/\/rgpd\/[0-9a-f]{12}$/);
         await expect(page).toHaveURL(/\/login$/);
         await expect(magicLinkTab.getByLabel('Adresse email')).toHaveValue('famille.dupont@example.test');
         await notice.close();

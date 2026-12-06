@@ -121,15 +121,23 @@ class LoginPageTest extends TestCase
             'policy_version' => 'abcdef012345',
         ]);
 
-        $this->assertSame(3, substr_count($html, 'J\'ai pris connaissance de la <a href="/rgpd"'));
         $this->assertSame(3, substr_count($html, 'value="abcdef012345"'));
         $this->assertStringNotContainsString('J\'accepte', $html);
+        // The link opens the version the box carries, not whatever /rgpd
+        // shows by the time it is opened (review of #1708) — still in the
+        // document reader of the installed app.
+        $this->assertSame(3, substr_count(
+            $html,
+            'J\'ai pris connaissance de la <a href="/rgpd/abcdef012345" target="_blank" rel="noopener" '
+                . 'data-document-reader="Protection des données">'
+        ));
 
         $withoutVersion = $this->twig->render('auth/login.html.twig', [
             'csrf_token' => 'test_token',
             'default_login_method' => 'magic-link',
         ]);
         $this->assertSame(3, preg_match_all('/id="policy-acknowledged-checkbox-[a-z-]+" value="1"/', $withoutVersion));
+        $this->assertSame(3, substr_count($withoutVersion, 'J\'ai pris connaissance de la <a href="/rgpd" '));
     }
 
     public function testPasswordTabIsPreselectedWhenDefaultLoginMethodIsPassword(): void

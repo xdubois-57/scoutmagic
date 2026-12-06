@@ -108,47 +108,107 @@ class PolicyAcknowledgementRepository
      * their years, or by a confirmed address added to their record (status
      * `valid`, the addresses the member's page reads too).
      *
+     * **The current year is $currentYearId**, the public year the caller
+     * resolved (Core\ScoutYear\ScoutYearResolver::getCurrentPublicYear()),
+     * never `scout_years.is_current`: ScoutYearService::ensureYear() writes
+     * 1 there on every row and nothing clears it, so it would keep every
+     * former member's address exempt for ever.
+     *
      * Selected first, then deleted by id: one statement that deleted from
      * this table while reading it to find each address's latest row is
-     * what MySQL refuses (error 1093).
+     * what MySQL refuses (error 1093). The two reasons are selected apart,
+     * because only one of them can change meanwhile:
+     *
+     * - a row that has a newer row for its address stays superseded — rows
+     *   are only ever added — so it is deleted by id alone;
+     * - an address's latest row that no current member was attached to may
+     *   become attached between the select and the delete (a member
+     *   confirms that address), so its delete re-checks the attachment in
+     *   the same statement, which reads only the member tables.
      *
      * @return int rows deleted
      */
-    public function purgeOlderThan(\DateTimeImmutable $before): int
+    public function purgeOlderThan(\DateTimeImmutable $before, int $currentYearId): int
+    {
+        ['superseded' => $superseded, 'unattached' => $unattached] = $this->purgeCandidates($before, $currentYearId);
+
+        $deleted = 0;
+        foreach (array_chunk($superseded, self::PURGE_BATCH) as $chunk) {
+            $delete = $this->pdo->prepare(
+                'DELETE FROM privacy_policy_acknowledgements WHERE id IN (' . self::placeholders($chunk) . ')'
+            );
+            $delete->execute($chunk);
+            $deleted += $delete->rowCount();
+        }
+        foreach (array_chunk($unattached, self::PURGE_BATCH) as $chunk) {
+            $delete = $this->pdo->prepare(
+                'DELETE FROM privacy_policy_acknowledgements
+                 WHERE id IN (' . self::placeholders($chunk) . ')
+                   AND NOT ' . self::attachedToACurrentMember('privacy_policy_acknowledgements')
+            );
+            $delete->execute([...$chunk, $currentYearId, $currentYearId, 'valid']);
+            $deleted += $delete->rowCount();
+        }
+
+        return $deleted;
+    }
+
+    /**
+     * The rows {@see purgeOlderThan()} would delete, by reason. Its own
+     * step so a test can attach an address between this select and the
+     * deletes, as a concurrent request would.
+     *
+     * @return array{superseded: list<int>, unattached: list<int>}
+     */
+    protected function purgeCandidates(\DateTimeImmutable $before, int $currentYearId): array
     {
         $statement = $this->pdo->prepare(
-            'SELECT a.id FROM privacy_policy_acknowledgements a
+            'SELECT a.id,
+                    EXISTS (SELECT 1 FROM privacy_policy_acknowledgements b
+                            WHERE b.email_blind_index = a.email_blind_index
+                              AND (b.acknowledged_at > a.acknowledged_at
+                                   OR (b.acknowledged_at = a.acknowledged_at AND b.id > a.id))) AS superseded
+             FROM privacy_policy_acknowledgements a
              WHERE a.acknowledged_at < ?
                AND (
                    EXISTS (SELECT 1 FROM privacy_policy_acknowledgements b
                            WHERE b.email_blind_index = a.email_blind_index
                              AND (b.acknowledged_at > a.acknowledged_at
                                   OR (b.acknowledged_at = a.acknowledged_at AND b.id > a.id)))
-                   OR NOT (
-                       EXISTS (SELECT 1 FROM member_years my
-                               JOIN scout_years sy ON sy.id = my.scout_year_id AND sy.is_current = 1
-                               WHERE my.email_blind_index = a.email_blind_index)
-                       OR EXISTS (SELECT 1 FROM member_emails me
-                                  JOIN member_years my2 ON my2.member_id = me.member_id
-                                  JOIN scout_years sy2 ON sy2.id = my2.scout_year_id AND sy2.is_current = 1
-                                  WHERE me.email_blind_index = a.email_blind_index
-                                    AND me.status = ?)
-                   )
+                   OR NOT ' . self::attachedToACurrentMember('a') . '
                )'
         );
-        $statement->execute([$before->format('Y-m-d H:i:s'), 'valid']);
-        $ids = array_map('intval', $statement->fetchAll(\PDO::FETCH_COLUMN));
+        $statement->execute([$before->format('Y-m-d H:i:s'), $currentYearId, $currentYearId, 'valid']);
 
-        $deleted = 0;
-        foreach (array_chunk($ids, self::PURGE_BATCH) as $chunk) {
-            $delete = $this->pdo->prepare(
-                'DELETE FROM privacy_policy_acknowledgements WHERE id IN ('
-                    . implode(',', array_fill(0, count($chunk), '?')) . ')'
-            );
-            $delete->execute($chunk);
-            $deleted += $delete->rowCount();
+        $candidates = ['superseded' => [], 'unattached' => []];
+        foreach ($statement->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $candidates[(int) $row['superseded'] === 1 ? 'superseded' : 'unattached'][] = (int) $row['id'];
         }
 
-        return $deleted;
+        return $candidates;
+    }
+
+    /**
+     * Whether a member of the current year (first parameter, twice) is
+     * attached to the address of the row $alias names: by the address of
+     * their year, or by a confirmed address of their record (third
+     * parameter, the status). Reads no row of this table, so a DELETE on it
+     * may use it.
+     */
+    private static function attachedToACurrentMember(string $alias): string
+    {
+        return '(EXISTS (SELECT 1 FROM member_years my
+                         WHERE my.scout_year_id = ?
+                           AND my.email_blind_index = ' . $alias . '.email_blind_index)
+                 OR EXISTS (SELECT 1 FROM member_emails me
+                            JOIN member_years my2 ON my2.member_id = me.member_id AND my2.scout_year_id = ?
+                            WHERE me.email_blind_index = ' . $alias . '.email_blind_index
+                              AND me.status = ?))';
+    }
+
+    /** @param list<int> $ids */
+    private static function placeholders(array $ids): string
+    {
+        return implode(',', array_fill(0, count($ids), '?'));
     }
 }

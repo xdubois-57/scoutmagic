@@ -157,7 +157,10 @@ class RgpdPageTest extends TestCase
         $body = $this->makeController('default', $realRgpdContentService)->rgpd(self::get('/rgpd'), [])->getBody();
 
         $this->assertStringContainsString('href="/cookies"', $body);
-        $this->assertStringContainsString('Les versions précédentes restent consultables.', $body);
+        $this->assertStringContainsString(
+            'Les versions précédentes restent consultables tant qu\'elles sont conservées.',
+            $body
+        );
     }
 
     /** The date shown is the version's — the day the text was first read — not the deployment's nor today's. */
@@ -315,6 +318,53 @@ class RgpdPageTest extends TestCase
         $this->assertStringContainsString('01/01/2026 10:30', $response->getBody());
         $this->assertStringNotContainsString('n\'est plus celle en vigueur', $response->getBody());
         $this->assertStringNotContainsString('n\'est plus celle en vigueur', $this->makeController('default')->rgpd(self::get('/rgpd'), [])->getBody());
+    }
+
+    /**
+     * Serving an archive archives nothing (review of #1708): whether it is
+     * still in force is decided on the hash of the live text, so a text in
+     * force that was never read yet is not written on the way — a database
+     * that refuses that write must not keep the archive from being read.
+     */
+    public function testAnArchiveIsServedWithoutArchivingTheTextInForce(): void
+    {
+        $old = $this->archive('<p>Ancienne politique</p>', '2025-03-04 08:15:00');
+
+        $response = $this->makeController('default')->rgpdVersion(
+            self::get('/rgpd/' . $old->version),
+            ['version' => $old->version]
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('Cette version n\'est plus celle en vigueur.', $response->getBody());
+        $this->assertSame(1, $this->versionCount(), 'The text in force is archived by its own reading, not here.');
+        $this->assertSame([], $this->journal);
+    }
+
+    /**
+     * A text the unit wrote without the « Dernière mise à jour » placeholder
+     * still shows the date of its version, on a line of its own — on /rgpd
+     * and at its address —, and the text itself (so its hash) is unchanged.
+     * A text that carries the placeholder gets no second date.
+     */
+    public function testATextWithoutTheDatePlaceholderStillShowsItsDate(): void
+    {
+        $bare = $this->archive('<p>Notre politique</p>', '2025-03-04 08:15:00');
+        $this->editableService->set('rgpd.text', '<p>Notre politique</p>', 'rich_text', 1);
+
+        $page = $this->makeController('custom')->rgpd(self::get('/rgpd'), [])->getBody();
+        $archive = $this->makeController('custom')->rgpdVersion(
+            self::get('/rgpd/' . $bare->version),
+            ['version' => $bare->version]
+        )->getBody();
+
+        $this->assertSame(1, $this->versionCount(), 'The bare text was found, not archived again.');
+        $this->assertStringContainsString('Dernière mise à jour : 04/03/2025 08:15', $page);
+        $this->assertStringContainsString('Dernière mise à jour : 04/03/2025 08:15', $archive);
+        $this->assertStringNotContainsString(
+            'data-policy-date',
+            $this->makeController('default')->rgpd(self::get('/rgpd'), [])->getBody()
+        );
     }
 
     /**

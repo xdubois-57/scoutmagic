@@ -40,6 +40,8 @@ class RgpdConfigControllerAvailabilityTest extends TestCase
 
         $settingService = $this->createStub(SettingService::class);
         $settingService->method('get')->willReturn('default');
+        // save() writes the mode and the text as one transaction.
+        $settingService->method('transactionally')->willReturnCallback(static fn (callable $writes): mixed => $writes());
 
         $editableContentService = $this->createStub(EditableContentService::class);
         $editableContentService->method('get')->willReturn('');

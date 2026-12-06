@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Core\Privacy;
 
 use Core\Config\AppClock;
+use Core\Config\SettingException;
 use Core\Config\SettingService;
 use Core\Journal\JournalService;
 use Core\Privacy\Policy\PolicyAcknowledgementRepository;
@@ -21,9 +22,12 @@ use Core\View\RgpdContentService;
  * The privacy policy in force, its archived versions and the record of who
  * took note of which (chantier RGPD #1672, IT-06).
  *
- * **One reading of the text in force**: {@see currentHtml()}. The page
- * `/rgpd`, the configuration page, the rental request and the login form
- * all go through it, so they cannot disagree on what is published.
+ * **One reading of the text in force**: {@see source()}, behind
+ * {@see currentHtml()} and {@see current()}. The page `/rgpd`, the
+ * configuration page, the rental request and the login form all go through
+ * it, so they cannot disagree on what is published. `currentHtml()` only
+ * reads — the configuration page's preview archives nothing —; `current()`
+ * is the read that archives.
  *
  * **Archived on read** ({@see current()}): the text reaches the site
  * through several doors — the live notice, which changes the moment a
@@ -49,6 +53,14 @@ class PrivacyPolicyService
      * how old an uncited version must be before it goes.
      */
     public const RETENTION_YEARS = 3;
+
+    /**
+     * The version {@see current()} last found in force, kept as a setting so
+     * the daily purge — which cannot render the live notice the way a page
+     * does — never deletes it, even when an older text came back into force
+     * and it is not the version archived last. Written only when it changes.
+     */
+    public const IN_FORCE_SETTING = 'privacy_policy_version_in_force';
 
     /** The current version, once per request: read, archived if need be. */
     private ?PrivacyPolicyVersion $current = null;
@@ -85,9 +97,28 @@ class PrivacyPolicyService
             return $this->current;
         }
 
+        return $this->current = $this->inForce($this->archived($source, $hash));
+    }
+
+    /**
+     * Whether $version is the text in force — compared on the hash of the
+     * live text, so serving an archive never has to archive anything.
+     */
+    public function isInForce(PrivacyPolicyVersion $version): bool
+    {
+        return hash_equals($version->textHash, PrivacyPolicyVersion::hashOf($this->source()['html']));
+    }
+
+    /**
+     * The archived row of this text, inserted first if there is none.
+     *
+     * @param array{html: string, origin: string} $source
+     */
+    private function archived(array $source, string $hash): PrivacyPolicyVersion
+    {
         $existing = $this->versions->findByHash($hash);
         if ($existing !== null) {
-            return $this->current = $existing;
+            return $existing;
         }
 
         $author = $source['origin'] === PrivacyPolicyVersion::ORIGIN_NOTICE
@@ -110,22 +141,52 @@ class PrivacyPolicyService
 
         if (!$inserted) {
             // Another request archived the same text first: its row wins.
-            $winner = $this->versions->findByHash($hash)
+            return $this->versions->findByHash($hash)
                 ?? throw new \RuntimeException('A privacy policy version collides with another text.');
-
-            return $this->current = $winner;
         }
 
-        $this->journal?->log(
-            'core',
-            'privacy_policy_version_created',
-            'info',
-            'Nouvelle version de la politique de protection des données archivée.',
-            ['version' => $candidate->version, 'origin' => $source['origin']],
-            $candidate->createdByUserAccountId
-        );
+        // The version is committed: a journal that cannot be written must
+        // not take the page and the sign-in down with it. The line is
+        // then missing, and the PHP error log says so.
+        try {
+            $this->journal?->log(
+                'core',
+                'privacy_policy_version_created',
+                'info',
+                'Nouvelle version de la politique de protection des données archivée.',
+                ['version' => $candidate->version, 'origin' => $source['origin']],
+                $candidate->createdByUserAccountId
+            );
+        } catch (\Throwable $e) {
+            error_log(
+                'ScoutMagic: privacy policy version ' . $candidate->version
+                    . ' archived without its journal line (' . $e::class . ').'
+            );
+        }
 
-        return $this->current = $candidate;
+        return $candidate;
+    }
+
+    /**
+     * Remember $version as the one in force ({@see IN_FORCE_SETTING}),
+     * at best: a failure leaves the purge protecting the version archived
+     * last only, as it would anyway.
+     */
+    private function inForce(PrivacyPolicyVersion $version): PrivacyPolicyVersion
+    {
+        try {
+            if ((string) $this->settings->get(self::IN_FORCE_SETTING, null, '') !== $version->version) {
+                $this->settings->setInternal(self::IN_FORCE_SETTING, $version->version);
+            }
+        } catch (SettingException) {
+            // Not declared by this composition root (public/index.php
+            // declares it): nothing is kept, and the purge protects the
+            // version archived last only.
+        } catch (\Throwable $e) {
+            error_log('ScoutMagic: the privacy policy version in force could not be recorded (' . $e::class . ').');
+        }
+
+        return $version;
     }
 
     /** An archived version, or null — unknown, or not a version name at all. */

@@ -794,6 +794,60 @@ class RentalRequestControllerTest extends TestCase
         $this->assertSame(RentalBookingService::hashAcceptedText(self::PRIVACY_POLICY), $booking->privacyHash);
     }
 
+    /**
+     * The form links to the version of the policy it shows and carries it
+     * back (review of #1708): the box points at a text that cannot change
+     * under the renter's eyes.
+     */
+    public function testTheFormLinksToAndCarriesThePrivacyVersionItShows(): void
+    {
+        $this->createAsset();
+
+        $form = $this->renderForm();
+
+        $version = (string) $this->pdo->query('SELECT version FROM privacy_policy_versions')->fetchColumn();
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{12}$/', $version);
+        $this->assertStringContainsString('name="privacy_version" value="' . $version . '"', $form);
+        $this->assertStringContainsString(
+            '<a href="/rgpd/' . $version . '" target="_blank" rel="noopener" data-document-reader="Protection des données">',
+            $form
+        );
+    }
+
+    /**
+     * A policy replaced while the form was open: the booking cites the
+     * version the form showed, text and hash, as the sign-in box does — and
+     * refuses nothing, since taking note is not agreeing. A value that names
+     * no archived version records the version in force.
+     */
+    public function testTheBookingCitesThePrivacyVersionTheFormShowed(): void
+    {
+        $this->createAsset();
+        $shown = \Core\Privacy\Policy\PrivacyPolicyVersion::of(
+            '<p>La politique d\'avant.</p>',
+            new \DateTimeImmutable('2025-01-01 10:00:00')
+        );
+        (new \Core\Privacy\Policy\PrivacyPolicyVersionRepository($this->pdo))->insert($shown);
+
+        $this->submit($this->validBody(['privacy_version' => $shown->version]));
+        $this->submit($this->validBody([
+            'privacy_version' => 'ffffffffffff',
+            'arrival' => $this->arrival(60),
+            'departure' => $this->departure(63),
+        ]));
+
+        $first = $this->bookingRepository->findById(1);
+        $second = $this->bookingRepository->findById(2);
+        $this->assertNotNull($first);
+        $this->assertNotNull($second);
+        $this->assertSame([$shown->version, $shown->textHash], [$first->privacyVersion, $first->privacyHash]);
+        $inForce = \Core\Privacy\Policy\PrivacyPolicyVersion::hashOf(self::PRIVACY_POLICY);
+        $this->assertSame(
+            [\Core\Privacy\Policy\PrivacyPolicyVersion::versionOf($inForce), $inForce],
+            [$second->privacyVersion, $second->privacyHash]
+        );
+    }
+
     private const PRIVACY_POLICY = '<p>La politique de protection des données de l\'unité. '
         . '<span id="rgpd-last-updated">Date de publication</span></p>';
 

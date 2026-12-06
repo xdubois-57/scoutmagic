@@ -78,9 +78,25 @@ final class PrivacyPolicyVersion
     {
         return str_replace(
             PrivacyNotice::LAST_UPDATED_PLACEHOLDER,
-            '<span id="rgpd-last-updated">' . $this->createdAt->setTimezone(AppClock::zone())->format('d/m/Y H:i')
-                . '</span>',
+            '<span id="rgpd-last-updated">' . $this->displayDate() . '</span>',
             $this->bodyHtml
         );
+    }
+
+    /**
+     * Whether the text carries the date placeholder. A text the unit wrote
+     * may not: the page then shows the version's date on its own line,
+     * since it is that version's only date (the text itself is unchanged,
+     * and so is its hash).
+     */
+    public function carriesItsDate(): bool
+    {
+        return str_contains($this->bodyHtml, PrivacyNotice::LAST_UPDATED_PLACEHOLDER);
+    }
+
+    /** The version's date as the page shows it. */
+    public function displayDate(): string
+    {
+        return $this->createdAt->setTimezone(AppClock::zone())->format('d/m/Y H:i');
     }
 }

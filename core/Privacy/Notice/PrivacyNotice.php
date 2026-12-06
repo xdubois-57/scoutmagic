@@ -351,7 +351,8 @@ final class PrivacyNotice
             . '<a href="' . self::e(self::documentationUrl($this->version)) . '" target="_blank" rel="noopener">'
             . 'la documentation de ScoutMagic sur la protection des données</a>. Ce document décrit le logiciel, '
             . 'pas ce site : seuls les modules et les prestataires cités plus haut y sont utilisés. Cette page est '
-            . 'mise à jour quand nos pratiques changent. Les versions précédentes restent consultables.</p>';
+            . 'mise à jour quand nos pratiques changent. Les versions précédentes restent consultables tant '
+            . 'qu\'elles sont conservées.</p>';
     }
 
     private function contactLink(): string

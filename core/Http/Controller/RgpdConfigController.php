@@ -119,12 +119,15 @@ class RgpdConfigController extends AbstractController
             return $this->json(['success' => false, 'error' => 'Non authentifié.'], 403);
         }
 
-        // Save mode and prompt
-        $this->settingService->setInternal('rgpd_generation_mode', $mode);
-        $this->settingService->setInternal('rgpd_custom_prompt', $prompt);
+        // Mode, prompt and text in one transaction (chantier RGPD, IT-06):
+        // a page reading between two of these writes would read a new mode
+        // over the old text, and archive that pair as a version of its own.
+        $stored = $this->settingService->transactionally(function () use ($mode, $prompt, $content, $userId): string {
+            $this->settingService->setInternal('rgpd_generation_mode', $mode);
+            $this->settingService->setInternal('rgpd_custom_prompt', $prompt);
 
-        // Save content
-        $stored = $this->editableContentService->set('rgpd.text', $content, 'rich_text', $userId);
+            return $this->editableContentService->set('rgpd.text', $content, 'rich_text', $userId);
+        });
 
         $this->journalService->log(
             'core',

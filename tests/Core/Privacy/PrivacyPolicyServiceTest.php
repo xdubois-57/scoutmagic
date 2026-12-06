@@ -9,7 +9,9 @@ declare(strict_types=1);
 namespace Tests\Core\Privacy;
 
 use Core\Config\AppClock;
+use Core\Config\SettingRepository;
 use Core\Config\SettingService;
+use Core\Journal\JournalService;
 use Core\Privacy\Policy\PolicyAcknowledgementRepository;
 use Core\Privacy\Policy\PrivacyPolicyVersion;
 use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
@@ -119,10 +121,63 @@ final class PrivacyPolicyServiceTest extends TestCase
         $this->assertSame($service->current(), $service->current());
     }
 
-    private function service(?PrivacyPolicyVersionRepository $versions = null): PrivacyPolicyService
+    /**
+     * A journal that cannot be written after the version is committed
+     * (review of #1708) must not take the page and the sign-in down: the
+     * version is served, the box records it, and the next read finds it.
+     */
+    public function testAJournalThatCannotBeWrittenLeavesTheVersionServed(): void
     {
-        $settings = $this->createStub(SettingService::class);
-        $settings->method('get')->willReturn('default');
+        $journal = $this->createStub(JournalService::class);
+        $journal->method('log')->willThrowException(new \PDOException('event_log is gone'));
+        $service = $this->service(journal: $journal);
+        $log = (string) tempnam(sys_get_temp_dir(), 'policy-log');
+        $previous = ini_set('error_log', $log);
+        try {
+            $current = $service->current();
+            $service->acknowledge(null, 'parent@example.org', null);
+        } finally {
+            ini_set('error_log', (string) $previous);
+        }
+
+        $this->assertStringContainsString(
+            'privacy policy version ' . $current->version . ' archived without its journal line',
+            (string) file_get_contents($log)
+        );
+        @unlink($log);
+        $this->assertNotNull($this->versions->find($current->version));
+        $this->assertSame(1, $this->acknowledgementCount());
+        $this->assertSame($current->version, $this->service()->current()->version);
+    }
+
+    /**
+     * The version in force is remembered for the daily purge, which cannot
+     * render the live notice: the version found, an older one that came back
+     * into force included — it is then not the version archived last.
+     */
+    public function testTheVersionInForceIsRememberedForThePurge(): void
+    {
+        $settings = new SettingService(new SettingRepository($this->pdo));
+        $settings->register(PrivacyPolicyService::IN_FORCE_SETTING, '', 'text', 'x', 'x', null, '^[0-9a-f]{12}$', null, false);
+        $back = PrivacyPolicyVersion::of(self::NOTICE, new \DateTimeImmutable('2020-01-01', AppClock::zone()));
+        $this->versions->insert($back);
+        $this->versions->insert(PrivacyPolicyVersion::of('<p>Entre-temps</p>', new \DateTimeImmutable('2021-01-01', AppClock::zone())));
+
+        $this->service(settings: $settings)->current();
+
+        $settings->clearCache();
+        $this->assertSame($back->version, $settings->get(PrivacyPolicyService::IN_FORCE_SETTING));
+    }
+
+    private function service(
+        ?PrivacyPolicyVersionRepository $versions = null,
+        ?JournalService $journal = null,
+        ?SettingService $settings = null
+    ): PrivacyPolicyService {
+        if ($settings === null) {
+            $settings = $this->createStub(SettingService::class);
+            $settings->method('get')->willReturn('default');
+        }
         $content = $this->createStub(RgpdContentService::class);
         $content->method('getDefaultContent')->willReturn(self::NOTICE);
 
@@ -131,7 +186,8 @@ final class PrivacyPolicyServiceTest extends TestCase
             new EditableContentService(new EditableContentRepository($this->pdo)),
             $content,
             $versions ?? $this->versions,
-            new PolicyAcknowledgementRepository($this->pdo, $this->encryption)
+            new PolicyAcknowledgementRepository($this->pdo, $this->encryption),
+            $journal
         );
     }
 

@@ -121,6 +121,31 @@ class SettingService
     }
 
     /**
+     * Run $writes as one transaction on the settings' connection — settings
+     * together with another table on that same connection, such as a mode
+     * and the text it selects (Core\Privacy\PrivacyPolicyService reads the
+     * pair, and must never see one without the other). A caller's own
+     * transaction stays its own. The cache is cleared either way.
+     *
+     * @template T
+     * @param callable(): T $writes
+     * @return T
+     */
+    public function transactionally(callable $writes): mixed
+    {
+        $result = null;
+        try {
+            $this->repository->transactionally(function () use ($writes, &$result): void {
+                $result = $writes();
+            });
+        } finally {
+            $this->clearCache();
+        }
+
+        return $result;
+    }
+
+    /**
      * The checks `set()` makes, without the write — so a batch can make
      * all of them before it writes any of it.
      *

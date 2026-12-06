@@ -286,7 +286,10 @@ final class PrivacyNoticeTest extends TestCase
         $html = $this->notice([], [])->render();
 
         $this->assertStringContainsString(PrivacyNotice::LAST_UPDATED_PLACEHOLDER, $html);
-        $this->assertStringContainsString('Les versions précédentes restent consultables.', self::plainText($html));
+        $this->assertStringContainsString(
+            'Les versions précédentes restent consultables tant qu\'elles sont conservées.',
+            self::plainText($html)
+        );
         $this->assertDoesNotMatchRegularExpression('#\d{2}/\d{2}/\d{4}#', $html, 'No date of its own.');
     }
 

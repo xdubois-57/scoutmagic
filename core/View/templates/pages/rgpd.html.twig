@@ -23,6 +23,11 @@
        application (issue #1431) — this block and nothing else of the page. #}
     <div data-document-reader-content data-document-reader-title="Protection des données"
          {% if policy_version|default(null) %}data-policy-version="{{ policy_version }}"{% endif %}>
+        {# A text without the date placeholder (one the unit wrote) still
+           says which version it is: its date, on a line of its own. #}
+        {% if policy_date|default(null) %}
+            <p class="text-body-secondary" data-policy-date><em>Dernière mise à jour : {{ policy_date }}</em></p>
+        {% endif %}
         <div class="rich-text">{{ rgpd_content|raw }}</div>
     </div>
 {% endblock %}

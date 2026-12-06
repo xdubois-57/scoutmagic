@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Tests\Core\Privacy;
 
 use Core\Config\AppClock;
+use Core\Config\ScoutYearService;
 use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\Database\Connection;
@@ -23,6 +24,7 @@ use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
 use Core\Privacy\PrivacyPolicyService;
 use Core\Privacy\Task\PurgePolicyAcknowledgementsHandler;
 use Core\Scheduler\TaskContext;
+use Core\ScoutYear\ScoutYearResolver;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
 use Core\View\EditableContentRepository;
@@ -191,7 +193,7 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
         }
         $acks->record(null, 'renter@example.org', $version, new \DateTimeImmutable('2026-06-01 10:00:00'));
 
-        $deleted = $acks->purgeOlderThan(new \DateTimeImmutable('2023-12-06 00:00:00'));
+        $deleted = $acks->purgeOlderThan(new \DateTimeImmutable('2023-12-06 00:00:00'), $current);
 
         $this->assertSame(8, $deleted);
         $latest = $acks->latestForAddresses([
@@ -203,6 +205,76 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
         $this->assertArrayNotHasKey('former@example.org', $latest, 'A member of a past year only: the row goes.');
         $this->assertArrayNotHasKey('pending@example.org', $latest, 'An address never confirmed is not attached.');
         $this->assertSame(3, $this->rows('privacy_policy_acknowledgements'));
+    }
+
+    /**
+     * Years made the way the site makes them (review of #1708):
+     * ScoutYearService::ensureYear() writes `is_current = 1` on every one
+     * and nothing clears it. The daily task asks the public year instead —
+     * `current_scout_year_id`, as every page does —, so a former member's
+     * address loses its exemption while the current member's keeps it.
+     */
+    public function testTheDailyTaskExemptsOnlyMembersOfThePublicYear(): void
+    {
+        $years = new ScoutYearService($this->pdo);
+        $past = $years->ensureYear('2022-2023');
+        $current = $years->ensureYear('2026-2027');
+        $this->assertSame(2, $this->countWhere('scout_years', 'is_current = 1'), 'The flag the purge must not read.');
+        $settings = new SettingService(new SettingRepository($this->pdo));
+        $settings->register(ScoutYearResolver::SETTING_PUBLIC_YEAR, '0', 'number', 'x', 'x', null, '^[0-9]+$', null, false);
+        $settings->setInternal(ScoutYearResolver::SETTING_PUBLIC_YEAR, (string) $current);
+        $this->memberYear($current, 'member@example.org');
+        $this->memberYear($past, 'former@example.org');
+        $version = $this->archive('<p>Texte</p>', '2020-01-01 00:00:00');
+        $acks = $this->acknowledgements();
+        $acks->record(null, 'member@example.org', $version, new \DateTimeImmutable('2021-03-01 10:00:00'));
+        $acks->record(null, 'former@example.org', $version, new \DateTimeImmutable('2021-03-01 10:00:00'));
+
+        (new PurgePolicyAcknowledgementsHandler())->handle([], $this->context(withRental: false, settings: $settings));
+
+        $this->assertSame(
+            ['member@example.org'],
+            array_keys($acks->latestForAddresses(['member@example.org', 'former@example.org']))
+        );
+    }
+
+    /**
+     * An address a current member attaches between the purge's select and
+     * its delete (review of #1708) — they confirm it as a second address —
+     * keeps its latest row: the delete re-checks the attachment. The rows
+     * that a newer one superseded still go.
+     */
+    public function testAnAddressAttachedDuringThePurgeKeepsItsLatestRow(): void
+    {
+        $version = $this->archive('<p>Texte</p>', '2020-01-01 00:00:00');
+        $current = $this->scoutYear('2026-2027', true);
+        $member = $this->memberYear($current, null);
+        $acks = $this->acknowledgements();
+        $acks->record(null, 'late@example.org', $version, new \DateTimeImmutable('2021-03-01 10:00:00'));
+        $acks->record(null, 'late@example.org', $version, new \DateTimeImmutable('2022-03-01 10:00:00'));
+        $purge = new class ($this->pdo, $this->encryption, function () use ($member): void {
+            $this->memberEmail($member, 'late@example.org', 'valid');
+        }) extends PolicyAcknowledgementRepository {
+            public function __construct(\PDO $pdo, EncryptionService $encryption, private readonly \Closure $meanwhile)
+            {
+                parent::__construct($pdo, $encryption);
+            }
+
+            protected function purgeCandidates(\DateTimeImmutable $before, int $currentYearId): array
+            {
+                $candidates = parent::purgeCandidates($before, $currentYearId);
+                ($this->meanwhile)();
+
+                return $candidates;
+            }
+        };
+
+        $this->assertSame(1, $purge->purgeOlderThan(new \DateTimeImmutable('2023-12-06 00:00:00'), $current));
+        $this->assertSame(
+            '2022-03-01 10:00:00',
+            $acks->latestForAddresses(['late@example.org'])['late@example.org']['acknowledged_at']->format('Y-m-d H:i:s')
+        );
+        $this->assertSame(1, $this->rows('privacy_policy_acknowledgements'));
     }
 
     public function testAVersionGoesOnlyWhenOldAndCitedByNothing(): void
@@ -231,7 +303,52 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
 
         $this->assertSame(1, $versions->deleteUncited(new \DateTimeImmutable('2023-12-06 00:00:00'), []));
         $this->assertNull($versions->find($older));
-        $this->assertSame($last, $versions->latestVersion());
+        $this->assertSame([$last], $versions->latestVersions());
+    }
+
+    /**
+     * `created_at` keeps the second only (review of #1708): two versions
+     * archived within it cannot be ordered by anything stored — never by
+     * their hash —, so both are kept as « the last ».
+     */
+    public function testVersionsArchivedInTheSameSecondAreAllKeptAsTheLast(): void
+    {
+        $versions = new PrivacyPolicyVersionRepository($this->pdo);
+        $older = $this->archive('<p>Avant</p>', '2019-01-01 00:00:00');
+        $tied = [
+            $this->archive('<p>Première</p>', '2020-01-01 00:00:00'),
+            $this->archive('<p>Seconde</p>', '2020-01-01 00:00:00'),
+        ];
+        sort($tied);
+
+        $this->assertSame(1, $versions->deleteUncited(new \DateTimeImmutable('2023-12-06 00:00:00'), []));
+        $this->assertNull($versions->find($older));
+        $kept = $versions->latestVersions();
+        sort($kept);
+        $this->assertSame($tied, $kept);
+        $this->assertSame(2, $this->rows('privacy_policy_versions'));
+    }
+
+    /**
+     * A magic link still able to open a session carries the version its box
+     * ticked, recorded when the session opens (review of #1708): that
+     * version stays. A link expired or already collected protects nothing.
+     */
+    public function testAVersionAWaitingMagicLinkCarriesIsKept(): void
+    {
+        $versions = new PrivacyPolicyVersionRepository($this->pdo);
+        $waiting = $this->archive('<p>Lien en attente</p>', '2019-01-01 00:00:00');
+        $expired = $this->archive('<p>Lien expiré</p>', '2019-02-01 00:00:00');
+        $collected = $this->archive('<p>Lien utilisé</p>', '2019-03-01 00:00:00');
+        $this->archive('<p>En vigueur</p>', '2020-01-01 00:00:00');
+        $this->magicLink($waiting, '+10 minutes', false);
+        $this->magicLink($expired, '-10 minutes', false);
+        $this->magicLink($collected, '+10 minutes', true);
+
+        $this->assertSame(2, $versions->deleteUncited(new \DateTimeImmutable('2023-12-06 00:00:00'), []));
+        $this->assertNotNull($versions->find($waiting));
+        $this->assertNull($versions->find($expired));
+        $this->assertNull($versions->find($collected));
     }
 
     /**
@@ -280,6 +397,28 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
         $this->assertSame(2, $this->rows('privacy_policy_versions'));
     }
 
+    /**
+     * The version in force is kept however old, even when it is not the one
+     * archived last — an earlier text came back into force (review of
+     * #1708). The pages record it (PrivacyPolicyService::IN_FORCE_SETTING).
+     */
+    public function testTheDailyTaskKeepsTheVersionInForce(): void
+    {
+        $inForce = $this->archive('<p>Revenue en vigueur</p>', '2019-01-01 00:00:00');
+        $forgotten = $this->archive('<p>Oubliée</p>', '2019-02-01 00:00:00');
+        $this->archive('<p>Archivée en dernier</p>', '2019-03-01 00:00:00');
+        $settings = new SettingService(new SettingRepository($this->pdo));
+        $settings->register(PrivacyPolicyService::IN_FORCE_SETTING, '', 'text', 'x', 'x', null, '^[0-9a-f]{12}$', null, false);
+        $settings->setInternal(PrivacyPolicyService::IN_FORCE_SETTING, $inForce);
+
+        (new PurgePolicyAcknowledgementsHandler())->handle([], $this->context(withRental: false, settings: $settings));
+
+        $versions = new PrivacyPolicyVersionRepository($this->pdo);
+        $this->assertNotNull($versions->find($inForce));
+        $this->assertNull($versions->find($forgotten));
+        $this->assertSame(2, $this->rows('privacy_policy_versions'));
+    }
+
     // ── Fixtures ───────────────────────────────────────────────────────
 
     /** @param 'default'|'custom'|'ai' $mode */
@@ -316,7 +455,7 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
         return $version->version;
     }
 
-    private function context(bool $withRental, bool $withSource = true): TaskContext
+    private function context(bool $withRental, bool $withSource = true, ?SettingService $settings = null): TaskContext
     {
         $entries = $withRental
             ? [new ModulePrivacyEntry('rental', 'Location', true, null, RentalPersonalDataProvider::class)]
@@ -327,7 +466,7 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
             $this->encryption,
             $this->createStub(MailService::class),
             new JournalService(new JournalRepository($this->pdo)),
-            new SettingService(new SettingRepository($this->pdo)),
+            $settings ?? new SettingService(new SettingRepository($this->pdo)),
             new UserAccountRepository($this->pdo, $this->encryption),
             sys_get_temp_dir(),
             privacySource: $withSource ? new class ($entries) implements ModulePrivacySource {
@@ -393,6 +532,25 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
             $this->encryption->encrypt($email, 'member_emails.email'),
             $this->encryption->blindIndex($email, 'email'),
             $status,
+        ]);
+    }
+
+    /** A magic link carrying $version, expiring at $expires (relative), collected or not. */
+    private function magicLink(string $version, string $expires, bool $collected): void
+    {
+        $now = new \DateTimeImmutable();
+        $this->pdo->prepare(
+            'INSERT INTO magic_links (email_blind_index, token_hash, expires_at, used, confirmed_at, collected_at,
+                created_at, policy_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        )->execute([
+            str_repeat('c', 64),
+            bin2hex(random_bytes(16)),
+            $now->modify($expires)->format('Y-m-d H:i:s'),
+            $collected ? 1 : 0,
+            $collected ? $now->format('Y-m-d H:i:s') : null,
+            $collected ? $now->format('Y-m-d H:i:s') : null,
+            $now->format('Y-m-d H:i:s'),
+            $version,
         ]);
     }
 

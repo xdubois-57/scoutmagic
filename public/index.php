@@ -1366,6 +1366,21 @@ $settingService->register(
     false,
     240
 );
+// The version of the privacy policy last found in force (chantier RGPD,
+// IT-06): written by Core\Privacy\PrivacyPolicyService::current() when it
+// changes, read by the daily purge, which must never delete it.
+$settingService->register(
+    \Core\Privacy\PrivacyPolicyService::IN_FORCE_SETTING,
+    '',
+    'text',
+    'Version de la politique RGPD en vigueur',
+    'Gérée par le site : la version que la page /rgpd affiche.',
+    null,
+    '^[0-9a-f]{12}$',
+    null,
+    false,
+    246
+);
 // The data protection officer, if the unit designated one: shown by the
 // privacy notice (Core\Privacy\Notice\PrivacyNotice), which says nothing
 // about one while this is empty. Edited on the RGPD configuration page,

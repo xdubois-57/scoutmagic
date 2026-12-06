@@ -836,20 +836,26 @@ Reprend les IT-01 à IT-03 de l'ancienne roadmap « acceptations », reformulée
 **Les versions** : table `privacy_policy_versions` (index unique sur `text_hash`, auteur à
 `ON DELETE SET NULL`), `Core\Privacy\Policy\PrivacyPolicyVersion` (le nom est les douze premiers
 caractères du SHA-256 du texte **sans** sa date ; `renderedHtml()` y injecte le `created_at`) et
-`Core\Privacy\PrivacyPolicyService`. `currentHtml()` est la seule lecture du texte en vigueur
-(page `/rgpd`, Configuration › RGPD, location, formulaire de connexion) ; `current()` cherche le hash,
-insère sinon, et sur le doublon (23000) relit la ligne gagnante — un seul journal
-`privacy_policy_version_created` (`version`, `origin` `notice` / `edit` / `ai`, auteur = dernier
-`editable_contents.modified_by` de `rgpd.text`, retiré si le compte a disparu entre-temps).
+`Core\Privacy\PrivacyPolicyService`, seule lecture du texte en vigueur (page `/rgpd`,
+Configuration › RGPD, location, formulaire de connexion) : `currentHtml()` lit sans archiver (l'aperçu
+de la configuration), `current()` cherche le hash, insère sinon, et sur le doublon (23000) relit la
+ligne gagnante — un seul journal `privacy_policy_version_created` (`version`, `origin` `notice` /
+`edit` / `ai`, auteur = dernier `editable_contents.modified_by` de `rgpd.text`, retiré si le compte a
+disparu entre-temps), au mieux : un journal qui échoue après l'insertion laisse la version servie et le
+dit au journal PHP. Le mode et le texte s'écrivent dans une seule transaction
+(`SettingService::transactionally()`, configuration et rédaction par IA).
 `RgpdContentService::getDefaultContentLastModified()` (le `filemtime()`) est supprimé.
 
 **Les pages** : `GET /rgpd` et `GET /rgpd/{version}` (publique, 404 pour un nom mal formé ou
-inconnu) ; seule une version qui n'est plus en vigueur affiche « Cette version n'est plus celle en
-vigueur. » et « Consulter la version actuelle ». La notice dit désormais « Les versions précédentes
-restent consultables. »
+inconnu) ; seule une version qui n'est plus en vigueur — comparée au hash du texte vivant, sans rien
+archiver — affiche « Cette version n'est plus celle en vigueur. » et « Consulter la version
+actuelle ». Un texte sans l'emplacement de la date affiche la date de sa version sur une ligne à part.
+La notice dit désormais « Les versions précédentes restent consultables tant qu'elles sont
+conservées. »
 
 **Les cases** : « J'ai pris connaissance de la politique de protection des données » aux trois
-onglets de connexion (valeur = version affichée) et une phrase équivalente sur l'inscription
+onglets de connexion (valeur = version affichée, lien vers `/rgpd/{version}`, `/rgpd` si elle n'a pas
+pu être lue) et une phrase équivalente sur l'inscription
 publique ; `rgpd_consent` / `hasRgpdConsent()` / `rgpd_accepted` deviennent `policy_acknowledged` /
 `acknowledgedPolicy()` / `$policyAcknowledged`. Les cases restent obligatoires.
 
@@ -861,15 +867,22 @@ version en vigueur. Pour le lien par e-mail, elle voyage dans `magic_links.polic
 d'un membre a une carte « Protection des données » (dernière prise de connaissance parmi ses
 adresses Desk et ses adresses secondaires confirmées, lien vers `/rgpd/{version}`).
 
-**La location** : `privacyText()` / `privacyVersion()` lisent `PrivacyPolicyService::current()` ; les
+**La location** : le formulaire porte la version en vigueur (champ `privacy_version`, lien vers
+`/rgpd/{version}`) ; à l'envoi, `acknowledgedPrivacy()` garde la version envoyée si elle a la forme
+d'une version et existe, la version en vigueur sinon (la règle de la case de connexion), et la
+réservation cite son texte et son hash ; une politique changée entre-temps ne refuse rien. Les
 anciennes réservations gardent `e3b0c44298fc`, dit dans le docblock.
 
 **Rétention et effacement** : déclaration `core` / `privacy_policy` (trois ans,
 `PrivacyPolicyService::RETENTION_YEARS`), ligne du tableau de conservation de la notice ; tâche
 quotidienne `Core\Privacy\Task\PurgePolicyAcknowledgementsHandler` (ligne
 `privacy_policy_acknowledgements_purged` avec les deux comptes quand elle a supprimé quelque chose) ;
-une version de plus de trois ans n'est supprimée que si aucune prise de connaissance, aucune
-réservation (`Core\Privacy\CitesPolicyVersions`) ne la cite et qu'elle n'est pas la dernière — et
+« l'année en cours » est l'année publique (`ScoutYearResolver`), jamais `scout_years.is_current`, et la
+suppression d'une dernière prise de connaissance revérifie le rattachement dans la même requête ;
+une version de plus de trois ans n'est supprimée que si aucune prise de connaissance, aucun lien de
+connexion encore valable, aucune réservation (`Core\Privacy\CitesPolicyVersions`) ne la cite et
+qu'elle n'est ni la version en vigueur (réglage `privacy_policy_version_in_force`, tenu par
+`current()`) ni l'une des dernières archivées (toutes celles du `created_at` le plus récent) — et
 aucune si un module n'a pas pu répondre. Le fournisseur du cœur copie et efface les prises de
 connaissance avec l'adresse, et retire l'auteur des versions publiées par un compte effacé.
 

@@ -63,31 +63,43 @@ class PrivacyPolicyVersionRepository
         return true;
     }
 
-    /** The version archived last, which a purge never removes. */
-    public function latestVersion(): ?string
+    /**
+     * The versions archived last, which a purge never removes: every one
+     * that holds the newest `created_at`. The column keeps the second only,
+     * and two texts archived within the same second cannot be told apart
+     * by anything else stored — the hash is no order —, so a tie keeps
+     * them all.
+     *
+     * @return list<string>
+     */
+    public function latestVersions(): array
     {
         $statement = $this->pdo->query(
-            'SELECT version FROM privacy_policy_versions ORDER BY created_at DESC, version DESC LIMIT 1'
+            'SELECT version FROM privacy_policy_versions
+             WHERE created_at = (SELECT MAX(created_at) FROM privacy_policy_versions)'
         );
-        $version = $statement === false ? false : $statement->fetchColumn();
 
-        return $version === false ? null : (string) $version;
+        return $statement === false ? [] : array_map('strval', $statement->fetchAll(\PDO::FETCH_COLUMN));
     }
 
     /**
      * Delete the versions archived before $createdBefore that nothing cites:
-     * no acknowledgement (the foreign key would refuse it anyway), none of
-     * $cited — the versions a module's rows cite, such as a rental
-     * booking's —, and not the version archived last.
+     * no acknowledgement (the foreign key would refuse it anyway), no magic
+     * link still able to open a session — it carries the version its box
+     * ticked, recorded when the session opens —, none of $kept — the
+     * versions a module's rows cite, such as a rental booking's, and the
+     * one in force —, and none of the versions archived last.
      *
-     * @param list<string> $cited
+     * A link counts while it is neither collected nor expired, on the clock
+     * Core\Security\MagicLinkRepository writes and collects it with.
+     *
+     * @param list<string> $kept
      * @return int versions deleted
      */
-    public function deleteUncited(\DateTimeImmutable $createdBefore, array $cited): int
+    public function deleteUncited(\DateTimeImmutable $createdBefore, array $kept): int
     {
-        $latest = $this->latestVersion();
         $keep = array_values(array_unique(array_filter(
-            [...$cited, ...($latest === null ? [] : [$latest])],
+            [...$kept, ...$this->latestVersions()],
             static fn(string $version): bool => $version !== ''
         )));
         $parameters = [$createdBefore->format('Y-m-d H:i:s')];
@@ -96,11 +108,15 @@ class PrivacyPolicyVersionRepository
             $notKept = ' AND version NOT IN (' . implode(',', array_fill(0, count($keep), '?')) . ')';
             array_push($parameters, ...$keep);
         }
+        $parameters[] = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
         $statement = $this->pdo->prepare(
             'DELETE FROM privacy_policy_versions
              WHERE created_at < ?' . $notKept . '
                AND NOT EXISTS (SELECT 1 FROM privacy_policy_acknowledgements a
-                               WHERE a.policy_version = privacy_policy_versions.version)'
+                               WHERE a.policy_version = privacy_policy_versions.version)
+               AND NOT EXISTS (SELECT 1 FROM magic_links m
+                               WHERE m.policy_version = privacy_policy_versions.version
+                                 AND m.collected_at IS NULL AND m.expires_at >= ?)'
         );
         $statement->execute($parameters);
 

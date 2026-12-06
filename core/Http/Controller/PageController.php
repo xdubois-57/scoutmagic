@@ -175,7 +175,7 @@ class PageController extends AbstractController
      */
     public function rgpd(Request $request, array $params): Response
     {
-        return $this->renderPolicy($this->privacyPolicy->current(), null);
+        return $this->renderPolicy($this->privacyPolicy->current(), false);
     }
 
     /**
@@ -193,21 +193,23 @@ class PageController extends AbstractController
             return $this->notFound();
         }
 
-        $current = $this->privacyPolicy->current();
-
-        return $this->renderPolicy($version, $version->version === $current->version ? null : $current);
+        // Compared on the hash of the live text, never through current():
+        // serving an archive must not depend on archiving another text.
+        return $this->renderPolicy($version, !$this->privacyPolicy->isInForce($version));
     }
 
     /**
-     * @param PrivacyPolicyVersion|null $current the version in force, when
-     *        $shown is an older one — the page then says so
+     * @param bool $superseded whether $shown is no longer the version in
+     *        force — the page then says so
      */
-    private function renderPolicy(PrivacyPolicyVersion $shown, ?PrivacyPolicyVersion $current): Response
+    private function renderPolicy(PrivacyPolicyVersion $shown, bool $superseded): Response
     {
         return $this->render('pages/rgpd.html.twig', [
             'rgpd_content' => $shown->renderedHtml(),
             'policy_version' => $shown->version,
-            'superseded' => $current !== null,
+            // A text without the date placeholder still shows its date.
+            'policy_date' => $shown->carriesItsDate() ? null : $shown->displayDate(),
+            'superseded' => $superseded,
         ]);
     }
 }
