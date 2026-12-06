@@ -37,23 +37,23 @@ final class PrivacyRetentionControllerRbacTest extends TestCase
         $_SESSION = [];
     }
 
-    /** @return array<string, array{string, string}> */
+    /** @return array<string, array{string, string, string}> method, path, action */
     public static function routes(): array
     {
         return [
-            'the preview' => ['GET', '/config/rgpd/purge'],
-            'the confirmation' => ['POST', '/config/rgpd/purge/confirm'],
+            'the preview' => ['GET', '/config/rgpd/purge', 'index'],
+            'the confirmation' => ['POST', '/config/rgpd/purge/confirm', 'confirm'],
         ];
     }
 
     #[DataProvider('routes')]
-    public function testEveryRouteIsRegisteredAtSuperadmin(string $method, string $path): void
+    public function testEveryRouteIsRegisteredAtSuperadminOnItsAction(string $method, string $path, string $action): void
     {
-        $this->assertSame('superadmin', self::registeredRoleMin($method, $path));
+        $this->assertSame(['action' => $action, 'role' => 'superadmin'], self::registeredRoute($method, $path));
     }
 
     #[DataProvider('routes')]
-    public function testASuperadminIsAllowedThrough(string $method, string $path): void
+    public function testASuperadminIsAllowedThrough(string $method, string $path, string $action): void
     {
         AuthSession::login(1, 'superadmin@test.be', 'superadmin');
 
@@ -61,7 +61,7 @@ final class PrivacyRetentionControllerRbacTest extends TestCase
     }
 
     #[DataProvider('routes')]
-    public function testAnAdminIsRefused(string $method, string $path): void
+    public function testAnAdminIsRefused(string $method, string $path, string $action): void
     {
         AuthSession::login(2, 'chef-unite@test.be', 'admin');
 
@@ -74,17 +74,27 @@ final class PrivacyRetentionControllerRbacTest extends TestCase
     /** The role public/index.php registers $method $path at, for the routed tests too. */
     public static function registeredRoleMin(string $method, string $path): string
     {
+        return self::registeredRoute($method, $path)['role'];
+    }
+
+    /**
+     * The action and the role public/index.php registers $method $path at.
+     *
+     * @return array{action: string, role: string}
+     */
+    public static function registeredRoute(string $method, string $path): array
+    {
         $contents = file_get_contents(dirname(__DIR__, 4) . '/public/index.php');
         self::assertNotFalse($contents);
         $matched = preg_match(
             '/addRoute\s*\(\s*[\'"]' . $method . '[\'"]\s*,\s*[\'"]' . preg_quote($path, '/') . '[\'"]\s*,'
-                . '\s*\\\\Core\\\\Http\\\\Controller\\\\PrivacyRetentionController::class\s*,\s*[\'"][a-zA-Z]+[\'"]\s*,'
+                . '\s*\\\\Core\\\\Http\\\\Controller\\\\PrivacyRetentionController::class\s*,\s*[\'"]([a-zA-Z]+)[\'"]\s*,'
                 . '\s*[\'"]([a-z_]+)[\'"]/',
             $contents,
             $m
         );
         self::assertSame(1, $matched, "No addRoute registration found for {$method} {$path}");
 
-        return $m[1];
+        return ['action' => $m[1], 'role' => $m[2]];
     }
 }

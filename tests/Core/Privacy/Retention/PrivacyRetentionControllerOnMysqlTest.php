@@ -144,14 +144,9 @@ final class PrivacyRetentionControllerOnMysqlTest extends ModulePrivacyTestCase
     private function routed(): FrontController
     {
         $path = '/config/rgpd/purge/confirm';
+        $route = PrivacyRetentionControllerRbacTest::registeredRoute('POST', $path);
         $router = new Router();
-        $router->addRoute(
-            'POST',
-            $path,
-            PrivacyRetentionController::class,
-            'confirm',
-            PrivacyRetentionControllerRbacTest::registeredRoleMin('POST', $path)
-        );
+        $router->addRoute('POST', $path, PrivacyRetentionController::class, $route['action'], $route['role']);
         $configFile = sys_get_temp_dir() . '/test_privacy_retention_config_' . uniqid() . '.php';
         file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");
         $front = new FrontController($router, TestTwig::create(), new AppConfig($configFile));
