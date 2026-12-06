@@ -737,14 +737,15 @@ final class ProtectionPassTest extends TestCase
      */
     public function testARefusedSweepReportsNoMarkAndSoDoesNotDoubleCountOnResume(): void
     {
-        foreach (range(0, 21) as $i) {
+        foreach (range(0, 20) as $i) {
             $this->source->put("12/{$i}.jpg", "content-{$i}", 'image/jpeg');
         }
         $this->firstPassAt('2026-01-01 02:00:00');
 
-        // Two files marked absent on a small, ordinary disappearance…
-        $this->source->delete('12/0.jpg');
-        $this->source->delete('12/1.jpg');
+        // Three files marked absent on a small, ordinary disappearance…
+        foreach ([0, 1, 2] as $i) {
+            $this->source->delete("12/{$i}.jpg");
+        }
         $this->pass(new \DateTimeImmutable('2026-01-02 02:00:00'))->run(
             $this->protection(startedAt: '2026-01-02 02:00:00'),
             $this->source,
@@ -753,26 +754,62 @@ final class ProtectionPassTest extends TestCase
             $this->always()
         );
 
-        // …then eight more go missing at once, past the share allowed, on
-        // the night those two have come out of their grace period. The
-        // sweep refuses to mark, deletes ONE of the two and runs out of time.
-        foreach (range(2, 9) as $i) {
+        // …then seven more go missing at once, past the share allowed, on
+        // the night those three have come out of their grace period. The
+        // sweep refuses to mark, deletes TWO of the three and runs out of
+        // time. The copy is now below the floor under which the guard
+        // applies, so the resumed sweep marks the seven.
+        foreach (range(3, 9) as $i) {
             $this->source->delete("12/{$i}.jpg");
         }
         $destination = $this->destination;
-        $oneDeletion = static fn(): bool => $destination->exists('12/0.jpg') && $destination->exists('12/1.jpg');
+        $twoDeletions = static function () use ($destination): bool {
+            $gone = 0;
+            foreach ([0, 1, 2] as $i) {
+                if (!$destination->exists("12/{$i}.jpg")) {
+                    $gone++;
+                }
+            }
 
-        $first = $this->pass(new \DateTimeImmutable('2026-03-01 02:00:00'))->run(
+            return $gone < 2;
+        };
+
+        $now = new \DateTimeImmutable('2026-03-01 02:00:00');
+        $first = $this->pass($now)->run(
             $this->protection(startedAt: '2026-03-01 02:00:00'),
             $this->source,
             $this->destination,
             'Galerie',
-            $oneDeletion
+            $twoDeletions
         );
 
         $this->assertFalse($first->finished, 'the sweep was expected to pause on its budget');
         $this->assertTrue($first->refusedMassDisappearance);
+        $this->assertSame(2, $first->deletedCount);
         $this->assertSame(0, $first->markedAbsentCount, 'nothing was marked, so nothing is reported as marked');
+
+        $second = $this->pass($now)->run(
+            $this->protection(phase: StorageProtection::PHASE_RECONCILE, startedAt: '2026-03-01 02:00:00'),
+            $this->source,
+            $this->destination,
+            'Galerie',
+            $this->always()
+        );
+
+        $this->assertTrue($second->finished);
+        $this->assertSame(7, $second->markedAbsentCount);
+        $this->assertSame(
+            7,
+            $first->markedAbsentCount + $second->markedAbsentCount,
+            'the pass total counts each entry once'
+        );
+        $marked = 0;
+        foreach ($this->inventory()->entries() as $entry) {
+            if ($entry->absentFromSourceSince !== null) {
+                $marked++;
+            }
+        }
+        $this->assertSame(7, $marked);
     }
 
     /**
