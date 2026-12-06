@@ -76,7 +76,9 @@ final class GroupsPersonalDataProvider implements PersonalDataProvider
             new PersonalDataBlock('Messages dans les groupes', array_map($message, $this->repository->postsByIds($postIds))),
             new PersonalDataBlock('Réponses dans les groupes', array_map(
                 $message,
-                $this->repository->repliesByIds($this->repository->replyIdsOf($members, $accounts, $postIds))
+                // Every reply the person wrote, under their own posts too: the
+                // exclusion only serves the erasure, where those go with the post.
+                $this->repository->repliesByIds($this->repository->replyIdsOf($members, $accounts, []))
             )),
         ]);
     }

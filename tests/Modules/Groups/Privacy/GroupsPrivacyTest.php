@@ -53,6 +53,26 @@ final class GroupsPrivacyTest extends ModulePrivacyTestCase
         $this->assertCount(1, self::block($export, 'Groupes dont vous êtes membre')->records);
     }
 
+    public function testTheCopyHoldsAReplyWrittenUnderThePersonsOwnMessage(): void
+    {
+        $lea = $this->member('DESK-1');
+        $tom = $this->member('DESK-2', 'Martin', 'Tom');
+        $leaAccount = $this->account('lea@example.org');
+        $tomAccount = $this->account('tom@example.org');
+        $group = $this->group($tom);
+        $this->join($group, $lea);
+        $leasPost = $this->post($group, $lea, $leaAccount, 'Qui a vu ma gourde ?');
+        $this->reply($leasPost, $tom, $tomAccount, 'Elle est au local');
+        $this->reply($leasPost, $lea, $leaAccount, 'Merci, je passe la prendre');
+
+        $export = (new GroupsPersonalDataProvider($this->context))->export(new PrivacySubject([$lea], [$leaAccount]));
+
+        $this->assertSame(
+            ['Merci, je passe la prendre'],
+            array_column(self::block($export, 'Réponses dans les groupes')->records, 'Texte')
+        );
+    }
+
     public function testErasingTheCreatorKeepsTheGroupAndCountsTheRepliesThatGoWithTheirPosts(): void
     {
         $lea = $this->member('DESK-1');
