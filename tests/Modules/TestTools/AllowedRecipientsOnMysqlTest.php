@@ -45,7 +45,8 @@ final class AllowedRecipientsOnMysqlTest extends TestCase
 
         $this->expectException(\PDOException::class);
         $pdo->prepare(
-            'INSERT INTO mail_capture_allowed_recipients (address, address_blind_index, created_at) VALUES (?, ?, NOW())'
+            'INSERT INTO mail_capture_allowed_recipients (address, address_blind_index, created_at)
+             VALUES (?, ?, NOW())'
         )->execute([
             $encryption->encrypt('a@example.org', 'mail_capture_allowed_recipients.address'),
             $encryption->blindIndex('a@example.org', AllowedRecipientRepository::BLIND_INDEX_PURPOSE),

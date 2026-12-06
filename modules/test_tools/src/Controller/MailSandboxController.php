@@ -165,7 +165,7 @@ class MailSandboxController extends AbstractController
     }
 
     /**
-     * `POST /test-tools/mail-sandbox/magic-links` — the one exception the
+     * `POST /test-tools/mail-sandbox/magic-links` — the category exception the
      * capture admits: let the sign-in e-mail out, or capture it like
      * everything else.
      *

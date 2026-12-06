@@ -610,6 +610,7 @@ N'existe que sur une installation de test.
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
 | `captured_emails`, `captured_email_attachments` + fichiers | C, T · destinataire chiffré + index, message entier | les **500** derniers, `mail_capture_retention` (`modules/test_tools/src/Service/MailSandboxService.php:39-41`) | supprimées par l'index, avec le message brut, ses corps et ses pièces ; la copie (`cc`) n'a pas d'index |
+| `mail_capture_allowed_recipients` | A, T · adresse chiffrée + index propre (`mail_capture_allowed_recipient`) | jusqu'au retrait de l'adresse par un administrateur (`modules/test_tools/src/Repository/AllowedRecipientRepository.php`) | l'adresse est retirée de la liste ; les courriels qui lui sont adressés sont de nouveau capturés |
 
 ### Modules sans donnée de personne propre
 

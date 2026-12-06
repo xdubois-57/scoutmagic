@@ -441,9 +441,10 @@ class CaptureTransportTest extends TestCase
     }
 
     // ----------------------------------------------------------------
-    // The one exception the capture admits: the sign-in link
+    // The category exception the capture admits: the sign-in link
     // (ARCHITECTURE.md §8.63). Off by default — these tests pin both
-    // states, and that the exemption is a CATEGORY and not an address.
+    // states, and that this exemption is a CATEGORY and not an address
+    // (the address exception is CaptureAllowedRecipientsTest's).
     // ----------------------------------------------------------------
 
     public function testASignInLinkIsCapturedLikeEverythingElseByDefault(): void
@@ -521,7 +522,7 @@ class CaptureTransportTest extends TestCase
     }
 
     /**
-     * The exemption is a category, never an address and never "everything
+     * This exemption is a category, never an address and never "everything
      * while I am testing": an ordinary e-mail is captured exactly as
      * before, even with the exemption on.
      */

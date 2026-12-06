@@ -12,6 +12,7 @@ use Core\Privacy\PrivacySubject;
 use Core\Security\EncryptionService;
 use Modules\TestTools\Privacy\TestToolsPersonalDataProvider;
 use Modules\TestTools\Privacy\TestToolsProcessingDeclarations;
+use Modules\TestTools\Repository\AllowedRecipientRepository;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Support\Privacy\ModulePrivacyTestCase;
 
@@ -64,6 +65,39 @@ final class TestToolsPrivacyTest extends ModulePrivacyTestCase
         $this->assertSame(0, $this->countWhere('captured_email_attachments', 'captured_email_id = ?', [$email]));
         $this->assertSame(0, $this->countWhere('files', 'id IN (?, ?)', [$mime, $attachment]));
         $this->assertSame(1, $this->countWhere('captured_emails', 'id = ?', [$kept]));
+    }
+
+    /**
+     * Issue #1702: an address of the person's on the allowed-recipient
+     * list is theirs, copied and removed — matched by the list's own
+     * blind-index purpose, not the shared `email` one.
+     */
+    public function testAnAllowedRecipientAddressIsCopiedAndErased(): void
+    {
+        $repository = new AllowedRecipientRepository($this->pdo, $this->encryption);
+        $repository->replaceAll(['parent@example.org', 'autre@example.org']);
+        $subject = new PrivacySubject([], [], ['Parent@example.org']);
+        $provider = new TestToolsPersonalDataProvider($this->context);
+
+        $export = $provider->export($subject);
+        $block = self::block($export, 'Adresses autorisées à recevoir les courriels de test');
+        $this->assertSame(['parent@example.org'], array_column($block->records, 'Adresse'));
+
+        $preview = $provider->erasurePreview($subject, self::erasureContext());
+        $this->assertSame(1, self::lineCount($preview, 'mail_capture_allowed_recipients'));
+
+        $result = $this->eraseAsPreviewed($provider, $subject);
+
+        $this->assertSame(1, $result->deleted);
+        $this->assertSame(['autre@example.org'], $repository->addresses());
+    }
+
+    public function testNothingOnEitherListPreviewsNothing(): void
+    {
+        $preview = (new TestToolsPersonalDataProvider($this->context))
+            ->erasurePreview(new PrivacySubject([], [], ['personne@example.org']), self::erasureContext());
+
+        $this->assertSame([], $preview->lines);
     }
 
     private function captured(string $recipient, string $subject, ?int $mimeFile = null): int

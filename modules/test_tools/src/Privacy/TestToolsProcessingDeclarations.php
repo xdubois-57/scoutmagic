@@ -51,6 +51,22 @@ final class TestToolsProcessingDeclarations implements ProcessingDeclarationProv
                     true
                 )
             ),
+            new ProcessingDeclaration(
+                'mail_sandbox_allowed_recipients',
+                'Destinataires autorisés pendant la capture des courriels',
+                'Laisser partir réellement, pendant la capture, les courriels adressés uniquement aux adresses '
+                    . 'que les administrateurs de l\'installation de test ont inscrites.',
+                [DataSubjectCategory::Staff, DataSubjectCategory::ThirdParty],
+                ['Adresse e-mail, chiffrée, et son empreinte de recherche'],
+                'Les administrateurs de l\'installation de test',
+                ['Les administrateurs de l\'installation de test'],
+                [LegalBasis::LegitimateInterest],
+                RetentionRule::described(
+                    'Jusqu\'à ce qu\'un administrateur retire l\'adresse de la liste, ou à l\'effacement des '
+                        . 'données de la personne.',
+                    true
+                )
+            ),
         ];
     }
 }
