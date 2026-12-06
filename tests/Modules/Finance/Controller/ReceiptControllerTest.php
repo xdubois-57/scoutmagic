@@ -25,6 +25,7 @@ use Modules\Finance\Repository\AttachmentRepository;
 use Modules\Finance\Repository\BalanceCheckpointRepository;
 use Modules\Finance\Repository\CategoryRepository;
 use Modules\Finance\Repository\FiscalYearRepository;
+use Modules\Finance\Repository\ReceiptMailSourceRepository;
 use Modules\Finance\Repository\TransactionAttachmentRepository;
 use Modules\Finance\Repository\TransactionRepository;
 use Modules\Finance\Service\BalanceService;
@@ -308,6 +309,26 @@ class ReceiptControllerTest extends TestCase
 
         $this->assertSame(1, substr_count($body, 'Arrivé par e-mail'));
         $this->assertStringContainsString('l&#039;IBAN du compte était cité', $body);
+    }
+
+    /**
+     * A receipt filed unread from the general address says why nobody read
+     * it (#1498): past the reader's count, or too big for it.
+     */
+    public function testAReceiptFiledUnreadSaysWhyNobodyReadIt(): void
+    {
+        $this->controller->upload($this->uploadRequest($this->tmpPdfFile(), $this->csrfToken()), []);
+        $this->controller->upload($this->uploadRequest($this->tmpPdfFile(), $this->csrfToken()), []);
+        [$first, $second] = $this->attachmentRepository->findActiveOrdered();
+        $sources = new ReceiptMailSourceRepository($this->pdo);
+        $sources->record(88, 55, $first->id, ReceiptMailSourceRepository::REASON_TOO_MANY);
+        $sources->record(89, 55, $second->id, ReceiptMailSourceRepository::REASON_TOO_LARGE);
+
+        $request = new Request('GET', '/finance/receipts', ['account_id' => (string) $this->accountId], [], [], []);
+        $body = $this->controller->list($request, [])->getBody();
+
+        $this->assertStringContainsString('non lu : trop de pièces dans le message', $body);
+        $this->assertStringContainsString('non lu : fichier trop lourd pour être lu', $body);
     }
 
     public function testListFiltersToPendingOnly(): void

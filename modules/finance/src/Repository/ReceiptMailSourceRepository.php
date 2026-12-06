@@ -24,6 +24,17 @@ class ReceiptMailSourceRepository
     /** Filed from a document read off the general address. */
     public const REASON_CONTENT = 'content';
 
+    /**
+     * Filed in the sorting pile from the general address WITHOUT being
+     * read (#1498): the message carried more documents than the reader
+     * reads, or this one was too big for it. A filing like `content`; the
+     * receipts screen says why nobody read it.
+     */
+    public const REASON_TOO_MANY = 'too_many';
+
+    /** {@see self::REASON_TOO_MANY}, for a file over the reader's size. */
+    public const REASON_TOO_LARGE = 'too_large';
+
     /** A person associated the message — the receipt is theirs. */
     public const REASON_MANUAL = 'manual';
 

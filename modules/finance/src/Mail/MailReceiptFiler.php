@@ -188,13 +188,18 @@ class MailReceiptFiler
      * the treasury's own box, its content — the receipt is matched to a
      * movement on its own only when the unit vouches for the message's
      * real sender (`SenderTrust`, #1526); otherwise a match is proposed.
+     *
+     * @param string|null $outcome the journal's reason for this filing, when
+     *                             it is not the plain `filed` /
+     *                             `filed_unknown_account` — see remember()
      */
     public function fileUnattended(
         InboundMessage $message,
         InboundAttachment $attachment,
         string $content,
         ?int $accountId,
-        string $reason
+        string $reason,
+        ?string $outcome = null
     ): bool {
         try {
             $fileId = $this->receipts->storeUnattendedReceipt(
@@ -210,7 +215,7 @@ class MailReceiptFiler
             return false;
         }
 
-        $this->remember($message, $attachment, $fileId, $reason);
+        $this->remember($message, $attachment, $fileId, $reason, $outcome);
 
         return true;
     }
@@ -232,9 +237,19 @@ class MailReceiptFiler
      * Provenance for the receipt a filing produced — or already had: the
      * store hands back the existing receipt when it recognises the bytes,
      * and that receipt came from this message too.
+     *
+     * @param string|null $outcome what the journal line says instead of
+     *                             `filed` / `filed_unknown_account`: a
+     *                             receipt filed without being read says so
+     *                             and why, in its one line (#1498)
      */
-    public function remember(InboundMessage $message, InboundAttachment $attachment, int $fileId, string $reason): void
-    {
+    public function remember(
+        InboundMessage $message,
+        InboundAttachment $attachment,
+        int $fileId,
+        string $reason,
+        ?string $outcome = null
+    ): void {
         try {
             $receipt = $this->known->findByFileId($fileId);
             $this->sources->record($attachment->id, $message->id, $receipt?->id, $reason);
@@ -242,9 +257,9 @@ class MailReceiptFiler
             // (it recognises its bytes): the line says a receipt exists for
             // this attachment, which is true either way.
             $this->said(
-                $receipt !== null && $receipt->accountId === null
+                $outcome ?? ($receipt !== null && $receipt->accountId === null
                     ? MailReceiptTrace::FILED_UNKNOWN_ACCOUNT
-                    : MailReceiptTrace::FILED,
+                    : MailReceiptTrace::FILED),
                 $message,
                 $attachment,
                 $receipt?->id

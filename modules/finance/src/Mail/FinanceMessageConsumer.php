@@ -431,7 +431,13 @@ class FinanceMessageConsumer implements
         };
 
         $label = match ($state) {
-            AttachmentFate::CREATED => 'Reçu créé',
+            AttachmentFate::CREATED => match ($reason) {
+                ReceiptMailSourceRepository::REASON_TOO_MANY
+                    => 'Reçu créé sans lecture — trop de pièces dans le message',
+                ReceiptMailSourceRepository::REASON_TOO_LARGE
+                    => 'Reçu créé sans lecture — fichier trop lourd pour être lu',
+                default => 'Reçu créé',
+            },
             AttachmentFate::ALREADY_PRESENT => 'Reçu déjà présent dans Finance',
             AttachmentFate::DELETED => 'Reçu identique supprimé dans Finance — non recréé',
             AttachmentFate::REMOVED => 'Reçu supprimé dans Finance — non recréé',
@@ -714,7 +720,9 @@ class FinanceMessageConsumer implements
      * The receipts among a general-address message's attachments, filed in
      * the sorting pile and nowhere else.
      *
-     * « Reading failed » is reported only when nothing was filed: the
+     * « Reading failed » is reported only when nothing READ was filed — a
+     * document filed unread, past the reader's count or size, does not
+     * stand for the ones it failed to read (#1498): the
      * deferred pass then comes back for the message (`MAX_ANALYSIS_ATTEMPTS`),
      * and a document already filed would be offered again for nothing —
      * the store would recognise its bytes, but a second provider call
@@ -738,77 +746,135 @@ class FinanceMessageConsumer implements
         // bytes before any orientation fix.
         //
         // Within the reader's own bounds, BEFORE a byte is fetched: a file
-        // it would refuse, or one past its count, is not decrypted into
-        // memory here only to be dropped — this is somebody else's mail.
+        // it would refuse is not decrypted into memory here only to be
+        // dropped — this is somebody else's mail. Except the two it refuses
+        // for its own limits, not for what they are (#1498): a document
+        // past its count, or too big for it, is still a document somebody
+        // sent finance. Dropped, it was in no pile and in no journal, and no
+        // later pass came back for it. Filed unread in the sorting pile, a
+        // treasurer sees it, and the receipts screen says why nobody read
+        // it. A picture too SMALL to be a document — the signature logo —
+        // stays out without a word, as before.
         $fresh = [];
         $contents = [];
+        $unread = [];
         foreach ($receipts as $attachment) {
-            if (count($fresh) >= AttachmentTextReader::MAX_ATTACHMENTS) {
-                break;
+            if ($attachment->sizeBytes > AttachmentTextReader::MAX_FILE_BYTES) {
+                $unread[] = [$attachment, MailReceiptTrace::TOO_LARGE];
+                continue;
             }
             if (!AttachmentTextReader::willRead($attachment)) {
                 continue;
             }
-            if ($filer->alreadyThrough($attachment)) {
-                $filer->said(MailReceiptTrace::ALREADY_THROUGH, $message, $attachment);
+            if (count($fresh) >= AttachmentTextReader::MAX_ATTACHMENTS) {
+                $unread[] = [$attachment, MailReceiptTrace::TOO_MANY];
                 continue;
             }
-            // An unreadable file is said by the reader closure both
-            // composition roots install (`inbound_receipt_unreadable`).
-            $content = ($this->readFile)($attachment->fileId);
-            if ($content === null || $content === '') {
-                continue;
-            }
-            if (!$filer->mayFileFrom($message, $content)) {
-                $filer->said(MailReceiptTrace::ALREADY_HELD, $message, $attachment);
+            $content = $this->freshContentOf($filer, $message, $attachment);
+            if ($content === null) {
                 continue;
             }
             $fresh[] = $attachment;
             $contents[$attachment->id] = $content;
         }
-        if ($fresh === []) {
-            return AnalysisResult::nothing();
+
+        $filed = 0;
+        $readingFailed = false;
+        if ($fresh !== []) {
+            $texts = $this->attachmentText->readEach($fresh);
+            $readingFailed = $this->attachmentText->readingFailed();
+            $recognizer = new ReceiptTextRecognizer();
+
+            foreach ($fresh as $attachment) {
+                if (!$recognizer->looksLikeAReceipt($texts[$attachment->id] ?? '')) {
+                    // A document that could not be read is not a document
+                    // that does not look like a receipt: the first is
+                    // retried, the second is final. Said apart.
+                    $filer->said(
+                        ($texts[$attachment->id] ?? '') === '' && $readingFailed
+                            ? MailReceiptTrace::READING_FAILED
+                            : MailReceiptTrace::NOT_A_RECEIPT,
+                        $message,
+                        $attachment
+                    );
+                    continue;
+                }
+
+                // The unattended door, on no account: nobody asked for
+                // this, and nothing but the document says it is a receipt.
+                if ($filer->fileUnattended(
+                    $message,
+                    $attachment,
+                    $contents[$attachment->id],
+                    null,
+                    ReceiptMailSourceRepository::REASON_CONTENT
+                )) {
+                    $filed++;
+                }
+            }
         }
 
-        $texts = $this->attachmentText->readEach($fresh);
-        $recognizer = new ReceiptTextRecognizer();
-        $filed = 0;
-
-        foreach ($fresh as $attachment) {
-            if (!$recognizer->looksLikeAReceipt($texts[$attachment->id] ?? '')) {
-                // A document that could not be read is not a document that
-                // does not look like a receipt: the first is retried, the
-                // second is final. Said apart.
-                $filer->said(
-                    ($texts[$attachment->id] ?? '') === '' && $this->attachmentText->readingFailed()
-                        ? MailReceiptTrace::READING_FAILED
-                        : MailReceiptTrace::NOT_A_RECEIPT,
-                    $message,
-                    $attachment
-                );
-                continue;
-            }
-
-            // The unattended door, on no account: nobody asked for this,
-            // and nothing but the document says it is a receipt.
-            if ($filer->fileUnattended(
+        $filedUnread = 0;
+        foreach ($unread as [$attachment, $outcome]) {
+            $content = $this->freshContentOf($filer, $message, $attachment);
+            // The same door, the same pile, nothing read: only the reason
+            // recorded with it — and so the sentence on the receipts
+            // screen — and the journal's line say why.
+            if ($content !== null && $filer->fileUnattended(
                 $message,
                 $attachment,
-                $contents[$attachment->id],
+                $content,
                 null,
-                ReceiptMailSourceRepository::REASON_CONTENT
+                $outcome === MailReceiptTrace::TOO_LARGE
+                    ? ReceiptMailSourceRepository::REASON_TOO_LARGE
+                    : ReceiptMailSourceRepository::REASON_TOO_MANY,
+                $outcome
             )) {
-                $filed++;
+                $filedUnread++;
             }
-        }
-
-        if ($filed === 0 && $this->attachmentText->readingFailed()) {
-            return AnalysisResult::readingFailed();
         }
 
         // Filed in the sorting pile and linked to nothing: the pass's
-        // summary still has to count it (#1406).
+        // summary still has to count it (#1406), unread ones included. A
+        // reading that failed with nothing READ filed still asks for the
+        // deferred pass to come back — what was filed unread is through
+        // finance by then, and is not filed twice.
+        if ($filed === 0 && $readingFailed) {
+            return new AnalysisResult([], [], true, $filedUnread);
+        }
+        $filed += $filedUnread;
+
         return $filed === 0 ? AnalysisResult::nothing() : AnalysisResult::filedElsewhere($filed);
+    }
+
+    /**
+     * This attachment's bytes, when finance may file them from this
+     * message — null, and said, when it may not; null when the file cannot
+     * be read, which the reader closure both composition roots install
+     * says itself (`inbound_receipt_unreadable`).
+     */
+    private function freshContentOf(
+        MailReceiptFiler $filer,
+        InboundMessage $message,
+        InboundAttachment $attachment
+    ): ?string {
+        if ($filer->alreadyThrough($attachment)) {
+            $filer->said(MailReceiptTrace::ALREADY_THROUGH, $message, $attachment);
+
+            return null;
+        }
+        \assert($this->readFile !== null);
+        $content = ($this->readFile)($attachment->fileId);
+        if ($content === null || $content === '') {
+            return null;
+        }
+        if (!$filer->mayFileFrom($message, $content)) {
+            $filer->said(MailReceiptTrace::ALREADY_HELD, $message, $attachment);
+
+            return null;
+        }
+
+        return $content;
     }
 
     /**

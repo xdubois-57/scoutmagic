@@ -91,6 +91,10 @@ class ReceiptController extends AbstractController
         'sender' => 'Arrivé par e-mail : envoyé par un animateur de ce staff',
         'attachment' => 'Arrivé par e-mail sur la boîte de la trésorerie',
         'content' => 'Arrivé par e-mail : reconnu à son contenu, sur l\'adresse générale',
+        // Filed unread from the general address (#1498): nothing says it is
+        // a receipt, and the treasurer has to know nobody looked.
+        'too_many' => 'Arrivé par e-mail sur l\'adresse générale, non lu : trop de pièces dans le message',
+        'too_large' => 'Arrivé par e-mail sur l\'adresse générale, non lu : fichier trop lourd pour être lu',
         'manual' => 'Arrivé par e-mail : rattaché par un trésorier',
     ];
 
