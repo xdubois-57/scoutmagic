@@ -47,18 +47,23 @@ class TestToolsPrivacyRepository
      */
     public function allowedRecipientsFor(array $indexes): array
     {
-        return array_map(fn(array $row): array => [
-            'id' => (int) $row['id'],
-            // Tolerant: a row that no longer decrypts is still the person's
-            // (its index matched), and must not block their copy or erasure.
-            'address' => $this->rows->decrypt($row['address'], self::ALLOWED_ADDRESS_PURPOSE)
-                ?? PrivacyRows::UNREADABLE,
-            'created_at' => (string) $row['created_at'],
-        ], $this->rows->fetchAll(
+        $rows = $this->rows->fetchAll(
             'SELECT id, address, created_at FROM mail_capture_allowed_recipients
               WHERE address_blind_index IN ({in}) ORDER BY id',
             $indexes
-        ));
+        );
+
+        return array_map(
+            fn(array $row): array => [
+                'id' => (int) $row['id'],
+                // Tolerant: a row that no longer decrypts is still the person's
+                // (its index matched), and must not block their copy or erasure.
+                'address' => $this->rows->decrypt($row['address'], self::ALLOWED_ADDRESS_PURPOSE)
+                    ?? PrivacyRows::UNREADABLE,
+                'created_at' => (string) $row['created_at'],
+            ],
+            $rows
+        );
     }
 
     /**

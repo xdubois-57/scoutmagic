@@ -105,7 +105,7 @@
         var remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'btn btn-sm btn-outline-danger';
-        remove.setAttribute('data-remove-recipient', '');
+        remove.dataset.removeRecipient = '';
         remove.setAttribute('aria-label', 'Retirer ' + address);
         remove.textContent = 'Retirer';
 
@@ -134,7 +134,7 @@
             input.focus();
             return;
         }
-        if (listed().indexOf(address) !== -1) {
+        if (listed().includes(address)) {
             showError('« ' + address + ' » figure déjà dans la liste.');
             input.focus();
             return;
@@ -202,7 +202,7 @@
 
         // A refused save comes back with the dialog to reopen on what was
         // submitted, the server's reasons already in the feedback zone.
-        if (form.hasAttribute('data-open-on-load') && typeof bootstrap !== 'undefined') {
+        if (form.dataset.openOnLoad !== undefined && typeof bootstrap !== 'undefined') {
             bootstrap.Modal.getOrCreateInstance(dialog).show();
         }
     }

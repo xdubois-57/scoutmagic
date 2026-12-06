@@ -61,10 +61,13 @@ final class TestToolsPersonalDataProvider implements PersonalDataProvider
                 'Objet' => $row['subject'],
                 'Expéditeur' => $row['from'],
             ], $this->captured($subject))),
-            new PersonalDataBlock('Adresses autorisées à recevoir les courriels de test', array_map(
-                static fn(array $row): array => ['Adresse' => $row['address'], 'Ajoutée le' => $row['created_at']],
-                $this->allowed($subject)
-            )),
+            new PersonalDataBlock(
+                'Adresses autorisées à recevoir les courriels de test',
+                array_map(
+                    static fn(array $row): array => ['Adresse' => $row['address'], 'Ajoutée le' => $row['created_at']],
+                    $this->allowed($subject)
+                )
+            ),
         ]);
     }
 
