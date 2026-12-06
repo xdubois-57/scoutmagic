@@ -19,7 +19,11 @@ vous ramène toujours au groupe.
 
 Qui fait partie du groupe, en deux listes. Les **sections** liées
 apportent leurs membres automatiquement : cette composition suit les
-données de la fédération et ne se modifie pas ici. Les **membres
+données de la fédération et ne se modifie pas ici. Un membre qui change
+de section en cours d'année quitte le groupe de l'ancienne — sa famille
+avec lui — dès que le changement est enregistré, et rejoint celui de la
+nouvelle ; un groupe d'une année terminée reste celui des membres
+présents à la fin de cette année. Les **membres
 invités** ont été ajoutés un par un ; ceux qui modèrent le groupe
 portent la mention correspondante.
 

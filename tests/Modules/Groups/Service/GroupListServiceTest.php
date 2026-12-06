@@ -245,6 +245,36 @@ class GroupListServiceTest extends TestCase
         $this->assertFalse($this->listService->findArchived($this->context([$creator]))[0]->hasUnread);
     }
 
+    /**
+     * A change of section during the year: the former section's group
+     * leaves the list, current and archived alike, the new one appears —
+     * the same rule as Service\GroupAccessService, read in one batch.
+     */
+    public function testAMemberWhoChangedSectionNoLongerListsTheFormerSectionsGroup(): void
+    {
+        $creator = GroupsTestHelper::createMember($this->pdo, 'C20');
+        $this->groupService->createSectionGroup('Louveteaux', $this->sectionId, $this->currentYearId, $creator);
+        $this->groupService->createSectionGroup('Éclaireurs', $this->otherSectionId, $this->currentYearId, $creator);
+        $moved = GroupsTestHelper::createMember($this->pdo, 'MOVED');
+        GroupsTestHelper::addPeriod($this->pdo, $moved, $this->sectionId, $this->currentYearId, '2025-09-01', '2026-01-15');
+        GroupsTestHelper::addPeriod($this->pdo, $moved, $this->otherSectionId, $this->currentYearId, '2026-01-15', null);
+
+        $context = $this->context([$moved]);
+        $this->assertSame(['Éclaireurs'], $this->names($this->listService->findCurrent($context)));
+        $this->assertSame([], $this->names($this->listService->findArchived($context)));
+    }
+
+    /** The year-end closure is not a departure: a past group stays in the archives. */
+    public function testAPastGroupStaysInTheArchivesOfAMemberTheYearEndClosed(): void
+    {
+        $creator = GroupsTestHelper::createMember($this->pdo, 'C21');
+        $this->groupService->createSectionGroup('Louveteaux 24-25', $this->sectionId, $this->pastYearId, $creator);
+        $then = GroupsTestHelper::createMember($this->pdo, 'THEN');
+        GroupsTestHelper::addPeriod($this->pdo, $then, $this->sectionId, $this->pastYearId, '2024-09-01', '2025-08-31');
+
+        $this->assertSame(['Louveteaux 24-25'], $this->names($this->listService->findArchived($this->context([$then]))));
+    }
+
     // ── The headcount on the card ───────────────────────────────────────
 
     /** @param GroupListItem[] $items */
@@ -272,6 +302,17 @@ class GroupListServiceTest extends TestCase
         $items = $this->listService->findCurrent($this->context([$creator]));
 
         $this->assertSame(4, $this->headcountOf($items, 'Louveteaux'));
+    }
+
+    /** Somebody who left the section during the year is no longer counted in it. */
+    public function testAMemberWhoLeftTheSectionIsNotCounted(): void
+    {
+        $creator = GroupsTestHelper::createMemberWithPeriod($this->pdo, 'C13', $this->sectionId, $this->currentYearId);
+        $this->groupService->createSectionGroup('Louveteaux', $this->sectionId, $this->currentYearId, $creator);
+        $left = GroupsTestHelper::createMember($this->pdo, 'M14');
+        GroupsTestHelper::addPeriod($this->pdo, $left, $this->sectionId, $this->currentYearId, '2025-09-01', '2026-01-15');
+
+        $this->assertSame(1, $this->headcountOf($this->listService->findCurrent($this->context([$creator])), 'Louveteaux'));
     }
 
     public function testSomebodyBothInvitedAndInTheSectionIsCountedOnce(): void

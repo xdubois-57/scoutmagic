@@ -10,6 +10,19 @@ namespace Core\Member;
 
 class SectionMembershipRepository
 {
+    /**
+     * A LIVE period, over `member_section_periods msp JOIN scout_years sy`:
+     * still open, or closed on its scout year's own end date — where the
+     * rollover safety net of SectionMembershipService::syncForMember()
+     * puts it, which says « until the end of the year » and nothing more.
+     * A period closed before that is a departure: the member left the
+     * section (or the unit) that day. One definition for every caller
+     * that asks « is this member in that section that year », so they
+     * cannot disagree.
+     */
+    private const LIVE_PERIOD = '(msp.end_date IS NULL'
+        . ' OR (msp.end_date >= sy.end_date AND msp.start_date < sy.end_date))';
+
     public function __construct(private \PDO $pdo)
     {
     }
@@ -53,8 +66,7 @@ class SectionMembershipRepository
             'SELECT DISTINCT msp.section_id FROM member_section_periods msp
              JOIN scout_years sy ON sy.id = msp.scout_year_id
              WHERE msp.member_id = ? AND msp.scout_year_id = ?
-               AND (msp.end_date IS NULL
-                    OR (msp.end_date >= sy.end_date AND msp.start_date < sy.end_date))'
+               AND ' . self::LIVE_PERIOD
         );
         $stmt->execute([$memberId, $scoutYearId]);
 
@@ -221,17 +233,63 @@ class SectionMembershipRepository
     }
 
     /**
-     * Every member with a period in ANY of $sectionIds for $scoutYearId —
-     * the reverse of hasAnyPeriod(), for callers that start from a set of
-     * sections rather than from one member. Modules\Groups' notification
-     * recipient resolution needs it: a discussion group linked to sections
-     * has to answer "who is in these sections this year" at dispatch time,
-     * which is what makes a member who left the section between the post
-     * and the send drop out of the list on their own.
+     * Whether this member has a LIVE period (self::LIVE_PERIOD) in this
+     * section for this scout year — Modules\Groups' derived membership.
      *
-     * Open and closed periods alike, exactly like hasAnyPeriod() — "was a
-     * member of that section that year" is the question, not "is one right
-     * now on this date" (that is hasPeriodCovering()).
+     * Not hasAnyPeriod(): a member who changed section during the year
+     * keeps a closed period in the section they left, and that history
+     * must not keep them in its discussion group. Not hasPeriodCovering()
+     * either: a past year's group stays the group of the people who were
+     * in the section when that year ended.
+     */
+    public function hasLivePeriod(int $memberId, int $sectionId, int $scoutYearId): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT 1 FROM member_section_periods msp
+             JOIN scout_years sy ON sy.id = msp.scout_year_id
+             WHERE msp.member_id = ? AND msp.section_id = ? AND msp.scout_year_id = ?
+               AND ' . self::LIVE_PERIOD . '
+             LIMIT 1'
+        );
+        $stmt->execute([$memberId, $sectionId, $scoutYearId]);
+
+        return $stmt->fetchColumn() !== false;
+    }
+
+    /**
+     * The (section, scout year) pairs this member has a LIVE period in —
+     * hasLivePeriod() for every pair at once, for a page that decides it
+     * for many groups (Modules\Groups\Service\GroupListService).
+     *
+     * @return list<array{section_id: int, scout_year_id: int}>
+     */
+    public function findLiveSectionYearsForMember(int $memberId): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT DISTINCT msp.section_id, msp.scout_year_id FROM member_section_periods msp
+             JOIN scout_years sy ON sy.id = msp.scout_year_id
+             WHERE msp.member_id = ? AND ' . self::LIVE_PERIOD
+        );
+        $stmt->execute([$memberId]);
+
+        return array_map(
+            static fn(array $row): array => [
+                'section_id' => (int) $row['section_id'],
+                'scout_year_id' => (int) $row['scout_year_id'],
+            ],
+            $stmt->fetchAll(\PDO::FETCH_ASSOC)
+        );
+    }
+
+    /**
+     * Every member with a LIVE period (self::LIVE_PERIOD) in ANY of
+     * $sectionIds for $scoutYearId — the reverse of hasLivePeriod(), for
+     * callers that start from a set of sections rather than from one
+     * member. Modules\Groups' notification recipient resolution needs it:
+     * a discussion group linked to sections has to answer "who is in these
+     * sections this year" at dispatch time, which is what makes a member
+     * who left the section between the post and the send drop out of the
+     * list on their own — their period there is closed.
      *
      * @param int[] $sectionIds
      * @return int[] distinct members.id values
@@ -244,8 +302,10 @@ class SectionMembershipRepository
 
         $placeholders = implode(',', array_fill(0, count($sectionIds), '?'));
         $stmt = $this->pdo->prepare(
-            "SELECT DISTINCT member_id FROM member_section_periods
-             WHERE scout_year_id = ? AND section_id IN ({$placeholders})"
+            "SELECT DISTINCT msp.member_id FROM member_section_periods msp
+             JOIN scout_years sy ON sy.id = msp.scout_year_id
+             WHERE msp.scout_year_id = ? AND msp.section_id IN ({$placeholders})
+               AND " . self::LIVE_PERIOD
         );
         $stmt->execute(array_merge([$scoutYearId], array_map('intval', array_values($sectionIds))));
 
@@ -253,8 +313,8 @@ class SectionMembershipRepository
     }
 
     /**
-     * The same question as findMemberIdsForSections(), answered per
-     * section in a single query.
+     * The same question as findMemberIdsForSections() — live periods
+     * only — answered per section in a single query.
      *
      * The groups list needs one headcount per group, and a group's
      * sections are its own — asking section by section is a query per
@@ -271,8 +331,10 @@ class SectionMembershipRepository
 
         $placeholders = implode(',', array_fill(0, count($sectionIds), '?'));
         $stmt = $this->pdo->prepare(
-            "SELECT DISTINCT section_id, member_id FROM member_section_periods
-             WHERE scout_year_id = ? AND section_id IN ({$placeholders})"
+            "SELECT DISTINCT msp.section_id, msp.member_id FROM member_section_periods msp
+             JOIN scout_years sy ON sy.id = msp.scout_year_id
+             WHERE msp.scout_year_id = ? AND msp.section_id IN ({$placeholders})
+               AND " . self::LIVE_PERIOD
         );
         $stmt->execute(array_merge([$scoutYearId], array_map('intval', array_values($sectionIds))));
 

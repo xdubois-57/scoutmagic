@@ -96,6 +96,22 @@ class GroupRecipientResolverTest extends TestCase
         $this->assertSame([], $this->resolver()->forGroup($this->group(), $this->currentYearId));
     }
 
+    /**
+     * A member who changed section during the year is no longer told
+     * about the former section's group — nor offered to be mentioned in
+     * it — once the period there is closed.
+     */
+    public function testAMemberWhoChangedSectionIsNoLongerARecipient(): void
+    {
+        $otherSectionId = GroupsTestHelper::createSection($this->pdo, 'ECL', 'Éclaireurs');
+        $memberId = $this->memberWithAccount('MOVED', 'moved@test.be');
+        GroupsTestHelper::addPeriod($this->pdo, $memberId, $this->sectionId, $this->currentYearId, '2025-09-01', '2026-01-15');
+        GroupsTestHelper::addPeriod($this->pdo, $memberId, $otherSectionId, $this->currentYearId, '2026-01-15', null);
+
+        $this->assertSame([], $this->resolver()->forGroup($this->group(), $this->currentYearId));
+        $this->assertSame([], $this->resolver()->memberIdsFor($this->group(), $this->currentYearId));
+    }
+
     public function testAMemberOfADifferentSectionIsNotARecipient(): void
     {
         $otherSectionId = GroupsTestHelper::createSection($this->pdo, 'ECL', 'Éclaireurs');

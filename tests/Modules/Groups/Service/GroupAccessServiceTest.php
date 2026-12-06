@@ -166,6 +166,66 @@ class GroupAccessServiceTest extends TestCase
         $this->assertFalse($this->access->canRead($this->groupRepo->findById($groupId), $this->context([$newcomer])));
     }
 
+    // --- a change of section ------------------------------------------
+
+    /**
+     * The maintainer's rule: a family whose child changed section keeps
+     * no access to the former section's group once the period there is
+     * closed — they move to the new section's group, the same request.
+     */
+    public function testAMemberWhoChangedSectionLosesTheFormerSectionsGroup(): void
+    {
+        $louveteaux = $this->sectionGroup();
+        $creator = GroupsTestHelper::createMember($this->pdo, 'CE');
+        $eclaireurs = $this->groupService->createSectionGroup('Éclaireurs 2025-2026', $this->eclaireursId, $this->currentYearId, $creator);
+        $moved = GroupsTestHelper::createMember($this->pdo, 'MOVED');
+        GroupsTestHelper::addPeriod($this->pdo, $moved, $this->louveteauxId, $this->currentYearId, '2025-09-01', '2026-01-15');
+        GroupsTestHelper::addPeriod($this->pdo, $moved, $this->eclaireursId, $this->currentYearId, '2026-01-15', null);
+
+        $context = $this->context([$moved]);
+        $this->assertFalse($this->access->canRead($this->groupRepo->findById($louveteaux), $context));
+        $this->assertFalse($this->access->canParticipate($this->groupRepo->findById($louveteaux), $context)->allowed);
+        $this->assertSame([], $this->access->memberIdsAllowedToPostAs($this->groupRepo->findById($louveteaux), $context));
+        $this->assertTrue($this->access->canRead($this->groupRepo->findById($eclaireurs), $context));
+    }
+
+    /** A member who left and came back to the same section that year is in it again. */
+    public function testAMemberBackInTheSectionReadsItsGroupAgain(): void
+    {
+        $groupId = $this->sectionGroup();
+        $back = GroupsTestHelper::createMember($this->pdo, 'BACK');
+        GroupsTestHelper::addPeriod($this->pdo, $back, $this->louveteauxId, $this->currentYearId, '2025-09-01', '2025-11-01');
+        GroupsTestHelper::addPeriod($this->pdo, $back, $this->louveteauxId, $this->currentYearId, '2026-02-01', null);
+
+        $this->assertTrue($this->access->canRead($this->groupRepo->findById($groupId), $this->context([$back])));
+    }
+
+    /**
+     * A period closed by the end of its year is not a departure: the
+     * rollover closes every period on the year's own end date, and that
+     * is what keeps a past group readable by the people who were there.
+     */
+    public function testAPastYearGroupStaysReadableByAMemberWhosePeriodTheYearEndClosed(): void
+    {
+        $creator = GroupsTestHelper::createMember($this->pdo, 'C2B');
+        $groupId = $this->groupService->createSectionGroup('Louveteaux 2024-2025', $this->louveteauxId, $this->pastYearId, $creator);
+        $thenMember = GroupsTestHelper::createMember($this->pdo, 'THENB');
+        GroupsTestHelper::addPeriod($this->pdo, $thenMember, $this->louveteauxId, $this->pastYearId, '2024-09-01', '2025-08-31');
+
+        $this->assertTrue($this->access->canRead($this->groupRepo->findById($groupId), $this->context([$thenMember])));
+    }
+
+    public function testAPastYearGroupIsClosedToAMemberWhoLeftItsSectionDuringThatYear(): void
+    {
+        $creator = GroupsTestHelper::createMember($this->pdo, 'C2C');
+        $groupId = $this->groupService->createSectionGroup('Louveteaux 2024-2025', $this->louveteauxId, $this->pastYearId, $creator);
+        $left = GroupsTestHelper::createMember($this->pdo, 'LEFT');
+        GroupsTestHelper::addPeriod($this->pdo, $left, $this->louveteauxId, $this->pastYearId, '2024-09-01', '2025-02-01');
+        GroupsTestHelper::addPeriod($this->pdo, $left, $this->eclaireursId, $this->pastYearId, '2025-02-01', '2025-08-31');
+
+        $this->assertFalse($this->access->canRead($this->groupRepo->findById($groupId), $this->context([$left])));
+    }
+
     // --- canModerate ---------------------------------------------------
 
     public function testTheCreatorIsAModeratorThroughTheLoginTheyCreatedItWith(): void
