@@ -1002,73 +1002,16 @@ function scoutmagicBootstrapScheduler(
             'inbound_mail',
             \Modules\InboundMail\Task\SyncMailboxesHandler::TASK_KEY,
             static function (\Core\Scheduler\TaskContext $context) use (
-                $pdo,
-                $encryptionService,
-                $settingService,
-                $journalService,
-                $notificationService,
                 $inboundConsumerRegistry
             ): \Core\Scheduler\TaskHandlerInterface {
-                // The disk ceiling (D5). Its alert is a CLOSURE rather than
-                // the notification service itself, so the quota logic stays
-                // testable without a mail stack and this file keeps
-                // deciding what « tell the superadmin » means here.
-                $quota = new \Modules\InboundMail\Service\StorageQuotaService(
-                    new \Modules\InboundMail\Repository\InboundMessageRepository($pdo, $encryptionService),
-                    $settingService,
-                    new \Core\Config\SettingRepository($pdo),
-                    $journalService,
-                    $notificationService === null ? null : static function (int $quotaMb, int $purged) use (
-                        $pdo,
-                        $encryptionService,
-                        $notificationService
-                    ): void {
-                        // Only a superadmin can raise the quota or buy
-                        // space, so only a superadmin is told. Nothing
-                        // about any message is named — a count and a
-                        // number of megabytes (§8.6).
-                        $accounts = new \Core\Security\UserAccountRepository($pdo, $encryptionService);
-                        foreach ($accounts->findSuperAdmins() as $entry) {
-                            $notificationService->notify(
-                                $entry['account']->id,
-                                'Espace de stockage du courrier entrant saturé',
-                                sprintf(
-                                    'La limite de %d Mo est atteinte : les pièces jointes entrantes ne sont plus '
-                                    . 'enregistrées. %d message(s) sans association ont été purgés pour libérer de '
-                                    . 'la place. Les messages eux-mêmes restent conservés.',
-                                    $quotaMb,
-                                    $purged
-                                ),
-                                '/config/parametres'
-                            );
-                        }
-                    }
-                );
-
-                $registry = $inboundConsumerRegistry($context);
-                $inboundMailboxes = new \Modules\InboundMail\Repository\InboundMailboxRepository(
-                    $pdo,
-                    $encryptionService
-                );
                 // Who analyses each box follows from its purpose alone
                 // (§8.58): the general box is offered to every consumer of
-                // this registry, a reserved box to its module.
+                // this registry, a reserved box to its module. The quota,
+                // its alert and the journals are the sync factory's — the
+                // same one « Relever le courrier maintenant » uses
+                // (issue #1489).
                 return new \Modules\InboundMail\Task\SyncMailboxesHandler(
-                    $registry,
-                    $quota,
-                    // One journal line per message stored, saying what each
-                    // module made of it — including « rien », which is the
-                    // answer a unit most often needs and the one this
-                    // pipeline never gave.
-                    new \Modules\InboundMail\Service\AnalysisJournal($journalService),
-                    // The signed reply addresses this site minted, read
-                    // off the recipients before any consumer is asked
-                    // (§8.58).
-                    new \Modules\InboundMail\Service\ReplyAddressService(
-                        $inboundMailboxes,
-                        $encryptionService,
-                        $settingService
-                    )
+                    $inboundConsumerRegistry($context)
                 );
             }
         );

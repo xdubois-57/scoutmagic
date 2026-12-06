@@ -243,7 +243,12 @@ class StorageQuotaService
             return;
         }
 
-        $last = (string) ($this->settings->get(self::SETTING_LAST_ALERT, 'inbound_mail', '') ?? '');
+        // Read from the table, not through the settings cache: a pass that
+        // overlaps this one may have stamped the day a moment ago.
+        $stored = $this->settingRepository?->findByModuleAndKey('inbound_mail', self::SETTING_LAST_ALERT);
+        $last = (string) ($stored !== null
+            ? ($stored['setting_value'] ?? '')
+            : ($this->settings->get(self::SETTING_LAST_ALERT, 'inbound_mail', '') ?? ''));
         if ($last !== '') {
             // Through DateInput, the one place this codebase parses a
             // formatted date: PHP's own parser raises a ValueError on a NUL
@@ -255,16 +260,48 @@ class StorageQuotaService
             }
         }
 
+        // The day is CLAIMED before anybody is told (issue #1721): the
+        // scheduled relève and « Relever le courrier maintenant » can run
+        // together, and both reading the same expired stamp would each
+        // send the alert. One conditional UPDATE decides which of them
+        // does; the other stands down. Without a stored row to claim (a
+        // test, or a site whose settings are not yet synchronised) the
+        // alert goes out as it always did, unguarded.
+        $stamp = $now->format('Y-m-d H:i:s');
+        $claimable = $this->settingRepository !== null && $stored !== null;
+        if ($claimable && !$this->settingRepository->replaceIfUnchanged(
+            'inbound_mail',
+            self::SETTING_LAST_ALERT,
+            $last,
+            $stamp
+        )) {
+            return;
+        }
+
         try {
             ($this->alert)($this->quotaMb(), $purged);
         } catch (\Throwable) {
             // A failed notification must not fail a synchronisation. The
             // journal entry above already recorded that the ceiling was
-            // reached, which is the durable half of telling somebody.
+            // reached, which is the durable half of telling somebody. The
+            // claim is handed back, so the next event retries rather than
+            // staying silent for a day over a notice that never left.
+            if ($claimable) {
+                $this->settingRepository->replaceIfUnchanged(
+                    'inbound_mail',
+                    self::SETTING_LAST_ALERT,
+                    $stamp,
+                    $last
+                );
+                $this->settings->clearCache();
+            }
+
             return;
         }
 
-        $this->settingRepository?->updateValue('inbound_mail', self::SETTING_LAST_ALERT, $now->format('Y-m-d H:i:s'));
+        if (!$claimable) {
+            $this->settingRepository?->updateValue('inbound_mail', self::SETTING_LAST_ALERT, $stamp);
+        }
         $this->settings->clearCache();
     }
 }
