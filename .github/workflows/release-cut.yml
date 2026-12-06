@@ -175,9 +175,21 @@ jobs:
           fi
           # The list, not `releases/tags/<tag>`: that endpoint does not see
           # drafts, and a draft is exactly what must not be orphaned.
-          releases="$(gh api "repos/${GH_REPO}/releases?per_page=100" \
-            --jq "[.[] | select(.tag_name == \"${TAG}\")] | length")"
-          if [ "${releases}" != "0" ]; then
+          #
+          # EVERY page of it. The endpoint answers a hundred releases at
+          # most, newest first; reading the first page alone would report
+          # « no Release » for any tag older than that, and the delete below
+          # would follow. Paged by hand, until a page comes back empty: a
+          # failed call ends the script (set -e), never the loop.
+          released=""
+          page=1
+          while :; do
+            names="$(gh api "repos/${GH_REPO}/releases?per_page=100&page=${page}" --jq '.[].tag_name')"
+            if [ -z "${names}" ]; then break; fi
+            released+="${names}"$'\n'
+            page=$((page + 1))
+          done
+          if grep -qxF -- "${TAG}" <<< "${released}"; then
             echo "::error::${TAG} has a Release (published or draft) — it is not an unpublished tag. Finish or remove that Release by hand; this workflow does not delete one."
             exit 1
           fi
@@ -188,7 +200,11 @@ jobs:
     name: Gates, tag, publish
     if: ${{ inputs.discard_tag == '' }}
     # Empty for a rehearsal — no environment, no approval. See the header.
-    environment: ${{ inputs.gates_only && '' || 'release' }}
+    # Negated on purpose, so that the empty string is the LAST operand: in
+    # an Actions expression `a && b || c` yields c whenever b is falsy, and
+    # '' is falsy — with the empty string in the middle, the result is
+    # 'release' for every input, rehearsals included.
+    environment: ${{ !inputs.gates_only && 'release' || '' }}
     runs-on: ubuntu-26.04
     # The gates take a minute; the wait for release.yml is the rest. Its
     # slowest job is bounded at sixty minutes (checks.yml, evidence run) and

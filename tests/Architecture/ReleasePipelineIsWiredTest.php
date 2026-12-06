@@ -587,12 +587,112 @@ final class ReleasePipelineIsWiredTest extends TestCase
         $this->assertStringContainsString("if: \${{ inputs.discard_tag == '' }}", substr($cut, $end), 'a dispatch that discards a tag would also cut a release');
         $this->assertStringContainsString('=~ ^v[0-9]+\.[0-9]+\.[0-9]+$', $job, 'any ref could be deleted, dev-latest included');
         // The list endpoint: releases/tags/<tag> does not see a draft.
-        $this->assertStringContainsString('releases?per_page=100', $job);
-        $this->assertStringContainsString('if [ "${releases}" != "0" ]; then', $job);
+        $this->assertStringContainsString('releases?per_page=100&page=${page}', $job, 'only the first hundred releases are read');
+        $guard = 'if grep -qxF -- "${TAG}" <<< "${released}"; then';
+        $this->assertStringContainsString($guard, $job);
         $deleteAt = strpos($job, 'gh api -X DELETE');
         $this->assertNotFalse($deleteAt);
-        $this->assertGreaterThan(strpos($job, 'if [ "${releases}" != "0" ]; then'), $deleteAt, 'the tag is deleted before the check that protects a Release');
+        $this->assertGreaterThan(strpos($job, $guard), $deleteAt, 'the tag is deleted before the check that protects a Release');
         $this->assertStringNotContainsString('actions: write', $job);
+    }
+
+    /**
+     * The guard's real shell, run against a `gh` that answers a release
+     * list of any length, a page at a time.
+     *
+     * @param list<string> $releasedTags newest first, as GitHub lists them
+     * @return array{int, string, string} exit code, output, what `gh` was asked
+     */
+    private static function runTagRecovery(string $tag, array $releasedTags): array
+    {
+        $cut = self::read(self::CUT);
+        $start = strpos($cut, "\n  discard-tag:\n");
+        self::assertNotFalse($start);
+        $run = strpos($cut, "        run: |\n", $start);
+        self::assertNotFalse($run);
+        $lines = [];
+        foreach (explode("\n", substr($cut, $run + strlen("        run: |\n"))) as $line) {
+            if ($line !== '' && !str_starts_with($line, '          ')) {
+                break;
+            }
+            $lines[] = substr($line, 10);
+        }
+
+        $directory = sys_get_temp_dir() . '/release_discard_' . uniqid();
+        mkdir($directory . '/bin', 0700, true);
+        file_put_contents($directory . '/recovery.sh', implode("\n", $lines) . "\n");
+        file_put_contents($directory . '/tags', $releasedTags === [] ? '' : implode("\n", $releasedTags) . "\n");
+        // One hundred tag names per page, like the endpoint; a DELETE is
+        // recorded and nothing else.
+        file_put_contents($directory . '/bin/gh', <<<'GH'
+            #!/usr/bin/env bash
+            here="$(cd "$(dirname "$0")/.." && pwd)"
+            printf '%s\n' "$*" >> "${here}/calls"
+            if [[ "$*" == *"-X DELETE"* ]]; then exit 0; fi
+            page="$(sed -n 's/.*[?&]page=\([0-9]*\).*/\1/p' <<< "$*")"
+            page="${page:-1}"
+            sed -n "$(( (page - 1) * 100 + 1 )),$(( page * 100 ))p" "${here}/tags"
+            GH);
+        chmod($directory . '/bin/gh', 0700);
+
+        $output = [];
+        $code = 0;
+        exec(
+            'cd ' . escapeshellarg($directory) . ' && PATH=' . escapeshellarg($directory . '/bin') . ':"$PATH" GH_REPO=o/r TAG='
+            . escapeshellarg($tag) . ' bash recovery.sh 2>&1',
+            $output,
+            $code
+        );
+        $calls = is_file($directory . '/calls') ? (string) file_get_contents($directory . '/calls') : '';
+
+        foreach (['recovery.sh', 'tags', 'calls', 'bin/gh'] as $file) {
+            if (is_file($directory . '/' . $file)) {
+                unlink($directory . '/' . $file);
+            }
+        }
+        rmdir($directory . '/bin');
+        rmdir($directory);
+
+        return [$code, implode("\n", $output), $calls];
+    }
+
+    public function testTheTagRecoveryDeletesATagNothingWasReleasedFrom(): void
+    {
+        [$code, $output, $calls] = self::runTagRecovery('v1.2.1', ['v1.2.0', 'v1.1.0']);
+
+        $this->assertSame(0, $code, $output);
+        $this->assertStringContainsString('-X DELETE repos/o/r/git/refs/tags/v1.2.1', $calls);
+    }
+
+    /**
+     * The hundred-and-fiftieth release back is on the second page. A guard
+     * that read one page reported « no Release » for it and deleted the tag
+     * of a version sites had installed.
+     */
+    public function testTheTagRecoveryFindsAReleaseBeyondTheFirstHundred(): void
+    {
+        $tags = [];
+        for ($patch = 250; $patch >= 1; $patch--) {
+            $tags[] = 'v1.0.' . $patch;
+        }
+
+        foreach (['v1.0.250', 'v1.0.101', 'v1.0.1'] as $released) {
+            [$code, $output, $calls] = self::runTagRecovery($released, $tags);
+
+            $this->assertSame(1, $code, $released . ' has a Release and was not refused: ' . $output);
+            $this->assertStringContainsString('has a Release', $output);
+            $this->assertStringNotContainsString('DELETE', $calls, $released . ' was deleted');
+        }
+    }
+
+    public function testTheTagRecoveryRefusesAnythingThatIsNotAReleaseTag(): void
+    {
+        foreach (['dev-latest', 'main', 'v1.2', 'v1.2.3-rc1', 'v1.2.3 v1.2.4'] as $notATag) {
+            [$code, $output, $calls] = self::runTagRecovery($notATag, []);
+
+            $this->assertSame(1, $code, $notATag . ' was accepted: ' . $output);
+            $this->assertSame('', $calls, 'GitHub was asked about ' . $notATag);
+        }
     }
 
     /**
@@ -611,10 +711,14 @@ final class ReleasePipelineIsWiredTest extends TestCase
         $this->assertStringContainsString("\n    environment: release\n", substr($cut, $start, $end - $start), 'a tag can be deleted without approval');
         // Only the rehearsal, which releases nothing, is outside it.
         $this->assertStringContainsString(
-            "\n    environment: \${{ inputs.gates_only && '' || 'release' }}\n",
+            "\n    environment: \${{ !inputs.gates_only && 'release' || '' }}\n",
             substr($cut, $end),
             'a release can be cut without approval'
         );
+        // `a && b || c` yields c whenever b is falsy, and '' is falsy: this
+        // spelling is 'release' for a rehearsal too, which then waits for an
+        // approval nobody was meant to give.
+        $this->assertStringNotContainsString("&& '' ||", $cut, 'an expression whose middle operand is empty always yields its last one');
         $this->assertSame(['discard-tag', 'cut'], self::jobIds(self::CUT), 'a new job in release-cut.yml needs its environment decided here');
         $this->assertStringContainsString('Settings → Environments', self::read('docs/quality-pipeline.md'), 'the map no longer says where the approval is configured');
     }
