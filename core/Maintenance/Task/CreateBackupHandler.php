@@ -10,6 +10,7 @@ namespace Core\Maintenance\Task;
 
 use Core\Exception\UserFacingMessage;
 use Core\File\FileRepository;
+use Core\Maintenance\AbandonedBackup;
 use Core\Maintenance\Backup;
 use Core\Maintenance\BackupPasswords;
 use Core\Maintenance\BackupRepository;
@@ -53,7 +54,19 @@ class CreateBackupHandler implements TaskHandlerInterface
         $fileRepository = new FileRepository($pdo);
 
         $backup = $backupRepository->findById($backupId);
-        if ($backup === null || $backup->status !== 'pending') {
+        if ($backup === null) {
+            return;
+        }
+        // A run on a row already `in_progress` is the scheduler handing back
+        // a task whose process died (it does so after six hours): nobody is
+        // writing to the row any more, and it would otherwise read « en
+        // cours » for ever (issue #1487).
+        if ($backup->status === 'in_progress') {
+            $this->closeAbandoned($backup, $backupRepository, $fileRepository, $scope, $context);
+
+            return;
+        }
+        if ($backup->status !== 'pending') {
             return;
         }
 
@@ -72,7 +85,10 @@ class CreateBackupHandler implements TaskHandlerInterface
                     $context->connection->getPdo(),
                     $context->encryption,
                     $context->storagePath
-                )
+                ),
+                // Names the staging files after this backup, so that
+                // closeAbandoned() can find them if the process dies.
+                $backupId
             );
             // The one branch, and it is here rather than inside the
             // service because the two entry points validate different
@@ -190,6 +206,49 @@ class CreateBackupHandler implements TaskHandlerInterface
                     ]
                 );
             }
+        }
+    }
+
+    /**
+     * The task came back for a backup whose generation never finished:
+     * close the row, remove what it left, tell the person who asked and
+     * leave a line in the journal (issue #1487).
+     */
+    private function closeAbandoned(
+        Backup $backup,
+        BackupRepository $backupRepository,
+        FileRepository $fileRepository,
+        string $scope,
+        TaskContext $context
+    ): void {
+        $removed = AbandonedBackup::close($backup, $backupRepository, $fileRepository, $context->storagePath);
+
+        $context->journal->log(
+            'core',
+            'backup_abandoned',
+            'error',
+            'Sauvegarde abandonnée : sa génération a été interrompue (' . Backup::typeLabel($scope) . ')',
+            [
+                'backup_id' => $backup->id,
+                // The row is created when the backup is asked for and goes
+                // `in_progress` at once: it is the start.
+                'started_at' => $backup->createdAt,
+                'files_removed' => $removed,
+            ],
+            $backup->requestedBy
+        );
+
+        if ($backup->requestedBy !== null) {
+            $context->notifications?->dispatch(
+                'core.backup_failed',
+                [['userAccountId' => $backup->requestedBy, 'memberId' => null]],
+                [
+                    'title' => 'Échec de la sauvegarde',
+                    'body' => 'La génération de votre sauvegarde a été interrompue avant la fin. Relancez-la depuis '
+                        . 'la page Maintenance.',
+                    'url' => '/config/maintenance/sauvegardes-recentes',
+                ]
+            );
         }
     }
 

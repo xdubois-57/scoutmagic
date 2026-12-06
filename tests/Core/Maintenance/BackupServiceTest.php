@@ -900,4 +900,31 @@ class BackupServiceTest extends TestCase
         $zip->close();
         return $names;
     }
+
+    /**
+     * Issue #1487: a backup whose process died is found by the id its files
+     * carry, and by nothing else.
+     */
+    public function testStagedFilesCarryTheirBackupsIdAndAreFoundByIt(): void
+    {
+        $service = new BackupService($this->connection, $this->storagePath, $this->basePath, null, null, 42);
+        $stagingPath = new \ReflectionMethod($service, 'stagingPath');
+
+        $mine = $stagingPath->invoke($service, 'backup', 'zip');
+        $this->assertMatchesRegularExpression('/\/backup_b42_\d{4}-\d{2}-\d{2}_\d{6}_[0-9a-f]{16}\.zip$/', $mine);
+        file_put_contents($mine, 'x');
+
+        $anonymous = $stagingPath->invoke($this->service, 'backup', 'zip');
+        $this->assertDoesNotMatchRegularExpression('/_b\d+_/', basename($anonymous));
+        file_put_contents($anonymous, 'x');
+        $other = dirname($mine) . '/database_b4_2026-12-06_101010_aaaaaaaaaaaaaaaa.sql';
+        file_put_contents($other, 'x');
+        $longer = dirname($mine) . '/database_b420_2026-12-06_101010_bbbbbbbbbbbbbbbb.sql';
+        file_put_contents($longer, 'x');
+
+        $this->assertSame([$mine], BackupService::stagedFilesOf($this->storagePath, 42));
+        $this->assertSame([$other], BackupService::stagedFilesOf($this->storagePath, 4));
+        $this->assertSame([], BackupService::stagedFilesOf($this->storagePath, 7));
+        $this->assertSame([], BackupService::stagedFilesOf($this->basePath . '/nowhere', 42));
+    }
 }
