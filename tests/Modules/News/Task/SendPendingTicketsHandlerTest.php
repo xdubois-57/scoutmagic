@@ -42,7 +42,7 @@ class SendPendingTicketsHandlerTest extends TestCase
     /**
      * Every message the transport accepted, in order.
      *
-     * @var list<array{to: string, subject: string, html: string, text: string}>
+     * @var list<array{to: string, subject: string, html: string, text: string, attachments: list<array{name: string, content: string}>}>
      */
     private array $sent = [];
 
@@ -77,8 +77,25 @@ class SendPendingTicketsHandlerTest extends TestCase
         $settingService->register('base_url', 'https://example.com', 'text', 'label', 'desc');
     }
 
-    private function context(MailService $mailService): TaskContext
+    /**
+     * @param bool $withCalendar whether the composition root registered the
+     *        calendar's ICS builder — what public/scheduler-bootstrap.php
+     *        does while the module is enabled (issue #1476)
+     */
+    private function context(MailService $mailService, bool $withCalendar = false): TaskContext
     {
+        $capabilities = null;
+        if ($withCalendar) {
+            $moduleManager = $this->createStub(\Core\Module\ModuleManager::class);
+            $moduleManager->method('getEnabledModuleIds')->willReturn(['calendar']);
+            $capabilities = new \Core\Scheduler\TaskCapabilities($moduleManager);
+            $capabilities->register(
+                \Modules\Calendar\Api\IcsFeedBuilderInterface::class,
+                'calendar',
+                static fn (): object => new \Modules\Calendar\Service\IcsBuilder()
+            );
+        }
+
         return new TaskContext(
             Connection::withPdo($this->pdo),
             $this->encryption,
@@ -86,7 +103,9 @@ class SendPendingTicketsHandlerTest extends TestCase
             new JournalService(new JournalRepository($this->pdo)),
             new SettingService(new SettingRepository($this->pdo)),
             new UserAccountRepository($this->pdo, $this->encryption),
-            sys_get_temp_dir()
+            sys_get_temp_dir(),
+            null,
+            $capabilities
         );
     }
 
@@ -118,12 +137,33 @@ class SendPendingTicketsHandlerTest extends TestCase
         // recorded.
         $mailService = $this->createStub(MailService::class);
         $mailService->method('send')->willReturnCallback(
-            function (string $to, string $subject, string $html, string $text): void {
+            function (
+                string $to,
+                string $subject,
+                string $html,
+                string $text,
+                ?string $replyTo = null,
+                array $attachments = []
+            ): void {
                 if (in_array($to, $this->refused, true)) {
                     throw new MailException('Transport refusé pour cette adresse');
                 }
 
-                $this->sent[] = ['to' => $to, 'subject' => $subject, 'html' => $html, 'text' => $text];
+                // Read now: the ticket mail removes its temporary file as
+                // soon as the transport returns.
+                $this->sent[] = [
+                    'to' => $to,
+                    'subject' => $subject,
+                    'html' => $html,
+                    'text' => $text,
+                    'attachments' => array_map(
+                        static fn (array $a): array => [
+                            'name' => (string) $a['name'],
+                            'content' => (string) file_get_contents((string) $a['path']),
+                        ],
+                        $attachments
+                    ),
+                ];
             }
         );
 
@@ -145,11 +185,11 @@ class SendPendingTicketsHandlerTest extends TestCase
      *
      * @param list<int> $responseIds
      */
-    private function handle(array $responseIds): void
+    private function handle(array $responseIds, bool $withCalendar = false): void
     {
         (new SendPendingTicketsHandler())->handle(
             ['form_id' => $this->formId, 'response_ids' => $responseIds],
-            $this->context($this->transport())
+            $this->context($this->transport(), $withCalendar)
         );
     }
 
@@ -159,6 +199,31 @@ class SendPendingTicketsHandlerTest extends TestCase
         (new TicketService($this->responses))->issueFor($this->responses->findById($id));
 
         return $id;
+    }
+
+    /**
+     * Issue #1476: the ticket the page sends carries the event's calendar
+     * file, and the one this task sends to the people who were already
+     * registered went out without it — the capability was registered by
+     * no composition root, and getOptional() answered null in silence.
+     */
+    public function testACatchUpTicketCarriesTheCalendarAttachmentWhenTheCalendarIsOn(): void
+    {
+        $this->handle([$this->ticketedResponse('a@test.com')], true);
+
+        $this->assertCount(1, $this->sent);
+        $this->assertCount(1, $this->sent[0]['attachments']);
+        $this->assertSame('evenement.ics', $this->sent[0]['attachments'][0]['name']);
+        $this->assertStringContainsString('BEGIN:VEVENT', $this->sent[0]['attachments'][0]['content']);
+        $this->assertStringContainsString('Salle paroissiale', $this->sent[0]['attachments'][0]['content']);
+    }
+
+    public function testACatchUpTicketGoesWithoutAttachmentWhenTheCalendarIsOff(): void
+    {
+        $this->handle([$this->ticketedResponse('a@test.com')], false);
+
+        $this->assertCount(1, $this->sent);
+        $this->assertSame([], $this->sent[0]['attachments']);
     }
 
     public function testItPostsOneTicketPerNamedResponse(): void
