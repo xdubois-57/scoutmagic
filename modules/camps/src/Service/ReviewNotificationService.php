@@ -163,7 +163,12 @@ class ReviewNotificationService
             if ($profile->email === null || trim($profile->email) === '') {
                 continue;
             }
-            $index = $this->encryption->blindIndex(mb_strtolower(trim($profile->email)), 'user_accounts.email');
+            // The purpose is the one the e-mail identity is stored under in
+            // user_accounts.email_blind_index — 'email', shared across
+            // tables — not the encryption context 'user_accounts.email'
+            // (issue #1683): a different purpose gives an unrelated index,
+            // and no account would ever match.
+            $index = $this->encryption->blindIndex(mb_strtolower(trim($profile->email)), 'email');
             $byIndex[$index] = $profile->memberId;
         }
         if ($byIndex === []) {
