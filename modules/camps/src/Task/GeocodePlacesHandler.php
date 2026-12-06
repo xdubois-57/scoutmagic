@@ -133,11 +133,17 @@ class GeocodePlacesHandler implements TaskHandlerInterface
         // retried on every single run, for ever, and would block the queue
         // behind it. The rule itself is the core's (Core\Geo\GeoPointStore):
         // a failure never erases a point.
-        $places->recordGeocoding(
+        //
+        // The answer is for the address READ above: a place saved with
+        // another address while the lookup was in flight is left in the
+        // queue, and the next pass looks up the address it holds now
+        // (#1701).
+        $recorded = $places->recordGeocoding(
             $place->id,
             $result->point?->latitude,
             $result->point?->longitude,
-            new \DateTimeImmutable()
+            new \DateTimeImmutable(),
+            $place->updatedAt
         );
 
         // « Unknown » is stamped and never retried, so without this line a
@@ -146,7 +152,7 @@ class GeocodePlacesHandler implements TaskHandlerInterface
         // question this module gets. The place id and nothing else: the
         // address is what was refused, and it does not need repeating in
         // a journal that travels in a support archive.
-        if ($result->isUnknown()) {
+        if ($recorded && $result->isUnknown()) {
             $context->journal->log(
                 'camps',
                 'camps_place_not_geocoded',

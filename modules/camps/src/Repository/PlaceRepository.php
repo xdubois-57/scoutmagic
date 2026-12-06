@@ -207,13 +207,23 @@ class PlaceRepository
      * see Core\Geo\GeoPointStore, which owns the rule: the attempt is
      * stamped either way, a failure leaves an existing point alone, and a
      * manually-placed point is never touched.
+     *
+     * The task passes the place's `updated_at` as read, so an answer for an
+     * address changed while the lookup was in flight is not recorded (#1701);
+     * the return value says whether it was.
      */
-    public function recordGeocoding(int $id, ?float $latitude, ?float $longitude, \DateTimeImmutable $at): void
-    {
-        $this->points()->recordGeocoding(
+    public function recordGeocoding(
+        int $id,
+        ?float $latitude,
+        ?float $longitude,
+        \DateTimeImmutable $at,
+        ?string $ifUnchangedSince = null
+    ): bool {
+        return $this->points()->recordGeocoding(
             $id,
             $latitude !== null && $longitude !== null ? new GeoPoint($latitude, $longitude) : null,
-            $at
+            $at,
+            $ifUnchangedSince
         );
     }
 

@@ -28,7 +28,13 @@ final class Carpool
         public readonly ?string $returnDate,
         public readonly ?int $sectionId,
         public readonly ?int $createdBy,
-        public readonly array $events = []
+        public readonly array $events = [],
+        /**
+         * When the row was last written, as the database holds it: what the
+         * geocoding task hands back so that an answer for an address changed
+         * meanwhile is not recorded (#1701).
+         */
+        public readonly ?string $updatedAt = null
     ) {
     }
 

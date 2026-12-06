@@ -149,20 +149,101 @@ final class GeocodeCarpoolsHandlerTest extends TestCase
         $this->assertSame([], (new JournalRepository($this->pdo))->search());
     }
 
+    /**
+     * Issue #1701: an address saved while the lookup is in flight. The
+     * answer belongs to the OLD address, so it records nothing, stamps
+     * nothing, and the carpool stays in the queue for its new address.
+     */
+    public function testAnAnswerForAnAddressChangedMeanwhileIsNotRecorded(): void
+    {
+        $carpools = new CarpoolRepository($this->pdo);
+        $id = H::carpool($this->pdo);
+        $this->pdo->exec("UPDATE carpools SET updated_at = '2026-01-01 00:00:00'");
+        $quiet = static function (int $us): void {
+        };
+
+        // What CarpoolService does when the address changes: the row is
+        // updated, then put back in the queue — here, during the lookup.
+        $changeTheAddress = function () use ($carpools, $id): void {
+            $carpools->update($id, 'Rue des Grottes 14, Han-sur-Lesse', H::day(10), null);
+            $carpools->points()->forgetGeocoding($id);
+        };
+
+        (new GeocodeCarpoolsHandler(
+            $this->geocoder(['status' => 200, 'body' => '[{"lat":"50.12","lon":"5.19"}]'], $changeTheAddress),
+            $quiet
+        ))->handle([], $this->context());
+
+        $this->assertNull($carpools->findById($id)?->point, 'the old address\'s point is not written');
+        $this->assertSame(1, $carpools->countPendingGeocoding(), 'the carpool keeps waiting for its new address');
+
+        // The next pass looks up the address the carpool holds now.
+        (new GeocodeCarpoolsHandler(
+            $this->geocoder(['status' => 200, 'body' => '[{"lat":"51.2","lon":"6.2"}]']),
+            $quiet
+        ))->handle([], $this->context());
+
+        $this->assertSame('51.200000, 6.200000', $carpools->findById($id)?->point?->line());
+        $this->assertSame(0, $carpools->countPendingGeocoding());
+    }
+
+    public function testAnUnknownAnswerForAChangedAddressLeavesNoLineAtAll(): void
+    {
+        // « Adresse non reconnue » would be said of an address the carpool
+        // no longer has, and the new one has not been tried yet.
+        $carpools = new CarpoolRepository($this->pdo);
+        $id = H::carpool($this->pdo);
+        $this->pdo->exec("UPDATE carpools SET updated_at = '2026-01-01 00:00:00'");
+
+        (new GeocodeCarpoolsHandler(
+            $this->geocoder(['status' => 200, 'body' => '[]'], function () use ($carpools, $id): void {
+                $carpools->update($id, 'Rue des Grottes 14, Han-sur-Lesse', H::day(10), null);
+                $carpools->points()->forgetGeocoding($id);
+            }),
+            static function (int $us): void {
+            }
+        ))->handle([], $this->context());
+
+        $this->assertSame([], (new JournalRepository($this->pdo))->search());
+        $this->assertSame(1, $carpools->countPendingGeocoding());
+    }
+
+    public function testAPointPlacedByHandDuringTheLookupIsKept(): void
+    {
+        $carpools = new CarpoolRepository($this->pdo);
+        $id = H::carpool($this->pdo);
+
+        (new GeocodeCarpoolsHandler(
+            $this->geocoder(['status' => 200, 'body' => '[{"lat":"50.12","lon":"5.19"}]'], function () use ($carpools, $id): void {
+                $carpools->points()->setManual($id, new GeoPoint(49.0, 4.0), new \DateTimeImmutable());
+            }),
+            static function (int $us): void {
+            }
+        ))->handle([], $this->context());
+
+        $this->assertSame('49.000000, 4.000000', $carpools->findById($id)?->point?->line());
+        $this->assertTrue($carpools->findById($id)?->pointIsManual);
+    }
+
     /** @var list<string> */
     private array $sent = [];
 
-    /** @param array{status: int, body: string}|null $reply */
-    private function geocoder(?array $reply): GeocodingService
+    /**
+     * `$beforeReply` runs between the request and its answer — whatever
+     * somebody else does to the row while the lookup is in flight.
+     *
+     * @param array{status: int, body: string}|null $reply
+     */
+    private function geocoder(?array $reply, ?\Closure $beforeReply = null): GeocodingService
     {
         $sent = &$this->sent;
 
-        return new class ($reply, $sent) extends GeocodingService {
+        return new class ($reply, $sent, $beforeReply) extends GeocodingService {
             /**
              * @param array{status: int, body: string}|null $reply
              * @param list<string> $sent
              */
-            public function __construct(private ?array $reply, private array &$sent)
+            public function __construct(private ?array $reply, private array &$sent, private ?\Closure $beforeReply)
             {
                 parent::__construct('https://unit.test');
             }
@@ -170,6 +251,9 @@ final class GeocodeCarpoolsHandlerTest extends TestCase
             protected function fetch(string $url): ?array
             {
                 $this->sent[] = $url;
+                if ($this->beforeReply !== null) {
+                    ($this->beforeReply)();
+                }
 
                 return $this->reply;
             }

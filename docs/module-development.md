@@ -550,7 +550,12 @@ uses the core's map rather than a copy of it (ARCHITECTURE.md §8.119):
   asked for it), `recordGeocoding()` for an automatic result
   (a failure is stamped and erases nothing), `forgetGeocoding()` when the
   address changed (it also drops the automatic point found for the old
-  one). Parse a form's two boxes with `GeoPoint::fromInput()`
+  one). **A task that looked an address up for a row it read earlier passes
+  that row's `updated_at` to `recordGeocoding()`** (#1701): the lookup takes
+  seconds, and an address saved meanwhile must not receive the answer for the
+  old one — the call records nothing, returns false, and leaves the row in
+  the queue. Say nothing about a refused answer (no « unknown address » line
+  for an address the row no longer has). Parse a form's two boxes with `GeoPoint::fromInput()`
   and let its `GeoPointException` reach the reader.
 - **Geocode in a scheduled task, one row per run**, re-arming itself while
   rows are pending, and seeded only when something is pending — the shape
