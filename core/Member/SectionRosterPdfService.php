@@ -63,6 +63,13 @@ class SectionRosterPdfService
      */
     private const CACHE_TTL_DAYS = 7;
 
+    /**
+     * Under the cache directory. Public because erasing a member empties
+     * it (Core\Privacy\CoreProvider\CorePersonalDataProvider, RGPD IT-04):
+     * a sheet's name is a hash, so which people it shows cannot be told.
+     */
+    public const CACHE_SUBDIRECTORY = 'section-roster';
+
     public function __construct(
         private SectionRosterHtmlBuilder $htmlBuilder,
         /**
@@ -295,7 +302,7 @@ class SectionRosterPdfService
         // section B's sheet deleted "Toutes" and section A's, and a chief
         // alternating filters paid a full render every time — exactly what
         // this cache exists to avoid.
-        return $this->cacheDirectory . '/section-roster/'
+        return $this->cacheDirectory . '/' . self::CACHE_SUBDIRECTORY . '/'
             . $this->cachePrefix($scoutYearId, $selectedSectionId) . '-' . $signature . '.pdf';
     }
 

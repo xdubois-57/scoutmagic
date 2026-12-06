@@ -12,8 +12,11 @@ use Core\Maintenance\ConfigOnlyRestore;
 
 /**
  * What a restore must not take back (#847, part 3): the list of this
- * server's backups and the files they point at, its journal, and its
- * off-site settings.
+ * server's backups and the files they point at, its journal, its
+ * off-site settings — and the RGPD list of who was erased (decision D7,
+ * `privacy_erasures`) with the files an erasure could not delete yet, so
+ * a person a restored database brings back is erased again
+ * (Core\Privacy\Retention\RetentionPurge replays the list).
  *
  * **A restore brings back the unit's data, not this server's history.**
  * Replaced with the rest of the database, these used to return to the
@@ -83,6 +86,14 @@ final class RestoreStateSnapshot
                     self::write($handle, ['kind' => 'setting', 'row' => $row]);
                 }
             }
+            // The erasure list and the files still to delete (RGPD, D7):
+            // ids and dates, never a name; the journal's rule, kept across.
+            foreach (self::rows($pdo, 'SELECT * FROM privacy_erasures ORDER BY id') as $row) {
+                self::write($handle, ['kind' => 'erasure', 'row' => $row]);
+            }
+            foreach (self::rows($pdo, 'SELECT * FROM privacy_pending_file_deletions ORDER BY id') as $row) {
+                self::write($handle, ['kind' => 'pending_file', 'row' => $row]);
+            }
             // Unbuffered where the driver can: the journal is the one table
             // here whose size nobody chose, and nothing else is asked of the
             // connection while it streams to the file.
@@ -145,15 +156,38 @@ final class RestoreStateSnapshot
      * - the off-site settings (`ConfigOnlyRestore::KEPT_SETTING_PREFIXES`)
      *   when $keepRemoteSettings, then a destination whose storage location
      *   no longer exists is cleared.
+     * - `privacy_erasures` and `privacy_pending_file_deletions`: today's
+     *   rows are added to the restored ones (new ids), a row the restored
+     *   database already has (same subject, same creation stamp, same date;
+     *   same path) counted once. The list only ever grows: a restored one
+     *   is a part of today's. **Only when the restored data is this
+     *   installation's** ($sameInstallation): an archive of ANOTHER
+     *   installation brings other people under the same ids and other
+     *   files under the same kind of paths, so today's erasures would
+     *   erase whoever its member 12 is, and a pending deletion would
+     *   delete its file. Its own list comes with it, and today's is left
+     *   out — counted in `erasures_not_carried` and
+     *   `pending_files_not_carried` for the caller to journal.
      *
      * One transaction; it throws on any failure, and the caller rolls the
      * whole restore back — a list from the restored date would have lost
      * the safety copy, the one way to undo this restore.
      *
-     * @return array{backups: int, events: int}
+     * @return array{
+     *     backups: int,
+     *     events: int,
+     *     erasures: int,
+     *     erasures_not_carried: int,
+     *     pending_files_not_carried: int
+     * }
      */
-    public static function putBack(\PDO $pdo, string $path, int $restoredJournalMaxId, bool $keepRemoteSettings): array
-    {
+    public static function putBack(
+        \PDO $pdo,
+        string $path,
+        int $restoredJournalMaxId,
+        bool $keepRemoteSettings,
+        bool $sameInstallation = true
+    ): array {
         // Read whole, now: they are the few lines the restore wrote, and the
         // table is emptied below.
         $restoreLines = iterator_to_array(self::rows(
@@ -180,6 +214,20 @@ final class RestoreStateSnapshot
             $fileIds = [];
             $backups = 0;
             $events = 0;
+            $erasures = 0;
+            $erasuresNotCarried = 0;
+            $pendingFilesNotCarried = 0;
+            // Null-safe on the creation stamp, written portably: two
+            // subjects of the same kind and id erased in the same second
+            // are two erasures when their records were created apart.
+            $knownErasure = $pdo->prepare(
+                'SELECT COUNT(*) FROM privacy_erasures
+                 WHERE subject_kind = ? AND subject_id = ? AND erased_at = ?
+                   AND (subject_created_at = ? OR (subject_created_at IS NULL AND ? IS NULL))'
+            );
+            $knownPendingFile = $pdo->prepare(
+                'SELECT COUNT(*) FROM privacy_pending_file_deletions WHERE relative_path = ?'
+            );
             $pdo->exec('DELETE FROM event_log');
             foreach (self::read($path) as $entry) {
                 $row = $entry['row'];
@@ -209,6 +257,30 @@ final class RestoreStateSnapshot
                             self::putSetting($pdo, $row);
                         }
                         break;
+                    case 'erasure':
+                        if (!$sameInstallation) {
+                            $erasuresNotCarried++;
+                            break;
+                        }
+                        $createdAt = $row['subject_created_at'] ?? null;
+                        $knownErasure->execute([$row['subject_kind'], $row['subject_id'], $row['erased_at'], $createdAt, $createdAt]);
+                        if ((int) $knownErasure->fetchColumn() === 0) {
+                            unset($row['id']);
+                            self::insert($pdo, 'privacy_erasures', $row);
+                        }
+                        $erasures++;
+                        break;
+                    case 'pending_file':
+                        if (!$sameInstallation) {
+                            $pendingFilesNotCarried++;
+                            break;
+                        }
+                        $knownPendingFile->execute([$row['relative_path']]);
+                        if ((int) $knownPendingFile->fetchColumn() === 0) {
+                            unset($row['id']);
+                            self::insert($pdo, 'privacy_pending_file_deletions', $row);
+                        }
+                        break;
                     case 'event':
                         if ($row['user_account_id'] !== null && !$accountExists((int) $row['user_account_id'])) {
                             $row['user_account_id'] = null;
@@ -234,7 +306,13 @@ final class RestoreStateSnapshot
             throw $e;
         }
 
-        return ['backups' => $backups, 'events' => $events];
+        return [
+            'backups' => $backups,
+            'events' => $events,
+            'erasures' => $erasures,
+            'erasures_not_carried' => $erasuresNotCarried,
+            'pending_files_not_carried' => $pendingFilesNotCarried,
+        ];
     }
 
     /**
@@ -466,7 +544,7 @@ final class RestoreStateSnapshot
      * Inserts the columns the row and today's table share; a column the
      * held row lacks takes its default.
      *
-     * @param 'backups'|'files'|'event_log'|'settings' $table
+     * @param 'backups'|'files'|'event_log'|'settings'|'privacy_erasures'|'privacy_pending_file_deletions' $table
      * @param array<string, mixed> $row
      */
     private static function insert(\PDO $pdo, string $table, array $row): void
@@ -481,7 +559,7 @@ final class RestoreStateSnapshot
     }
 
     /**
-     * @param 'backups'|'files'|'event_log'|'settings' $table
+     * @param 'backups'|'files'|'event_log'|'settings'|'privacy_erasures'|'privacy_pending_file_deletions' $table
      * @return list<string>
      */
     private static function columnsOf(\PDO $pdo, string $table): array
@@ -491,6 +569,8 @@ final class RestoreStateSnapshot
             'files' => $pdo->query('SELECT * FROM files LIMIT 0'),
             'event_log' => $pdo->query('SELECT * FROM event_log LIMIT 0'),
             'settings' => $pdo->query('SELECT * FROM settings LIMIT 0'),
+            'privacy_erasures' => $pdo->query('SELECT * FROM privacy_erasures LIMIT 0'),
+            'privacy_pending_file_deletions' => $pdo->query('SELECT * FROM privacy_pending_file_deletions LIMIT 0'),
         };
         $columns = [];
         for ($i = 0; $statement !== false && $i < $statement->columnCount(); $i++) {

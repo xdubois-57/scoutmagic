@@ -700,6 +700,37 @@ class DatabaseTestHelper
             FOREIGN KEY (user_account_id) REFERENCES user_accounts(id) ON DELETE SET NULL
         )');
 
+        // RGPD (chantier #1672, IT-04): what was erased, what an erasure
+        // kept for the statistics, the files still to delete — the first
+        // and the last are carried across a restore with the journal.
+        $pdo->exec('CREATE TABLE privacy_erasures (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            subject_kind TEXT NOT NULL,
+            subject_id INTEGER NOT NULL,
+            subject_created_at TEXT,
+            origin TEXT NOT NULL,
+            erased_at TEXT NOT NULL
+        )');
+        $pdo->exec('CREATE TABLE privacy_statistics (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scout_year_id INTEGER NOT NULL,
+            measure TEXT NOT NULL,
+            dim1 TEXT,
+            dim2 TEXT,
+            dim3 TEXT,
+            people INTEGER NOT NULL,
+            settled INTEGER NOT NULL DEFAULT 1
+        )');
+        $pdo->exec('CREATE TABLE privacy_pending_file_deletions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            relative_path TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 1,
+            noted_at TEXT NOT NULL,
+            last_attempt_at TEXT NOT NULL
+        )');
+        $pdo->exec('CREATE INDEX idx_privacy_pending_file_deletions_path
+            ON privacy_pending_file_deletions (relative_path)');
+
         $pdo->exec('CREATE TABLE scheduled_actions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             module_id TEXT NOT NULL,

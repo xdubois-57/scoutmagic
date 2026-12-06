@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Privacy\CoreProvider;
 
+use Core\Member\SectionRosterPdfService;
 use Core\Privacy\ErasureAction;
 use Core\Privacy\ErasureContext;
 use Core\Privacy\ErasurePlan;
@@ -56,6 +57,9 @@ use Core\Scheduler\TaskContext;
  */
 final class CorePersonalDataProvider implements PersonalDataProvider
 {
+    /** The printable section rosters cached on disk, which may show the member's name. */
+    private const ROSTER_SHEETS = 'section_roster_sheets';
+
     /** Member-side kinds deleted before the files and the years, in this order. */
     private const MEMBER_ROWS = [
         'member_duplicate_candidates' => 'Paires de doublons détectées',
@@ -86,13 +90,26 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         'mail_send_receipts' => 'Date du dernier e-mail envoyé',
     ];
 
-    public function __construct(private readonly CorePersonalDataRepository $repository)
-    {
+    /** The section roster sheets' cache, relative to the storage root. */
+    private const ROSTER_CACHE_PATH = 'temp/' . SectionRosterPdfService::CACHE_SUBDIRECTORY;
+
+    /**
+     * @param string|null $storagePath the storage root, whose `temp/` holds
+     *        the printable section rosters (public/index.php); null — a
+     *        test that does not look at them — leaves the disk alone
+     */
+    public function __construct(
+        private readonly CorePersonalDataRepository $repository,
+        private readonly ?string $storagePath = null
+    ) {
     }
 
     public static function fromContext(TaskContext $context): self
     {
-        return new self(new CorePersonalDataRepository($context->connection->getPdo(), $context->encryption));
+        return new self(
+            new CorePersonalDataRepository($context->connection->getPdo(), $context->encryption),
+            $context->storagePath
+        );
     }
 
     public function moduleId(): string
@@ -272,6 +289,18 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                     . 'fin de sa propre durée de conservation.'
             );
             $files = self::files($memberFiles);
+            // Uncounted: the cache is shared by every member, and which of
+            // its sheets show this one cannot be told. A count of the whole
+            // cache would be added to each subject's total, and would make
+            // an approved erasure refuse because an unrelated sheet was
+            // printed or expired meanwhile (PrivacyOrchestrator::sameErasure()).
+            $lines[] = new ErasurePreviewLine(
+                self::ROSTER_SHEETS,
+                'Listes de section imprimables gardées sur le serveur, qui peuvent montrer votre nom',
+                ErasureAction::Delete,
+                null
+            );
+            $files = [...$files, ...$this->cachedRosterSheets()];
         }
 
         if ($accounts !== []) {
@@ -355,6 +384,12 @@ final class CorePersonalDataProvider implements PersonalDataProvider
             $this->repository->unlinkMerges($members);
             $deleted += $this->repository->delete('members', $members);
         }
+        if ($members !== [] && $plan->covers(self::ROSTER_SHEETS)) {
+            // A sheet's name is a hash of its inputs: which people it shows
+            // cannot be told, so the whole cache goes, as the trombinoscope's.
+            // Not counted in $deleted: they are not this subject's rows.
+            $files = [...$files, ...$this->cachedRosterSheets()];
+        }
 
         if ($plan->covers('account_notifications')) {
             $deleted += $this->repository->deleteAccountNotifications($accounts, $members);
@@ -373,6 +408,34 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         }
 
         return new ErasureResult($deleted, 0, $files);
+    }
+
+    /** @return list<PersonalFile> */
+    private function cachedRosterSheets(): array
+    {
+        return $this->storagePath === null ? [] : self::cachedRosterSheetsIn($this->storagePath);
+    }
+
+    /**
+     * Every printable section list in the cache under $storagePath — what
+     * an erasure empties, and what the retention purge empties again
+     * (Core\Privacy\Retention\RetentionPurge::sweepRosterSheets()).
+     *
+     * @return list<PersonalFile>
+     */
+    public static function cachedRosterSheetsIn(string $storagePath): array
+    {
+        $files = [];
+        foreach (glob($storagePath . '/' . self::ROSTER_CACHE_PATH . '/*.pdf') ?: [] as $path) {
+            $files[] = new PersonalFile(
+                'Liste de section imprimable',
+                self::ROSTER_CACHE_PATH . '/' . basename($path),
+                false,
+                'application/pdf'
+            );
+        }
+
+        return $files;
     }
 
     /**

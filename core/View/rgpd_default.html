@@ -556,7 +556,7 @@ journal d'audit qui ne contient que l'identifiant de l'album et du compte</li>
 <h3>3.1. Durées de conservation actives</h3>
 <ul>
 <li><strong>Données des membres actifs</strong> : Conservées pendant toute la durée de la participation active du membre à l'unité, synchronisées annuellement avec la plateforme Desk de la fédération.</li>
-<li><strong>Comptes utilisateurs actifs</strong> : Conservés tant que le compte est utilisé. Un compte inutilisé pendant plus de 2 années scoutes consécutives peut être désactivé par l'administrateur.</li>
+<li><strong>Comptes utilisateurs actifs</strong> : Conservés tant qu'une fiche de membre conservée sur le site porte l'adresse du compte. Quand plus aucune fiche ne la porte, le compte est supprimé automatiquement, avec ce qui lui est rattaché, une fois écoulée depuis sa dernière connexion la durée de conservation des anciens membres décrite en section 3.2 (5 ans par défaut, réglable par l'unité). Le compte d'un superadministrateur n'est jamais supprimé de cette manière. Un administrateur peut aussi désactiver un compte inutilisé à tout moment.</li>
 <li><strong>Liens magiques d'authentification</strong> : Expirés et supprimés automatiquement après 15 minutes.</li>
 <li><strong>Documents ouverts depuis l'application installée</strong> : Dans l'application installée sur un téléphone, un fichier que vous ouvrez (un PDF, un export, une autorisation parentale) est mis de côté quelques minutes, <strong>chiffré au repos</strong>, pour vous proposer de l'ouvrir dans votre navigateur ou de l'enregistrer sans bloquer l'application. Seule votre propre session, ou une adresse à usage unique valable cinq minutes qui vous est remise, peut l'ouvrir ; aucun administrateur n'y a accès. Il est <strong>supprimé automatiquement au plus tard une heure et demie après</strong>, ouvert ou non.</li>
 <li><strong>Messages en attente d'envoi</strong> : Un e-mail mis de côté faute de serveur disponible est réessayé pendant une durée réglée par l'unité (24 heures par défaut), puis abandonné. Un message parti est effacé immédiatement, contenu compris ; un message abandonné reste proposable à une relance pendant une seconde durée réglée par l'unité (30 jours par défaut), puis est effacé automatiquement avec son contenu.</li>
@@ -587,13 +587,13 @@ journal d'audit qui ne contient que l'identifiant de l'album et du compte</li>
 </ul>
 
 <h3>3.2. Archivage et conservation prolongée</h3>
-<p><strong>Données des anciens membres</strong> : Après le départ d'un membre de l'unité (fin de participation, démission, passage dans une autre unité), ses données personnelles sont conservées pendant une durée maximale de <strong>5 ans</strong> puis supprimées définitivement. Cette période permet :</p>
+<p><strong>Données des anciens membres</strong> : Après le départ d'un membre de l'unité (fin de participation, démission, passage dans une autre unité), ses données personnelles sont conservées pendant une durée réglée par l'unité — <strong>5 ans par défaut</strong> — puis supprimées définitivement par une tâche automatique. Cette suppression automatique ne commence qu'une fois la durée vérifiée et confirmée par un superadministrateur de l'unité ; tant que ce n'est pas fait, les données restent conservées, et une demande d'effacement (section 7) est traitée par l'unité comme auparavant. Cette période permet :</p>
 <ul>
 <li>La gestion des litiges éventuels (responsabilité civile : prescription de 5 ans en droit belge)</li>
 <li>Les obligations comptables et fiscales (conservation des justificatifs liés aux paiements)</li>
 <li>Le maintien des liens alumni (sur consentement explicite)</li>
 </ul>
-<p>Passé ce délai de 5 ans, toutes les données sont supprimées de manière irréversible, à l'exception des données strictement nécessaires au respect d'une obligation légale (par exemple, conservation des pièces comptables pour l'administration fiscale : 7 ans).</p>
+<p>Passé ce délai, toutes les données sont supprimées de manière irréversible, à l'exception des données strictement nécessaires au respect d'une obligation légale (par exemple, conservation des pièces comptables pour l'administration fiscale : 7 ans). Les statistiques des années passées gardent des effectifs, en nombres seulement : aucun nombre de moins de 5 personnes n'y est conservé, pour que personne ne puisse y être reconnu.</p>
 
 <h3>3.3. Journaux et traces techniques</h3>
 <ul>

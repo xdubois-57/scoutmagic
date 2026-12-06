@@ -533,6 +533,123 @@ manifestes et construits par le registre, le cœur en dernier ; aucun fournisseu
 
 Reprend #1471 et le moteur de #740.
 
+### Résultat (livré)
+
+**Le moteur** (`PrivacyOrchestrator::erase()`, avec `Core\Privacy\Erasure\ErasureServices`, construit
+par `TaskContext` seulement) : une transaction ; l'aperçu redemandé dedans, en rondes, et son
+contexte final transmis aux fournisseurs (références de `rental` vers `inbound_mail`) ; **refus**
+d'un aperçu incomplet, et d'un aperçu qui diffère de celui qu'on lui passe comme approuvé (mêmes
+lignes, mêmes actions, mêmes nombres, module par module) ; la transaction est SERIALIZABLE, pour
+qu'une écriture concurrente sur ce que l'aperçu a lu attende la validation au lieu d'être supprimée
+sans avoir été vue ; la liste des effacements (D7) et les statistiques (D3) écrites **avant** toute
+suppression, une fiche déjà disparue étant refusée plutôt qu'écrite sans son `created_at` ; les
+modules, puis le cœur ; les fichiers et leurs miniatures notés dans `privacy_pending_file_deletions`
+**dans** la transaction ; validation ; les fichiers supprimés ensuite seulement, chaque ligne partant
+avec son fichier. Rien de ce qui suit la validation ne fait échouer l'effacement. Chaque fournisseur est appelé sous la clé du registre (l'identifiant
+vérifié une fois à sa construction), jamais en lui redemandant `moduleId()` ; le registre rend le
+cœur en premier, le moteur le place en dernier. Un fichier qui ne part pas — ou que l'arrêt du
+processus juste après la validation a laissé — reste noté dans `privacy_pending_file_deletions`
+(`ErasedFileDeleter`), journalisé, et réessayé à chaque passe de la purge. Un échec n'efface rien et lève `ErasureRefusedException` (raison fixe, aucun nom). Tests sur
+MariaDB : `tests/Core/Privacy/Erasure/PrivacyErasureEngineOnMysqlTest.php` (un module qui échoue
+après qu'un autre a supprimé : rien n'est perdu ; un fichier qui résiste : noté puis repris).
+
+**Les statistiques** (D3) : table `privacy_statistics`, trois mesures — `headcount` (rôle, section),
+`pyramid` (branche, genre, année dans la branche, placées exactement comme la page Statistiques du
+module `member_stats`), `tenure` (tranche d'ancienneté, rôle ; une fois par personne, dans l'année
+de son départ). `ErasedMemberStatisticsRepository::record()` dans la transaction, cases brutes
+(`settled` = 0) ; `settle()` en fin de passe applique `AggregateSettler` : une case sous 5 monte d'un
+niveau ; **tant que le reste fondu d'un niveau compte moins de 5 personnes à côté d'une case
+détaillée, la plus petite des cases détaillées le rejoint** (20 / 10 / 2 donne « 20 » et un reste
+fondu de 12 ; 30 / 2 / 1 ne garde que 33) ; un reste gardé d'une passe précédente compte donc au
+moins 5 personnes. Une année dont le total reste sous 5 **n'est pas gardée** (D3 : « ce total-là
+n'est gardé que s'il atteint 5 ») : `settle()` la supprime, rien n'en reste dans la table. `settle()`
+ne remplace que les lignes qu'il a lues (par identifiant) : une case écrite par un effacement
+concurrent attend la passe suivante. La page Statistiques (`member_stats`) ajoute les cases de la
+pyramide aux comptages vivants, lus dans le même instantané de la base ; ce qui a été
+fondu au-dessus de l'année dans la branche compte dans les totaux, sans être placé, et la page le
+dit. `MemberYearService::genderBucket()` est désormais la règle unique du genre (déplacée du
+module). Les effectifs par section (« Année scoute ») ne sont pas complétés : ils ne concernent que
+l'année en cours ou préparée, où personne n'est effacé par la purge.
+
+**La purge** (`Core\Privacy\Task\PurgeFormerMembersHandler`, clé `privacy_retention_purge`) :
+déclarée dans `CoreTaskHandlers::all()`, amorcée par `public/scheduler-bootstrap.php` (donc par les
+deux racines), réarmée dans `finally` — tous les jours, toutes les heures tant qu'il en reste. Une
+passe (`RetentionPurge`) : rejoue la liste des effacements, réessaie les fichiers, puis — si un
+superadmin a confirmé la durée — efface au plus 25 anciens membres puis 25 comptes, chacun dans sa
+propre transaction, où son éligibilité est vérifiée à nouveau sous les verrous de l'effacement (une
+connexion, un rôle superadmin, une année importée depuis la sélection le gardent) ; un refus est
+journalisé par le moteur et passé ; chaque passe reprend après la dernière fiche et le dernier compte
+examinés (réglage interne `privacy_retention_cursor`) et repart du début une fois au bout, pour qu'un
+sujet toujours refusé ne bloque pas les suivants ; enfin les statistiques sont repliées, et le cache
+des listes de section imprimables est vidé à nouveau si un effacement date de moins de deux jours. Sélection (`FormerMemberRetention`) :
+
+- un **ancien membre** : une fiche non fusionnée dont la dernière année scoute (la sienne ou celle
+  d'une fiche fusionnée dans elle) s'est terminée avant aujourd'hui moins la durée ; la fiche
+  absorbée suit. Une fiche sans aucune année scoute n'est jamais sélectionnée ;
+- un **compte** : ni superadmin, ni porté par une fiche gardée (`member_years.email_blind_index`,
+  `member_emails.email_blind_index`), et inutilisé depuis la durée (`last_login_at`, à défaut
+  `created_at`). Lu après les membres de la passe : le compte d'un parent part dans la même passe que
+  la fiche de son dernier enfant.
+
+Le réglage `privacy_former_member_retention_years` (nombre, 5, `^[1-9][0-9]*$`, page Paramètres) :
+absent, 5 sans rien dire ; présent mais illisible, 5 et un avertissement au journal
+(`privacy_retention_setting_invalid`). Jamais zéro. La valeur est lue comme toute règle déclarée
+(`RetentionRule::amount()` : un entier strictement positif, sinon le défaut), puis plafonnée à
+200 ans (`FormerMemberRetention::MAX_YEARS`) : PHP, sur un nombre d'années absurde, fait le tour et
+rend une date **future**, qui sélectionnerait tout le monde.
+
+**L'aperçu avant la première exécution** : `/config/rgpd/purge` (superadmin), lié depuis la page
+RGPD. Des nombres seulement — anciens membres, comptes, et pour le premier lot les lignes
+supprimées, anonymisées, gardées, à vérifier à la main — jamais un nom ; journalisé
+(`privacy_erasure_previewed`). La confirmation (POST, CSRF) enregistre la durée montrée dans le
+réglage interne `privacy_retention_confirmed_years` et journalise `privacy_retention_confirmed`
+(`security`). Une durée raccourcie depuis remet la purge en pause jusqu'à une nouvelle
+confirmation ; une durée allongée n'en demande pas. Tant que rien n'est confirmé et que quelqu'un
+dépasse la durée, un point d'attention (`RetentionAttentionProvider`) invite à l'aperçu. Aide :
+`docs/help/effacement-anciens-membres.md`.
+
+**La liste des effacements** (D7) : `privacy_erasures` (type, identifiant interne, `created_at` de
+la fiche effacée, origine, date). `RestoreStateSnapshot` la garde à travers une restauration, avec
+les fichiers en attente ; la restauration avance la purge d'une minute. La passe suivante efface à
+nouveau une fiche ou un compte revenu **avec le même `created_at`** — un identifiant réutilisé par
+quelqu'un d'autre n'est jamais visé — confirmation ou non. Seulement pour une sauvegarde de cette
+installation : une archive portable d'une autre installation garde sa propre liste et ne reçoit ni
+la liste ni les fichiers en attente d'aujourd'hui (`restore_erasures_not_carried`), ses identifiants
+et ses chemins désignant d'autres personnes ; les fichiers en attente sont réessayés une fois avant.
+
+**Le cœur** : `member_records` et les deux traitements « avec la fiche du membre » sont appliqués
+(`enforced`) ; `user_accounts` suit la règle de D2, sous le même réglage. Le cache des listes de
+section imprimables (`storage/temp/section-roster/`) est vidé à l'effacement d'un membre, comme
+celui du trombinoscope. Une liste dont le rendu a lu les sections juste avant l'effacement peut
+être écrite juste après : son nom est le hachage de l'ancienne liste, aucune requête ne la sert
+plus, et la passe suivante de la purge (au plus un jour après) vide le cache à nouveau.
+
+**Les réservations gardées** (`keptUntil`) : l'échéance est celle de la purge du module `rental`
+(`RentalRetentionService`), qui supprime la réservation ce jour-là ; un test le garde
+(`RentalPrivacyTest::testTheKeptContractGoesOnTheDateThePreviewAnnounced`). La purge du cœur ne la
+double pas.
+
+**L'adresse de famille partagée** (décision du 5 décembre 2026) : une ligne retrouvée **seulement**
+par une adresse e-mail ou postale que partagent d'autres membres n'est jamais effacée
+automatiquement ; l'aperçu la montre « à vérifier à la main » (`ErasurePreviewLine::toCheckByHand()`,
+action `keep`). Par fournisseur :
+
+- `registration` : la demande d'inscription d'un autre enfant (liée à une autre fiche) envoyée
+  depuis la même adresse ; une demande liée à personne reste supprimée par l'adresse ;
+- `fees` : un foyer mis de côté où vit aussi un autre membre de la même année ;
+- `news` : la réponse à un formulaire faite pour une autre fiche ; une réponse liée à personne
+  reste supprimée par l'adresse ;
+- `mass_mail` : un envoi à l'adresse de famille qui ne visait que d'autres membres ;
+- inchangés, parce que l'adresse y est celle du titulaire et de personne d'autre : `rental`
+  (locataire), `inbound_mail` (expéditeur), `camps`, `retro`, `support_dashboard`, `test_tools`,
+  les contacts de listes de `mass_mail`, l'adresse de synthèse de `news`, et les lignes du cœur
+  trouvées par l'adresse (liens de connexion, rebonds, reçus d'envoi). Ce qui est rattaché à un
+  compte (`user_account_id`) est à la personne, et part.
+
+**Pour l'IT-05 et la suite** : le moteur est prêt pour l'effacement sur demande (IT-11) —
+`erase($subject, $context, $approvedReport, $actorUserId)`, avec `ErasureOrigin::Request`, puis
+`ErasedMemberStatisticsRepository::settle()` ; la notice peut dire « appliqué » pour les fiches et les comptes.
+
 ### À faire
 
 - Le moteur : pour un sujet, il demande l'aperçu à chaque fournisseur, puis exécute, dans une
@@ -564,7 +681,7 @@ Reprend #1471 et le moteur de #740.
 
 - `core` / `privacy_erasure_previewed`, `info` : `subjects`, `rows_to_delete`, `rows_to_anonymise`,
   `rows_kept`, avec le compte.
-- `core` / `privacy_erasure_done`, `security` : `member_id` ou `user_account_id`, `origin`
+- `core` / `privacy_erasure_done`, `security` : `member_id` (ou `member_ids`, tous, pour une fiche qui en a absorbé d'autres) ou `user_account_id`, `origin`
   (`retention` ou `request`), les trois comptes, par module.
 - `core` / `privacy_retention_pass`, `info` : `erased`, `skipped`, `remaining`. Une ligne par passe
   qui a effacé quelque chose.

@@ -525,6 +525,96 @@ class RestoreBackupRoundTripTest extends TestCase
         $this->assertNotSame([], $this->resumePayload(), 'the restore went on to its migration');
     }
 
+    // ── today's erasure list (RGPD, IT-04, D7) ────────────────────────
+
+    /**
+     * A backup of this server is this installation's by construction, so
+     * a person erased since it was taken is back in the restored database
+     * and today's erasure list must follow: it is put back, the purge
+     * replays it within the minute rather than at its next daily pass, and
+     * nothing is announced as left behind.
+     */
+    public function testAnErasureRecordedAfterTheBackupIsReplayedByAHurriedPurge(): void
+    {
+        $this->seedPurgeChainTomorrow();
+        $backupId = $this->takeServerBackup();
+        $this->pdo()->exec(
+            "INSERT INTO privacy_erasures (subject_kind, subject_id, subject_created_at, origin, erased_at)
+             VALUES ('member', 4242, '2020-01-01 00:00:00', 'retention', '2034-09-02 03:00:00')"
+        );
+        $this->pdo()->exec(
+            "INSERT INTO privacy_pending_file_deletions (relative_path, attempts, noted_at, last_attempt_at)
+             VALUES ('uploads/members/photo_effacee.jpg', 1, '2034-09-02 03:00:00', '2034-09-02 03:00:00')"
+        );
+
+        $this->restore(['source' => 'server', 'backup_id' => $backupId]);
+        $this->runResumedPasses();
+
+        $this->assertNotContains('backup_restore_rolled_back', $this->journalTypes());
+        $this->assertSame(
+            1,
+            (int) $this->pdo()->query('SELECT COUNT(*) FROM privacy_erasures WHERE subject_id = 4242')->fetchColumn(),
+            'today\'s erasure list was lost by restoring this server\'s own backup'
+        );
+        $this->assertSame(
+            1,
+            (int) $this->pdo()->query('SELECT COUNT(*) FROM privacy_pending_file_deletions')->fetchColumn()
+        );
+        $this->assertNotContains('restore_erasures_not_carried', $this->journalTypes());
+        $this->assertLessThanOrEqual(
+            new \DateTimeImmutable('+5 minutes'),
+            $this->purgeRunAt(),
+            'the purge was left for its next daily pass with erased people back in the database'
+        );
+    }
+
+    /** No erasure to replay, no reason to bring the purge forward. */
+    public function testARestoreWithNoErasureToReplayLeavesThePurgeOnItsSchedule(): void
+    {
+        $this->seedPurgeChainTomorrow();
+        $backupId = $this->takeServerBackup();
+
+        $this->restore(['source' => 'server', 'backup_id' => $backupId]);
+        $this->runResumedPasses();
+
+        $this->assertContains('restore_state_kept', $this->journalTypes());
+        $this->assertNotContains('restore_erasures_not_carried', $this->journalTypes());
+        $this->assertGreaterThan(
+            new \DateTimeImmutable('+1 hour'),
+            $this->purgeRunAt(),
+            'the purge was brought forward with no erasure to replay'
+        );
+    }
+
+    /**
+     * The retention purge's daily chain, due tomorrow — in the backup as on
+     * the site, so the restore re-arms it at that date and only an expedite
+     * can bring it forward.
+     */
+    private function seedPurgeChainTomorrow(): void
+    {
+        $this->pdo()->prepare(
+            "INSERT INTO scheduled_actions (module_id, task_key, reference, run_at, status)
+             VALUES ('core', ?, ?, ?, 'pending')"
+        )->execute([
+            \Core\Privacy\Task\PurgeFormerMembersHandler::TASK_KEY,
+            \Core\Privacy\Task\PurgeFormerMembersHandler::REFERENCE,
+            (new \DateTimeImmutable('+1 day'))->format('Y-m-d H:i:s'),
+        ]);
+    }
+
+    private function purgeRunAt(): \DateTimeImmutable
+    {
+        $statement = $this->pdo()->prepare(
+            "SELECT run_at FROM scheduled_actions WHERE module_id = 'core' AND task_key = ? AND status = 'pending'"
+        );
+        $statement->execute([\Core\Privacy\Task\PurgeFormerMembersHandler::TASK_KEY]);
+        $runAts = $statement->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertCount(1, $runAts, 'the retention purge\'s daily chain is not live exactly once');
+
+        return new \DateTimeImmutable((string) $runAts[0]);
+    }
+
     /** The incident that motivated the restore stays in the journal, before the restore's own lines. */
     public function testTheJournalKeepsTodaysLinesAndTheRestoresOwn(): void
     {

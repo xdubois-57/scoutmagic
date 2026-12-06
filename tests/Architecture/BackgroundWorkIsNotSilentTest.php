@@ -74,6 +74,9 @@ class BackgroundWorkIsNotSilentTest extends TestCase
      */
     private const WRITTEN_BY = [
         'core/Notification/Task/SendNotificationsHandler.php' => 'core/Notification/NotificationService.php',
+        // The RGPD retention purge (IT-04): each pass, each erasure and
+        // each refusal is journaled by the purge and the engine it drives.
+        'core/Privacy/Task/PurgeFormerMembersHandler.php' => 'core/Privacy/Retention/RetentionPurge.php',
         'core/Statistics/Task/SendStatisticsHandler.php' => 'core/Statistics/StatisticsSender.php',
         'core/View/Task/GenerateRgpdContentHandler.php' => 'core/View/RgpdGenerationRunner.php',
         'modules/calendar/src/Task/EventReminderHandler.php' => 'core/Notification/NotificationService.php',

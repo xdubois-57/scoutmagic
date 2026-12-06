@@ -49,12 +49,39 @@ class NewsPrivacyRepository
                 $memberIds
             ),
             ...$this->rows->ids('SELECT id FROM news_form_responses WHERE user_account_id IN ({in})', $accountIds),
+            // Found by the contact address alone, a response is the address
+            // holder's only when it is for no member: one sent for a member
+            // of the family is that member's ({@see addressOnlyResponseIdsOf()}).
             ...$this->rows->ids(
-                'SELECT id FROM news_form_responses WHERE contact_email_blind_index IN ({in})',
+                'SELECT id FROM news_form_responses WHERE member_year_id IS NULL AND contact_email_blind_index IN ({in})',
                 $contactIndexes
             ),
         ];
         $ids = array_values(array_unique($ids));
+        sort($ids);
+
+        return $ids;
+    }
+
+    /**
+     * The responses found by the contact address alone that were sent for
+     * ANOTHER member — a brother's, on a family address. Never erased
+     * automatically: the preview lists them to be checked by hand
+     * (maintainer decision of 5 December 2026).
+     *
+     * @param list<int> $ownResponseIds what {@see responseIdsOf()} found
+     * @param list<string> $contactIndexes
+     * @return list<int>
+     */
+    public function addressOnlyResponseIdsOf(array $ownResponseIds, array $contactIndexes): array
+    {
+        $ids = array_values(array_diff(
+            $this->rows->ids(
+                'SELECT id FROM news_form_responses WHERE member_year_id IS NOT NULL AND contact_email_blind_index IN ({in})',
+                $contactIndexes
+            ),
+            $ownResponseIds
+        ));
         sort($ids);
 
         return $ids;

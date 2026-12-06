@@ -51,6 +51,8 @@ final class PortableMaintenanceRestoreTest extends TestCase
 
     private const PASSPHRASE = 'quatre mots parfaitement ordinaires';
     private const ORIGIN_ID = 'aaaabbbbccccddddeeeeffff00001111';
+    /** This site's own identity, when it is not the archive's. */
+    private const OWN_ID = '9999888877776666555544443333aaaa';
     private const ORIGIN_ENCRYPTION_KEY = 'la-clef-de-colonne-de-l-origine=';
 
     private \PDO $pdo;
@@ -524,6 +526,254 @@ final class PortableMaintenanceRestoreTest extends TestCase
         );
     }
 
+    // ── today's erasure list, and which installation the archive is ──
+
+    /**
+     * **An archive of another installation does not inherit this site's
+     * erasure list** (RGPD, IT-04, D7). Its people are not this site's:
+     * replaying today's erasures onto it would erase whoever holds the
+     * same ids there. So the files this site still owed a deletion are
+     * tried once more BEFORE the archive replaces the tree — while each
+     * path is still this installation's own file — the list is left
+     * behind, the journal says so, and the purge is not hurried, since
+     * nothing it would replay came back.
+     */
+    public function testAnArchiveOfAnotherInstallationLeavesTodaysErasuresBehindAndSaysSo(): void
+    {
+        $this->seedSetting(InstallationIdentityService::INSTALLATION_ID_SETTING, self::OWN_ID);
+        $this->seedPurgeChainTomorrow();
+        $archivePath = $this->buildOriginArchive();
+        $this->recordTodaysErasure();
+        $stuckFile = $this->recordTodaysPendingFile();
+
+        $this->handler->handle($this->uploadPayload($archivePath), $this->context);
+
+        $this->assertSame([], $this->journalEntries('backup_restore_failed'), $this->lastJournalMessage());
+        $this->assertFileDoesNotExist(
+            $stuckFile,
+            'the file still owed a deletion was not tried again before another installation\'s tree replaced it'
+        );
+        $this->assertFalse($this->resumePayload()['storage_bindings_same_installation'] ?? null);
+
+        $this->runResumedPasses();
+
+        $this->assertSame(
+            0,
+            $this->erasureCount(),
+            'today\'s erasure list was replayed onto another installation\'s people'
+        );
+        $warnings = $this->journalEntries('restore_erasures_not_carried');
+        $this->assertCount(1, $warnings, 'the operator is not told that today\'s erasures were left behind');
+        $this->assertSame('warning', $warnings[0]['level']);
+        $this->assertSame(
+            ['erasures_not_carried' => 1, 'pending_files_not_carried' => 1],
+            json_decode((string) $warnings[0]['context'], true)
+        );
+        $this->assertPurgeNotHurried();
+    }
+
+    /**
+     * The archive of THIS installation is the same people: today's erasure
+     * list and the files still owed a deletion are put back, the purge
+     * replays the list within the minute rather than at its next daily
+     * pass, and nothing is announced as left behind. The pending file is
+     * not tried before the restore either — it stays queued, for the purge.
+     */
+    public function testAnArchiveOfThisInstallationCarriesTodaysErasuresAndHurriesThePurge(): void
+    {
+        $this->seedSetting(InstallationIdentityService::INSTALLATION_ID_SETTING, self::ORIGIN_ID);
+        $this->seedPurgeChainTomorrow();
+        $archivePath = $this->buildOriginArchive();
+        $this->recordTodaysErasure();
+        $stuckFile = $this->recordTodaysPendingFile();
+
+        $this->handler->handle($this->uploadPayload($archivePath), $this->context);
+
+        $this->assertSame([], $this->journalEntries('backup_restore_failed'), $this->lastJournalMessage());
+        $this->assertFileExists($stuckFile, 'this installation\'s own pending deletions were tried as if foreign');
+        $this->assertTrue($this->resumePayload()['storage_bindings_same_installation'] ?? null);
+
+        $this->runResumedPasses();
+
+        $this->assertSame(
+            1,
+            $this->erasureCount(),
+            'today\'s erasure list was lost by restoring this site\'s own archive'
+        );
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_pending_file_deletions')->fetchColumn()
+        );
+        $this->assertSame([], $this->journalEntries('restore_erasures_not_carried'));
+        $this->assertPurgeHurried();
+    }
+
+    /**
+     * **No identity is not the same identity.** A site that has none yet,
+     * restoring an archive that names none, cannot know the two are the
+     * same installation, so it treats the archive as another's — the
+     * direction a wrong guess cannot erase anybody in. Only a pending
+     * file is owed here, which is enough on its own to be announced.
+     */
+    public function testASiteWithoutAnIdentityTreatsAnArchiveWithoutOneAsAnothers(): void
+    {
+        $this->pdo->prepare('DELETE FROM settings WHERE setting_key = ?')
+            ->execute([InstallationIdentityService::INSTALLATION_ID_SETTING]);
+        $this->seedPurgeChainTomorrow();
+        $archivePath = $this->buildOriginArchive(null);
+        $stuckFile = $this->recordTodaysPendingFile();
+
+        $this->handler->handle($this->uploadPayload($archivePath), $this->context);
+
+        $this->assertSame([], $this->journalEntries('backup_restore_failed'), $this->lastJournalMessage());
+        $this->assertFileDoesNotExist($stuckFile);
+        $this->assertFalse($this->resumePayload()['storage_bindings_same_installation'] ?? null);
+
+        $this->runResumedPasses();
+
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_pending_file_deletions')->fetchColumn(),
+            'another installation\'s tree inherited this site\'s pending deletions'
+        );
+        $warnings = $this->journalEntries('restore_erasures_not_carried');
+        $this->assertCount(1, $warnings);
+        $this->assertSame(
+            ['erasures_not_carried' => 0, 'pending_files_not_carried' => 1],
+            json_decode((string) $warnings[0]['context'], true)
+        );
+        $this->assertPurgeNotHurried();
+    }
+
+    /** @return array<string, mixed> */
+    private function uploadPayload(string $archivePath): array
+    {
+        return [
+            'source' => 'upload',
+            'uploaded_temp_path' => $archivePath,
+            'encrypted_password' => $this->encryptedPassphrase(self::PASSPHRASE),
+            'requested_by_user_account_id' => $this->userId,
+        ];
+    }
+
+    /** An erasure recorded today, after the archive was made: only the held state knows it. */
+    private function recordTodaysErasure(): void
+    {
+        $this->pdo->exec(
+            "INSERT INTO privacy_erasures (subject_kind, subject_id, subject_created_at, origin, erased_at)
+             VALUES ('member', 4242, '2020-01-01 00:00:00', 'retention', '2034-09-02 03:00:00')"
+        );
+    }
+
+    /** A file an erasure could not delete yet, queued and still on the disk. */
+    private function recordTodaysPendingFile(): string
+    {
+        $relative = 'uploads/members/photo_effacee.jpg';
+        $this->write($this->siteBase, 'storage/' . $relative, 'la photo d\'une personne effacée');
+        $this->pdo->prepare(
+            'INSERT INTO privacy_pending_file_deletions (relative_path, attempts, noted_at, last_attempt_at)
+             VALUES (?, 1, ?, ?)'
+        )->execute([$relative, '2034-09-02 03:00:00', '2034-09-02 03:00:00']);
+
+        return $this->siteBase . '/storage/' . $relative;
+    }
+
+    /**
+     * The retention purge's daily chain, due tomorrow — in the archive
+     * as on the site, so the restore re-arms it at that date and only an
+     * expedite can bring it forward.
+     */
+    private function seedPurgeChainTomorrow(): void
+    {
+        $this->pdo->prepare('DELETE FROM scheduled_actions WHERE task_key = ?')
+            ->execute([\Core\Privacy\Task\PurgeFormerMembersHandler::TASK_KEY]);
+        $this->pdo->prepare(
+            "INSERT INTO scheduled_actions (module_id, task_key, reference, run_at, status)
+             VALUES ('core', ?, ?, ?, 'pending')"
+        )->execute([
+            \Core\Privacy\Task\PurgeFormerMembersHandler::TASK_KEY,
+            \Core\Privacy\Task\PurgeFormerMembersHandler::REFERENCE,
+            (new \DateTimeImmutable('+1 day'))->format('Y-m-d H:i:s'),
+        ]);
+    }
+
+    private function purgeRunAt(): \DateTimeImmutable
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT run_at FROM scheduled_actions WHERE module_id = 'core' AND task_key = ? AND status = 'pending'"
+        );
+        $statement->execute([\Core\Privacy\Task\PurgeFormerMembersHandler::TASK_KEY]);
+        $runAts = $statement->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertCount(1, $runAts, 'the retention purge\'s daily chain is not live exactly once');
+
+        return new \DateTimeImmutable((string) $runAts[0]);
+    }
+
+    private function assertPurgeHurried(): void
+    {
+        $this->assertLessThanOrEqual(
+            new \DateTimeImmutable('+5 minutes'),
+            $this->purgeRunAt(),
+            'the purge was left for its next daily pass with erased people back in the database'
+        );
+    }
+
+    private function assertPurgeNotHurried(): void
+    {
+        $this->assertGreaterThan(
+            new \DateTimeImmutable('+1 hour'),
+            $this->purgeRunAt(),
+            'the purge was brought forward with no erasure to replay'
+        );
+    }
+
+    private function erasureCount(): int
+    {
+        return (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM privacy_erasures WHERE subject_kind = 'member' AND subject_id = 4242"
+        )->fetchColumn();
+    }
+
+    /**
+     * The payload of the follow-up pass the restore queued, with the actor
+     * SchedulerRunner supplies from beside it.
+     *
+     * @return array<string, mixed>
+     */
+    private function resumePayload(): array
+    {
+        $row = $this->pdo->query(
+            "SELECT payload, requested_by_user_account_id FROM scheduled_actions
+             WHERE task_key = 'restore_backup' AND status = 'pending' ORDER BY id DESC LIMIT 1"
+        )->fetch(\PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            return [];
+        }
+        $payload = json_decode((string) $row['payload'], true);
+        if (!is_array($payload)) {
+            return [];
+        }
+        $payload['requested_by_user_account_id'] = isset($row['requested_by_user_account_id'])
+            ? (int) $row['requested_by_user_account_id']
+            : null;
+
+        return $payload;
+    }
+
+    /** Every follow-up pass, up to the last one, which is where the state is put back. */
+    private function runResumedPasses(): void
+    {
+        for ($pass = 0; $pass < 20; $pass++) {
+            $payload = $this->resumePayload();
+            if ($payload === []) {
+                return;
+            }
+            $this->pdo->exec("DELETE FROM scheduled_actions WHERE task_key = 'restore_backup' AND status = 'pending'");
+            $this->handler->handle($payload, $this->context);
+        }
+        $this->fail('The restore never finished its resumed passes.');
+    }
+
     private function seedSetting(string $key, string $value): void
     {
         $this->pdo->prepare('DELETE FROM settings WHERE setting_key = ?')->execute([$key]);
@@ -579,14 +829,14 @@ final class PortableMaintenanceRestoreTest extends TestCase
     }
 
     /** Builds the origin's archive and puts it where an upload would be. */
-    private function buildOriginArchive(): string
+    private function buildOriginArchive(?string $originId = self::ORIGIN_ID): string
     {
         $service = new BackupService($this->connection, $this->originBase . '/storage', $this->originBase);
         if (!$service->supportsZipEncryption()) {
             $this->markTestSkipped('This PHP build has no AES zip encryption, which this feature refuses without.');
         }
 
-        $result = $service->createPortableBackup(self::PASSPHRASE, PortableHints::sample('0.0.1'), self::ORIGIN_ID);
+        $result = $service->createPortableBackup(self::PASSPHRASE, PortableHints::sample('0.0.1'), $originId);
         $this->cleanupPaths[] = $result['dbDumpPath'];
 
         $uploaded = $this->siteBase . '/storage/temp/uploaded_' . bin2hex(random_bytes(6)) . '.zip';

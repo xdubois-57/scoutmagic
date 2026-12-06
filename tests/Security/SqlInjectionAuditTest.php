@@ -111,7 +111,8 @@ class SqlInjectionAuditTest extends TestCase
         ],
         'core/Maintenance/Restore/RestoreStateSnapshot.php' => [
             '$pdo->prepare(\'INSERT INTO `\' . $table . \'` (\' . $columnList . \') VALUES (\' . $placeholders . \')\')' =>
-                '$table is typed to four literal names (backups, files, event_log, settings); the columns are '
+                '$table is typed to six literal names (backups, files, event_log, settings, privacy_erasures, '
+                . 'privacy_pending_file_deletions); the columns are '
                 . 'today\'s own result metadata for that table intersected with the held row\'s keys, every value '
                 . 'is bound, and $placeholders is a run of literal question marks.',
         ],

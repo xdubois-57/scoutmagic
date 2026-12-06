@@ -9,6 +9,9 @@ declare(strict_types=1);
 namespace Core\Privacy;
 
 use Core\Config\SettingService;
+use Core\Privacy\Erasure\ErasureOutcome;
+use Core\Privacy\Erasure\ErasureRefusedException;
+use Core\Privacy\Erasure\ErasureServices;
 
 /**
  * The core's side of the RGPD contract: it asks the providers and assembles
@@ -23,11 +26,9 @@ use Core\Config\SettingService;
  *   module on disk, in rounds until the business references settle (D4).
  *   A `superadmin` route or a task only (IT-04, IT-11).
  *
- * Executing an erasure is NOT here: that is the engine of IT-04, which
- * opens the transaction, previews again inside it, calls `erase()` with
- * an {@see ErasurePlan} per module (the core's provider last, since its
- * rows are what the modules' keys point at), journals, and deletes the
- * files once committed.
+ * - {@see erase()} — executes it (IT-04): one transaction, the preview
+ *   asked again inside it, every module's `erase()` with an
+ *   {@see ErasurePlan}, the core's last, then the files once committed.
  *
  * A provider that throws does not stop the others: its module becomes a
  * {@see ProviderFailure} (the exception's class, never its message), and
@@ -46,7 +47,8 @@ final class PrivacyOrchestrator
 
     public function __construct(
         private readonly PrivacyProviderRegistry $registry,
-        private readonly SettingService $settings
+        private readonly SettingService $settings,
+        private readonly ?ErasureServices $erasure = null
     ) {
     }
 
@@ -169,6 +171,264 @@ final class PrivacyOrchestrator
         $failures[] = new ProviderFailure('*', 'Modules', ProviderFailure::REFERENCES_NOT_SETTLED);
 
         return new ErasurePreviewReport($modules, $failures, $context);
+    }
+
+    /**
+     * Erases $subject (roadmap IT-04), all or nothing.
+     *
+     * 1. One SERIALIZABLE transaction, and **the preview asked again inside
+     *    it**: what is executed is what the rows say now, never a list read
+     *    earlier. SERIALIZABLE because the preview's reads must hold until
+     *    the deletes: on InnoDB every read of the transaction then locks
+     *    the rows and the gaps it scanned, so a row another connection
+     *    would add to what the preview counted (a note written meanwhile)
+     *    waits for the commit instead of being deleted unseen — and lands
+     *    on a record that is gone, or refers to nobody. $stillEligible,
+     *    when given, is asked first, under the same locks: the retention
+     *    purge's own rule, checked again where it cannot change before
+     *    the commit.
+     * 2. **An incomplete report is refused** — a module that could not
+     *    answer is a module where the person would stay — and so is one
+     *    that differs from $approved, the preview a superadmin saw, when
+     *    one is given: a row added or gone since is a decision nobody took.
+     * 3. The erasure list (D7) and the statistics kept (D3) are written
+     *    before any row goes, since they read those rows. A subject whose
+     *    record no longer exists is refused: its entry would have no
+     *    creation stamp to tell it from a later record under the same id.
+     * 4. Every module's `erase()`, with the plan its preview approves and
+     *    the business references of the last round (D4), **the core's
+     *    provider last**: its rows are what the modules' keys point at.
+     * 5. The files the modules handed back, and their derivatives, are
+     *    queued in `privacy_pending_file_deletions` — in the transaction,
+     *    so the obligation commits with the rows. Commit; then, and only
+     *    then, the files are deleted, each row going with its file. One
+     *    that cannot be stays queued, and the retention task retries it;
+     *    so does every file of a process stopped right after the commit.
+     *
+     * Nothing after the commit escapes: the erasure is done, and a file
+     * deletion or a journal line that throws must neither be reported as
+     * a refusal nor stop a purge pass — what was not deleted stays queued.
+     *
+     * Journals `privacy_erasure_done` (security) on success,
+     * `privacy_erasure_failed` (error) per module that stopped it. Internal
+     * ids only: never a name, an address or an exception's message.
+     *
+     * @param (\Closure(): bool)|null $stillEligible asked inside the
+     *        transaction, before anything; false refuses the erasure
+     * @throws ErasureRefusedException nothing was erased
+     */
+    public function erase(
+        PrivacySubject $subject,
+        ErasureContext $context,
+        ?ErasurePreviewReport $approved = null,
+        ?int $actorUserId = null,
+        ?\Closure $stillEligible = null
+    ): ErasureOutcome {
+        self::assertSubject($subject);
+        $services = $this->erasure
+            ?? throw new \LogicException('This orchestrator was built without what executing an erasure needs.');
+        $pdo = $services->pdo;
+        $subjectIds = self::subjectIds($subject);
+
+        if ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            // The next transaction only — this one.
+            $pdo->exec('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+        }
+        $pdo->beginTransaction();
+        try {
+            if ($stillEligible !== null && !$stillEligible()) {
+                $pdo->rollBack();
+                throw ErasureRefusedException::noLongerEligible();
+            }
+            $report = $this->erasurePreview($subject, $context);
+            if (!$report->isComplete()) {
+                $pdo->rollBack();
+                foreach ($report->failures as $failure) {
+                    $this->journalFailure($services, $subjectIds, $failure->moduleId, $failure->errorClass ?? $failure->reason);
+                }
+                throw ErasureRefusedException::incomplete();
+            }
+            if ($approved !== null && !self::sameErasure($approved, $report)) {
+                $pdo->rollBack();
+                $this->journalFailure($services, $subjectIds, '*', ErasureRefusedException::PREVIEW_CHANGED);
+                throw ErasureRefusedException::previewChanged();
+            }
+
+            try {
+                $services->log->record($subject->memberIds(), $subject->userAccountIds(), $context->origin, $context->now);
+            } catch (ErasureRefusedException $e) {
+                $pdo->rollBack();
+                $this->journalFailure($services, $subjectIds, PrivacyProviderRegistry::CORE_MODULE_ID, $e->reason);
+                throw $e;
+            }
+            $services->statistics->record($subject->memberIds());
+
+            $modules = [];
+            $files = [];
+            foreach (self::coreLast($this->registry->dataProviders()) as [$moduleId, $provider]) {
+                $preview = $report->previewOf($moduleId);
+                if ($preview === null) {
+                    continue;
+                }
+                try {
+                    $result = $provider->erase($subject, ErasurePlan::approve($moduleId, $preview), $report->context);
+                } catch (\Throwable $e) {
+                    $pdo->rollBack();
+                    $this->journalFailure($services, $subjectIds, $moduleId, $e::class);
+                    throw ErasureRefusedException::providerFailed($e);
+                }
+                $modules[$moduleId] = [
+                    'deleted' => $result->deleted,
+                    'anonymised' => $result->anonymised,
+                    'kept' => $preview->countOf(ErasureAction::Keep),
+                ];
+                array_push($files, ...$result->filesToDelete);
+            }
+            $queued = $services->files->queue($files, $context->now);
+            $pdo->commit();
+        } catch (ErasureRefusedException $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            $this->journalFailure($services, $subjectIds, PrivacyProviderRegistry::CORE_MODULE_ID, $e::class);
+            throw ErasureRefusedException::providerFailed($e);
+        }
+
+        // Committed: from here on, nothing may undo the erasure or escape.
+        $pending = count($queued);
+        try {
+            $pending = $services->files->deleteQueued($queued, $context->now);
+        } catch (\Throwable) {
+            // The rows stay queued: the next pass of the retention task
+            // deletes the files.
+        }
+        try {
+            $services->journal->log(
+                'core',
+                'privacy_erasure_done',
+                'security',
+                'Données personnelles effacées.',
+                [...$subjectIds, 'origin' => $context->origin->value, 'modules' => $modules, 'files_pending' => $pending],
+                $actorUserId
+            );
+            if ($pending > 0) {
+                $services->journal->log(
+                    'core',
+                    'privacy_erasure_files_pending',
+                    'warning',
+                    sprintf('%d fichier(s) d\'une personne effacée n\'ont pas pu être supprimés : ils seront réessayés.', $pending),
+                    [...$subjectIds, 'files_pending' => $pending]
+                );
+            }
+        } catch (\Throwable) {
+            // The erasure stands; the erasure list (D7) records it.
+        }
+
+        return new ErasureOutcome($modules, count($queued) - $pending, $pending);
+    }
+
+    /**
+     * The providers with the core's moved to the end, each under the module
+     * id the registry checked it answers to — never asked of the provider
+     * again. The core's rows are what the modules' keys point at.
+     *
+     * A list of pairs rather than a keyed array: a module id of digits
+     * would come back out of an array key as an int.
+     *
+     * @param array<int|string, PersonalDataProvider> $providers
+     * @return list<array{string, PersonalDataProvider}>
+     */
+    private static function coreLast(array $providers): array
+    {
+        $ordered = [];
+        $core = null;
+        foreach ($providers as $key => $provider) {
+            $moduleId = self::moduleIdOf($key);
+            if ($moduleId === PrivacyProviderRegistry::CORE_MODULE_ID) {
+                $core = $provider;
+                continue;
+            }
+            $ordered[] = [$moduleId, $provider];
+        }
+        if ($core !== null) {
+            $ordered[] = [PrivacyProviderRegistry::CORE_MODULE_ID, $core];
+        }
+
+        return $ordered;
+    }
+
+    /**
+     * Whether the preview asked again inside the transaction erases what
+     * the approved one showed: the same lines, the same actions, the same
+     * counts, in every module. A line kept is compared too — a row « à
+     * vérifier à la main » that appeared is something to see.
+     */
+    private static function sameErasure(ErasurePreviewReport $approved, ErasurePreviewReport $fresh): bool
+    {
+        return self::fingerprint($approved) === self::fingerprint($fresh);
+    }
+
+    /** @return array<string, string> */
+    private static function fingerprint(ErasurePreviewReport $report): array
+    {
+        $lines = [];
+        foreach ($report->modules as $module) {
+            foreach ($module->preview->lines as $line) {
+                if ($line->isNothing()) {
+                    continue;
+                }
+                $lines[$module->moduleId . '/' . $line->key] = $line->action->value . ':' . ($line->count ?? '?');
+            }
+        }
+        ksort($lines);
+
+        return $lines;
+    }
+
+    /**
+     * The ids the journal names the subject by. A member who absorbed
+     * duplicates is journaled as `member_ids`, all of them: the subject
+     * carries its ids sorted, not root first, so naming one of them « the »
+     * member could point the audit trail at the absorbed duplicate.
+     *
+     * @return array{member_id?: int, member_ids?: list<int>, user_account_id?: int}
+     */
+    private static function subjectIds(PrivacySubject $subject): array
+    {
+        $ids = [];
+        $members = $subject->memberIds();
+        if (count($members) === 1) {
+            $ids['member_id'] = $members[0];
+        } elseif ($members !== []) {
+            $ids['member_ids'] = $members;
+        }
+        $accounts = $subject->userAccountIds();
+        if ($accounts !== []) {
+            $ids['user_account_id'] = $accounts[0];
+        }
+
+        return $ids;
+    }
+
+    /** @param array<string, int|list<int>> $subjectIds */
+    private function journalFailure(ErasureServices $services, array $subjectIds, string $moduleId, string $errorClass): void
+    {
+        try {
+            $services->journal->log(
+                'core',
+                'privacy_erasure_failed',
+                'error',
+                'Un effacement de données personnelles a échoué : rien n\'a été effacé.',
+                [...$subjectIds, 'module_id' => $moduleId, 'error_class' => $errorClass]
+            );
+        } catch (\Throwable) {
+            // The refusal itself is what the caller must see.
+        }
     }
 
     /**

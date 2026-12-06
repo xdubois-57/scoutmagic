@@ -10,6 +10,7 @@ namespace Modules\MemberStats\Service;
 
 use Core\Member\MemberYearService;
 use Core\Member\SectionService;
+use Core\Privacy\Statistics\ErasedMemberStatisticsRepository;
 use Modules\MemberStats\Repository\MemberStatsRepository;
 
 /**
@@ -27,7 +28,14 @@ class MemberStatsService
     public function __construct(
         private MemberStatsRepository $repository,
         private SectionService $sectionService,
-        private MemberYearService $memberYearService = new MemberYearService()
+        private MemberYearService $memberYearService = new MemberYearService(),
+        /**
+         * What erased former members left in the counts (RGPD decision D3):
+         * added to the live count of their years, or a past year would lose
+         * a member each time one is erased. Null — a test that does not
+         * look at it — adds nothing.
+         */
+        private ?ErasedMemberStatisticsRepository $erased = null
     ) {
     }
 
@@ -39,6 +47,7 @@ class MemberStatsService
      * @return array{
      *     totals: array{total: int, male: int, female: int, other: int},
      *     max_count: int,
+     *     erased_unplaced: int,
      *     branches: array<int, array{
      *         name: string, age_range: string, color: string,
      *         rows: array<
@@ -59,7 +68,14 @@ class MemberStatsService
             }
         }
 
-        $rows = $this->repository->getMemberBranchData($scoutYearId);
+        // The live rows and what erased members left, read in one snapshot:
+        // a purge erasing (and settling) between the two reads would make
+        // the same children count twice.
+        $read = fn(): array => [
+            $this->repository->getMemberBranchData($scoutYearId),
+            $this->erased?->settledCells($scoutYearId, ErasedMemberStatisticsRepository::MEASURE_PYRAMID) ?? [],
+        ];
+        [$rows, $erasedCells] = $this->erased !== null ? $this->erased->inOneSnapshot($read) : $read();
         foreach ($rows as $row) {
             $birthYear = MemberYearService::extractBirthYear($row['birth_date']);
             $effectiveAge = $this->memberYearService->getEffectiveAge(
@@ -72,13 +88,37 @@ class MemberStatsService
                 continue; // no usable birth year, or effective age outside the four animés branches
             }
 
-            $bucket = $this->classifyGender($row['gender']);
+            $bucket = MemberYearService::genderBucket($row['gender']);
 
             $counts[$effectiveAge->branchKey][$effectiveAge->yearInBranch]['total']++;
             $counts[$effectiveAge->branchKey][$effectiveAge->yearInBranch][$bucket]++;
         }
 
-        return $this->buildViewModel($counts, $referenceYear);
+        $unplaced = ['total' => 0, 'male' => 0, 'female' => 0, 'other' => 0];
+        foreach ($erasedCells as $cell) {
+            [$branchKey, $gender, $year] = $cell['dims'];
+            $people = $cell['people'];
+            $known = $gender !== null && isset($unplaced[$gender]) && $gender !== 'total';
+            if ($branchKey !== null && $year !== null && $known && isset($counts[$branchKey][(int) $year])) {
+                $counts[$branchKey][(int) $year]['total'] += $people;
+                $counts[$branchKey][(int) $year][$gender] += $people;
+                continue;
+            }
+            // Merged above the year in the branch (fewer than five people):
+            // counted in the totals, never placed in a row it could betray.
+            // A gender merged away too lands in « other », as an unreadable
+            // one does on the live side (MemberYearService::genderBucket()):
+            // male + female + other always make the total.
+            $unplaced['total'] += $people;
+            $unplaced[$known ? $gender : 'other'] += $people;
+        }
+
+        $viewModel = $this->buildViewModel($counts, $referenceYear);
+        foreach ($unplaced as $bucket => $people) {
+            $viewModel['totals'][$bucket] += $people;
+        }
+
+        return [...$viewModel, 'erased_unplaced' => $unplaced['total']];
     }
 
     /**
@@ -173,24 +213,6 @@ class MemberStatsService
         usort($branchSections, fn(array $a, array $b) => $a['desk_code'] <=> $b['desk_code']);
 
         return SectionService::colorForSection($branchSections[0]);
-    }
-
-    private function classifyGender(?string $gender): string
-    {
-        $g = mb_strtolower(trim((string) $gender));
-        if ($g === '') {
-            return 'other';
-        }
-        // Desk exports use 'M'/'H' (male) and 'F' (female); accept common spellings.
-        if ($g === 'm' || $g === 'h' || $g === 'g'
-            || str_contains($g, 'gar') || str_contains($g, 'masc') || str_contains($g, 'homme')) {
-            return 'male';
-        }
-        if ($g === 'f'
-            || str_contains($g, 'fille') || str_contains($g, 'fem')) {
-            return 'female';
-        }
-        return 'other';
     }
 
     private function ordinalYearLabel(int $year): string

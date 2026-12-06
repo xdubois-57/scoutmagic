@@ -61,7 +61,8 @@ class TaskContext
         // and builds no provider until it is first asked.
         $this->privacy = new \Core\Privacy\PrivacyOrchestrator(
             new \Core\Privacy\PrivacyProviderRegistry($privacySource, $this),
-            $settings
+            $settings,
+            \Core\Privacy\Erasure\ErasureServices::fromContext($this)
         );
     }
 

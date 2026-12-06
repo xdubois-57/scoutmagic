@@ -2718,3 +2718,77 @@ CREATE TABLE IF NOT EXISTS held_documents (
     -- HeldDocumentService::canHold(): how many one session has aside.
     KEY idx_held_documents_session (session_hash, expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── RGPD: erasures (chantier #1672, IT-04, docs/privacy/inventory.md) ──
+--
+-- The list of what was erased (decision D7): internal ids, the date, the
+-- origin — never a name, an address or anything Desk sent. A restore
+-- carries it across (Core\Maintenance\Restore\RestoreStateSnapshot, as it
+-- carries the journal) and the retention task REPLAYS it: a record the
+-- restored database brought back is erased again. `subject_created_at` is
+-- the erased row's own creation stamp, compared at replay so an id a later
+-- import happened to reuse never designates somebody else: an erasure whose
+-- record is already gone is refused rather than written without it, and a
+-- row without one matches nothing (Core\Privacy\Erasure\ErasureLog).
+-- Kept without a deadline: a manual backup has none either (D7).
+CREATE TABLE IF NOT EXISTS privacy_erasures (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    subject_kind VARCHAR(20) NOT NULL,
+    subject_id INT UNSIGNED NOT NULL,
+    subject_created_at DATETIME NULL,
+    origin VARCHAR(20) NOT NULL,
+    erased_at DATETIME NOT NULL,
+    KEY idx_privacy_erasures_subject (subject_kind, subject_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- What survives an erasure for the statistics (decision D3): counts, never
+-- a row per person. Written in the erasure's transaction as a raw cell
+-- (`settled` = 0), then folded at the end of the pass
+-- (Core\Privacy\Statistics\AggregateSettler): a cell under 5 people goes up
+-- into its parent level — a NULL dimension is « merged at that level » —,
+-- a merged remainder under 5 takes the smallest kept cell of its level
+-- with it, and a year whose total stays under 5 is discarded: no row is
+-- kept for it, settled or not. So no row left after a pass counts fewer
+-- than 5 people. Only settled rows are ever read. `measure` names the
+-- dimensions:
+--   headcount  dim1 role (anime|animateur|autre), dim2 section id
+--   pyramid    dim1 branch key, dim2 gender (male|female|other),
+--              dim3 year in the branch
+--   tenure     dim1 band (1|2-3|4-6|7+), dim2 role — one count per person,
+--              in the scout year of their departure
+CREATE TABLE IF NOT EXISTS privacy_statistics (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    scout_year_id INT UNSIGNED NOT NULL,
+    measure VARCHAR(20) NOT NULL,
+    dim1 VARCHAR(40) NULL,
+    dim2 VARCHAR(40) NULL,
+    dim3 VARCHAR(40) NULL,
+    people INT UNSIGNED NOT NULL,
+    settled BOOLEAN NOT NULL DEFAULT TRUE,
+    KEY idx_privacy_statistics_year (scout_year_id, measure),
+    KEY idx_privacy_statistics_settled (settled),
+    CONSTRAINT fk_privacy_statistics_year FOREIGN KEY (scout_year_id) REFERENCES scout_years(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Files an erasure handed back, with a photo's derivatives: queued here
+-- INSIDE the erasure's transaction, deleted after its commit, each row
+-- going with its file (Core\Privacy\Erasure\ErasedFileDeleter). A row left
+-- is a file still on the disk — one that resisted, or a process stopped
+-- between the commit and the unlink — and every pass of the retention task
+-- retries it, journaling each failure (roadmap IT-04, « Pièges »). The path
+-- is relative to the storage root, as `files.relative_path` stores it;
+-- `attempts` is 0 until a deletion was tried and failed.
+CREATE TABLE IF NOT EXISTS privacy_pending_file_deletions (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    relative_path VARCHAR(500) NOT NULL,
+    attempts INT UNSIGNED NOT NULL DEFAULT 1,
+    noted_at DATETIME NOT NULL,
+    last_attempt_at DATETIME NOT NULL,
+    -- ErasedFileDeleter looks a path up before queueing it, inside the
+    -- erasure's SERIALIZABLE transaction: without this index that read
+    -- would lock the whole table. Not unique on purpose: a path queued
+    -- twice by two overlapping passes is harmless (the second attempt finds
+    -- the file gone and drops its row), whereas a duplicate-key error would
+    -- roll a whole erasure back.
+    INDEX idx_privacy_pending_file_deletions_path (relative_path)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

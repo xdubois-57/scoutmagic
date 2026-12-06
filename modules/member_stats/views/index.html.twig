@@ -23,6 +23,13 @@
         columns: 4,
     } only %}
 
+    {% if stats.erased_unplaced|default(0) > 0 %}
+        <p class="text-body-secondary small">
+            Dont {{ stats.erased_unplaced }} ancien(s) membre(s) dont les données ont été effacées : ils sont comptés
+            dans les totaux, sans être répartis par année de branche pour que personne n'y soit reconnaissable.
+        </p>
+    {% endif %}
+
     {% if stats.totals.total == 0 %}
         {% include 'partials/empty_state.html.twig' with {
             message: 'Aucun animé enregistré pour cette année.',
