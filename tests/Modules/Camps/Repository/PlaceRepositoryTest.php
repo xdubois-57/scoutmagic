@@ -147,6 +147,37 @@ class PlaceRepositoryTest extends TestCase
     }
 
     /**
+     * The carry-over's write is refused (a lock wait, here a trigger): the
+     * read answers with the address still in the old column, and the next
+     * read, once the write goes through, carries it over.
+     */
+    public function testAReadAnswersFromTheOldColumnWhenTheCarryOverCannotWrite(): void
+    {
+        $this->pdo->exec('ALTER TABLE camp_places ADD COLUMN address TEXT NULL');
+        $id = $this->places->create('Le pré', null, null, null, null, null);
+        $this->pdo->prepare('UPDATE camp_places SET address = ? WHERE id = ?')->execute(['Rue du Tronquoy 4', $id]);
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_carry_over BEFORE UPDATE OF address_encrypted ON camp_places
+             BEGIN SELECT RAISE(ABORT, 'lock wait timeout'); END"
+        );
+        self::resetCarryOver();
+
+        $this->assertSame('Rue du Tronquoy 4', $this->places->findById($id)?->address);
+        $row = $this->pdo->query('SELECT address, address_encrypted FROM camp_places WHERE id = ' . $id)
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertSame('Rue du Tronquoy 4', $row['address'], 'nothing was carried over');
+        $this->assertNull($row['address_encrypted']);
+
+        $this->pdo->exec('DROP TRIGGER refuse_carry_over');
+
+        $this->assertSame('Rue du Tronquoy 4', $this->places->findById($id)?->address);
+        $row = $this->pdo->query('SELECT address, address_encrypted FROM camp_places WHERE id = ' . $id)
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertNull($row['address'], 'the next read retried the carry-over');
+        $this->assertNotNull($row['address_encrypted']);
+    }
+
+    /**
      * A carry-over that could not write (a lock wait) or was rolled back
      * with the caller's transaction leaves the address in the old column
      * only. It is still the place's address: read as « none », the form
