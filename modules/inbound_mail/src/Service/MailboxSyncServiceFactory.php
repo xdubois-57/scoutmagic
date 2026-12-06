@@ -131,7 +131,7 @@ final class MailboxSyncServiceFactory
                             $quotaMb,
                             $purged
                         ),
-                        '/config/parametres'
+                        '/config/settings'
                     );
                 }
             }

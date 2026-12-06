@@ -202,7 +202,7 @@ class MailboxSyncServiceFactoryTest extends TestCase
         $notifications = $this->createMock(NotificationService::class);
         $notifications->expects($this->once())
             ->method('notify')
-            ->with($superadmin, $this->stringContains('stockage'), $this->stringContains('1 Mo'));
+            ->with($superadmin, $this->stringContains('stockage'), $this->stringContains('1 Mo'), '/config/settings');
 
         $this->fillTheDisk();
         $this->receiveAMessageWithAnAttachment();
@@ -219,6 +219,19 @@ class MailboxSyncServiceFactoryTest extends TestCase
             1,
             (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'inbound_quota_exceeded'")
                 ->fetchColumn()
+        );
+    }
+
+    /** The alert's link is a page that exists (issue #1721): a route the front controller registers. */
+    public function testTheAlertLinksToTheRegisteredSettingsRoute(): void
+    {
+        $index = (string) file_get_contents(dirname(__DIR__, 4) . '/public/index.php');
+        $this->assertStringContainsString("'/config/settings',", $index);
+        $this->assertStringContainsString(
+            "'/config/settings'",
+            (string) file_get_contents(
+                dirname(__DIR__, 4) . '/modules/inbound_mail/src/Service/MailboxSyncServiceFactory.php'
+            )
         );
     }
 

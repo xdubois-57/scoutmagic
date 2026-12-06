@@ -863,6 +863,58 @@ class RetentionAndQuotaTest extends TestCase
         ]));
     }
 
+    /**
+     * Issue #1721: the scheduled relève and « Relever le courrier
+     * maintenant » can reach the ceiling together. The second pass starts
+     * while the first is still sending, and must find the day already
+     * claimed instead of reading the same expired stamp and sending again.
+     */
+    public function testAPassStartingWhileAnotherIsSendingDoesNotSendASecondAlert(): void
+    {
+        $this->storeHeavy('old@example.be', '-10 days', 2, 1);
+        $alerts = 0;
+        $second = null;
+        $first = $this->quotaWith('1', function () use (&$alerts, &$second): void {
+            $alerts++;
+            // The overlapping pass, with its own settings cache.
+            $second->handleOverQuota(static function (int $id): void {
+            }, $this->now);
+        });
+        $second = $this->quotaWith('1', function () use (&$alerts): void {
+            $alerts++;
+        });
+
+        $first->handleOverQuota(function (int $id): void {
+            $this->messages->deleteMessage($id);
+        }, $this->now);
+
+        $this->assertSame(1, $alerts);
+    }
+
+    /** The claim is handed back when the notice could not leave, so a later pass tries again. */
+    public function testTheDayIsHandedBackWhenTheAlertCouldNotBeSent(): void
+    {
+        $this->storeHeavy('old@example.be', '-10 days', 2, 1);
+        $attempts = 0;
+        $quota = $this->quotaWith('1', function () use (&$attempts): void {
+            $attempts++;
+            if ($attempts === 1) {
+                throw new \RuntimeException('SMTP refused');
+            }
+        });
+
+        $quota->handleOverQuota(static function (int $id): void {
+        }, $this->now);
+        $quota->handleOverQuota(static function (int $id): void {
+        }, $this->now->modify('+1 minute'));
+
+        $this->assertSame(2, $attempts, 'the refused notice is retried at the next event');
+
+        $quota->handleOverQuota(static function (int $id): void {
+        }, $this->now->modify('+2 minutes'));
+        $this->assertSame(2, $attempts, 'and once sent, the day is taken');
+    }
+
     private function quotaWith(string $megabytes, ?\Closure $alert = null): StorageQuotaService
     {
         $settings = $this->settingsWith([
