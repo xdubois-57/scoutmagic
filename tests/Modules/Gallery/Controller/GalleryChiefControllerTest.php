@@ -189,7 +189,7 @@ class GalleryChiefControllerTest extends TestCase
      * services keep the permissive mock, so what is under test is the
      * controller's own guard, not theirs.
      */
-    private function controllerDenyingEveryAlbum(): GalleryChiefController
+    private function controllerDenyingEveryAlbum(?\Core\Journal\JournalService $journal = null): GalleryChiefController
     {
         $accessService = $this->createStub(GalleryAccessService::class);
         $accessService->method('canManageAlbum')->willReturn(false);
@@ -198,7 +198,8 @@ class GalleryChiefControllerTest extends TestCase
         return new GalleryChiefController(
             $this->twig, $this->albumService, $this->mediaService, $this->mediaRepository, $accessService,
             $this->sectionService, $this->settingService, $this->storageLocationRepository, $this->storageLocationService, $this->galleryLocationService,
-            new \Core\File\ChunkedUploadStore($this->chunkStorageDir)
+            new \Core\File\ChunkedUploadStore($this->chunkStorageDir),
+            journal: $journal
         );
     }
 
@@ -1328,6 +1329,57 @@ class GalleryChiefControllerTest extends TestCase
         $this->assertSame(['album_id' => $id, 'count' => 3], $lines[0]['context']);
     }
 
+    public function testAnIdSentTwiceIsCountedOnce(): void
+    {
+        $id = $this->createLocalAlbum();
+        $other = $this->albumRepository->create(Album::TYPE_LOCAL, 'Autre', null, '2026-01-01', null, $this->scoutYearId, null, $this->locationId, $this->authorId);
+        $mine = $this->createMediaIn($id);
+        $foreign = $this->createMediaIn($other);
+
+        $response = $this->controller->recordUploadedMedia(
+            $this->jsonRequest(['_csrf_token' => $this->csrfToken(), 'media_ids' => [$mine, $mine, $foreign]]),
+            ['id' => (string) $id]
+        );
+
+        $this->assertSame(['success' => true, 'count' => 1], json_decode($response->getBody(), true));
+        $this->assertSame(['album_id' => $id, 'count' => 1], $this->galleryJournal()[0]['context']);
+    }
+
+    public function testAJournalThatCannotBeWrittenDoesNotTurnASavedGestureIntoAnError(): void
+    {
+        $repository = $this->createStub(\Core\Journal\JournalRepository::class);
+        $repository->method('insert')->willThrowException(new \RuntimeException('journal down'));
+        $accessService = $this->createStub(GalleryAccessService::class);
+        $accessService->method('canManageAlbum')->willReturn(true);
+        $accessService->method('getManagedSectionIds')->willReturn([]);
+        $controller = new GalleryChiefController(
+            $this->twig, $this->albumService, $this->mediaService, $this->mediaRepository, $accessService,
+            $this->sectionService, $this->settingService, $this->storageLocationRepository, $this->storageLocationService, $this->galleryLocationService,
+            new \Core\File\ChunkedUploadStore($this->chunkStorageDir),
+            journal: new \Core\Journal\JournalService($repository)
+        );
+        $id = $this->createLocalAlbum();
+        $mediaId = $this->createMediaIn($id);
+        $logFile = tempnam(sys_get_temp_dir(), 'errlog');
+        $previous = ini_set('error_log', $logFile);
+
+        try {
+            $response = $controller->recordUploadedMedia(
+                $this->jsonRequest(['_csrf_token' => $this->csrfToken(), 'media_ids' => [$mediaId]]),
+                ['id' => (string) $id]
+            );
+            $log = (string) file_get_contents($logFile);
+        } finally {
+            ini_set('error_log', $previous === false ? '' : $previous);
+            @unlink($logFile);
+        }
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(['success' => true, 'count' => 1], json_decode($response->getBody(), true));
+        $this->assertStringContainsString('could not journal media_uploaded', $log);
+        $this->assertStringContainsString('journal down', $log);
+    }
+
     public function testABatchOfForeignIdsWritesNoLine(): void
     {
         $id = $this->createLocalAlbum();
@@ -1355,10 +1407,13 @@ class GalleryChiefControllerTest extends TestCase
             404,
             $this->controller->recordUploadedMedia($this->jsonRequest(['_csrf_token' => $this->csrfToken(), 'media_ids' => [1]]), ['id' => '999'])->getStatusCode()
         );
+        // A media of the album itself and a real journal: were the refusal
+        // checked after the line is written, this test would see it.
+        $mediaId = $this->createMediaIn($id);
         $this->assertSame(
             403,
-            $this->controllerDenyingEveryAlbum()->recordUploadedMedia(
-                $this->jsonRequest(['_csrf_token' => $this->csrfToken(), 'media_ids' => [1]]),
+            $this->controllerDenyingEveryAlbum(new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo)))->recordUploadedMedia(
+                $this->jsonRequest(['_csrf_token' => $this->csrfToken(), 'media_ids' => [$mediaId]]),
                 ['id' => (string) $id]
             )->getStatusCode()
         );

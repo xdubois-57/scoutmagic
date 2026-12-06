@@ -80,7 +80,20 @@ class GalleryChiefController extends AbstractController
      */
     private function recordGesture(string $type, string $description, array $context): void
     {
-        $this->journal?->log('gallery', $type, 'info', $description, $context, AuthSession::getUserAccountId());
+        // The gesture has already happened: a journal that cannot be written
+        // must not turn a saved album into an error page (a second submit
+        // would create a second album). The line goes to the PHP error log.
+        try {
+            $this->journal?->log('gallery', $type, 'info', $description, $context, AuthSession::getUserAccountId());
+        } catch (\Throwable $e) {
+            error_log(sprintf(
+                'ScoutMagic gallery: could not journal %s %s (%s: %s)',
+                $type,
+                json_encode($context, JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR) ?: '{}',
+                $e::class,
+                \Core\Journal\JournalService::fit($e->getMessage(), 300)
+            ));
+        }
     }
 
     /**
@@ -549,7 +562,8 @@ class GalleryChiefController extends AbstractController
         foreach ($this->mediaRepository->findByAlbumId($album->id) as $row) {
             $own[$row->id] = true;
         }
-        $count = count(array_filter($ids, static fn (int $id): bool => isset($own[$id])));
+        // Each id once: [7, 7] is one photo.
+        $count = count(array_filter(array_unique($ids), static fn (int $id): bool => isset($own[$id])));
         if ($count > 0) {
             $this->recordGesture('media_uploaded', 'Médias ajoutés à un album', ['album_id' => $album->id, 'count' => $count]);
         }

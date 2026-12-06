@@ -165,6 +165,8 @@
 
         var uploadUrl = zone.dataset.uploadUrl;
         var CONCURRENCY = 5;
+        // How long the page waits for the best-effort « batch finished » call before reloading anyway.
+        var JOURNAL_CALL_TIMEOUT_MS = 5000;
 
         function uploadOne(file) {
             // Large files go up as ~8 MB chunks through the same route
@@ -237,13 +239,22 @@
                 // server counts only the ids that really belong to the album.
                 // The page reloads whatever the answer — the line is a trace,
                 // not part of the upload.
-                var reload = function () { window.location.reload(); };
+                var reloaded = false;
+                var reload = function () {
+                    if (reloaded) return;
+                    reloaded = true;
+                    window.location.reload();
+                };
                 if (!uploadedIds.length || !zone.dataset.uploadedUrl) {
                     reload();
                     return Promise.resolve();
                 }
+                // Bounded: a request that never answers must not keep the
+                // page on the progress screen, the files are already stored.
+                var timer = setTimeout(reload, JOURNAL_CALL_TIMEOUT_MS);
+                var done = function () { clearTimeout(timer); reload(); };
                 return window.ScoutMagicApi.postJson(zone.dataset.uploadedUrl, { media_ids: uploadedIds })
-                    .then(reload, reload);
+                    .then(done, done);
             });
         }
 

@@ -455,5 +455,27 @@ describe('gallery.js upload zone — chunked delegation for large files (audit M
             selectFiles([fileOfSize(100, 'a.jpg')]);
             await vi.waitFor(() => expect(reload).toHaveBeenCalled());
         });
+
+        it('reloads anyway when the journal call never answers', async () => {
+            vi.useFakeTimers();
+            try {
+                const reload = buildZoneWithJournalUrl();
+                global.fetch = vi.fn(() => new Promise(() => {}));
+                window.ScoutMagicChunkedUpload = {
+                    CHUNK_THRESHOLD: 1,
+                    uploadInChunks: vi.fn(() => Promise.resolve({ data: { media_id: 3 } })),
+                };
+                await loadGallery();
+
+                selectFiles([fileOfSize(100, 'a.jpg')]);
+                await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+                expect(reload).not.toHaveBeenCalled();
+
+                await vi.advanceTimersByTimeAsync(6000);
+                expect(reload).toHaveBeenCalledTimes(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
     });
 });
