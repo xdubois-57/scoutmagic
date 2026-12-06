@@ -106,10 +106,11 @@ class MemberStatsService
             }
             // Merged above the year in the branch (fewer than five people):
             // counted in the totals, never placed in a row it could betray.
+            // A gender merged away too lands in « other », as an unreadable
+            // one does on the live side (MemberYearService::genderBucket()):
+            // male + female + other always make the total.
             $unplaced['total'] += $people;
-            if ($known) {
-                $unplaced[$gender] += $people;
-            }
+            $unplaced[$known ? $gender : 'other'] += $people;
         }
 
         $viewModel = $this->buildViewModel($counts, $referenceYear);

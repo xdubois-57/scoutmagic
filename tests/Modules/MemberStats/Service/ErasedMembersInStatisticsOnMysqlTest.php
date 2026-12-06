@@ -73,6 +73,16 @@ final class ErasedMembersInStatisticsOnMysqlTest extends ModulePrivacyTestCase
         $this->assertSame(5, $stats['totals']['total']);
         $this->assertSame(5, $stats['erased_unplaced']);
         $this->assertSame(0, $stats['branches'][1]['rows'][2]['total'], 'Nobody is placed in a row they could be found in.');
+        // PR #1694 review: a gender merged away lands in « other », as an
+        // unreadable one does on the live side — the totals still add up.
+        $totals = $stats['totals'];
+        $this->assertSame($totals['total'], $totals['male'] + $totals['female'] + $totals['other']);
+        $this->assertSame(['male' => 0, 'female' => 0, 'other' => 5], array_intersect_key($totals, ['male' => 0, 'female' => 0, 'other' => 0]));
+        foreach ($stats['branches'] as $branch) {
+            foreach ($branch['rows'] as $row) {
+                $this->assertSame($row['total'], $row['male'] + $row['female'] + $row['other']);
+            }
+        }
     }
 
     /**
