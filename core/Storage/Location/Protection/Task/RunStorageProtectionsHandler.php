@@ -271,17 +271,31 @@ class RunStorageProtectionsHandler implements TaskHandlerInterface
 
     /**
      * What an exception says WITHOUT the object key our backends append
-     * after a colon, bounded.
+     * after a colon, bounded — and what it WRAPS.
+     *
+     * **The provider's own words travel as `$previous`**: the Drive and
+     * WebDAV exceptions carry a French sentence for the screen and keep
+     * the diagnostic (« Google responded 401 », a cURL error) in the
+     * previous exception, « reach the journal only ». Reading the top
+     * message alone would log the sentence the page already shows, so the
+     * chain is walked, each message cut the same way.
      */
     public static function technicalCause(\Throwable $cause): string
     {
-        $message = $cause->getMessage();
-        $colon = strpos($message, ':');
-        if ($colon !== false) {
-            $message = substr($message, 0, $colon);
+        $parts = [];
+        for ($link = $cause; $link !== null && count($parts) < 3; $link = $link->getPrevious()) {
+            $message = $link->getMessage();
+            $colon = strpos($message, ':');
+            if ($colon !== false) {
+                $message = substr($message, 0, $colon);
+            }
+            $message = trim($message);
+            if ($message !== '') {
+                $parts[] = $message;
+            }
         }
 
-        return JournalService::fit(trim($message), 150);
+        return JournalService::fit(implode(' — ', $parts), 250);
     }
 
     /**

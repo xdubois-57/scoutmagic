@@ -644,6 +644,24 @@ final class RunStorageProtectionsHandlerTest extends TestCase
         $this->assertStringNotContainsString('marie-dupont', (string) $rows[0]['description']);
     }
 
+    /**
+     * The provider's diagnostic is the PREVIOUS exception of the one the page
+     * shows (`DriveAccessException`), so it is the one worth journaling — cut
+     * at its colon like the rest, since a body can carry a name.
+     */
+    public function testTheTechnicalCauseIncludesWhatTheExceptionWraps(): void
+    {
+        $cause = \Core\Storage\Location\Backend\Drive\DriveAccessException::of(
+            'Google Drive a refusé la requête',
+            new \RuntimeException('Google responded 401: {"error":"marie-dupont.jpg"}')
+        );
+
+        $text = RunStorageProtectionsHandler::technicalCause($cause);
+
+        $this->assertSame('Google Drive a refusé la requête — Google responded 401', $text);
+        $this->assertStringNotContainsString('marie-dupont', $text);
+    }
+
     public function testTheTechnicalCauseIsBoundedAndKeptWholeWhenThereIsNoColon(): void
     {
         $this->assertSame(
@@ -651,7 +669,7 @@ final class RunStorageProtectionsHandlerTest extends TestCase
             RunStorageProtectionsHandler::technicalCause(new \RuntimeException('  La source ne répond plus '))
         );
         $this->assertLessThanOrEqual(
-            150,
+            250,
             mb_strlen(RunStorageProtectionsHandler::technicalCause(new \RuntimeException(str_repeat('x', 900))))
         );
     }
