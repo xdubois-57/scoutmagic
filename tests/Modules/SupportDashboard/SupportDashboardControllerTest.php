@@ -18,6 +18,10 @@ use Core\Security\EncryptionService;
 use Core\View\TwigFactory;
 use Modules\SupportDashboard\Controller\SupportDashboardController;
 use Modules\SupportDashboard\Repository\SupportInstallationRepository;
+use Core\File\EncryptedFileStorageService;
+use Core\File\FileRepository;
+use Modules\SupportDashboard\Repository\SupportTicketRepository;
+use Modules\SupportDashboard\Service\InstallationRemoval;
 use Modules\SupportDashboard\Service\StatisticsIntakeService;
 use Modules\SupportDashboard\Service\SupportDashboardService;
 use PHPUnit\Framework\TestCase;
@@ -86,7 +90,12 @@ class SupportDashboardControllerTest extends TestCase
         $this->controller = new SupportDashboardController(
             $this->twig,
             new SupportDashboardService($installations, new SettingService(new SettingRepository($this->pdo))),
-            new JournalService(new JournalRepository($this->pdo))
+            new JournalService(new JournalRepository($this->pdo)),
+            new InstallationRemoval(
+                $installations,
+                new SupportTicketRepository($this->pdo, $this->encryption),
+                new EncryptedFileStorageService(new FileRepository($this->pdo), $this->encryption, sys_get_temp_dir())
+            )
         );
 
         if (session_status() === PHP_SESSION_NONE) {

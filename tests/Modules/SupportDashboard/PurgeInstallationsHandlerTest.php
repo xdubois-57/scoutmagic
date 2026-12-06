@@ -17,6 +17,8 @@ use Core\Scheduler\TaskContext;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
 use Modules\SupportDashboard\Repository\SupportInstallationRepository;
+use Modules\SupportDashboard\Repository\SupportTicketRepository;
+use Modules\SupportDashboard\TicketCategory;
 use Modules\SupportDashboard\Service\StatisticsIntakeService;
 use Modules\SupportDashboard\Task\PurgeInstallationsHandler;
 use PHPUnit\Framework\TestCase;
@@ -96,6 +98,47 @@ class PurgeInstallationsHandlerTest extends TestCase
 
         $this->assertNotNull($this->installations->findById($keep));
         $this->assertNull($this->installations->findById($drop));
+    }
+
+    /**
+     * #1467: the tickets hang from the installation row and leave with it,
+     * so a row holding one is kept until the ticket retention has taken the
+     * last one — otherwise the tickets would go at six months, not two years.
+     */
+    public function testAnInstallationHoldingATicketIsKeptUntilItsLastTicketIsGone(): void
+    {
+        $held = $this->seed('aaaa', '-9 months');
+        $reference = $this->tickets()->create($held, TicketCategory::of('installation'), 'Bloqué.', 'chef@unite.be', '1.0.33', '8.4.0');
+
+        (new PurgeInstallationsHandler())->handle([], $this->context);
+
+        $this->assertNotNull($this->installations->findById($held), 'the ticket keeps its installation');
+        $this->assertNotNull($this->tickets()->findByReference($reference), 'the ticket is still there');
+
+        $this->tickets()->delete((int) $this->tickets()->findByReference($reference)['id']);
+        (new PurgeInstallationsHandler())->handle([], $this->context);
+
+        $this->assertNull($this->installations->findById($held), 'the row goes once its last ticket has');
+    }
+
+    public function testTheJournalLineSaysHowManyInstallationsAreHeldByTickets(): void
+    {
+        $held = $this->seed('aaaa', '-9 months');
+        $this->tickets()->create($held, TicketCategory::of('installation'), 'Bloqué.', 'chef@unite.be', '1.0.33', '8.4.0');
+        $this->seed('bbbb', '-9 months');
+
+        (new PurgeInstallationsHandler())->handle([], $this->context);
+
+        $context = json_decode((string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'support_installations_purged'"
+        )->fetchColumn(), true);
+        $this->assertSame(1, $context['count']);
+        $this->assertSame(1, $context['kept_for_tickets']);
+    }
+
+    private function tickets(): SupportTicketRepository
+    {
+        return new SupportTicketRepository($this->pdo, $this->context->encryption);
     }
 
     public function testTheRetentionSettingChangesWhatIsKept(): void

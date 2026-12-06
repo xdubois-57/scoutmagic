@@ -13,6 +13,7 @@ use Core\Http\Request;
 use Core\Http\Response;
 use Core\Journal\JournalService;
 use Core\Security\CsrfGuard;
+use Modules\SupportDashboard\Service\InstallationRemoval;
 use Modules\SupportDashboard\Service\MailProbeService;
 use Modules\SupportDashboard\Service\SupportDashboardFilters;
 use Modules\SupportDashboard\Service\SupportDashboardService;
@@ -34,6 +35,7 @@ class SupportDashboardController extends AbstractController
         protected Environment $twig,
         private SupportDashboardService $dashboardService,
         private JournalService $journalService,
+        private InstallationRemoval $removal,
         /**
          * The diagnostic mail probes (roadmap IT-27). Null when nothing
          * wired one — the detail dialog then shows no probe section.
@@ -157,15 +159,22 @@ class SupportDashboardController extends AbstractController
         }
 
         $id = (int) ($params['id'] ?? 0);
-        if ($this->dashboardService->delete($id)) {
+        $removed = $this->removal->remove($id);
+        if ($removed['deleted']) {
             // The id is the receiver's own row number, not the reporting
             // installation's identifier: nothing here identifies a unit.
+            // The counts say what went with it — its tickets, and the
+            // archives deleted before them (#1467).
             $this->journalService->log(
                 'support_dashboard',
                 'support_installation_deleted',
                 'info',
                 'Enregistrement d\'installation supprimé manuellement.',
-                ['installation_row_id' => $id]
+                [
+                    'installation_row_id' => $id,
+                    'tickets' => $removed['tickets'],
+                    'archives_deleted' => $removed['archives'],
+                ]
             );
         }
 

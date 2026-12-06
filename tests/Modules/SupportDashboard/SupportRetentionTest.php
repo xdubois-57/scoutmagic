@@ -157,14 +157,6 @@ class SupportRetentionTest extends TestCase
         NothingInClear::inValuesOf($this->installations->findAll())->assertAbsent('aaaa', $hash);
     }
 
-    public function testDeletingTheSameRecordTwiceReportsTheSecondAttemptAsANoop(): void
-    {
-        $id = $this->seed('aaaa', '-1 day');
-
-        $this->assertTrue($this->service()->delete($id));
-        $this->assertFalse($this->service()->delete($id));
-    }
-
     public function testAPurgedInstallationThatReportsAgainIsANewRegistration(): void
     {
         $id = $this->seed('aaaa', '-7 months');

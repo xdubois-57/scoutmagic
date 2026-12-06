@@ -201,6 +201,58 @@ class PurgeTicketsHandlerTest extends TestCase
         $this->assertNull($analyses->latest());
     }
 
+    /**
+     * #1467: an archive nothing points at — what deleting an installation
+     * used to leave on the disk — is found and deleted, bytes and row, and
+     * the quota stops counting a disk it does not see.
+     */
+    public function testAnArchiveNoTicketPointsAtIsDeletedFromTheDiskAndTheTable(): void
+    {
+        $kept = $this->ticketWithArchive('-10 days');
+        // As old as the orphan: only « a ticket points at it » spares it, not
+        // the grace period.
+        $this->ageFile((int) $this->tickets->find($kept)['archive_file_id'], '-3 days');
+        $orphan = $this->storage->store('PK' . str_repeat('y', 64), 'application/zip', 'support.zip', 'support-tickets', 'superadmin');
+        $this->ageFile($orphan, '-3 days');
+        $record = $this->files->findById($orphan);
+        $this->assertNotNull($record);
+        $path = $this->storagePath . '/' . $record->relativePath;
+        $this->assertFileExists($path);
+
+        (new PurgeTicketsHandler())->handle([], $this->context);
+
+        $this->assertFileDoesNotExist($path);
+        $this->assertNull($this->files->findById($orphan));
+        $this->assertNotNull($this->tickets->find($kept)['archive_file_id'], 'an attached archive is not an orphan');
+        $this->assertNotNull($this->files->findById((int) $this->tickets->find($kept)['archive_file_id']));
+
+        $line = $this->pdo->query("SELECT level, context FROM event_log WHERE event_type = 'support_orphan_archives_removed'")
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertSame('warning', $line['level']);
+        $this->assertSame(['count' => 1], json_decode((string) $line['context'], true));
+    }
+
+    public function testAnArchiveStoredAMomentAgoIsNotTakenForAnOrphan(): void
+    {
+        $fresh = $this->storage->store('PK' . str_repeat('z', 64), 'application/zip', 'support.zip', 'support-tickets', 'superadmin');
+
+        (new PurgeTicketsHandler())->handle([], $this->context);
+
+        $this->assertNotNull($this->files->findById($fresh), 'not yet attached is not the same as nothing points at it');
+        $this->assertSame(0, (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'support_orphan_archives_removed'")->fetchColumn());
+    }
+
+    public function testAFileOutsideTheArchiveDirectoryIsNeverSwept(): void
+    {
+        $other = $this->storage->store('abc', 'text/plain', 'a.txt', 'somewhere-else', 'superadmin');
+        $this->ageFile($other, '-30 days');
+
+        (new PurgeTicketsHandler())->handle([], $this->context);
+
+        $this->assertNotNull($this->files->findById($other));
+        @unlink($this->storagePath . '/' . $this->files->findById($other)?->relativePath);
+    }
+
     public function testItAlwaysReschedulesItself(): void
     {
         (new PurgeTicketsHandler())->handle([], $this->context);
@@ -209,6 +261,14 @@ class PurgeTicketsHandlerTest extends TestCase
             ->find('support_dashboard', PurgeTicketsHandler::TASK_KEY, PurgeTicketsHandler::REFERENCE);
 
         $this->assertNotNull($next, 'a purge that stops rescheduling stops running forever');
+    }
+
+    private function ageFile(int $fileId, string $relative): void
+    {
+        $this->pdo->prepare('UPDATE files SET created_at = ? WHERE id = ?')->execute([
+            (new \DateTimeImmutable($relative))->format('Y-m-d H:i:s'),
+            $fileId,
+        ]);
     }
 
     private function ticket(string $createdRelative): int

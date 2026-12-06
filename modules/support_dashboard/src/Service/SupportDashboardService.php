@@ -257,11 +257,6 @@ class SupportDashboardService
     }
 
     /**
-     * Deletes one installation in full, by hand. Returns false if it was
-     * already gone, so the caller can say so rather than claiming a
-     * deletion that did not happen.
-     */
-    /**
      * A superadmin vouching for an installation a first ticket registered,
      * so the mail probes open to it (issue #1113). False when the row is
      * gone.
@@ -269,11 +264,6 @@ class SupportDashboardService
     public function establish(int $id): bool
     {
         return $this->installations->markEstablished($id);
-    }
-
-    public function delete(int $id): bool
-    {
-        return $this->installations->delete($id);
     }
 
     /**

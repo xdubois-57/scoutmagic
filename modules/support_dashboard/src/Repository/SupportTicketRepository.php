@@ -702,6 +702,60 @@ class SupportTicketRepository
     }
 
     /**
+     * The archives still attached to an installation's tickets — what must
+     * go before the installation does, because the tickets leave with it
+     * and nothing would point at their files any more (#1467).
+     *
+     * @return list<array{id: int, archive_file_id: int}>
+     */
+    public function archivesOfInstallation(int $installationRowId): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT id, archive_file_id FROM support_tickets
+             WHERE installation_id = ? AND archive_file_id IS NOT NULL
+             ORDER BY id'
+        );
+        $stmt->execute([$installationRowId]);
+
+        $rows = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $rows[] = ['id' => (int) $row['id'], 'archive_file_id' => (int) $row['archive_file_id']];
+        }
+
+        return $rows;
+    }
+
+    public function countForInstallation(int $installationRowId): int
+    {
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM support_tickets WHERE installation_id = ?');
+        $stmt->execute([$installationRowId]);
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    /**
+     * Stored archives that no ticket points at: what a deletion of an
+     * installation left behind before #1467, and what any future gap
+     * between « the file is stored » and « the ticket references it »
+     * would leave. Only files older than $storedBefore count, so an
+     * archive being attached this very moment is never taken for one.
+     *
+     * @return list<int>
+     */
+    public function findOrphanArchiveFileIds(string $subdirectory, \DateTimeImmutable $storedBefore): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT f.id FROM files f
+             LEFT JOIN support_tickets t ON t.archive_file_id = f.id
+             WHERE f.relative_path LIKE ? AND t.id IS NULL AND f.created_at < ?
+             ORDER BY f.id'
+        );
+        $stmt->execute([$subdirectory . '/%', $storedBefore->format('Y-m-d H:i:s')]);
+
+        return array_map(static fn($id): int => (int) $id, $stmt->fetchAll(\PDO::FETCH_COLUMN));
+    }
+
+    /**
      * The snapshot as an array, or null when there is none or it is not
      * readable as one.
      *

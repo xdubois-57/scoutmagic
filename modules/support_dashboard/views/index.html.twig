@@ -343,7 +343,8 @@
                 {{ view.filtered_count }} installation(s) affichée(s) sur {{ view.total_count }} conservée(s).
                 Une installation est considérée active si son dernier rapport date de moins de
                 {{ view.active_threshold_days }} jours. Au-delà de {{ view.retention_months }} mois sans
-                rapport, son enregistrement est supprimé automatiquement.
+                rapport, son enregistrement est supprimé automatiquement, sauf tant qu'il garde des
+                tickets : ceux-ci sont conservés deux ans, et l'enregistrement part avec le dernier.
             </p>
             {# Exports the whole filtered set, not the page: the same query
                string the table was built from is handed straight through. #}
