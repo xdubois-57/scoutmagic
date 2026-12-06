@@ -681,7 +681,7 @@ action `keep`). Par fournisseur :
 
 - `core` / `privacy_erasure_previewed`, `info` : `subjects`, `rows_to_delete`, `rows_to_anonymise`,
   `rows_kept`, avec le compte.
-- `core` / `privacy_erasure_done`, `security` : `member_id` ou `user_account_id`, `origin`
+- `core` / `privacy_erasure_done`, `security` : `member_id` (ou `member_ids`, tous, pour une fiche qui en a absorbé d'autres) ou `user_account_id`, `origin`
   (`retention` ou `request`), les trois comptes, par module.
 - `core` / `privacy_retention_pass`, `info` : `erased`, `skipped`, `remaining`. Une ligne par passe
   qui a effacé quelque chose.

@@ -390,16 +390,22 @@ final class PrivacyOrchestrator
         return $lines;
     }
 
-    /** @return array{member_id?: int, absorbed_member_ids?: list<int>, user_account_id?: int} */
+    /**
+     * The ids the journal names the subject by. A member who absorbed
+     * duplicates is journaled as `member_ids`, all of them: the subject
+     * carries its ids sorted, not root first, so naming one of them « the »
+     * member could point the audit trail at the absorbed duplicate.
+     *
+     * @return array{member_id?: int, member_ids?: list<int>, user_account_id?: int}
+     */
     private static function subjectIds(PrivacySubject $subject): array
     {
         $ids = [];
         $members = $subject->memberIds();
-        if ($members !== []) {
+        if (count($members) === 1) {
             $ids['member_id'] = $members[0];
-            if (count($members) > 1) {
-                $ids['absorbed_member_ids'] = array_slice($members, 1);
-            }
+        } elseif ($members !== []) {
+            $ids['member_ids'] = $members;
         }
         $accounts = $subject->userAccountIds();
         if ($accounts !== []) {

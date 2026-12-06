@@ -94,6 +94,25 @@ final class PrivacyErasureEngineOnMysqlTest extends ModulePrivacyTestCase
         $this->assertStringNotContainsString('Dupont', json_encode($done, JSON_THROW_ON_ERROR));
     }
 
+    /**
+     * A merge can go either way, and the subject carries its ids sorted:
+     * the journal names them all rather than calling the lowest « the »
+     * member.
+     */
+    public function testAMemberWhoAbsorbedAnotherIsJournaledByAllItsIds(): void
+    {
+        $absorbed = $this->member('DESK-1');
+        $kept = $this->member('DESK-2');
+        $this->pdo->prepare('UPDATE members SET merged_into_member_id = ? WHERE id = ?')->execute([$kept, $absorbed]);
+        $context = $this->contextWith([]);
+
+        $context->privacy()->erase(new PrivacySubject([$kept, $absorbed]), self::retention());
+
+        $done = $this->journal('privacy_erasure_done')['context'];
+        $this->assertSame([$absorbed, $kept], $done['member_ids']);
+        $this->assertArrayNotHasKey('member_id', $done);
+    }
+
     /** Roadmap IT-04: a transaction that fails loses nothing. */
     public function testAModuleFailingWhileErasingRollsEverythingBack(): void
     {
