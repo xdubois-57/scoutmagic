@@ -46,10 +46,10 @@ class FormerMemberRetention
     public const DEFAULT_YEARS = 5;
 
     /**
-     * Where the purge stopped last, « member id:account id » (internal,
-     * never by hand): the next pass starts after it and wraps round, so
-     * subjects refused on every pass cannot keep the ones after them
-     * waiting for ever.
+     * Where the purge stopped last, « member id:account id:replayed member
+     * id:replayed account id » (internal, never by hand): the next pass
+     * starts after it and wraps round, so subjects refused on every pass
+     * cannot keep the ones after them waiting for ever.
      */
     public const CURSOR_SETTING_KEY = 'privacy_retention_cursor';
 
@@ -234,22 +234,32 @@ class FormerMemberRetention
         return $ids;
     }
 
-    /** @return array{0: int, 1: int} the member and account ids the last pass stopped at */
+    /**
+     * Where the last pass stopped: the member and account ids of the
+     * duration's loops, then those of the erasure list's replay. A value
+     * of the earlier « member:account » form starts the replay from the
+     * beginning.
+     *
+     * @return array{0: int, 1: int, 2: int, 3: int}
+     */
     public function cursor(): array
     {
         $value = $this->settings->get(self::CURSOR_SETTING_KEY);
         $value = is_scalar($value) ? (string) $value : '';
-        if (preg_match('/^(\d+):(\d+)$/', $value, $m) !== 1) {
-            return [0, 0];
+        if (preg_match('/^(\d+):(\d+)(?::(\d+):(\d+))?$/', $value, $m) !== 1) {
+            return [0, 0, 0, 0];
         }
 
-        return [(int) $m[1], (int) $m[2]];
+        return [(int) $m[1], (int) $m[2], (int) ($m[3] ?? 0), (int) ($m[4] ?? 0)];
     }
 
-    public function saveCursor(int $memberId, int $accountId): void
+    public function saveCursor(int $memberId, int $accountId, int $replayMemberId, int $replayAccountId): void
     {
         try {
-            $this->settings->setInternal(self::CURSOR_SETTING_KEY, $memberId . ':' . $accountId);
+            $this->settings->setInternal(
+                self::CURSOR_SETTING_KEY,
+                $memberId . ':' . $accountId . ':' . $replayMemberId . ':' . $replayAccountId
+            );
         } catch (SettingException) {
             // Not registered yet (a cron before the first page): the next
             // pass starts from the beginning, as before this cursor existed.

@@ -29,7 +29,11 @@ use Core\Scheduler\TaskContext;
  * In this order:
  *
  * 1. **The erasure list is replayed** (D7): a record a restore brought back
- *    is erased again, whatever the confirmation — it was erased once.
+ *    is erased again, whatever the confirmation — it was erased once. At
+ *    most {@see BATCH} members, then as many accounts, from where the
+ *    previous pass stopped (the same cursor as below): a restore from an
+ *    old backup can bring back hundreds, and the rest wait for the next
+ *    pass, counted in what is left.
  * 2. **The files an earlier erasure could not delete** are tried again.
  * 3. **Nobody is erased by the duration until a superadmin confirmed it**
  *    on the preview page ({@see FormerMemberRetention::isConfirmedFor()}).
@@ -83,13 +87,18 @@ class RetentionPurge
         $erased = 0;
         $skipped = 0;
 
-        $replay = (new ErasureLog($this->pdo))->stillPresent();
+        [$memberCursor, $accountCursor, $replayMemberCursor, $replayAccountCursor] = $this->retention->cursor();
+
+        $log = new ErasureLog($this->pdo);
+        $replay = $log->stillPresent();
         $replayed = 0;
-        foreach ($replay[ErasureLog::KIND_MEMBER] as $memberId) {
+        foreach (self::slice($replay[ErasureLog::KIND_MEMBER], $batch, $replayMemberCursor) as $memberId) {
             $this->eraseOne($this->resolver->forMember($memberId), $now) ? $replayed++ : $skipped++;
+            $replayMemberCursor = $memberId;
         }
-        foreach ($replay[ErasureLog::KIND_USER_ACCOUNT] as $accountId) {
+        foreach (self::slice($replay[ErasureLog::KIND_USER_ACCOUNT], $batch, $replayAccountCursor) as $accountId) {
             $this->eraseOne($this->resolver->forUserAccount($accountId), $now) ? $replayed++ : $skipped++;
+            $replayAccountCursor = $accountId;
         }
 
         $this->retryFiles($now);
@@ -99,7 +108,6 @@ class RetentionPurge
         $remaining = 0;
         if ($confirmed) {
             $cutoff = $this->retention->cutoff($now, $years);
-            [$memberCursor, $accountCursor] = $this->retention->cursor();
             $members = FormerMemberRetention::fromCursor(
                 fn(int $limit, int $after, int $upTo): array => $this->retention->formerMembers($cutoff, $limit, $after, $upTo),
                 $batch,
@@ -120,13 +128,17 @@ class RetentionPurge
                 $this->eraseOne($this->resolver->forUserAccount($accountId), $now, $stillEligible) ? $erased++ : $skipped++;
                 $accountCursor = $accountId;
             }
-            $this->retention->saveCursor($memberCursor, $accountCursor);
             // More than a batch, or a refusal that the next pass may not
             // meet: come back soon. A subject refused every time stays
             // counted, and the journal says why each time.
             $left = $this->retention->counts($cutoff);
             $remaining = $left['members'] + count($this->retention->unusedAccounts($cutoff, $batch + 1));
         }
+        $this->retention->saveCursor($memberCursor, $accountCursor, $replayMemberCursor, $replayAccountCursor);
+        // The replay's backlog too — a restore from an old backup can bring
+        // back more than a batch — whatever the confirmation.
+        $stillThere = $log->stillPresent();
+        $remaining += count($stillThere[ErasureLog::KIND_MEMBER]) + count($stillThere[ErasureLog::KIND_USER_ACCOUNT]);
 
         (new ErasedMemberStatisticsRepository($this->pdo, $this->context->encryption))->settle();
         $this->sweepRosterSheets($now);
@@ -210,6 +222,26 @@ class RetentionPurge
             ...$totals,
             'incomplete' => $incomplete,
         ];
+    }
+
+    /**
+     * Up to $limit of $ids (sorted), starting after $afterId and wrapping
+     * round — the replay's own {@see FormerMemberRetention::fromCursor()}.
+     *
+     * @param list<int> $ids
+     * @return list<int>
+     */
+    private static function slice(array $ids, int $limit, int $afterId): array
+    {
+        return FormerMemberRetention::fromCursor(
+            static fn(int $limit, int $after, int $upTo): array => array_slice(
+                array_values(array_filter($ids, static fn(int $id): bool => $id > $after && $id <= $upTo)),
+                0,
+                max(1, $limit)
+            ),
+            $limit,
+            $afterId
+        );
     }
 
     /** @param (\Closure(): bool)|null $stillEligible null for a replay: it was erased once, whatever the duration */

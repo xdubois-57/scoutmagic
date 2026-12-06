@@ -289,14 +289,18 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                     . 'fin de sa propre durée de conservation.'
             );
             $files = self::files($memberFiles);
-            $sheets = $this->cachedRosterSheets();
+            // Uncounted: the cache is shared by every member, and which of
+            // its sheets show this one cannot be told. A count of the whole
+            // cache would be added to each subject's total, and would make
+            // an approved erasure refuse because an unrelated sheet was
+            // printed or expired meanwhile (PrivacyOrchestrator::sameErasure()).
             $lines[] = new ErasurePreviewLine(
                 self::ROSTER_SHEETS,
                 'Listes de section imprimables gardées sur le serveur, qui peuvent montrer votre nom',
                 ErasureAction::Delete,
-                count($sheets)
+                null
             );
-            $files = [...$files, ...$sheets];
+            $files = [...$files, ...$this->cachedRosterSheets()];
         }
 
         if ($accounts !== []) {
@@ -383,9 +387,8 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         if ($members !== [] && $plan->covers(self::ROSTER_SHEETS)) {
             // A sheet's name is a hash of its inputs: which people it shows
             // cannot be told, so the whole cache goes, as the trombinoscope's.
-            $sheets = $this->cachedRosterSheets();
-            $deleted += count($sheets);
-            $files = [...$files, ...$sheets];
+            // Not counted in $deleted: they are not this subject's rows.
+            $files = [...$files, ...$this->cachedRosterSheets()];
         }
 
         if ($plan->covers('account_notifications')) {

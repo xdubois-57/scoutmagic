@@ -212,6 +212,58 @@ final class PrivacyErasureEngineOnMysqlTest extends ModulePrivacyTestCase
             $this->pdo->query('SELECT relative_path FROM privacy_pending_file_deletions')->fetchAll(\PDO::FETCH_COLUMN),
             'Only the derivative that resisted stays queued.'
         );
+
+        rmdir($this->storage . '/' . $stuck);
+        file_put_contents($this->storage . '/' . $stuck, 'x');
+        $this->assertSame(
+            ['deleted' => 1, 'failed' => 0],
+            (new ErasedFileDeleter($this->pdo, $this->storage))->retryPending(new \DateTimeImmutable())
+        );
+        $this->assertFileDoesNotExist($this->storage . '/' . $stuck, 'The next pass deletes the derivative.');
+        $this->assertSame(0, $this->countWhere('privacy_pending_file_deletions', '1 = 1'));
+    }
+
+    /**
+     * PR #1694 review: the printable section lists' cache is shared by
+     * every member. An erasure empties it, but never counts it as the
+     * subject's: neither in what the preview counts, nor in what the
+     * erasure says it deleted, nor in what an approved preview is compared
+     * on — a sheet printed for somebody else meanwhile must not make the
+     * approved erasure refuse.
+     */
+    public function testTheSharedSectionListsCacheIsEmptiedButNeverCountedAsTheSubjects(): void
+    {
+        $context = $this->contextWith([]);
+        $tom = $this->member('DESK-2', 'Martin', 'Tom');
+        $withoutCache = $context->privacy()->erase(new PrivacySubject([$tom]), self::retention());
+
+        $lea = $this->member('DESK-1');
+        $cache = $this->storage . '/temp/section-roster';
+        mkdir($cache, 0700, true);
+        file_put_contents($cache . '/2034-all-a.pdf', '%PDF');
+        file_put_contents($cache . '/2034-all-b.pdf', '%PDF');
+        $subject = new PrivacySubject([$lea]);
+        $approved = $context->privacy()->erasurePreview($subject, self::retention());
+        $line = null;
+        foreach ($approved->previewOf('core')?->lines ?? [] as $candidate) {
+            if ($candidate->key === 'section_roster_sheets') {
+                $line = $candidate;
+            }
+        }
+        $this->assertNotNull($line, 'The preview says the cache goes.');
+        $this->assertNull($line->count, 'Which sheets show her cannot be told: not counted.');
+        file_put_contents($cache . '/2034-all-c.pdf', '%PDF');
+
+        $outcome = $context->privacy()->erase($subject, self::retention(), $approved);
+
+        $this->assertSame(0, $this->countWhere('members', 'id = ?', [$lea]), 'Not refused for a sheet printed meanwhile.');
+        $this->assertSame([], glob($cache . '/*.pdf'), 'The whole cache goes, the sheet printed meanwhile too.');
+        $this->assertSame(
+            $withoutCache->modules['core']['deleted'],
+            $outcome->modules['core']['deleted'],
+            'The sheets are not counted among her deleted rows.'
+        );
+        $this->assertSame($outcome->modules['core']['deleted'], $this->journal('privacy_erasure_done')['context']['modules']['core']['deleted']);
     }
 
     /**

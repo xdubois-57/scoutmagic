@@ -14,7 +14,11 @@ use Core\Database\Connection;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
+use Core\Privacy\ErasureContext;
+use Core\Privacy\ErasureOrigin;
+use Core\Privacy\ModulePrivacyEntry;
 use Core\Privacy\ModulePrivacySource;
+use Core\Privacy\PrivacySubject;
 use Core\Privacy\Retention\FormerMemberRetention;
 use Core\Privacy\Retention\RetentionAttentionProvider;
 use Core\Privacy\Retention\RetentionPurge;
@@ -22,7 +26,10 @@ use Core\Privacy\Task\PurgeFormerMembersHandler;
 use Core\Scheduler\TaskContext;
 use Core\Security\UserAccountRepository;
 use PHPUnit\Framework\Attributes\Group;
+use Tests\Core\Privacy\Fixtures\InterleavingDataProvider;
 use Tests\Support\Privacy\ModulePrivacyTestCase;
+
+require_once dirname(__DIR__) . '/Fixtures/ErasureEngineDataProviders.php';
 
 /**
  * The retention purge of the RGPD chantier (IT-04, decisions D1, D2, D7)
@@ -55,7 +62,7 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
         $this->settings = new SettingService(new SettingRepository($this->pdo));
         $this->settings->register(FormerMemberRetention::SETTING_KEY, '5', 'number', 'Conservation', 'Années.', null, '^[1-9][0-9]*$');
         $this->settings->register(FormerMemberRetention::CONFIRMED_SETTING_KEY, '', 'text', 'Confirmé', 'Années.', null, '^([1-9][0-9]*)?$', null, false);
-        $this->settings->register(FormerMemberRetention::CURSOR_SETTING_KEY, '', 'text', 'Reprise', 'Reprise.', null, '^([0-9]+:[0-9]+)?$', null, false);
+        $this->settings->register(FormerMemberRetention::CURSOR_SETTING_KEY, '', 'text', 'Reprise', 'Reprise.', null, '^([0-9]+:[0-9]+(:[0-9]+:[0-9]+)?)?$', null, false);
         $this->storage = sys_get_temp_dir() . '/retention-purge-' . bin2hex(random_bytes(6));
         mkdir($this->storage, 0777, true);
         $this->purgeContext = $this->contextOn($this->pdo);
@@ -63,6 +70,7 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
 
     protected function tearDown(): void
     {
+        InterleavingDataProvider::$whileErasing = null;
         exec('rm -rf ' . escapeshellarg($this->storage));
     }
 
@@ -346,6 +354,105 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
         $this->assertSame(0, $this->countWhere('privacy_pending_file_deletions', '1 = 1'));
     }
 
+    /**
+     * PR #1694 review: the section lists' cache is shared, so it is no
+     * sampled person's: the preview's total does not grow with it, once
+     * per person sampled.
+     */
+    public function testThePreviewTotalDoesNotCountTheSharedSectionListsCache(): void
+    {
+        $this->member('DESK-1');
+        $this->member('DESK-2', 'Martin', 'Tom');
+        $before = (new RetentionPurge($this->purgeContext))->preview(new \DateTimeImmutable(self::NOW));
+
+        $cache = $this->storage . '/temp/section-roster';
+        mkdir($cache, 0700, true);
+        foreach (['a', 'b', 'c'] as $name) {
+            file_put_contents($cache . "/2034-all-{$name}.pdf", '%PDF');
+        }
+        $after = (new RetentionPurge($this->purgeContext))->preview(new \DateTimeImmutable(self::NOW));
+
+        $this->assertSame(2, $after['sampled']);
+        $this->assertSame($before['rows_to_delete'], $after['rows_to_delete']);
+    }
+
+    /**
+     * PR #1694 review: a restore from an old backup can bring back hundreds
+     * of erased records. The replay takes a batch per pass, and what is
+     * left is counted so the task comes back within the hour.
+     */
+    public function testTheReplayTakesABatchPerPassAndCountsTheRestAsLeft(): void
+    {
+        $restored = [];
+        foreach (['DESK-1', 'DESK-2', 'DESK-3'] as $deskId) {
+            $restored[] = $this->erasedThenRestored($deskId);
+        }
+
+        $results = [];
+        for ($pass = 1; $pass <= 3; $pass++) {
+            $result = (new RetentionPurge($this->purgeContext))->runPass(new \DateTimeImmutable(self::NOW), 1);
+            $results[] = [$result['replayed'], $result['remaining']];
+        }
+
+        $this->assertSame([[1, 2], [1, 1], [1, 0]], $results, 'Unconfirmed: the replay alone keeps the task coming back.');
+        $this->assertSame(0, $this->countWhere('members', 'id IN (?, ?, ?)', $restored));
+    }
+
+    /** PR #1694 review: a replayed record refused on every pass does not keep the next ones waiting. */
+    public function testAReplayRefusedOnEveryPassDoesNotKeepTheNextOnesWaiting(): void
+    {
+        $stuck = $this->erasedThenRestored('DESK-1');
+        $this->pdo->prepare('UPDATE member_years SET birth_date_encrypted = ? WHERE member_id = ?')->execute(['illisible', $stuck]);
+        $next = $this->erasedThenRestored('DESK-2');
+
+        $first = (new RetentionPurge($this->purgeContext))->runPass(new \DateTimeImmutable(self::NOW), 1);
+        $this->assertSame([0, 1, 2], [$first['replayed'], $first['skipped'], $first['remaining']]);
+
+        $second = (new RetentionPurge($this->purgeContext))->runPass(new \DateTimeImmutable(self::NOW), 1);
+        $this->assertSame([1, 0, 1], [$second['replayed'], $second['skipped'], $second['remaining']]);
+        $this->assertSame(0, $this->countWhere('members', 'id = ?', [$next]), 'The next one was reached.');
+
+        $third = (new RetentionPurge($this->purgeContext))->runPass(new \DateTimeImmutable(self::NOW), 1);
+        $this->assertSame(1, $third['skipped'], 'Wrapped round: the refused one is tried again.');
+        $this->assertSame(1, $this->countWhere('members', 'id = ?', [$stuck]));
+    }
+
+    /**
+     * PR #1694 review: once the eligibility is checked again inside the
+     * erasure's transaction, a scout year another connection imports for
+     * that member before the commit waits for it — it cannot make the
+     * member current while she is being erased as a former one.
+     */
+    public function testAScoutYearImportedAfterTheRecheckWaitsForTheCommit(): void
+    {
+        $lea = $this->member('DESK-1');
+        $this->confirm(5);
+        $other = self::productionEngineConnection((string) $this->pdo->query('SELECT DATABASE()')->fetchColumn())->getPdo();
+        $other->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $first = $this->encryption->encrypt('Léa', 'member_years.first_name');
+        $last = $this->encryption->encrypt('Dupont', 'member_years.last_name');
+        $year = $this->year2034;
+        $outcome = 'not run';
+        InterleavingDataProvider::$whileErasing = static function () use ($other, $lea, $year, $first, $last, &$outcome): void {
+            try {
+                $other->prepare(
+                    'INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted) VALUES (?, ?, ?, ?)'
+                )->execute([$lea, $year, $first, $last]);
+                $outcome = 'written';
+            } catch (\PDOException $e) {
+                $outcome = 'waited: ' . ($e->errorInfo[1] ?? '?');
+            }
+        };
+
+        $result = (new RetentionPurge($this->contextOn($this->pdo, [InterleavingDataProvider::class => 'm_interleaving'])))
+            ->runPass(new \DateTimeImmutable(self::NOW));
+
+        $this->assertSame('waited: 1205', $outcome, 'The import waits for the commit (lock wait timeout).');
+        $this->assertSame(1, $result['erased']);
+        $this->assertSame(0, $this->countWhere('members', 'id = ?', [$lea]));
+        $this->assertSame(0, $this->countWhere('member_years', 'member_id = ?', [$lea]), 'No year landed on a record erased as former.');
+    }
+
     public function testTheAttentionPointNamesWhatIsWaiting(): void
     {
         $this->oldAccount('orphelin@example.org');
@@ -376,8 +483,14 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
         return (new RetentionPurge($this->purgeContext))->runPass(new \DateTimeImmutable(self::NOW));
     }
 
-    private function contextOn(\PDO $pdo): TaskContext
+    /** @param array<class-string, string> $providers the modules' fixtures, class => module id */
+    private function contextOn(\PDO $pdo, array $providers = []): TaskContext
     {
+        $entries = [];
+        foreach ($providers as $class => $moduleId) {
+            $entries[] = new ModulePrivacyEntry($moduleId, ucfirst($moduleId), true, null, $class);
+        }
+
         return new TaskContext(
             Connection::withPdo($pdo),
             $this->encryption,
@@ -386,10 +499,15 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
             new SettingService(new SettingRepository($pdo)),
             new UserAccountRepository($pdo, $this->encryption),
             $this->storage,
-            privacySource: new class () implements ModulePrivacySource {
+            privacySource: new class ($entries) implements ModulePrivacySource {
+                /** @param list<ModulePrivacyEntry> $entries */
+                public function __construct(private readonly array $entries)
+                {
+                }
+
                 public function modulePrivacyEntries(): array
                 {
-                    return [];
+                    return $this->entries;
                 }
             }
         );
@@ -424,6 +542,27 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
                 return parent::prepare($query, $options);
             }
         };
+    }
+
+    /** A former member erased, then brought back as a restore would: the same id, the same creation stamp. */
+    private function erasedThenRestored(string $deskId): int
+    {
+        $id = $this->member($deskId);
+        $created = (string) $this->pdo->query("SELECT created_at FROM members WHERE id = {$id}")->fetchColumn();
+        $this->purgeContext->privacy()->erase(
+            new PrivacySubject([$id]),
+            new ErasureContext(ErasureOrigin::Retention, new \DateTimeImmutable(self::NOW))
+        );
+        $this->pdo->prepare('INSERT INTO members (id, desk_id, created_at) VALUES (?, ?, ?)')->execute([$id, $deskId, $created]);
+        $this->pdo->prepare('INSERT INTO member_years (member_id, scout_year_id, first_name_encrypted, last_name_encrypted) VALUES (?, ?, ?, ?)')
+            ->execute([
+                $id,
+                $this->year2034,
+                $this->encryption->encrypt('Léa', 'member_years.first_name'),
+                $this->encryption->encrypt('Dupont', 'member_years.last_name'),
+            ]);
+
+        return $id;
     }
 
     private function retention(): FormerMemberRetention
