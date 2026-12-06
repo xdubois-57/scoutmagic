@@ -84,6 +84,21 @@ class RetentionPurge
      */
     public function runPass(\DateTimeImmutable $now, int $batch = self::BATCH): array
     {
+        try {
+            return $this->pass($now, $batch);
+        } finally {
+            // An erasure leaves one raw row per person in the statistics
+            // until they are settled into counts of five or more: a pass
+            // that fails after erasing somebody must not leave them so.
+            (new ErasedMemberStatisticsRepository($this->pdo, $this->context->encryption))->settle();
+        }
+    }
+
+    /**
+     * @return array{erased: int, skipped: int, remaining: int, replayed: int, confirmed: bool}
+     */
+    private function pass(\DateTimeImmutable $now, int $batch): array
+    {
         $erased = 0;
         $skipped = 0;
 
@@ -146,7 +161,6 @@ class RetentionPurge
         $stillThere = $log->stillPresent();
         $remaining += count($stillThere[ErasureLog::KIND_MEMBER]) + count($stillThere[ErasureLog::KIND_USER_ACCOUNT]);
 
-        (new ErasedMemberStatisticsRepository($this->pdo, $this->context->encryption))->settle();
         $this->sweepRosterSheets($now);
 
         if ($erased + $replayed > 0) {

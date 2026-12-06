@@ -424,6 +424,29 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
         return ['the restored record was absorbed' => [true], 'the restored record absorbed the other' => [false]];
     }
 
+    /**
+     * PR #1694 review: an erasure leaves one raw row per person in the
+     * statistics until the pass settles them; a pass that fails after its
+     * erasures settles them all the same.
+     */
+    public function testAPassThatFailsStillSettlesTheStatisticsOfThoseItErased(): void
+    {
+        $this->erasedThenRestored('DESK-1');
+        $this->assertGreaterThan(0, $this->countWhere('privacy_statistics', 'settled = 0 AND dim1 IS NOT NULL'));
+        $this->pdo->exec('RENAME TABLE privacy_pending_file_deletions TO privacy_pending_file_deletions_away');
+
+        try {
+            (new RetentionPurge($this->purgeContext))->runPass(new \DateTimeImmutable(self::NOW));
+            $this->fail('The pass was expected to fail on the missing table.');
+        } catch (\PDOException) {
+            // Expected: the file queue is gone.
+        } finally {
+            $this->pdo->exec('RENAME TABLE privacy_pending_file_deletions_away TO privacy_pending_file_deletions');
+        }
+
+        $this->assertSame(0, $this->countWhere('privacy_statistics', 'settled = 0 AND dim1 IS NOT NULL'));
+    }
+
     /** PR #1694 review: a replayed record refused on every pass does not keep the next ones waiting. */
     public function testAReplayRefusedOnEveryPassDoesNotKeepTheNextOnesWaiting(): void
     {
