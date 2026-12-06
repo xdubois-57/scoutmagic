@@ -11,6 +11,7 @@ namespace Modules\Camps\Repository;
 use Core\Geo\GeoPoint;
 use Core\Geo\GeoPointStore;
 use Core\Security\EncryptionService;
+use Core\Service\TextNormalizerService;
 use Modules\Camps\Support;
 
 /**
@@ -146,19 +147,12 @@ class PlaceRepository
     /**
      * Lower case and without accents, punctuation kept: what
      * `utf8mb4_unicode_ci` ignores in a LIKE, and nothing more — « _ozet »
-     * must not find « Mozet » here any more than it does in SQL.
+     * must not find « Mozet » here any more than it does in SQL. The accents
+     * go with or without ext-intl (TextNormalizerService::withoutAccents()).
      */
     private static function foldForSearch(?string $value): string
     {
-        $value = mb_strtolower((string) $value, 'UTF-8');
-        if (class_exists(\Normalizer::class)) {
-            $decomposed = \Normalizer::normalize($value, \Normalizer::FORM_D);
-            if (is_string($decomposed)) {
-                $value = (string) (preg_replace('/\p{Mn}/u', '', $decomposed) ?? $decomposed);
-            }
-        }
-
-        return $value;
+        return TextNormalizerService::withoutAccents(mb_strtolower((string) $value, 'UTF-8'));
     }
 
     /**
@@ -258,6 +252,29 @@ class PlaceRepository
             : null;
     }
 
+    /**
+     * The address of a `camp_places` row read with `SELECT *`: the
+     * encrypted one when there is one, otherwise what the retired column
+     * still holds. A carry-over that failed (a lock wait) or was rolled back
+     * leaves the address there only; reading it as « no address » would
+     * show an empty field on the place's form, and the next save would
+     * erase the address for good.
+     *
+     * @param array<string, mixed> $row
+     */
+    private function addressOf(array $row): ?string
+    {
+        $address = $this->decryptAddress($row['address_encrypted'] ?? null);
+        if ($address !== null) {
+            return $address;
+        }
+
+        $clear = $row[self::LEGACY_ADDRESS_COLUMN] ?? null;
+        $clear = is_string($clear) ? trim($clear) : '';
+
+        return $clear !== '' ? $clear : null;
+    }
+
     private function decryptAddress(mixed $encrypted): ?string
     {
         return $encrypted !== null && $encrypted !== ''
@@ -336,7 +353,11 @@ class PlaceRepository
             return;
         }
 
-        self::$clearAddressesCarriedOver = true;
+        // Inside the caller's transaction, a rollback would undo these
+        // writes: the flag waits for a pass that is not part of one.
+        if (!$this->pdo->inTransaction()) {
+            self::$clearAddressesCarriedOver = true;
+        }
     }
 
     /**
@@ -576,7 +597,7 @@ class PlaceRepository
         return new Place(
             id: (int) $row['id'],
             name: (string) $row['name'],
-            address: $this->decryptAddress($row['address_encrypted'] ?? null),
+            address: $this->addressOf($row),
             postalCode: Support::nullableString($row['postal_code']),
             city: Support::nullableString($row['city']),
             country: Support::nullableString($row['country']),

@@ -70,11 +70,31 @@ class RetroPrivacyRepository
             return [];
         }
 
-        // First: a carry-over that runs between the two reads below would
-        // move a value out of the second after the first had looked.
-        $legacyColumnPresent = $this->notifyAddress->legacyColumnPresent();
-
+        // The clear column FIRST. A carry-over only moves a value forward —
+        // its blind index is written and its clear value emptied in one
+        // UPDATE — so a row still in clear when this read runs is found
+        // here, and one carried over before it is found by its index
+        // below. Read the other way round, a row carried over between the
+        // two reads would be in neither.
         $found = [];
+        $wanted = array_fill_keys(array_map(
+            static fn(string $address): string => EncryptionService::normalizeEmailForIndex($address),
+            $addresses
+        ), true);
+        $legacy = $this->notifyAddress->readLegacy(function (): array {
+            $statement = $this->pdo->query(
+                "SELECT id, title, close_notify_email FROM retro_boards
+                 WHERE close_notify_email IS NOT NULL AND close_notify_email <> '' ORDER BY id"
+            );
+
+            return $statement === false ? [] : array_values($statement->fetchAll(\PDO::FETCH_ASSOC));
+        });
+        foreach ($legacy as $row) {
+            if (isset($wanted[EncryptionService::normalizeEmailForIndex((string) $row['close_notify_email'])])) {
+                $found[(int) $row['id']] = ['id' => (int) $row['id'], 'title' => (string) $row['title']];
+            }
+        }
+
         $indexes = array_values(array_unique(array_map(
             fn(string $address): string => $this->notifyAddress->blindIndex($address),
             $addresses
@@ -84,22 +104,6 @@ class RetroPrivacyRepository
             $indexes
         ) as $row) {
             $found[(int) $row['id']] = ['id' => (int) $row['id'], 'title' => (string) $row['title']];
-        }
-
-        if ($legacyColumnPresent) {
-            $wanted = array_fill_keys(array_map(
-                static fn(string $address): string => EncryptionService::normalizeEmailForIndex($address),
-                $addresses
-            ), true);
-            $statement = $this->pdo->query(
-                "SELECT id, title, close_notify_email FROM retro_boards
-                 WHERE close_notify_email IS NOT NULL AND close_notify_email <> '' ORDER BY id"
-            );
-            foreach ($statement === false ? [] : $statement->fetchAll(\PDO::FETCH_ASSOC) as $row) {
-                if (isset($wanted[EncryptionService::normalizeEmailForIndex((string) $row['close_notify_email'])])) {
-                    $found[(int) $row['id']] = ['id' => (int) $row['id'], 'title' => (string) $row['title']];
-                }
-            }
         }
 
         ksort($found);

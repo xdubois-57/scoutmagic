@@ -99,6 +99,29 @@ final class NotifyAddressCarryOver
     }
 
     /**
+     * The address of a `retro_boards` row read with `SELECT *`: the
+     * encrypted one when there is one, otherwise what the retired column
+     * still holds. A carry-over that failed (a lock wait) or was rolled back
+     * with the caller's transaction leaves the address there only; reading
+     * it as « no address » would show an empty field on the board's
+     * settings, and the next save would erase the address for good.
+     *
+     * @param array<string, mixed> $row
+     */
+    public function addressOf(array $row): ?string
+    {
+        $address = $this->open($row['close_notify_email_encrypted'] ?? null);
+        if ($address !== null) {
+            return $address;
+        }
+
+        $clear = $row[self::LEGACY_COLUMN] ?? null;
+        $clear = is_string($clear) ? trim($clear) : '';
+
+        return $clear !== '' ? $clear : null;
+    }
+
+    /**
      * Runs $write with `true` when the retired column is (or may be) still
      * there — the statement then empties it in the same write — and again
      * with `false` if the engine answers that it is gone.
@@ -132,14 +155,36 @@ final class NotifyAddressCarryOver
     }
 
     /**
-     * Whether a statement may still name the retired column — true only
-     * once a probe has seen it.
+     * Runs $read, a statement naming the retired column, unless the column
+     * is known to be gone, and answers [] if the engine says it is gone.
+     *
+     * An unknown state — the probe failed this time, a lock wait — is not
+     * an absence: the read is tried, and any other failure reaches the
+     * caller, so that an RGPD copy or erasure fails visibly rather than
+     * reporting an incomplete answer as a complete one.
+     *
+     * @template T
+     * @param \Closure(): list<T> $read
+     * @return list<T>
      */
-    public function legacyColumnPresent(): bool
+    public function readLegacy(\Closure $read): array
     {
         $this->carryOver();
+        if (self::$legacyColumnPresent === false) {
+            return [];
+        }
 
-        return self::$legacyColumnPresent === true;
+        try {
+            return $read();
+        } catch (\PDOException $e) {
+            if (!self::saysTheColumnIsGone($e, self::LEGACY_COLUMN)) {
+                throw $e;
+            }
+
+            self::$legacyColumnPresent = false;
+
+            return [];
+        }
     }
 
     /**
@@ -153,6 +198,11 @@ final class NotifyAddressCarryOver
      * between makes it a no-op rather than a revert. A failure leaves the
      * flag down and the next request starts over; it never throws —
      * carrying the column over is incidental to what the caller asked for.
+     *
+     * Inside the caller's transaction the flag stays down too: a rollback
+     * (a refused purge) undoes these writes, and a flag raised before the
+     * commit would skip the carry-over for the rest of the process. The
+     * next read repeats it, which costs one SELECT once the rows are done.
      */
     public function carryOver(): void
     {
@@ -215,7 +265,9 @@ final class NotifyAddressCarryOver
             return;
         }
 
-        self::$carriedOver = true;
+        if (!$this->pdo->inTransaction()) {
+            self::$carriedOver = true;
+        }
     }
 
     /**

@@ -42,7 +42,8 @@ final class PlaceAddressCarryOverOnMysqlTest extends TestCase
 
     protected function tearDown(): void
     {
-        if ($this->hasLegacyColumn()) {
+        // A test skipped for want of a server never assigned the connection.
+        if (isset($this->pdo) && $this->hasLegacyColumn()) {
             $this->pdo->exec('ALTER TABLE camp_places DROP COLUMN address');
         }
         self::resetCarryOver();

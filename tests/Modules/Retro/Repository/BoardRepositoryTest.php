@@ -165,6 +165,43 @@ class BoardRepositoryTest extends TestCase
         );
     }
 
+    /**
+     * A carry-over rolled back with the caller's transaction (a refused
+     * purge) leaves the address in the retired column only. It is still
+     * the board's address — read as « none », the settings form would show
+     * an empty field and the next save would erase it — and the carry-over
+     * runs again rather than counting the rolled-back pass as done.
+     */
+    public function testAnAddressLeftInTheRetiredColumnIsReadAndCarriedOverAgain(): void
+    {
+        $this->pdo->exec('ALTER TABLE retro_boards ADD COLUMN close_notify_email VARCHAR(255) NULL');
+        $id = $this->createBoard();
+        $this->pdo->prepare('UPDATE retro_boards SET close_notify_email = ? WHERE id = ?')
+            ->execute(['chef@example.org', $id]);
+        self::resetCarryOver();
+
+        try {
+            $this->pdo->beginTransaction();
+            $this->assertSame('chef@example.org', $this->repository->findById($id)?->closeNotifyEmail);
+            $this->pdo->rollBack();
+
+            $this->assertSame('chef@example.org', $this->repository->findOpen()[0]->closeNotifyEmail);
+            $row = $this->pdo->query('SELECT * FROM retro_boards WHERE id = ' . $id)->fetch(\PDO::FETCH_ASSOC);
+            $this->assertNull($row['close_notify_email'], 'the rolled-back carry-over was never run again');
+            $this->assertNotNull($row['close_notify_email_encrypted']);
+        } finally {
+            self::resetCarryOver();
+        }
+    }
+
+    private static function resetCarryOver(): void
+    {
+        (new \ReflectionProperty(\Modules\Retro\Repository\NotifyAddressCarryOver::class, 'carriedOver'))
+            ->setValue(null, false);
+        (new \ReflectionProperty(\Modules\Retro\Repository\NotifyAddressCarryOver::class, 'legacyColumnPresent'))
+            ->setValue(null, null);
+    }
+
     public function testRegenerateLinkChangesTokenAndInvalidatesOld(): void
     {
         $id = $this->createBoard(['token' => 'old-token']);

@@ -45,7 +45,8 @@ final class NotifyAddressCarryOverOnMysqlTest extends TestCase
 
     protected function tearDown(): void
     {
-        if ($this->hasLegacyColumn()) {
+        // A test skipped for want of a server never assigned the connection.
+        if (isset($this->pdo) && $this->hasLegacyColumn()) {
             $this->pdo->exec('ALTER TABLE retro_boards DROP COLUMN close_notify_email');
         }
         self::resetCarryOver();
@@ -147,21 +148,28 @@ final class NotifyAddressCarryOverOnMysqlTest extends TestCase
         $this->assertNull($row['close_notify_email_encrypted']);
     }
 
+    /**
+     * The write itself recovers from a column it does not know to be gone:
+     * the flags are reset right before update(), so it first names the
+     * plaintext column, is refused, latches its absence and writes again.
+     */
     public function testAWriteWithoutThePlaintextColumnLatchesItsAbsence(): void
     {
         $id = $this->createBoard(null);
         $board = $this->repository->findById($id);
         $this->assertNotNull($board);
 
+        self::resetCarryOver();
         $this->repository->update(
             $id, $board->title, $board->boardDate, null, $board->accessMode, $board->voteMode, $board->voteBudget,
             $board->votesVisible, $board->maxCommentLength, $board->autoCloseDelay, null, true, 'staff@example.org'
         );
 
-        $this->assertSame('staff@example.org', $this->repository->findById($id)?->closeNotifyEmail);
         $this->assertFalse(
-            (new \ReflectionProperty(NotifyAddressCarryOver::class, 'legacyColumnPresent'))->getValue()
+            (new \ReflectionProperty(NotifyAddressCarryOver::class, 'legacyColumnPresent'))->getValue(),
+            'the write did not latch the absence of the column'
         );
+        $this->assertSame('staff@example.org', $this->repository->findById($id)?->closeNotifyEmail);
     }
 
     private function createBoard(?string $address): int

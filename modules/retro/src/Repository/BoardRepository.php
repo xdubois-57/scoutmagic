@@ -304,7 +304,7 @@ class BoardRepository
             aiSummary: $row['ai_summary'] !== null ? (string) $row['ai_summary'] : null,
             createdBy: $row['created_by'] !== null ? (int) $row['created_by'] : null,
             closeNotifyEnabled: (bool) $row['close_notify_enabled'],
-            closeNotifyEmail: $this->notifyAddress->open($row['close_notify_email_encrypted'] ?? null),
+            closeNotifyEmail: $this->notifyAddress->addressOf($row),
             createdAt: (string) $row['created_at'],
             closedAt: $row['closed_at'] !== null ? (string) $row['closed_at'] : null
         );

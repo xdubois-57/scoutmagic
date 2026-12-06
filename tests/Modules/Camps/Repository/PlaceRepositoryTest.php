@@ -134,6 +134,48 @@ class PlaceRepositoryTest extends TestCase
         $this->assertSame([], $this->places->search('Waterloo 13'));
     }
 
+    /**
+     * Accents fold by an explicit map, not only through ext-intl's
+     * `Normalizer`, which this project does not require: « Œ » is « oe »
+     * for `utf8mb4_unicode_ci`, and `Normalizer` does not decompose it.
+     */
+    public function testTheStreetIsFoundWithoutItsAccentsOrLigatures(): void
+    {
+        $this->places->create('Le pré', "Rue de l'Œuvre de l'Église 3", null, null, null, null);
+
+        $this->assertCount(1, $this->places->search("l'oeuvre de l'eglise"));
+    }
+
+    /**
+     * A carry-over that could not write (a lock wait) or was rolled back
+     * with the caller's transaction leaves the address in the old column
+     * only. It is still the place's address: read as « none », the form
+     * would show an empty field and the next save would erase it.
+     */
+    public function testAnAddressLeftInTheOldColumnIsReadNotLost(): void
+    {
+        $this->pdo->exec('ALTER TABLE camp_places ADD COLUMN address TEXT NULL');
+        $id = $this->places->create('Le pré', null, null, null, null, null);
+        $this->pdo->prepare('UPDATE camp_places SET address = ? WHERE id = ?')->execute(['Rue du Tronquoy 4', $id]);
+        self::resetCarryOver();
+
+        $this->pdo->beginTransaction();
+        $this->assertSame('Rue du Tronquoy 4', $this->places->findById($id)?->address);
+        $this->pdo->rollBack();
+
+        $this->assertSame('Rue du Tronquoy 4', $this->places->findById($id)?->address, 'read from the old column');
+        $row = $this->pdo->query('SELECT address, address_encrypted FROM camp_places WHERE id = ' . $id)
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertNull($row['address'], 'the rolled-back carry-over was never run again');
+        $this->assertNotNull($row['address_encrypted']);
+
+        // And a stale encrypted value never loses to the old column: the
+        // encrypted one is the address a save wrote last.
+        $this->pdo->prepare('UPDATE camp_places SET address = ? WHERE id = ?')->execute(['Ancienne rue 1', $id]);
+        (new \ReflectionProperty(PlaceRepository::class, 'clearAddressesCarriedOver'))->setValue(null, true);
+        $this->assertSame('Rue du Tronquoy 4', $this->places->findById($id)?->address);
+    }
+
     public function testTheStreetAddressIsStoredEncrypted(): void
     {
         $id = $this->places->create('Le pré', 'Chemin du Bois-Haut 12', '5360', 'Hamois', null, null);
