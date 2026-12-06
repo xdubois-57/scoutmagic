@@ -136,10 +136,14 @@ L'IT-04 additionne ces agrégats aux comptages vivants des pages de statistiques
 concernées ; sinon l'effectif de 2019 baisse chaque fois qu'un ancien de 2019 est effacé.
 
 **Livré à l'IT-04** : table `privacy_statistics`, règle dans `Core\Privacy\Statistics\AggregateSettler`
-(une case sous 5 monte d'un niveau ; quand une seule case d'un niveau est fondue, la plus petite des
-restantes l'est aussi — 20 / 10 / 2 donne « 20 » et un reste de 12). Une année dont le total reste
-sous 5 ne garde rien de lisible ; son total nu, sans aucun détail, attend les effacements suivants.
-La page Statistiques (`member_stats`) additionne la pyramide.
+(une case sous 5 monte d'un niveau ; tant que le reste fondu d'un niveau compte moins de 5
+personnes à côté d'une case détaillée, la plus petite des cases détaillées le rejoint — 20 / 10 / 2
+donne « 20 » et un reste de 12 ; 30 / 2 / 1 ne garde que le total de 33). Une année dont le total
+reste sous 5 n'est **pas gardée** : `ErasedMemberStatisticsRepository::settle()` la supprime, rien
+n'en reste dans la table, ni lisible ni en attente. Aucune ligne de la table ne compte donc moins de
+5 personnes après une passe. Ces personnes manquent aux statistiques de leur année : c'est le prix
+du « ou rien » ci-dessus. La page Statistiques (`member_stats`) additionne la pyramide, en lisant
+les comptages vivants et les agrégats dans un même instantané de la base.
 
 ### D4 — Le contrat de l'IT-02 : deux interfaces, déclarées dans `module.json`
 
@@ -357,7 +361,7 @@ Base : IL (protéger le site). Rien de lisible : des index aveugles et des empre
 | `editable_contents`, `text_pages`, `settings`, `email_template_overrides`, `module_registry`, `scout_year_transition_steps`, `backups`, `update_history`, `import_journal.user_account_id` | A · auteur d'une action (id) ; un texte libre peut nommer quelqu'un | non appliquée | auteur → NULL par les clés `ON DELETE SET NULL` |
 | `operational_alerts`, `help_assistant_cache`, `gallery_link_preview_cache`, `storage_locations`, `storage_protections`, `mail_providers`, `mail_lane_*`, `mail_send_counters`, `mail_provider_health` | aucune donnée de personne (non vérifié pour `operational_alerts.notified_subjects`) | — | — |
 | `privacy_erasures` (IT-04, D7) | type et identifiant interne d'une fiche ou d'un compte effacé, son `created_at`, l'origine, la date — aucun nom | gardée sans échéance, comme une sauvegarde manuelle ; traverse une restauration (`RestoreStateSnapshot`) et est rejouée par la purge | — |
-| `privacy_statistics` (IT-04, D3) | des comptes par année scoute, jamais une ligne par personne ; une case sous 5 fondue au niveau supérieur | avec l'année scoute (cascade) | — |
+| `privacy_statistics` (IT-04, D3) | des comptes par année scoute, jamais une ligne par personne ; une case sous 5 fondue au niveau supérieur, une année sous 5 non gardée | avec l'année scoute (cascade) | — |
 | `privacy_pending_file_deletions` (IT-04) | chemin d'un fichier qu'un effacement n'a pas pu supprimer | jusqu'à ce que la purge le supprime ; traverse une restauration | — |
 
 ---

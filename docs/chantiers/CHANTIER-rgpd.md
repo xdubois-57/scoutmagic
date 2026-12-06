@@ -554,11 +554,14 @@ après qu'un autre a supprimé : rien n'est perdu ; un fichier qui résiste : no
 module `member_stats`), `tenure` (tranche d'ancienneté, rôle ; une fois par personne, dans l'année
 de son départ). `ErasedMemberStatisticsRepository::record()` dans la transaction, cases brutes
 (`settled` = 0) ; `settle()` en fin de passe applique `AggregateSettler` : une case sous 5 monte d'un
-niveau ; **quand une seule case d'un niveau est fondue, la plus petite des cases restantes l'est
-aussi** (20 / 10 / 2 donne « 20 » et un reste fondu de 12) ; un reste déjà fondu d'une passe
-précédente compte comme une case fondue. Une année dont le total reste sous 5 ne garde rien de
-lisible : son total nu attend, sans aucun détail, que d'autres effacements la portent à 5. La page
-Statistiques (`member_stats`) ajoute les cases de la pyramide aux comptages vivants ; ce qui a été
+niveau ; **tant que le reste fondu d'un niveau compte moins de 5 personnes à côté d'une case
+détaillée, la plus petite des cases détaillées le rejoint** (20 / 10 / 2 donne « 20 » et un reste
+fondu de 12 ; 30 / 2 / 1 ne garde que 33) ; un reste gardé d'une passe précédente compte donc au
+moins 5 personnes. Une année dont le total reste sous 5 **n'est pas gardée** (D3 : « ce total-là
+n'est gardé que s'il atteint 5 ») : `settle()` la supprime, rien n'en reste dans la table. `settle()`
+ne remplace que les lignes qu'il a lues (par identifiant) : une case écrite par un effacement
+concurrent attend la passe suivante. La page Statistiques (`member_stats`) ajoute les cases de la
+pyramide aux comptages vivants, lus dans le même instantané de la base ; ce qui a été
 fondu au-dessus de l'année dans la branche compte dans les totaux, sans être placé, et la page le
 dit. `MemberYearService::genderBucket()` est désormais la règle unique du genre (déplacée du
 module). Les effectifs par section (« Année scoute ») ne sont pas complétés : ils ne concernent que

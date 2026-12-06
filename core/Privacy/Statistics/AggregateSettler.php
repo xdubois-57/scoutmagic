@@ -20,18 +20,22 @@ namespace Core\Privacy\Statistics;
  *
  * 1. **A cell under {@see THRESHOLD} people is merged into its parent**,
  *    with everything below it.
- * 2. **No merged cell can be recomputed by subtraction.** The parent's
- *    total and its kept cells are read together, so when exactly ONE cell
- *    of a level is merged, the smallest remaining cell of that level is
- *    merged too. Three roles counting 20, 10 and 2 keep « 20 » and a merged
- *    remainder of 12. A level that already held merged people from an
- *    earlier pass counts that remainder as one more merged cell: it is
- *    itself made of at least two cells, or it would have been merged above.
+ * 2. **No merged cell can be recomputed by subtraction, and no remainder
+ *    is a small cell of its own.** A level's total and its kept cells are
+ *    read together, so its remainder — the people merged into it — is a
+ *    cell too. While that remainder counts fewer than {@see THRESHOLD}
+ *    people beside a kept cell, the smallest kept cell of the level is
+ *    merged into it. That covers exactly ONE merged cell, which
+ *    subtraction would give back: three roles counting 20, 10 and 2 keep
+ *    « 20 » and a merged remainder of 12. And two small cells beside a
+ *    large one (1, 2 and 30) keep no detail at all, since a remainder of 3
+ *    would describe three people. A remainder kept from an earlier pass
+ *    therefore counts at least {@see THRESHOLD} people; one more small
+ *    cell joins it without a second sacrifice.
  * 3. **The year total is kept only if it reaches the threshold**; under it,
- *    nothing of that measure is kept for the year. (The caller,
- *    {@see ErasedMemberStatisticsRepository::settle()}, keeps such a year's bare
- *    total aside, unread, until later erasures bring it to the threshold;
- *    it then comes back as the year's remainder, with no detail at all.)
+ *    nothing of that measure is kept for the year, and the caller
+ *    ({@see ErasedMemberStatisticsRepository::settle()}) discards it —
+ *    decision D3: « ce total-là n'est gardé que s'il atteint 5 ».
  *
  * Rows sharing their dimensions are summed first, so pending cells written
  * by the erasures of a pass and the settled cells of earlier passes are
@@ -107,22 +111,24 @@ final class AggregateSettler
             unset($child);
         }
 
-        $merged = [];
+        $kept = [];
         foreach ($totals as $value => $total) {
             if ($total < self::THRESHOLD) {
-                $merged[] = $value;
+                $node['own'] += $total;
+                unset($node['children'][$value]);
+            } else {
+                $kept[$value] = $total;
             }
         }
-        $alreadyMerged = $node['own'] > 0 ? 1 : 0;
-        $kept = array_diff_key($totals, array_flip($merged));
-        if (count($merged) + $alreadyMerged === 1 && $merged !== [] && $kept !== []) {
-            asort($kept);
-            $merged[] = (string) array_key_first($kept);
-        }
-
-        foreach ($merged as $value) {
-            $node['own'] += $totals[$value];
-            unset($node['children'][$value]);
+        // A remainder under the threshold beside a kept cell would be read
+        // as a cell of its own — and, made of a single merged cell, as that
+        // cell. The smallest kept cell joins it; one is always enough, a
+        // kept cell counting at least the threshold.
+        asort($kept);
+        while ($node['own'] > 0 && $node['own'] < self::THRESHOLD && $kept !== []) {
+            $value = array_key_first($kept);
+            $node['own'] += $kept[$value];
+            unset($node['children'][$value], $kept[$value]);
         }
 
         $total = $node['own'];

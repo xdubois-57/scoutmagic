@@ -68,7 +68,14 @@ class MemberStatsService
             }
         }
 
-        $rows = $this->repository->getMemberBranchData($scoutYearId);
+        // The live rows and what erased members left, read in one snapshot:
+        // a purge erasing (and settling) between the two reads would make
+        // the same children count twice.
+        $read = fn(): array => [
+            $this->repository->getMemberBranchData($scoutYearId),
+            $this->erased?->settledCells($scoutYearId, ErasedMemberStatisticsRepository::MEASURE_PYRAMID) ?? [],
+        ];
+        [$rows, $erasedCells] = $this->erased !== null ? $this->erased->inOneSnapshot($read) : $read();
         foreach ($rows as $row) {
             $birthYear = MemberYearService::extractBirthYear($row['birth_date']);
             $effectiveAge = $this->memberYearService->getEffectiveAge(
@@ -88,7 +95,7 @@ class MemberStatsService
         }
 
         $unplaced = ['total' => 0, 'male' => 0, 'female' => 0, 'other' => 0];
-        foreach ($this->erased?->settledCells($scoutYearId, ErasedMemberStatisticsRepository::MEASURE_PYRAMID) ?? [] as $cell) {
+        foreach ($erasedCells as $cell) {
             [$branchKey, $gender, $year] = $cell['dims'];
             $people = $cell['people'];
             $known = $gender !== null && isset($unplaced[$gender]) && $gender !== 'total';

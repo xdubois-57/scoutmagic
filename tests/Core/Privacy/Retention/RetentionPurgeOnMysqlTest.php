@@ -110,7 +110,7 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
         $this->assertSame(
             0,
             $this->countWhere('privacy_statistics', 'settled = 0 AND dim1 IS NOT NULL'),
-            'The pass folds what it counted: one person alone in a year leaves a bare total, no detail.'
+            'The pass folds what it counted: one person alone in a year leaves nothing (D3).'
         );
         $this->assertSame(1, $this->countWhere('event_log', "event_type = 'privacy_retention_pass'"));
     }

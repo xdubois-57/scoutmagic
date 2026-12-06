@@ -45,9 +45,12 @@ elle efface alors moins de monde que ce que vous avez vu.
   partagée** avec d'autres membres de la famille n'est jamais effacée
   automatiquement : elle peut concerner un frère ou une sœur. L'aperçu
   la signale « à vérifier à la main ».
-- Les **statistiques** des années passées gardent leurs effectifs, en
-  nombres seulement. Un nombre de moins de 5 personnes est regroupé avec
-  d'autres pour que personne ne puisse y être reconnu.
+- Les **statistiques** des années passées continuent de compter les
+  membres effacés, en nombres seulement et par groupes d'au moins
+  5 personnes : un groupe plus petit est fondu dans un groupe plus large,
+  pour que personne ne puisse y être reconnu. Quand les membres effacés
+  d'une année comptent moins de 5 personnes en tout, rien n'en est
+  gardé : ils n'apparaissent plus dans les statistiques de cette année.
 
 ## Un ancien membre qui revient
 

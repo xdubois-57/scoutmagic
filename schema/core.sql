@@ -2733,9 +2733,12 @@ CREATE TABLE IF NOT EXISTS privacy_erasures (
 -- a row per person. Written in the erasure's transaction as a raw cell
 -- (`settled` = 0), then folded at the end of the pass
 -- (Core\Privacy\Statistics\AggregateSettler): a cell under 5 people goes up
--- into its parent level — a NULL dimension is « merged at that level » —
--- and a year whose total stays under 5 is not kept at all. Only settled
--- rows are ever read. `measure` names the dimensions:
+-- into its parent level — a NULL dimension is « merged at that level » —,
+-- a merged remainder under 5 takes the smallest kept cell of its level
+-- with it, and a year whose total stays under 5 is discarded: no row is
+-- kept for it, settled or not. So no row left after a pass counts fewer
+-- than 5 people. Only settled rows are ever read. `measure` names the
+-- dimensions:
 --   headcount  dim1 role (anime|animateur|autre), dim2 section id
 --   pyramid    dim1 branch key, dim2 gender (male|female|other),
 --              dim3 year in the branch

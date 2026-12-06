@@ -103,7 +103,12 @@ class ErasedMemberStatisticsRepository
     /**
      * Folds every scout year and measure that has raw cells, in one
      * transaction: under {@see AggregateSettler::THRESHOLD} people a cell
-     * goes up a level, and a year whose total stays under it keeps nothing.
+     * goes up a level, and a year whose total stays under it keeps nothing
+     * — its count is discarded, not kept aside (decision D3).
+     *
+     * Only the rows it read are replaced: a raw cell that a concurrent
+     * erasure commits after the read stays raw, and the next settlement
+     * counts it.
      *
      * @return int how many (year, measure) pairs were settled
      */
@@ -118,17 +123,11 @@ class ErasedMemberStatisticsRepository
         }
 
         $read = $this->pdo->prepare(
-            'SELECT dim1, dim2, dim3, people FROM privacy_statistics WHERE scout_year_id = ? AND measure = ?'
+            'SELECT id, dim1, dim2, dim3, people FROM privacy_statistics WHERE scout_year_id = ? AND measure = ?'
         );
-        $delete = $this->pdo->prepare('DELETE FROM privacy_statistics WHERE scout_year_id = ? AND measure = ?');
         $insert = $this->pdo->prepare(
             'INSERT INTO privacy_statistics (scout_year_id, measure, dim1, dim2, dim3, people, settled)
              VALUES (?, ?, ?, ?, ?, ?, 1)'
-        );
-
-        $withhold = $this->pdo->prepare(
-            'INSERT INTO privacy_statistics (scout_year_id, measure, dim1, dim2, dim3, people, settled)
-             VALUES (?, ?, NULL, NULL, NULL, ?, 0)'
         );
 
         $ownTransaction = !$this->pdo->inTransaction();
@@ -145,24 +144,28 @@ class ErasedMemberStatisticsRepository
                 }
                 $read->execute([$yearId, $measure]);
                 $rows = [];
+                $ids = [];
                 foreach ($read->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                    $ids[] = (int) $row['id'];
                     $rows[] = [
                         'dims' => [self::dim($row['dim1']), self::dim($row['dim2']), self::dim($row['dim3'])],
                         'people' => (int) $row['people'],
                     ];
                 }
-                $delete->execute([$yearId, $measure]);
-                $settled = AggregateSettler::settle($rows, $depth);
-                $people = array_sum(array_column($rows, 'people'));
-                if ($settled === [] && $people > 0) {
-                    // Under five for the whole year: nothing is kept to be
-                    // read, but the count is not thrown away either — it
-                    // waits, without any detail, as a raw total the next
-                    // erasures of that year are added to.
-                    $withhold->execute([$yearId, $measure, $people]);
+                if ($ids === []) {
                     continue;
                 }
-                foreach ($settled as $cell) {
+                // The rows read, by id — never every row of the pair: a raw
+                // cell an erasure commits meanwhile was not read, and must
+                // stay for the next settlement rather than vanish uncounted.
+                $placeholders = implode(',', array_fill(0, count($ids), '?'));
+                $this->pdo->prepare("DELETE FROM privacy_statistics WHERE id IN ({$placeholders})")->execute($ids);
+                // Under five for the whole year, the settler keeps nothing,
+                // and nothing is stored: decision D3, « ce total-là n'est
+                // gardé que s'il atteint 5 ». A bare total kept aside would
+                // come back later as a cell of its own beside the detailed
+                // ones — one person, recognisable without subtracting.
+                foreach (AggregateSettler::settle($rows, $depth) as $cell) {
                     $insert->execute([
                         $yearId,
                         $measure,
@@ -184,6 +187,38 @@ class ErasedMemberStatisticsRepository
         }
 
         return count($pairs);
+    }
+
+    /**
+     * Runs $read in one consistent snapshot of the database: a page that
+     * reads the live rows of a year and then {@see settledCells()} must not
+     * see an erasure committed between the two — the people would be
+     * counted once alive and once erased. One REPEATABLE READ transaction,
+     * which writes nothing; inside a caller's transaction, that one holds.
+     *
+     * @template T
+     * @param \Closure(): T $read
+     * @return T
+     */
+    public function inOneSnapshot(\Closure $read): mixed
+    {
+        if ($this->pdo->inTransaction()) {
+            return $read();
+        }
+        if ($this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            // The next transaction only: the server's default may be READ
+            // COMMITTED, under which every statement sees a new snapshot.
+            $this->pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        }
+        $this->pdo->beginTransaction();
+        try {
+            $result = $read();
+        } finally {
+            // Nothing was written: ending it either way is the same.
+            $this->pdo->rollBack();
+        }
+
+        return $result;
     }
 
     /**

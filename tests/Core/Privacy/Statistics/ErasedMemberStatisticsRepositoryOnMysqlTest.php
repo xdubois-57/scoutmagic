@@ -8,20 +8,16 @@ declare(strict_types=1);
 
 namespace Tests\Core\Privacy\Statistics;
 
-use Core\Database\Connection;
-use Core\Member\MemberYearService;
-use Core\Member\SectionService;
 use Core\Privacy\Statistics\ErasedMemberStatisticsRepository;
-use Modules\MemberStats\Repository\MemberStatsRepository;
-use Modules\MemberStats\Service\MemberStatsService;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Support\Privacy\ModulePrivacyTestCase;
 
 /**
  * What erased members leave in the statistics (RGPD decision D3, IT-04),
  * on the production engine: counted before the erasure, folded at the end
- * of the pass, and added back to the live count of the statistics page —
- * so a past year does not lose a member each time one is erased.
+ * of the pass, and never a cell under five people. How the statistics page
+ * adds them back to its live count is the module's own test
+ * (Tests\Modules\MemberStats\Service\ErasedMembersInStatisticsOnMysqlTest).
  */
 #[Group('database')]
 final class ErasedMemberStatisticsRepositoryOnMysqlTest extends ModulePrivacyTestCase
@@ -72,43 +68,108 @@ final class ErasedMemberStatisticsRepositoryOnMysqlTest extends ModulePrivacyTes
             [['dims' => ['1', null], 'people' => 7]],
             $statistics->settledCells($this->yearId, ErasedMemberStatisticsRepository::MEASURE_TENURE)
         );
-
-        $stats = $this->statsService($statistics)->getStatistics($this->yearId, 2026);
-        $this->assertSame(6, $stats['totals']['total']);
-        $this->assertSame(6, $stats['totals']['female']);
-        $this->assertSame(0, $stats['erased_unplaced']);
-        $this->assertSame(6, $stats['branches'][1]['rows'][1]['female'], 'Louveteaux, 2e année.');
     }
 
-    public function testAYearUnderFiveKeepsNothingAndAMergedCellIsCountedWithoutAPlace(): void
+    /** D3: « ce total-là n'est gardé que s'il atteint 5 » — under five, nothing is stored, not even aside. */
+    public function testAYearUnderFiveIsDiscardedNotKeptAside(): void
     {
         $statistics = new ErasedMemberStatisticsRepository($this->pdo, $this->encryption);
         $statistics->record([$this->placed('DESK-1', 'F', '2017-03-04', $this->animeFunction)]);
-        $statistics->settle();
-        $this->assertSame([], $statistics->settledCells($this->yearId, ErasedMemberStatisticsRepository::MEASURE_PYRAMID));
-        $this->assertSame(
-            1,
-            $this->countWhere('privacy_statistics', "measure = 'pyramid' AND settled = 0 AND dim1 IS NULL AND people = 1"),
-            'The year\'s bare total waits, unread, with no detail.'
-        );
 
-        foreach (['F', 'F', 'M', 'M', 'M'] as $i => $gender) {
-            $statistics->record([$this->placed('DESK-X' . $i, $gender, '2016-03-04', $this->animeFunction)]);
+        $statistics->settle();
+
+        $this->assertSame(0, $this->countWhere('privacy_statistics', '1 = 1'), 'One person\'s count is not stored at all.');
+    }
+
+    /**
+     * PR #1694 review: an animateur erased alone, then thirty animés of the
+     * same year in a later pass. The first count must not come back as a
+     * one-person cell beside « anime = 30 ».
+     */
+    public function testALonePersonErasedFirstIsNeverPublishedBesideTheGroupErasedLater(): void
+    {
+        $statistics = new ErasedMemberStatisticsRepository($this->pdo, $this->encryption);
+        $statistics->record([$this->placed('DESK-C', 'M', '1999-01-01', $this->chiefFunction)]);
+        $statistics->settle();
+
+        for ($i = 1; $i <= 30; $i++) {
+            $statistics->record([$this->placed("DESK-{$i}", 'F', '2017-03-04', $this->animeFunction)]);
         }
         $statistics->settle();
 
-        // The first girl's detail is gone; 2 girls and 3 boys of 3rd year:
-        // no cell reaches five, so they go up to the branch.
         $this->assertSame(
-            [['dims' => [null, null, null], 'people' => 1], ['dims' => ['louveteau', null, null], 'people' => 5]],
-            $statistics->settledCells($this->yearId, ErasedMemberStatisticsRepository::MEASURE_PYRAMID)
+            [['dims' => ['anime', (string) $this->sectionId], 'people' => 30]],
+            $statistics->settledCells($this->yearId, ErasedMemberStatisticsRepository::MEASURE_HEADCOUNT)
         );
-        $this->pdo->exec('DELETE FROM member_functions');
-        $this->pdo->exec('DELETE FROM member_years');
-        $stats = $this->statsService($statistics)->getStatistics($this->yearId, 2026);
-        $this->assertSame(6, $stats['totals']['total']);
-        $this->assertSame(6, $stats['erased_unplaced']);
-        $this->assertSame(0, $stats['branches'][1]['rows'][1]['total'], 'Nobody is placed in a row they could be found in.');
+        $this->assertSame(
+            0,
+            $this->countWhere('privacy_statistics', 'people < 5'),
+            'No stored row, settled or not, describes fewer than five people.'
+        );
+    }
+
+    /**
+     * PR #1694 review: an erasure that commits a raw cell while a pass is
+     * settling the same year must not lose it. The settlement replaces the
+     * rows it read, by id; the late cell stays raw for the next one.
+     */
+    public function testACellCommittedWhileSettlingIsKeptForTheNextSettlement(): void
+    {
+        $first = new ErasedMemberStatisticsRepository($this->pdo, $this->encryption);
+        for ($i = 1; $i <= 5; $i++) {
+            $first->record([$this->placed("DESK-{$i}", 'F', '2017-03-04', $this->animeFunction)]);
+        }
+        $late = $this->placed('DESK-LATE', 'F', '2017-03-04', $this->animeFunction);
+        $credentials = self::productionEngineCredentials();
+        $database = (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn();
+        $probed = false;
+        $settling = new class (
+            sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $credentials['host'], $credentials['port'], $database),
+            $credentials['user'],
+            $credentials['password'],
+            function () use ($first, $late, &$probed): void {
+                if (!$probed) {
+                    $probed = true;
+                    // Another erasure, on the test's own connection: committed at once.
+                    $first->record([$late]);
+                }
+            }
+        ) extends \PDO {
+            public function __construct(string $dsn, string $user, string $password, private \Closure $probe)
+            {
+                parent::__construct($dsn, $user, $password, [
+                    \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
+                    \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC,
+                    \PDO::ATTR_EMULATE_PREPARES => false,
+                ]);
+            }
+
+            /** @param array<int, mixed> $options */
+            public function prepare(string $query, array $options = []): \PDOStatement|false
+            {
+                // After the pair was read, before its rows are replaced.
+                if (str_starts_with($query, 'DELETE FROM privacy_statistics')) {
+                    ($this->probe)();
+                }
+
+                return parent::prepare($query, $options);
+            }
+        };
+
+        (new ErasedMemberStatisticsRepository($settling, $this->encryption))->settle();
+
+        $this->assertTrue($probed, 'The probe ran between the read and the replacement.');
+        $this->assertSame(
+            1,
+            $this->countWhere('privacy_statistics', "measure = 'headcount' AND settled = 0"),
+            'The late cell is still there, raw.'
+        );
+        $first->settle();
+        $this->assertSame(
+            [['dims' => ['anime', (string) $this->sectionId], 'people' => 6]],
+            $first->settledCells($this->yearId, ErasedMemberStatisticsRepository::MEASURE_HEADCOUNT),
+            'All six are counted.'
+        );
     }
 
     public function testTheCellsOfOnePersonFollowTheStatisticsPagesRules(): void
@@ -143,27 +204,6 @@ final class ErasedMemberStatisticsRepositoryOnMysqlTest extends ModulePrivacyTes
         ], $cells);
         $this->assertSame('7+', ErasedMemberStatisticsRepository::tenureBand(9));
         $this->assertSame('1', ErasedMemberStatisticsRepository::tenureBand(1));
-    }
-
-    private function statsService(ErasedMemberStatisticsRepository $statistics): MemberStatsService
-    {
-        $sections = new class () extends SectionService {
-            public function __construct()
-            {
-            }
-
-            public function getAllWithBranches(bool $includeHidden = false): array
-            {
-                return [];
-            }
-        };
-
-        return new MemberStatsService(
-            new MemberStatsRepository(Connection::withPdo($this->pdo), $this->encryption),
-            $sections,
-            new MemberYearService(),
-            $statistics
-        );
     }
 
     private function function(string $code, string $role): int

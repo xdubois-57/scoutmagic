@@ -41,13 +41,36 @@ final class AggregateSettlerTest extends TestCase
         ], $settled);
     }
 
-    public function testTwoSmallCellsAreMergedTogetherWithoutTakingAThird(): void
+    /** Two small cells make a remainder of three people: beside « 30 », it would describe them. */
+    public function testARemainderUnderFiveTakesTheSmallestKeptCellWithIt(): void
     {
         $original = [self::cell(['a'], 1), self::cell(['b'], 2), self::cell(['c'], 30)];
         $settled = AggregateSettler::settle($original, 1);
 
-        $this->assertSame([['dims' => [null], 'people' => 3], ['dims' => ['c'], 'people' => 30]], $settled);
+        $this->assertSame([['dims' => [null], 'people' => 33]], $settled);
         $this->assertNothingMergedCanBeRecomputed($original, $settled, 1);
+    }
+
+    /** Two small cells that reach five together keep the large one apart. */
+    public function testTwoSmallCellsReachingFiveTogetherLeaveTheOthersDetailed(): void
+    {
+        $original = [self::cell(['a'], 2), self::cell(['b'], 3), self::cell(['c'], 30)];
+        $settled = AggregateSettler::settle($original, 1);
+
+        $this->assertSame([['dims' => [null], 'people' => 5], ['dims' => ['c'], 'people' => 30]], $settled);
+        $this->assertNothingMergedCanBeRecomputed($original, $settled, 1);
+    }
+
+    /**
+     * A remainder of one person met by a large named cell (PR #1694
+     * review): published as « 1 » beside « anime = 30 », it would name its
+     * person without any subtraction. The named cell joins it.
+     */
+    public function testARemainderOfOnePersonIsNeverPublishedBesideANamedCell(): void
+    {
+        $settled = AggregateSettler::settle([self::cell([null], 1), self::cell(['anime'], 30)], 1);
+
+        $this->assertSame([['dims' => [null], 'people' => 31]], $settled);
     }
 
     public function testAYearUnderTheThresholdKeepsNothing(): void
@@ -142,6 +165,7 @@ final class AggregateSettlerTest extends TestCase
             'Nobody is lost by merging.'
         );
         foreach ($settled as $cell) {
+            $this->assertGreaterThanOrEqual(AggregateSettler::THRESHOLD, $cell['people'], 'No kept cell is under five.');
             $level = array_search(null, $cell['dims'], true);
             if ($level === false) {
                 continue;
