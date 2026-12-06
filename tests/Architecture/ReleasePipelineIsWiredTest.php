@@ -720,6 +720,13 @@ final class ReleasePipelineIsWiredTest extends TestCase
         // approval nobody was meant to give.
         $this->assertStringNotContainsString("&& '' ||", $cut, 'an expression whose middle operand is empty always yields its last one');
         $this->assertSame(['discard-tag', 'cut'], self::jobIds(self::CUT), 'a new job in release-cut.yml needs its environment decided here');
+        // The run's name is what the approver is shown. A tag deletion
+        // titled « Cut release (patch) » asks for a yes to something else.
+        $this->assertStringContainsString(
+            "inputs.discard_tag != '' && format('Discard tag ({0})', inputs.discard_tag) ||",
+            $cut,
+            'a discard_tag run is not named for what it does'
+        );
         $this->assertStringContainsString('Settings → Environments', self::read('docs/quality-pipeline.md'), 'the map no longer says where the approval is configured');
     }
 

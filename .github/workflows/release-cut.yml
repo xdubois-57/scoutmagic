@@ -80,8 +80,11 @@
 
 name: Cut release
 
+# What the approver of the `release` environment reads before saying yes,
+# so it names what the run will actually do — a tag deletion first, since
+# with `discard_tag` set nothing else happens whatever the other inputs say.
 run-name: >-
-  ${{ inputs.gates_only && 'Release gates (rehearsal)' || format('Cut release ({0})', inputs.bump) }}
+  ${{ inputs.discard_tag != '' && format('Discard tag ({0})', inputs.discard_tag) || (inputs.gates_only && 'Release gates (rehearsal)' || format('Cut release ({0})', inputs.bump)) }}
 
 on:
   workflow_dispatch:
