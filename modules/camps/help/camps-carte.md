@@ -12,7 +12,7 @@ related: camps, config-camps
 ---
 
 La carte montre **les lieux**, pas les séjours : un terrain où l'unité est
-allée quatre fois est une seule épingle. Touchez-en une pour ouvrir sa fiche.
+allée quatre fois est une seule épingle. Touchez-en une, puis « Ouvrir la fiche ».
 
 Elle est **dépliée par défaut**, et se charge donc avec la page. Cela a un
 coût qu'il faut connaître : afficher une carte télécharge son fond depuis

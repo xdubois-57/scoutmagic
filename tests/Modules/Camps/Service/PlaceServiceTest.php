@@ -248,7 +248,7 @@ class PlaceServiceTest extends TestCase
         $this->assertFalse($updated->coordinatesAreManual);
         $this->assertNull($updated->geocodedAt, 'back in the geocoding queue');
         $this->assertSame(
-            'Coordonnées réinitialisées : elles seront cherchées à partir de l\'adresse',
+            'Coordonnées réinitialisées : pas de point trouvé pour l\'adresse',
             $this->coordinatesEntry($place->id)?->summary
         );
     }

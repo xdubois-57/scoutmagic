@@ -545,6 +545,11 @@ class CampsChiefController extends AbstractController
                 GeoPoint::fromColumns($place->latitude, $place->longitude),
                 $place->coordinatesAreManual
             ),
+            'point_reset' => PointSubmission::showsReset(
+                $errors === [] ? [] : $submitted,
+                GeoPoint::fromColumns($place->latitude, $place->longitude),
+                $place->coordinatesAreManual
+            ) ? '1' : '0',
             'address_lookup' => (string) ($this->settings->get('camps_geocoding_enabled', 'camps', '1') ?? '1') === '1',
             'breadcrumb_current' => 'Modifier ' . $place->name,
             'breadcrumb_trail' => $this->trail($place),

@@ -267,7 +267,7 @@ class PlaceService
             $source,
             $found !== null
                 ? 'Coordonnées réinitialisées : point trouvé à partir de l\'adresse'
-                : 'Coordonnées réinitialisées : elles seront cherchées à partir de l\'adresse',
+                : 'Coordonnées réinitialisées : pas de point trouvé pour l\'adresse',
             null,
             $actorUserAccountId
         );

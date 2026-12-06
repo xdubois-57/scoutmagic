@@ -408,6 +408,31 @@ class CampsChiefControllerTest extends TestCase
         $this->assertStringContainsString('Réinitialiser', $page);
     }
 
+    /**
+     * Without the script, both fields emptied over a human's point mean
+     * « Réinitialiser »: a refusal shows the form again with that reset
+     * posted, so the opening lookup's pin is saved as the address's.
+     */
+    public function testARefusedPlaceEditCarriesTheResetOfEmptiedFields(): void
+    {
+        $placeId = $this->places->create('Ferme du Bois', null, null, 'Mozet', null, null);
+        $this->places->setManualCoordinates($placeId, 50.5, 5.1);
+
+        $page = $this->controller->updatePlace(
+            new Request('POST', '/chefs/camps/lieux/' . $placeId, [], [
+                '_csrf_token' => CsrfGuard::generateToken(),
+                'place_name' => '',
+                'city' => 'Mozet',
+                'latitude' => '', 'longitude' => '',
+            ], [], []),
+            ['id' => (string) $placeId]
+        )->getBody();
+
+        $this->assertStringContainsString('alert-danger', $page);
+        $this->assertStringContainsString('data-manual="0"', $page);
+        $this->assertStringContainsString('name="point_reset" value="1"', $page);
+    }
+
     // ── Past stays are paginated ────────────────────────────────────
 
     // ── The new place's point, on the stay form (#1353) ─────────────

@@ -264,6 +264,44 @@ final class PointSubmissionTest extends TestCase
             'a human\'s point emptied without the script: a reset, as saving it would read it'
         );
         $this->assertTrue(
+            PointSubmission::showsManual(['latitude' => '', 'longitude' => ''], null, true),
+            'an empty locked row sent back as it opened: still a human\'s « no point », as saving it would keep it'
+        );
+        $this->assertFalse(
+            PointSubmission::showsManual(['latitude' => '', 'longitude' => '', 'point_reset' => '1'], null, true),
+            'the same row with « Réinitialiser »: the lock is lifted'
+        );
+    }
+
+    /**
+     * A human's point emptied without the script, then the form refused
+     * for another reason: shown again, the reset it meant must survive —
+     * or the opening lookup's pin would be saved as a plain automatic one,
+     * which the store's lock refuses.
+     */
+    public function testShowsReset(): void
+    {
+        $saved = new GeoPoint(50.125, 5.187);
+
+        $this->assertFalse(PointSubmission::showsReset([], $saved, true), 'a first display');
+        $this->assertTrue(PointSubmission::showsReset(['point_reset' => '1'], $saved, true), 'posted as such');
+        $this->assertTrue(
+            PointSubmission::showsReset(['latitude' => '', 'longitude' => '', 'point_manual' => '1'], $saved, true),
+            'a human\'s point emptied: the reset it means'
+        );
+        $this->assertFalse(
+            PointSubmission::showsReset(['latitude' => '', 'longitude' => ''], null, true),
+            'an empty locked row: only « Réinitialiser » itself lifts it'
+        );
+        $this->assertFalse(
+            PointSubmission::showsReset(['latitude' => '', 'longitude' => ''], $saved, false),
+            'an automatic point emptied: no lock to lift'
+        );
+        $this->assertFalse(
+            PointSubmission::showsReset(['latitude' => '50.2', 'longitude' => '5.1'], $saved, true),
+            'a point posted'
+        );
+        $this->assertTrue(
             PointSubmission::showsManual(
                 ['latitude' => '50.2', 'longitude' => '5.1', 'point_reset' => '0'],
                 $saved,

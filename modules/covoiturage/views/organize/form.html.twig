@@ -135,7 +135,7 @@
             manual: point_is_manual,
             automatic: values.point_automatic|default('0'),
             point_address: values.point_address|default(''),
-            reset: values.point_reset|default('0'),
+            reset: point_reset,
             address_field: 'carpool-address',
             address_status: 'carpool-address-status',
             locate_url: address_lookup ? '/covoiturage/organiser/adresse' : '',

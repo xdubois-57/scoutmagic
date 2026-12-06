@@ -152,12 +152,11 @@ final class PointSubmission
         }
         // Both fields posted and emptied: a reset, whatever `point_manual`
         // says — the order fromInput() reads them in, so that the form
-        // shown again agrees with what saving it would do.
-        $emptied = (array_key_exists('latitude', $submitted) || array_key_exists('longitude', $submitted))
-            && trim((string) ($submitted['latitude'] ?? '')) === ''
-            && trim((string) ($submitted['longitude'] ?? '')) === '';
-        if ($emptied) {
-            return false;
+        // shown again agrees with what saving it would do. Except a row
+        // already empty and locked (the old « Retirer »): only « Réinitialiser »
+        // itself lifts that lock, so the pin stays a human's « no point ».
+        if (self::emptied($submitted)) {
+            return $saved === null && $savedIsManual && (string) ($submitted['point_reset'] ?? '') !== '1';
         }
         if ((string) ($submitted['point_manual'] ?? '') === '1') {
             return true;
@@ -178,6 +177,37 @@ final class PointSubmission
         }
 
         return $saved === null || $saved->line() !== self::postedLine($submitted);
+    }
+
+    /**
+     * The picker's `point_reset` on a form shown again: what was posted,
+     * or — both fields emptied over a human's point, without the script —
+     * the reset that emptying meant. Without it the opening lookup would
+     * put the address's pin back as a plain automatic one, which the
+     * store's lock then refuses to save.
+     *
+     * @param array<string, mixed> $submitted the refused form, or [] on a first display
+     */
+    public static function showsReset(array $submitted, ?GeoPoint $saved, bool $savedIsManual): bool
+    {
+        if ($submitted === []) {
+            return false;
+        }
+        if ((string) ($submitted['point_reset'] ?? '') === '1') {
+            return true;
+        }
+
+        return $savedIsManual && $saved !== null && self::emptied($submitted);
+    }
+
+    /**
+     * @param array<string, mixed> $submitted
+     */
+    private static function emptied(array $submitted): bool
+    {
+        return (array_key_exists('latitude', $submitted) || array_key_exists('longitude', $submitted))
+            && trim((string) ($submitted['latitude'] ?? '')) === ''
+            && trim((string) ($submitted['longitude'] ?? '')) === '';
     }
 
     /**

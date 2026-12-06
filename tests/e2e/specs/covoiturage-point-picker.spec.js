@@ -26,6 +26,16 @@ import { expect, test } from '@playwright/test';
 import { loginAsAdmin } from '../support/admin-login.js';
 
 test('the carpool form shows the map and the coordinates together, and « Réinitialiser » gives the point back', async ({ page }) => {
+    /** @type {string[]} */
+    const pageErrors = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    /** @type {string[]} */
+    const serverErrors = [];
+    page.on('response', (response) => {
+        if (response.status() >= 500) {
+            serverErrors.push(`HTTP ${response.status()} on ${response.url()}`);
+        }
+    });
     await loginAsAdmin(page);
     await page.goto('/covoiturage/organiser/nouveau');
     await expect(page.getByRole('heading', { name: 'Organiser un covoiturage' })).toBeVisible();
@@ -61,4 +71,7 @@ test('the carpool form shows the map and the coordinates together, and « Réini
     await expect(picker.locator('[data-point-picker-manual]')).toHaveValue('0');
     await expect(picker.locator('[data-point-picker-reset]')).toHaveValue('1');
     await expect(picker.locator('[data-point-picker-empty]')).toBeVisible();
+
+    expect(serverErrors, 'the application returned a server error').toEqual([]);
+    expect(pageErrors, 'uncaught JavaScript error in the browser').toEqual([]);
 });

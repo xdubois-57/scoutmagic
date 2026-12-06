@@ -287,6 +287,11 @@ class CarpoolOrganizerController extends AbstractController
                 $carpool?->point,
                 $carpool->pointIsManual ?? false
             ),
+            'point_reset' => PointSubmission::showsReset(
+                $submitted,
+                $carpool?->point,
+                $carpool->pointIsManual ?? false
+            ) ? '1' : '0',
             'address_lookup' => $this->locator !== null,
             'breadcrumb_current' => $carpool !== null ? 'Modifier le covoiturage' : null,
         ]);
