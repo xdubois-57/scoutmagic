@@ -68,6 +68,69 @@ final class JournalTextRedactionTest extends TestCase
         );
     }
 
+    public function testAUrlEscapedInsideAJsonBodyLosesItsCredentialsAndStaysValidJson(): void
+    {
+        $body = '{"url":"https:\\/\\/user:pa55!@api.example.be\\/v1\\/chat?key=abc","code":"x"}';
+
+        $redacted = JournalTextRedaction::redact($body);
+
+        $this->assertSame(
+            '{"url":"https:\\/\\/[identifiants]@api.example.be\\/v1\\/chat?key=…","code":"x"}',
+            $redacted
+        );
+        $this->assertNotNull(json_decode($redacted));
+    }
+
+    public function testAQueryValueLosesWhatFollowsASemicolonButAnAmpersandStillSeparates(): void
+    {
+        $this->assertSame('https://example.be/?key=…', JournalTextRedaction::redact('https://example.be/?key=abc;def'));
+        $this->assertSame(
+            'https://example.be/?key=…&alt=…',
+            JournalTextRedaction::redact('https://example.be/?key=abc&alt=sse')
+        );
+    }
+
+    public function testAQuotedSecretIsMaskedWholeWithItsSpacesCommasAndEscapedQuotes(): void
+    {
+        $this->assertSame(
+            '{"client_secret":"[secret]","code":"invalid_client"}',
+            JournalTextRedaction::redact('{"client_secret":"my old, pass phrase \\" here","code":"invalid_client"}')
+        );
+        $this->assertSame("password: '[secret]' refused", JournalTextRedaction::redact("password: 'two words' refused"));
+        $this->assertSame('token="[secret]"', JournalTextRedaction::redact('token="cut short, inside'));
+    }
+
+    public function testAnObjectUnderAFreeTextKeyIsRedactedAsJsonWouldEncodeIt(): void
+    {
+        $serializable = new class () implements \JsonSerializable {
+            public function jsonSerialize(): mixed
+            {
+                return 'refused for jean@example.be';
+            }
+        };
+        $throwing = new class () implements \JsonSerializable {
+            public function jsonSerialize(): mixed
+            {
+                throw new \RuntimeException('jean@example.be');
+            }
+        };
+
+        $this->assertSame(
+            [
+                'error' => ['message' => '[adresse]', 'code' => 7],
+                'reason' => 'refused for [adresse]',
+                'detail' => JournalTextRedaction::MARKER,
+                'nested' => ['failure' => ['inner' => '[adresse]']],
+            ],
+            JournalTextRedaction::redactContext([
+                'error' => (object) ['message' => 'jean@example.be', 'code' => 7],
+                'reason' => $serializable,
+                'detail' => $throwing,
+                'nested' => ['failure' => (object) ['inner' => 'jean@example.be']],
+            ])
+        );
+    }
+
     public function testAProviderBodyLosesTheEchoedKeyAndTheAddressButKeepsItsCode(): void
     {
         $body = 'HTTP 401: {"error":{"message":"Incorrect API key provided: sk-proj-abc1****************xyz9. '
@@ -94,6 +157,8 @@ final class JournalTextRedactionTest extends TestCase
         yield 'bearer' => ['Authorization: Bearer ya29.a0AfH6SMBx3k9Lq-Zp7Rt2Vw5Yb8Nc', 'ya29'];
         yield 'named value' => ['refused: client_secret=Zx9Qw8Er7Ty6 for client', 'Zx9Qw8'];
         yield 'quoted named value' => ["password: 'hunter2-long'", 'hunter2'];
+        yield 'quoted value with a space' => ['{"client_secret":"abc def"}', 'def'];
+        yield 'quoted value with a comma' => ['{"password":"abc,def"}', 'def'];
         yield 'long hex' => ['session 3f2a1b9c8d7e6f5a4b3c2d1e0f9a8b7c expired', '3f2a1b9c'];
         yield 'base64' => ['Data: dGhpcyBpcyBhIHNlY3JldCBrZXkgdmFsdWUgMTIzNDU2Nzg5MA== end', 'dGhpcy'];
         yield 'random key' => ['provider key 7hQ2kLp9XzT4vB8nR1sW6yU3aB5cD7eF refused', '7hQ2kLp9'];

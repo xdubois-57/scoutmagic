@@ -27,14 +27,25 @@ use Core\Http\ResolvedRoute;
  *   measurements of one page together rather than one line per row.
  * - prefixOf() is the fallback when there is no route to name — before
  *   routing has run (the early `debug_request_hit` entry) or for a path no
- *   route matched: the first segment only, the rest elided. No route of
- *   this application has a placeholder as its first segment
- *   (`JournaledRequestPathTest` walks the route table to keep it so).
+ *   route matched: the first segment only, the rest elided, and the first
+ *   segment itself only when it reads like a route's (FIRST_SEGMENT) — a
+ *   path no route matched can be anything, `/Zx81….ics` included. No route
+ *   of this application has a placeholder as its first segment, and every
+ *   route's first segment reads that way (`JournaledRequestPathTest` walks
+ *   the route table to keep both so).
  */
 final class JournaledRequestPath
 {
     /** What replaces the segments prefixOf() drops. */
     public const ELISION = '…';
+
+    /**
+     * A first segment kept as it is: lower-case letters, dots and hyphens,
+     * as every route's first segment is (`members`, `mes-locations`,
+     * `favicon.ico`, `.well-known`). A token mixes in numerals or capitals,
+     * so it is elided like the rest.
+     */
+    public const FIRST_SEGMENT = '/^[a-z.][a-z.\-]{0,31}$/';
 
     /**
      * The matched route's pattern, or the path's first segment when no
@@ -51,8 +62,9 @@ final class JournaledRequestPath
 
     /**
      * `/calendar/feed/personal/abc.ics` → `/calendar/…`; `/contact` and `/`
-     * unchanged. Whatever follows the first segment — where every
-     * capability token of this application sits — is never kept.
+     * unchanged; `/Zx81abc.ics` → `/…`. Whatever follows the first segment —
+     * where every capability token of this application sits — is never
+     * kept, and the first segment only when it reads like a route's.
      */
     public static function prefixOf(string $path): string
     {
@@ -62,11 +74,15 @@ final class JournaledRequestPath
         }
 
         $slash = strpos($trimmed, '/');
+        $first = $slash === false ? $trimmed : substr($trimmed, 0, $slash);
+        if (preg_match(self::FIRST_SEGMENT, $first) !== 1) {
+            return '/' . self::ELISION;
+        }
+
         if ($slash === false) {
             return '/' . $trimmed;
         }
 
-        $first = substr($trimmed, 0, $slash);
         $rest = substr($trimmed, $slash + 1);
 
         return '/' . $first . ($rest === '' ? '/' : '/' . self::ELISION);

@@ -64,22 +64,45 @@ final class JournalTextRedaction
      */
     private const EMAIL = '/[\w.+\x80-\xFF-]+@[\w\x80-\xFF-]+(?:\.[\w\x80-\xFF-]+)+/';
 
-    /** An absolute URL, up to the first character that cannot be in one. */
-    private const URL = '~\b[a-z][a-z0-9+.\-]*://[^\s"\'<>`]+~i';
+    /**
+     * An absolute URL, up to the first character that cannot be in one —
+     * also as a JSON string escapes it, `https:\/\/host\/path`, which is
+     * how a provider's error body quotes the URL it was called on.
+     */
+    private const URL = '~\b[a-z][a-z0-9+.\-]*:(?://|\\\\/\\\\/)[^\s"\'<>`]+~i';
 
-    /** `?name=value` / `&name=value`: the name is kept, the value is not. */
-    private const QUERY_VALUE = '/([?&;][A-Za-z0-9_.\-\[\]%]{1,64}=)[^&#\s"\'<>`;]+/';
+    /**
+     * `?name=value` / `&name=value`: the name is kept, the value is not.
+     * The value runs to the next `&`, not to a `;`: whether `;` separates
+     * parameters is the server's choice, so `?key=abc;def` loses all of
+     * `abc;def` rather than keep a part of the value readable.
+     */
+    private const QUERY_VALUE = '/([?&;][A-Za-z0-9_.\-\[\]%]{1,64}=)[^&#\s"\'<>`]+/';
 
     /** An HTTP authorisation scheme followed by its credential. */
     private const AUTHORIZATION = '/\b(Bearer|Basic|Token|Digest)\s+[A-Za-z0-9._~+\/=\-]{8,}/i';
 
     /**
-     * A named secret, `name=value`, `name: value` or `"name": "value"`:
-     * the name is kept, its value replaced.
+     * The name of a secret, with what separates it from its value, as in
+     * `name=value`, `name: value` or `"name": "value"`.
      */
-    private const NAMED_SECRET = '/(["\']?\b(?:api[_\-]?key|apikey|x-api-key|access[_\-]?token|refresh[_\-]?token|'
+    private const SECRET_NAME = '(["\']?\b(?:api[_\-]?key|apikey|x-api-key|access[_\-]?token|refresh[_\-]?token|'
         . 'id[_\-]?token|auth[_\-]?token|token|secret|client[_\-]?secret|password|passwd|pwd|passphrase|'
-        . 'signature|private[_\-]?key|credentials?)["\']?\s*[:=]\s*)(["\']?)(?!(?:YES|NO)\b)[^\s"\'&,;}]+\2/i';
+        . 'signature|private[_\-]?key|credentials?)["\']?\s*[:=]\s*)';
+
+    /**
+     * A named secret whose value is quoted: the whole quoted value goes,
+     * spaces, commas and escaped quotes included, up to its closing quote
+     * (or to the end of a text cut inside it). The name is kept.
+     */
+    private const NAMED_SECRET_QUOTED = '/' . self::SECRET_NAME . '(["\'])(?:(?!\2)[^\\\\]|\\\\.)*(?:\2|\\\\?$)/is';
+
+    /**
+     * A named secret whose value is not quoted, up to the first character
+     * that ends a bare value. `using password: YES` is MySQL saying whether
+     * a password was sent, not the password, and stays.
+     */
+    private const NAMED_SECRET_BARE = '/' . self::SECRET_NAME . '(?!["\'])(?!(?:YES|NO)\b)[^\s"\'&,;}]+/i';
 
     /** Key formats with a recognisable prefix: OpenAI/Anthropic `sk-`, Stripe, Google, GitHub, Slack, JWT. */
     private const PREFIXED_SECRET = '/\b(?:(?:sk|pk|rk)[\-_][A-Za-z0-9_\-*]{8,}'
@@ -158,10 +181,36 @@ final class JournalTextRedaction
                 // by json_encode(); its class and its redacted message are
                 // what the line was meant to carry.
                 $context[$key] = $value::class . ': ' . self::redact($value->getMessage());
+            } elseif (is_object($value) && $freeText) {
+                // Any other object is encoded by json_encode() from its
+                // public properties or its jsonSerialize(): whatever text
+                // that yields is free text like the rest.
+                $context[$key] = self::redactObject($value);
             }
         }
 
         return $context;
+    }
+
+    /**
+     * An object under a free-text key, as json_encode() would see it, with
+     * every string in it redacted; MARKER when it cannot be encoded at all
+     * (a jsonSerialize() that throws, a recursion).
+     */
+    private static function redactObject(object $value): mixed
+    {
+        try {
+            $encoded = json_encode($value, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+            $plain = json_decode($encoded, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\Throwable) {
+            return self::MARKER;
+        }
+
+        if (is_string($plain)) {
+            return self::redact($plain);
+        }
+
+        return is_array($plain) ? self::redactContext($plain, true) : $plain;
     }
 
     /**
@@ -181,7 +230,8 @@ final class JournalTextRedaction
             [self::EMAIL, '[adresse]'],
             [self::QUERY_VALUE, '$1…'],
             [self::AUTHORIZATION, '$1 [secret]'],
-            [self::NAMED_SECRET, '$1$2[secret]$2'],
+            [self::NAMED_SECRET_QUOTED, '$1$2[secret]$2'],
+            [self::NAMED_SECRET_BARE, '$1[secret]'],
             [self::PREFIXED_SECRET, '[secret]'],
             [self::SQL_QUOTED_VALUE, '$1\'[valeur]\''],
             [self::LONG_HEX, '[secret]'],
@@ -207,6 +257,13 @@ final class JournalTextRedaction
      */
     private static function maskUrl(string $url): string
     {
+        // A URL inside a JSON string has its slashes escaped: it is masked
+        // as the URL it stands for, and escaped again so the JSON stays
+        // valid.
+        if (preg_match('~^[^:]*:\\\\/~', $url) === 1) {
+            return str_replace('/', '\\/', self::maskUrl(str_replace('\\/', '/', $url)));
+        }
+
         // Trailing punctuation belongs to the sentence, not to the URL.
         $trail = '';
         if (preg_match('/[.,;:!?)\]]+$/', $url, $m) === 1) {

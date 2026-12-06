@@ -57,6 +57,9 @@ class JournaledRequestPathTest extends TestCase
             'a token' => ['/locations/suivi/12/abcdef0123456789', '/locations/…'],
             'already cut' => ['/calendar/…', '/calendar/…'],
             'doubled slashes' => ['//document//x', '/document/…'],
+            'a lone token no route matched' => ['/Zx81secretTokenValue0000.ics', '/…'],
+            'a token as the first segment' => ['/abc123def/x', '/…'],
+            'a well-known file' => ['/.well-known', '/.well-known'],
         ];
     }
 
@@ -68,7 +71,8 @@ class JournaledRequestPathTest extends TestCase
 
     /**
      * prefixOf() keeps the first segment, so it is safe only while no
-     * route takes a placeholder there. Walks the REAL route table, core
+     * route takes a placeholder there; and it keeps it only when it reads
+     * like a route's, so that rule must hold for every real route. Walks the REAL route table, core
      * and every module, the way Tests\Core\Http\RouterIdentifierParametersTest
      * does.
      */
@@ -79,6 +83,14 @@ class JournaledRequestPathTest extends TestCase
 
         foreach ($routes as $route) {
             $first = explode('/', ltrim($route['path'], '/'))[0];
+            if ($first !== '') {
+                $this->assertMatchesRegularExpression(
+                    JournaledRequestPath::FIRST_SEGMENT,
+                    $first,
+                    $route['path'] . ': prefixOf() would elide this first segment, and the early '
+                        . 'debug_request_hit entry would no longer say which page was asked for.'
+                );
+            }
             $this->assertStringNotContainsString(
                 '{',
                 $first,
