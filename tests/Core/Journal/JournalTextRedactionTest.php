@@ -256,4 +256,22 @@ final class JournalTextRedactionTest extends TestCase
             JournalTextRedaction::redactContext($context)
         );
     }
+
+    public function testKeysBeneathAFreeTextKeyAreRedactedButTheContextsOwnKeysAreNot(): void
+    {
+        $redacted = JournalTextRedaction::redactContext([
+            'jean@example.be' => 'kept: a developer-chosen key',
+            'error' => (object) ['jean@example.be' => 'refus', 'marie@example.be' => 'refus'],
+            'details' => ['paul@example.be' => ['luc@example.be' => 1]],
+        ]);
+
+        $encoded = (string) json_encode($redacted);
+        $this->assertArrayHasKey('jean@example.be', $redacted);
+        $this->assertIsArray($redacted['error']);
+        $this->assertCount(2, $redacted['error']);
+        $this->assertStringNotContainsString('marie@example.be', $encoded);
+        $this->assertStringNotContainsString('paul@example.be', $encoded);
+        $this->assertStringNotContainsString('luc@example.be', $encoded);
+        $this->assertSame(1, substr_count($encoded, 'jean@example.be'));
+    }
 }

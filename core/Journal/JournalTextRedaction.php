@@ -170,26 +170,38 @@ final class JournalTextRedaction
      */
     public static function redactContext(array $context, bool $underFreeTextKey = false): array
     {
+        $redacted = [];
         foreach ($context as $key => $value) {
             $freeText = $underFreeTextKey || self::isFreeTextKey($key);
             if (is_string($value) && $freeText) {
-                $context[$key] = self::redact($value);
+                $value = self::redact($value);
             } elseif (is_array($value)) {
-                $context[$key] = self::redactContext($value, $freeText);
+                $value = self::redactContext($value, $freeText);
             } elseif ($value instanceof \Throwable && $freeText) {
                 // An exception handed over whole would be encoded as `{}`
                 // by json_encode(); its class and its redacted message are
                 // what the line was meant to carry.
-                $context[$key] = $value::class . ': ' . self::redact($value->getMessage());
+                $value = $value::class . ': ' . self::redact($value->getMessage());
             } elseif (is_object($value) && $freeText) {
                 // Any other object is encoded by json_encode() from its
                 // public properties or its jsonSerialize(): whatever text
                 // that yields is free text like the rest.
-                $context[$key] = self::redactObject($value);
+                $value = self::redactObject($value);
             }
+
+            // Beneath a free-text key the keys are free text too: a map
+            // keyed by address would otherwise keep the address in clear.
+            // The context's own, developer-chosen keys are left alone.
+            if ($underFreeTextKey && is_string($key)) {
+                $key = self::redact($key);
+                for ($n = 2, $base = $key; array_key_exists($key, $redacted); $n++) {
+                    $key = $base . ' (' . $n . ')';
+                }
+            }
+            $redacted[$key] = $value;
         }
 
-        return $context;
+        return $redacted;
     }
 
     /**
