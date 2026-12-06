@@ -2773,5 +2773,12 @@ CREATE TABLE IF NOT EXISTS privacy_pending_file_deletions (
     relative_path VARCHAR(500) NOT NULL,
     attempts INT UNSIGNED NOT NULL DEFAULT 1,
     noted_at DATETIME NOT NULL,
-    last_attempt_at DATETIME NOT NULL
+    last_attempt_at DATETIME NOT NULL,
+    -- ErasedFileDeleter looks a path up before queueing it, inside the
+    -- erasure's SERIALIZABLE transaction: without this index that read
+    -- would lock the whole table. Not unique on purpose: a path queued
+    -- twice by two overlapping passes is harmless (the second attempt finds
+    -- the file gone and drops its row), whereas a duplicate-key error would
+    -- roll a whole erasure back.
+    INDEX idx_privacy_pending_file_deletions_path (relative_path)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

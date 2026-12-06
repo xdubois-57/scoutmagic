@@ -728,6 +728,8 @@ class DatabaseTestHelper
             noted_at TEXT NOT NULL,
             last_attempt_at TEXT NOT NULL
         )');
+        $pdo->exec('CREATE INDEX idx_privacy_pending_file_deletions_path
+            ON privacy_pending_file_deletions (relative_path)');
 
         $pdo->exec('CREATE TABLE scheduled_actions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
