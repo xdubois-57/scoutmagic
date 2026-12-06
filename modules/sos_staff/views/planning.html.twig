@@ -236,6 +236,10 @@
         </table>
     </div>
     <div id="oncall-save-status" class="small text-body-secondary mb-4" aria-live="polite"></div>
+    {# What a save says when the line is NOT where the planning wants it:
+       a toast lasts three seconds (#1657), this stays until a later save
+       finds the line in place — filled by sos-admin.js, text only. #}
+    <div class="alert alert-warning small d-none" role="alert" data-sos-routing-notice></div>
 {% endblock %}
 
 {% block scripts %}

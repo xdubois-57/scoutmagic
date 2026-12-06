@@ -4,13 +4,20 @@
  *
  * Blocking dates straight on an asset's managed calendar (#708, IT-07).
  *
- * **The gesture.** Touch a day and keep the finger down a moment, then slide
- * over other days: every day between the first and the current one is
- * treated together. The long press is what tells a selection from a scroll —
- * a quick swipe scrolls the page as usual. With a mouse the same gesture
- * works without waiting: button down, then drag. A plain tap, a click, or
- * Enter/Space on the focused day toggles that one day; that is also the
- * no-drag alternative accessibility asks for.
+ * **The gesture.** Put a finger on a day and slide straight away over other
+ * days: every day between the first and the current one is treated
+ * together, across weeks as well. Nothing waits (#1657 removed the long
+ * press): the first movement's direction tells a selection from a scroll.
+ * A stroke that starts sideways or diagonally selects; one that starts
+ * clearly up or down scrolls the page as usual — the grid carries
+ * `touch-action: pan-y`, so the browser makes the same call and only ever
+ * scrolls vertically from it. Once a selection runs, the finger may go
+ * anywhere on the grid, down to the next weeks included. The one stroke
+ * this cannot read as a selection is a purely vertical one down a single
+ * column: it scrolls, and starting it with a small sideways move selects.
+ * With a mouse, button down then drag. A plain tap, a click, or Enter/Space
+ * on the focused day toggles that one day; that is also the no-drag
+ * alternative accessibility asks for.
  *
  * **The first day decides the mode.** A day not blocked by the unit — free,
  * half-taken, or taken by a booking — makes the whole gesture BLOCK; a day
@@ -19,19 +26,37 @@
  * **It decides nothing durable.** The grid is updated at once and the server
  * is asked once, at release, with the days and the mode; it recomputes the
  * unit's periods (Availability\BlockDayPlanner) and answers with what
- * actually changed. A refusal puts the grid back and says why. « Annuler »
- * sends the opposite gesture over the days that changed, with the reason
- * each one had, which rebuilds exactly the periods there were.
+ * actually changed. A refusal puts the grid back and says why. The toast
+ * that follows only reports (#1657): changing one's mind is another
+ * gesture on the grid, never a button in a toast.
  *
  * Past days and the padding days of the neighbouring months do not react: a
  * gesture reaching the edge of the month stops there.
  */
 
-/** How long a finger must rest on a day before a slide selects rather than scrolls. */
-export const LONG_PRESS_MS = 350;
+/**
+ * How far a finger travels before its direction is read. Distance, never
+ * time: under it the stroke is still a tap.
+ */
+export const AXIS_SLOP_PX = 8;
 
-/** How far a finger may wander during the long press before it counts as a scroll. */
-export const MOVE_TOLERANCE_PX = 10;
+/**
+ * Whether a finger's first movement selects (sideways or diagonal) or
+ * scrolls (clearly vertical) — `null` while it is still too short to say.
+ *
+ * @param {number} dx
+ * @param {number} dy
+ * @returns {'select'|'scroll'|null}
+ */
+export function strokeIntent(dx, dy) {
+    const x = Math.abs(dx);
+    const y = Math.abs(dy);
+    if (Math.max(x, y) < AXIS_SLOP_PX) {
+        return null;
+    }
+
+    return y > x ? 'scroll' : 'select';
+}
 
 /**
  * The mode a gesture starting on this day runs in.
@@ -156,7 +181,7 @@ export function wireBlockCalendar(root) {
         return;
     }
 
-    /** @type {{start: string, current: string, mode: 'block'|'release', pointerId: number, x: number, y: number, selecting: boolean, timer: number}|null} */
+    /** @type {{start: string, current: string, mode: 'block'|'release', pointerId: number, touch: boolean, x: number, y: number, selecting: boolean}|null} */
     let gesture = null;
     let swallowNextClick = false;
 
@@ -195,9 +220,6 @@ export function wireBlockCalendar(root) {
     };
 
     const end = function () {
-        if (gesture) {
-            clearTimeout(gesture.timer);
-        }
         gesture = null;
         root.classList.remove('is-selecting');
         paint();
@@ -224,9 +246,8 @@ export function wireBlockCalendar(root) {
     /**
      * @param {string[]} days
      * @param {'block'|'release'} mode
-     * @param {Object<string, string|null>|null} reasons An undo's reasons, null for a fresh gesture.
      */
-    const commit = function (days, mode, reasons) {
+    const commit = function (days, mode) {
         const changing = daysToChange(days, mode, isBlocked);
         if (changing.length === 0) {
             return;
@@ -234,14 +255,7 @@ export function wireBlockCalendar(root) {
 
         mark(changing, mode === 'block');
 
-        // The month lets the server re-render the list under the grid with
-        // the window the page used.
-        const body = { mode: mode, days: changing, month: month };
-        if (reasons) {
-            body.reasons = reasons;
-        }
-
-        window.ScoutMagicApi.postJson(url, body).then(function (res) {
+        window.ScoutMagicApi.postJson(url, { mode: mode, days: changing }).then(function (res) {
             if (!res.ok || res.data?.success !== true) {
                 mark(changing, mode !== 'block');
                 window.ScoutMagicToast.show(
@@ -252,41 +266,56 @@ export function wireBlockCalendar(root) {
                 return;
             }
 
-            const changed = /** @type {Object<string, string|null>} */ (res.data.changed || {});
-            const list = document.getElementById('rental-block-list');
-            if (list && typeof res.data.list === 'string') {
-                list.innerHTML = res.data.list;
-            }
-
-            if (reasons) {
-                window.ScoutMagicToast.show('Annulé.', { variant: 'info' });
-
-                return;
-            }
-
-            const changedDays = Object.keys(changed);
-            if (changedDays.length === 0) {
-                // Another tab or another manager got there first: nothing
-                // to undo, so no « Annuler ».
-                window.ScoutMagicToast.show(summaryFor(0, mode), { variant: 'info' });
-
-                return;
-            }
-            window.ScoutMagicToast.show(summaryFor(changedDays.length, mode), {
-                variant: 'success',
-                delayMs: 6000,
-                action: {
-                    label: 'Annuler',
-                    onClick: function () {
-                        commit(changedDays, mode === 'block' ? 'release' : 'block', changed);
-                    },
-                },
-            });
+            // Another tab or another manager may have got there first: the
+            // count is what the server changed, not what was asked.
+            const count = Object.keys(res.data.changed || {}).length;
+            window.ScoutMagicToast.show(summaryFor(count, mode), { variant: count === 0 ? 'info' : 'success' });
         }).catch(function () {
             // Nothing reached the server: the days go back to what they were.
             mark(changing, mode !== 'block');
             window.ScoutMagicToast.show('Erreur réseau : les dates n\'ont pas été enregistrées.', { variant: 'error' });
         });
+    };
+
+    /** @param {PointerEvent} event */
+    const startSelecting = function (event) {
+        if (!gesture) {
+            return;
+        }
+        gesture.selecting = true;
+        root.classList.add('is-selecting');
+        const over = actionableDay(document.elementFromPoint(event.clientX, event.clientY));
+        if (over) {
+            gesture.current = over;
+        }
+        paint();
+    };
+
+    /**
+     * Before a selection: whether this move starts one, scrolls the page
+     * instead, or is still too short to tell.
+     *
+     * @param {NonNullable<typeof gesture>} current
+     * @param {PointerEvent} event
+     */
+    const decide = function (current, event) {
+        if (current.touch) {
+            // No waiting: the first few pixels say which it is.
+            const intent = strokeIntent(event.clientX - current.x, event.clientY - current.y);
+            if (intent === 'scroll') {
+                // The page scrolls; the browser will cancel the pointer.
+                end();
+            } else if (intent === 'select') {
+                startSelecting(event);
+            }
+
+            return;
+        }
+        // A mouse scrolls nothing: dragging onto another day is the gesture.
+        const over = actionableDay(document.elementFromPoint(event.clientX, event.clientY));
+        if (over && over !== current.start) {
+            startSelecting(event);
+        }
     };
 
     root.addEventListener('pointerdown', function (event) {
@@ -300,27 +329,16 @@ export function wireBlockCalendar(root) {
             return;
         }
 
-        const current = {
+        gesture = {
             start: day,
             current: day,
             mode: modeFor(isBlocked(day)),
             pointerId: event.pointerId,
+            touch: event.pointerType !== 'mouse',
             x: event.clientX,
             y: event.clientY,
             selecting: false,
-            timer: 0,
         };
-        gesture = current;
-
-        if (event.pointerType !== 'mouse') {
-            current.timer = window.setTimeout(function () {
-                if (gesture === current) {
-                    current.selecting = true;
-                    root.classList.add('is-selecting');
-                    paint();
-                }
-            }, LONG_PRESS_MS);
-        }
     });
 
     root.addEventListener('pointermove', function (event) {
@@ -330,41 +348,30 @@ export function wireBlockCalendar(root) {
 
         // A mouse released outside the page lost its pointerup: with no
         // button held any more, the gesture is over.
-        if (event.pointerType === 'mouse' && (event.buttons & 1) === 0) {
+        if (!gesture.touch && (event.buttons & 1) === 0) {
             end();
 
             return;
         }
 
         if (!gesture.selecting) {
-            const moved = Math.abs(event.clientX - gesture.x) + Math.abs(event.clientY - gesture.y);
-            if (event.pointerType !== 'mouse') {
-                if (moved > MOVE_TOLERANCE_PX) {
-                    // A swipe before the long press is a scroll: let it be one.
-                    end();
-                }
+            decide(gesture, event);
 
-                return;
-            }
-            // The mouse needs no long press: dragging onto another day is
-            // the gesture.
-            const over = actionableDay(document.elementFromPoint(event.clientX, event.clientY));
-            if (!over || over === gesture.start) {
-                return;
-            }
-            gesture.selecting = true;
-            root.classList.add('is-selecting');
+            return;
         }
 
         const over = actionableDay(document.elementFromPoint(event.clientX, event.clientY));
-        if (over) {
+        if (over && over !== gesture.current) {
             gesture.current = over;
             paint();
         }
     });
 
-    // Once a selection has started the finger must not scroll the page —
-    // and only a non-passive touchmove can say so.
+    // Once a selection has started the finger must not scroll the page,
+    // whichever way it goes next (down to the next week, typically) — and
+    // only a non-passive touchmove can say so where `touch-action` alone
+    // is not honoured. Its defaultPrevented also tells pull-to-refresh.js
+    // the stroke is taken.
     root.addEventListener('touchmove', function (event) {
         if (gesture?.selecting) {
             event.preventDefault();
@@ -382,12 +389,12 @@ export function wireBlockCalendar(root) {
         end();
         if (finished.selecting) {
             // The click raised after a selection released on a day must not
-            // toggle that day again. A mouse always raises one; a finger
-            // does after a long press it never moved (no touchmove was
-            // there to cancel it). Where none comes — a finger that moved,
-            // a release off the grid — the flag dies at the next press.
+            // toggle that day again: a mouse always raises one, and so may a
+            // finger whose stroke stayed short. Where none comes — a long
+            // stroke, a release off the grid — the flag dies at the next
+            // press.
             swallowNextClick = root.contains(/** @type {Node|null} */ (event.target));
-            commit(gestureDays(finished.start, finished.current, month, today), finished.mode, null);
+            commit(gestureDays(finished.start, finished.current, month, today), finished.mode);
         }
     };
     document.addEventListener('pointerup', release);
@@ -399,8 +406,8 @@ export function wireBlockCalendar(root) {
     });
 
     root.addEventListener('contextmenu', function (event) {
-        // A long press opens the system menu on a phone; on this grid it
-        // means "select".
+        // A finger resting on a day opens the system menu on a phone; on
+        // this grid nothing should come up under it.
         if (actionableDay(event.target)) {
             event.preventDefault();
         }
@@ -422,7 +429,7 @@ export function wireBlockCalendar(root) {
         if (!day) {
             return;
         }
-        commit([day], modeFor(isBlocked(day)), null);
+        commit([day], modeFor(isBlocked(day)));
     });
 }
 

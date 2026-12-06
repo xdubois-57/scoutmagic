@@ -120,7 +120,9 @@
      * planned change as the server read them (issue #1102): « Enregistré »
      * alone was also what this page said while the line rang for somebody
      * just taken off duty. A line that is not where it should be is a
-     * warning, kept on screen longer.
+     * warning — a toast like any other, three seconds (#1657); what lasts
+     * is the page's own notice, rendered from the same answer
+     * (showRoutingNotice()).
      *
      * @param {string} saved what was saved, e.g. « Enregistré. »
      * @param {{ok: boolean, status: number, data: any}} res
@@ -132,9 +134,26 @@
         }
         var lineOk = res.data.line_ok !== false;
         window.ScoutMagicToast.show(saved + ' ' + res.data.message, {
-            variant: lineOk ? 'success' : 'warning',
-            delayMs: lineOk ? 6000 : 12000
+            variant: lineOk ? 'success' : 'warning'
         });
+        showRoutingNotice(lineOk ? '' : res.data.message);
+    }
+
+    /**
+     * The page's lasting word on where the line is after a save: the
+     * warning stays on screen until a later save finds the line in place,
+     * where the toast that also says it is gone after three seconds.
+     * Text only — the message is the server's.
+     *
+     * @param {string} message empty clears it
+     */
+    function showRoutingNotice(message) {
+        var notice = document.querySelector('[data-sos-routing-notice]');
+        if (!notice) {
+            return;
+        }
+        notice.textContent = message;
+        notice.classList.toggle('d-none', message === '');
     }
 
     /**

@@ -117,6 +117,9 @@
                             </p>
                         {% endif %}
                         <div class="text-danger small mt-1 d-none" id="default-number-error" role="alert"></div>
+                        {# A line left elsewhere than the plan says, after a save: lasts,
+                           unlike its toast (#1657) — filled by sos-admin.js. #}
+                        <div class="alert alert-warning small mt-2 mb-0 d-none" role="alert" data-sos-routing-notice></div>
                     {% endif %}
                 </div>
                 <div class="col-6 col-md-3">

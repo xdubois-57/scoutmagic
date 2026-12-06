@@ -185,10 +185,14 @@ class ModuleManifestTest extends TestCase
      * request and on the address without its « +tag » too (#1263):
      * `rental_bookings` gains `request_source_blind_index` and
      * `renter_email_base_blind_index`.
+     *
+     * 1.56.0 draws and frees the unit's days on the calendar only (#1657):
+     * no list of periods under it, so `/mes-locations/blocage-motif` and
+     * `/mes-locations/blocage-supprimer` are gone.
      */
     public function testTheVersionIncludesPortableUnicodePdfs(): void
     {
-        $this->assertSame('1.55.0', $this->manifest->version);
+        $this->assertSame('1.56.0', $this->manifest->version);
     }
 
     /**
@@ -206,9 +210,7 @@ class ModuleManifestTest extends TestCase
             '/mes-locations/modification',
             '/mes-locations/modification-envoyer',
             '/mes-locations/modification-annuler',
-            '/mes-locations/blocage-motif',
             '/mes-locations/{slug}/calendrier/jours',
-            '/mes-locations/blocage-supprimer',
             '/mes-locations/caution',
             '/mes-locations/remboursement-rapprocher',
             '/mes-locations/virement-chercher',

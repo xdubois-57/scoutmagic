@@ -102,16 +102,14 @@ class RentalBlockService
      * two coexist and the calendar shows both.
      *
      * @param string[] $days `Y-m-d`
-     * @param array<string, string|null> $reasons Each day's reason — an undo's; a fresh gesture gives none.
      * @return array<string, string|null> What changed: each day, with the reason it carries now (blocked) or carried
-     *     before (released) — exactly what an undo sends back.
+     *     before (released).
      * @throws RentalException
      */
     public function applyDays(
         int $assetId,
         array $days,
         string $mode,
-        array $reasons,
         \DateTimeImmutable $today,
         ?int $actorMemberId
     ): array {
@@ -137,8 +135,8 @@ class RentalBlockService
         // first answer must not both plan from the same snapshot.
         $plan = $this->blockRepository->withAssetLocked(
             $assetId,
-            function () use ($assetId, $days, $mode, $reasons, $actorMemberId): BlockDayPlan {
-                $plan = $this->planner->plan($this->blockRepository->findAllForAsset($assetId), $days, $mode, $reasons);
+            function () use ($assetId, $days, $mode, $actorMemberId): BlockDayPlan {
+                $plan = $this->planner->plan($this->blockRepository->findAllForAsset($assetId), $days, $mode);
                 if (!$plan->isEmpty()) {
                     $this->blockRepository->replace($assetId, $plan->replacedBlockIds, $plan->periods, $actorMemberId);
                 }
@@ -161,45 +159,6 @@ class RentalBlockService
         );
 
         return $plan->changed;
-    }
-
-    /**
-     * Give or change a period's reason, from the list under the calendar:
-     * a period blocked by a gesture is created without one.
-     *
-     * @throws RentalException
-     */
-    public function setReason(int $assetId, int $blockId, ?string $reason): void
-    {
-        $block = $this->blockRepository->findById($blockId);
-        if ($block === null || $block->assetId !== $assetId) {
-            throw new RentalException("Ce blocage n'existe pas.");
-        }
-
-        $this->blockRepository->updateReason($blockId, self::cleanReason($reason));
-    }
-
-    /**
-     * @throws RentalException
-     */
-    public function delete(int $assetId, int $blockId): void
-    {
-        $block = $this->blockRepository->findById($blockId);
-        if ($block === null || $block->assetId !== $assetId) {
-            // The asset check is the real guard: a block id alone must not
-            // let a manager of one asset delete another asset's block.
-            throw new RentalException("Ce blocage n'existe pas.");
-        }
-
-        $this->blockRepository->delete($blockId);
-
-        $this->journal->log(
-            'rental',
-            'rental_block_deleted',
-            'info',
-            'Blocage manuel supprimé du ' . $block->startDate . ' au ' . $block->endDate,
-            ['asset_id' => $assetId, 'block_id' => $blockId]
-        );
     }
 
     /**

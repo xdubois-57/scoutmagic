@@ -10,7 +10,8 @@
 // between them, remembers which ones were actually gone past, and makes
 // one action at a time — at the close. A call per card would be four
 // requests to say what one says. Only an acknowledged write settles the
-// choice; an error stays visible with a keyboard-accessible retry.
+// choice; an error stays visible with a keyboard-accessible retry — in the
+// dialog, never in a toast (toasts carry no action, design.md §7.5, #1657).
 //
 // No inline on*= handlers (dead under the CSP — design.md §7.5), no
 // alert()/confirm(), and no card is ever built from a string.
@@ -51,7 +52,16 @@
     var retryButton = /** @type {HTMLElement|null} */ (modal.querySelector('[data-discovery-retry]'));
     var failedAction = '';
     var failedMessage = '';
-    var failureToastShown = false;
+    // Whether the dialog is open as far as this file knows: false from
+    // Bootstrap's hidden.bs.modal until it is shown again. During the fade
+    // the `show` class is already gone but hidden has not fired yet, and a
+    // failure arriving then is left to the hidden handler.
+    var dialogOpen = true;
+    // A choice that failed after the dialog closed reopens it, once, with
+    // the error and its retry. Dismissed again, the reader is told it was
+    // not recorded — never silently dropped, never reopened in a loop.
+    var reopenedForFailure = false;
+    var lossReported = false;
 
     var index = 0;
     /** @type {string[]} the ids actually gone past, in the order they were shown */
@@ -110,7 +120,6 @@
             return Promise.resolve(false);
         }
         pending = true;
-        failureToastShown = false;
         errorNotice?.classList.add('d-none');
         var controls = Array.from(modal.querySelectorAll('button')).filter(function (button) {
             return !button.disabled && !Object.hasOwn(button.dataset, 'bsDismiss');
@@ -142,8 +151,10 @@
     }
 
     /**
-     * Keep the error and retry within the open modal's focus trap. After
-     * a manual dismissal, the common toast offers the same action instead.
+     * Keep the error and retry within the open modal's focus trap. A
+     * failure that arrives once the dialog is closed brings it back
+     * (surfaceAfterDismissal()); one that arrives during the closing fade
+     * waits for the hidden handler to do so.
      *
      * @param {string} action
      * @param {{data: any}|null} response
@@ -155,30 +166,48 @@
         failedAction = action;
         failedMessage = message;
         if (modal.classList.contains('show') && errorNotice && errorMessage) {
-            errorMessage.textContent = message;
-            errorNotice.classList.remove('d-none');
-            errorNotice.scrollIntoView?.({ block: 'nearest' });
+            showError(message);
             return;
         }
-        showFailureToast(action, message);
+        if (!dialogOpen) {
+            surfaceAfterDismissal();
+        }
+    }
+
+    /** @param {string} message */
+    function showError(message) {
+        if (!errorNotice || !errorMessage) {
+            return;
+        }
+        errorMessage.textContent = message;
+        errorNotice.classList.remove('d-none');
+        errorNotice.scrollIntoView?.({ block: 'nearest' });
     }
 
     /**
-     * Preserve the failed choice outside the dismissed dialog.
-     *
-     * @param {string} action
-     * @param {string} message
+     * The reader closed the dialog on a choice that was not recorded. The
+     * dialog comes back once with the error and « Réessayer » — the only
+     * place a retry may live, since a toast carries no action (#1657).
+     * Closed again, a plain toast says the choice was lost.
      */
-    function showFailureToast(action, message) {
-        // A failure may arrive during Bootstrap's fade, before hidden fires.
-        if (failureToastShown) {
+    function surfaceAfterDismissal() {
+        var Modal = window.bootstrap?.Modal;
+        if (!reopenedForFailure && Modal && errorNotice && errorMessage) {
+            reopenedForFailure = true;
+            dialogOpen = true;
+            errorMessage.textContent = failedMessage;
+            errorNotice.classList.remove('d-none');
+            Modal.getOrCreateInstance(modal).show();
             return;
         }
-        failureToastShown = true;
-        window.ScoutMagicToast?.show(message, {
-            variant: 'error',
-            action: { label: 'Réessayer', onClick: function () { finish(action); } },
-        });
+        if (lossReported) {
+            return;
+        }
+        lossReported = true;
+        window.ScoutMagicToast?.show(
+            "Votre choix n'a pas pu être enregistré : ces astuces vous seront proposées à nouveau.",
+            { variant: 'error' }
+        );
     }
 
     /** @param {string} action */
@@ -189,7 +218,9 @@
             }
             if (action === 'more') {
                 window.location.reload();
-            } else if (action !== 'close') {
+            } else if (action !== 'close' || modal.classList.contains('show')) {
+                // An ordinary close is already closing; the one retried
+                // from the reopened dialog still has the dialog up.
                 hide();
             }
         });
@@ -243,9 +274,10 @@
     // Manual dismissal must preserve an unacknowledged choice for retry.
     // Otherwise « Terminé », Escape, the cross and the backdrop record close.
     modal.addEventListener('hidden.bs.modal', function () {
+        dialogOpen = false;
         if (failedAction && !settled) {
             if (!pending) {
-                showFailureToast(failedAction, failedMessage);
+                surfaceAfterDismissal();
             }
             return;
         }

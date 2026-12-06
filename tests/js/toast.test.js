@@ -44,16 +44,49 @@ describe('ScoutMagicToast.show()', () => {
         expect(toast.show('c', { variant: 'info' }).className).toContain('text-bg-info');
     });
 
-    it('removes itself after its delay, errors lingering longer by default', async () => {
+    // #1657: three seconds for every variant and every caller — no
+    // longer errors, no per-module exception.
+    it.each(['success', 'error', 'warning', 'info'])('removes a %s toast after exactly 3000 ms', async (variant) => {
         const toast = await loadToast();
-        toast.show('vite');
-        toast.show('erreur', { variant: 'error' });
-        expect(document.querySelectorAll('.toast')).toHaveLength(2);
+        toast.show('message', { variant });
 
-        vi.advanceTimersByTime(4000);
+        vi.advanceTimersByTime(2999);
         expect(document.querySelectorAll('.toast')).toHaveLength(1);
-        vi.advanceTimersByTime(4000);
+        vi.advanceTimersByTime(1);
         expect(document.querySelectorAll('.toast')).toHaveLength(0);
+        expect(toast.DURATION_MS).toBe(3000);
+    });
+
+    it('ignores a caller still asking for a longer delay', async () => {
+        const toast = await loadToast();
+        toast.show('ancien appel', /** @type {any} */ ({ variant: 'warning', delayMs: 12000 }));
+
+        vi.advanceTimersByTime(3000);
+        expect(document.querySelectorAll('.toast')).toHaveLength(0);
+    });
+
+    it('hides a Bootstrap toast after 3000 ms by its own timer, hovered or not', async () => {
+        vi.useFakeTimers();
+        const constructed = [];
+        let hidden = 0;
+        window.bootstrap = /** @type {any} */ ({
+            Toast: class {
+                constructor(element, options) { constructed.push(options); }
+                show() {}
+                hide() { hidden += 1; }
+            },
+        });
+        const toast = await loadToast();
+        const element = toast.show('erreur', /** @type {any} */ ({ variant: 'error', delayMs: 8000 }));
+
+        // Bootstrap's autohide pauses on hover and focus: it is never used.
+        expect(constructed).toEqual([{ autohide: false }]);
+        element.dispatchEvent(new Event('mouseover', { bubbles: true }));
+        vi.advanceTimersByTime(2999);
+        expect(hidden).toBe(0);
+        vi.advanceTimersByTime(1);
+        expect(hidden).toBe(1);
+        vi.useRealTimers();
     });
 
     it('closes on its button without waiting', async () => {
@@ -71,16 +104,17 @@ describe('ScoutMagicToast.show()', () => {
         expect(document.querySelectorAll('.toast')).toHaveLength(2);
     });
 
-    it('offers one action that runs and closes the toast (#708, IT-07)', async () => {
+    it('never renders an action, even for a caller still passing one (#1657)', async () => {
         const toast = await loadToast();
         const onClick = vi.fn();
-        toast.show('3 jours bloqués', { action: { label: 'Annuler', onClick } });
+        toast.show('3 jours bloqués', /** @type {any} */ ({ action: { label: 'Annuler', onClick } }));
 
-        const button = [...document.querySelectorAll('.toast button')].find((b) => b.textContent === 'Annuler');
-        expect(button).toBeTruthy();
-        button.click();
-
-        expect(onClick).toHaveBeenCalledTimes(1);
+        const buttons = [...document.querySelectorAll('.toast button')];
+        expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Fermer']);
+        expect(document.querySelectorAll('.toast a')).toHaveLength(0);
+        expect(document.querySelector('.toast').textContent).not.toContain('Annuler');
+        buttons[0].click();
+        expect(onClick).not.toHaveBeenCalled();
         expect(document.querySelector('.toast')).toBeNull();
     });
 

@@ -174,15 +174,17 @@ test('a tip is offered, walked and closed — and then leaves the reader alone',
     await offeredAgain.locator('[data-bs-dismiss="modal"]').first().focus();
     await page.keyboard.press('Tab');
     await expect(retry, 'retry must be reachable inside the modal focus trap').toBeFocused();
-    // Dismissing an already-failed choice keeps its retry and must not
-    // silently replace the requested week with an ordinary close.
-    await closeModal(page, DIALOG_ID, () =>
+    // Dismissing an already-failed choice must not silently replace the
+    // requested week with an ordinary close: the dialog comes back with its
+    // error and « Réessayer » — a toast carries no action (#1657).
+    const reopened = await openModal(page, DIALOG_ID, () =>
         offeredAgain.locator('[data-bs-dismiss="modal"]').first().click());
-    const toastRetry = page.getByRole('button', { name: 'Réessayer', exact: true });
-    await expect(toastRetry).toBeVisible();
+    await expect(reopened.locator('[data-discovery-error]')).toBeVisible();
+    await expect(page.locator('.toast button', { hasText: 'Réessayer' })).toHaveCount(0);
+    const reopenedRetry = reopened.getByRole('button', { name: 'Réessayer', exact: true });
     const snoozed = page.waitForResponse((response) =>
         response.url().includes('/api/aide/decouverte') && response.request().method() === 'POST');
-    await toastRetry.press('Enter');
+    await closeModal(page, DIALOG_ID, () => reopenedRetry.press('Enter'));
     const saved = await snoozed;
     expect(saved.status(), 'a real retry reached the server successfully').toBe(200);
     expect(await saved.json()).toEqual({ success: true });

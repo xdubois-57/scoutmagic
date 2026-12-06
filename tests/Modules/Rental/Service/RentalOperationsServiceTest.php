@@ -851,25 +851,4 @@ class RentalOperationsServiceTest extends TestCase
 
         $this->blockService->create($this->assetId, '05/09/2027', '2027-09-10', null, 1);
     }
-
-    public function testABlockCannotBeDeletedThroughAnotherAsset(): void
-    {
-        // The asset check is the real guard: a block id alone must not let a
-        // manager of one asset delete another asset's block.
-        $otherAssetId = $this->stockAsset(4);
-        $blockId = $this->blockService->create($this->assetId, '2027-09-01', '2027-09-05', null, 1);
-
-        $this->expectException(RentalException::class);
-
-        $this->blockService->delete($otherAssetId, $blockId);
-    }
-
-    public function testDeletingABlockRemovesIt(): void
-    {
-        $blockId = $this->blockService->create($this->assetId, '2027-09-01', '2027-09-05', null, 1);
-
-        $this->blockService->delete($this->assetId, $blockId);
-
-        $this->assertNull($this->blockRepository->findById($blockId));
-    }
 }

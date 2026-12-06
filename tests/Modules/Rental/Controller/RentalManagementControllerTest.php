@@ -2316,15 +2316,6 @@ class RentalManagementControllerTest extends TestCase
         ])->getStatusCode());
         $this->assertSame([], $this->blockRepository->findAllForAsset($this->assetId));
         $this->assertSame(BookingStatus::RECEIVED, $this->bookingRepository->findById($booking->id)?->status);
-
-        // A period's reason too: an id in a POST is no authorisation.
-        $blockId = $this->blockRepository->create($this->assetId, $this->futureDay(10), $this->futureDay(12), 'Camp', null);
-        $this->assertSame(404, $this->post('/mes-locations/blocage-motif', 'blockReason', [
-            'asset_id' => (string) $this->assetId,
-            'block_id' => (string) $blockId,
-            'reason' => 'Pris',
-        ])->getStatusCode());
-        $this->assertSame('Camp', $this->blockRepository->findById($blockId)?->reason);
     }
 
     public function testAWriteWithoutAValidCsrfTokenIsRefused(): void
@@ -2376,20 +2367,6 @@ class RentalManagementControllerTest extends TestCase
 
         $this->assertSame(404, $response->getStatusCode());
         $this->assertSame(BookingStatus::RECEIVED, $this->bookingRepository->findById($foreign->id)?->status);
-    }
-
-    public function testABlockCannotBeDeletedThroughAnAssetTheManagerDoesControl(): void
-    {
-        $this->addManager($this->assetId, 'manager@test.be');
-        $foreignBlockId = $this->blockRepository->create($this->otherAssetId, '2027-09-01', '2027-09-05', null, null);
-        AuthSession::login(1, 'manager@test.be', 'identified');
-
-        $this->post('/mes-locations/blocage-supprimer', 'deleteBlock', [
-            'asset_id' => (string) $this->assetId,
-            'block_id' => (string) $foreignBlockId,
-        ]);
-
-        $this->assertNotNull($this->blockRepository->findById($foreignBlockId));
     }
 
     // ── What a manager actually does ────────────────────────────────────
@@ -2843,37 +2820,14 @@ class RentalManagementControllerTest extends TestCase
             [$this->futureDay(10) => null, $this->futureDay(11) => null, $this->futureDay(12) => null],
             $payload['changed']
         );
-        $this->assertStringContainsString('Motif', $payload['list']);
+        // No list under the grid to re-render any more (#1657).
+        $this->assertArrayNotHasKey('list', $payload);
 
         $blocks = $this->blockRepository->findAllForAsset($this->assetId);
         $this->assertCount(1, $blocks);
         $this->assertSame($this->futureDay(10), $blocks[0]->startDate);
         $this->assertSame($this->futureDay(12), $blocks[0]->endDate);
         $this->assertNull($blocks[0]->reason);
-    }
-
-    /**
-     * The list under the grid is re-rendered after a gesture with the
-     * window the page drew it with — the month on screen, not today.
-     */
-    public function testTheListAfterAGestureKeepsTheWindowOfTheMonthOnScreen(): void
-    {
-        $this->loginAsManager();
-        $this->blockRepository->create($this->assetId, $this->futureDay(10), $this->futureDay(12), 'Camp', null);
-        $month = (new \DateTimeImmutable('first day of +2 months'));
-
-        $payload = json_decode((string) $this->postCalendarDays('local-saint-georges', [
-            'mode' => 'block',
-            'days' => [$month->modify('+3 days')->format('Y-m-d')],
-            'month' => $month->format('Y-m'),
-        ])->getBody(), true);
-        $this->assertStringNotContainsString('Camp', $payload['list'], 'A block ended before that month stays out.');
-
-        $payload = json_decode((string) $this->postCalendarDays('local-saint-georges', [
-            'mode' => 'block',
-            'days' => [$this->futureDay(20)],
-        ])->getBody(), true);
-        $this->assertStringContainsString('Camp', $payload['list'], 'With no month, the window is this one.');
     }
 
     public function testReleasingTheMiddleOfAPeriodCutsItInTwoKeepingTheReason(): void
@@ -2897,7 +2851,12 @@ class RentalManagementControllerTest extends TestCase
         );
     }
 
-    public function testUndoingAReleaseWithItsReasonsRebuildsThePeriod(): void
+    /**
+     * Changing one's mind is a second gesture on the grid (#1657, no
+     * « Annuler » in the toast): blocking the day again closes the cut, and
+     * the period keeps the reason it had.
+     */
+    public function testBlockingAgainADayJustReleasedRebuildsThePeriod(): void
     {
         $this->loginAsManager();
         $this->blockRepository->create($this->assetId, $this->futureDay(10), $this->futureDay(14), 'Camp', null);
@@ -2906,7 +2865,6 @@ class RentalManagementControllerTest extends TestCase
         $this->postCalendarDays('local-saint-georges', [
             'mode' => 'block',
             'days' => [$this->futureDay(12)],
-            'reasons' => [$this->futureDay(12) => 'Camp'],
         ]);
 
         $blocks = $this->blockRepository->findAllForAsset($this->assetId);
@@ -2979,34 +2937,46 @@ class RentalManagementControllerTest extends TestCase
         $this->assertStringNotContainsString('action="/mes-locations/blocage"', $body);
         $this->assertStringNotContainsString('name="units"', $body);
         $this->assertStringContainsString('rental-block-days.js', $body);
+        // The help says to slide at once, never to keep the finger down (#1657).
+        $this->assertStringContainsString('glissez aussitôt', $body);
+        $this->assertStringNotContainsString('appuyé', $body);
     }
 
-    public function testAPeriodsReasonIsGivenFromTheList(): void
+    /**
+     * The box « Périodes réservées par l'unité » is gone from the calendar,
+     * with its reasons and its « Supprimer » (#1657): the grid is the one
+     * place the unit's days are drawn and freed.
+     */
+    public function testTheCalendarListsNoPeriodsOfTheUnitAnyMore(): void
     {
         $this->loginAsManager();
-        $blockId = $this->blockRepository->create($this->assetId, $this->futureDay(10), $this->futureDay(12), null, null);
+        $this->blockRepository->create(
+            $this->assetId,
+            $this->futureDay(10),
+            $this->futureDay(12),
+            'Chantier toiture',
+            null
+        );
 
-        $this->post('/mes-locations/blocage-motif', 'blockReason', [
-            'asset_id' => (string) $this->assetId,
-            'block_id' => (string) $blockId,
-            'reason' => '  Chantier toiture ',
-        ]);
+        $body = (string) $this->get(
+            '/mes-locations/{slug}/calendrier',
+            '/mes-locations/local-saint-georges/calendrier',
+            'calendar',
+            ['month' => substr($this->futureDay(11), 0, 7)]
+        )->getBody();
 
-        $this->assertSame('Chantier toiture', $this->blockRepository->findById($blockId)?->reason);
-    }
-
-    public function testAnotherAssetsPeriodsReasonCannotBeChanged(): void
-    {
-        $this->loginAsManager();
-        $foreign = $this->blockRepository->create($this->otherAssetId, $this->futureDay(10), $this->futureDay(12), 'X', null);
-
-        $this->post('/mes-locations/blocage-motif', 'blockReason', [
-            'asset_id' => (string) $this->assetId,
-            'block_id' => (string) $foreign,
-            'reason' => 'Pris',
-        ]);
-
-        $this->assertSame('X', $this->blockRepository->findById($foreign)?->reason);
+        $this->assertStringNotContainsString("Périodes réservées par l'unité", $body);
+        $this->assertStringNotContainsString('rental-block-list', $body);
+        $this->assertStringNotContainsString('/mes-locations/blocage-motif', $body);
+        $this->assertStringNotContainsString('/mes-locations/blocage-supprimer', $body);
+        $this->assertStringNotContainsString('Chantier toiture', $body);
+        $this->assertStringContainsString('Réservations sur la période', $body);
+        // The blocks themselves are untouched, and still on the grid.
+        $this->assertCount(1, $this->blockRepository->findAllForAsset($this->assetId));
+        $this->assertMatchesRegularExpression(
+            '/data-date="' . $this->futureDay(11) . '"[^>]*data-unit-block="1"/',
+            $body
+        );
     }
 
     private function futureDay(int $days): string
@@ -3183,9 +3153,9 @@ class RentalManagementControllerTest extends TestCase
             ['month' => '2027-07']
         )->getBody();
 
+        // The booking is listed; the unit's days are hatched on the grid.
         $this->assertStringContainsString('LOC-A2B3C4', $body);
-        $this->assertStringContainsString('Chantier toiture', $body);
-        $this->assertStringContainsString("Périodes réservées par l'unité", $body);
+        $this->assertMatchesRegularExpression('/data-date="2027-07-11"[^>]*data-unit-block="1"/', $body);
     }
 
     public function testThePrivateCalendarCanBePagedIntoThePastUnlikeThePublicOne(): void
@@ -8428,30 +8398,14 @@ class RentalManagementControllerTest extends TestCase
     // ── Fields the site renders the same way everywhere ─────────────────
 
     /**
-     * The calendar's period list and the compliance register were the
-     * last two hand-written control stacks in the managed space: labels
-     * whose classes did not match the rest of the site, and help texts no
-     * screen reader ever announced because nothing pointed at them. The
-     * `form_field` partial renders label, control, help text and required
-     * marker as one unit with `aria-describedby` wired (design.md §7.9).
+     * The compliance register was one of the last hand-written control
+     * stacks in the managed space (the calendar's period list, the other,
+     * left with #1657): labels whose classes did not match the rest of the
+     * site, and help texts no screen reader ever announced because nothing
+     * pointed at them. The `form_field` partial renders label, control,
+     * help text and required marker as one unit with `aria-describedby`
+     * wired (design.md §7.9).
      */
-    public function testAPeriodsReasonFieldIsRenderedThroughTheSharedField(): void
-    {
-        $this->loginAsManager();
-        $blockId = $this->blockRepository->create($this->assetId, $this->futureDay(10), $this->futureDay(12), null, null);
-
-        $html = (string) $this->get(
-            '/mes-locations/{slug}/calendrier',
-            '/mes-locations/local-saint-georges/calendrier',
-            'calendar'
-        )->getBody();
-
-        $this->assertMatchesRegularExpression(
-            '#<label class="form-label small" for="block-reason-' . $blockId . '">\s*Motif#',
-            $html
-        );
-    }
-
     public function testTheComplianceFormWiresItsHelpTextToItsField(): void
     {
         $this->loginAsManager();

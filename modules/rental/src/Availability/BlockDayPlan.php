@@ -18,7 +18,7 @@ final class BlockDayPlan
      * @param int[] $replacedBlockIds The periods the gesture touched or bordered, all rebuilt.
      * @param list<array{start: string, end: string, reason: string|null}> $periods What replaces them.
      * @param array<string, string|null> $changed Each day whose state changed, with the reason it carries now (a
-     *     blocked day) or carried before (a released one) — what an undo needs to put everything back.
+     *     blocked day) or carried before (a released one); the calendar counts them in its confirmation.
      */
     public function __construct(
         public readonly array $replacedBlockIds,

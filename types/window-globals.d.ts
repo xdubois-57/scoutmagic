@@ -328,9 +328,12 @@ interface Window {
         recheck: () => Promise<boolean>;
     };
     // public/assets/js/toast.js — the non-blocking replacement for
-    // alert(), loaded by base.html.twig on every page.
+    // alert(), loaded by base.html.twig on every page. Every toast lasts
+    // DURATION_MS and carries no action but its close cross (#1657): there
+    // is deliberately no option for either.
     ScoutMagicToast?: {
-        show: (message: string, options?: { variant?: 'success' | 'error' | 'warning' | 'info', delayMs?: number, action?: { label: string, onClick: () => void } }) => HTMLElement;
+        show: (message: string, options?: { variant?: 'success' | 'error' | 'warning' | 'info' }) => HTMLElement;
+        DURATION_MS: number;
     };
     // public/assets/js/confirm.js — the site's one confirmation dialog and
     // the non-native replacement for confirm() (design.md §7.5), loaded by

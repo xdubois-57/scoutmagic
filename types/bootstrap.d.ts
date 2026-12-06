@@ -32,6 +32,6 @@ declare const bootstrap: {
         getInstance(element: Element): BootstrapComponentInstance | null;
     };
     Toast: {
-        new (element: Element, options?: { delay?: number }): BootstrapComponentInstance;
+        new (element: Element, options?: { delay?: number; autohide?: boolean }): BootstrapComponentInstance;
     };
 };

@@ -2887,7 +2887,6 @@ class RentalManagementController extends AbstractController
                 $from->format('Y-m-d'),
                 $to->format('Y-m-d')
             ),
-            'blocks' => $this->blockService->upcomingFor($asset->id, $from),
             'csrf_token' => CsrfGuard::generateToken(),
             'nav_page' => 'calendar',
         ]);
@@ -4717,9 +4716,8 @@ class RentalManagementController extends AbstractController
      *
      * One request per gesture, at release: the days and the mode. The
      * service turns them back into periods and answers with what actually
-     * changed — each day with its reason, which is what « Annuler » sends
-     * back — and the list under the grid is re-rendered from the same
-     * partial the page uses.
+     * changed, which the page counts in its confirmation. Changing one's
+     * mind is another gesture (#1657): nothing here undoes.
      *
      * @param array<string, string> $params
      */
@@ -4743,23 +4741,12 @@ class RentalManagementController extends AbstractController
             is_array($data['days'] ?? null) ? $data['days'] : [],
             'is_string'
         ));
-        $reasons = [];
-        if (is_array($data['reasons'] ?? null)) {
-            foreach ($data['reasons'] as $day => $reason) {
-                if (is_string($day) && (is_string($reason) || $reason === null)) {
-                    $reasons[$day] = $reason;
-                }
-            }
-        }
-
-        $today = new \DateTimeImmutable('today');
         try {
             $changed = $this->blockService->applyDays(
                 $asset->id,
                 $days,
                 (string) ($data['mode'] ?? ''),
-                $reasons,
-                $today,
+                new \DateTimeImmutable('today'),
                 $this->actorMemberId()
             );
         } catch (RentalException $e) {
@@ -4770,79 +4757,7 @@ class RentalManagementController extends AbstractController
             'success' => true,
             // An object, even when empty: the page reads its keys.
             'changed' => (object) $changed,
-            // The month the page shows, so the list keeps the window the
-            // page rendered it with (calendar()).
-            'list' => $this->renderToString('@rental/management/_block_list.html.twig', [
-                'asset' => $asset,
-                'blocks' => $this->blockService->upcomingFor(
-                    $asset->id,
-                    MonthWindow::resolve(
-                        is_string($data['month'] ?? null) ? $data['month'] : '',
-                        $today,
-                        self::MONTHS_BACK,
-                        self::MONTHS_AHEAD
-                    )->firstDay()->modify('-7 days')
-                ),
-            ]),
         ]);
-    }
-
-    /**
-     * POST /mes-locations/blocage-motif — give or change a period's reason,
-     * from the list under the calendar: a period blocked by a gesture is
-     * created without one.
-     *
-     * @param array<string, string> $params
-     */
-    public function blockReason(Request $request, array $params): Response
-    {
-        if (($guard = $this->guardCsrf($request, '/mes-locations')) !== null) {
-            return $guard;
-        }
-
-        $asset = $this->manageableAssetById((int) $request->getBody('asset_id', 0));
-        if ($asset === null) {
-            return $this->notFound();
-        }
-
-        try {
-            $this->blockService->setReason(
-                $asset->id,
-                (int) $request->getBody('block_id', 0),
-                Support::optionalString($request->getBody('reason'))
-            );
-            FlashMessage::set('success', 'Motif enregistré.');
-        } catch (RentalException $e) {
-            FlashMessage::set('error', $e->getMessage());
-        }
-
-        return $this->redirect('/mes-locations/' . $asset->slug . '/calendrier');
-    }
-
-    /**
-     * POST /mes-locations/blocage-supprimer
-     *
-     * @param array<string, string> $params
-     */
-    public function deleteBlock(Request $request, array $params): Response
-    {
-        if (($guard = $this->guardCsrf($request, '/mes-locations')) !== null) {
-            return $guard;
-        }
-
-        $asset = $this->manageableAssetById((int) $request->getBody('asset_id', 0));
-        if ($asset === null) {
-            return $this->notFound();
-        }
-
-        try {
-            $this->blockService->delete($asset->id, (int) $request->getBody('block_id', 0));
-            FlashMessage::set('success', 'Blocage supprimé.');
-        } catch (RentalException $e) {
-            FlashMessage::set('error', $e->getMessage());
-        }
-
-        return $this->redirect('/mes-locations/' . $asset->slug . '/calendrier');
     }
 
     // ── Internals ───────────────────────────────────────────────────────
