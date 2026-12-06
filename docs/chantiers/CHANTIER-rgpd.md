@@ -612,7 +612,10 @@ dépasse la durée, un point d'attention (`RetentionAttentionProvider`) invite �
 la fiche effacée, origine, date). `RestoreStateSnapshot` la garde à travers une restauration, avec
 les fichiers en attente ; la restauration avance la purge d'une minute. La passe suivante efface à
 nouveau une fiche ou un compte revenu **avec le même `created_at`** — un identifiant réutilisé par
-quelqu'un d'autre n'est jamais visé — confirmation ou non.
+quelqu'un d'autre n'est jamais visé — confirmation ou non. Seulement pour une sauvegarde de cette
+installation : une archive portable d'une autre installation garde sa propre liste et ne reçoit ni
+la liste ni les fichiers en attente d'aujourd'hui (`restore_erasures_not_carried`), ses identifiants
+et ses chemins désignant d'autres personnes ; les fichiers en attente sont réessayés une fois avant.
 
 **Le cœur** : `member_records` et les deux traitements « avec la fiche du membre » sont appliqués
 (`enforced`) ; `user_accounts` suit la règle de D2, sous le même réglage. Le cache des listes de

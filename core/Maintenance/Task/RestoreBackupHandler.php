@@ -664,6 +664,14 @@ class RestoreBackupHandler implements TaskHandlerInterface
             $ownIdentity = $context->settings->get(InstallationIdentityService::INSTALLATION_ID_SETTING);
             $sameInstallation = is_string($ownIdentity) && $ownIdentity !== ''
                 && $ownIdentity === $archive->originInstallationId();
+            if (!$sameInstallation) {
+                // Today's pending deletions are not carried onto another
+                // installation's data (RestoreStateSnapshot::putBack()):
+                // they are tried once more now, while each path is still
+                // this installation's own file.
+                (new \Core\Privacy\Erasure\ErasedFileDeleter($pdo, $context->storagePath))
+                    ->retryPending(new \DateTimeImmutable());
+            }
 
             $restore->apply($archive, $backupService, $targetOwnedSecrets, $context->connection->getPdo());
             $restoredJournalMaxId = RestoreStateSnapshot::restoredJournalMaxId($pdo);
@@ -1164,11 +1172,20 @@ class RestoreBackupHandler implements TaskHandlerInterface
             $keepRemote = (string) ($held[RemoteBackupDestination::LOCATION_SETTING] ?? '') !== '';
         }
 
+        // Today's erasure list and pending deletions describe THIS
+        // installation's people and files: replayed onto another
+        // installation's archive they would erase whoever holds the same
+        // ids there, and delete its files at the same paths. An ordinary
+        // restore is this installation's by construction (its data is
+        // encrypted with this site's key); a portable one only when the
+        // archive names this installation as its origin.
+        $sameInstallation = !$portable || ($payload['storage_bindings_same_installation'] ?? false) === true;
         $kept = RestoreStateSnapshot::putBack(
             $pdo,
             $holdPath,
             (int) ($payload['restored_journal_max_id'] ?? 0),
-            $keepRemote
+            $keepRemote,
+            $sameInstallation
         );
         if ($portable && is_string($payload['portable_secrets_hold'] ?? null)) {
             $this->keepTodaysBackupSecrets((string) $payload['portable_secrets_hold'], $context, $keepRemote);
@@ -1182,6 +1199,23 @@ class RestoreBackupHandler implements TaskHandlerInterface
             $kept + ['remote_settings_kept' => $keepRemote],
             $requestedBy
         );
+
+        if ($kept['erasures_not_carried'] > 0 || $kept['pending_files_not_carried'] > 0) {
+            $context->journal->log(
+                'core',
+                'restore_erasures_not_carried',
+                'warning',
+                'Restauration d\'une autre installation : la liste des effacements RGPD de ce site n\'est pas appliquée '
+                    . 'aux données restaurées, qui ne sont pas les mêmes personnes. Les fichiers de personnes effacées '
+                    . 'que ce site n\'avait pas encore pu supprimer ont été réessayés avant la restauration ; ceux qui '
+                    . 'restaient peuvent encore se trouver sur le disque.',
+                [
+                    'erasures_not_carried' => $kept['erasures_not_carried'],
+                    'pending_files_not_carried' => $kept['pending_files_not_carried'],
+                ],
+                $requestedBy
+            );
+        }
 
         // A person erased since the restored date is back in the restored
         // database: the retention purge replays the erasure list now

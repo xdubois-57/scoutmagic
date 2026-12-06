@@ -63,3 +63,7 @@ qui avait été effacé.
 Le site garde la liste de ce qu'il a effacé (des numéros internes et des
 dates, jamais un nom). Si une sauvegarde restaurée ramène une personne
 déjà effacée, la tâche l'efface à nouveau.
+
+Cela vaut pour une sauvegarde de ce site. Une archive venue d'une autre
+installation décrit d'autres personnes : elle garde sa propre liste, et le
+journal le signale après la restauration.

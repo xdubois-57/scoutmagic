@@ -158,17 +158,36 @@ final class RestoreStateSnapshot
      *   no longer exists is cleared.
      * - `privacy_erasures` and `privacy_pending_file_deletions`: today's
      *   rows are added to the restored ones (new ids), a row the restored
-     *   database already has counted once. The list only ever grows: a
-     *   restored one is a part of today's.
+     *   database already has (same subject, same creation stamp, same date;
+     *   same path) counted once. The list only ever grows: a restored one
+     *   is a part of today's. **Only when the restored data is this
+     *   installation's** ($sameInstallation): an archive of ANOTHER
+     *   installation brings other people under the same ids and other
+     *   files under the same kind of paths, so today's erasures would
+     *   erase whoever its member 12 is, and a pending deletion would
+     *   delete its file. Its own list comes with it, and today's is left
+     *   out — counted in `erasures_not_carried` and
+     *   `pending_files_not_carried` for the caller to journal.
      *
      * One transaction; it throws on any failure, and the caller rolls the
      * whole restore back — a list from the restored date would have lost
      * the safety copy, the one way to undo this restore.
      *
-     * @return array{backups: int, events: int, erasures: int}
+     * @return array{
+     *     backups: int,
+     *     events: int,
+     *     erasures: int,
+     *     erasures_not_carried: int,
+     *     pending_files_not_carried: int
+     * }
      */
-    public static function putBack(\PDO $pdo, string $path, int $restoredJournalMaxId, bool $keepRemoteSettings): array
-    {
+    public static function putBack(
+        \PDO $pdo,
+        string $path,
+        int $restoredJournalMaxId,
+        bool $keepRemoteSettings,
+        bool $sameInstallation = true
+    ): array {
         // Read whole, now: they are the few lines the restore wrote, and the
         // table is emptied below.
         $restoreLines = iterator_to_array(self::rows(
@@ -196,9 +215,15 @@ final class RestoreStateSnapshot
             $backups = 0;
             $events = 0;
             $erasures = 0;
+            $erasuresNotCarried = 0;
+            $pendingFilesNotCarried = 0;
+            // Null-safe on the creation stamp, written portably: two
+            // subjects of the same kind and id erased in the same second
+            // are two erasures when their records were created apart.
             $knownErasure = $pdo->prepare(
                 'SELECT COUNT(*) FROM privacy_erasures
-                 WHERE subject_kind = ? AND subject_id = ? AND erased_at = ?'
+                 WHERE subject_kind = ? AND subject_id = ? AND erased_at = ?
+                   AND (subject_created_at = ? OR (subject_created_at IS NULL AND ? IS NULL))'
             );
             $knownPendingFile = $pdo->prepare(
                 'SELECT COUNT(*) FROM privacy_pending_file_deletions WHERE relative_path = ?'
@@ -233,7 +258,12 @@ final class RestoreStateSnapshot
                         }
                         break;
                     case 'erasure':
-                        $knownErasure->execute([$row['subject_kind'], $row['subject_id'], $row['erased_at']]);
+                        if (!$sameInstallation) {
+                            $erasuresNotCarried++;
+                            break;
+                        }
+                        $createdAt = $row['subject_created_at'] ?? null;
+                        $knownErasure->execute([$row['subject_kind'], $row['subject_id'], $row['erased_at'], $createdAt, $createdAt]);
                         if ((int) $knownErasure->fetchColumn() === 0) {
                             unset($row['id']);
                             self::insert($pdo, 'privacy_erasures', $row);
@@ -241,6 +271,10 @@ final class RestoreStateSnapshot
                         $erasures++;
                         break;
                     case 'pending_file':
+                        if (!$sameInstallation) {
+                            $pendingFilesNotCarried++;
+                            break;
+                        }
                         $knownPendingFile->execute([$row['relative_path']]);
                         if ((int) $knownPendingFile->fetchColumn() === 0) {
                             unset($row['id']);
@@ -272,7 +306,13 @@ final class RestoreStateSnapshot
             throw $e;
         }
 
-        return ['backups' => $backups, 'events' => $events, 'erasures' => $erasures];
+        return [
+            'backups' => $backups,
+            'events' => $events,
+            'erasures' => $erasures,
+            'erasures_not_carried' => $erasuresNotCarried,
+            'pending_files_not_carried' => $pendingFilesNotCarried,
+        ];
     }
 
     /**
