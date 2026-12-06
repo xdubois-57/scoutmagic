@@ -110,6 +110,10 @@ final class GenerationModeRetirement
                 if ($archived['created']) {
                     $this->archive->announce($archived['version'], $origin);
                 }
+                // Named as the version in force, as a save on the new page
+                // names its own: a later pass knows this row by it
+                // (isTheVersionInForce()).
+                $this->settings->updateValue(null, PrivacyPolicyService::IN_FORCE_SETTING, $archived['version']->version);
             }
         }
 
@@ -138,9 +142,11 @@ final class GenerationModeRetirement
      *
      * They are told apart by what every legitimate writer leaves behind:
      * a concurrent pass writes the same $target, and a save on the new page
-     * archives its text as a version in the same transaction
-     * (PrivacyPolicyService::saveUnitText()). A non-empty text that is
-     * neither is replaced by $target — one conditional write on its exact
+     * archives its text and names that version as the one in force, in
+     * the same transaction (PrivacyPolicyService::saveUnitText()). Being
+     * archived is not enough: an older version, archived before the
+     * upgrade and copied into the row, was not saved by anyone either. A
+     * text that is neither is replaced by $target — one conditional write on its exact
      * bytes, which yields to any save landing in between. Kept or
      * replaced, the row takes the key's own spelling, whatever spelling
      * the collation equated with it (case, accents, trailing spaces,
@@ -161,11 +167,24 @@ final class GenerationModeRetirement
         // An empty row is no save to keep either: left as it is, the text
         // the mode designated would be deleted below without ever having
         // been moved.
-        if ($value === $target || $this->archive->isArchived($value)) {
+        if ($value === $target || $this->isTheVersionInForce($value)) {
             return;
         }
 
         $key = PrivacyPolicyService::STORED_TEXT_KEY;
         $this->contents->replaceIfUnchanged($key, $value, $target, $modifiedAt, $author);
+    }
+
+    /** Whether $html is, byte for byte, the archived version the site names as in force. */
+    private function isTheVersionInForce(string $html): bool
+    {
+        if (!$this->archive->isArchived($html)) {
+            return false;
+        }
+        $row = $this->settings->findByModuleAndKey(null, PrivacyPolicyService::IN_FORCE_SETTING);
+        $inForce = (string) ($row['setting_value'] ?? '');
+
+        return $inForce !== ''
+            && hash_equals($inForce, PrivacyPolicyVersion::versionOf(PrivacyPolicyVersion::hashOf($html)));
     }
 }

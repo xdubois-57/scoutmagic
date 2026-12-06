@@ -63,6 +63,8 @@ final class GenerationModeRetirementOnMysqlTest extends TestCase
     {
         $this->pdo = $this->productionEngine();
         $this->contents = new EditableContentRepository($this->pdo);
+        // Declared before the retirement runs, as public/index.php does.
+        $this->settings();
         if (session_status() === PHP_SESSION_NONE) {
             @session_start();
         }
@@ -246,6 +248,20 @@ final class GenerationModeRetirementOnMysqlTest extends TestCase
             ['html' => '<p>Enregistré par un superadmin</p>', 'unitText' => true],
             $this->policy()->currentText()
         );
+    }
+
+    /** An older version, archived before the upgrade and copied into the row, is nobody's save. */
+    public function testAnOldArchivedVersionLeftInTheRowIsNotPublishedAgain(): void
+    {
+        $superadmin = $this->account();
+        AuthSession::login($superadmin, 'super@example.org', 'superadmin');
+        $this->policy()->saveUnitText('<p>Ancienne version</p>', PrivacyPolicyVersion::ORIGIN_EDIT, $superadmin);
+        $this->policy()->saveUnitText('<p>Version suivante</p>', PrivacyPolicyVersion::ORIGIN_EDIT, $superadmin);
+        $this->contents->upsert(PrivacyPolicyService::STORED_TEXT_KEY, 'rich_text', '<p>Ancienne version</p>', null, $this->account());
+
+        $this->retirement()->run('default');
+
+        $this->assertSame(['html' => self::NOTICE, 'unitText' => false], $this->policy()->currentText());
     }
 
     /**
