@@ -596,6 +596,30 @@ final class ReleasePipelineIsWiredTest extends TestCase
     }
 
     /**
+     * Who may start a release is decided by the reviewers of the
+     * `release` environment. A job that changes something outside it
+     * would be a release nobody approved.
+     */
+    public function testEveryJobThatChangesSomethingRunsInTheReleaseEnvironment(): void
+    {
+        $cut = self::read(self::CUT);
+        $start = strpos($cut, "\n  discard-tag:\n");
+        $end = strpos($cut, "\n  cut:\n");
+        $this->assertNotFalse($start);
+        $this->assertNotFalse($end);
+
+        $this->assertStringContainsString("\n    environment: release\n", substr($cut, $start, $end - $start), 'a tag can be deleted without approval');
+        // Only the rehearsal, which releases nothing, is outside it.
+        $this->assertStringContainsString(
+            "\n    environment: \${{ inputs.gates_only && '' || 'release' }}\n",
+            substr($cut, $end),
+            'a release can be cut without approval'
+        );
+        $this->assertSame(['discard-tag', 'cut'], self::jobIds(self::CUT), 'a new job in release-cut.yml needs its environment decided here');
+        $this->assertStringContainsString('Settings → Environments', self::read('docs/quality-pipeline.md'), 'the map no longer says where the approval is configured');
+    }
+
+    /**
      * The two answers to what a workflow token cannot do, in the order
      * that makes them answers: the VERSION check before the first gate,
      * the dispatch after the tag push and before the wait.

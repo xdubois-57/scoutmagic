@@ -283,3 +283,5 @@ gh workflow run release-cut.yml --ref main -f bump=patch -F notes=@/chemin/vers/
 ```
 
 `gates_only=true` exécute les verrous sans rien publier ; `discard_tag=vX.Y.Z` supprime un tag resté sans release après un workflow `Release` rouge, et rien d'autre ; chaque option `--skip-*` y a son équivalent booléen (`skip_ci_gate`, …), soumis à la même règle. La procédure complète — la Pull Request de `VERSION`, le suivi de l'exécution, la reprise après un échec — est dans `AGENTS.md` § Releases, et la description du workflow dans `docs/quality-pipeline.md` § Cutting a release on a runner.
+
+Qui peut lancer une release se règle dans GitHub, pas dans le dépôt : les deux jobs qui modifient quelque chose tournent dans l'environnement `release` (*Settings → Environments*), et c'est en y désignant des approbateurs obligatoires que l'exécution attend une approbation avant sa première étape. Une répétition `gates_only` n'en demande pas. Voir `docs/quality-pipeline.md` § The `release` environment.

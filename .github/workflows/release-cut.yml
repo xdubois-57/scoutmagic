@@ -52,6 +52,25 @@
 # version sites have installed, and a draft is a release to finish by hand,
 # not to throw away.
 #
+# WHO MAY START A RELEASE
+# ---------------------------------------------------------------------------
+# Anybody with write access can dispatch a workflow, and that includes every
+# agent session. What decides is the `release` ENVIRONMENT both jobs that
+# change anything run in: with required reviewers configured on it
+# (Settings → Environments → release), the run stops before its first step
+# and waits for one of them to approve — from the Actions tab or the mobile
+# app — whoever dispatched it. Its deployment branches are restricted to
+# `main` there as well.
+#
+# THE PROTECTION LIVES IN THE REPOSITORY'S SETTINGS, NOT IN THIS FILE.
+# GitHub creates a missing environment on first use, with no rule at all:
+# until the reviewers are configured, this line protects nothing and says
+# nothing about it (docs/quality-pipeline.md § The GitHub configuration this
+# all depends on).
+#
+# A `gates_only` rehearsal is deliberately outside it: it releases nothing,
+# and an agent leaving the gates green must not have to wake the maintainer.
+#
 # WHAT THIS FILE MUST NEVER BECOME
 # ---------------------------------------------------------------------------
 # A second definition of a gate. Every check lives in scripts/release.sh (or
@@ -137,6 +156,7 @@ jobs:
   discard-tag:
     name: Discard an unpublished tag
     if: ${{ inputs.discard_tag != '' }}
+    environment: release
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -167,6 +187,8 @@ jobs:
   cut:
     name: Gates, tag, publish
     if: ${{ inputs.discard_tag == '' }}
+    # Empty for a rehearsal — no environment, no approval. See the header.
+    environment: ${{ inputs.gates_only && '' || 'release' }}
     runs-on: ubuntu-26.04
     # The gates take a minute; the wait for release.yml is the rest. Its
     # slowest job is bounded at sixty minutes (checks.yml, evidence run) and

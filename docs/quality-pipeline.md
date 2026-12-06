@@ -1746,6 +1746,41 @@ run fail where the token is first refused — the tag push, the dispatch of
 `release.yml`, or an alert query — and nothing in the repository warns of
 it beforehand. A `gates_only` run exercises the reads, not the writes.
 
+### The `release` environment
+
+*Settings → Environments → release*
+
+Who may start a release. Both jobs of `release-cut.yml` that change
+anything — the one that cuts a release and the one that deletes an
+unpublished tag — run in the `release` environment, and what that means is
+entirely decided here:
+
+- **Required reviewers: the maintainer.** With it, a dispatched run stops
+  before its first step and waits for an approval, from the Actions tab or
+  the mobile app, whoever dispatched it — a cloud session included. That is
+  the point: any account or agent with write access can dispatch a
+  workflow, and AGENTS.md's « only when the maintainer asks » is a rule, not
+  a lock. *Prevent self-review* must stay **off** while the repository has
+  one collaborator, or the maintainer could never approve a run they
+  dispatched themselves.
+- **Deployment branches: `main` only.** The workflow already refuses any
+  other ref in its first step; this refuses it before the job starts.
+
+**GitHub creates a missing environment on first use, with no rule at
+all.** Until the reviewers are configured the `environment:` line protects
+nothing, and the run looks exactly the same — the failure mode this
+section opens with. Verify after creating it: dispatch with a
+`discard_tag` that does not exist and check that the run waits.
+
+A `gates_only` rehearsal is deliberately outside the environment: it
+releases nothing, and an agent leaving the gates green (AGENTS.md § Leaving
+the release gates green) must not need an approval for it.
+
+What this does not stop: somebody with write access pushing a `v*` tag by
+hand, which starts `release.yml` and its draft directly. A draft is
+published by nobody but the script, and write access is the maintainer's
+alone today; the day it is not, a tag ruleset is the missing half.
+
 ### Private vulnerability reporting
 
 *Settings → Code security → Private vulnerability reporting*
