@@ -229,6 +229,58 @@ class JournalRepository
         return $row === false ? null : $row;
     }
 
+    /**
+     * One page of the entries of the given event types, oldest first, after
+     * `$afterId` — for a one-time rewrite of what such entries said
+     * (Core\Debug\RequestTimelinePathScrub). Keyset by id, so a caller
+     * rewriting the page it was given never sees a row twice.
+     *
+     * @param list<string> $eventTypes
+     * @return list<array{id: int, description: string, context: ?string}>
+     */
+    public function findEntriesOfTypesAfter(string $category, array $eventTypes, int $afterId, int $limit): array
+    {
+        if ($eventTypes === []) {
+            return [];
+        }
+        $placeholders = implode(', ', array_fill(0, count($eventTypes), '?'));
+        $stmt = $this->pdo->prepare(
+            'SELECT id, description, context FROM event_log WHERE category = ?'
+                . ' AND event_type IN (' . $placeholders . ') AND id > ? ORDER BY id LIMIT ?'
+        );
+        $position = 1;
+        foreach ([$category, ...$eventTypes] as $value) {
+            $stmt->bindValue($position++, $value);
+        }
+        $stmt->bindValue($position++, $afterId, \PDO::PARAM_INT);
+        $stmt->bindValue($position, max(1, $limit), \PDO::PARAM_INT);
+        $stmt->execute();
+
+        $rows = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [] as $row) {
+            $rows[] = [
+                'id' => (int) $row['id'],
+                'description' => (string) $row['description'],
+                'context' => $row['context'] === null ? null : (string) $row['context'],
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Replaces what one entry SAYS — its description and context — leaving
+     * when, by whom and what kind of event it was untouched. Only for a
+     * redaction of something an entry should never have held
+     * (Core\Debug\RequestTimelinePathScrub); the journal is otherwise
+     * written once.
+     */
+    public function redactEntry(int $id, string $description, ?string $contextJson): void
+    {
+        $this->pdo->prepare('UPDATE event_log SET description = ?, context = ? WHERE id = ?')
+            ->execute([$description, $contextJson, $id]);
+    }
+
     public function deleteOlderThan(int $days): int
     {
         $cutoff = (new \DateTimeImmutable("-{$days} days"))->format('Y-m-d H:i:s');

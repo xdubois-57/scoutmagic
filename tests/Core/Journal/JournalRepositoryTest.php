@@ -55,6 +55,45 @@ class JournalRepositoryTest extends TestCase
      * line of the Année scoute page reads — newest by date, the id
      * breaking a tie within the same second, other types ignored.
      */
+    /**
+     * Keyset pages of the entries of some event types, oldest first; any
+     * other type or category is left out.
+     */
+    public function testFindEntriesOfTypesAfterPagesByIdOverTheGivenTypesOnly(): void
+    {
+        $this->repo->insert('core', 'debug_request_hit', 'info', 'A', '{"a":1}', null);
+        $this->repo->insert('core', 'login_success', 'info', 'B', null, null);
+        $this->repo->insert('core', 'debug_request_timeline', 'info', 'C', null, null);
+        $this->repo->insert('other', 'debug_request_timeline', 'info', 'D', null, null);
+        $this->repo->insert('core', 'debug_request_timeline', 'info', 'E', null, null);
+        $types = ['debug_request_timeline', 'debug_request_hit'];
+
+        $first = $this->repo->findEntriesOfTypesAfter('core', $types, 0, 2);
+        $this->assertSame(['A', 'C'], array_column($first, 'description'));
+        $this->assertSame('{"a":1}', $first[0]['context']);
+        $this->assertNull($first[1]['context']);
+
+        $second = $this->repo->findEntriesOfTypesAfter('core', $types, $first[1]['id'], 2);
+        $this->assertSame(['E'], array_column($second, 'description'));
+        $this->assertSame([], $this->repo->findEntriesOfTypesAfter('core', [], 0, 2));
+    }
+
+    public function testRedactEntryRewritesWhatTheEntrySaysAndNothingElse(): void
+    {
+        $this->repo->insert('core', 'debug_request_hit', 'security', 'Avant', '{"path":"/x/y"}', null, '192.0.2.1');
+        $before = $this->pdo->query('SELECT * FROM event_log')->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($before);
+
+        $this->repo->redactEntry((int) $before['id'], 'Après', '{"route":"/x/…"}');
+
+        $after = $this->pdo->query('SELECT * FROM event_log')->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($after);
+        $this->assertSame('Après', $after['description']);
+        $this->assertSame('{"route":"/x/…"}', $after['context']);
+        unset($before['description'], $before['context'], $after['description'], $after['context']);
+        $this->assertSame($before, $after);
+    }
+
     public function testFindLatestEventReturnsTheNewestOfThatTypeOnly(): void
     {
         $this->assertNull($this->repo->findLatestEvent('core', 'scout_year_public_activated'));
