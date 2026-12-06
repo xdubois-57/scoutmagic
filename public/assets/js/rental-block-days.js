@@ -291,6 +291,33 @@ export function wireBlockCalendar(root) {
         paint();
     };
 
+    /**
+     * Before a selection: whether this move starts one, scrolls the page
+     * instead, or is still too short to tell.
+     *
+     * @param {NonNullable<typeof gesture>} current
+     * @param {PointerEvent} event
+     */
+    const decide = function (current, event) {
+        if (current.touch) {
+            // No waiting: the first few pixels say which it is.
+            const intent = strokeIntent(event.clientX - current.x, event.clientY - current.y);
+            if (intent === 'scroll') {
+                // The page scrolls; the browser will cancel the pointer.
+                end();
+            } else if (intent === 'select') {
+                startSelecting(event);
+            }
+
+            return;
+        }
+        // A mouse scrolls nothing: dragging onto another day is the gesture.
+        const over = actionableDay(document.elementFromPoint(event.clientX, event.clientY));
+        if (over && over !== current.start) {
+            startSelecting(event);
+        }
+    };
+
     root.addEventListener('pointerdown', function (event) {
         if (event.button !== 0) {
             return;
@@ -328,25 +355,7 @@ export function wireBlockCalendar(root) {
         }
 
         if (!gesture.selecting) {
-            if (gesture.touch) {
-                // No waiting: the first few pixels say which it is.
-                const intent = strokeIntent(event.clientX - gesture.x, event.clientY - gesture.y);
-                if (intent === 'scroll') {
-                    // The page scrolls; the browser will cancel the pointer.
-                    end();
-                }
-                if (intent === 'select') {
-                    startSelecting(event);
-                }
-
-                return;
-            }
-            // A mouse scrolls nothing: dragging onto another day is the
-            // gesture.
-            const over = actionableDay(document.elementFromPoint(event.clientX, event.clientY));
-            if (over && over !== gesture.start) {
-                startSelecting(event);
-            }
+            decide(gesture, event);
 
             return;
         }
