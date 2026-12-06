@@ -80,10 +80,18 @@
                     Seules les adresses de cette liste peuvent recevoir des e-mails pendant la capture.
                     {% if not armed %}La liste ne s'applique que lorsque la capture est active.{% endif %}
                 </p>
-                <p class="mb-0 fw-semibold" id="sandbox-recipient-count">
-                    {{ allowed_recipient_count }} adresse{{ allowed_recipient_count > 1 ? 's' : '' }}
-                    autorisée{{ allowed_recipient_count > 1 ? 's' : '' }}
-                </p>
+                {% if allowed_recipients_unreadable %}
+                    <p class="mb-0 small text-danger" role="alert">
+                        <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                        La liste enregistrée ne peut pas être lue : pendant la capture, plus aucun e-mail ne part
+                        vers ces adresses. Enregistrez une nouvelle liste pour la remplacer.
+                    </p>
+                {% else %}
+                    <p class="mb-0 fw-semibold" id="sandbox-recipient-count">
+                        {{ allowed_recipient_count }} adresse{{ allowed_recipient_count > 1 ? 's' : '' }}
+                        autorisée{{ allowed_recipient_count > 1 ? 's' : '' }}
+                    </p>
+                {% endif %}
                 <div class="mt-auto">
                     <button type="button" class="btn btn-outline-primary"
                             data-bs-toggle="modal" data-bs-target="#sandbox-recipients-dialog">
@@ -111,6 +119,7 @@
     allowed_recipients: allowed_recipients,
     recipient_errors: recipient_errors,
     max_allowed_recipients: max_allowed_recipients,
+    allowed_recipients_unreadable: allowed_recipients_unreadable,
 } only %}
     {% block body %}
         <form method="post" action="/test-tools/mail-sandbox/recipients" id="sandbox-recipients-form"
@@ -119,6 +128,12 @@
               {% if recipient_errors is not empty %}data-open-on-load{% endif %}
               novalidate>
             {{ csrf_field()|raw }}
+            {% if allowed_recipients_unreadable %}
+                <div class="alert alert-warning small" role="alert">
+                    La liste enregistrée ne peut pas être lue. Enregistrer remplace entièrement la liste
+                    enregistrée par celle-ci.
+                </div>
+            {% endif %}
             <p class="small text-body-secondary">
                 Ces adresses reçoivent réellement les e-mails qui leur sont adressés pendant la capture.
                 Les autres destinataires restent protégés.

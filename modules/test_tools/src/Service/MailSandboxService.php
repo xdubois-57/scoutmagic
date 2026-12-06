@@ -86,6 +86,25 @@ class MailSandboxService
         return $this->allowedRecipients?->addresses() ?? [];
     }
 
+    /**
+     * The same list for the page, or null when it cannot be read — a row
+     * whose ciphertext no longer decrypts, a key that changed. The page
+     * must still open then: the capture switch and the sign-in-link
+     * setting are on it, and so is the one way to replace the damaged
+     * list. Mail is not at risk meanwhile: CaptureTransport reads the list
+     * itself and captures when it cannot.
+     *
+     * @return list<string>|null
+     */
+    public function readableAllowedRecipients(): ?array
+    {
+        try {
+            return $this->allowedRecipients();
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
     public function allowedRecipientCount(): int
     {
         return $this->allowedRecipients?->count() ?? 0;
@@ -119,6 +138,9 @@ class MailSandboxService
         }
 
         $change = $this->allowedRecipients->replaceAll($addresses);
+        if ($change === null) {
+            return ['La liste est en cours de modification par ailleurs. Réessayez dans un instant.'];
+        }
 
         $this->journalService->log(
             self::MODULE_ID,

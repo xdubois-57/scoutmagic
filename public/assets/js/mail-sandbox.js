@@ -38,9 +38,11 @@
 // whole list again and refuses it outright, so the checks here only spare
 // a round trip — they are never the control.
 //
-// Without JavaScript the dialog still works: the address field is itself
-// a `recipients[]` field, so typing one address and saving adds it, and
-// every listed address rides in its own hidden field.
+// Opening the dialog is Bootstrap's, like every dialog of the site.
+// Without this script it still saves: the address field is itself a
+// `recipients[]` field, so typing one address and saving adds it, and
+// every listed address rides in its own hidden field — removing one is
+// what needs this script.
 (function () {
     var form = /** @type {HTMLFormElement|null} */ (
         document.getElementById('sandbox-recipients-form')

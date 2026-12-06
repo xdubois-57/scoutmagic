@@ -33,7 +33,7 @@ class TestToolsPrivacyRepository
 
     private PrivacyRows $rows;
 
-    public function __construct(\PDO $pdo, private EncryptionService $encryption)
+    public function __construct(\PDO $pdo, EncryptionService $encryption)
     {
         $this->rows = new PrivacyRows($pdo, $encryption);
     }
@@ -49,7 +49,10 @@ class TestToolsPrivacyRepository
     {
         return array_map(fn(array $row): array => [
             'id' => (int) $row['id'],
-            'address' => $this->encryption->decrypt((string) $row['address'], self::ALLOWED_ADDRESS_PURPOSE),
+            // Tolerant: a row that no longer decrypts is still the person's
+            // (its index matched), and must not block their copy or erasure.
+            'address' => $this->rows->decrypt($row['address'], self::ALLOWED_ADDRESS_PURPOSE)
+                ?? PrivacyRows::UNREADABLE,
             'created_at' => (string) $row['created_at'],
         ], $this->rows->fetchAll(
             'SELECT id, address, created_at FROM mail_capture_allowed_recipients

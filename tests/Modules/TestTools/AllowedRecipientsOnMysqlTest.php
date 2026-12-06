@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Modules\TestTools;
 
+use Core\Database\AdvisoryLock;
 use Core\Security\EncryptionService;
 use Modules\TestTools\Repository\AllowedRecipientRepository;
 use PHPUnit\Framework\Attributes\Group;
@@ -84,5 +85,30 @@ final class AllowedRecipientsOnMysqlTest extends TestCase
             ['kept@example.org', 'old@example.org'],
             (new AllowedRecipientRepository($pdo, $encryption))->addresses()
         );
+    }
+
+    /**
+     * Two saves at once would each keep the other's additions. While one
+     * connection holds the save lock, a save on another changes nothing
+     * and says so; once it is released, the save goes through.
+     */
+    public function testASaveStandsDownWhileAnotherHoldsTheLock(): void
+    {
+        $pdo = $this->productionEngine();
+        $repository = new AllowedRecipientRepository($pdo, TestToolsTestHelper::encryption());
+        $repository->replaceAll(['before@example.org']);
+
+        $database = (string) $pdo->query('SELECT DATABASE()')->fetchColumn();
+        $other = self::productionEngineConnection($database)->getPdo();
+        $this->assertTrue(AdvisoryLock::acquire($other, AllowedRecipientRepository::SAVE_LOCK));
+
+        try {
+            $this->assertNull($repository->replaceAll(['after@example.org']));
+            $this->assertSame(['before@example.org'], $repository->addresses());
+        } finally {
+            AdvisoryLock::release($other, AllowedRecipientRepository::SAVE_LOCK);
+        }
+
+        $this->assertSame(['added' => 1, 'removed' => 1], $repository->replaceAll(['after@example.org']));
     }
 }

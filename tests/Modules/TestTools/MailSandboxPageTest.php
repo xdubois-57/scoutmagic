@@ -454,6 +454,26 @@ class MailSandboxPageTest extends TestCase
         $this->assertStringNotContainsString('data-open-on-load', $body);
     }
 
+    /**
+     * One row that no longer decrypts must not take the page down with it:
+     * the switch and the sign-in-link setting are on it, and so is the one
+     * way to replace the damaged list.
+     */
+    public function testThePageStillOpensWhenTheListCannotBeRead(): void
+    {
+        $this->pdo->exec(
+            "INSERT INTO mail_capture_allowed_recipients (address, address_blind_index) VALUES ('abîmé', 'index')"
+        );
+
+        $body = $this->list();
+
+        $this->assertStringContainsString('Capture inactive — les e-mails partent normalement.', $body);
+        $this->assertStringContainsString('name="deliver_magic_links"', $body);
+        $this->assertStringContainsString('La liste enregistrée ne peut pas être lue', $body);
+        $this->assertStringContainsString('Enregistrer remplace entièrement la liste', $body);
+        $this->assertStringNotContainsString('id="sandbox-recipient-count"', $body);
+    }
+
     public function testAnEmptyListSaysWhatThatMeans(): void
     {
         $body = $this->list();

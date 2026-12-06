@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\TestTools\Repository;
 
+use Core\Database\AdvisoryLock;
 use Core\Security\EncryptionService;
 
 /**
@@ -31,6 +32,16 @@ class AllowedRecipientRepository
      * other table's index has any business being comparable with it.
      */
     public const BLIND_INDEX_PURPOSE = 'mail_capture_allowed_recipient';
+
+    /**
+     * One save at a time. Two saves that both read the list before either
+     * commits would each keep the rows the other added, and the stored
+     * list would be the union of two lists nobody submitted. A row lock
+     * cannot prevent that on an empty table (two `FOR UPDATE` gap locks
+     * coexist, then the inserts deadlock), so the pair is serialised by a
+     * named lock instead — timeout 0, the loser stands down.
+     */
+    public const SAVE_LOCK = 'mail_capture_allowed_recipients_save';
 
     public function __construct(
         private \PDO $pdo,
@@ -107,10 +118,29 @@ class AllowedRecipientRepository
      * re-inserted, so the counts returned are the real difference between
      * the two lists — what the journal entry reports.
      *
+     * Null when another save holds {@see SAVE_LOCK}: nothing was changed.
+     *
      * @param list<string> $addresses Already validated and normalised.
+     * @return array{added: int, removed: int}|null
+     */
+    public function replaceAll(array $addresses): ?array
+    {
+        if (!AdvisoryLock::acquire($this->pdo, self::SAVE_LOCK)) {
+            return null;
+        }
+
+        try {
+            return $this->replaceAllLocked($addresses);
+        } finally {
+            AdvisoryLock::release($this->pdo, self::SAVE_LOCK);
+        }
+    }
+
+    /**
+     * @param list<string> $addresses
      * @return array{added: int, removed: int}
      */
-    public function replaceAll(array $addresses): array
+    private function replaceAllLocked(array $addresses): array
     {
         $wanted = [];
         foreach ($addresses as $address) {

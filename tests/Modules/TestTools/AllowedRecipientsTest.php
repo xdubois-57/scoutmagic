@@ -191,4 +191,42 @@ final class AllowedRecipientsTest extends TestCase
         $this->expectException(\LogicException::class);
         $service->saveAllowedRecipients(['a@example.org']);
     }
+
+    /**
+     * A save that cannot take the save lock changes nothing, writes no
+     * journal entry, and tells the operator to try again — the dialog
+     * reopens on their list.
+     */
+    public function testASaveThatCannotTakeTheLockIsRefusedWithAReason(): void
+    {
+        $encryption = TestToolsTestHelper::encryption();
+        $busy = new class ($this->pdo, $encryption) extends AllowedRecipientRepository {
+            public function replaceAll(array $addresses): ?array
+            {
+                return null;
+            }
+        };
+        $service = new MailSandboxService(
+            new CapturedEmailRepository($this->pdo, $encryption),
+            new SettingService(new SettingRepository($this->pdo)),
+            new EncryptedFileStorageService(new FileRepository($this->pdo), $encryption, sys_get_temp_dir()),
+            new JournalService(new JournalRepository($this->pdo)),
+            $busy
+        );
+
+        $this->assertSame(
+            ['La liste est en cours de modification par ailleurs. Réessayez dans un instant.'],
+            $service->saveAllowedRecipients(['a@example.org'], 1)
+        );
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM event_log')->fetchColumn());
+    }
+
+    public function testAnUnreadableListReadsAsNullForThePage(): void
+    {
+        $this->pdo->exec(
+            "INSERT INTO mail_capture_allowed_recipients (address, address_blind_index) VALUES ('abîmé', 'index')"
+        );
+
+        $this->assertNull($this->service->readableAllowedRecipients());
+    }
 }

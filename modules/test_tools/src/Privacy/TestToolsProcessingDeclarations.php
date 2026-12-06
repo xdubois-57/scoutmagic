@@ -56,7 +56,12 @@ final class TestToolsProcessingDeclarations implements ProcessingDeclarationProv
                 'Destinataires autorisés pendant la capture des courriels',
                 'Laisser partir réellement, pendant la capture, les courriels adressés uniquement aux adresses '
                     . 'que les administrateurs de l\'installation de test ont inscrites.',
-                [DataSubjectCategory::Staff, DataSubjectCategory::ThirdParty],
+                [
+                    DataSubjectCategory::Member,
+                    DataSubjectCategory::AccountHolder,
+                    DataSubjectCategory::Staff,
+                    DataSubjectCategory::ThirdParty,
+                ],
                 ['Adresse e-mail, chiffrée, et son empreinte de recherche'],
                 'Les administrateurs de l\'installation de test',
                 ['Les administrateurs de l\'installation de test'],

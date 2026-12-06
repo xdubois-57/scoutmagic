@@ -51,6 +51,7 @@ class MailSandboxController extends AbstractController
     private function renderIndex(Request $request, ?array $recipientDraft = null, array $recipientErrors = []): Response
     {
         $filters = MailSandboxFilters::fromQuery($request->getQueryAll());
+        $allowedRecipients = $this->sandboxService->readableAllowedRecipients();
 
         // The body scan is opt-in and bounded: it decrypts each candidate
         // to read it, so it narrows the id set the ordinary query then
@@ -68,8 +69,9 @@ class MailSandboxController extends AbstractController
         return $this->render('@test_tools/mail_sandbox.html.twig', [
             'armed' => $this->sandboxService->armed(),
             'magic_links_delivered' => $this->sandboxService->magicLinksDelivered(),
-            'allowed_recipients' => $allowedRecipients = $this->sandboxService->allowedRecipients(),
-            'allowed_recipient_count' => count($allowedRecipients),
+            'allowed_recipients' => $allowedRecipients ?? [],
+            'allowed_recipient_count' => count($allowedRecipients ?? []),
+            'allowed_recipients_unreadable' => $allowedRecipients === null,
             'recipient_draft' => $recipientDraft,
             'recipient_errors' => $recipientErrors,
             'max_allowed_recipients' => MailSandboxService::MAX_ALLOWED_RECIPIENTS,
