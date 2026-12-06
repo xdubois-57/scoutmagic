@@ -86,6 +86,10 @@ class TextNormalizerServiceTest extends TestCase
             'three-digit country code' => ['+352 691 123 456', '+352 691 123 456'],
             'empty' => ['', ''],
             'only separators' => ['--/--', ''],
+            // #1474: not one number → as typed, never reinterpreted.
+            'two numbers' => ['0475 12 34 56 ou 02 123 45 67', '0475 12 34 56 ou 02 123 45 67'],
+            'number with a note, trimmed' => ['  +33 6 12 34 56 78 (après 18h) ', '+33 6 12 34 56 78 (après 18h)'],
+            'incomplete number' => ['081/12.34', '081/12.34'],
         ];
     }
 

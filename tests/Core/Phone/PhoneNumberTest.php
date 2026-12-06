@@ -90,4 +90,34 @@ final class PhoneNumberTest extends TestCase
         $this->assertNull(PhoneNumber::parse('--/--'));
         $this->assertNull(PhoneNumber::parse('00'));
     }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function notOneNumber(): array
+    {
+        return [
+            'two numbers joined by a word' => ['0475 12 34 56 ou 02 123 45 67'],
+            'a number and a note' => ['+33 6 12 34 56 78 (après 18h)'],
+            'a foreign number preceded by a word' => ['Tel +33 6 12 34 56 78'],
+            'an incomplete number' => ['081/12.34'],
+            'too short to be a number' => ['112'],
+            'two Belgian numbers short enough to fit E.164 together' => ['02 123 45 67 / 112'],
+            'no digit at all' => ['- /'],
+            'empty' => [''],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('notOneNumber')]
+    public function testAValueThatIsNotOneNumberIsNotRead(string $raw): void
+    {
+        $this->assertNull(PhoneNumber::parseOne($raw));
+    }
+
+    public function testOneNumberIsReadTheSameWayAsParseReadsIt(): void
+    {
+        foreach (['0472/54.67.71', '02 123 45 67', '+32 (0)472 54 67 71', '0033 6 12 34 56 78', '+352 691 123 456'] as $raw) {
+            $this->assertEquals(PhoneNumber::parse($raw), PhoneNumber::parseOne($raw), $raw);
+        }
+    }
 }
