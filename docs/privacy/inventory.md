@@ -572,7 +572,7 @@ téléphonique configuré.
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `sos_oncall_assignments` | M · gardes par date | plus d'un an, **seulement quand un administrateur enregistre un mois** (`modules/sos_staff/src/Service/OnCallService.php:236-241`, appelé par `modules/sos_staff/src/Controller/SosAdminController.php:812`) — pas de tâche | supprimée (cascade `modules/sos_staff/schema.sql:71`) |
+| `sos_oncall_assignments` | M · gardes par date | plus d'un an, **chaque jour** par la tâche planifiée `purge_oncall` (`modules/sos_staff/src/Task/PurgeOnCallHandler.php`, amorcée par `public/scheduler-bootstrap.php`) et aussi quand un administrateur enregistre un mois (`modules/sos_staff/src/Service/OnCallService.php`, `cleanupOlderThanOneYear()`) | supprimée (cascade `modules/sos_staff/schema.sql:71`) |
 | `sos_settings` | M · numéro par défaut | — | anonymisé (`modules/sos_staff/schema.sql:42`) |
 | `sos_provider_credentials` | configuration chiffrée de l'opérateur (peut contenir des numéros : non vérifié) | — | hors périmètre |
 

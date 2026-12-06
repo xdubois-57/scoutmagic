@@ -38,7 +38,7 @@ use Modules\SosStaff\Service\SosSettingsService;
  * The module's services, built from a TaskContext — task handlers have no
  * persistent DI container, only the shared infrastructure TaskContext
  * carries (see docs/module-development.md). One builder for both handlers
- * (ApplyRedirectHandler, ReconcileRedirectHandler), so a scheduled
+ * (ApplyRedirectHandler, ReconcileRedirectHandler, PurgeOnCallHandler), so a scheduled
  * transition and the hourly check cannot redirect through two differently
  * wired services.
  */
@@ -46,7 +46,8 @@ final class SosTaskServices
 {
     private function __construct(
         public readonly RedirectService $redirectService,
-        public readonly RedirectReconciler $reconciler
+        public readonly RedirectReconciler $reconciler,
+        public readonly OnCallService $onCall
     ) {
     }
 
@@ -167,7 +168,8 @@ final class SosTaskServices
                 $providerConfigService,
                 $settingsService,
                 $context->journal
-            )
+            ),
+            $onCallService
         );
     }
 }
