@@ -258,7 +258,9 @@ final class PrivacyPolicyVersionsOnMysqlTest extends TestCase
             "SELECT context FROM event_log WHERE event_type = 'privacy_policy_acknowledgements_purged'"
         )->fetchColumn();
         $this->assertIsString($line);
-        $this->assertSame(['acknowledgements' => 1, 'versions' => 1], json_decode($line, true));
+        // assertEquals, not assertSame: MySQL 8 reorders the keys of a JSON
+        // column (shorter first), MariaDB keeps them as written.
+        $this->assertEquals(['acknowledgements' => 1, 'versions' => 1], json_decode($line, true));
         $this->assertSame(1, $this->countWhere(
             'scheduled_actions',
             "status = 'pending' AND task_key = '" . PurgePolicyAcknowledgementsHandler::TASK_KEY . "'"
