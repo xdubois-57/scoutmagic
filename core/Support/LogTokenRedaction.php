@@ -126,6 +126,9 @@ final class LogTokenRedaction
     private const NAMED_VALUE = '/(?<![A-Za-z0-9])((?:[a-z_]*token|code|state|key|secret|signature|sig|password)=)'
         . '(?!\[jeton\])[^\s&"\',;]+/i';
 
+    /** A source file name, alone or with the line a stack frame gives it. */
+    private const SOURCE_FILE = '/\.(?:php|phtml|inc|twig|js)(?::\d+|\(\d+\):?)?$/i';
+
     /** @var array<int, array{regex: string, secret: list<int>}>|null compiled TOKENISED_ROUTES */
     private static ?array $compiled = null;
 
@@ -150,6 +153,13 @@ final class LogTokenRedaction
         $lower = strtolower($segment);
         if (str_contains($segment, '@') || str_contains($lower, '%40')) {
             return true;
+        }
+
+        // A source file of a stack frame — `Parser.php:193`, `Controller.php(187):`
+        // — is what a diagnosis reads, and no token ends that way: the routes
+        // that carry one are masked by their own pattern, whatever its shape.
+        if (preg_match(self::SOURCE_FILE, $segment) === 1) {
+            return false;
         }
 
         $stem = (string) preg_replace('/\.[A-Za-z0-9]{1,5}$/', '', $segment);

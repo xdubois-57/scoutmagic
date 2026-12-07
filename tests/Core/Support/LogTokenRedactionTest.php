@@ -290,4 +290,26 @@ class LogTokenRedactionTest extends TestCase
 
         return false;
     }
+
+    public function testAStackFrameKeepsItsFileAndItsLine(): void
+    {
+        $lines = [
+            'PHP Fatal error: Uncaught X in /home/u/app/core/Help/HelpFrontMatterParser.php:193',
+            '#0 /home/u/app/core/Support/SupportPackageController.php(187): build()',
+            '#1 /home/u/app/modules/support_dashboard/src/Service/TriageExtractBuilder2.php(50): x()',
+            'in /srv/app/templates/config/privacy/request-answer-copy1.html.twig:12',
+        ];
+
+        foreach ($lines as $line) {
+            $this->assertSame($line, LogTokenRedaction::redact($line));
+        }
+    }
+
+    public function testASourceFileNameDoesNotShieldATokenisedRoute(): void
+    {
+        $this->assertStringNotContainsString(
+            'aB3xYz',
+            LogTokenRedaction::redact('"GET /s/aB3xYz.php HTTP/1.1" 404')
+        );
+    }
 }
