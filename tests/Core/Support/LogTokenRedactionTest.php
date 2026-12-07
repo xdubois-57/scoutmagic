@@ -143,6 +143,20 @@ class LogTokenRedactionTest extends TestCase
         $this->assertSame('{"url":"https:\\/\\/example.org\\/r\\/[jeton]\\/poll?x=[jeton]"}', $out);
     }
 
+    public function testAQueryOrAFragmentRightAfterTheHostIsMasked(): void
+    {
+        // No path between the host and the query: the escaped form used to
+        // take the query for a part of the authority and copy it as it was.
+        foreach (['{"url":"https:\\/\\/example.org?t=Abc123SecretValue"}', 'GET //example.org?t=Abc123SecretValue', 'https://example.org?t=Abc123SecretValue'] as $line) {
+            $redacted = LogTokenRedaction::redact($line);
+            $this->assertStringNotContainsString('Abc123SecretValue', $redacted, $line);
+            $this->assertStringContainsString('example.org', $redacted, $line);
+        }
+        $fragment = LogTokenRedaction::redact('{"url":"https:\\/\\/example.org#Abc123SecretValue"}');
+        $this->assertStringNotContainsString('Abc123SecretValue', $fragment);
+        $this->assertStringContainsString('example.org', $fragment);
+    }
+
     public function testCredentialsInAnAuthorityAreMasked(): void
     {
         $this->assertSame(

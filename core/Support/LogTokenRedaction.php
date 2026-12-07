@@ -209,8 +209,9 @@ final class LogTokenRedaction
 
         $prefix = '';
         if (str_starts_with($tail, '//')) {
-            $slash = strpos($tail, '/', 2);
-            $authorityEnd = $slash === false ? strlen($tail) : $slash;
+            // The authority ends at the path, the query or the fragment,
+            // whichever comes first: `//host?t=…` has no path at all.
+            $authorityEnd = 2 + strcspn($tail, '/?#', 2);
             $prefix = '//' . self::redactAuthority(substr($tail, 2, $authorityEnd - 2));
             $tail = substr($tail, $authorityEnd);
         }
