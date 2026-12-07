@@ -90,9 +90,20 @@ class FamilyChangeNotifier
             return;
         }
 
+        // A notification's member is the person it is ABOUT (the child),
+        // never its recipient: that is what the child's personal-data
+        // export and erasure select on.
+        $aboutTheChild = array_map(
+            static fn(array $recipient): array => [
+                'userAccountId' => $recipient['userAccountId'],
+                'memberId' => $meeting->child->memberId,
+            ],
+            $recipients
+        );
+
         $this->notifications->dispatch(
             self::TYPE_ID,
-            $recipients,
+            $aboutTheChild,
             $this->payload($meeting, $action, $authorAccountId, $at),
             $authorAccountId
         );

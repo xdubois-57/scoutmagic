@@ -370,14 +370,40 @@ class FamilyAbsenceService
         try {
             $this->lateChanges->notify($meeting, $scoutYearId, $action, $accountId, $now);
         } catch (\Throwable $e) {
+            $this->journalFailedNotification($meeting, $accountId, $action, $e);
+        }
+    }
+
+    /**
+     * The family's change is saved whatever happens here: a journal that
+     * fails in turn falls back to the PHP error log, with the same ids and
+     * exception classes only — never a name nor the text of the word.
+     */
+    private function journalFailedNotification(
+        FamilyMeeting $meeting,
+        ?int $accountId,
+        string $action,
+        \Throwable $failure
+    ): void {
+        try {
             $this->journal->log(
                 self::MODULE,
                 'presences_family_notify_failed',
                 'warning',
                 'Changement tardif de la famille : notification au staff non envoyée',
-                [...$this->context($meeting, $accountId, $action), 'error' => $e::class],
+                [...$this->context($meeting, $accountId, $action), 'error' => $failure::class],
                 $accountId
             );
+        } catch (\Throwable $journalFailure) {
+            error_log(sprintf(
+                'ScoutMagic presences: could not journal presences_family_notify_failed'
+                    . ' for event %d, member %d, action %s (%s; journal: %s)',
+                $meeting->event->id,
+                $meeting->child->memberId,
+                $action,
+                $failure::class,
+                $journalFailure::class
+            ));
         }
     }
 

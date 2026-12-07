@@ -55,6 +55,7 @@ final class FamilyChangeNotifierTest extends TestCase
     /** @var list<array{type: string, recipients: array<mixed>, payload: array<string, mixed>, actor: ?int}> */
     private array $sent = [];
     private ?\Throwable $failure = null;
+    private bool $dropJournalOnFailure = false;
 
     protected function setUp(): void
     {
@@ -196,9 +197,10 @@ final class FamilyChangeNotifierTest extends TestCase
         );
 
         self::assertSame(
-            [['userAccountId' => $this->akelaAccount, 'memberId' => $this->akelaMember]],
+            [['userAccountId' => $this->akelaAccount, 'memberId' => $this->lea]],
             $this->sent[0]['recipients'] ?? null,
-            'not the chief of another section, not the parent, not an animateur without an account'
+            'not the chief of another section, not the parent, not an animateur without an account;'
+                . ' the notification is about the child, so it carries her, not its recipient'
         );
     }
 
@@ -261,6 +263,22 @@ final class FamilyChangeNotifierTest extends TestCase
         self::assertStringNotContainsString('fièvre', $line['description'] . $line['context']);
     }
 
+    /** A journal that fails in turn still leaves the family's change saved and accepted. */
+    public function testAFailedNotificationAndAFailedJournalKeepTheFamilysChange(): void
+    {
+        $this->failure = new \RuntimeException('Léa Dupont : ' . self::WORD);
+        $this->dropJournalOnFailure = true;
+        $service = $this->service(24);
+
+        $result = $this->comment($service, self::WORD, '2026-03-14 10:00');
+
+        self::assertTrue($result->accepted());
+        self::assertSame(
+            self::WORD,
+            (new FamilyNoteRepository($this->pdo, $this->encryption))->find($this->meeting, $this->lea)?->comment
+        );
+    }
+
     public function testAnAccountWithoutANameIsTheFamily(): void
     {
         $this->pdo->prepare(
@@ -304,6 +322,9 @@ final class FamilyChangeNotifierTest extends TestCase
         $notifications->method('dispatch')->willReturnCallback(
             function (string $type, array $recipients, array $payload, ?int $actor = null): void {
                 if ($this->failure !== null) {
+                    if ($this->dropJournalOnFailure) {
+                        $this->pdo->exec('DROP TABLE event_log');
+                    }
                     throw $this->failure;
                 }
                 $this->sent[] = [
