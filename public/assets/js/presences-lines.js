@@ -265,6 +265,16 @@
         return api.postJson(endpoint, { member_id: Number(line.dataset.memberId || 0), ...payload })
             .then(function (res) {
                 if (res.data?.success) {
+                    // The family may have excused or withdrawn while the
+                    // page stayed open (#1713): the answer carries the
+                    // excuse as the server holds it, and the row is
+                    // repainted from it so it never counts what the server
+                    // does not have.
+                    if (payload.status !== undefined && typeof res.data.family_excused === 'boolean') {
+                        line.dataset.familyExcused = res.data.family_excused ? '1' : '0';
+                        paintLine(line, line.dataset.staffStatus || 'unset');
+                        applyFilter();
+                    }
                     // Only a STATE can move the figures the page drew: the
                     // rate and the monthly graph are computed from statuses
                     // alone (PresenceAnimeService::months(), and

@@ -195,6 +195,39 @@ describe('presences-lines.js', () => {
             expect(countOf('absent')).toBe('0');
         });
 
+        it('repaints a row from the excuse the server holds after a save', async () => {
+            await boot();
+
+            // Point Présent first, then the family withdraws while the
+            // page stays open: the « Non renseigné » tap comes back with
+            // family_excused false and the row must not count as excused.
+            stateButton('21', 'present').click();
+            await flush();
+            fetch.mockImplementationOnce(() => jsonResponse({ success: true, status: 'unset', family_excused: false }));
+            stateButton('21', 'unset').click();
+            await flush();
+            await flush();
+
+            expect(row('21').dataset.familyExcused).toBe('0');
+            expect(row('21').dataset.status).toBe('unset');
+            expect(ghostOf('21')).toBe(false);
+            expect(countOf('excused')).toBe('0');
+            expect(countOf('unset')).toBe('2');
+
+            // And the other way: an excuse given while the page was open.
+            fetch.mockImplementationOnce(() => jsonResponse({ success: true, status: 'absent', family_excused: true }));
+            stateButton('22', 'absent').click();
+            await flush();
+            await flush();
+            fetch.mockImplementationOnce(() => jsonResponse({ success: true, status: 'unset', family_excused: true }));
+            stateButton('22', 'unset').click();
+            await flush();
+            await flush();
+
+            expect(row('22').dataset.status).toBe('excused');
+            expect(ghostOf('22')).toBe(true);
+        });
+
         it('filters on the state the row counts as', async () => {
             await boot();
 

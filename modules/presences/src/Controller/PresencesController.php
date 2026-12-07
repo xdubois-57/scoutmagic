@@ -360,8 +360,15 @@ class PresencesController extends AbstractController
                 $this->scoutYearResolver->getAuthorizationYear()->id
             );
 
+            // The family's excuse comes back with the answer (#1713): a
+            // family may have withdrawn it while the sheet stayed open,
+            // and the row must count what the server holds.
             return $recorded
-                ? $this->json(['success' => true, 'status' => $status->value])
+                ? $this->json([
+                    'success' => true,
+                    'status' => $status->value,
+                    'family_excused' => $this->sheetService->familyExcused($eventId, $memberId),
+                ])
                 : $this->json(['success' => false, 'error' => self::REFUSED], 403);
         }
 

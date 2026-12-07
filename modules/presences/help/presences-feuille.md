@@ -47,7 +47,8 @@ pointillé : il compte comme excusé tant que personne ne le pointe.
 **Votre pointage l'emporte toujours**, sans effacer l'excuse : si l'animé
 vient quand même, touchez « Présent », et la ligne rappelle qui l'avait
 excusé et quand. Si la famille retire son excuse, la ligne redevient
-« Non renseigné ».
+« Non renseigné » — à moins que vous ayez déjà pointé l'animé : votre
+« Présent », « Excusé » ou « Absent » reste alors tel quel.
 
 Le mot de la famille s'affiche dans un cadre à part, avec son auteur et
 sa date. Seul le staff de la section le lit.

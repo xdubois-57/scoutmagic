@@ -148,7 +148,8 @@ class PresenceRegisterService
                 // max(0, …) that hid the surplus the wrong denominator
                 // produced.
                 notRecorded: $roll - $decided,
-                rate: $rate
+                rate: $rate,
+                staffPending: $roll - self::staffDecidedCount($records[$event->id] ?? [])
             );
         }
 
@@ -169,7 +170,10 @@ class PresenceRegisterService
             best: $best,
             worst: $worst,
             nextEvent: $nextEvent,
-            nextEventPending: $nextEvent !== null ? $nextEvent->notRecorded : 0
+            // The shortcut says « Tout le monde est pointé » at zero, so it
+            // counts what the staff still has to point, not the effective
+            // states: two families' excuses do not point an evening.
+            nextEventPending: $nextEvent !== null ? $nextEvent->staffPending : 0
         );
     }
 
@@ -283,13 +287,22 @@ class PresenceRegisterService
      */
     private static function staffDecided(array $records): bool
     {
+        return self::staffDecidedCount($records) > 0;
+    }
+
+    /**
+     * @param array<int, \Modules\Presences\Repository\PresenceRecord> $records
+     */
+    private static function staffDecidedCount(array $records): int
+    {
+        $count = 0;
         foreach ($records as $record) {
             if ($record->status !== PresenceStatus::UNSET) {
-                return true;
+                $count++;
             }
         }
 
-        return false;
+        return $count;
     }
 
     /**

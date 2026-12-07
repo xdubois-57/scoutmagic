@@ -368,6 +368,32 @@ class PresenceRegisterServiceTest extends TestCase
         $this->assertNull($register->best);
     }
 
+    /**
+     * « Tout le monde est pointé » is a claim about the staff. Two families
+     * excusing the only two animés of the next evening leave nothing
+     * « non renseigné » in the counts, and still nobody has pointed it.
+     */
+    public function testTheShortcutStillWaitsForTheStaffWhenFamiliesExcusedEveryone(): void
+    {
+        $this->anime('Basile', 'Hargot');
+        $this->anime('Dounia', 'Ayoute');
+        $soon = $this->eventOn($this->sectionId, (new \DateTimeImmutable('+7 days'))->format('Y-m-d'));
+        $notes = PresencesTestHelper::familyNotes($this->pdo, $this->encryption);
+        $notes->saveExcused($soon, $this->animes['Hargot'], true, null);
+        $notes->saveExcused($soon, $this->animes['Ayoute'], true, null);
+
+        $register = $this->service->buildRegister($this->sectionId, $this->scoutYearId);
+
+        $this->assertSame($soon, $register->nextEvent?->eventId);
+        $this->assertSame(0, $register->nextEvent->notRecorded);
+        $this->assertSame(2, $register->nextEvent->excused);
+        $this->assertSame(2, $register->nextEventPending);
+
+        $this->repository->saveStatus($soon, $this->animes['Hargot'], PresenceStatus::EXCUSED, null);
+        $register = $this->service->buildRegister($this->sectionId, $this->scoutYearId);
+        $this->assertSame(1, $register->nextEventPending);
+    }
+
     private function event(int $sectionId, string $monthDay, string $title = 'Réunion'): int
     {
         return $this->eventOn($sectionId, $this->year . '-' . $monthDay, $title);

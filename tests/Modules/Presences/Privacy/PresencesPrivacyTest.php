@@ -32,6 +32,25 @@ final class PresencesPrivacyTest extends ModulePrivacyTestCase
         );
     }
 
+    /**
+     * The families' words reach whoever reads the sheet and the export —
+     * the section's animateurs and the Staff d'unité (#1713, lot C). The
+     * processing register is generated from these recipients, so naming
+     * only the animateurs would leave out a real reader.
+     */
+    public function testTheFamilysWordsNameEveryoneWhoReadsThem(): void
+    {
+        $declarations = [];
+        foreach ((new PresencesProcessingDeclarations())->processingDeclarations() as $declaration) {
+            $declarations[$declaration->key] = $declaration;
+        }
+
+        $this->assertArrayHasKey('family_absence', $declarations);
+        $recipients = implode(' ', $declarations['family_absence']->recipients);
+        $this->assertStringContainsString('animateurs de la section', $recipients);
+        $this->assertStringContainsString('Staff d\'unité', $recipients);
+    }
+
     public function testOnePersonsPresencesAreReturnedAndNotAnothers(): void
     {
         $lea = $this->member('DESK-1');

@@ -40,6 +40,9 @@ use Twig\Environment;
 #[\PHPUnit\Framework\Attributes\Group('database')]
 class PresencesControllerTest extends TestCase
 {
+    /** A family's word a test can find anywhere: ASCII, so no encoding hides it. */
+    private const PRIVATE_WORD = 'PrivateFamilyWord1713';
+
     private \PDO $pdo;
     private EncryptionService $encryption;
     private Environment $twig;
@@ -484,6 +487,27 @@ class PresencesControllerTest extends TestCase
     }
 
     /**
+     * A tap answers with the family's excuse as it stands now (#1713): a
+     * sheet left open while the family withdrew must not keep counting
+     * the row as excused.
+     */
+    public function testATapAnswersWithTheFamilysExcuseAsItStandsNow(): void
+    {
+        $this->signIn('akela@test.be', 'chief');
+        $tap = fn(): array => json_decode($this->handle($this->jsonPost($this->eventA, [
+            'member_id' => $this->animeA,
+            'status' => 'unset',
+            '_csrf_token' => CsrfGuard::generateToken(),
+        ]))->getBody(), true);
+
+        $this->familySays($this->eventA, $this->animeA, true, null);
+        $this->assertSame(['success' => true, 'status' => 'unset', 'family_excused' => true], $tap());
+
+        $this->familySays($this->eventA, $this->animeA, false, null);
+        $this->assertSame(['success' => true, 'status' => 'unset', 'family_excused' => false], $tap());
+    }
+
+    /**
      * The one that matters: an event of a section this account staffs,
      * and an animé of a section it does not. Neither id alone would be
      * refused — the pair has to be.
@@ -696,7 +720,7 @@ class PresencesControllerTest extends TestCase
      */
     public function testTheFamilysWordNeverReachesAnotherSectionsChiefNorTheJournal(): void
     {
-        $this->familySays($this->eventA, $this->animeA, true, 'Mot très privé.');
+        $this->familySays($this->eventA, $this->animeA, true, self::PRIVATE_WORD);
         PresencesTestHelper::createMember(
             $this->pdo, $this->encryption, $this->scoutYearId,
             'Raksha', 'Martin', 'chief', $this->sectionB, 'raksha@test.be'
@@ -712,19 +736,26 @@ class PresencesControllerTest extends TestCase
         ) {
             $response = $this->handle(new Request('GET', $path, $query, [], [], []));
             $this->assertSame(404, $response->getStatusCode(), $path);
-            $this->assertStringNotContainsString('Mot très privé.', $response->getBody(), $path);
+            $this->assertStringNotContainsString(self::PRIVATE_WORD, $response->getBody(), $path);
         }
         $ownSheet = $this->handle(new Request('GET', '/chefs/presences/feuille/' . $this->eventB, [], [], [], []));
         $this->assertSame(200, $ownSheet->getStatusCode());
-        $this->assertStringNotContainsString('Mot très privé.', $ownSheet->getBody());
+        $this->assertStringNotContainsString(self::PRIVATE_WORD, $ownSheet->getBody());
 
         $this->signIn('akela@test.be', 'chief');
         $this->handle(new Request('GET', '/chefs/presences/feuille/' . $this->eventA, [], [], [], []));
         $this->handle(new Request(
             'GET', '/chefs/presences/export', ['section' => (string) $this->sectionA], [], [], []
         ));
+        // Read as stored, without re-encoding: json_encode() would turn an
+        // accent into \u00e8 and pass whatever the journal held. The
+        // sentinel is plain ASCII for the same reason.
         $journal = $this->pdo->query('SELECT description, context FROM event_log')->fetchAll(\PDO::FETCH_ASSOC);
-        $this->assertStringNotContainsString('Mot très privé.', (string) json_encode($journal));
+        $this->assertNotSame([], $journal);
+        foreach ($journal as $row) {
+            $this->assertStringNotContainsString(self::PRIVATE_WORD, (string) $row['description']);
+            $this->assertStringNotContainsString(self::PRIVATE_WORD, (string) $row['context']);
+        }
     }
 
     /**

@@ -66,7 +66,7 @@ final class PresencesProcessingDeclarations implements ProcessingDeclarationProv
                     'Compte qui a excusé ou écrit, et à quel moment',
                 ],
                 'La famille de l\'animé, depuis son compte',
-                ['La famille de l\'animé et les animateurs de la section'],
+                ['La famille de l\'animé, les animateurs de la section et le Staff d\'unité'],
                 [LegalBasis::LegitimateInterest],
                 RetentionRule::described(
                     'Tant que la réunion reste à l\'agenda, et au plus tard avec la fiche du membre.',

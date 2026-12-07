@@ -164,6 +164,16 @@ class PresenceSheetService
     }
 
     /**
+     * The family's excuse as it stands now, for the row a successful
+     * recordStatus() just wrote. Asked only after that write was allowed,
+     * so it answers for an animé of a section this account staffs.
+     */
+    public function familyExcused(int $eventId, int $memberId): bool
+    {
+        return $this->familySides->isExcused($eventId, $memberId);
+    }
+
+    /**
      * Record what the staff wrote beside one animé, keeping the state
      * they are already in — see recordStatus() for why the two never
      * travel together.

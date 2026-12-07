@@ -52,6 +52,16 @@ class FamilySideReader
     }
 
     /**
+     * Whether the family's excuse stands for one animé at one meeting, as
+     * it is NOW — read back after a staff write, so a row the family
+     * changed while the sheet stayed open is repainted from the server.
+     */
+    public function isExcused(int $eventId, int $memberId): bool
+    {
+        return $this->notes->find($eventId, $memberId)->excused ?? false;
+    }
+
+    /**
      * @param array<int, FamilyNote> $notes
      * @return array<int, FamilySide>
      */
