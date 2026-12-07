@@ -12,10 +12,10 @@
         } only %}
 
         {% if interrupted %}
-            <div class="alert alert-warning" role="status">
+            <output class="alert alert-warning d-block">
                 <p class="fw-semibold mb-1">L'import « {{ interrupted.title }} » a été interrompu à {{ interrupted.percent }} %.</p>
                 <p class="mb-0">Reprenez-le : les {{ interrupted.imported }} {{ interrupted.unit }} déjà importés ne seront pas importés deux fois.</p>
-            </div>
+            </output>
         {% endif %}
 
         <div class="card mb-3">

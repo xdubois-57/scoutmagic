@@ -5,7 +5,7 @@
 
 {% block maintenance_content %}
     {% if restore_completed %}
-        <div class="alert alert-success" role="status" id="restore-completed">{{ restore_completed }}</div>
+        <output class="alert alert-success d-block" id="restore-completed">{{ restore_completed }}</output>
     {% endif %}
     {# ————— Sauvegardes récentes —————
 
@@ -90,9 +90,9 @@
                     {# One restore at a time (issue #753). The controller
                        refuses a second one whatever the page says; this
                        only spares sending an archive for nothing. #}
-                    <div class="alert alert-info small" id="restore-backup-active" role="status">
+                    <output class="alert alert-info small d-block" id="restore-backup-active">
                         Une restauration est déjà en attente ou en cours. Attendez sa fin avant d'en lancer une autre.
-                    </div>
+                    </output>
                 {% endif %}
                 <form id="restore-backup-form" method="post" action="/config/maintenance/reset/restore" enctype="multipart/form-data">
                     {{ csrf_field()|raw }}
@@ -177,12 +177,16 @@
                     {# Three stages, each named for what is happening
                        (issue #753): sending the archive — with the share
                        received when it goes as chunks —, checking it, and
-                       only then restoring. maintenance.js sets the text. #}
+                       only then restoring. maintenance.js sets the text.
+                       The bar only draws the share the label already says
+                       (« Envoi de la sauvegarde… 65 % »), so it is hidden
+                       from assistive technology rather than announced as a
+                       second widget with the same number — the same choice
+                       as the quota bar of config/outbound_mail/providers. #}
                     <output class="mt-2 small d-none d-block" id="restore-backup-progress">
                         <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
                         <span id="restore-backup-progress-label">Restauration en cours…</span>
-                        <div class="progress mt-1 d-none" id="restore-backup-upload-bar" role="progressbar"
-                             aria-label="Envoi de la sauvegarde" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                        <div class="progress mt-1 d-none" id="restore-backup-upload-bar" aria-hidden="true">
                             <div class="progress-bar" style="width: 0%;"></div>
                         </div>
                     </output>

@@ -111,6 +111,10 @@
     }
 
     /**
+     * Draws the share on a bar. Only a bar that tells assistive technology
+     * its value (the analysis step's) has that value kept in step; the
+     * others are decoration beside a text that already says it.
+     *
      * @param {HTMLElement|null} bar the .progress element
      * @param {number} percent
      */
@@ -118,7 +122,9 @@
         if (!bar) {
             return;
         }
-        bar.setAttribute('aria-valuenow', String(percent));
+        if (bar.hasAttribute('aria-valuenow')) {
+            bar.setAttribute('aria-valuenow', String(percent));
+        }
         var fill = /** @type {HTMLElement|null} */ (bar.querySelector('.progress-bar'));
         if (fill) {
             fill.style.width = percent + '%';

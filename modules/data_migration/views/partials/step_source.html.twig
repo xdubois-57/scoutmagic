@@ -46,7 +46,9 @@
                     <span id="data-migration-upload-name"></span>
                     <span class="text-body-secondary" id="data-migration-upload-percent"></span>
                 </div>
-                <div class="progress" role="progressbar" aria-label="Envoi du fichier" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="data-migration-upload-bar">
+                {# Decoration: the share sent is the text just above (« envoi 65 % »),
+                   so the bar is not a second widget announcing the same number. #}
+                <div class="progress" aria-hidden="true" id="data-migration-upload-bar">
                     <div class="progress-bar" style="width: 0%"></div>
                 </div>
             </div>

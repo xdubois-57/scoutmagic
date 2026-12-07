@@ -4,14 +4,15 @@
 #}
 {# Step 5: the execution in slices, or its interruption. #}
 {% if step == 'interrupted' %}
-    <div class="alert alert-warning" role="status">
+    <output class="alert alert-warning d-block">
         <p class="fw-semibold mb-1">Import interrompu à {{ report.percent }} %.</p>
         <p class="mb-0">
             {{ report.imported }} {{ importer.unit }} sont déjà importés et ne le seront pas une deuxième fois.
             {% if run.file_expires_at %}Le fichier est conservé jusqu'au {{ run.file_expires_at|datetime_fr }}.{% endif %}
         </p>
-    </div>
-    <div class="progress mb-3" role="progressbar" aria-label="Avancement de l'import" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ report.percent }}">
+    </output>
+    {# Decoration: the alert above says the same share in words. #}
+    <div class="progress mb-3" aria-hidden="true">
         <div class="progress-bar" style="width: {{ report.percent }}%"></div>
     </div>
     <div class="d-flex flex-wrap gap-2 mb-2">
@@ -30,7 +31,8 @@
         <strong>Import en cours</strong>
         <span class="text-body-secondary"><span id="data-migration-done">{{ report.imported + report.present + report.ignored + report.errors }}</span> sur {{ report.total }}</span>
     </div>
-    <div class="progress mb-3" role="progressbar" aria-label="Avancement de l'import" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ report.percent }}" id="data-migration-progress">
+    {# Decoration: « N sur M » just above is the reading the bar draws. #}
+    <div class="progress mb-3" aria-hidden="true" id="data-migration-progress">
         <div class="progress-bar" style="width: {{ report.percent }}%"></div>
     </div>
     <div class="row row-cols-2 row-cols-md-4 g-3 mb-3">

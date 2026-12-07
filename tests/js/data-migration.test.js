@@ -102,4 +102,33 @@ describe('data-migration.js on a page', () => {
         expect(window.ScoutMagicApi.postJson).toHaveBeenCalledWith('/config/migration-donnees/photos/avancer', {});
         expect(counter.textContent).toBe('7');
     });
+
+    // The import's bar is decoration beside « N sur M »: it is drawn, and
+    // gets no value for assistive technology. The analysis bar is the one
+    // that carries its value, and keeps it in step.
+    it('draws the share on the bar, and updates aria-valuenow only where the bar carries one', async () => {
+        const island = {
+            importer: 'photos', step: 'run', state: 'running', max_bytes: 100,
+            urls: { upload: '/config/migration-donnees/photos/depot', advance: '/config/migration-donnees/photos/avancer' },
+        };
+        await boot(island);
+        document.body.insertAdjacentHTML('beforeend',
+            '<div class="progress" aria-hidden="true" id="data-migration-progress"><div class="progress-bar"></div></div>');
+        window.ScoutMagicApi.postJson.mockResolvedValue({ ok: true, status: 200, data: { success: true, state: 'running', percent: 42 } });
+
+        await window.ScoutMagicApi.poll.mock.calls[0][0]();
+        const decorative = document.getElementById('data-migration-progress');
+        expect(decorative.querySelector('.progress-bar').style.width).toBe('42%');
+        expect(decorative.hasAttribute('aria-valuenow')).toBe(false);
+
+        await boot({ ...island, step: 'analyse', state: 'uploaded' });
+        document.body.insertAdjacentHTML('beforeend',
+            '<div class="progress" aria-valuenow="0" id="data-migration-progress"><div class="progress-bar"></div></div>');
+        window.ScoutMagicApi.postJson.mockResolvedValue({ ok: true, status: 200, data: { success: true, state: 'uploaded', percent: 17 } });
+
+        await window.ScoutMagicApi.poll.mock.calls[0][0]();
+        const announced = document.getElementById('data-migration-progress');
+        expect(announced.querySelector('.progress-bar').style.width).toBe('17%');
+        expect(announced.getAttribute('aria-valuenow')).toBe('17');
+    });
 });

@@ -130,7 +130,7 @@
                     <output class="w-100 small d-none" id="backup-password-{{ backup.id }}" aria-live="polite"></output>
                 {% endif %}
                 {% if backup.canDownload %}
-                    <div class="w-100 small text-danger-emphasis d-none" id="backup-vanished-{{ backup.id }}" role="status"></div>
+                    <output class="w-100 small text-danger-emphasis d-none d-block" id="backup-vanished-{{ backup.id }}"></output>
                 {% endif %}
             </li>
         {% endfor %}

@@ -3,10 +3,10 @@
  Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
 #}
 {# Step 6: the report, in the four categories the specification names. #}
-<div class="alert alert-info" role="status">
+<output class="alert alert-info d-block">
     <p class="fw-semibold mb-1">Import terminé le {{ run.finished_at|datetime_fr }}.</p>
     <p class="mb-0">Vous pouvez relancer le même fichier : rien ne sera importé deux fois.</p>
-</div>
+</output>
 
 {% include 'partials/stat_tiles.html.twig' with { tiles: [
     { label: 'Importés', value: report.imported, icon: 'bi-box-arrow-in-down', tone: 'success' },

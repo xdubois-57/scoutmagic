@@ -57,7 +57,7 @@
 </div>
 
 {% if review_reason %}
-<div class="alert alert-info" role="status" id="rgpd-review">
+<output class="alert alert-info d-block" id="rgpd-review">
     <i class="bi bi-info-circle-fill me-2"></i>
     {% if review_reason == 'facts_changed' %}
         <strong>Les faits ont changé depuis l'enregistrement de votre texte.</strong> Un module, un prestataire ou une durée de conservation n'est plus ce qu'il était. Le site ne modifie jamais votre texte : relisez-le face à la notice remplie par le site (« Voir la notice remplie par le site », plus haut), corrigez-le avec « Modifier » si besoin.
@@ -68,7 +68,7 @@
         {{ csrf_field()|raw }}
         <button type="submit" class="btn btn-sm btn-outline-primary">Confirmer la relecture</button>
     </form>
-</div>
+</output>
 {% endif %}
 
 <div class="row g-4 mb-4">
@@ -99,10 +99,10 @@
                 <h2 class="h6 mb-1">Brouillon proposé par l'IA</h2>
                 <p class="small text-body-secondary mb-3">Pas encore publié — {{ draft.words }} mots.</p>
                 {% if draft.words > draft_word_ceiling %}
-                <div class="alert alert-warning small" role="status">
+                <output class="alert alert-warning small d-block">
                     <i class="bi bi-exclamation-triangle-fill me-1"></i>
                     Ce brouillon compte {{ draft.words }} mots, au-delà des {{ draft_word_ceiling|number_format(0, ',', ' ') }} que la notice ne dépasse jamais. Une politique trop longue n'est pas lue : raccourcissez-la, ou demandez un nouveau brouillon plus court.
-                </div>
+                </output>
                 {% endif %}
                 <div class="rich-text border rounded p-3 mb-3">
                     {{ draft.content|raw }}
@@ -148,7 +148,7 @@
             <button type="button" class="btn btn-primary" id="generate-btn">
                 <i class="bi bi-stars"></i> Proposer un brouillon
             </button>
-            <span class="text-body-secondary ms-3" id="generate-status" role="status"></span>
+            <output class="text-body-secondary ms-3" id="generate-status"></output>
         </div>
         {% else %}
         <p class="text-body-secondary mb-0">
