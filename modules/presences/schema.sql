@@ -67,11 +67,17 @@ CREATE TABLE IF NOT EXISTS presences_records (
     CONSTRAINT fk_presences_updated_by FOREIGN KEY (updated_by) REFERENCES user_accounts(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- The short code an evening's sheet is reached by in an animateur's own
--- agenda (IT-05). One row per event, created the first time a feed is
--- read and REUSED for ever after: an agenda refreshes every few hours, so
--- minting a code per read would fill `short_urls` with thousands of rows
--- and change the link in somebody's calendar on every sync.
+-- The short codes an evening is reached by from somebody's own agenda.
+-- One row per (event, kind), created the first time a feed needs it and
+-- REUSED for ever after: an agenda refreshes every few hours, so minting
+-- a code per read would fill `short_urls` with thousands of rows and
+-- change the link in somebody's calendar on every sync.
+--
+-- `kind` says where the code leads: 'sheet' is the attendance sheet, in
+-- an animateur's agenda (IT-05); 'family' is the page where a family
+-- says a child will be absent, in a parent's agenda (#1713, D13). The
+-- column arrived after the table: an installed site's rows were all
+-- sheet links, and the DEFAULT is what makes them read as such.
 --
 -- The code itself lives in core's `short_urls` (which owns the resolution
 -- of /s/{code}); this table only ties one of those codes to one event.
@@ -88,10 +94,15 @@ CREATE TABLE IF NOT EXISTS presences_event_links (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     calendar_event_id INT UNSIGNED NOT NULL,
     short_code VARCHAR(16) NOT NULL,
+    kind ENUM('sheet', 'family') NOT NULL DEFAULT 'sheet',
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    -- One code per event, and the arbiter of the race between two agendas
-    -- refreshing in the same second.
-    UNIQUE INDEX idx_presences_link_event (calendar_event_id),
+    -- One code per (event, kind), and the arbiter of the race between two
+    -- agendas refreshing in the same second. It replaced a UNIQUE index
+    -- on the event alone, `idx_presences_link_event`, under a new name
+    -- because indexes are matched by name only; the old one is dropped
+    -- by `drops.sql`, since left in place it would refuse an evening's
+    -- second code.
+    UNIQUE INDEX idx_presences_link_event_kind (calendar_event_id, kind),
     UNIQUE INDEX idx_presences_link_code (short_code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

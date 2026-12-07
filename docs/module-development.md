@@ -8,7 +8,7 @@ This guide explains how to create a module for ScoutMagic. Modules are self-cont
 modules/my_module/
   module.json          # Manifest (required)
   schema.sql           # Database tables (optional)
-  drops.sql            # Reviewed column/FK/table drops (optional)
+  drops.sql            # Reviewed column/FK/index/table drops (optional)
   src/
     Api/               # Public contract: interfaces + value objects + your
                        # user-facing exception — the ONLY namespace other

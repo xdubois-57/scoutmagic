@@ -364,6 +364,17 @@ class SqlParserTest extends TestCase
         ], $drops);
     }
 
+    public function testParseDropsExtractsAnIndexDrop(): void
+    {
+        $sql = "ALTER TABLE `presences_event_links` DROP INDEX `idx_presences_link_event`;\n"
+            . 'ALTER TABLE badges DROP FOREIGN KEY fk_badges_old;';
+
+        $this->assertSame([
+            ['table' => 'presences_event_links', 'index' => 'idx_presences_link_event'],
+            ['table' => 'badges', 'constraint' => 'fk_badges_old'],
+        ], $this->parser->parseDrops($sql));
+    }
+
     public function testParseDropsIgnoresCommentedOutStatements(): void
     {
         $sql = "-- ALTER TABLE badges DROP COLUMN icon;\nSELECT 1;";

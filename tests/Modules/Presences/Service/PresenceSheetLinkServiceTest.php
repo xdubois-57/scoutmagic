@@ -118,6 +118,23 @@ class PresenceSheetLinkServiceTest extends TestCase
         );
     }
 
+    /**
+     * An evening also has a families' code (#1713, D13), leading to their
+     * page: the sheet link reads and mints its own kind only.
+     */
+    public function testTheSheetLinkNeverTakesTheFamiliesCode(): void
+    {
+        (new PresenceEventLinkRepository($this->pdo))
+            ->rememberCode($this->eventA, 'Fam123', PresenceEventLinkRepository::KIND_FAMILY);
+
+        $link = $this->service->findSheetLink($this->eventA, Role::CHIEF, 'akela@test.be', $this->scoutYearId);
+
+        $this->assertNotNull($link);
+        $this->assertStringEndsNotWith('/s/Fam123', $link->url);
+        $shortUrls = new ShortUrlService(new ShortUrlRepository($this->pdo, $this->encryption));
+        $this->assertSame('/chefs/presences/feuille/' . $this->eventA, $shortUrls->resolve(substr($link->url, -6)));
+    }
+
     public function testTwoEveningsGetTwoDifferentLinks(): void
     {
         $a = $this->service->findSheetLink($this->eventA, Role::CHIEF, 'akela@test.be', $this->scoutYearId);
