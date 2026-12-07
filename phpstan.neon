@@ -29,6 +29,6 @@ parameters:
     - scripts/e2e-support.php
   tmpDir: storage/temp/phpstan
   stubFiles:
-    - stubs/sabre-vobject.stub
+    - tests/phpstan/sabre-vobject.stub
   excludePaths:
     - modules/*/vendor/*
