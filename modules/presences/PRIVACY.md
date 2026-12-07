@@ -37,6 +37,8 @@ Le texte ci-dessous vient de l'ancienne page « Protection des données » par d
 
 **Qui peut les voir** : la famille de l'animé, et les animateurs de la section et chefs d'unité qui voient déjà la feuille de présence. Le pointage du staff l'emporte toujours sur l'excuse de la famille, sans l'effacer ; la remarque du staff, elle, reste invisible pour la famille.
 
+**Ce que la famille voit en retour** : passé le délai pour excuser en ligne, la page « Absences » donne à la famille de quoi prévenir le staff directement — l'adresse e-mail de la section et, quand le trombinoscope désigne un animateur responsable de la section, son numéro de GSM (à défaut, son téléphone). Seuls les comptes liés à un animé de cette section le voient, et seulement pour une réunion dont le délai est passé.
+
 **Base légale** : intérêt légitime (organisation de la réunion et sécurité de l'encadrement).
 
 **Conservation** : comme les présences — avec l'évènement s'il est supprimé du calendrier, et au plus tard avec la fiche du membre. Une copie des données remet l'excuse et le mot en entier : c'est la parole de la famille. L'effacement d'un animé supprime toutes les excuses et tous les mots qui le concernent. L'effacement du seul compte qui les a écrits garde l'excuse et le mot (ils concernent l'enfant), et n'en retire que l'auteur.

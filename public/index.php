@@ -8502,6 +8502,67 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
             $journalService
         )
     );
+
+    // The families' side (#1713): « Absences », where a parent excuses a
+    // child and leaves a word for the staff. The deadlines are the
+    // module's settings, read once per request (FamilyAbsenceRules).
+    $presenceFamilyAbsenceService = new \Modules\Presences\Family\FamilyAbsenceService(
+        $memberService,
+        $sectionService,
+        $calendarSectionEventLookupForOthers,
+        $presenceFamilyNoteRepository,
+        \Modules\Presences\Family\FamilyAbsenceRules::fromSettings($settingService),
+        $journalService
+    );
+    $frontController->registerController(
+        \Modules\Presences\Controller\FamilyAbsencesController::class,
+        new \Modules\Presences\Controller\FamilyAbsencesController(
+            $twig,
+            $presenceFamilyAbsenceService,
+            // The responsable hook resolves at construction: trombinoscope's
+            // block, which registers it, runs before this one.
+            new \Modules\Presences\Family\FamilyAbsencePageService(
+                $presenceFamilyAbsenceService,
+                $calendarSectionEventLookupForOthers,
+                $sectionService,
+                $userAccountRepo,
+                $moduleHooks->getOptional(\Core\Module\SectionResponsableProvider::class)
+            ),
+            $scoutYearResolver
+        )
+    );
+
+    // Menu hook (Core\Module\MenuEntryProvider, §7.4): « Absences » in
+    // Espace membres › Activités, only for an account linked to an animé
+    // (D1). Same rebuild-and-re-derive dance as the banner block; see
+    // Core\View\DynamicMenuRegistrar for why it cannot happen earlier.
+    $presenceFamilyMenuEntries = $dynamicMenuRegistrar->register(
+        $menuBuilder,
+        [new \Modules\Presences\Menu\FamilyAbsenceMenuHookService(
+            $presenceFamilyAbsenceService,
+            // The year the page itself asks in: who is « a parent » is an
+            // access question, never the previewed year's.
+            $scoutYearResolver->getAuthorizationYear()->id
+        )],
+        AuthSession::isAuthenticated() ? AuthSession::getEmail() : null
+    );
+    if ($presenceFamilyMenuEntries !== []) {
+        $menus = $menuBuilder->build();
+        $twig->addGlobal('menus', $menus);
+
+        $presenceFamilyMenuActive = $dynamicMenuRegistrar->resolveActive(
+            $presenceFamilyMenuEntries,
+            $currentPath,
+            $activeMenuId,
+            $activePageUrl,
+            $bestMatchLength
+        );
+        $activeMenuId = $presenceFamilyMenuActive['menuId'];
+        $activePageUrl = $presenceFamilyMenuActive['pageUrl'];
+        $bestMatchLength = $presenceFamilyMenuActive['matchLength'];
+        $twig->addGlobal('active_menu_id', $activeMenuId);
+        $twig->addGlobal('active_page_url', $activePageUrl);
+    }
 }
 
 if ($isEnabled('sos_staff')) {
