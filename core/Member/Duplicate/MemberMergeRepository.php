@@ -51,6 +51,10 @@ class MemberMergeRepository
         // The chef d'unité's notes (issue #1462): a vigilance note written
         // on the absorbed identity used to vanish from the kept one.
         'member_notes' => 'member_id',
+        // A data-subject request about the absorbed identity is about the
+        // kept one (chantier RGPD, IT-10): the copy and the erasure of
+        // IT-11 start from the member it points at.
+        'privacy_requests' => 'subject_member_id',
     ];
 
     /**

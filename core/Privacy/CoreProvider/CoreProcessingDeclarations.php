@@ -14,6 +14,7 @@ use Core\Privacy\ProcessingDeclaration;
 use Core\Privacy\ProcessingDeclarationProvider;
 use Core\Privacy\PrivacyPolicyService;
 use Core\Privacy\PrivacyProviderRegistry;
+use Core\Privacy\Request\PrivacyRequest;
 use Core\Privacy\RetentionRule;
 use Core\Privacy\RetentionUnit;
 
@@ -230,6 +231,28 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                         . 'automatiquement. La date de la revue annuelle et le compte qui l\'a confirmée sont '
                         . 'remplacés par ceux de la revue suivante.',
                     false
+                )
+            ),
+            // docs/privacy/core.md section 2.17: the requests a person made
+            // to exercise a right (IT-10), kept as the proof the unit
+            // answered, then erased by the retention purge.
+            new ProcessingDeclaration(
+                'privacy_requests',
+                'Demandes d\'exercice des droits',
+                'Suivre les demandes d\'accès, de rectification, d\'effacement, d\'opposition, de limitation ou '
+                    . 'de portabilité reçues par l\'unité, respecter leur délai de réponse et pouvoir prouver '
+                    . 'qu\'elles ont été traitées.',
+                [DataSubjectCategory::Member, DataSubjectCategory::AccountHolder, DataSubjectCategory::ThirdParty],
+                ['Personne concernée et demandeur, s\'il est une autre personne',
+                    'Type, contenu, dates et statut de la demande, notes de suivi'],
+                'La personne qui fait la demande, par e-mail, courrier ou de vive voix',
+                ['Les superadministrateurs du site'],
+                [LegalBasis::LegalObligation],
+                RetentionRule::fixed(
+                    PrivacyRequest::RETENTION_YEARS,
+                    RetentionUnit::Years,
+                    '{duration} après la clôture de la demande ; une demande en cours est gardée jusqu\'à sa '
+                        . 'clôture.'
                 )
             ),
         ];

@@ -10,10 +10,9 @@
 
   A tab is added with the iteration that delivers its page — « Politique »
   at IT-07, « Registre » at IT-08, « Revue » at IT-09, « Demandes » at
-  IT-10 —, never before,
-  since a tab pointing at a page that does not exist yet is a 404 one click
-  away. Every page of the rail is `superadmin`. The rail picks the longest
-  matching address, so /config/rgpd/registre selects « Registre », never
+  IT-10 —, never before, since a tab pointing at a page that does not
+  exist yet is a 404 one click away. Every page of the rail is
+  `superadmin`. The rail picks the longest matching address, so /config/rgpd/registre selects « Registre », never
   also « Politique ».
 #}
 {% include 'partials/page_picker.html.twig' with {
@@ -22,6 +21,7 @@
         {'url': '/config/rgpd', 'label': 'Politique'},
         {'url': '/config/rgpd/registre', 'label': 'Registre'},
         {'url': '/config/rgpd/revue', 'label': 'Revue'},
+        {'url': '/config/rgpd/demandes', 'label': 'Demandes'},
     ],
     current_path: current_path,
     match_prefix: true,

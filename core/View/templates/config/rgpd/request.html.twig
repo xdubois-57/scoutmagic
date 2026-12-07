@@ -1,0 +1,217 @@
+{% extends "base.html.twig" %}
+
+{#
+  Configuration › RGPD › Demandes › one request (chantier RGPD #1672,
+  IT-10): who it is about, its deadline, its follow-up form and its notes.
+
+  The follow-up form posts the revision this page showed. A save the
+  service refuses re-renders this page with status 422: on what was typed
+  for an invalid value, or — when the request changed meanwhile — on the
+  request as it now stands, with what was typed shown beside it to be
+  copied, never saved over the newer state.
+#}
+
+{% block title %}Demande RGPD — {{ site_name }}{% endblock %}
+
+{% block content %}
+{% include 'partials/page_header.html.twig' with { title: 'Configuration RGPD' } only %}
+
+{% include 'config/rgpd/_nav.html.twig' %}
+
+<p><a href="/config/rgpd/demandes"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Toutes les demandes</a></p>
+
+<div class="card mb-4" id="rgpd-request-summary">
+    <div class="card-body">
+        <h2 class="h5 mb-3">
+            {{ privacy_request.type ? privacy_request.type.label : 'Type inconnu' }} —
+            {{ privacy_request.subjectLabel ?: 'Demande n° ' ~ privacy_request.id }}
+        </h2>
+        <dl class="row mb-0">
+            <dt class="col-sm-4">Personne concernée</dt>
+            <dd class="col-sm-8">
+                {{ privacy_request.subjectKind ? privacy_request.subjectKind.label : 'Inconnue' }} :
+                {{ privacy_request.subjectLabel ?: '—' }}
+                {% if member_page %} — <a href="{{ member_page }}">fiche du membre</a>{% endif %}
+            </dd>
+            {% if privacy_request.requester %}
+                <dt class="col-sm-4">Demandeur</dt>
+                <dd class="col-sm-8">{{ privacy_request.requester|nl2br }}</dd>
+            {% endif %}
+            <dt class="col-sm-4">Statut</dt>
+            <dd class="col-sm-8">
+                {{ privacy_request.status ? privacy_request.status.label : 'Statut inconnu' }}
+                {% if privacy_request.closedAt %}(clôturée le {{ privacy_request.closedAt|french_date }}){% endif %}
+            </dd>
+            <dt class="col-sm-4">Reçue le</dt>
+            <dd class="col-sm-8">{{ privacy_request.receivedOn|french_date }}</dd>
+            <dt class="col-sm-4">Échéance</dt>
+            <dd class="col-sm-8" id="rgpd-request-due">
+                {{ privacy_request.dueOn|french_date }}
+                {% if privacy_request.extensionNotifiedOn %}
+                    (prolongée de {{ extension_months }} mois, personne prévenue le {{ privacy_request.extensionNotifiedOn|french_date }} ;
+                    échéance initiale le {{ privacy_request.initialDeadline|french_date }})
+                {% endif %}
+                {% if privacy_request.isOpen %}
+                    {% if privacy_request.isOverdue(today) %}
+                        <span class="badge text-bg-danger">En retard</span>
+                    {% elseif privacy_request.isApproaching(today) %}
+                        <span class="badge text-bg-warning">Échéance proche</span>
+                    {% endif %}
+                {% endif %}
+            </dd>
+            {% if privacy_request.details %}
+                <dt class="col-sm-4">Contenu de la demande</dt>
+                <dd class="col-sm-8">{{ privacy_request.details|nl2br }}</dd>
+            {% endif %}
+        </dl>
+    </div>
+</div>
+
+{% if privacy_request.isRectification %}
+<div class="alert alert-info" role="status" id="rgpd-request-rectification">
+    <i class="bi bi-info-circle-fill me-2" aria-hidden="true"></i>
+    Une rectification se fait dans les écrans habituels du site
+    {%- if member_page %} (par exemple la <a href="{{ member_page }}">fiche du membre</a>){% endif %},
+    et dans Desk pour ce qui vient de la fédération : le site reprend ensuite la donnée corrigée.
+    Notez ici ce qui a été corrigé, puis passez la demande à « Traitée ».
+</div>
+{% endif %}
+
+{% set follow_up_refused = refused and refused.form == 'follow_up' %}
+{% set typed = follow_up_refused and not refused.stale ? refused.values : {} %}
+
+<div class="card mb-4" id="rgpd-request-follow-up">
+    <div class="card-body">
+        <h2 class="h6 mb-3">Suivi</h2>
+        {% if follow_up_refused %}
+            <div class="alert alert-danger" role="alert" id="rgpd-request-refused">{{ refused.error }}</div>
+        {% endif %}
+        {% if follow_up_refused and refused.stale %}
+            <div class="border rounded p-3 mb-3" id="rgpd-request-stale-values">
+                <p class="mb-2">Ce que vous aviez saisi (non enregistré) :</p>
+                <dl class="row small mb-0">
+                    {% for status in statuses %}
+                        {% if status.value == refused.values.status %}
+                            <dt class="col-sm-4">Statut</dt><dd class="col-sm-8">{{ status.label }}</dd>
+                        {% endif %}
+                    {% endfor %}
+                    {% if refused.values.received_on %}
+                        <dt class="col-sm-4">Date de réception</dt><dd class="col-sm-8">{{ refused.values.received_on }}</dd>
+                    {% endif %}
+                    {% if refused.values.extension_notified_on %}
+                        <dt class="col-sm-4">Prolongation annoncée le</dt><dd class="col-sm-8">{{ refused.values.extension_notified_on }}</dd>
+                    {% endif %}
+                    {% for key, label in text_fields %}
+                        {% if refused.values[key] %}
+                            <dt class="col-sm-4">{{ label }}</dt><dd class="col-sm-8">{{ refused.values[key]|nl2br }}</dd>
+                        {% endif %}
+                    {% endfor %}
+                </dl>
+            </div>
+        {% endif %}
+        <form method="post" action="/config/rgpd/demandes/suivi">
+            {{ csrf_field()|raw }}
+            <input type="hidden" name="id" value="{{ privacy_request.id }}">
+            <input type="hidden" name="revision" value="{{ revision }}">
+
+            {% include 'partials/form_field.html.twig' with {
+                field_id: 'rgpd-request-status',
+                field_name: 'status',
+                label: 'Statut',
+                type: 'select',
+                value: typed.status ?? (privacy_request.status ? privacy_request.status.value : ''),
+                required: true,
+                options: statuses|map(s => {value: s.value, label: s.label}),
+            } only %}
+
+            {% include 'partials/form_field.html.twig' with {
+                field_id: 'rgpd-request-type',
+                field_name: 'type',
+                label: 'Type de demande',
+                type: 'select',
+                value: typed.type ?? (privacy_request.type ? privacy_request.type.value : ''),
+                required: true,
+                options: types|map(t => {value: t.value, label: t.label ~ ' (' ~ t.article ~ ')'}),
+            } only %}
+
+            {% include 'partials/form_field.html.twig' with {
+                field_id: 'rgpd-request-received-on',
+                field_name: 'received_on',
+                label: 'Date de réception',
+                type: 'date',
+                value: typed.received_on ?? privacy_request.receivedOn|iso_date,
+                required: true,
+            } only %}
+
+            {% include 'partials/form_field.html.twig' with {
+                field_id: 'rgpd-request-extension',
+                field_name: 'extension_notified_on',
+                label: 'Prolongation annoncée le',
+                type: 'date',
+                value: typed.extension_notified_on ?? (privacy_request.extensionNotifiedOn ? privacy_request.extensionNotifiedOn|iso_date : ''),
+                help: 'L\'échéance passe à ' ~ (extension_months + 1) ~ ' mois après la réception. La personne doit avoir été prévenue, avec les raisons, avant l\'échéance initiale (' ~ privacy_request.initialDeadline|french_date ~ ').',
+            } only %}
+
+            {% include 'partials/form_field.html.twig' with {
+                field_id: 'rgpd-request-requester',
+                field_name: 'requester',
+                label: text_fields.requester,
+                type: 'textarea',
+                rows: 2,
+                value: typed.requester ?? privacy_request.requester,
+                maxlength: requester_max_length,
+            } only %}
+
+            {% include 'partials/form_field.html.twig' with {
+                field_id: 'rgpd-request-details',
+                field_name: 'details',
+                label: text_fields.details,
+                type: 'textarea',
+                rows: 4,
+                value: typed.details ?? privacy_request.details,
+                maxlength: text_max_length,
+            } only %}
+
+            <button type="submit" class="btn btn-primary">Enregistrer le suivi</button>
+        </form>
+    </div>
+</div>
+
+<div class="card mb-4" id="rgpd-request-notes">
+    <div class="card-body">
+        <h2 class="h6 mb-3">Notes de suivi</h2>
+        {% if notes is empty %}
+            {% include 'partials/empty_state.html.twig' with { message: 'Aucune note pour le moment.', compact: true } only %}
+        {% else %}
+            <ul class="list-unstyled">
+                {% for note in notes %}
+                    <li class="mb-3">
+                        <div class="small text-body-secondary">{{ note.createdAt|french_date }} à {{ note.createdAt|time_fr }}</div>
+                        <div>{{ note.text|nl2br }}</div>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+        {% set note_refused = refused and refused.form == 'note' %}
+        {% if note_refused %}
+            <div class="alert alert-danger" role="alert" id="rgpd-request-note-refused">{{ refused.error }}</div>
+        {% endif %}
+        <form method="post" action="/config/rgpd/demandes/note">
+            {{ csrf_field()|raw }}
+            <input type="hidden" name="id" value="{{ privacy_request.id }}">
+            {% include 'partials/form_field.html.twig' with {
+                field_id: 'rgpd-request-note',
+                field_name: 'note',
+                label: 'Nouvelle note',
+                type: 'textarea',
+                rows: 3,
+                value: note_refused ? refused.values.note : '',
+                required: true,
+                maxlength: text_max_length,
+                help: 'Une note ne se modifie ni ne s\'efface : elle garde la trace du suivi.',
+            } only %}
+            <button type="submit" class="btn btn-outline-primary">Ajouter la note</button>
+        </form>
+    </div>
+</div>
+{% endblock %}

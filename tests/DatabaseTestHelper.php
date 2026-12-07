@@ -753,6 +753,38 @@ class DatabaseTestHelper
             FOREIGN KEY (policy_version) REFERENCES privacy_policy_versions(version)
         )');
 
+        // RGPD (chantier #1672, IT-10): the data-subject requests. Here
+        // because a member merge repoints `subject_member_id`
+        // (MemberMergeRepository::MEMBER_REFERENCES); their own tests run
+        // on the production engine.
+        $pdo->exec('CREATE TABLE privacy_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            request_type TEXT NOT NULL,
+            status TEXT NOT NULL,
+            subject_kind TEXT NOT NULL,
+            subject_member_id INTEGER NULL,
+            subject_user_account_id INTEGER NULL,
+            subject_email_blind_index TEXT NULL,
+            subject_label_encrypted BLOB NOT NULL,
+            requester_encrypted BLOB NULL,
+            details_encrypted BLOB NULL,
+            received_on TEXT NOT NULL,
+            extension_notified_on TEXT NULL,
+            closed_at TEXT NULL,
+            revision INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (subject_member_id) REFERENCES members(id) ON DELETE SET NULL,
+            FOREIGN KEY (subject_user_account_id) REFERENCES user_accounts(id) ON DELETE SET NULL
+        )');
+        $pdo->exec('CREATE TABLE privacy_request_notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            request_id INTEGER NOT NULL,
+            note_encrypted BLOB NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (request_id) REFERENCES privacy_requests(id) ON DELETE CASCADE
+        )');
+
         $pdo->exec('CREATE TABLE scheduled_actions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             module_id TEXT NOT NULL,

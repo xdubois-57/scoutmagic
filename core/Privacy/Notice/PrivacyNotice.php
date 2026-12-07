@@ -98,6 +98,7 @@ final class PrivacyNotice
         ['Liens de connexion', PrivacyProviderRegistry::CORE_MODULE_ID, 'sign_in'],
         ['Sauvegardes', PrivacyProviderRegistry::CORE_MODULE_ID, 'backups'],
         ['Prises de connaissance de cette politique', PrivacyProviderRegistry::CORE_MODULE_ID, 'privacy_policy'],
+        ['Vos demandes d\'exercice de vos droits', PrivacyProviderRegistry::CORE_MODULE_ID, 'privacy_requests'],
     ];
 
     /** @var \Closure(string, ProcessingDeclaration): string */
