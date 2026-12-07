@@ -125,14 +125,23 @@ describe('data-migration.js on a page', () => {
             '<p id="data-migration-analyse-label"></p>'
             + '<div class="progress" aria-hidden="true" id="data-migration-progress"><div class="progress-bar"></div></div>');
         window.ScoutMagicApi.postJson.mockResolvedValue({
-            ok: true, status: 200, data: { success: true, state: 'uploaded', phase: 'analyse', analysed: 12, percent: 17 },
+            ok: true, status: 200, data: { success: true, state: 'uploaded', phase: 'verify', analysed: 0, percent: 17 },
         });
 
         await window.ScoutMagicApi.poll.mock.calls[0][0]();
         const analysis = document.getElementById('data-migration-progress');
         expect(analysis.querySelector('.progress-bar').style.width).toBe('17%');
         expect(analysis.hasAttribute('aria-valuenow')).toBe(false);
-        expect(document.getElementById('data-migration-analyse-label').textContent)
-            .toBe('Analyse des éléments : 12 lus. — 17 %');
+        const label = document.getElementById('data-migration-analyse-label');
+        expect(label.textContent).toBe('Vérification du contenu de l\'archive… — 17 %');
+
+        // Once the archive is verified the server sends no percentage: the
+        // label gives the count alone, and the bar does not keep 17 %.
+        window.ScoutMagicApi.postJson.mockResolvedValue({
+            ok: true, status: 200, data: { success: true, state: 'uploaded', phase: 'analyse', analysed: 12, percent: null },
+        });
+        await window.ScoutMagicApi.poll.mock.calls[0][0]();
+        expect(label.textContent).toBe('Analyse des éléments : 12 lus.');
+        expect(analysis.querySelector('.progress-bar').style.width).toBe('100%');
     });
 });

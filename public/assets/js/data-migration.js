@@ -265,6 +265,11 @@
         var bar = document.getElementById('data-migration-progress');
         if (typeof data.percent === 'number') {
             setBar(bar, data.percent);
+        } else if (data.state === 'uploaded' && data.phase !== 'verify') {
+            // The analysis has no share to draw — only a count, said in the
+            // label. The bar goes back to full, as the server renders it,
+            // rather than keep the verification's last figure.
+            setBar(bar, 100);
         }
         var label = document.getElementById('data-migration-analyse-label');
         if (label) {
