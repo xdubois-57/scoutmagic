@@ -294,7 +294,7 @@ class BadgeService
         foreach ($usage?->badgeIdsInUse() ?? [] as $badgeId) {
             // An assignment is the older and more concrete reason, so it
             // keeps the message when a badge is both.
-            $reasons[$badgeId] ??= 'Ce badge est ' . $usage?->describeBadgeUsage()
+            $reasons[$badgeId] ??= 'Ce badge est ' . $usage->describeBadgeUsage()
                 . ' — désactivez-le au lieu de le supprimer.';
         }
 

@@ -47,13 +47,15 @@ class RecipientFirstSmtp extends SMTP
      * A new transaction: nobody has been refused in it yet.
      *
      * @param string $from
+     * @param string $ret   DSN RET parameter, passed on untouched
+     * @param string $envid DSN ENVID parameter, passed on untouched
      * @return bool
      */
-    public function mail($from)
+    public function mail($from, $ret = '', $envid = '')
     {
         $this->recipientRefused = false;
 
-        return $this->openTransaction((string) $from);
+        return $this->openTransaction((string) $from, (string) $ret, (string) $envid);
     }
 
     /**
@@ -80,9 +82,9 @@ class RecipientFirstSmtp extends SMTP
     }
 
     /** `MAIL FROM`, as PHPMailer's own session sends it. */
-    protected function openTransaction(string $from): bool
+    protected function openTransaction(string $from, string $ret = '', string $envid = ''): bool
     {
-        return parent::mail($from);
+        return parent::mail($from, $ret, $envid);
     }
 
     /** `RCPT TO`, as PHPMailer's own session sends it. */

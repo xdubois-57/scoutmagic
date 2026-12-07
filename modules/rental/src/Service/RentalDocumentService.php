@@ -557,7 +557,7 @@ class RentalDocumentService
                 $lastBilled ??= $document;
             }
         }
-        if ($original === null || $lastBilled === null || $lastBilled->settlementId === $latest->id
+        if ($original === null || $lastBilled->settlementId === $latest->id
             || $this->documentRepository->hasSupplementForSettlement($booking->id, $latest->id)
         ) {
             return null;

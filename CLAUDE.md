@@ -39,6 +39,15 @@ reaches an agent. `AGENTS.md` § "Fix the backlog" has the rules and
 `docs/backlog-automation.md` the setup, including how to start, see and stop the
 watch.
 
+## Preparing and cutting a release
+
+Two instructions, two different jobs. **« Prepare the release »** makes every
+release gate green — findings fixed, dependencies updated, the pull requests
+merged, a `gates_only` rehearsal green as the proof — and stops there.
+**« Release now »** bumps `VERSION` through a pull request, writes the notes,
+dispatches `release-cut.yml` and follows it to the published Release. Neither
+implies the other. `AGENTS.md` § The two release instructions has the rules.
+
 ## This container
 
 In a Claude Code **remote** session, the `SessionStart` hook has already
