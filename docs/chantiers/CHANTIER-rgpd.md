@@ -1149,6 +1149,7 @@ lui-même est l'obligation légale.
 ### Journal
 
 - `core` / `privacy_register_complement_saved` (`module_id`, `processing_key`, `fields`),
+  `privacy_register_complement_removed` (mêmes clés, quand le complément est vidé de tous ses champs),
   `privacy_register_processing_created` et `privacy_register_processing_updated` (`processing_id`,
   `fields`), `privacy_register_processing_deleted` (`processing_id`), `privacy_register_exported`
   (`format` : `xlsx` ou `pdf`, `complete`).

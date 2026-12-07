@@ -23,11 +23,13 @@ final class RegisterChange
     /**
      * @param list<string> $fields
      * @param int|null $processingId the unit's processing written, or null for a complement
+     * @param bool $removed a complement emptied of every field, hence deleted
      */
     public function __construct(
         public readonly array $fields,
         public readonly ?int $processingId = null,
-        public readonly bool $created = false
+        public readonly bool $created = false,
+        public readonly bool $removed = false
     ) {
     }
 

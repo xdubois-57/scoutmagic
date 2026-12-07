@@ -144,9 +144,10 @@ class PrivacyRegisterService
 
             if ($complement->isEmpty()) {
                 $this->complements->delete($complement->moduleId, $complement->processingKey);
-            } else {
-                $this->complements->save($complement, $at);
+
+                return new RegisterChange($changed, null, false, true);
             }
+            $this->complements->save($complement, $at);
 
             return new RegisterChange($changed);
         });

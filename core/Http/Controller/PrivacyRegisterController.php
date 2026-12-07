@@ -126,13 +126,18 @@ class PrivacyRegisterController extends AbstractController
         [$moduleId, $processingKey] = explode('/', $reference, 2);
         $this->journal->log(
             'core',
-            'privacy_register_complement_saved',
+            $change->removed ? 'privacy_register_complement_removed' : 'privacy_register_complement_saved',
             'info',
-            'Complément de l\'unité à un traitement du registre RGPD enregistré',
+            $change->removed
+                ? 'Complément de l\'unité à un traitement du registre RGPD retiré'
+                : 'Complément de l\'unité à un traitement du registre RGPD enregistré',
             ['module_id' => $moduleId, 'processing_key' => $processingKey, 'fields' => $change->fields],
             AuthSession::getUserAccountId()
         );
-        FlashMessage::set('success', 'Complément enregistré dans le registre.');
+        FlashMessage::set(
+            'success',
+            $change->removed ? 'Complément retiré du registre.' : 'Complément enregistré dans le registre.'
+        );
 
         return $this->redirect(self::PATH);
     }

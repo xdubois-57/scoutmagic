@@ -133,6 +133,38 @@ final class PrivacyRegisterControllerOnMysqlTest extends TestCase
         $this->assertStringContainsString('Exporter en Excel', $body);
     }
 
+    /**
+     * Emptying every field is how the page says to remove a complement: the
+     * journal and the message call it a removal, not a save.
+     */
+    public function testAComplementEmptiedIsJournaledAndAnnouncedAsRemoved(): void
+    {
+        $this->controller->saveComplement($this->form('/config/rgpd/registre/complement', [
+            'processing' => 'core/member_records',
+            'notes' => 'Classeur',
+        ]), []);
+        FlashMessage::get();
+        $this->controller->saveComplement($this->form('/config/rgpd/registre/complement', [
+            'processing' => 'core/member_records',
+            'notes' => '',
+        ]), []);
+
+        $lines = $this->pdo->query(
+            "SELECT event_type, description, context FROM event_log WHERE event_type LIKE 'privacy_register_%' ORDER BY id"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertSame(
+            ['privacy_register_complement_saved', 'privacy_register_complement_removed'],
+            array_column($lines, 'event_type')
+        );
+        $this->assertStringContainsString('retiré', (string) $lines[1]['description']);
+        $this->assertEquals(
+            ['module_id' => 'core', 'processing_key' => 'member_records', 'fields' => ['notes']],
+            json_decode((string) $lines[1]['context'], true)
+        );
+        $this->assertStringContainsString('retiré', json_encode(FlashMessage::get(), JSON_UNESCAPED_UNICODE) ?: '');
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_register_complements')->fetchColumn());
+    }
+
     public function testASaveIsJournaledByFieldKeysNeverByItsText(): void
     {
         $this->controller->saveComplement($this->form('/config/rgpd/registre/complement', [
