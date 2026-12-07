@@ -52,6 +52,10 @@ declare(strict_types=1);
  *                              an account's login, each with an address
  *                              of their own, and print them as JSON — see
  *                              e2eSeedSharedAddressSiblings().
+ *   defer-auto-backup          Move the pending automatic backup a day
+ *                              ahead, so the next scheduler pass does not
+ *                              spend minutes archiving the instance; see
+ *                              e2eDeferAutoBackup().
  *   relax-human-check          Lift the public-form rate limit and form
  *                              lifetime on the instance — scripts/dast.sh,
  *                              active profiles only; see e2eRelaxHumanCheck().
@@ -142,6 +146,12 @@ function e2eSupportMain(array $argv): void
                 exit(1);
             }
             exit(e2eRunScheduler($instanceDir));
+
+        case 'defer-auto-backup':
+            require_once $repoRoot . '/vendor/autoload.php';
+            e2eApplyApplicationClock();
+            echo e2eDeferAutoBackup(), "\n";
+            exit(0);
 
         case 'fees-invoice-fixture':
         case 'fees-household-fixture':
@@ -2141,6 +2151,40 @@ function e2eHumanCheckMinDelaySeconds(string $instanceDir): int
  * which is why the caller runs this after the server first answers. Both are
  * written as one decision (setManyInternal()).
  */
+/**
+ * Moves the pending `core`/`auto_backup` row a day ahead and answers how
+ * many rows it moved.
+ *
+ * public/index.php seeds that chain due at once, so the first scheduler
+ * pass of a fresh instance archives the whole instance — vendor/ included,
+ * through the instance's symlink — and holds the cron lock for minutes. A
+ * scenario that needs one ordinary task run (a copy of a person's data,
+ * tests/e2e/specs/rgpd-request-answer.spec.js) would wait that out on
+ * every run, or meet a pass that outlives runScheduler()'s own limit.
+ *
+ * Only the date of the one pending row moves: the chain stays armed, the
+ * frequency setting is not touched, and the backup is exercised where it
+ * is the subject (tests/e2e/specs/maintenance-backup.spec.js, which starts
+ * its own). A wall-clock string, as SchedulerService writes it.
+ */
+function e2eDeferAutoBackup(): int
+{
+    $config = e2eDatabaseConfig();
+    $pdo = new PDO(
+        sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $config['host'], $config['port'], $config['name']),
+        $config['user'],
+        $config['password'],
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+    );
+    $statement = $pdo->prepare(
+        "UPDATE scheduled_actions SET run_at = ?
+         WHERE module_id = 'core' AND task_key = 'auto_backup' AND status = 'pending'"
+    );
+    $statement->execute([(new DateTimeImmutable('+1 day'))->format('Y-m-d H:i:s')]);
+
+    return $statement->rowCount();
+}
+
 function e2eRelaxHumanCheck(): void
 {
     $config = e2eDatabaseConfig();

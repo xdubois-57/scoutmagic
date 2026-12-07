@@ -53,3 +53,22 @@ export async function runScheduler() {
         throw new Error(`the scheduler run failed:\n${details || error.message}`);
     }
 }
+
+/**
+ * Moves the instance's pending automatic backup a day ahead
+ * (scripts/e2e-support.php defer-auto-backup), so that the next
+ * runScheduler() runs the task a scenario queued instead of first
+ * archiving the whole instance for minutes. The chain stays armed and no
+ * setting changes; the backup is tested where it is the subject.
+ *
+ * @returns {Promise<number>} the rows moved (0 when none was pending)
+ */
+export async function deferAutoBackup() {
+    const { stdout } = await execFileAsync(
+        'php',
+        [path.join(REPO_ROOT, 'scripts/e2e-support.php'), 'defer-auto-backup'],
+        { timeout: 30_000 },
+    );
+
+    return Number(stdout.trim());
+}

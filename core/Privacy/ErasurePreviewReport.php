@@ -56,4 +56,29 @@ final class ErasurePreviewReport
 
         return $total;
     }
+
+    /**
+     * What an erasure of this report would do, line by line — `module/key`
+     * => `action:count` —, sorted: two reports with the same fingerprint
+     * erase the same rows the same way. What
+     * {@see PrivacyOrchestrator::erase()} compares an approved preview
+     * with, and what a confirmation form carries (IT-11).
+     *
+     * @return array<string, string>
+     */
+    public function fingerprint(): array
+    {
+        $lines = [];
+        foreach ($this->modules as $module) {
+            foreach ($module->preview->lines as $line) {
+                if ($line->isNothing()) {
+                    continue;
+                }
+                $lines[$module->moduleId . '/' . $line->key] = $line->action->value . ':' . ($line->count ?? '?');
+            }
+        }
+        ksort($lines);
+
+        return $lines;
+    }
 }

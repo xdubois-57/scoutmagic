@@ -94,7 +94,12 @@ final class CorePersonalDataOnMysqlTest extends TestCase
         $this->assertSame(['members/photos/lea.jpg'], array_map(static fn($f) => $f->relativePath, $export->files));
     }
 
-    public function testTheExportSaysTheStaffNotesExistWithTheirDatesButNeverTheirText(): void
+    /**
+     * Chantier RGPD IT-11, « Décidé » : the internal notes on a member are
+     * not excluded by default from an access request. The copy gives their
+     * text and dates — for the superadmin's review — never their author.
+     */
+    public function testTheExportGivesTheStaffNotesWithTheirTextAndDatesButNotTheirAuthor(): void
     {
         $member = $this->member('DESK-1', 'Dupont', 'Léa', '2014-03-02', null);
         $this->note($member, 'Allergique aux arachides');
@@ -103,6 +108,11 @@ final class CorePersonalDataOnMysqlTest extends TestCase
             "UPDATE member_notes SET created_at = '2026-10-01 09:00:00', updated_at = '2026-10-03 18:30:00'
              WHERE member_id = ? ORDER BY id LIMIT 1"
         )->execute([$member]);
+        $this->pdo->prepare(
+            "UPDATE member_notes SET created_at = '2026-10-05 09:00:00' WHERE member_id = ? AND updated_at IS NULL"
+        )->execute([$member]);
+        $other = $this->member('DESK-2', 'Martin', 'Tom', '2013-01-01', null);
+        $this->note($other, 'Note sur Tom');
 
         $export = $this->provider()->export(new PrivacySubject([$member]));
 
@@ -114,13 +124,29 @@ final class CorePersonalDataOnMysqlTest extends TestCase
         }
         $this->assertNotNull($notes);
         $this->assertCount(2, $notes->records);
+        $this->assertSame('Allergique aux arachides', $notes->records[0]['Note']);
         $this->assertSame('2026-10-01 09:00:00', $notes->records[0]['Écrite le']);
         $this->assertSame('2026-10-03 18:30:00', $notes->records[0]['Modifiée le']);
-        $this->assertStringContainsString('Nombre de notes : 2.', (string) $notes->note);
-        $this->assertStringContainsString('n\'est pas joint à cette copie', (string) $notes->note);
+        $this->assertSame('Parents séparés, prévenir les deux', $notes->records[1]['Note']);
+        $this->assertSame(['Note', 'Écrite le', 'Modifiée le'], array_keys($notes->records[0]), 'Never the author.');
         $copy = json_encode([$export->blocks, $export->files], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-        $this->assertStringNotContainsString('arachides', $copy);
-        $this->assertStringNotContainsString('séparés', $copy);
+        $this->assertStringNotContainsString('Note sur Tom', $copy, 'Another member\'s note is not hers.');
+    }
+
+    public function testANoteThatNoLongerDecryptsIsSaidUnreadableRatherThanFailingTheCopy(): void
+    {
+        $member = $this->member('DESK-1', 'Dupont', 'Léa', '2014-03-02', null);
+        $this->pdo->prepare('INSERT INTO member_notes (member_id, body) VALUES (?, ?)')->execute([$member, 'not a ciphertext']);
+
+        $export = $this->provider()->export(new PrivacySubject([$member]));
+
+        $bodies = [];
+        foreach ($export->blocks as $block) {
+            if ($block->title === 'Notes internes du staff') {
+                $bodies = array_column($block->records, 'Note');
+            }
+        }
+        $this->assertSame(['(illisible)'], $bodies);
     }
 
     public function testThePreviewWritesNothingAndSaysWhatItKeeps(): void

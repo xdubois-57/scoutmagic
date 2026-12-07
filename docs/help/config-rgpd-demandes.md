@@ -9,7 +9,7 @@ question: Comment enregistrer une demande RGPD reçue par e-mail ?
 question: Quel est le délai pour répondre à une demande RGPD ?
 question: Comment prolonger le délai d'une demande RGPD ?
 paths: /config/rgpd/demandes, /config/rgpd/demandes/*
-related: config-rgpd, config-rgpd-registre, points-attention
+related: config-rgpd, config-rgpd-demandes-copie, config-rgpd-demandes-effacement, points-attention
 ---
 
 Une personne peut demander à l'unité d'accéder à ses données, de les
@@ -53,9 +53,12 @@ fait dans les écrans habituels, par exemple la fiche du membre, ou dans
 Desk pour ce qui vient de la fédération : notez ce qui a été corrigé, puis
 passez la demande à « Traitée ».
 
+Une demande d'accès ou de portabilité propose « Relire et préparer la
+copie », une demande d'effacement « Voir l'aperçu de l'effacement ».
+
 Si quelqu'un a modifié la demande pendant que vous la regardiez, votre
 enregistrement est refusé : la page montre la demande à jour, avec ce que
 vous aviez saisi à côté.
 
 > Une demande clôturée est effacée trois ans après sa clôture. Le site
-> n'envoie aucun e-mail et n'exécute rien lui-même.
+> n'envoie aucun e-mail : c'est vous qui répondez à la personne.

@@ -123,7 +123,8 @@ final class LogTokenRedaction
         . '[A-Za-z0-9_\-]{22,}(?![A-Za-z0-9_\-])/';
 
     /** `token=…`, `key=…` outside a query string: the name kept, the value masked. */
-    private const NAMED_VALUE = '/(?<![A-Za-z0-9_])((?:[a-z0-9_]*(?:token|key|secret|password)|code|state|signature|sig)=)'
+    private const NAMED_VALUE = '/(?<![A-Za-z0-9_])'
+        . '((?:[a-z0-9_]*(?:token|key|secret|password)|code|state|signature|sig)=)'
         . '(?!\[jeton\])[^\s&"\',;]+/i';
 
     /** One frame of a PHP stack trace: `#1 /path/File.php(44): Class->method('arg')`. */

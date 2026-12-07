@@ -241,11 +241,18 @@ final class PrivacyOrchestrator
      * a refusal nor stop a purge pass — what was not deleted stays queued.
      *
      * Journals `privacy_erasure_done` (security) on success,
-     * `privacy_erasure_failed` (error) per module that stopped it. Internal
-     * ids only: never a name, an address or an exception's message.
+     * `privacy_erasure_failed` (error) per module that stopped it, both with
+     * the `request_id` of the context when the erasure answers a request
+     * (IT-11). Internal ids only: never a name, an address or an exception's
+     * message.
      *
      * @param (\Closure(): bool)|null $stillEligible asked inside the
      *        transaction, before anything; false refuses the erasure
+     * @param (\Closure(array<string, array{deleted: int, anonymised: int, kept: int}>): void)|null $alongside
+     *        called inside the transaction once every module has erased,
+     *        before the commit, with what each did — what the caller records
+     *        in the same transaction (a request's follow-up, IT-11). Throwing
+     *        rolls the whole erasure back.
      * @throws ErasureRefusedException nothing was erased
      */
     public function erase(
@@ -253,13 +260,17 @@ final class PrivacyOrchestrator
         ErasureContext $context,
         ?ErasurePreviewReport $approved = null,
         ?int $actorUserId = null,
-        ?\Closure $stillEligible = null
+        ?\Closure $stillEligible = null,
+        ?\Closure $alongside = null
     ): ErasureOutcome {
         self::assertSubject($subject);
         $services = $this->erasure
             ?? throw new \LogicException('This orchestrator was built without what executing an erasure needs.');
         $pdo = $services->pdo;
         $subjectIds = self::subjectIds($subject);
+        if ($context->requestId !== null) {
+            $subjectIds['request_id'] = $context->requestId;
+        }
 
         if ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'mysql') {
             // The next transaction only — this one.
@@ -324,6 +335,9 @@ final class PrivacyOrchestrator
                     'kept' => $preview->countOf(ErasureAction::Keep),
                 ];
                 array_push($files, ...$result->filesToDelete);
+            }
+            if ($alongside !== null) {
+                $alongside($modules);
             }
             $queued = $services->files->queue($files, $context->now);
             $pdo->commit();
@@ -419,24 +433,7 @@ final class PrivacyOrchestrator
      */
     private static function sameErasure(ErasurePreviewReport $approved, ErasurePreviewReport $fresh): bool
     {
-        return self::fingerprint($approved) === self::fingerprint($fresh);
-    }
-
-    /** @return array<string, string> */
-    private static function fingerprint(ErasurePreviewReport $report): array
-    {
-        $lines = [];
-        foreach ($report->modules as $module) {
-            foreach ($module->preview->lines as $line) {
-                if ($line->isNothing()) {
-                    continue;
-                }
-                $lines[$module->moduleId . '/' . $line->key] = $line->action->value . ':' . ($line->count ?? '?');
-            }
-        }
-        ksort($lines);
-
-        return $lines;
+        return $approved->fingerprint() === $fresh->fingerprint();
     }
 
     /**
@@ -445,7 +442,7 @@ final class PrivacyOrchestrator
      * carries its ids sorted, not root first, so naming one of them « the »
      * member could point the audit trail at the absorbed duplicate.
      *
-     * @return array{member_id?: int, member_ids?: list<int>, user_account_id?: int}
+     * @return array{member_id?: int, member_ids?: list<int>, user_account_id?: int, request_id?: int}
      */
     private static function subjectIds(PrivacySubject $subject): array
     {

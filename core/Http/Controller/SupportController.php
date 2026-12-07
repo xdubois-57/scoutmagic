@@ -818,7 +818,8 @@ class SupportController extends AbstractController
             SupportPackageFreshness::REASON_MEASUREMENT_WINDOW
                 => 'la précédente précédait la dernière fenêtre de mesure',
             SupportPackageFreshness::REASON_UNDATED => 'la date de la précédente est illisible',
-            SupportPackageFreshness::REASON_UNMASKED_LOGS => 'la précédente précédait le masquage des jetons des journaux',
+            SupportPackageFreshness::REASON_UNMASKED_LOGS
+                => 'la précédente précédait le masquage des jetons des journaux',
             default => 'la précédente datait de plus d\'une heure',
         };
 

@@ -74,6 +74,12 @@ final class CoreTaskHandlers
                 \Core\Privacy\Task\PurgeFormerMembersHandler::class,
             \Core\Privacy\Task\PurgePolicyAcknowledgementsHandler::TASK_KEY =>
                 \Core\Privacy\Task\PurgePolicyAcknowledgementsHandler::class,
+            // The copy of a person's data that answers a request (IT-11):
+            // its encrypted archive, and the purge of the expired ones.
+            \Core\Privacy\Request\Copy\Task\BuildPrivacyExportHandler::TASK_KEY =>
+                \Core\Privacy\Request\Copy\Task\BuildPrivacyExportHandler::class,
+            \Core\Privacy\Request\Copy\Task\PurgePrivacyExportsHandler::TASK_KEY =>
+                \Core\Privacy\Request\Copy\Task\PurgePrivacyExportsHandler::class,
             \Core\File\Task\BackfillFilePublicIdsHandler::TASK_KEY =>
                 \Core\File\Task\BackfillFilePublicIdsHandler::class,
             \Core\Help\Assistant\Task\PurgeHelpAssistantHandler::TASK_KEY =>
