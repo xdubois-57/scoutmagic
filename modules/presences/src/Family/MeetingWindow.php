@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Presences\Family;
 
 use Core\Config\AppClock;
+use Core\Service\DateInput;
 use Modules\Calendar\Api\SectionEvent;
 
 /**
@@ -20,6 +21,7 @@ use Modules\Calendar\Api\SectionEvent;
  *
  * An end that would fall before the start (a time typed the wrong way
  * round) is read as the start: a meeting never ends before it begins.
+ * A date that cannot be read places the meeting in 1970: over, so read-only.
  */
 final class MeetingWindow
 {
@@ -57,13 +59,12 @@ final class MeetingWindow
         $clock = $time !== null && preg_match('/^\d{1,2}:\d{2}(:\d{2})?$/', $time) === 1
             ? (strlen($time) <= 5 ? $time . ':00' : $time)
             : $fallback;
-        $moment = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $date . ' ' . $clock, $zone);
-        if ($moment === false) {
-            // A malformed date is no reason to throw on a family's page:
-            // read it as the date alone, which is what the calendar shows.
-            $moment = new \DateTimeImmutable($date . ' ' . $fallback, $zone);
-        }
-
-        return $moment;
+        // A malformed value is no reason to throw on a family's page: an
+        // unreadable time falls back to the date alone, which is what the
+        // calendar shows, and an unreadable date to a moment long past —
+        // the meeting then reads as over, so nothing can be changed on it.
+        return DateInput::fromStorage($date . ' ' . $clock, $zone)
+            ?? DateInput::fromStorage($date . ' ' . $fallback, $zone)
+            ?? (new \DateTimeImmutable('@0'))->setTimezone($zone);
     }
 }

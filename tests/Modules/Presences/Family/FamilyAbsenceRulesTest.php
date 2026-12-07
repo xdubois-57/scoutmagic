@@ -72,6 +72,14 @@ final class FamilyAbsenceRulesTest extends TestCase
         self::assertSame('2026-03-14 00:00:00', $window->start->format('Y-m-d H:i:s'));
     }
 
+    public function testAnUnreadableDateMakesTheMeetingReadOnly(): void
+    {
+        $window = $this->window('pas une date', '14:00');
+
+        self::assertTrue($window->isOver($this->at('2026-03-14 10:00')));
+        self::assertFalse((new FamilyAbsenceRules())->mayWriteComment($window, $this->at('2026-03-14 10:00')));
+    }
+
     /**
      * @return iterable<string, array{string, bool, bool, bool, bool}>
      *         moment => excuse, withdraw, word, over
