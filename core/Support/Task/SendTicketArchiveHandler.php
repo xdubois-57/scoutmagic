@@ -156,7 +156,8 @@ class SendTicketArchiveHandler implements TaskHandlerInterface
         // ticket replaces it — and never sent: a look queued before the
         // upgrade, with no `generated_after`, would otherwise take it.
         // SupportArchiveSender refuses it as well; this keeps the wait.
-        if (!SupportPackageState::logsMaskedAtCurrentVersion($settings->get(SupportPackageState::LOG_REDACTION_VERSION))) {
+        $redactionVersion = $settings->get(SupportPackageState::LOG_REDACTION_VERSION);
+        if (!SupportPackageState::logsMaskedAtCurrentVersion($redactionVersion)) {
             $this->retryOrGiveUp(
                 $reference,
                 $attempt,
