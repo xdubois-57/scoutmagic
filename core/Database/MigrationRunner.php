@@ -433,7 +433,8 @@ class MigrationRunner
             (string) json_encode(
                 (new AbandonedMigration(
                     (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
-                    array_slice(array_values($failures), 0, self::MAX_RECORDED_FAILURES)
+                    array_slice(array_values($failures), 0, self::MAX_RECORDED_FAILURES),
+                    count($failures)
                 ))->toArray()
             ),
             'Migration de schéma non convergée (interne)',

@@ -769,6 +769,7 @@ class MigrationRunnerTest extends TestCase
             $abandoned = $runner->abandonedMigration();
             $this->assertNotNull($abandoned);
             $this->assertNotEmpty($abandoned->failedStatements);
+            $this->assertSame(count($abandoned->failedStatements), $abandoned->failureCount());
         } finally {
             $pdo->exec('DROP TABLE IF EXISTS stubborn_journal_test');
             @unlink($schema);
