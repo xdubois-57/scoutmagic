@@ -10,6 +10,7 @@ namespace Tests\Core\Privacy\Register;
 
 use Core\Config\SettingRepository;
 use Core\Config\SettingService;
+use Core\Database\AdvisoryLock;
 use Core\Database\Connection;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
@@ -142,6 +143,31 @@ final class PrivacyRegisterOnMysqlTest extends TestCase
      * went — is never decrypted: one that would no longer open breaks
      * neither the page nor the exports, and stays stored.
      */
+    /**
+     * A complement not yet written has no row for FOR UPDATE to hold: two
+     * first saves would each compare against nothing. The save is claimed
+     * by name instead, and the second one is told to try again.
+     */
+    public function testAFirstSaveOfAComplementRefusesASecondOneUnderWay(): void
+    {
+        $other = $this->secondConnection();
+        $name = RegisterComplementRepository::saveLock('core', 'member_records');
+        $this->assertTrue(AdvisoryLock::acquire($other, $name));
+
+        try {
+            $this->service()->saveComplement('core/member_records', ['notes' => 'Second'], new \DateTimeImmutable());
+            $this->fail('A save under way elsewhere refuses this one.');
+        } catch (RegisterInputException $e) {
+            $this->assertStringContainsString('en cours d\'enregistrement', $e->getMessage());
+        } finally {
+            AdvisoryLock::release($other, $name);
+        }
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_register_complements')->fetchColumn());
+
+        $change = $this->service()->saveComplement('core/member_records', ['notes' => 'Second'], new \DateTimeImmutable());
+        $this->assertSame(['notes'], $change->fields, 'The claim is released: the next save goes through.');
+    }
+
     public function testADormantComplementIsNeverDecrypted(): void
     {
         $at = new \DateTimeImmutable();
@@ -152,12 +178,13 @@ final class PrivacyRegisterOnMysqlTest extends TestCase
             "UPDATE privacy_register_complements SET notes_encrypted = 'not a ciphertext'
              WHERE processing_key IN ('bookings', 'retired_processing')"
         );
+        $damaged = false;
         try {
             $this->complements->find('asleep', 'bookings');
-            $this->fail('The premise: a damaged complement does not decrypt.');
         } catch (\Throwable) {
-            $this->addToAssertionCount(1);
+            $damaged = true;
         }
+        $this->assertTrue($damaged, 'The premise: a damaged complement does not decrypt.');
 
         $register = $this->service()->register();
 
@@ -223,7 +250,7 @@ final class PrivacyRegisterOnMysqlTest extends TestCase
         $other = $this->secondConnection();
         $probe = null;
         $processings = $this->probedProcessings(function () use ($other, $id, &$probe): void {
-            $probe = self::probe(static fn () => $other->exec('DELETE FROM privacy_register_processings WHERE id = ' . $id));
+            $probe = self::probe(static fn () => $other->prepare('DELETE FROM privacy_register_processings WHERE id = ?')->execute([$id]));
         });
 
         $this->assertTrue($processings->update($id, ['name' => 'Drive partagé', 'purpose' => 'Partager'], LegalBasis::Consent, $at));
@@ -248,9 +275,9 @@ final class PrivacyRegisterOnMysqlTest extends TestCase
         $calls = 0;
         $processings = $this->probedProcessings(function () use ($other, $id, &$probe, &$calls): void {
             if (++$calls === 1) {
-                $probe = self::probe(static fn () => $other->exec(
-                    "UPDATE privacy_register_processings SET legal_basis = 'contract' WHERE id = " . $id
-                ));
+                $probe = self::probe(static fn () => $other->prepare(
+                    "UPDATE privacy_register_processings SET legal_basis = 'contract' WHERE id = ?"
+                )->execute([$id]));
             }
         });
 

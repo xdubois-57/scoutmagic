@@ -114,6 +114,23 @@ class PrivacyRegisterService
         }
         $complement = new RegisterComplement($moduleId, $processingKey, $values);
 
+        // One save of a complement at a time, a complement not yet written
+        // included (it has no row to lock): the other one is told to try
+        // again, and the page hands its text back.
+        if (!$this->complements->claimSave($moduleId, $processingKey)) {
+            throw new RegisterInputException(
+                'Ce complément est en cours d\'enregistrement par quelqu\'un d\'autre : réessayez dans un instant.'
+            );
+        }
+        try {
+            return $this->writeComplement($complement, $at);
+        } finally {
+            $this->complements->releaseSave($moduleId, $processingKey);
+        }
+    }
+
+    private function writeComplement(RegisterComplement $complement, \DateTimeImmutable $at): RegisterChange
+    {
         // Read, compared and written under one lock: a second superadmin's
         // save waits, then compares against this one's, so the fields the
         // journal names are the ones each save really changed.

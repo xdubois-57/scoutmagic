@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Privacy\Register;
 
+use Core\Database\AdvisoryLock;
 use Core\Database\TransactionScope;
 use Core\Security\EncryptionService;
 use Core\Service\DateInput;
@@ -87,6 +88,30 @@ class RegisterComplementRepository
     public function atomically(callable $work): mixed
     {
         return TransactionScope::run($this->pdo, $work);
+    }
+
+    /**
+     * Takes the save of one processing's complement for this connection:
+     * false when another save of the same complement is under way. The row
+     * lock of {@see findForUpdate()} cannot do this alone — a complement
+     * not yet written has no row to lock, and under READ COMMITTED no gap
+     * lock either, so two first saves would each compare against nothing.
+     * Released by {@see releaseSave()}, after the transaction has ended.
+     */
+    public function claimSave(string $moduleId, string $processingKey): bool
+    {
+        return AdvisoryLock::acquire($this->pdo, self::saveLock($moduleId, $processingKey));
+    }
+
+    public function releaseSave(string $moduleId, string $processingKey): void
+    {
+        AdvisoryLock::release($this->pdo, self::saveLock($moduleId, $processingKey));
+    }
+
+    /** The advisory lock of one complement's save; AdvisoryLock scopes and hashes it. */
+    public static function saveLock(string $moduleId, string $processingKey): string
+    {
+        return 'privacy_register_complement:' . $moduleId . '/' . $processingKey;
     }
 
     /**
