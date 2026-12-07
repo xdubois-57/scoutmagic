@@ -566,8 +566,8 @@ Rétrospectives anonymes. IL. Source : les participants.
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `retro_boards` | A · auteur ; adresse de notification à la clôture (`close_notify_email`, `modules/retro/schema.sql:68`) | non appliquée | auteur → NULL ; adresse effacée si elle est celle du sujet |
-| `retro_comments`, `retro_votes` | anonymes (empreintes de votant) | non appliquée | — |
+| `retro_boards` | A · auteur ; adresse de notification à la clôture, chiffrée + index (`close_notify_email_encrypted`) ; synthèse IA chiffrée (`ai_summary_encrypted`) | non appliquée | auteur → NULL ; adresse effacée si elle est celle du sujet |
+| `retro_comments`, `retro_votes` | anonymes (empreintes de votant) ; texte des commentaires chiffré (`body_encrypted`), il peut nommer quelqu'un | non appliquée | — |
 | `retro_rate_limits` | empreinte | 6 h, 25 h (`modules/retro/src/Task/PurgeRateLimitHandler.php:28`, `:35`) | — |
 
 ### social

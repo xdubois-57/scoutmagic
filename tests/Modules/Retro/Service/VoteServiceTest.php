@@ -35,7 +35,7 @@ class VoteServiceTest extends TestCase
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
 
         $this->boardRepository = new BoardRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
-        $this->commentRepository = new CommentRepository($this->pdo);
+        $this->commentRepository = new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $this->voteRepository = new VoteRepository($this->pdo);
         $this->service = new VoteService($this->voteRepository, $this->commentRepository, $encryption);
     }

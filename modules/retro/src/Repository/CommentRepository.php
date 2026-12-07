@@ -8,22 +8,42 @@ declare(strict_types=1);
 
 namespace Modules\Retro\Repository;
 
+use Core\Security\EncryptionService;
+
+/**
+ * A comment's text is free text a participant wrote, and it names people
+ * as often as not: it is encrypted at rest (`body_encrypted`, context
+ * `retro_comments.body`) and decrypted only here. The plaintext `body` of
+ * an upgraded installation is carried over and emptied by
+ * FreeTextCarryOver on the first read.
+ */
 class CommentRepository
 {
-    public function __construct(private \PDO $pdo)
+    private FreeTextCarryOver $body;
+
+    public function __construct(private \PDO $pdo, EncryptionService $encryption)
     {
+        $this->body = FreeTextCarryOver::commentBody($pdo, $encryption);
     }
 
+    /**
+     * Only the encrypted column is written: the retired `body` is declared
+     * nullable for exactly this INSERT (see FreeTextCarryOver), and a new
+     * comment leaves it NULL.
+     */
     public function create(int $boardId, string $columnKey, string $body): int
     {
-        $stmt = $this->pdo->prepare('INSERT INTO retro_comments (board_id, column_key, body) VALUES (?, ?, ?)');
-        $stmt->execute([$boardId, $columnKey, $body]);
+        $stmt = $this->pdo->prepare(
+            'INSERT INTO retro_comments (board_id, column_key, body_encrypted) VALUES (?, ?, ?)'
+        );
+        $stmt->execute([$boardId, $columnKey, $this->body->seal($body)]);
 
         return (int) $this->pdo->lastInsertId();
     }
 
     public function findById(int $id): ?Comment
     {
+        $this->body->carryOver();
         $stmt = $this->pdo->prepare('SELECT * FROM retro_comments WHERE id = ?');
         $stmt->execute([$id]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
@@ -40,6 +60,7 @@ class CommentRepository
      */
     public function findByBoardId(int $boardId): array
     {
+        $this->body->carryOver();
         $stmt = $this->pdo->prepare('SELECT * FROM retro_comments WHERE board_id = ? ORDER BY created_at, id');
         $stmt->execute([$boardId]);
 
@@ -67,7 +88,7 @@ class CommentRepository
             id: (int) $row['id'],
             boardId: (int) $row['board_id'],
             columnKey: (string) $row['column_key'],
-            body: (string) $row['body'],
+            body: (string) $this->body->valueOf($row),
             votes: (int) $row['votes'],
             hidden: (bool) $row['hidden'],
             createdAt: (string) $row['created_at']
