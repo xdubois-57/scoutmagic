@@ -20,7 +20,7 @@ Le texte ci-dessous vient de l'ancienne page « Protection des données » par d
 
 **Qui peut les voir** : les animateurs de la section concernée, et les chefs d'unité. Ce droit est recalculé à chaque consultation à partir des fonctions de l'année scoute en cours — un animateur qui quitte la section perd l'accès dès l'import suivant, sans que rien n'ait à être révoqué. **Les familles ne voient jamais ces données**, ni sur la page de leur enfant, ni ailleurs : c'est une appréciation du staff, elle reste au staff, au même titre que les notes internes sur un membre.
 
-**Sortie du site** : un chef ou un animateur de la section peut exporter la section entière au format Excel, commentaires compris, pour préparer une conversation ou un conseil d'unité. Le fichier quitte alors les protections du site et sa diffusion relève de la personne qui l'a téléchargé ; l'export est journalisé sous forme de compteurs, sans aucun nom.
+**Sortie du site** : un chef ou un animateur de la section peut exporter la section entière au format Excel, commentaires et mots des familles compris, pour préparer une conversation ou un conseil d'unité. Le fichier quitte alors les protections du site et sa diffusion relève de la personne qui l'a téléchargé ; l'export est journalisé sous forme de compteurs, sans aucun nom.
 
 **Base légale** : Intérêt légitime (suivi de la participation des animés et sécurité de l'encadrement — savoir qui était présent lors d'une activité).
 
@@ -35,7 +35,7 @@ Le texte ci-dessous vient de l'ancienne page « Protection des données » par d
 
 **Qui peut les écrire** : un compte lié à l'animé (adresse principale ou secondaire de sa fiche de l'année), pour une réunion du calendrier de la section de cet animé. Ce lien est recalculé à chaque requête : rien n'est à révoquer quand un enfant change de section ou qu'une adresse cesse d'être liée. Les délais (excuser jusqu'à X heures avant la réunion, retirer l'excuse jusqu'à son début, écrire le mot jusqu'à sa fin) sont appliqués par le serveur.
 
-**Qui peut les voir** : la famille de l'animé, et les animateurs de la section et chefs d'unité qui voient déjà la feuille de présence. Le pointage du staff l'emporte toujours sur l'excuse de la famille, sans l'effacer ; la remarque du staff, elle, reste invisible pour la famille. Le staff lit le mot sur la feuille de la réunion et sur la page de l'animé ; l'export Excel de la section n'en reprend que l'état (« Excusé »), jamais le mot, qui ne quitte donc pas le site.
+**Qui peut les voir** : la famille de l'animé, et les animateurs de la section et chefs d'unité qui voient déjà la feuille de présence. Le pointage du staff l'emporte toujours sur l'excuse de la famille, sans l'effacer ; la remarque du staff, elle, reste invisible pour la famille. Le staff lit le mot sur la feuille de la réunion et sur la page de l'animé ; l'export Excel de la section reprend l'état (« Excusé ») et, dans une colonne « Mot de la famille » distincte du commentaire du staff, le texte du mot. Une fois téléchargé, ce fichier quitte les protections du site, comme les commentaires du staff ; le journal de l'export compte les mots, sans jamais en reprendre un.
 
 **Base légale** : intérêt légitime (organisation de la réunion et sécurité de l'encadrement).
 

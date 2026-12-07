@@ -263,6 +263,7 @@ class PresencesController extends AbstractController
                 'events' => $counters['events'],
                 'rows' => $counters['rows'],
                 'comments' => $counters['comments'],
+                'family_notes' => $counters['family_notes'],
             ],
             AuthSession::getUserAccountId()
         );

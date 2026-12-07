@@ -41,10 +41,13 @@ use PhpOffice\PhpSpreadsheet\Spreadsheet;
  * text somebody typed, so this is not a theoretical concern here.
  *
  * **The state column is the effective state (#1713, D4)**: « Excusé » for
- * an animé the family excused and nobody pointed, as on the screens. The
- * family's word is NOT in the file: it is read by the section's staff on
- * the site (D15), and a spreadsheet leaves every protection of the site
- * behind.
+ * an animé the family excused and nobody pointed, as on the screens.
+ *
+ * **The family's word has its own column, « Mot de la famille »**, next
+ * to the staff's comment and never merged with it: the maintainer chose
+ * to put it in the file the section's staff download. It concerns a
+ * minor (D15), so the journal records how many there are — never one of
+ * them — and the formula guard above covers it like any typed text.
  */
 class PresenceExportService
 {
@@ -57,7 +60,7 @@ class PresenceExportService
     }
 
     /**
-     * @return array{0: Spreadsheet, 1: string, 2: array{animes: int, events: int, rows: int, comments: int}}
+     * @return array{0: Spreadsheet, 1: string, 2: array{animes: int, events: int, rows: int, comments: int, family_notes: int}}
      *         the workbook, the file name, and the counters the journal
      *         records — counters only, never a name (see the controller)
      */
@@ -74,15 +77,21 @@ class PresenceExportService
 
         $rows = [];
         $comments = 0;
+        $familyWords = 0;
         foreach ($animes as $anime) {
             foreach ($events as $event) {
                 $record = $records[$event->id][$anime->memberId] ?? null;
+                $family = $familyNotes[$event->id][$anime->memberId] ?? null;
                 $status = EffectivePresence::of(
                     $record !== null ? $record->status : PresenceStatus::UNSET,
-                    $familyNotes[$event->id][$anime->memberId] ?? null
+                    $family
                 );
                 if ($record?->comment !== null) {
                     $comments++;
+                }
+                $familyWord = $family->comment ?? '';
+                if ($familyWord !== '') {
+                    $familyWords++;
                 }
 
                 $rows[] = [
@@ -93,6 +102,7 @@ class PresenceExportService
                     $event->title,
                     $status->label(),
                     $record !== null ? ($record->comment ?? '') : '',
+                    $familyWord,
                 ];
             }
         }
@@ -111,6 +121,7 @@ class PresenceExportService
                 'events' => count($events),
                 'rows' => count($rows),
                 'comments' => $comments,
+                'family_notes' => $familyWords,
             ],
         ];
     }
@@ -120,7 +131,16 @@ class PresenceExportService
      * not by a program (AGENTS.md § Language: the interface is French,
      * and a spreadsheet somebody reads is interface).
      */
-    private const HEADERS = ['Nom', 'Prénom', 'Totem', 'Date', 'Évènement', 'État', 'Commentaire'];
+    private const HEADERS = [
+        'Nom',
+        'Prénom',
+        'Totem',
+        'Date',
+        'Évènement',
+        'État',
+        'Commentaire',
+        'Mot de la famille',
+    ];
 
     private static function displayDate(string $storedDate): string
     {

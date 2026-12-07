@@ -94,7 +94,7 @@ class PresenceExportServiceTest extends TestCase
         $rows = $this->rowsOf($this->service->build($this->sectionId, $this->scoutYearId, '2026-2027')[0]);
 
         $this->assertSame(
-            ['Nom', 'Prénom', 'Totem', 'Date', 'Évènement', 'État', 'Commentaire'],
+            ['Nom', 'Prénom', 'Totem', 'Date', 'Évènement', 'État', 'Commentaire', 'Mot de la famille'],
             $rows[0]
         );
         $this->assertSame('Hargot', $rows[1][0]);
@@ -112,6 +112,7 @@ class PresenceExportServiceTest extends TestCase
 
         $this->assertSame('Non renseigné', $rows[1][5]);
         $this->assertSame('', $rows[1][6]);
+        $this->assertSame('', $rows[1][7]);
     }
 
     /**
@@ -143,7 +144,7 @@ class PresenceExportServiceTest extends TestCase
 
         [, , $counters] = $this->service->build($this->sectionId, $this->scoutYearId, '2026-2027');
 
-        $this->assertSame(['animes', 'events', 'rows', 'comments'], array_keys($counters));
+        $this->assertSame(['animes', 'events', 'rows', 'comments', 'family_notes'], array_keys($counters));
         $this->assertSame(1, $counters['comments']);
         foreach ($counters as $value) {
             $this->assertIsInt($value);
@@ -166,13 +167,10 @@ class PresenceExportServiceTest extends TestCase
     }
 
     /**
-     * @return list<list<string|null>>
-     */
-    /**
      * #1713: the state column is the effective state, and the family's word
-     * never leaves the site in the file (D15).
+     * has its own column, apart from the staff's comment.
      */
-    public function testTheStateIsTheEffectiveOneAndTheFamilysWordStaysOut(): void
+    public function testTheStateIsTheEffectiveOneAndTheFamilysWordHasItsOwnColumn(): void
     {
         $first = $this->event('09-13');
         $second = $this->event('09-20');
@@ -180,7 +178,7 @@ class PresenceExportServiceTest extends TestCase
         $memberId = $this->animes['Hargot'];
         $notes = PresencesTestHelper::familyNotes($this->pdo, $this->encryption);
         $notes->saveExcused($first, $memberId, true, null);
-        $notes->saveComment($first, $memberId, 'Mot de la famille, privé.', null);
+        $notes->saveComment($first, $memberId, 'Il a un tournoi de foot.', null);
         $notes->saveExcused($second, $memberId, true, null);
         $this->repository->saveStatus($second, $memberId, PresenceStatus::ABSENT, null);
 
@@ -188,11 +186,35 @@ class PresenceExportServiceTest extends TestCase
         $rows = $this->rowsOf($spreadsheet);
 
         $this->assertSame('Excusé', $rows[1][5]);
+        $this->assertSame('', $rows[1][6], 'the family\'s word is not the staff\'s comment');
+        $this->assertSame('Il a un tournoi de foot.', $rows[1][7]);
         $this->assertSame('Absent', $rows[2][5], 'the staff pointing wins');
-        $this->assertStringNotContainsString('privé', (string) json_encode($rows));
+        $this->assertSame('', $rows[2][7]);
         $this->assertSame(0, $counters['comments']);
+        $this->assertSame(1, $counters['family_notes']);
     }
 
+    /**
+     * SECURITY.md §23 — the family typed the word, so it is guarded like
+     * the staff's comment.
+     */
+    public function testAFamilysWordThatLooksLikeAFormulaStaysText(): void
+    {
+        $event = $this->event('09-13');
+        $this->anime('Basile', 'Hargot');
+        PresencesTestHelper::familyNotes($this->pdo, $this->encryption)
+            ->saveComment($event, $this->animes['Hargot'], '+32 475 00 00 00', null);
+
+        $cell = $this->service->build($this->sectionId, $this->scoutYearId, '2026-2027')[0]
+            ->getActiveSheet()->getCell([8, 2]);
+
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING, $cell->getDataType());
+        $this->assertSame('+32 475 00 00 00', $cell->getValue());
+    }
+
+    /**
+     * @return list<list<string|null>>
+     */
     private function rowsOf(\PhpOffice\PhpSpreadsheet\Spreadsheet $spreadsheet): array
     {
         return array_values(array_map(
