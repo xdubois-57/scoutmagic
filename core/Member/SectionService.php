@@ -394,6 +394,21 @@ class SectionService
     }
 
     /**
+     * getSectionAnimeMemberIds() asked from the people's side, for several
+     * members in one query: the sections each one is an animé of in this
+     * scout year. For a caller that knows WHO and would otherwise ask
+     * every section in turn — the families' « Absences » menu entry runs
+     * on every page.
+     *
+     * @param list<int> $memberIds
+     * @return array<int, list<int>> section ids, keyed by member id
+     */
+    public function getAnimeSectionIdsOfMembers(array $memberIds, int $scoutYearId): array
+    {
+        return $this->sections->animeSectionIdsOfMembers($memberIds, $scoutYearId);
+    }
+
+    /**
      * Update a section's configurable info (name, email).
      */
     public function updateSectionInfo(int $sectionId, ?string $name, ?string $email): void

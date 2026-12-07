@@ -104,22 +104,16 @@ class FamilyAbsenceService
             return [];
         }
 
+        // One query for the linked members, not one per section: the menu
+        // asks this on every page an account linked to somebody opens.
         $children = [];
-        foreach ($this->sectionService->getAllWithBranches(true) as $section) {
-            $sectionId = (int) $section['id'];
-            foreach ($this->sectionService->getSectionAnimeMemberIds($sectionId, $scoutYearId) as $memberId) {
-                $profile = $linked[(int) $memberId] ?? null;
-                if ($profile !== null) {
-                    $children[$profile->memberId . ':' . $sectionId] = new FamilyChild(
-                        $profile->memberId,
-                        $sectionId,
-                        $profile
-                    );
-                }
+        $sectionsOf = $this->sectionService->getAnimeSectionIdsOfMembers(array_keys($linked), $scoutYearId);
+        foreach ($sectionsOf as $memberId => $sectionIds) {
+            foreach ($sectionIds as $sectionId) {
+                $children[] = new FamilyChild($memberId, $sectionId, $linked[$memberId]);
             }
         }
 
-        $children = array_values($children);
         usort(
             $children,
             static fn(FamilyChild $a, FamilyChild $b): int

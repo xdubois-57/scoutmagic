@@ -663,6 +663,9 @@ final class UxConventionsTest extends TestCase
         // JSON for the presences register's one search field — evenings
         // and animés at once, redrawn as somebody types, never a page.
         '/chefs/presences/recherche',
+        // JSON for the families' « Absences » search (#1713) — meetings,
+        // children and sections of the account, never a page.
+        '/presences/absences/recherche',
         // XLSX download of a section's whole year of attendance — the
         // detail the screens summarise, never a page.
         '/chefs/presences/export',

@@ -1,0 +1,136 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+{% extends 'base.html.twig' %}
+{% block title %}Absences — {{ param('site_name') }}{% endblock %}
+
+{% block content %}
+<div class="page-medium">
+    {% include 'partials/page_header.html.twig' with {
+        title: 'Absences',
+        subtitle: 'Prévenez le staff si votre enfant ne vient pas, et laissez-lui un mot. '
+            ~ 'Tout est enregistré automatiquement.',
+    } only %}
+
+    {% if not page.hasChildren %}
+        {% include 'partials/empty_state.html.twig' with {
+            message: 'Aucun animé lié à votre compte.',
+            icon: 'bi-calendar-x',
+        } only %}
+        <p class="small text-body-secondary text-center">
+            Cette page sert aux parents d'un animé : elle apparaît quand l'adresse e-mail de votre compte
+            est celle d'un animé d'une section.
+        </p>
+    {% else %}
+        {# One field for meetings, children and sections; the server answers,
+           since the names are encrypted (presences-search.js, shared with the
+           staff's register). A result is a link to this page, filtered. #}
+        <div class="mb-2 position-relative" id="absences-search">
+            <div class="input-group">
+                <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+                {% include 'partials/form_field.html.twig' with {
+                    field_id: 'absences-search-input',
+                    label: 'Rechercher une réunion, un enfant, une section',
+                    label_visually_hidden: true,
+                    type: 'text',
+                    placeholder: 'Rechercher une réunion, un enfant, une section',
+                    autocomplete: 'off',
+                    wrapper_class: 'flex-grow-1',
+                    control_class_extra: 'rounded-start-0',
+                } only %}
+            </div>
+            <div class="list-group mt-1 d-none" id="absences-search-results"></div>
+        </div>
+
+        {% if page.filterLabel is not null %}
+            <p class="mb-3">
+                <span class="badge rounded-pill text-bg-light border fs-6 fw-normal
+                             d-inline-flex align-items-center gap-2">
+                    <span>{{ page.filterLabel }}</span>
+                    <a href="/presences/absences" class="link-secondary" aria-label="Retirer le filtre">
+                        <i class="bi bi-x-lg" aria-hidden="true"></i>
+                    </a>
+                </span>
+            </p>
+        {% else %}
+            <p class="small text-body-secondary mb-3">
+                Les deux prochaines réunions de chaque enfant. Utilisez la recherche pour les suivantes.
+            </p>
+        {% endif %}
+
+        <div id="absences-list" class="d-flex flex-column gap-3">
+            {% for card in page.cards %}
+                <section class="card" aria-labelledby="absence-meeting-{{ card.eventId }}">
+                    <div class="card-header bg-body d-flex flex-wrap align-items-baseline gap-2">
+                        <h2 class="h6 mb-0 flex-grow-1" id="absence-meeting-{{ card.eventId }}">{{ card.title }}</h2>
+                        <span class="badge text-bg-light border">{{ card.branchLabel }}</span>
+                        {% if card.over %}
+                            <span class="badge text-bg-secondary">Terminée</span>
+                        {% endif %}
+                        <p class="small text-body-secondary mb-0 w-100">{{ card.when }} · {{ card.sectionLabel }}</p>
+                    </div>
+                    <div class="card-body py-0">
+                        {% for row in card.rows %}
+                            {% set row_id = 'absence-' ~ row.eventId ~ '-' ~ row.memberId %}
+                            <div class="absence-row py-3{{ not loop.first ? ' border-top' : '' }}"
+                                 data-event-id="{{ row.eventId }}" data-member-id="{{ row.memberId }}">
+                                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                                    <span class="fw-semibold">{{ row.childName }}</span>
+                                    <div class="form-check form-switch mb-0">
+                                        <input class="form-check-input absence-excuse" type="checkbox" role="switch"
+                                               id="{{ row_id }}-excuse"
+                                               {{ row.excused ? 'checked' : '' }}
+                                               {{ row.excuseLocked ? 'disabled' : '' }}>
+                                        <label class="form-check-label" for="{{ row_id }}-excuse">
+                                            Absent (excusé)
+                                        </label>
+                                    </div>
+                                </div>
+                                <p class="small text-body-secondary mb-1{{ row.excuseMeta is null ? ' d-none' : '' }}"
+                                   data-role="excuse-meta">{{ row.excuseMeta }}</p>
+                                <p class="small text-body-secondary mb-1{{ row.hint is null ? ' d-none' : '' }}"
+                                   data-role="hint">{{ row.hint }}</p>
+                                <div data-role="warning"
+                                     class="alert alert-warning small py-2 mb-2{{ row.warning is null ? ' d-none' : '' }}">
+                                    <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                                    <span data-role="warning-text">{{ row.warning }}</span>
+                                </div>
+                                {% include 'partials/form_field.html.twig' with {
+                                    field_id: row_id ~ '-comment',
+                                    label: 'Mot pour le staff',
+                                    type: 'textarea',
+                                    rows: 2,
+                                    value: row.comment,
+                                    maxlength: comment_max_length,
+                                    placeholder: 'Facultatif — visible du staff de la section et de la famille',
+                                    disabled: row.commentLocked,
+                                    size: 'sm',
+                                    wrapper_class: 'mt-2 mb-1',
+                                    control_class_extra: 'absence-comment',
+                                } only %}
+                                <p class="small text-body-secondary mb-0{{ row.commentMeta is null ? ' d-none' : '' }}"
+                                   data-role="comment-meta">{{ row.commentMeta }}</p>
+                            </div>
+                        {% endfor %}
+                    </div>
+                </section>
+            {% else %}
+                {% include 'partials/empty_state.html.twig' with {
+                    message: 'Aucune réunion à venir.',
+                    compact: true,
+                } only %}
+            {% endfor %}
+        </div>
+
+        <p class="small text-body-secondary mt-3 mb-0">
+            Le mot est lu par le staff de la section. Les notes que le staff prend pendant la réunion restent internes.
+        </p>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+    <script src="{{ asset('/assets/js/presences-search.js') }}" defer nonce="{{ csp_nonce }}"></script>
+    <script src="{{ asset('/assets/js/presences-absences.js') }}" defer nonce="{{ csp_nonce }}"></script>
+{% endblock %}
