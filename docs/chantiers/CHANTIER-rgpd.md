@@ -1563,7 +1563,7 @@ interdit d'en relever le seuil. Repris dans `docs/module-development.md`, ARCHIT
 
 **La notice relue contre le registre.** Les durées venaient déjà toutes d'une déclaration (test de
 l'IT-05). Deux nouveaux tests lisent chaque module activé seul : chaque base légale déclarée figure
-dans le tableau des finalités, chaque destinataire déclaré entre dans une des catégories de
+sur la ligne de finalité qui couvre sa déclaration (`PURPOSE_OF`), chaque destinataire déclaré entre dans une des catégories de
 destinataires de la notice (`RECIPIENT_KINDS`). Ils ont trouvé trois manques, comblés : la finalité
 « Répondre à vos demandes sur vos données » (obligation légale : les demandes et le registre du
 cœur), la finalité des inscriptions à un évènement d'Actualités (contrat), et les destinataires autres

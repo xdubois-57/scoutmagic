@@ -816,10 +816,11 @@ tests hold each part:
   with a `data_provider` and no `declarations`;
 - `PrivacyNoticeTest` keeps the notice under 1 500 words, and reads it
   against every module's declarations: each displayed duration comes from
-  one, each declared legal basis appears in the purposes table, each
-  declared recipient is among the notice's recipients. A declaration whose
-  basis or recipient the notice does not know fails there — that is the
-  signal of a new category. A recipient that is only a new wording of a
+  one, each declared legal basis appears on the purpose line that covers
+  the declaration, each declared recipient is among the notice's
+  recipients. A new declaration names its purpose line in the test's
+  `PURPOSE_OF`; one whose basis or recipient the notice does not know
+  fails there — that is the signal of a new category. A recipient that is only a new wording of a
   known kind (« les animateurs de la section » is staff) is classified in
   the test's `RECIPIENT_KINDS`, not given a line of its own.
 

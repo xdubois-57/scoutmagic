@@ -29,8 +29,9 @@ type, la date de réception, et notez le contenu. Si c'est un parent qui
 personne concernée ».
 
 La personne concernée ne se change plus ensuite. Une demande enregistrée
-par erreur peut être supprimée tant qu'elle est « Reçue » et n'a aucune
-note : « Supprimer la demande », en bas de sa page. Ensuite, elle garde la
+par erreur peut être supprimée tant qu'elle est « Reçue » et n'a ni note
+ni copie des données : « Supprimer la demande », en bas de sa page. Si une
+copie existe, supprimez-la d'abord sur sa page. Ensuite, elle garde la
 trace de la réponse et se clôture plutôt avec le statut « Retirée par la
 personne ».
 

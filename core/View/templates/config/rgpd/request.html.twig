@@ -244,19 +244,29 @@
 {#
   Deleting a request (IT-12) is offered only while it is « Reçue » and has
   no note: a request filed by mistake. Further along, it is the proof the
-  unit answered, and a mistake is closed « Retirée par la personne ». The
-  server decides again (PrivacyRequestService::delete()); its refusal is
+  unit answered, and a mistake is closed « Retirée par la personne ». While
+  a copy of the data exists, the card sends to the copy's page instead of
+  showing the form (PrivacyRequestService::deletionStep()). The server
+  decides again (PrivacyRequestService::delete()); its refusal is
   shown here even when the card would not be.
 #}
 {% set delete_refused = refused and refused.form == 'delete' %}
-{% if deletable or delete_refused %}
+{% set deletable = deletion_step == 'delete' %}
+{% set copy_first = deletion_step == 'copy_first' %}
+{% if deletable or copy_first or delete_refused %}
 <div class="card mb-4 border-danger-subtle" id="rgpd-request-delete">
     <div class="card-body">
         <h2 class="h6 mb-2">Supprimer la demande</h2>
         {% if delete_refused %}
             <div class="alert alert-danger" role="alert" id="rgpd-request-delete-refused">{{ refused.error }}</div>
         {% endif %}
-        {% if deletable %}
+        {% if copy_first %}
+            <p class="mb-3" id="rgpd-request-delete-copy-first">
+                Une copie des données existe pour cette demande : supprimez-la d'abord depuis la page de la copie,
+                puis revenez ici pour supprimer la demande.
+            </p>
+            <a class="btn btn-outline-secondary" href="/config/rgpd/demandes/{{ privacy_request.id }}/copie">Ouvrir la copie des données</a>
+        {% elseif deletable %}
             <p class="mb-3">
                 Une demande enregistrée par erreur peut être supprimée tant qu'elle est « Reçue » et n'a aucune
                 note de suivi. Ensuite, elle garde la trace de la réponse : clôturez-la plutôt « Retirée par la

@@ -337,7 +337,7 @@ class PrivacyRequestController extends AbstractController
         return $this->render('config/rgpd/request.html.twig', [
             'privacy_request' => $privacyRequest,
             'notes' => $notes,
-            'deletable' => PrivacyRequestService::isDeletable($privacyRequest, count($notes)),
+            'deletion_step' => $this->requests->deletionStep($privacyRequest, count($notes)),
             'member_page' => $this->requests->memberPage($privacyRequest),
             'today' => AppClock::now(),
             'refused' => $refused,

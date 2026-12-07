@@ -18,6 +18,7 @@ use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Privacy\PrivacySubjectRepository;
 use Core\Privacy\Request\PrivacyRequestRepository;
+use Core\Privacy\Request\Copy\PrivacyExportRepository;
 use Core\Privacy\Request\PrivacyRequestService;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
@@ -320,6 +321,38 @@ final class PrivacyRequestControllerOnMysqlTest extends TestCase
 
         $this->assertSame(422, $response->getStatusCode());
         $this->assertStringContainsString('Une demande qui a une note de suivi ne peut pas être supprimée', html_entity_decode($response->getBody(), ENT_QUOTES | ENT_HTML5));
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_requests')->fetchColumn());
+        $this->assertSame([], $this->journal('privacy_request_deleted'));
+    }
+
+    public function testWhileACopyExistsThePageSendsToTheCopyInsteadOfOfferingTheDeletion(): void
+    {
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $exports = new PrivacyExportRepository($this->pdo, $encryption);
+        $controller = new PrivacyRequestController(
+            TestTwig::create(),
+            new PrivacyRequestService(
+                new PrivacyRequestRepository($this->pdo, $encryption),
+                new PrivacySubjectRepository($this->pdo, $encryption),
+                new UserAccountRepository($this->pdo, $encryption),
+                null,
+                $exports
+            ),
+            new JournalService(new JournalRepository($this->pdo))
+        );
+        $id = $this->filed();
+        $exports->create($id, null, str_repeat('0', 64), '{}', 'secret', \Core\Config\AppClock::now());
+
+        $page = $controller->show(new Request('GET', PrivacyRequestController::PATH . '/' . $id, [], [], [], []), ['id' => (string) $id])->getBody();
+
+        $this->assertStringContainsString('id="rgpd-request-delete-copy-first"', $page);
+        $this->assertStringContainsString('href="/config/rgpd/demandes/' . $id . '/copie"', $page);
+        $this->assertStringNotContainsString('action="/config/rgpd/demandes/supprimer"', $page);
+
+        $response = $controller->delete($this->form('/supprimer', ['id' => (string) $id, 'revision' => '1']), []);
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString('Une copie des données existe pour cette demande', html_entity_decode($response->getBody(), ENT_QUOTES | ENT_HTML5));
         $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_requests')->fetchColumn());
         $this->assertSame([], $this->journal('privacy_request_deleted'));
     }

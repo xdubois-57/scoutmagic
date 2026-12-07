@@ -425,7 +425,16 @@ final class PrivacyRequestOnMysqlTest extends ModulePrivacyTestCase
             $exports
         );
         $id = $this->filed();
+        $request = $service->request($id);
+        $this->assertNotNull($request);
+        $this->assertSame(PrivacyRequestService::DELETION_ALLOWED, $service->deletionStep($request, 0));
         $exports->create($id, null, str_repeat('0', 64), '{}', 'secret', self::at('2026-10-06'));
+        $this->assertSame(
+            PrivacyRequestService::DELETION_AFTER_COPY,
+            $service->deletionStep($request, 0),
+            'While a copy exists, the page must send to the copy rather than offer a deletion it would refuse.'
+        );
+        $this->assertNull($service->deletionStep($request, 1), 'A request with a note is never deletable.');
 
         try {
             $service->delete($id, 1);

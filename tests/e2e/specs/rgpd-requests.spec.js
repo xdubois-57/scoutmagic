@@ -144,6 +144,9 @@ test('a request received by e-mail is filed, flagged when overdue, and closed', 
 // are PHPUnit's: PrivacyRequestControllerOnMysqlTest.
 test('a request filed by mistake is deleted while it is received and has no note', async ({ page }) => {
     /** @type {string[]} */
+    const pageErrors = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    /** @type {string[]} */
     const serverErrors = [];
     page.on('response', (response) => {
         if (response.status() >= 500) {
@@ -173,5 +176,6 @@ test('a request filed by mistake is deleted while it is received and has no note
     await page.waitForURL(/\/config\/rgpd\/demandes$/);
 
     await expect(page.locator('#rgpd-requests-list a', { hasText: mistaken })).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
     expect(serverErrors).toEqual([]);
 });

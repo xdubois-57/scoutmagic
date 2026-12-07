@@ -146,11 +146,71 @@ final class PrivacyNoticeTest extends TestCase
         'explicit_consent' => 'Votre consentement explicite',
     ];
 
+    private const MANAGE = 'Gérer l\'unité : membres, sections, présences';
+    private const ACCESS = 'Vous donner accès au site';
+    private const COMMUNICATE = 'Communiquer avec les familles';
+    private const PROTECT = 'Protéger le site';
+
     /**
-     * Every legal basis the core or a module declares is stated in the
-     * purposes table while that module is the only one active: a module
-     * resting on a basis the notice never names is a purpose it does not
-     * cover yet, and gets its line.
+     * The purpose line of the notice that covers each declaration, by
+     * `module/key` — where its legal basis must be stated. A declaration
+     * missing here was never read against the notice: give it the line
+     * that covers it, or a new line if none does.
+     */
+    private const PURPOSE_OF = [
+        'core/member_records' => self::MANAGE,
+        'core/member_notes' => self::MANAGE,
+        'core/member_photos_documents' => self::MANAGE,
+        'core/desk_imports' => self::MANAGE,
+        'core/user_accounts' => self::ACCESS,
+        'core/sign_in' => self::ACCESS,
+        'core/privacy_policy' => self::ACCESS,
+        'core/notifications' => self::COMMUNICATE,
+        'core/security' => self::PROTECT,
+        'core/backups' => self::PROTECT,
+        'core/processing_register' => 'Répondre à vos demandes sur vos données',
+        'core/privacy_requests' => 'Répondre à vos demandes sur vos données',
+        'attestations/certificate_batches' => self::MANAGE,
+        'calendar/unit_agenda' => self::MANAGE,
+        'camps/camp_directory' => self::MANAGE,
+        'covoiturage/carpools' => self::MANAGE,
+        'fees/fee_check' => self::MANAGE,
+        'finance/accounts' => 'Percevoir les cotisations et les paiements',
+        'finance/receivables' => 'Percevoir les cotisations et les paiements',
+        'gallery/activity_photos' => 'Partager les photos des activités dans des espaces réservés',
+        'gallery/album_downloads' => 'Partager les photos des activités dans des espaces réservés',
+        'groups/group_messages' => self::COMMUNICATE,
+        'groups/closed_groups' => self::COMMUNICATE,
+        'inbound_mail/inbound_mail' => self::COMMUNICATE,
+        'llm_connector/ai_assistance' => self::MANAGE,
+        'mass_mail/mailings' => self::COMMUNICATE,
+        'mass_mail/mail_merge' => self::COMMUNICATE,
+        'mass_mail/unsubscribes' => self::COMMUNICATE,
+        'news/articles' => self::COMMUNICATE,
+        'news/event_forms' => 'Gérer les inscriptions à un évènement',
+        'official_documents/health_sheets' => 'Conserver une fiche santé',
+        'official_documents/parental_authorization' => self::MANAGE,
+        'presences/attendance' => self::MANAGE,
+        'presences/family_absence' => self::MANAGE,
+        'registration/registration_requests' => 'Traiter une demande d\'inscription',
+        'registration/reenrollments' => self::MANAGE,
+        'rental/bookings' => 'Louer nos locaux',
+        'rental/asset_managers' => self::MANAGE,
+        'retro/retrospectives' => self::MANAGE,
+        'social/social_publications' => 'Publier une photo publiquement',
+        'sos_staff/on_call' => self::MANAGE,
+        'support_dashboard/support_tickets' => self::PROTECT,
+        'test_tools/mail_sandbox' => self::PROTECT,
+        'test_tools/mail_sandbox_allowed_recipients' => self::PROTECT,
+        'trombinoscope/staff_wall' => self::MANAGE,
+        'usage_stats/page_counters' => self::PROTECT,
+    ];
+
+    /**
+     * Every legal basis the core or a module declares is stated on the
+     * purpose line that covers that declaration ({@see PURPOSE_OF}), in its
+     * « Base légale » cell, while that module is the only one active: a
+     * basis stated on some other line does not count.
      *
      * @return array<string, array{list<string>}>
      */
@@ -168,17 +228,41 @@ final class PrivacyNoticeTest extends TestCase
      * @param list<string> $enabled
      */
     #[DataProvider('eachModuleAlone')]
-    public function testEveryDeclaredLegalBasisIsStatedInThePurposes(array $enabled): void
+    public function testEveryDeclaredLegalBasisIsStatedOnThePurposeLineThatCoversIt(array $enabled): void
     {
-        $purposes = self::section(self::plainText($this->notice($enabled, [])->render()), '3. ', '4. ');
+        $bases = self::purposeBases($this->notice($enabled, [])->render());
 
         foreach ($this->declarations($enabled) as $where => $declaration) {
+            $this->assertArrayHasKey($where, self::PURPOSE_OF, "{$where} names no purpose line of the notice.");
+            $purpose = self::PURPOSE_OF[$where];
+            $this->assertArrayHasKey($purpose, $bases, "{$where}: « {$purpose} » is not in the purposes table.");
             foreach ($declaration->legalBases as $basis) {
                 $wordings = (array) self::BASIS_WORDING[$basis->value];
-                $stated = array_filter($wordings, static fn (string $wording): bool => str_contains($purposes, $wording));
-                $this->assertNotSame([], $stated, "{$where} rests on « {$basis->value} », which the purposes table never states.");
+                $stated = array_filter($wordings, static fn (string $wording): bool => str_contains($bases[$purpose], $wording));
+                $this->assertNotSame([], $stated, "{$where} rests on « {$basis->value} », which « {$purpose} » does not state.");
             }
         }
+    }
+
+    /**
+     * The purposes table, purpose => its « Base légale » cell.
+     *
+     * @return array<string, string>
+     */
+    private static function purposeBases(string $html): array
+    {
+        $dom = new \DOMDocument();
+        self::assertTrue(@$dom->loadHTML('<?xml encoding="UTF-8"><body>' . $html . '</body>'));
+        $bases = [];
+        foreach ((new \DOMXPath($dom))->query('//h2[starts-with(., "3. ")]/following-sibling::table[1]/tbody/tr') ?: [] as $row) {
+            $cells = $row instanceof \DOMElement ? $row->getElementsByTagName('td') : null;
+            if ($cells !== null && $cells->length === 3) {
+                $bases[trim((string) $cells->item(0)?->textContent)] = trim((string) $cells->item(2)?->textContent);
+            }
+        }
+        self::assertNotSame([], $bases, 'The purposes table was not found.');
+
+        return $bases;
     }
 
     /**
@@ -502,8 +586,10 @@ final class PrivacyNoticeTest extends TestCase
      */
     private function declarations(array $enabledModuleIds): array
     {
+        $overview = $this->orchestrator($enabledModuleIds)->processings();
+        $this->assertTrue($overview->isComplete(), 'A declaration provider failed: its declarations would go unread.');
         $declarations = [];
-        foreach ($this->orchestrator($enabledModuleIds)->processings()->modules as $module) {
+        foreach ($overview->modules as $module) {
             foreach ($module->declarations as $declaration) {
                 $declarations[$module->moduleId . '/' . $declaration->key] = $declaration;
             }

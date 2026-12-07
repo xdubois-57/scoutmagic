@@ -64,6 +64,12 @@ class PrivacyRequestService
     /** Under this many characters, the member search does not run: every year would be decrypted for nothing. */
     public const SEARCH_MIN_LENGTH = 2;
 
+    /** {@see deletionStep()}: the deletion form is offered. */
+    public const DELETION_ALLOWED = 'delete';
+
+    /** {@see deletionStep()}: a copy of the data must be deleted first. */
+    public const DELETION_AFTER_COPY = 'copy_first';
+
     public function __construct(
         private readonly PrivacyRequestRepository $requests,
         private readonly PrivacySubjectRepository $subjects,
@@ -265,6 +271,27 @@ class PrivacyRequestService
     public static function isDeletable(PrivacyRequest $request, int $noteCount): bool
     {
         return $request->status === PrivacyRequestStatus::Received && $noteCount === 0;
+    }
+
+    /**
+     * What the request's page offers for deleting it, read when the page
+     * is drawn: {@see DELETION_ALLOWED} while the request is deletable and
+     * no copy of the data exists for it, {@see DELETION_AFTER_COPY} while
+     * it would be but a copy exists (prepared, failed or ready: the copy
+     * is deleted first, on its own page), null otherwise. Advisory only —
+     * {@see delete()} checks all of it again under the request's lock.
+     *
+     * @return self::DELETION_*|null
+     */
+    public function deletionStep(PrivacyRequest $request, int $noteCount): ?string
+    {
+        if (!self::isDeletable($request, $noteCount)) {
+            return null;
+        }
+
+        return $this->exports?->findByRequest($request->id) !== null
+            ? self::DELETION_AFTER_COPY
+            : self::DELETION_ALLOWED;
     }
 
     /**
