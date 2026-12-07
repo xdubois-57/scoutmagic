@@ -258,7 +258,7 @@ final class PrivacyRegisterOnMysqlTest extends TestCase
         $this->assertSame('the other session waited', $probe);
         $this->assertSame('Drive partagé', $this->processings->find($id)?->name());
         $this->assertFalse($this->pdo->inTransaction());
-        $other->exec('DELETE FROM privacy_register_processings WHERE id = ' . $id);
+        $other->prepare('DELETE FROM privacy_register_processings WHERE id = ?')->execute([$id]);
         $this->assertFalse($this->processings->update($id, ['name' => 'X', 'purpose' => 'Y'], LegalBasis::Consent, $at));
     }
 
