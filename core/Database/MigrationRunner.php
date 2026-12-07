@@ -854,11 +854,12 @@ class MigrationRunner
      * narrow, explicit exception: for each schema file, a sibling
      * drops.sql (e.g. schema/core.sql → schema/drops.sql) can declare
      * `ALTER TABLE <table> DROP COLUMN <column>;`,
-     * `ALTER TABLE <table> DROP FOREIGN KEY <constraint>;` or
+     * `ALTER TABLE <table> DROP FOREIGN KEY <constraint>;`,
+     * `ALTER TABLE <table> DROP INDEX <index>;` or
      * `DROP TABLE <table>;` statements that were hand-written and
      * reviewed as part of the change that stopped declaring that
-     * column/constraint/table. Each drop is only executed if the
-     * column/constraint/table still exists, so this is idempotent and safe
+     * column/constraint/index/table. Each drop is only executed if the
+     * column/constraint/index/table still exists, so this is idempotent and safe
      * to run on every request — a no-op once applied, and a no-op on fresh
      * installs that never had it.
      *
@@ -877,34 +878,9 @@ class MigrationRunner
         foreach ($schemaFiles as $file) {
             $dropsFile = dirname($file) . '/drops.sql';
             foreach ($this->parser->parseDropsFile($dropsFile) as $drop) {
-                if (isset($drop['drop_table'])) {
-                    if (!in_array($drop['table'], $this->introspector->getTables(), true)) {
-                        continue;
-                    }
-
-                    $statement = "DROP TABLE `{$drop['table']}`";
-                } elseif (isset($drop['column'])) {
-                    $currentColumns = array_map(
-                        fn(ColumnDefinition $c) => $c->name,
-                        $this->introspector->getColumns($drop['table'])
-                    );
-
-                    if (!in_array($drop['column'], $currentColumns, true)) {
-                        continue;
-                    }
-
-                    $statement = "ALTER TABLE `{$drop['table']}` DROP COLUMN `{$drop['column']}`";
-                } else {
-                    $currentConstraints = array_map(
-                        fn(ForeignKeyDefinition $fk) => $fk->name,
-                        $this->introspector->getForeignKeys($drop['table'])
-                    );
-
-                    if (!in_array($drop['constraint'], $currentConstraints, true)) {
-                        continue;
-                    }
-
-                    $statement = "ALTER TABLE `{$drop['table']}` DROP FOREIGN KEY `{$drop['constraint']}`";
+                $statement = $this->explicitDropStatement($drop);
+                if ($statement === null) {
+                    continue;
                 }
 
                 try {
@@ -919,6 +895,39 @@ class MigrationRunner
         }
 
         return $executed;
+    }
+
+    /**
+     * The DDL for one explicit drop, or null when what it names is already
+     * gone — which is what makes every line of a drops.sql idempotent.
+     *
+     * @param array<string, string|true> $drop one entry of SqlParser::parseDrops()
+     */
+    private function explicitDropStatement(array $drop): ?string
+    {
+        $table = (string) $drop['table'];
+        if (isset($drop['drop_table'])) {
+            return in_array($table, $this->introspector->getTables(), true) ? "DROP TABLE `{$table}`" : null;
+        }
+        if (isset($drop['column'])) {
+            $present = array_map(fn(ColumnDefinition $c) => $c->name, $this->introspector->getColumns($table));
+
+            return in_array($drop['column'], $present, true)
+                ? "ALTER TABLE `{$table}` DROP COLUMN `{$drop['column']}`"
+                : null;
+        }
+        if (isset($drop['index'])) {
+            $present = array_map(fn(IndexDefinition $i) => $i->name, $this->introspector->getIndexes($table));
+
+            return in_array($drop['index'], $present, true)
+                ? "ALTER TABLE `{$table}` DROP INDEX `{$drop['index']}`"
+                : null;
+        }
+        $present = array_map(fn(ForeignKeyDefinition $fk) => $fk->name, $this->introspector->getForeignKeys($table));
+
+        return in_array($drop['constraint'], $present, true)
+            ? "ALTER TABLE `{$table}` DROP FOREIGN KEY `{$drop['constraint']}`"
+            : null;
     }
 
     /**
@@ -969,6 +978,9 @@ class MigrationRunner
         } elseif (isset($drop['column'])) {
             $description = 'Suppression de colonne appliquée depuis drops.sql';
             $context = ['table' => $drop['table'], 'column' => $drop['column']];
+        } elseif (isset($drop['index'])) {
+            $description = 'Suppression d\'index appliquée depuis drops.sql';
+            $context = ['table' => $drop['table'], 'index' => $drop['index']];
         } else {
             $description = 'Suppression de clé étrangère appliquée depuis drops.sql';
             $context = ['table' => $drop['table'], 'constraint' => $drop['constraint']];

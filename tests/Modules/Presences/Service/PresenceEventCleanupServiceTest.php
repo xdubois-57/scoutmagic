@@ -102,26 +102,28 @@ class PresenceEventCleanupServiceTest extends TestCase
         $this->assertTrue($this->familyNotes->find(11, $this->memberA)?->excused);
     }
 
-    public function testForgettingAnEventDropsTheShortCodeItsSheetWasReachedBy(): void
+    public function testForgettingAnEventDropsEveryShortCodeItWasReachedBy(): void
     {
-        $this->links->rememberCode(10, 'K7m2Qa');
+        $this->links->rememberCode(10, 'K7m2Qa', PresenceEventLinkRepository::KIND_SHEET);
+        $this->links->rememberCode(10, 'F4m1Lb', PresenceEventLinkRepository::KIND_FAMILY);
 
         $this->service->forgetEvent(10);
 
-        $this->assertNull($this->links->findCode(10));
+        $this->assertNull($this->links->findCode(10, PresenceEventLinkRepository::KIND_SHEET));
+        $this->assertNull($this->links->findCode(10, PresenceEventLinkRepository::KIND_FAMILY));
     }
 
     public function testAnotherEveningIsLeftEntirelyAlone(): void
     {
         $this->repository->saveStatus(10, $this->memberA, PresenceStatus::PRESENT, null);
         $this->repository->saveStatus(11, $this->memberA, PresenceStatus::ABSENT, null);
-        $this->links->rememberCode(10, 'K7m2Qa');
-        $this->links->rememberCode(11, 'Z3p9Wb');
+        $this->links->rememberCode(10, 'K7m2Qa', PresenceEventLinkRepository::KIND_SHEET);
+        $this->links->rememberCode(11, 'Z3p9Wb', PresenceEventLinkRepository::KIND_SHEET);
 
         $this->service->forgetEvent(10);
 
         $this->assertCount(1, $this->repository->findByEvent(11));
-        $this->assertSame('Z3p9Wb', $this->links->findCode(11));
+        $this->assertSame('Z3p9Wb', $this->links->findCode(11, PresenceEventLinkRepository::KIND_SHEET));
     }
 
     public function testAnEveningNobodyEverPointedIsForgottenWithoutComplaint(): void
@@ -143,6 +145,6 @@ class PresenceEventCleanupServiceTest extends TestCase
     {
         $this->expectException(\PDOException::class);
 
-        $this->links->rememberCode(10, str_repeat('K', 17));
+        $this->links->rememberCode(10, str_repeat('K', 17), PresenceEventLinkRepository::KIND_SHEET);
     }
 }
