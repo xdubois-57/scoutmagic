@@ -9,63 +9,147 @@ declare(strict_types=1);
 namespace Tests\Core\Config;
 
 use Core\Config\SettingRepository;
+use Core\Config\SettingService;
+use Core\Maintenance\Remote\RemoteBackupDestination;
+use Core\Maintenance\Task\ResetSettingsHandler;
+use Core\Module\ModuleManifest;
+use Core\Privacy\Policy\GenerationModeRetirement;
+use Core\Privacy\Review\PrivacyReviewService;
+use Core\View\RgpdContentService;
+use Core\View\RgpdGenerationRunner;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Tests\UsesProductionEngine;
 
 /**
- * « Paramètres par défaut » against the REAL `settings` table (chantier
- * RGPD, IT-12): `editable` is a BOOLEAN there — a TINYINT(1) the reset
- * filters on —, where SQLite has an INTEGER of its own. An internal
- * setting keeps its value, core or module; an editable one goes back to
- * its default, unless the caller named it.
+ * « Paramètres par défaut » on the real manifests and the real `settings`
+ * table: the configuration a page of its own writes — registered
+ * `editable` false because Réglages does not show it — goes back to its
+ * default like the rest; only the core keys of
+ * ResetSettingsHandler::KEPT_ON_RESET keep their value.
  */
 #[Group('database')]
 final class SettingResetMysqlTest extends TestCase
 {
     use UsesProductionEngine;
 
+    /**
+     * Configuration written by a dedicated screen, by module — never on
+     * Réglages, so `editable` false in its manifest.
+     */
+    private const MODULE_CONFIGURATION = [
+        'registration' => [
+            'registration_auto_accept',
+            'registration_auto_accept_from',
+            'registration_decision_email_auto_send',
+            'registration_decision_email_delay_hours',
+            'registration_email_cc_enabled',
+            'registration_email_cc_address',
+            'registration_priority_order',
+        ],
+        'fees' => ['fees_guest_from', 'fees_guest_until', 'fees_scale_year'],
+        'mass_mail' => ['merge_retention_months'],
+        'social' => ['social_card_blur_ratio'],
+        'test_tools' => [
+            'mail_capture_armed',
+            'mail_capture_deliver_magic_links',
+            'simulated_telephony_armed',
+            'simulated_telephony_forwarding',
+        ],
+    ];
+
     private SettingRepository $repository;
+
+    private SettingService $settings;
 
     protected function setUp(): void
     {
         $this->repository = new SettingRepository($this->productionEngine());
+        $this->settings = new SettingService($this->repository);
     }
 
-    public function testOnlyTheEditableSettingsThatWereNotNamedGoBackToTheirDefault(): void
+    public function testTheKeptKeysAreExactlyTheOnesWhoseResetWouldBreakSomething(): void
     {
-        $this->repository->insert(null, 'editable_core', 'default', 'text', 'L', 'D', null, null, true, 0);
-        $this->repository->insert(null, 'internal_core', '0', 'number', 'L', 'D', null, null, false, 0);
-        $this->repository->insert(null, 'named_core', '', 'text', 'L', 'D', null, null, true, 0);
-        $this->repository->insert('calendar', 'editable_module', 'default', 'text', 'L', 'D', null, null, true, 0);
-        $this->repository->insert('calendar', 'internal_module', '', 'text', 'L', 'D', null, null, false, 0);
-        // The same key in a module is not the core's: naming a core key keeps only the core's row.
-        $this->repository->insert('calendar', 'named_core', 'default', 'text', 'L', 'D', null, null, true, 0);
-        foreach ([
-            [null, 'editable_core', 'changed'],
-            [null, 'internal_core', '42'],
-            [null, 'named_core', 'recorded'],
-            ['calendar', 'editable_module', 'changed'],
-            ['calendar', 'internal_module', 'kept'],
-            ['calendar', 'named_core', 'changed'],
-        ] as [$moduleId, $key, $value]) {
-            $this->repository->updateValue($moduleId, $key, $value);
+        $this->assertSame(
+            [
+                PrivacyReviewService::CONFIRMED_YEAR_SETTING,
+                PrivacyReviewService::CONFIRMED_AT_SETTING,
+                PrivacyReviewService::CONFIRMED_BY_SETTING,
+                PrivacyReviewService::CHANGES_SETTING,
+                GenerationModeRetirement::DONE_SETTING,
+            ],
+            ResetSettingsHandler::KEPT_ON_RESET,
+            'A key kept on reset is named in KEPT_ON_RESET with what its reset would break; in doubt it is reset.'
+        );
+        $this->assertStringContainsString(
+            "\$settingService->get('" . GenerationModeRetirement::DONE_SETTING . "') !== '1'",
+            (string) file_get_contents(dirname(__DIR__, 3) . '/public/index.php'),
+            'The marker kept on reset is the one the retirement block reads.'
+        );
+    }
+
+    public function testTheConfigurationOfDedicatedScreensGoesBackToItsDefault(): void
+    {
+        $defaults = [];
+        foreach (self::MODULE_CONFIGURATION as $moduleId => $keys) {
+            $manifest = ModuleManifest::fromFile(dirname(__DIR__, 3) . "/modules/{$moduleId}/module.json");
+            $declared = [];
+            foreach ($manifest->settings as $setting) {
+                $declared[$setting['key']] = $setting;
+            }
+            foreach ($keys as $key) {
+                $this->assertArrayHasKey($key, $declared, "{$moduleId} no longer declares {$key}.");
+                $this->assertFalse($declared[$key]['editable'], "{$moduleId}/{$key} is not written by a screen of its own any more.");
+                $this->settings->register(
+                    $key,
+                    $declared[$key]['default_value'],
+                    $declared[$key]['type'],
+                    $declared[$key]['label'],
+                    $declared[$key]['description'],
+                    $moduleId,
+                    null,
+                    null,
+                    false
+                );
+                $this->repository->updateValue($moduleId, $key, 'configured');
+                $defaults["{$moduleId}/{$key}"] = $declared[$key]['default_value'];
+            }
+        }
+        RemoteBackupDestination::register($this->settings);
+        $this->settings->register(RgpdContentService::DPO_SETTING, '', 'textarea', 'L', 'D', null, null, null, false);
+        $this->settings->register(RgpdGenerationRunner::PROMPT_SETTING_KEY, '', 'textarea', 'L', 'D', null, null, null, false);
+        foreach ([RemoteBackupDestination::LOCATION_SETTING, RgpdContentService::DPO_SETTING, RgpdGenerationRunner::PROMPT_SETTING_KEY] as $key) {
+            $this->repository->updateValue(null, $key, 'configured');
+            $defaults["core/{$key}"] = '';
         }
 
-        $this->repository->resetAllToDefaults(['named_core']);
+        $this->repository->resetAllToDefaults(ResetSettingsHandler::KEPT_ON_RESET);
 
-        $this->assertSame('default', $this->valueOf(null, 'editable_core'));
-        $this->assertSame('42', $this->valueOf(null, 'internal_core'));
-        $this->assertSame('recorded', $this->valueOf(null, 'named_core'));
-        $this->assertSame('default', $this->valueOf('calendar', 'editable_module'));
-        $this->assertSame('kept', $this->valueOf('calendar', 'internal_module'));
-        $this->assertSame('default', $this->valueOf('calendar', 'named_core'));
+        foreach ($defaults as $where => $default) {
+            [$moduleId, $key] = explode('/', $where, 2);
+            $this->assertSame(
+                $default,
+                $this->valueOf($moduleId === 'core' ? null : $moduleId, $key),
+                "{$where} is configuration: a reset puts it back to its default."
+            );
+        }
+    }
 
-        $this->repository->updateValue(null, 'named_core', 'recorded again');
-        $this->repository->resetAllToDefaults();
+    public function testTheKeptKeysKeepTheirValue(): void
+    {
+        PrivacyReviewService::registerSettings($this->settings);
+        $this->settings->register(GenerationModeRetirement::DONE_SETTING, '0', 'boolean', 'L', 'D', null, null, null, false);
+        $values = [];
+        foreach (ResetSettingsHandler::KEPT_ON_RESET as $index => $key) {
+            $values[$key] = (string) ($index + 1);
+            $this->repository->updateValue(null, $key, $values[$key]);
+        }
 
-        $this->assertSame('42', $this->valueOf(null, 'internal_core'), 'Without a list, internal settings stay all the same.');
-        $this->assertSame('', $this->valueOf(null, 'named_core'), 'An editable key nobody names is reset.');
+        $this->repository->resetAllToDefaults(ResetSettingsHandler::KEPT_ON_RESET);
+
+        foreach ($values as $key => $value) {
+            $this->assertSame($value, $this->valueOf(null, $key), "{$key} is kept on reset.");
+        }
     }
 
     private function valueOf(?string $moduleId, string $key): mixed

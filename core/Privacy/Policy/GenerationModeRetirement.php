@@ -63,6 +63,17 @@ final class GenerationModeRetirement
     /** Where the unit's text lived before IT-07. */
     public const LEGACY_TEXT_KEY = 'rgpd.text';
 
+    /**
+     * The core setting that says this has run (public/index.php, which
+     * spells it out: PrivacyPolicySingleReadTest reads that block). Kept by
+     * « Paramètres par défaut » (Core\Maintenance\Task\ResetSettingsHandler::
+     * KEPT_ON_RESET): back to its default it would run again, with the old
+     * mode long deleted — so with nothing to move — and, once the reset
+     * has also emptied the version in force, empty the unit's published
+     * text as a row it does not recognise.
+     */
+    public const DONE_SETTING = 'rgpd_generation_mode_retired';
+
     public const OUTCOME_NOTICE = 'notice';
     public const OUTCOME_UNIT_TEXT = 'unit_text';
 

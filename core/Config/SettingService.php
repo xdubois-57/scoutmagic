@@ -542,9 +542,8 @@ class SettingService
     }
 
     /**
-     * Resets every editable setting (core + every module) back to its
-     * declared default — never an internal one (`editable` false), nor the
-     * core settings named in $keepCoreKeys — see
+     * Resets every setting (core + every module) back to its declared
+     * default, but the core settings named in $keepCoreKeys — see
      * SettingRepository::resetAllToDefaults().
      *
      * @param list<string> $keepCoreKeys

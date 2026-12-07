@@ -1544,7 +1544,8 @@ elle est le sujet.
 ### Ajouts décidés par le mainteneur
 
 - « Paramètres par défaut » ne touche plus aux réglages internes (non modifiables sur Réglages), avec
-  des tests.
+  des tests. Lecture corrigée à la revue de la PR : `editable` faux ne veut pas dire « interne » (voir
+  le résultat).
 - La suppression limitée d'une demande : superadmin, seulement « Reçue » et sans note ; journal sans
   donnée personnelle ; POST destructif avec CSRF et confirmation ; tout autre état refusé en français.
 - Une section qui rappelle les points juridiques ouverts et renvoie au ticket public #1738.
@@ -1578,12 +1579,16 @@ l'IT-07 ; le bloc `GenerationModeRetirement` et son marqueur `rgpd_generation_mo
 pour les installations qui se mettent à jour depuis une version antérieure. Les mentions dans
 `inventory.md` et dans ce fichier sont de l'histoire et restent.
 
-**« Paramètres par défaut »** (`SettingRepository::resetAllToDefaults()`) ne remet plus que les
-réglages modifiables : un réglage interne (`editable` faux) n'a rien d'un administrateur à défaire,
-et son défaut voudrait dire « jamais arrivé » — l'année scoute publique à 0, le marqueur d'une
-migration unique à « pas faite », qui la rejouerait. Les clés de `ResetSettingsHandler::KEPT_ON_RESET`
-restent gardées en plus. Tests : `SettingServiceTest`, `SettingResetMysqlTest` (moteur de production),
-`PrivacyReviewOnMysqlTest`.
+**« Paramètres par défaut »** (`SettingRepository::resetAllToDefaults()`) remet tous les réglages à
+leur défaut, comme avant, qu'ils soient sur la page Réglages ou non : `editable` faux dit qu'un
+réglage s'écrit depuis un écran à lui (décisions automatiques des inscriptions, année du barème des
+cotisations, destination des sauvegardes hors site, délégué…), pas qu'il n'est pas de la
+configuration. Seules restent les clés du cœur que `ResetSettingsHandler::KEPT_ON_RESET` nomme, chacune
+avec ce que son défaut casserait : les traces de la revue annuelle (l'historique réécrit) et le
+marqueur du retrait des modes, `GenerationModeRetirement::DONE_SETTING` (remis à « pas fait », le
+retrait se rejouerait et viderait le texte publié de l'unité, `GenerationModeRetirementOnMysqlTest`).
+Dans le doute, une clé est remise. Tests : `SettingServiceTest`, `SettingResetMysqlTest` (moteur de
+production, sur les vrais manifestes ; il fige la liste des clés gardées).
 
 **La suppression d'une demande enregistrée par erreur** : `POST /config/rgpd/demandes/supprimer`
 (`superadmin`, CSRF, `data-confirm` en français), `PrivacyRequestService::delete()` — sous la lecture
@@ -1597,8 +1602,7 @@ d'autre. Tests : `PrivacyRequestOnMysqlTest`, `PrivacyRequestControllerOnMysqlTe
 faire valider », avec un renvoi au ticket #1738, et signalés dans l'aide de Configuration › RGPD ›
 Revue (la revue annuelle est le moment de voir s'ils ont été tranchés).
 
-**Lectures retenues** : un réglage interne est un réglage `editable` faux, y compris le délégué et les
-instructions de l'IA — ce qui n'est pas saisi sur Réglages ; une demande qui a une copie des données
+**Lectures retenues** : une demande qui a une copie des données
 est refusée plutôt que supprimée avec elle ; une demande rouverte revenue à « Reçue » sans note est
 supprimable ; le journal de la suppression est au niveau `security` ; le bloc de retrait des modes est
 gardé ; les destinataires sont classés en quatre catégories (Staff — y compris le mainteneur du

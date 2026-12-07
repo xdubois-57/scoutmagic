@@ -429,50 +429,29 @@ class SettingServiceTest extends TestCase
     }
 
     /**
-     * « Paramètres par défaut » undoes what an administrator configured,
-     * never what the site keeps for itself (chantier RGPD, IT-12): an
-     * internal setting — core or module — keeps its value, an editable one
-     * of the same module goes back to its default.
+     * `editable` false says where a setting is edited, not that it is no
+     * configuration: a setting written by a page of its own goes back to
+     * its default like one of Réglages. Only the core keys the caller
+     * names are kept — a module's row of the same key is not the core's.
      */
-    public function testResetAllToDefaultsLeavesEveryInternalSettingUntouched(): void
+    public function testResetAllToDefaultsTakesTheSettingsNotOnReglagesTooAndKeepsOnlyTheNamedCoreKeys(): void
     {
-        $this->service->register('editable_core', 'default_core', 'text', 'L', 'D');
-        $this->service->register('internal_core', '0', 'number', 'L', 'D', null, null, null, false);
-        $this->service->register('editable_module', 'default_module', 'text', 'L', 'D', 'calendar');
-        $this->service->register('internal_module', '', 'text', 'L', 'D', 'calendar', null, null, false);
-        $this->repo->updateValue(null, 'editable_core', 'changed_core');
-        $this->service->setInternal('internal_core', '42');
-        $this->repo->updateValue('calendar', 'editable_module', 'changed_module');
-        $this->service->setInternal('internal_module', 'kept', 'calendar');
-
-        $this->service->resetAllToDefaults();
-
-        $this->service->clearCache();
-        $this->assertSame('default_core', $this->service->get('editable_core'));
-        $this->assertSame('default_module', $this->service->get('editable_module', 'calendar'));
-        $this->assertSame('42', $this->service->get('internal_core'), 'An internal core setting is kept.');
-        $this->assertSame('kept', $this->service->get('internal_module', 'calendar'), 'An internal module setting is kept.');
-    }
-
-    /**
-     * The keys a caller names are kept on top of the internal ones, and an
-     * editable key named there is kept too — the two exceptions add up.
-     */
-    public function testResetAllToDefaultsKeepsTheNamedCoreKeysBesideTheInternalOnes(): void
-    {
-        $this->service->register('named_record', '', 'text', 'L', 'D');
-        $this->service->register('internal_marker', '0', 'boolean', 'L', 'D', null, null, null, false);
-        $this->service->register('ordinary', 'default', 'text', 'L', 'D');
-        $this->repo->updateValue(null, 'named_record', 'recorded');
-        $this->service->setInternal('internal_marker', '1');
-        $this->repo->updateValue(null, 'ordinary', 'changed');
+        $this->service->register('written_elsewhere', '0', 'boolean', 'L', 'D', 'calendar', null, null, false);
+        $this->service->register('internal_core', '', 'text', 'L', 'D', null, null, null, false);
+        $this->service->register('named_record', '', 'text', 'L', 'D', null, null, null, false);
+        $this->service->register('named_record', '', 'text', 'L', 'D', 'calendar', null, null, false);
+        $this->service->setInternal('written_elsewhere', '1', 'calendar');
+        $this->service->setInternal('internal_core', 'changed');
+        $this->service->setInternal('named_record', 'recorded');
+        $this->service->setInternal('named_record', 'module', 'calendar');
 
         $this->service->resetAllToDefaults(['named_record']);
 
         $this->service->clearCache();
+        $this->assertSame('0', $this->service->get('written_elsewhere', 'calendar'));
+        $this->assertSame('', $this->service->get('internal_core'));
         $this->assertSame('recorded', $this->service->get('named_record'));
-        $this->assertSame('1', $this->service->get('internal_marker'));
-        $this->assertSame('default', $this->service->get('ordinary'));
+        $this->assertSame('', $this->service->get('named_record', 'calendar'));
     }
 
     public function testGetReturnsValue(): void
