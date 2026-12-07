@@ -852,7 +852,11 @@ when you stop, a release would pass every gate on the first try.
    than waiting for the next run to reach it:
    - SonarQube Cloud, complete: `php scripts/sonar-evidence.php <directory>`
      writes every open finding of `main` with its file, line and rule, sorted
-     into blocking and exempt by the release rule, and every hotspot;
+     into blocking and exempt by the release rule, and every hotspot. It
+     needs `SONAR_TOKEN` in the session's environment: without one it
+     writes an `UNAVAILABLE` marker and still exits 0, so read what it
+     wrote before concluding there is nothing to fix. A session without the
+     token has the rehearsal's log, which lists the blocking findings;
    - `composer outdated --direct`, `composer audit`, `npm audit`;
    - `php scripts/check-external-sources.php --retry-unreachable`;
    - the vendored front-end libraries, and the open CodeQL and Dependabot
@@ -868,8 +872,10 @@ when you stop, a release would pass every gate on the first try.
    maintainer's instruction to merge every pull request it produces, under
    § Merging a pull request unchanged — armed as soon as it is open, every
    check green, every thread answered.
-4. **Prove it.** Once the last one is on `main`, CI is green there and
-   production has picked the commit up, dispatch `gates_only=true` again.
+4. **Prove it.** Once the last one is on `main` and CI is green there,
+   dispatch `gates_only=true` again. A production that follows the
+   development channel must have picked that commit up first; one on the
+   stable channel never will before the release, and is not waited for.
    The preparation is done when that run is green from the first gate to
    the last, and not before: « I fixed what the last run named » is not
    that.
