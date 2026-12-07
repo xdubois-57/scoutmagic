@@ -16,6 +16,7 @@ use Core\Statistics\InstallationIdentityService;
 use Core\Statistics\StatisticsTransportResponse;
 use Core\Support\SupportPackageState;
 use Core\Support\Ticket\ArchiveTransportInterface;
+use Core\Support\Ticket\ReceiverFailure;
 use Core\Support\Ticket\SupportArchiveSender;
 use Core\Support\Ticket\TicketIdentityService;
 use PHPUnit\Framework\TestCase;
@@ -154,7 +155,9 @@ class SupportArchiveSenderTest extends TestCase
     public static function failureProvider(): array
     {
         return [
-            'the receiver never answered' => [503, [], SupportArchiveSender::FAILURE_UNREACHABLE],
+            'the receiver answered with an error of its own' => [503, [], ReceiverFailure::SERVER_ERROR],
+            'the receiver refused the secret' => [403, ['status' => 'rejected'], ReceiverFailure::ACCESS_DENIED],
+            'nothing listens at that address' => [404, [], ReceiverFailure::NOT_FOUND],
             'it refused' => [200, ['status' => 'refused', 'reason' => 'archive_too_large'], SupportArchiveSender::FAILURE_REFUSED],
         ];
     }
@@ -180,6 +183,68 @@ class SupportArchiveSenderTest extends TestCase
         // And the retry works, on the same archive, with nothing to clean
         // up in between.
         $this->assertTrue($this->sender($this->transport(200, ['status' => 'accepted']))->send('SUP-7KQ4F2', true)->sent);
+    }
+
+    /**
+     * Issue #1493: only the success used to be journaled, so « l'archive
+     * n'est jamais arrivée » had nothing to be read from. Every failure now
+     * leaves a `warning` with the ticket, the reason, the status and the
+     * attempt — and no address, no bytes.
+     */
+    public function testEveryFailedAttemptIsJournaledWithItsReasonAndStatus(): void
+    {
+        $this->sender($this->transport(403, ['status' => 'rejected']))->send('SUP-7KQ4F2', true, 4);
+
+        $row = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'support_ticket_archive_failed'"
+        )->fetch(\PDO::FETCH_ASSOC);
+
+        $this->assertIsArray($row, 'a failed upload must leave a trace');
+        $this->assertSame('warning', $row['level']);
+        $context = json_decode((string) $row['context'], true);
+        $this->assertSame('SUP-7KQ4F2', $context['ticket_reference']);
+        $this->assertSame(ReceiverFailure::ACCESS_DENIED, $context['reason']);
+        $this->assertSame(403, $context['http_status']);
+        $this->assertSame(4, $context['attempt']);
+    }
+
+    public function testTheReasonTheReceiverNamedIsKeptWhenItRefusesTheArchive(): void
+    {
+        $result = $this->sender($this->transport(200, ['status' => 'refused', 'reason' => 'archive_too_large']))
+            ->send('SUP-7KQ4F2', true);
+
+        $this->assertSame('archive_too_large', $result->receiverReason);
+        $this->assertTrue($result->isDefinitive());
+        $context = (string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'support_ticket_archive_failed'"
+        )->fetchColumn();
+        $this->assertStringContainsString('"receiver_reason":"archive_too_large"', $context);
+    }
+
+    /**
+     * A 2xx whose body is not JSON is a hiccup on the way, not a refusal the
+     * receiver made: it is kept apart from `refused` so it is retried.
+     */
+    public function testAnUnreadableAnswerIsNotARefusal(): void
+    {
+        $result = $this->sender(new RecordingArchiveTransport(StatisticsTransportResponse::response(200, '<html>oops')))
+            ->send('SUP-7KQ4F2', true);
+
+        $this->assertSame(SupportArchiveSender::FAILURE_MALFORMED_ANSWER, $result->failureReason);
+        $this->assertFalse($result->isDefinitive());
+        $this->assertSame(200, $result->httpStatus);
+    }
+
+    public function testASuccessWritesNoFailureLine(): void
+    {
+        $this->assertTrue($this->sender($this->transport(200, ['status' => 'accepted']))->send('SUP-7KQ4F2', true)->sent);
+
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM event_log WHERE event_type = 'support_ticket_archive_failed'"
+            )->fetchColumn()
+        );
     }
 
     public function testWithNoArchiveOnDiskNothingIsAttempted(): void

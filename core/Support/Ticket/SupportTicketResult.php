@@ -28,7 +28,14 @@ final class SupportTicketResult
         public readonly bool $sent,
         public readonly ?string $reference = null,
         /** A category, never free text and never the receiver's prose. */
-        public readonly ?string $failureReason = null
+        public readonly ?string $failureReason = null,
+        /**
+         * The reason the receiver named when it refused, held to the closed
+         * list in {@see ReceiverFailure::RECEIVER_REASONS} (issue #1493).
+         */
+        public readonly ?string $receiverReason = null,
+        /** The HTTP status it answered with, when it answered at all. */
+        public readonly ?int $httpStatus = null
     ) {
     }
 
@@ -37,8 +44,16 @@ final class SupportTicketResult
         return new self(true, $reference);
     }
 
-    public static function failed(string $reason): self
+    public static function failed(string $reason, ?string $receiverReason = null, ?int $httpStatus = null): self
     {
-        return new self(false, null, $reason);
+        return new self(false, null, $reason, $receiverReason, $httpStatus);
+    }
+
+    /**
+     * Whether sending the same thing again can only fail the same way.
+     */
+    public function isDefinitive(): bool
+    {
+        return !$this->sent && ReceiverFailure::isDefinitive($this->failureReason);
     }
 }

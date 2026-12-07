@@ -146,7 +146,7 @@ class SendTicketArchiveHandler implements TaskHandlerInterface
         $fileId = (int) ($settings->get(SupportPackageState::FILE_ID) ?? '0');
 
         if ($fileId <= 0 || !self::isRecentEnough($settings->get(SupportPackageState::GENERATED_AT), $generatedAfter)) {
-            $this->retryOrGiveUp($reference, $attempt, $context, $generatedAfter);
+            $this->retryOrGiveUp($reference, $attempt, $context, $generatedAfter, 'no_archive');
 
             return;
         }
@@ -177,10 +177,29 @@ class SendTicketArchiveHandler implements TaskHandlerInterface
         // The acknowledgement travelled with the form that queued this
         // task; the handler carries it rather than inventing one, and
         // there is no path here that reaches this line without it.
-        $result = $sender->send($reference, true);
+        $result = $sender->send($reference, true, $attempt);
 
         if (!$result->sent) {
-            $this->retryOrGiveUp($reference, $attempt, $context, $generatedAfter);
+            // A refusal the receiver made on purpose, or credentials or an
+            // address that are wrong, answers the same way ten times: the
+            // retries would only spend the receiver's hourly allowance
+            // for this address and delay the manual retry the ticket page
+            // offers (issue #1493). That includes « rate_limited » and
+            // « archive_storage_full »: neither clears within the minute
+            // between two looks, and the manual retry is the one that
+            // waits for them. A server that did not answer, answered with
+            // an error of its own, or answered something unreadable, is
+            // worth another look.
+            $this->retryOrGiveUp(
+                $reference,
+                $attempt,
+                $context,
+                $generatedAfter,
+                (string) $result->failureReason,
+                $result->httpStatus,
+                $result->receiverReason,
+                $result->isDefinitive()
+            );
         }
     }
 
@@ -200,15 +219,32 @@ class SendTicketArchiveHandler implements TaskHandlerInterface
         return $stamp !== null && $stamp->getTimestamp() >= $generatedAfter;
     }
 
-    private function retryOrGiveUp(string $reference, int $attempt, TaskContext $context, ?int $generatedAfter): void
-    {
-        if ($attempt >= self::MAX_ATTEMPTS) {
+    private function retryOrGiveUp(
+        string $reference,
+        int $attempt,
+        TaskContext $context,
+        ?int $generatedAfter,
+        string $lastReason,
+        ?int $httpStatus = null,
+        ?string $receiverReason = null,
+        bool $definitive = false
+    ): void {
+        if ($definitive || $attempt >= self::MAX_ATTEMPTS) {
             $context->journal->log(
                 'core',
                 'support_ticket_archive_not_sent',
                 'warning',
                 "L'archive de diagnostic n'a pas pu être jointe au ticket : elle reste à transmettre à la main.",
-                ['ticket_reference' => $reference, 'attempts' => $attempt]
+                array_filter(
+                    [
+                        'ticket_reference' => $reference,
+                        'attempts' => $attempt,
+                        'last_reason' => $lastReason,
+                        'receiver_reason' => $receiverReason,
+                        'http_status' => $httpStatus,
+                    ],
+                    static fn (mixed $value): bool => $value !== null
+                )
             );
 
             return;

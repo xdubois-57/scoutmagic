@@ -34,11 +34,15 @@ final class HandlerRecordingArchiveTransport implements ArchiveTransportInterfac
     /** @var list<array{url: string, bytes: string}> */
     public array $calls = [];
 
+    public function __construct(private ?StatisticsTransportResponse $response = null)
+    {
+    }
+
     public function postArchive(string $url, string $bytes, string $bearerToken, string $userAgent): StatisticsTransportResponse
     {
         $this->calls[] = ['url' => $url, 'bytes' => $bytes];
 
-        return StatisticsTransportResponse::response(200, '{"status":"accepted"}');
+        return $this->response ?? StatisticsTransportResponse::response(200, '{"status":"accepted"}');
     }
 }
 
@@ -374,6 +378,103 @@ class SendTicketArchiveHandlerTest extends TestCase
         $this->assertSame([], $this->journal(), 'Still waiting is not yet news.');
     }
 
+    // ── a refusal is not retried (issue #1493) ────────────────────────
+
+    /**
+     * A refusal the receiver made on purpose answers the same way ten
+     * times, and each try spends the hourly allowance of the address on
+     * the receiver's side. The task stops at once and says why.
+     */
+    public function testAnExplicitRefusalIsNotRetriedAndTheJournalSaysWhy(): void
+    {
+        $transport = $this->receiverThatAcceptsArchives(
+            StatisticsTransportResponse::response(200, '{"status":"refused","reason":"archive_too_large"}')
+        );
+        $this->storeArchive('PK-archive', new \DateTimeImmutable());
+
+        (new SendTicketArchiveHandler($transport))->handle(
+            ['reference' => self::REFERENCE, 'attempt' => 2],
+            $this->context()
+        );
+
+        $this->assertCount(1, $transport->calls, 'one attempt, not ten');
+        $this->assertSame([], $this->retries());
+        $byType = [];
+        foreach ($this->journal() as $entry) {
+            $byType[$entry['event_type']] = json_decode((string) $entry['context'], true);
+        }
+        $this->assertSame('refused', $byType['support_ticket_archive_not_sent']['last_reason']);
+        $this->assertSame('archive_too_large', $byType['support_ticket_archive_not_sent']['receiver_reason']);
+        $this->assertSame(2, $byType['support_ticket_archive_failed']['attempt']);
+    }
+
+    public function testAWrongSecretIsNotRetriedEither(): void
+    {
+        $transport = $this->receiverThatAcceptsArchives(StatisticsTransportResponse::response(403, '{"status":"rejected"}'));
+        $this->storeArchive('PK-archive', new \DateTimeImmutable());
+
+        (new SendTicketArchiveHandler($transport))->handle(['reference' => self::REFERENCE, 'attempt' => 1], $this->context());
+
+        $this->assertSame([], $this->retries());
+        $byType = [];
+        foreach ($this->journal() as $entry) {
+            $byType[$entry['event_type']] = json_decode((string) $entry['context'], true);
+        }
+        $this->assertSame('access_denied', $byType['support_ticket_archive_not_sent']['last_reason']);
+        $this->assertSame(403, $byType['support_ticket_archive_not_sent']['http_status']);
+    }
+
+    /**
+     * A server that did not answer, or answered with an error of its own,
+     * may answer differently a minute later: that is what the retries are
+     * for, and the journal line of the attempt is the only noise.
+     */
+    public function testAServerErrorIsStillRetried(): void
+    {
+        $transport = $this->receiverThatAcceptsArchives(StatisticsTransportResponse::response(503, 'maintenance'));
+        $this->storeArchive('PK-archive', new \DateTimeImmutable());
+
+        (new SendTicketArchiveHandler($transport))->handle(['reference' => self::REFERENCE, 'attempt' => 2], $this->context());
+
+        $this->assertSame([['reference' => self::REFERENCE, 'attempt' => 3]], $this->retries());
+        $events = array_column($this->journal(), 'event_type');
+        $this->assertContains('support_ticket_archive_failed', $events);
+        $this->assertNotContains('support_ticket_archive_not_sent', $events);
+    }
+
+    public function testAnUnreadableAnswerIsStillRetried(): void
+    {
+        $transport = $this->receiverThatAcceptsArchives(StatisticsTransportResponse::response(200, 'pas du json'));
+        $this->storeArchive('PK-archive', new \DateTimeImmutable());
+
+        (new SendTicketArchiveHandler($transport))->handle(['reference' => self::REFERENCE, 'attempt' => 2], $this->context());
+
+        $this->assertSame([['reference' => self::REFERENCE, 'attempt' => 3]], $this->retries());
+    }
+
+    public function testTheGiveUpLineCarriesTheLastReason(): void
+    {
+        $transport = $this->receiverThatAcceptsArchives(StatisticsTransportResponse::response(503, 'maintenance'));
+        $this->storeArchive('PK-archive', new \DateTimeImmutable());
+
+        (new SendTicketArchiveHandler($transport))->handle(
+            ['reference' => self::REFERENCE, 'attempt' => SendTicketArchiveHandler::MAX_ATTEMPTS],
+            $this->context()
+        );
+
+        $this->assertSame([], $this->retries());
+        foreach ($this->journal() as $entry) {
+            if ($entry['event_type'] === 'support_ticket_archive_not_sent') {
+                $context = json_decode((string) $entry['context'], true);
+                $this->assertSame('server_error', $context['last_reason']);
+                $this->assertSame(503, $context['http_status']);
+
+                return;
+            }
+        }
+        $this->fail('the give-up line is missing');
+    }
+
     // ── joining the archive (issue #1481) ─────────────────────────────
 
     /**
@@ -444,7 +545,7 @@ class SendTicketArchiveHandlerTest extends TestCase
      * settings a ticket's identity needs — what the real task finds on an
      * installation — plus a receiver that accepts any archive.
      */
-    private function receiverThatAcceptsArchives(): HandlerRecordingArchiveTransport
+    private function receiverThatAcceptsArchives(?StatisticsTransportResponse $answer = null): HandlerRecordingArchiveTransport
     {
         $root = sys_get_temp_dir() . '/scoutmagic-ticket-archive-' . bin2hex(random_bytes(6));
         $this->storagePath = $root . '/storage';
@@ -467,7 +568,7 @@ class SendTicketArchiveHandlerTest extends TestCase
         }
         $this->settingService->clearCache();
 
-        return new HandlerRecordingArchiveTransport();
+        return new HandlerRecordingArchiveTransport($answer);
     }
 
     /** An archive stored and stamped the way SupportPackageService does it. */

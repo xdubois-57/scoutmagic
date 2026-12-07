@@ -26,6 +26,7 @@ use Core\Statistics\StatisticsSender;
 use Core\File\FileRepository;
 use Core\Support\Ticket\ArchiveContents;
 use Core\Support\Ticket\MailProbeSender;
+use Core\Support\Ticket\SupportFailureMessage;
 use Core\Support\Ticket\SupportArchiveSender;
 use Core\Support\Ticket\SupportTicketSender;
 use Core\Support\Ticket\TicketIdentityService;
@@ -487,35 +488,10 @@ class SupportController extends AbstractController
                 )
             );
         } else {
-            FlashMessage::set('error', self::archiveFailureMessage((string) $result->failureReason));
+            FlashMessage::set('error', SupportFailureMessage::forArchive($result));
         }
 
         return $this->redirect('/config/support');
-    }
-
-    /**
-     * The French reading of an archive that did not leave.
-     *
-     * « Le ticket est intact » is in every one of them on purpose: the
-     * separate call exists so a failed upload costs nothing, and an
-     * administrator reading an error has to know that before deciding
-     * whether to start over.
-     */
-    private static function archiveFailureMessage(string $reason): string
-    {
-        return match ($reason) {
-            SupportArchiveSender::FAILURE_NOT_ACKNOWLEDGED =>
-                "Cochez la case de transmission pour envoyer l'archive. Le ticket est intact.",
-            SupportArchiveSender::FAILURE_NO_ARCHIVE =>
-                "Aucune archive de diagnostic n'est disponible : générez-en une d'abord. Le ticket est intact.",
-            SupportArchiveSender::FAILURE_UNREADABLE_ARCHIVE =>
-                "L'archive conservée est illisible : générez-en une nouvelle. Le ticket est intact.",
-            SupportArchiveSender::FAILURE_REFUSED =>
-                "Le serveur de support a refusé l'archive. Le ticket est intact, l'archive n'a pas été transmise.",
-            default =>
-                "L'archive n'a pas pu être transmise (serveur injoignable ou envoi trop long). Le ticket est intact : "
-                    . "vous pouvez réessayer.",
-        };
     }
 
     /**
@@ -678,7 +654,7 @@ class SupportController extends AbstractController
         if (!$result->sent) {
             // The reason is a category; the message is French. Neither
             // carries a word of what was typed.
-            FlashMessage::set('error', self::ticketFailureMessage((string) $result->failureReason));
+            FlashMessage::set('error', SupportFailureMessage::forTicket($result));
 
             return $this->renderIndex($submitted);
         }
@@ -885,39 +861,6 @@ class SupportController extends AbstractController
             MailProbeSender::FAILURE_MAIL_REFUSED =>
                 "L'e-mail de test n'est pas parti : votre serveur de messagerie l'a refusé — c'est déjà un diagnostic.",
             default => "L'e-mail de test n'a pas pu partir.",
-        };
-    }
-
-    /**
-     * The French reading of a ticket that did not leave, or that the
-     * receiver refused.
-     *
-     * Every branch says what to do about it. « Échec de l'envoi » alone
-     * tells a superadmin nothing they can act on, and this is a page whose
-     * whole audience is somebody already stuck.
-     */
-    private static function ticketFailureMessage(string $reason): string
-    {
-        return match ($reason) {
-            TicketIdentityService::GUARD_NO_DESTINATION =>
-                "Aucune destination de support n'est configurée sur cette installation.",
-            TicketIdentityService::GUARD_INSECURE_DESTINATION =>
-                "La destination du support n'est pas en HTTPS : rien n'est envoyé, le secret d'installation "
-                    . "voyagerait en clair.",
-            TicketIdentityService::GUARD_NON_PUBLIC_DESTINATION =>
-                "La destination du support n'est pas un nom public : rien n'est envoyé.",
-            SupportTicketSender::FAILURE_NO_IDENTITY =>
-                "L'identité de cette installation n'a pas pu être créée (fichier de secrets indisponible). Votre "
-                    . "saisie est conservée ci-dessous.",
-            SupportTicketSender::FAILURE_REFUSED =>
-                "Le serveur de support a refusé le ticket. Vérifiez la catégorie, puis réessayez. Votre saisie est "
-                    . "conservée ci-dessous.",
-            SupportTicketSender::FAILURE_MALFORMED_ANSWER =>
-                "Le serveur de support a répondu quelque chose d'inattendu. Réessayez plus tard ; votre saisie est "
-                    . "conservée ci-dessous.",
-            default =>
-                "Le serveur de support est injoignable pour le moment. Aucun ticket n'a été créé ; votre saisie est "
-                    . "conservée ci-dessous, vous pouvez réessayer.",
         };
     }
 
