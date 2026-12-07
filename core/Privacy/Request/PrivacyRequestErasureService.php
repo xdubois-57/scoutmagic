@@ -14,6 +14,7 @@ use Core\Privacy\Erasure\ErasureRefusedException;
 use Core\Privacy\ErasureContext;
 use Core\Privacy\ErasureOrigin;
 use Core\Privacy\PrivacyOrchestrator;
+use Core\Privacy\PrivacySubject;
 use Core\Privacy\PrivacySubjectRepository;
 use Core\Privacy\PrivacySubjectResolver;
 use Core\Scheduler\TaskContext;
@@ -30,7 +31,9 @@ use Core\Scheduler\TaskContext;
  *   the preview is computed again and must give the same token, the engine
  *   then compares it once more inside its SERIALIZABLE transaction, and the
  *   request's row is read there under lock: same revision, still open,
- *   still an erasure. A second confirmation of the same page — in a row or
+ *   still an erasure — and the person it names is resolved again there,
+ *   the same accounts, addresses and records as the preview's, or nothing
+ *   is erased (an account opened meanwhile for the address). A second confirmation of the same page — in a row or
  *   at the same moment — is refused: the first moved the revision on, and
  *   an advisory lock lets one execution at a time through, the other
  *   standing down at once.
@@ -85,9 +88,12 @@ class PrivacyRequestErasureService
     {
         self::assertErasable($request);
         $subject = $this->subjects->subjectOf($request);
-        if ($subject === null) {
-            return null;
-        }
+
+        return $subject === null ? null : $this->previewOf($request, $subject, $now);
+    }
+
+    private function previewOf(PrivacyRequest $request, PrivacySubject $subject, \DateTimeImmutable $now): PrivacyRequestErasurePreview
+    {
         $report = $this->privacy->erasurePreview($subject, self::context($request, $now));
 
         return new PrivacyRequestErasurePreview($request, $report, $this->hasCurrentYear($subject->memberIds(), $now));
@@ -122,10 +128,15 @@ class PrivacyRequestErasureService
             if ($request->revision !== $revision) {
                 throw PrivacyRequestErasureException::stale();
             }
-            $preview = $this->preview($request, $now)
+            self::assertErasable($request);
+            // Resolved once: the preview compared with the token and the
+            // erasure are of this subject, and the transaction resolves it
+            // again to compare.
+            $subject = $this->subjects->subjectOf($request)
                 ?? throw new PrivacyRequestErasureException(
                     'La fiche ou le compte que cette demande désigne n\'existe plus : rien n\'a été effacé.'
                 );
+            $preview = $this->previewOf($request, $subject, $now);
             if (!hash_equals($preview->token, $token)) {
                 throw PrivacyRequestErasureException::stale();
             }
@@ -145,14 +156,23 @@ class PrivacyRequestErasureService
             $changed = false;
             try {
                 return $this->privacy->erase(
-                    $this->subjects->subjectOf($request) ?? throw ErasureRefusedException::subjectGone(),
+                    $subject,
                     self::context($request, $now),
                     $preview->report,
                     $actorUserId,
-                    function () use ($requestId, $revision, &$changed): bool {
+                    function () use ($requestId, $revision, $subject, &$changed): bool {
                         $locked = $this->requests->findForUpdate($requestId);
                         $changed = $locked === null || $locked->revision !== $revision || !$locked->isOpen()
                             || !PrivacyRequestSubjects::allowsErasure($locked);
+                        if (!$changed) {
+                            // Who the request names, read again under the
+                            // transaction's locks: an account opened
+                            // meanwhile for the address, a record merged
+                            // into the member, is a person the preview did
+                            // not show.
+                            $current = $this->subjects->subjectOf($locked);
+                            $changed = $current === null || self::identityOf($current) !== self::identityOf($subject);
+                        }
 
                         return !$changed;
                     },
@@ -194,6 +214,26 @@ class PrivacyRequestErasureService
         if (!PrivacyRequestSubjects::allowsErasure($request)) {
             throw new PrivacyRequestErasureException('Un effacement ne s\'exécute que pour une demande d\'effacement.');
         }
+    }
+
+    /**
+     * Who a subject is, order aside: what must not change between the
+     * preview and the erasure.
+     *
+     * @return array{list<int>, list<int>, list<string>, list<string>, bool}
+     */
+    private static function identityOf(PrivacySubject $subject): array
+    {
+        $members = $subject->memberIds();
+        $accounts = $subject->userAccountIds();
+        $addresses = $subject->emailAddresses();
+        $keys = $subject->nameDobKeys();
+        sort($members);
+        sort($accounts);
+        sort($addresses);
+        sort($keys);
+
+        return [$members, $accounts, $addresses, $keys, $subject->isComplete()];
     }
 
     private static function context(PrivacyRequest $request, \DateTimeImmutable $now): ErasureContext

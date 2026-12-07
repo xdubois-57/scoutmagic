@@ -22,6 +22,7 @@ use Core\Privacy\Request\Copy\PersonalDataFingerprint;
 use Core\Privacy\Request\Copy\PrivacyExportArchive;
 use Core\Privacy\Request\Copy\PrivacyExportException;
 use Core\Privacy\Request\Copy\PrivacyExportRepository;
+use Core\Privacy\Request\Copy\PrivacyExportReview;
 use Core\Privacy\Request\Copy\PrivacyExportService;
 use Core\Privacy\Request\Copy\PrivacyExportStaleException;
 use Core\Privacy\Request\Copy\PrivacyExportStatus;
@@ -35,6 +36,7 @@ use Core\Privacy\Request\PrivacyRequestService;
 use Core\Privacy\Request\PrivacyRequestSubjects;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
+use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Support\Privacy\ModulePrivacyTestCase;
@@ -189,6 +191,99 @@ final class PrivacyRequestAnswerOnMysqlTest extends ModulePrivacyTestCase
             $this->exports->prepare($request->id, $fingerprint, [], $this->superadmin, self::now());
             self::fail('A copy was prepared from data the review never showed.');
         } catch (PrivacyExportStaleException) {
+        }
+
+        $this->assertSame(0, $this->countWhere('privacy_exports', '1 = 1'));
+        $this->assertSame(0, $this->countWhere('scheduled_actions', "task_key = 'privacy_export_build'"));
+    }
+
+    public function testAJournalThatFailsNeitherUndoesAReadyCopyNorSpendsADownload(): void
+    {
+        if (!PrivacyExportArchive::probe()) {
+            self::markTestSkipped('This host\'s libzip cannot encrypt.');
+        }
+        $request = $this->filed('access', $this->member('DESK-1'));
+        $this->prepare($request);
+        $exportId = (int) $this->exportRow($request->id)['id'];
+
+        // The build, two hours late: its line cannot be written.
+        $this->exportsJournaling('privacy_export_prepared')->build($exportId, self::now()->modify('+2 hours'));
+
+        $row = $this->exportRow($request->id);
+        $this->assertSame('ready', $row['status'], 'The copy written stays ready.');
+        $this->assertSame([(string) $row['archive_name']], $this->filesLeft(), 'And its file stays with it.');
+        $this->assertSame(0, $this->countWhere('event_log', "event_type = 'privacy_export_failed'"));
+        $expiresAt = new \DateTimeImmutable((string) $row['expires_at']);
+        $this->assertStringContainsString(
+            'jusqu\'au ' . $expiresAt->format('d/m/Y à H:i') . '.',
+            $this->requests->notes($request->id)[0]->text,
+            'The note gives the deadline the copy has, not one counted from the build.'
+        );
+
+        // The download whose line cannot be written is not spent.
+        try {
+            $this->exportsJournaling('privacy_export_downloaded')->download($request->id, $this->superadmin, self::now());
+            self::fail('The journal did not fail.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('journal down', $e->getMessage());
+        }
+        $this->assertSame('ready', $this->exportRow($request->id)['status']);
+        $this->assertSame([(string) $row['archive_name']], $this->filesLeft());
+        $this->assertCount(1, $this->requests->notes($request->id));
+
+        $path = $this->exports->download($request->id, $this->superadmin, self::now());
+        $this->assertFileExists($path);
+        unlink($path);
+    }
+
+    public function testAClaimedDownloadOfAnOldArchiveIsSparedByThePurge(): void
+    {
+        $request = $this->builtCopy();
+        $archive = $this->storage . '/' . PrivacyExportArchive::DIRECTORY . '/' . $this->exportRow($request->id)['archive_name'];
+        touch($archive, time() - 2 * 3600);
+
+        $path = $this->exports->download($request->id, $this->superadmin, self::now());
+        $this->exports->purge(self::now());
+
+        $this->assertFileExists($path, 'Not yet sent: the purge leaves it to the download.');
+        unlink($path);
+    }
+
+    public function testABuildAbandonedByItsRunFailsWhenTheSchedulerHandsItBack(): void
+    {
+        $request = $this->filed('access', $this->member('DESK-1'));
+        $this->prepare($request);
+        $exportId = (int) $this->exportRow($request->id)['id'];
+        $this->pdo->prepare("UPDATE privacy_exports SET status = 'building' WHERE id = ?")->execute([$exportId]);
+
+        // A run under way elsewhere: left to it.
+        $this->exports->build($exportId, self::now());
+        $this->assertSame('building', $this->exportRow($request->id)['status']);
+
+        // Still being written seven hours on: nobody is writing it.
+        $this->pdo->prepare('UPDATE privacy_exports SET created_at = ? WHERE id = ?')
+            ->execute([self::now()->modify('-7 hours')->format('Y-m-d H:i:s'), $exportId]);
+        $this->exports->build($exportId, self::now());
+
+        $row = $this->exportRow($request->id);
+        $this->assertSame('failed', $row['status']);
+        $this->assertSame('error', $row['failure']);
+        $this->assertFalse($this->exports->status($request->id, $this->superadmin, self::now())['under_way']);
+    }
+
+    public function testAReviewCutShortIsRefusedAndNothingIsQueued(): void
+    {
+        $lea = $this->member('DESK-1');
+        $this->note($lea, self::NOTE);
+        $request = $this->filed('access', $lea);
+
+        // What PHP leaves of a form cut at max_input_vars: the fingerprint,
+        // the first fields — and not the last one, nor the passages.
+        try {
+            $this->exports->prepare($request->id, $this->fingerprint($request), ['discard_block' => []], $this->superadmin, self::now());
+            self::fail('A review cut short was taken for « nothing to discard ».');
+        } catch (PrivacyExportException $e) {
+            $this->assertStringContainsString('max_input_vars', $e->getMessage());
         }
 
         $this->assertSame(0, $this->countWhere('privacy_exports', '1 = 1'));
@@ -510,7 +605,109 @@ final class PrivacyRequestAnswerOnMysqlTest extends ModulePrivacyTestCase
         }
     }
 
+    public function testAnAccountOpenedForTheAddressDuringTheConfirmationIsRefused(): void
+    {
+        $address = 'personne@example.org';
+        $request = $this->filedFor('erasure', ['subject_kind' => 'email', 'subject_email' => $address]);
+        $preview = $this->erasure->preview($request, self::now());
+        $this->assertNotNull($preview);
+        $this->assertSame([], $this->idsOfAccount($address));
+
+        // The account is opened from another connection at the last moment
+        // it can be: after the confirmation resolved the person, once the
+        // engine's transaction has begun and before it reads them again.
+        $other = $this->secondConnection();
+        $encryption = $this->encryption;
+        $lookups = 0;
+        $subjects = new class ($this->pdo, $this->encryption, static function () use (&$lookups, $other, $encryption, $address): void {
+            if (++$lookups === 2) {
+                $other->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)')->execute([
+                    $encryption->encrypt($address, 'user_accounts.email'),
+                    $encryption->blindIndex($address, 'email'),
+                ]);
+            }
+        }) extends PrivacySubjectRepository {
+            public function __construct(\PDO $pdo, EncryptionService $encryption, private readonly \Closure $before)
+            {
+                parent::__construct($pdo, $encryption);
+            }
+
+            public function accountIdsForEmail(string $normalizedEmail): array
+            {
+                ($this->before)();
+
+                return parent::accountIdsForEmail($normalizedEmail);
+            }
+        };
+        $erasure = new PrivacyRequestErasureService(
+            $this->pdo,
+            $this->answerContext->privacy(),
+            new PrivacyRequestRepository($this->pdo, $this->encryption),
+            new PrivacyRequestSubjects(new PrivacySubjectResolver($subjects))
+        );
+
+        try {
+            $erasure->execute($request->id, $request->revision, $preview->token, PrivacyRequestErasureService::expectedConfirmation($preview), '1', $this->superadmin, self::now());
+            self::fail('An erasure ran on a person the preview did not show.');
+        } catch (PrivacyRequestErasureException $e) {
+            $this->assertTrue($e->stale);
+        }
+
+        $this->assertSame(2, $lookups, 'The person is resolved again inside the transaction.');
+        $this->assertCount(1, $this->idsOfAccount($address));
+        $this->assertSame([], $this->requests->notes($request->id));
+        $this->assertSame($request->revision, $this->requests->request($request->id)?->revision);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────
+
+    /** The copy service, on a journal that refuses the lines of type $failing. */
+    private function exportsJournaling(string $failing): PrivacyExportService
+    {
+        $journal = new JournalService(new class ($this->pdo, $failing) extends JournalRepository {
+            public function __construct(\PDO $pdo, private readonly string $failing)
+            {
+                parent::__construct($pdo);
+            }
+
+            public function insert(
+                string $category,
+                string $type,
+                string $level,
+                string $description,
+                ?string $contextJson,
+                ?int $userId,
+                ?string $ipAddress = null
+            ): void {
+                if ($type === $this->failing) {
+                    throw new \RuntimeException('journal down');
+                }
+                parent::insert($category, $type, $level, $description, $contextJson, $userId, $ipAddress);
+            }
+        });
+
+        return PrivacyExportService::fromContext(new TaskContext(
+            Connection::withPdo($this->pdo),
+            $this->encryption,
+            $this->createStub(MailService::class),
+            $journal,
+            new SettingService(new SettingRepository($this->pdo)),
+            new UserAccountRepository($this->pdo, $this->encryption),
+            $this->storage,
+            privacySource: new class () implements ModulePrivacySource {
+                public function modulePrivacyEntries(): array
+                {
+                    return [];
+                }
+            }
+        ));
+    }
+
+    /** @return list<int> */
+    private function idsOfAccount(string $address): array
+    {
+        return (new PrivacySubjectRepository($this->pdo, $this->encryption))->accountIdsForEmail($address);
+    }
 
     private function filed(string $type, int $memberId): PrivacyRequest
     {
@@ -544,7 +741,13 @@ final class PrivacyRequestAnswerOnMysqlTest extends ModulePrivacyTestCase
     /** @param array<string, mixed> $form */
     private function prepare(PrivacyRequest $request, array $form = []): string
     {
-        return $this->exports->prepare($request->id, $this->fingerprint($request), $form, $this->superadmin, self::now());
+        return $this->exports->prepare(
+            $request->id,
+            $this->fingerprint($request),
+            $form + [PrivacyExportReview::COMPLETE_FIELD => '1'],
+            $this->superadmin,
+            self::now()
+        );
     }
 
     private function builtCopy(): PrivacyRequest

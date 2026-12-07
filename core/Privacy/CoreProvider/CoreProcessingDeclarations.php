@@ -259,9 +259,9 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                     PrivacyRequest::RETENTION_YEARS,
                     RetentionUnit::Years,
                     '{duration} après la clôture de la demande ; une demande en cours est gardée jusqu\'à sa '
-                        . 'clôture. La copie des données préparée pour une demande est supprimée dès son '
-                        . 'téléchargement, à la clôture de la demande, ou ' . PrivacyExport::LIFETIME_HOURS
-                        . ' heures après sa préparation au plus tard.'
+                        . 'clôture. La copie des données préparée pour une demande ne se télécharge que pendant '
+                        . PrivacyExport::LIFETIME_HOURS . ' heures ; elle est supprimée dès son téléchargement, à '
+                        . 'la clôture de la demande, sinon par la tâche de nettoyage qui suit son expiration.'
                 )
             ),
         ];

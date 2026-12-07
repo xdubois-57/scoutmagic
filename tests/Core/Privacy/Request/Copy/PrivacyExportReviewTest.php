@@ -63,6 +63,21 @@ final class PrivacyExportReviewTest extends TestCase
         $this->assertStringNotContainsString('Tom', (string) json_encode($copy->modules, JSON_UNESCAPED_UNICODE));
     }
 
+    public function testAPositionWithLeadingZerosDiscardsTheSameLineAsItsPlainForm(): void
+    {
+        $review = PrivacyExportReview::fromForm([
+            'discard_block' => ['00.01'],
+            'discard_record' => ['01.000.0'],
+            'discard_file' => ['0.00', '0.0'],
+            'masks' => '',
+        ], self::report());
+
+        $this->assertSame(['blocks' => ['0.1'], 'records' => ['1.0.0'], 'files' => ['0.0']], $review->discarded());
+        $json = (string) json_encode($review->apply(self::report())->modules, JSON_UNESCAPED_UNICODE);
+        $this->assertStringNotContainsString('Paul', $json, 'A position is never accepted and then matched to nothing.');
+        $this->assertStringNotContainsString('Tom', $json);
+    }
+
     public function testAMaskedPassageIsReplacedEverywhereWhateverItsCaseTheLongestFirst(): void
     {
         $review = PrivacyExportReview::fromForm(['masks' => "paul\r\nPaul Martin\n\n  \x07 \nPAUL"], self::report());

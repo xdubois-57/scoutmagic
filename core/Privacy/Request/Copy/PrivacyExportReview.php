@@ -45,6 +45,16 @@ final class PrivacyExportReview
     public const MASK_MAX_LENGTH = 200;
 
     /**
+     * The field the review form posts last, always `1`. PHP drops the
+     * fields past `max_input_vars`, last first: a long review cut short
+     * arrives without it — and without the checkboxes and passages that
+     * followed the cut, which would otherwise read as « nothing to discard,
+     * nothing to mask ». A review without it is refused
+     * ({@see PrivacyExportService::prepare()}).
+     */
+    public const COMPLETE_FIELD = 'review_complete';
+
+    /**
      * @param list<string> $blocks
      * @param list<string> $records
      * @param list<string> $files
@@ -233,7 +243,9 @@ final class PrivacyExportReview
             if (!is_string($position) || preg_match($pattern, $position) !== 1) {
                 throw PrivacyExportException::stale();
             }
-            $positions[$position] = true;
+            // Canonical, as apply() looks it up: « 01.2 » is the block
+            // « 1.2 », never a position nothing matches.
+            $positions[implode('.', array_map('intval', explode('.', $position)))] = true;
         }
 
         return array_map('strval', array_keys($positions));

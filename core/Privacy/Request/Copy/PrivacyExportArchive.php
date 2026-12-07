@@ -182,6 +182,18 @@ final class PrivacyExportArchive
         return @rename($path, $sending) ? $sending : null;
     }
 
+    /**
+     * Dates archive $name now, so that {@see sweep()} spares it for the
+     * next hour — a download about to stop naming it.
+     */
+    public function refresh(string $name): void
+    {
+        $path = $this->pathOf($name);
+        if ($path !== null) {
+            @touch($path);
+        }
+    }
+
     public function delete(?string $name): void
     {
         $path = $this->pathOf($name);

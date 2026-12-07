@@ -59,6 +59,13 @@ class PrivacyExportService
     /** The build runs at the scheduler's next pass. */
     private const BUILD_DELAY_SECONDS = 0;
 
+    /**
+     * A copy still being written this long after it was asked for was
+     * abandoned by its run: the scheduler requeues a task stuck in
+     * processing after the same delay (SchedulerRepository::RECLAIM_AFTER_HOURS).
+     */
+    private const ABANDONED_AFTER_HOURS = 6;
+
     public function __construct(
         private readonly \PDO $pdo,
         private readonly PrivacyOrchestrator $privacy,
@@ -122,8 +129,9 @@ class PrivacyExportService
      *
      * Refused, nothing kept, when the host cannot encrypt, another
      * preparation of this request holds the lock, the request is closed or
-     * of another type, the person is gone, a copy is already under way, or
-     * the data no longer match $fingerprint — the review the page showed.
+     * of another type, the person is gone, a copy is already under way,
+     * the data no longer match $fingerprint — the review the page showed —,
+     * or the form arrived cut short ({@see PrivacyExportReview::COMPLETE_FIELD}).
      * A previous copy, ready or not, is replaced: its archive is deleted.
      *
      * @param array<string, mixed> $form the review form
@@ -150,6 +158,10 @@ class PrivacyExportService
             $report = $this->privacy->export($subject);
             if (!hash_equals(PersonalDataFingerprint::of($requestId, $report), $fingerprint)) {
                 throw PrivacyExportException::stale();
+            }
+            if (($form[PrivacyExportReview::COMPLETE_FIELD] ?? null) !== '1') {
+                // Cut short by max_input_vars: the choices past the cut are lost.
+                throw PrivacyExportException::incompleteReview();
             }
             // Applied now, to the very data the page showed: the archive is
             // written from this, so whatever reaches the person's record
@@ -203,8 +215,23 @@ class PrivacyExportService
     public function build(int $exportId, \DateTimeImmutable $now): void
     {
         $export = $this->exports->find($exportId);
-        if ($export === null || !$this->exports->claimForBuild($exportId)) {
-            // Discarded, replaced, or claimed by another run.
+        if ($export === null) {
+            // Discarded or replaced.
+            return;
+        }
+        if (!$this->exports->claimForBuild($exportId)) {
+            // Claimed by another run — or by one that died writing it, whose
+            // task the scheduler hands back after
+            // SchedulerRepository::RECLAIM_AFTER_HOURS: a build takes
+            // seconds, so a copy still being written that long after it was
+            // asked for is one nobody is writing. It fails, with the code
+            // its page explains, rather than wait for its expiry.
+            if ($export->status === PrivacyExportStatus::Building
+                && $export->createdAt <= $now->sub(new \DateInterval('PT' . self::ABANDONED_AFTER_HOURS . 'H'))
+            ) {
+                $this->fail($export, null, 'error', null, $now);
+            }
+
             return;
         }
         $name = null;
@@ -228,7 +255,7 @@ class PrivacyExportService
             ], $secrets['password']);
             unset($secrets);
 
-            $ready = $this->requests->atomically(function () use ($exportId, $request, $name, $copy, $now): bool {
+            $ready = $this->requests->atomically(function () use ($exportId, $export, $request, $name, $copy, $now): bool {
                 if (!$this->exports->markReady($exportId, $name, $now)) {
                     return false;
                 }
@@ -238,7 +265,8 @@ class PrivacyExportService
                     count($copy->modules),
                     $copy->fileCount(),
                     $copy->altered ? ', des informations sur d\'autres personnes retirées ou masquées' : '',
-                    $now->add(new \DateInterval('PT' . PrivacyExport::LIFETIME_HOURS . 'H'))->format('d/m/Y à H:i')
+                    // The deadline the copy has had since it was asked for.
+                    $export->expiresAt->format('d/m/Y à H:i')
                 ), $now);
 
                 return true;
@@ -249,6 +277,20 @@ class PrivacyExportService
 
                 return;
             }
+        } catch (PrivacyExportBuildException $e) {
+            $this->fail($export, $name, $e->failure, null, $now);
+
+            return;
+        } catch (\Throwable $e) {
+            $this->fail($export, $name, 'error', $e::class, $now);
+
+            return;
+        }
+
+        // The copy is ready and its file written, together: what follows
+        // can no longer fail the build — the row and the file stay as they
+        // agree, whatever the journal does.
+        try {
             $this->journal->log(
                 'core',
                 'privacy_export_prepared',
@@ -264,12 +306,10 @@ class PrivacyExportService
                 ],
                 $export->requestedByUserAccountId
             );
-            $this->armPurge($now);
-        } catch (PrivacyExportBuildException $e) {
-            $this->fail($export, $name, $e->failure, null, $now);
-        } catch (\Throwable $e) {
-            $this->fail($export, $name, 'error', $e::class, $now);
+        } catch (\Throwable) {
+            // The database refused the line: it says so in its own logs.
         }
+        $this->armPurge($now);
     }
 
     /**
@@ -290,11 +330,26 @@ class PrivacyExportService
             );
         }
         $name = $export->archiveName;
+        // Dated now, while the copy still names it: from the claim on, no
+        // copy names the file, and the purge spares only the files younger
+        // than an hour (PrivacyExportArchive::sweep()) — the archive is one
+        // until it has been sent.
+        $this->archive->refresh($name);
         $claimed = $this->requests->atomically(function () use ($export, $name, $actorUserId, $request, $now): bool {
             if (!$this->exports->claimDownload($export->id, $name, $actorUserId, $now)) {
                 return false;
             }
             $this->requests->addNote($request->id, 'Copie des données téléchargée. Le fichier a été supprimé du serveur.', $now);
+            // In the claim's transaction: a line that cannot be written
+            // leaves the copy to download, rather than spent and unsent.
+            $this->journal->log(
+                'core',
+                'privacy_export_downloaded',
+                'security',
+                'Copie des données d\'une demande RGPD téléchargée',
+                ['request_id' => $request->id, 'export_id' => $export->id],
+                $actorUserId
+            );
 
             return true;
         });
@@ -308,14 +363,6 @@ class PrivacyExportService
             ?? throw new PrivacyExportException(
                 'Le fichier de cette copie n\'est plus sur le serveur : préparez-en une nouvelle.'
             );
-        $this->journal->log(
-            'core',
-            'privacy_export_downloaded',
-            'security',
-            'Copie des données d\'une demande RGPD téléchargée',
-            ['request_id' => $requestId, 'export_id' => $export->id],
-            $actorUserId
-        );
 
         return $path;
     }
@@ -352,7 +399,17 @@ class PrivacyExportService
      */
     public function status(int $requestId, ?int $actorUserId, \DateTimeImmutable $now): array
     {
-        $export = $this->exports->findByRequest($requestId);
+        return self::statusOf($this->exports->findByRequest($requestId), $actorUserId, $now);
+    }
+
+    /**
+     * {@see status()} of a copy already read: a page that shows the copy
+     * and its state reads it once, so the two never disagree.
+     *
+     * @return array{status: string, label: string, ready: bool, under_way: bool, failure: string|null}
+     */
+    public static function statusOf(?PrivacyExport $export, ?int $actorUserId, \DateTimeImmutable $now): array
+    {
         if ($export === null || $export->isExpired($now)) {
             return ['status' => 'none', 'label' => 'Aucune copie', 'ready' => false, 'under_way' => false, 'failure' => null];
         }

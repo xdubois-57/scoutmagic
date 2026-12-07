@@ -96,8 +96,8 @@
         <p class="small text-body-secondary">
             Demandée le {{ export.createdAt|french_date }} à {{ export.createdAt|time_fr }}.
             {% if not export.downloadedAt %}
-                Supprimée automatiquement le {{ export.expiresAt|french_date }} à {{ export.expiresAt|time_fr }} si
-                elle n'est pas téléchargée.
+                Téléchargeable jusqu'au {{ export.expiresAt|french_date }} à {{ export.expiresAt|time_fr }}, puis
+                supprimée automatiquement.
             {% else %}
                 Téléchargée le {{ export.downloadedAt|french_date }} à {{ export.downloadedAt|time_fr }} : le fichier
                 n'est plus sur le serveur.
@@ -125,7 +125,8 @@
 {% endif %}
 
 {% if review and not (export and export_status.under_way) and encryption_supported %}
-<form method="post" action="/config/rgpd/demandes/{{ privacy_request.id }}/copie" id="rgpd-copy-review">
+<form method="post" action="/config/rgpd/demandes/{{ privacy_request.id }}/copie" id="rgpd-copy-review"
+      {% if export %}data-confirm="Préparer une nouvelle copie ? Celle qui existe est supprimée du serveur, et son mot de passe ne sert plus à rien."{% endif %}>
     {{ csrf_field()|raw }}
     <input type="hidden" name="fingerprint" value="{{ fingerprint }}">
 
@@ -164,7 +165,7 @@
                         <legend class="h6 float-none w-auto px-1 mb-1">{{ block.title }}</legend>
                         {% if block.note %}<p class="small text-body-secondary">{{ block.note }}</p>{% endif %}
                         <div class="form-check mb-2">
-                            <input class="form-check-input" type="checkbox" name="discard_block[]" value="{{ block.position }}" id="discard-block-{{ block.position|replace({'.': '-'}) }}">
+                            <input class="form-check-input" type="checkbox" name="discard_block[]" value="{{ block.position }}" id="discard-block-{{ block.position|replace({'.': '-'}) }}"{% if block.position in submitted.blocks %} checked{% endif %}>
                             <label class="form-check-label" for="discard-block-{{ block.position|replace({'.': '-'}) }}">Écarter toute cette rubrique de la copie</label>
                         </div>
                         {% for record in block.records %}
@@ -178,7 +179,7 @@
                                 </table>
                             </div>
                             <div class="form-check mb-3">
-                                <input class="form-check-input" type="checkbox" name="discard_record[]" value="{{ record.position }}" id="discard-record-{{ record.position|replace({'.': '-'}) }}">
+                                <input class="form-check-input" type="checkbox" name="discard_record[]" value="{{ record.position }}" id="discard-record-{{ record.position|replace({'.': '-'}) }}"{% if record.position in submitted.records %} checked{% endif %}>
                                 <label class="form-check-label small" for="discard-record-{{ record.position|replace({'.': '-'}) }}">Écarter cette ligne</label>
                             </div>
                         {% endfor %}
@@ -189,7 +190,7 @@
                     <ul class="list-unstyled mb-0">
                         {% for file in module.files %}
                             <li class="form-check">
-                                <input class="form-check-input" type="checkbox" name="discard_file[]" value="{{ file.position }}" id="discard-file-{{ file.position|replace({'.': '-'}) }}">
+                                <input class="form-check-input" type="checkbox" name="discard_file[]" value="{{ file.position }}" id="discard-file-{{ file.position|replace({'.': '-'}) }}"{% if file.position in submitted.files %} checked{% endif %}>
                                 <label class="form-check-label" for="discard-file-{{ file.position|replace({'.': '-'}) }}">{{ file.label }} — écarter ce fichier</label>
                             </li>
                         {% endfor %}
@@ -205,17 +206,22 @@
         label: 'Passages à masquer',
         type: 'textarea',
         rows: 4,
-        value: '',
+        value: submitted.masks,
         help: 'Un passage par ligne (le nom d\'un tiers, une phrase qui le concerne), de ' ~ mask_min ~ ' à ' ~ mask_max ~ ' caractères, ' ~ max_masks ~ ' au plus. Partout où il apparaît dans la copie, majuscules ou non, il est remplacé par « ' ~ mask ~ ' ». Un fichier ne se masque pas : écartez-le.',
     } only %}
 
     <p class="small text-body-secondary">
         La copie est une archive ZIP chiffrée : un document lisible, les mêmes données dans un fichier JSON, et les
-        fichiers gardés. Elle est préparée en arrière-plan, se télécharge une seule fois, et est supprimée du serveur
-        {{ lifetime_hours }} heures après sa préparation au plus tard, ou dès la clôture de la demande.
+        fichiers gardés. Elle est préparée en arrière-plan et se télécharge une seule fois, pendant
+        {{ lifetime_hours }} heures ; elle est supprimée du serveur dès son téléchargement, dès la clôture de la
+        demande, sinon par le nettoyage qui suit son expiration.
         {% if export %}Préparer une nouvelle copie supprime celle qui existe.{% endif %}
     </p>
     <button type="submit" class="btn btn-primary" id="rgpd-copy-prepare">Préparer la copie chiffrée</button>
+    {# Last field of the form, on purpose: PHP drops the fields past
+       max_input_vars from the end, so a review cut short arrives without
+       it and is refused (PrivacyExportReview::COMPLETE_FIELD). #}
+    <input type="hidden" name="review_complete" value="1">
 </form>
 {% elseif allowed and encryption_supported and not subject_found and not password and not (export and export_status.under_way) %}
     <div class="alert alert-warning" role="status" id="rgpd-copy-subject-gone">

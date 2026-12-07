@@ -84,7 +84,7 @@
                                     <td>{{ line.action }}</td>
                                     <td>{{ line.count is null ? '?' : line.count }}</td>
                                     <td class="small">
-                                        {{ line.by_hand ? '' : line.reason }}
+                                        {{ line.reason }}
                                         {% if line.kept_until %}(jusqu'au {{ line.kept_until|french_date }}){% endif %}
                                     </td>
                                 </tr>
@@ -97,7 +97,9 @@
     </div>
 
     {% if preview.report.isComplete %}
-    <form method="post" action="/config/rgpd/demandes/{{ privacy_request.id }}/effacement" class="card border-danger mb-4" id="rgpd-erasure-confirm">
+    <form method="post" action="/config/rgpd/demandes/{{ privacy_request.id }}/effacement" class="card border-danger mb-4" id="rgpd-erasure-confirm"
+          data-confirm="Effacer définitivement cette personne ? {{ preview.summary }} : le site ne pourra rien en récupérer."
+          data-confirm-label="Effacer définitivement">
         <div class="card-body">
             {{ csrf_field()|raw }}
             <input type="hidden" name="revision" value="{{ privacy_request.revision }}">

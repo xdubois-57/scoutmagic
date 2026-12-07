@@ -48,10 +48,13 @@ lisible dans un navigateur, les mêmes données dans un fichier JSON et les
 fichiers gardés.
 
 Si les données de la personne changent pendant que vous les relisez, rien
-n'est préparé : la page vous les montre à nouveau. L'archive contient
-exactement ce que vous avez relu : ce qui arrive ensuite (une notification,
-une connexion) n'y est pas.
+n'est préparé : la page vous les montre à nouveau, avec vos passages à
+masquer. L'archive contient exactement les données que vous avez relues :
+ce qui arrive ensuite (une notification, une connexion) n'y est pas. Les
+fichiers, eux, sont lus quand l'archive est écrite : un fichier modifié
+entre-temps y est dans sa version du moment.
 
-> La copie est supprimée du serveur dès son téléchargement, dès la clôture
-> de la demande, ou 24 heures après sa préparation. Un serveur qui ne sait
+> La copie ne se télécharge plus 24 heures après sa préparation. Elle est
+> supprimée du serveur dès son téléchargement, dès la clôture de la
+> demande, sinon par le nettoyage qui suit son expiration. Un serveur qui ne sait
 > pas chiffrer une archive ZIP ne prépare aucune copie.

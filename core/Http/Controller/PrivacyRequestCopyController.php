@@ -81,23 +81,26 @@ class PrivacyRequestCopyController extends AbstractController
             return $guard;
         }
         $fingerprint = $request->getBody('fingerprint', '');
+        $fingerprint = is_string($fingerprint) ? $fingerprint : '';
         $form = [
             'discard_block' => $request->getBody('discard_block', []),
             'discard_record' => $request->getBody('discard_record', []),
             'discard_file' => $request->getBody('discard_file', []),
             'masks' => $request->getBody('masks', ''),
+            PrivacyExportReview::COMPLETE_FIELD => $request->getBody(PrivacyExportReview::COMPLETE_FIELD, ''),
         ];
 
         try {
             $password = $this->exports->prepare(
                 $privacyRequest->id,
-                is_string($fingerprint) ? $fingerprint : '',
+                $fingerprint,
                 $form,
                 AuthSession::getUserAccountId(),
                 AppClock::now()
             );
         } catch (PrivacyExportException $e) {
-            return $this->renderPage($privacyRequest, $e->getMessage(), null, false)->setStatusCode(422);
+            return $this->renderPage($privacyRequest, $e->getMessage(), null, false, ['fingerprint' => $fingerprint] + $form)
+                ->setStatusCode(422);
         }
 
         return $this->renderPage($privacyRequest, null, $password, false);
@@ -201,8 +204,20 @@ class PrivacyRequestCopyController extends AbstractController
         return PrivacyRequestController::PATH . '/' . $privacyRequest->id . '/copie';
     }
 
-    private function renderPage(PrivacyRequest $privacyRequest, ?string $error, ?string $password, bool $journalReview): Response
-    {
+    /**
+     * @param array<string, mixed> $submitted the review a refused POST
+     *        carried, shown again so one wrong passage does not cost the
+     *        whole review: its passages always, its ticked positions only
+     *        when the data still has the fingerprint it was made on — on
+     *        other data a position names another line
+     */
+    private function renderPage(
+        PrivacyRequest $privacyRequest,
+        ?string $error,
+        ?string $password,
+        bool $journalReview,
+        array $submitted = []
+    ): Response {
         $now = AppClock::now();
         $allowed = PrivacyRequestSubjects::allowsCopy($privacyRequest) && $privacyRequest->isOpen();
         $report = $allowed && $password === null ? $this->exports->report($privacyRequest) : null;
@@ -217,8 +232,11 @@ class PrivacyRequestCopyController extends AbstractController
                 AuthSession::getUserAccountId()
             );
         }
+        // Read once: the state shown and the button offered come from the
+        // same row, even when the task finishes in between.
         $export = $this->exports->current($privacyRequest->id);
         $actor = AuthSession::getUserAccountId();
+        $fingerprint = $report !== null ? PersonalDataFingerprint::of($privacyRequest->id, $report) : null;
 
         return $this->render('config/rgpd/request_copy.html.twig', [
             'privacy_request' => $privacyRequest,
@@ -226,9 +244,10 @@ class PrivacyRequestCopyController extends AbstractController
             'encryption_supported' => $this->exports->encryptionSupported(),
             'subject_found' => $report !== null,
             'review' => $report !== null ? self::reviewOf($report) : null,
-            'fingerprint' => $report !== null ? PersonalDataFingerprint::of($privacyRequest->id, $report) : null,
+            'fingerprint' => $fingerprint,
+            'submitted' => self::submittedOf($submitted, $fingerprint),
             'export' => $export !== null && !$export->isExpired($now) ? $export : null,
-            'export_status' => $this->exports->status($privacyRequest->id, $actor, $now),
+            'export_status' => PrivacyExportService::statusOf($export, $actor, $now),
             'downloadable' => $export !== null && $export->isDownloadableBy($actor, $now),
             'error' => $error,
             'password' => $password,
@@ -238,6 +257,30 @@ class PrivacyRequestCopyController extends AbstractController
             'mask_max' => PrivacyExportReview::MASK_MAX_LENGTH,
             'max_masks' => PrivacyExportReview::MAX_MASKS,
         ])->setHeader('Cache-Control', 'no-store');
+    }
+
+    /**
+     * @param array<string, mixed> $submitted
+     * @return array{masks: string, blocks: list<string>, records: list<string>, files: list<string>}
+     */
+    private static function submittedOf(array $submitted, ?string $fingerprint): array
+    {
+        $sameData = $fingerprint !== null && is_string($submitted['fingerprint'] ?? null)
+            && hash_equals($fingerprint, $submitted['fingerprint']);
+        $positions = static function (mixed $values) use ($sameData): array {
+            if (!$sameData || !is_array($values)) {
+                return [];
+            }
+
+            return array_values(array_filter($values, 'is_string'));
+        };
+
+        return [
+            'masks' => is_string($submitted['masks'] ?? null) ? $submitted['masks'] : '',
+            'blocks' => $positions($submitted['discard_block'] ?? null),
+            'records' => $positions($submitted['discard_record'] ?? null),
+            'files' => $positions($submitted['discard_file'] ?? null),
+        ];
     }
 
     /**

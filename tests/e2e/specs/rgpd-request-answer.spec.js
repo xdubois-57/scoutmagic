@@ -23,6 +23,7 @@
 // block too, so a rerun meets no open request.
 import { expect, test } from '@playwright/test';
 
+import { answerConfirmation, waitForConfirmReady } from '../support/confirm-dialog.js';
 import { answerCookieBanner } from '../support/cookie-banner.js';
 import { loginAsAdmin } from '../support/admin-login.js';
 import { deferAutoBackup, runScheduler } from '../support/scheduler.js';
@@ -30,15 +31,6 @@ import { scaled } from '../support/timeouts.js';
 
 const STAMP = Date.now();
 const ERASED_ADDRESS = `effacement-${STAMP}@example.org`;
-
-/** @returns {string} today as a date input takes it */
-function today() {
-    const date = new Date();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-
-    return `${date.getFullYear()}-${month}-${day}`;
-}
 
 /**
  * Files a request through the real form and answers its page's address.
@@ -58,7 +50,9 @@ async function fileRequest(page, kind, address, type) {
     await add.getByRole('radio', { name: kind === 'account' ? 'Un compte du site' : 'Une adresse e-mail' }).check();
     await add.getByLabel('Adresse e-mail (si « Un compte du site » ou « Une adresse e-mail »)').fill(address);
     await add.getByLabel('Type de demande').selectOption(type);
-    await add.getByLabel('Date de réception').fill(today());
+    // Left as the server prefills it: today in the unit's time zone, which
+    // a date computed by this process would not always be.
+    await expect(add.getByLabel('Date de réception')).not.toHaveValue('');
     await add.getByLabel('Contenu de la demande').fill(`Scénario IT-11 (${STAMP})`);
     await add.getByRole('button', { name: 'Enregistrer la demande' }).click();
     await page.waitForLoadState('load');
@@ -215,14 +209,19 @@ test('an erasure request is executed only on the confirmation that cites its cou
         // The word alone is not enough: nothing is erased.
         await confirm.getByLabel(/J'efface définitivement cette personne/).check();
         await confirm.getByLabel(/Tapez « EFFACER \d+ » pour confirmer/).fill('EFFACER');
+        await waitForConfirmReady(page);
         await confirm.getByRole('button', { name: 'Effacer définitivement' }).click();
+        await answerConfirmation(page);
         await page.waitForLoadState('load');
         await expect(page.locator('#rgpd-erasure-error')).toContainText('tapez exactement');
 
         const again = page.locator('#rgpd-erasure-confirm');
         await again.getByLabel(/J'efface définitivement cette personne/).check();
         await again.getByLabel(/Tapez « EFFACER \d+ » pour confirmer/).fill(String(expected));
+        await waitForConfirmReady(page);
         await again.getByRole('button', { name: 'Effacer définitivement' }).click();
+        // The site's own dialog asks once more, with the counts.
+        expect(await answerConfirmation(page)).toContain('le site ne pourra rien en récupérer');
         await page.waitForLoadState('load');
         await expect(page).toHaveURL(new RegExp(`${requestPath}$`));
         await expect(page.locator('#rgpd-request-notes')).toContainText('Effacement exécuté');

@@ -35,10 +35,12 @@ exécuté.
 
 Cochez la case qui reprend les nombres de l'aperçu, et tapez « EFFACER »
 suivi du nombre de données supprimées, comme la page l'indique. Cliquez
-sur « Effacer définitivement ».
+sur « Effacer définitivement », puis confirmez encore une fois.
 
-Si les données ou la demande ont changé depuis l'affichage de l'aperçu,
-rien n'est effacé et l'aperçu à jour s'affiche. Une même confirmation ne
+Si la demande, la personne qu'elle désigne ou les nombres de l'aperçu ont
+changé depuis son affichage, rien n'est effacé et l'aperçu à jour
+s'affiche. Une donnée modifiée sans changer ces nombres (une note
+réécrite) est effacée telle qu'elle est. Une même confirmation ne
 s'exécute jamais deux fois.
 
 Une note de suivi est ajoutée à la demande, avec les nombres. Répondez

@@ -30,6 +30,19 @@ class PrivacyExportException extends \RuntimeException implements \Core\Exceptio
     }
 
     /**
+     * The review arrived cut short ({@see PrivacyExportReview::COMPLETE_FIELD}):
+     * what was discarded or masked past the cut would be in the copy.
+     */
+    public static function incompleteReview(): self
+    {
+        return new self(
+            'La relecture n\'est pas arrivée entière au serveur (le formulaire est trop long pour sa configuration) : '
+                . 'rien n\'a été préparé. Demandez à l\'hébergeur d\'augmenter la limite max_input_vars de PHP, puis '
+                . 'recommencez.'
+        );
+    }
+
+    /**
      * No clear-text fallback, ever (roadmap IT-11, « Pièges »): an archive
      * the host cannot encrypt is not produced.
      */

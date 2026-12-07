@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Tests\Core\Privacy\Request;
 
+use Core\Config\AppClock;
 use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\Database\Connection;
@@ -80,7 +81,12 @@ final class PrivacyRequestAnswerControllersOnMysqlTest extends TestCase
         $accounts = new UserAccountRepository($this->pdo, $this->encryption);
         $this->accountId = $accounts->create('demandes@test.be', true)->id;
         AuthSession::login($this->accountId, 'demandes@test.be', 'superadmin');
-        $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date) VALUES ('2026-2027', '2026-09-01', '2027-08-31')");
+        // The scout year under way whenever this runs: the erasure page's
+        // « active member » warning depends on it not having ended.
+        $now = AppClock::now();
+        $start = (int) $now->format('Y') - ((int) $now->format('n') < 9 ? 1 : 0);
+        $this->pdo->prepare('INSERT INTO scout_years (label, start_date, end_date) VALUES (?, ?, ?)')
+            ->execute([$start . '-' . ($start + 1), $start . '-09-01', ($start + 1) . '-08-31']);
         $this->yearId = (int) $this->pdo->lastInsertId();
 
         $journal = new JournalService(new JournalRepository($this->pdo));
@@ -152,7 +158,7 @@ final class PrivacyRequestAnswerControllersOnMysqlTest extends TestCase
         $id = $this->filed('access', $this->member('Léa', 'Dupont'));
         preg_match('/name="fingerprint" value="([a-f0-9]{64})"/', $this->copy->show($this->get($id, '/copie'), ['id' => (string) $id])->getBody(), $m);
 
-        $response = $this->copy->prepare($this->post($id, '/copie', ['fingerprint' => $m[1], 'masks' => '']), ['id' => (string) $id]);
+        $response = $this->copy->prepare($this->post($id, '/copie', ['fingerprint' => $m[1], 'masks' => '', 'review_complete' => '1']), ['id' => (string) $id]);
 
         $this->assertSame(200, $response->getStatusCode(), 'Rendered, not redirected: the password is never in a flash.');
         $this->assertSame('no-store', $response->getHeaders()['Cache-Control'] ?? null);
@@ -186,6 +192,42 @@ final class PrivacyRequestAnswerControllersOnMysqlTest extends TestCase
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_exports')->fetchColumn());
     }
 
+    public function testARefusedReviewComesBackWithItsChoicesAndAFirstOneDoesNotAsk(): void
+    {
+        $id = $this->filed('access', $this->member('Léa', 'Dupont'));
+        $page = $this->copy->show($this->get($id, '/copie'), ['id' => (string) $id])->getBody();
+        preg_match('/name="fingerprint" value="([a-f0-9]{64})"/', $page, $m);
+        preg_match('/name="discard_record\[\]" value="([0-9.]+)"/', $page, $record);
+        $this->assertNotEmpty($record);
+        $this->assertDoesNotMatchRegularExpression('/id="rgpd-copy-review"\s+data-confirm/', $page, 'No copy yet: nothing is replaced.');
+        $this->assertMatchesRegularExpression('/<input type="hidden" name="review_complete" value="1">\s*<\/form>/', $page, 'The last field.');
+
+        // One passage too short: the review comes back as it was posted.
+        $response = $this->copy->prepare($this->post($id, '/copie', [
+            'fingerprint' => $m[1],
+            'discard_record' => [$record[1]],
+            'masks' => "Paul Martin\nx",
+            'review_complete' => '1',
+        ]), ['id' => (string) $id]);
+
+        $this->assertSame(422, $response->getStatusCode());
+        $body = $response->getBody();
+        $this->assertStringContainsString("Paul Martin\nx</textarea>", $body);
+        $this->assertMatchesRegularExpression('/value="' . preg_quote($record[1], '/') . '" id="[^"]+" checked>/', $body);
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_exports')->fetchColumn());
+
+        // Posted on other data: the passages come back, the ticks do not —
+        // a position names another line there.
+        $stale = $this->copy->prepare($this->post($id, '/copie', [
+            'fingerprint' => str_repeat('0', 64),
+            'discard_record' => [$record[1]],
+            'masks' => 'Paul Martin',
+            'review_complete' => '1',
+        ]), ['id' => (string) $id])->getBody();
+        $this->assertStringContainsString('Paul Martin</textarea>', $stale);
+        $this->assertStringNotContainsString(' checked>', $stale);
+    }
+
     public function testTheDownloadStreamsTheArchiveOnceAndDeletesIt(): void
     {
         if (!PrivacyExportArchive::probe()) {
@@ -193,10 +235,16 @@ final class PrivacyRequestAnswerControllersOnMysqlTest extends TestCase
         }
         $id = $this->filed('access', $this->member('Léa', 'Dupont'));
         preg_match('/name="fingerprint" value="([a-f0-9]{64})"/', $this->copy->show($this->get($id, '/copie'), ['id' => (string) $id])->getBody(), $m);
-        $this->copy->prepare($this->post($id, '/copie', ['fingerprint' => $m[1]]), ['id' => (string) $id]);
+        $this->copy->prepare($this->post($id, '/copie', ['fingerprint' => $m[1], 'review_complete' => '1']), ['id' => (string) $id]);
         $exportId = (int) $this->pdo->query('SELECT id FROM privacy_exports')->fetchColumn();
         (new \Core\Privacy\Request\Copy\Task\BuildPrivacyExportHandler())->handle(['export_id' => $exportId], $this->contextForTask());
-        $this->assertStringContainsString('rgpd-copy-download', $this->copy->show($this->get($id, '/copie'), ['id' => (string) $id])->getBody());
+        $ready = $this->copy->show($this->get($id, '/copie'), ['id' => (string) $id])->getBody();
+        $this->assertStringContainsString('rgpd-copy-download', $ready);
+        $this->assertMatchesRegularExpression(
+            '/id="rgpd-copy-review"\s+data-confirm="Préparer une nouvelle copie \?/',
+            $ready,
+            'Preparing again deletes the copy that is ready: it asks first.'
+        );
 
         $response = $this->copy->download($this->post($id, '/copie/telecharger', []), ['id' => (string) $id]);
 
@@ -247,6 +295,11 @@ final class PrivacyRequestAnswerControllersOnMysqlTest extends TestCase
         $this->assertNotEmpty($token);
         $this->assertNotEmpty($expected);
         $this->assertMatchesRegularExpression('/J\'efface définitivement cette personne : \d+ donnée\(s\) supprimée\(s\)/', $body);
+        $this->assertMatchesRegularExpression(
+            '/id="rgpd-erasure-confirm"\s+data-confirm="Effacer définitivement cette personne \? \d+ donnée\(s\) supprimée\(s\)/',
+            $body,
+            'The site\'s dialog asks once more before the POST that deletes.'
+        );
         $this->assertSame($id, $this->journal('privacy_erasure_previewed')['context']['request_id']);
 
         $refused = $this->erasure->execute($this->post($id, '/effacement', [
