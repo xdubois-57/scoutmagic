@@ -329,7 +329,8 @@ final class SectionRepository
      * memberIdsOfAnimes() asked from the people's side, for several of
      * them at once: the sections each of these members is an animé of in
      * one scout year, by the same definition (an active member year, a
-     * function on a section, none of the staff roles). One query for the
+     * function on a section, none of the staff roles), and only among the
+     * active sections, as allWithBranches() lists them. One query for the
      * whole set, so a caller does not pay one query per section.
      *
      * @param list<int> $memberIds
@@ -350,6 +351,7 @@ final class SectionRepository
              JOIN functions f ON mf.function_id = f.id
              JOIN sections s ON s.id = mf.section_id
              WHERE my.member_id IN (' . implode(',', array_fill(0, count($memberIds), '?')) . ')
+               AND s.is_active = 1
                AND my.scout_year_id = ? AND my.is_active = 1
                AND f.role NOT IN (\'chief\', \'admin\', \'intendant\')
              ORDER BY mf.section_id'

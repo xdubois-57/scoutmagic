@@ -116,6 +116,14 @@ class SectionServiceAnimeMemberIdsTest extends TestCase
         $this->assertSame([], $this->service->getAnimeSectionIdsOfMembers([], $this->scoutYearId));
     }
 
+    public function testADeactivatedSectionIsNoLongerOneTheyAnimate(): void
+    {
+        $here = $this->createMember('animated', $this->sectionId);
+        $this->pdo->prepare('UPDATE sections SET is_active = 0 WHERE id = ?')->execute([$this->sectionId]);
+
+        $this->assertSame([], $this->service->getAnimeSectionIdsOfMembers([$here], $this->scoutYearId));
+    }
+
     private function createSection(int $branchId, string $deskCode): int
     {
         $stmt = $this->pdo->prepare('INSERT INTO sections (desk_code, age_branch_id, name) VALUES (?, ?, ?)');
