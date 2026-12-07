@@ -827,6 +827,86 @@ and only that one, and only if this session created it; release its `Agent`
 (action `release` leaves a Canceled issue Canceled, and never turns a Todo into Ready); and say all of it in the
 report. Never delete the branch of another agent, however stale it looks.
 
+## The two release instructions: « prepare the release » and « release now »
+
+Decided by the maintainer on 2026-12-07: « Je veux que toute la préparation
+d'une release soit faite quand je dis "prepare the release" et qu'elle soit
+lancée quand je dis "release now". » Two instructions, each given in those
+words (or their French, « prépare la release » and « release maintenant »),
+each meaning exactly what is written here, and **neither implying the
+other**: a prepared release waits for « release now » however green it is,
+and « release now » does not start fixing what the preparation left.
+
+Both are written for a session that cannot run `scripts/release.sh` itself
+(§ Cutting a release from a cloud session); from a machine that can, replace
+each dispatch of `release-cut.yml` by the script with the matching flags.
+
+### « Prepare the release »
+
+Everything § Leaving the release gates green asks for, carried to its end:
+when you stop, a release would pass every gate on the first try.
+
+1. **Find what blocks.** Dispatch `release-cut.yml` on `main` with
+   `gates_only=true` and read its log: it stops at the first gate that
+   refuses, so it names one blocker at a time. Read the rest directly rather
+   than waiting for the next run to reach it:
+   - SonarQube Cloud, complete: `php scripts/sonar-evidence.php <directory>`
+     writes every open finding of `main` with its file, line and rule, sorted
+     into blocking and exempt by the release rule, and every hotspot;
+   - `composer outdated --direct`, `composer audit`, `npm audit`;
+   - `php scripts/check-external-sources.php --retry-unreachable`;
+   - the vendored front-end libraries, and the open CodeQL and Dependabot
+     alerts, are what a session cannot read itself: the rehearsal's log
+     lists them (number and title for an alert). An alert whose title does
+     not locate it is the maintainer's to read in the Security tab — ask,
+     naming the alert, rather than guess.
+2. **Fix it**, under the rules of § Leaving the release gates green
+   unchanged: SonarQube Cloud work and dependency work are each their own
+   pull request, a finding is fixed rather than silenced, and a divergent
+   external source gets its issue (`.claude/skills/external-sources/SKILL.md`).
+3. **Merge those pull requests.** « Prepare the release » **is** the
+   maintainer's instruction to merge every pull request it produces, under
+   § Merging a pull request unchanged — armed as soon as it is open, every
+   check green, every thread answered.
+4. **Prove it.** Once the last one is on `main`, CI is green there and
+   production has picked the commit up, dispatch `gates_only=true` again.
+   The preparation is done when that run is green from the first gate to
+   the last, and not before: « I fixed what the last run named » is not
+   that.
+5. **Report, and stop.** Say what was fixed, give the run that proves the
+   gates green, and say what would ship: the changes since the last tag in
+   a few lines, and the bump they call for (`patch`, or `minor`/`major` with
+   the reason) — a proposal, for the maintainer to confirm with « release
+   now ».
+
+What it never does: bump `VERSION`, dispatch `release-cut.yml` without
+`gates_only`, or pass a `skip_*` input to turn a red gate green. A gate you
+cannot make green — a major bump that takes the suite red, a finding whose
+fix is a design decision — is reported as such, with the others finished.
+
+### « Release now »
+
+The maintainer's instruction to release, and the only one. It carries out
+§ Cutting a release from a cloud session from its step 2: the `VERSION` pull
+request — which this instruction authorises you to merge — then the notes,
+the dispatch, and the run followed to its end.
+
+- **The bump is `patch`** unless the maintainer names another (« release now,
+  minor »). What « prepare the release » proposed is a proposal; only the
+  maintainer's words choose.
+- **`VERSION` is bumped here and not during the preparation**, on purpose:
+  `main` is what the development channel installs, so a `VERSION` merged days
+  before its tag would have sites reporting a release that does not exist.
+- **It does not repair.** If a gate refuses — because nothing was prepared,
+  or because `main` moved since — the run stops before any tag: report which
+  gate and why, and stop. Fixing it is « prepare the release », and
+  reaching for a `skip_*` input is never the answer to a refusal
+  (§ Bypass flags).
+- **It ends with the published Release or with a clear failure**, never in
+  between: stay with the run until it has concluded, and if the Release
+  workflow went red after the tag, say so and what the recovery is
+  (`discard_tag`) rather than starting it unasked.
+
 ## Leaving the release gates green
 
 Asked for on 2026-09-19: « souviens-toi en plus de faire tout ce qui est
