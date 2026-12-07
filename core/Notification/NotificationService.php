@@ -1587,7 +1587,13 @@ class NotificationService
 
                 foreach ($unusable as $device) {
                     $removed = $this->pushSubscriptionRepository->recordFailure($device->id);
-                    $this->passTally?->refused(null);
+                    // Not a refusal: this device never reached the push
+                    // service — its stored keys were excluded locally — and
+                    // push_subscription_unusable says so below. Counted as
+                    // refused it would let a few corrupt devices pass for a
+                    // site-wide refusal (push_refused_widely) and send the
+                    // administrator to the VAPID configuration. Only the
+                    // removal it may cost is counted.
                     if ($removed) {
                         $this->passTally?->removed();
                     }

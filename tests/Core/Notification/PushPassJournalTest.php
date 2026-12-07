@@ -169,6 +169,30 @@ class PushPassJournalTest extends TestCase
         );
     }
 
+    /**
+     * Devices whose stored keys cannot be decoded never reach the push
+     * service: they have their own line, and must not pass for the site
+     * being refused (review of #1729).
+     */
+    public function testDevicesWithUndecodableKeysAreNotTakenForAWideRefusal(): void
+    {
+        $userId = $this->createUserAccount();
+        foreach (['a', 'b', 'c'] as $name) {
+            $this->subscriptions->create($userId, 'https://93.184.216.34/' . $name, 'bad-auth', 'bad-p256dh');
+        }
+        $notificationId = $this->notifications->create($userId, null, 'core.system', 'A', 'B', null);
+        $this->webPush->method('flush')->willReturnCallback(function (): \Generator {
+            throw new \RuntimeException('library refused');
+            yield; // @phpstan-ignore deadCode.unreachable
+        });
+
+        $this->service->sendPushForNotifications([$notificationId], fn() => true);
+
+        $this->assertCount(3, $this->journalContexts('push_subscription_unusable'));
+        $this->assertSame([], $this->journalContexts('push_refused_widely'));
+        $this->assertSame([], $this->journalContexts('push_pass_summary'), 'nothing was sent, nothing was refused');
+    }
+
     public function testNothingThePassSaysNamesAnEndpointOrADevice(): void
     {
         $userId = $this->createUserAccount();
