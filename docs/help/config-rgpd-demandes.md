@@ -29,7 +29,10 @@ type, la date de réception, et notez le contenu. Si c'est un parent qui
 personne concernée ».
 
 La personne concernée ne se change plus ensuite. Une demande enregistrée
-par erreur se clôture avec le statut « Retirée par la personne ».
+par erreur peut être supprimée tant qu'elle est « Reçue » et n'a aucune
+note : « Supprimer la demande », en bas de sa page. Ensuite, elle garde la
+trace de la réponse et se clôture plutôt avec le statut « Retirée par la
+personne ».
 
 ## L'échéance
 

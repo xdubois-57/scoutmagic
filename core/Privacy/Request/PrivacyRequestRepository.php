@@ -213,6 +213,30 @@ class PrivacyRequestRepository
         ), $statement->fetchAll(\PDO::FETCH_ASSOC));
     }
 
+    /** How many follow-up notes a request has — inside {@see atomically()}, after its row was locked. */
+    public function noteCount(int $requestId): int
+    {
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM privacy_request_notes WHERE request_id = ?');
+        $statement->execute([$requestId]);
+
+        return (int) $statement->fetchColumn();
+    }
+
+    /**
+     * Deletes one request — and, by their cascades, its notes and its copy
+     * of the data, of which the caller has checked there are none. Call it
+     * inside {@see atomically()}, after {@see findForUpdate()}.
+     *
+     * @return bool whether a row was deleted
+     */
+    public function delete(int $id): bool
+    {
+        $statement = $this->pdo->prepare('DELETE FROM privacy_requests WHERE id = ?');
+        $statement->execute([$id]);
+
+        return $statement->rowCount() > 0;
+    }
+
     /**
      * The reception and extension dates of every open request — a request
      * is open until its closing moment is recorded, whatever its status

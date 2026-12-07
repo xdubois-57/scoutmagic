@@ -249,6 +249,130 @@ final class PrivacyRequestControllerOnMysqlTest extends TestCase
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_requests')->fetchColumn());
     }
 
+    // ── Deleting a request filed by mistake (IT-12) ────────────────────
+
+    public function testAReceivedRequestWithoutANoteOffersItsDeletionBehindAConfirmation(): void
+    {
+        $page = $this->show($this->filed());
+
+        $this->assertStringContainsString('id="rgpd-request-delete"', $page);
+        $this->assertMatchesRegularExpression(
+            '#<form method="post" action="/config/rgpd/demandes/supprimer"\s+data-confirm="Supprimer cette demande \?[^"]+"#',
+            $page
+        );
+        $this->assertStringContainsString('name="_csrf_token"', $page);
+    }
+
+    public function testTheDeletionIsJournaledWithTheRequestIdAndTheAccountOnly(): void
+    {
+        $id = $this->filed();
+
+        $response = $this->controller->delete($this->form('/supprimer', ['id' => (string) $id, 'revision' => '1']), []);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame(PrivacyRequestController::PATH, $response->getHeaders()['Location'] ?? null);
+        $this->assertSame('success', FlashMessage::get()['type'] ?? null);
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_requests')->fetchColumn());
+        $lines = $this->journal('privacy_request_deleted');
+        $this->assertCount(1, $lines);
+        $this->assertSame('security', $lines[0]['level']);
+        $this->assertSame($this->accountId, (int) $lines[0]['user_account_id']);
+        $context = json_decode((string) $lines[0]['context'], true);
+        $this->assertIsArray($context);
+        ksort($context);
+        $this->assertSame(['request_id' => $id], $context);
+        foreach (['Dupont', 'Léa', 'lea@example.org', 'photos'] as $personal) {
+            $this->assertStringNotContainsString($personal, $lines[0]['description'] . $lines[0]['context']);
+        }
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function statusesPastReceived(): array
+    {
+        return ['en cours' => ['in_progress'], 'traitée' => ['completed'], 'refusée' => ['refused'], 'retirée' => ['withdrawn']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('statusesPastReceived')]
+    public function testARequestPastReceivedHidesTheDeletionAndRefusesItIn422(string $status): void
+    {
+        $id = $this->filed();
+        $this->controller->update($this->form('/suivi', $this->followUp($id, 1, ['status' => $status])), []);
+        $this->assertStringNotContainsString('id="rgpd-request-delete"', $this->show($id));
+
+        $response = $this->controller->delete($this->form('/supprimer', ['id' => (string) $id, 'revision' => '2']), []);
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString('Seule une demande au statut « Reçue » peut être supprimée.', html_entity_decode($response->getBody(), ENT_QUOTES | ENT_HTML5));
+        $this->assertStringNotContainsString('action="/config/rgpd/demandes/supprimer"', $response->getBody());
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_requests')->fetchColumn());
+        $this->assertSame([], $this->journal('privacy_request_deleted'));
+    }
+
+    public function testARequestWithANoteHidesTheDeletionAndRefusesIt(): void
+    {
+        $id = $this->filed();
+        $this->controller->addNote($this->form('/note', ['id' => (string) $id, 'note' => 'Appelé Marie']), []);
+        $this->assertStringNotContainsString('id="rgpd-request-delete"', $this->show($id));
+
+        $response = $this->controller->delete($this->form('/supprimer', ['id' => (string) $id, 'revision' => '1']), []);
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString('Une demande qui a une note de suivi ne peut pas être supprimée', html_entity_decode($response->getBody(), ENT_QUOTES | ENT_HTML5));
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_requests')->fetchColumn());
+        $this->assertSame([], $this->journal('privacy_request_deleted'));
+    }
+
+    public function testADeletionFromAStalePageIsRefusedAndShowsTheRequestAsItStands(): void
+    {
+        $id = $this->filed();
+        $this->controller->update($this->form('/suivi', $this->followUp($id, 1, ['details' => 'Autre'])), []);
+
+        $response = $this->controller->delete($this->form('/supprimer', ['id' => (string) $id, 'revision' => '1']), []);
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString('elle n&#039;a pas été supprimée', $response->getBody());
+        $this->assertStringContainsString('name="revision" value="2"', $response->getBody());
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_requests')->fetchColumn());
+        $this->assertSame([], $this->journal('privacy_request_deleted'));
+    }
+
+    public function testADeletionWithoutAValidTokenOrOfAMissingRequestDeletesNothing(): void
+    {
+        $id = $this->filed();
+        $_POST = [];
+
+        $this->controller->delete(new Request('POST', PrivacyRequestController::PATH . '/supprimer', [], ['id' => (string) $id, 'revision' => '1'], [], []), []);
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_requests')->fetchColumn());
+
+        $missing = $this->controller->delete($this->form('/supprimer', ['id' => (string) ($id + 1000), 'revision' => '1']), []);
+        $this->assertSame(302, $missing->getStatusCode());
+        $this->assertSame('warning', FlashMessage::get()['type'] ?? null);
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_requests')->fetchColumn());
+        $this->assertSame([], $this->journal('privacy_request_deleted'));
+    }
+
+    public function testARoutedDeletionFromAnAdminIsRefusedAndDeletesNothing(): void
+    {
+        $id = $this->filed();
+        AuthSession::login(2, 'chef-unite@test.be', 'admin');
+        $path = '/config/rgpd/demandes/supprimer';
+        $route = PrivacyRequestControllerRbacTest::registeredRoute('POST', $path);
+        $router = new Router();
+        $router->addRoute('POST', $path, PrivacyRequestController::class, $route['action'], $route['role']);
+        $configFile = sys_get_temp_dir() . '/test_privacy_request_config_' . uniqid() . '.php';
+        file_put_contents($configFile, "<?php\nreturn ['site_name' => 'Test', 'debug' => false];");
+        $front = new FrontController($router, TestTwig::create(), new AppConfig($configFile));
+        $front->registerController(PrivacyRequestController::class, $this->controller);
+        @unlink($configFile);
+
+        $response = $front->handle($this->form('/supprimer', ['id' => (string) $id, 'revision' => '1']));
+
+        $this->assertSame(403, $response->getStatusCode());
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_requests')->fetchColumn());
+    }
+
     public function testTheMemberSearchAnswersInThePickersShape(): void
     {
         $response = $this->controller->searchMembers(new Request('GET', PrivacyRequestController::PATH . '/membres', ['q' => 'du'], [], [], []), []);

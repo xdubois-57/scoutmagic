@@ -41,6 +41,9 @@ use Twig\Environment;
  * names the request, its type and its status — never the person, the
  * requester, the content or a note (roadmap IT-10, « Journal »).
  *
+ * A request filed by mistake may be deleted while it is « Reçue » and has
+ * no note (IT-12); past that it is closed, never deleted.
+ *
  * A save the service refuses re-renders the page with status 422 on what
  * was typed — never a redirect carrying the texts in the session. A
  * follow-up from a page shown before another change is refused too, and
@@ -246,6 +249,60 @@ class PrivacyRequestController extends AbstractController
     }
 
     /**
+     * POST /config/rgpd/demandes/supprimer — deletes a request filed by
+     * mistake: only while it is « Reçue » and has no note (IT-12,
+     * PrivacyRequestService::delete()). Carries the revision its page
+     * showed. Journaled with the request's id and the account, nothing
+     * else: what was deleted named a person.
+     *
+     * @param array<string, string> $params
+     */
+    public function delete(Request $request, array $params): Response
+    {
+        if (($guard = $this->guardCsrf($request, self::PATH)) !== null) {
+            return $guard;
+        }
+        $id = IntegerInput::id($request->getBody('id', ''));
+        $revision = IntegerInput::id($request->getBody('revision', ''));
+        if ($id === null || $revision === null) {
+            FlashMessage::set('warning', 'Cette demande n\'existe plus : rien n\'a été supprimé.');
+
+            return $this->redirect(self::PATH);
+        }
+
+        try {
+            $change = $this->requests->delete($id, $revision);
+        } catch (PrivacyRequestInputException $e) {
+            $current = $this->requests->request($id);
+            if ($current === null) {
+                FlashMessage::set('warning', 'Cette demande n\'existe plus : rien n\'a été supprimé.');
+
+                return $this->redirect(self::PATH);
+            }
+
+            return $this->renderShow($current, [
+                'form' => 'delete',
+                'stale' => false,
+                'values' => [],
+                'revision' => $current->revision,
+                'error' => $e->getMessage(),
+            ])->setStatusCode(422);
+        }
+
+        $this->journal->log(
+            'core',
+            'privacy_request_deleted',
+            'security',
+            'Demande RGPD supprimée',
+            ['request_id' => $change->requestId],
+            AuthSession::getUserAccountId()
+        );
+        FlashMessage::set('success', 'Demande supprimée.');
+
+        return $this->redirect(self::PATH);
+    }
+
+    /**
      * @param array{values: array<string, string>, error: string}|null $refused
      */
     private function renderIndex(?array $refused): Response
@@ -275,9 +332,12 @@ class PrivacyRequestController extends AbstractController
      */
     private function renderShow(PrivacyRequest $privacyRequest, ?array $refused): Response
     {
+        $notes = $this->requests->notes($privacyRequest->id);
+
         return $this->render('config/rgpd/request.html.twig', [
             'privacy_request' => $privacyRequest,
-            'notes' => $this->requests->notes($privacyRequest->id),
+            'notes' => $notes,
+            'deletable' => PrivacyRequestService::isDeletable($privacyRequest, count($notes)),
             'member_page' => $this->requests->memberPage($privacyRequest),
             'today' => AppClock::now(),
             'refused' => $refused,

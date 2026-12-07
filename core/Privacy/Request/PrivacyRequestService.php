@@ -42,6 +42,9 @@ use Core\View\SearchPickerResult;
  *   its page showed, and is compared under a locking read in the
  *   transaction of the write ({@see update()}), an unchanged form included.
  *   A note is only ever added, so it needs no revision.
+ * - **A request is deleted only by mistake** (IT-12): while it is
+ *   « Reçue » and has no note ({@see delete()}); anything further along is
+ *   closed, and kept as the proof the unit answered.
  * - **Nothing typed reaches the journal or a message**: a save answers
  *   with a {@see PrivacyRequestChange} — id, type, status, field keys —,
  *   and every refusal ({@see PrivacyRequestInputException}) names a field,
@@ -249,6 +252,70 @@ class PrivacyRequestService
             $this->requests->addNote($id, $note, $at);
 
             return new PrivacyRequestChange($id, $request->type, $request->status, ['note']);
+        });
+    }
+
+    /**
+     * Whether a request may still be deleted by hand (chantier RGPD,
+     * IT-12): only while it is « Reçue » and has no note — a request filed
+     * by mistake, on which nothing was done yet. Once its follow-up has
+     * begun, it is the record that the unit answered (decision D5): a
+     * mistake is then closed « Retirée par la personne », never deleted.
+     */
+    public static function isDeletable(PrivacyRequest $request, int $noteCount): bool
+    {
+        return $request->status === PrivacyRequestStatus::Received && $noteCount === 0;
+    }
+
+    /**
+     * Deletes a request filed by mistake — {@see isDeletable()} decides,
+     * read again under a locking read of the request in the transaction of
+     * the deletion, so that a note, a status change, a copy or an erasure
+     * landing meanwhile (each of which locks the same row first) is either
+     * seen here or refused afterwards. Refused, too, when the page showed
+     * another revision, and while a copy of the data exists for the
+     * request: the superadmin deletes it first, on its own page.
+     *
+     * @return PrivacyRequestChange the request as it was deleted: its id,
+     *         type and status — what the journal may say
+     * @throws PrivacyRequestInputException when the request is gone, changed
+     *         since the page showed it ({@see PrivacyRequestStaleException}),
+     *         or is not deletable
+     */
+    public function delete(int $id, int $revision): PrivacyRequestChange
+    {
+        return $this->requests->atomically(function () use ($id, $revision): PrivacyRequestChange {
+            $request = $this->requests->findForUpdate($id)
+                ?? throw new PrivacyRequestInputException('Cette demande n\'existe plus : rien n\'a été supprimé.');
+            if ($request->revision !== $revision) {
+                throw new PrivacyRequestStaleException(
+                    'Cette demande a été modifiée depuis l\'affichage de la page : elle n\'a pas été supprimée. '
+                        . 'Relisez-la telle qu\'elle est maintenant.'
+                );
+            }
+            if ($request->status !== PrivacyRequestStatus::Received) {
+                throw new PrivacyRequestInputException(
+                    'Seule une demande au statut « Reçue » peut être supprimée. Une demande dont le suivi a '
+                        . 'commencé garde la trace de la réponse : si elle a été enregistrée par erreur, '
+                        . 'clôturez-la « Retirée par la personne ».'
+                );
+            }
+            if (!self::isDeletable($request, $this->requests->noteCount($id))) {
+                throw new PrivacyRequestInputException(
+                    'Une demande qui a une note de suivi ne peut pas être supprimée : la note garde la trace de '
+                        . 'ce qui a été fait. Si elle a été enregistrée par erreur, clôturez-la « Retirée par la '
+                        . 'personne ».'
+                );
+            }
+            if ($this->exports?->findByRequest($id, true) !== null) {
+                throw new PrivacyRequestInputException(
+                    'Une copie des données existe pour cette demande : supprimez-la d\'abord depuis la page de la '
+                        . 'copie, puis supprimez la demande.'
+                );
+            }
+            $this->requests->delete($id);
+
+            return new PrivacyRequestChange($id, $request->type, $request->status);
         });
     }
 

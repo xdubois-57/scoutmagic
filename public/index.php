@@ -6634,6 +6634,8 @@ $router->addRoute(
 $router->addRoute('POST', '/config/rgpd/demandes/nouvelle', PrivacyRequestController::class, 'create', 'superadmin');
 $router->addRoute('POST', '/config/rgpd/demandes/suivi', PrivacyRequestController::class, 'update', 'superadmin');
 $router->addRoute('POST', '/config/rgpd/demandes/note', PrivacyRequestController::class, 'addNote', 'superadmin');
+// A request filed by mistake, while « Reçue » and without a note (IT-12).
+$router->addRoute('POST', '/config/rgpd/demandes/supprimer', PrivacyRequestController::class, 'delete', 'superadmin');
 $router->addRoute(
     'GET',
     '/config/rgpd/demandes/{id}',
