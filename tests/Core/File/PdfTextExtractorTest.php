@@ -83,19 +83,24 @@ class PdfTextExtractorTest extends TestCase
     }
 
     /**
-     * **The XObject that draws itself.** No decompression bound stops the
-     * recursion: it ends the child (a segfault under PHP 8.4), and the
-     * answer is null.
+     * **The XObject that draws itself.** Up to smalot/pdfparser 2.14 the
+     * recursion ended the child (a segfault under PHP 8.4) and the answer
+     * was null. Since 2.15 the parser stops a form it is already drawing:
+     * the page's own text is read, and nothing dies.
+     *
+     * Still only ever handed to a child: should a later version lose that
+     * guard, this fails here instead of ending PHPUnit (PR #1645 review).
      */
-    public function testAFormThatDrawsItselfIsRefused(): void
+    public function testAFormThatDrawsItselfNoLongerEndsTheReading(): void
     {
-        // Read in-process, this form would end PHPUnit itself (PR #1645
-        // review): it is only ever handed to a child.
         if (!$this->extractor->isolates()) {
-            $this->markTestSkipped('No child process can be started here: the recursion would end the suite.');
+            $this->markTestSkipped('No child process can be started here: a recursion would end the suite.');
         }
 
-        $this->assertNull($this->extractor->extractText(self::selfDrawingForm()));
+        $this->assertSame(
+            'Bonjour le monde des scouts',
+            $this->extractor->extractText(self::selfDrawingForm())
+        );
     }
 
     /** What the child reads, a receipt's text layer, is what was read before. */

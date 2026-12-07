@@ -27,9 +27,11 @@ use Smalot\PdfParser\Parser;
  * #1528). The documents read here arrive by e-mail, from anybody who knows
  * the unit's address, and the parser can be made to die rather than fail:
  * a 600 KB file whose stream inflates to hundreds of megabytes exhausts
- * `memory_limit`, and a form XObject that draws itself recurses until the
- * process segfaults. Neither is a `Throwable` — the scheduler pass reading
- * the message died with it, and the tasks due in the same pass with it.
+ * `memory_limit`, and a form XObject that draws itself recursed until the
+ * process segfaulted (smalot/pdfparser stops that one itself since 2.15;
+ * the next such file will find another). Neither is a `Throwable` — the
+ * scheduler pass reading the message died with it, and the tasks due in
+ * the same pass with it.
  * In a child (`pdf_text_worker.php`, its own `memory_limit` and a wall
  * clock), whatever kills the parser kills the child: the answer is null,
  * and the journal says a PDF was refused.
