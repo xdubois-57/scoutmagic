@@ -8496,14 +8496,7 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
     // of a child's section (#1713, D13) — personal feed only, like the
     // carpool line, through the same registry.
     $calendarDescriptionEnrichers->register(new \Modules\Presences\Family\FamilyAbsenceAgendaEnricher(
-        new \Modules\Presences\Family\FamilyAbsenceService(
-            $memberService,
-            $sectionService,
-            $calendarSectionEventLookupForOthers,
-            $presenceFamilyNoteRepository,
-            \Modules\Presences\Family\FamilyAbsenceRules::fromSettings($settingService),
-            $journalService
-        ),
+        $presenceFamilyAbsenceService,
         $calendarSectionEventLookupForOthers,
         new \Modules\Presences\Service\EventLinkCodes($presenceEventLinkRepository, $shortUrlService),
         (string) ($settingService->get('base_url') ?: '')
