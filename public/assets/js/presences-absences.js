@@ -142,20 +142,24 @@
      * order, the older answer painting a switch the server no longer
      * holds. So a row's writes queue: each starts once the previous one is
      * answered, and only the answer to the LAST queued write repaints the
-     * row (an older answer would put back a moment already gone).
+     * row (an older answer would put back a moment already gone). An
+     * answer held back that way is kept, and painted once the queue is
+     * empty: a write queued behind it may turn out to send nothing (a word
+     * left unchanged), and the row must not stay on its old sentences.
      *
-     * @type {WeakMap<HTMLElement, {tail: Promise<unknown>, waiting: number}>}
+     * @typedef {{tail: Promise<unknown>, waiting: number, held: (() => void)|null}} RowQueue
+     * @type {WeakMap<HTMLElement, RowQueue>}
      */
     var queues = new WeakMap();
 
     /**
      * @param {HTMLElement} row
-     * @returns {{tail: Promise<unknown>, waiting: number}}
+     * @returns {RowQueue}
      */
     function queueOf(row) {
         var queue = queues.get(row);
         if (!queue) {
-            queue = { tail: Promise.resolve(), waiting: 0 };
+            queue = { tail: Promise.resolve(), waiting: 0, held: null };
             queues.set(row, queue);
         }
         return queue;
@@ -170,6 +174,11 @@
         queue.waiting++;
         var done = function () {
             queue.waiting--;
+            if (queue.waiting === 0 && queue.held) {
+                var held = queue.held;
+                queue.held = null;
+                held();
+            }
         };
         queue.tail = queue.tail.then(task).then(done, done);
     }
@@ -194,8 +203,18 @@
 
         return api.postJson(url, payload).then(function (res) {
             var data = res.data || {};
-            if (data.row && queueOf(row).waiting <= 1) {
-                paint(row, data.row, isComment && !data.success);
+            if (data.row) {
+                var queue = queueOf(row);
+                var state = data.row;
+                var resetComment = isComment && !data.success;
+                if (queue.waiting <= 1) {
+                    queue.held = null;
+                    paint(row, state, resetComment);
+                } else {
+                    queue.held = function () {
+                        paint(row, state, resetComment);
+                    };
+                }
             }
             if (data.success) {
                 if (data.message) {

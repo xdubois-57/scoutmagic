@@ -28,8 +28,9 @@ use Modules\Presences\Family\FamilyAbsenceService;
  *
  * Runs on every request that builds a menu. FamilyAbsenceService::children()
  * answers from the account's linked members, which the core has already
- * read for the same request (MemberService memoises them), and stops there
- * for an account linked to nobody — the common case.
+ * read for the same request (MemberService memoises them): it stops there
+ * for an account linked to nobody, and otherwise asks which sections those
+ * members are animés of in ONE query, whatever the number of sections.
  */
 class FamilyAbsenceMenuHookService implements MenuEntryProvider
 {

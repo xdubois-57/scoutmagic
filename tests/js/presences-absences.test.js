@@ -193,6 +193,25 @@ describe('presences-absences.js', () => {
         });
     });
 
+    describe('a word left unchanged behind the switch', () => {
+        it('still paints the switch\'s answer once nothing else is sent', async () => {
+            const answer = deferredFetch();
+            await boot();
+
+            flip(true);
+            await flush();
+            comment().dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+            await flush();
+
+            answer({ success: true, message: 'Signalée.', row: EXCUSED_ROW });
+            await flush();
+
+            expect(fetch).toHaveBeenCalledTimes(1);
+            expect(role('excuse-meta').textContent).toBe('Excusé par Marie Dupont le 08/12/2026 à 10:00.');
+            expect(role('excuse-meta').classList.contains('d-none')).toBe(false);
+        });
+    });
+
     describe('the word', () => {
         it('saves after a pause in typing, not on every key', async () => {
             vi.useFakeTimers();

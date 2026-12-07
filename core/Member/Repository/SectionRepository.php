@@ -325,6 +325,45 @@ final class SectionRepository
         return array_map(fn(array $row) => (int) $row['member_id'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
     }
 
+    /**
+     * memberIdsOfAnimes() asked from the people's side, for several of
+     * them at once: the sections each of these members is an animé of in
+     * one scout year, by the same definition (an active member year, a
+     * function on a section, none of the staff roles). One query for the
+     * whole set, so a caller does not pay one query per section.
+     *
+     * @param list<int> $memberIds
+     * @return array<int, list<int>> section ids, keyed by member id; a
+     *         member who animates nothing is absent
+     */
+    public function animeSectionIdsOfMembers(array $memberIds, int $scoutYearId): array
+    {
+        $memberIds = array_values(array_unique(array_map('intval', $memberIds)));
+        if ($memberIds === []) {
+            return [];
+        }
+
+        $stmt = $this->connection->getPdo()->prepare(
+            'SELECT DISTINCT my.member_id, mf.section_id
+             FROM member_functions mf
+             JOIN member_years my ON mf.member_year_id = my.id
+             JOIN functions f ON mf.function_id = f.id
+             JOIN sections s ON s.id = mf.section_id
+             WHERE my.member_id IN (' . implode(',', array_fill(0, count($memberIds), '?')) . ')
+               AND my.scout_year_id = ? AND my.is_active = 1
+               AND f.role NOT IN (\'chief\', \'admin\', \'intendant\')
+             ORDER BY mf.section_id'
+        );
+        $stmt->execute([...$memberIds, $scoutYearId]);
+
+        $sections = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $sections[(int) $row['member_id']][] = (int) $row['section_id'];
+        }
+
+        return $sections;
+    }
+
     public function updateInfo(int $sectionId, ?string $name, ?string $email): void
     {
         $stmt = $this->connection->getPdo()->prepare('UPDATE sections SET name = ?, email = ? WHERE id = ?');
