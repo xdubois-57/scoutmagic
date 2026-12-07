@@ -13,6 +13,7 @@ use Core\Maintenance\BackupPasswords;
 use Core\Maintenance\BackupRepository;
 use Core\Maintenance\BackupService;
 use Core\Maintenance\RequesterNotice;
+use Core\Privacy\Review\PrivacyReviewService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
 use Core\Storage\DiskBudget;
@@ -23,12 +24,23 @@ use Core\Storage\Location\DeclaredStorageDirectories;
  * Core\Http\Controller\MaintenanceController::resetSettings() after its own
  * server-side keyword confirmation check. Resets every Core\Config\
  * SettingService-registered setting (core and every module) back to its
- * declared default (Core\Config\SettingRepository::resetAllToDefaults()) —
- * never touches accounts, members, editable content, uploaded files, or any
- * module's own data tables.
+ * declared default (Core\Config\SettingRepository::resetAllToDefaults()),
+ * but the records of KEPT_ON_RESET — never touches accounts, members,
+ * editable content, uploaded files, or any module's own data tables.
  */
 class ResetSettingsHandler implements TaskHandlerInterface
 {
+    /**
+     * Core settings a reset leaves as they are: records of what happened,
+     * not configuration — resetting them would rewrite history (« no
+     * review was ever confirmed ») rather than restore a default. Each
+     * owner names its own; the review's month stays an ordinary setting
+     * and is reset like any other.
+     *
+     * @var list<string>
+     */
+    public const KEPT_ON_RESET = PrivacyReviewService::RECORD_SETTINGS;
+
 
     private const TYPE_COMPLETED = 'core.settings_reset_completed';
     private const TYPE_FAILED = 'core.settings_reset_failed';
@@ -92,7 +104,7 @@ class ResetSettingsHandler implements TaskHandlerInterface
                 $context->storagePath
             ))->complete($backupId, $zipFileId, $filesZipPath, $dbDumpFileId, $dbDumpPath);
 
-            $context->settings->resetAllToDefaults();
+            $context->settings->resetAllToDefaults(self::KEPT_ON_RESET);
 
             $context->journal->log(
                 'core',

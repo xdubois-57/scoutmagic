@@ -71,6 +71,22 @@ class NotificationService
     private const SYSTEM_TYPE_ID = 'core.system';
     private const DISCRETION_TITLE = 'Nouvelle notification';
     private const PUSH_BATCH_SIZE = 20;
+
+    /**
+     * Refusals, with nothing delivered, from which a pass is said to have
+     * been refused WIDELY (`push_refused_widely`). One phone that is off,
+     * or two, is a device's problem; three devices turned away and none
+     * reached is the sign of the site's own — renewed VAPID keys, a
+     * subject the push service no longer accepts.
+     */
+    private const WIDE_REFUSAL_MINIMUM = 3;
+
+    /**
+     * Internal setting remembering why the push client was last said to be
+     * unavailable (empty while it is), so the journal hears of it once per
+     * change of state, not once per pass.
+     */
+    public const PUSH_CLIENT_STATE_SETTING = 'push_client_unavailable_state';
     /**
      * Devices one account may have registered for push at once (issue
      * #1529). A member has a few — a phone, a laptop, a tablet — and every
@@ -107,6 +123,16 @@ class NotificationService
 
     /** @var array<string, NotificationType>|null */
     private ?array $typeCache = null;
+
+    /** Counts the pass in progress; null outside sendPushForNotifications() (notify() is not a pass). */
+    private ?PushPassTally $passTally = null;
+
+    /**
+     * Class of the exception that stopped the push client being built, as
+     * the composition root saw it — null when there was none (keys that
+     * never existed or never validated).
+     */
+    private ?string $pushClientFailureClass = null;
 
     public function __construct(
         private NotificationRepository $notificationRepository,
@@ -153,6 +179,17 @@ class NotificationService
          */
         private ?NotificationMailerFactory $mailerFactory = null
     ) {
+    }
+
+    /**
+     * The composition root says why it could not build the push client, so
+     * a pass that finds none can name the reason in the journal
+     * (`push_client_unavailable`, issue #1496). Only the exception's CLASS
+     * is kept: its message can carry a key.
+     */
+    public function setPushClientFailure(\Throwable $failure): void
+    {
+        $this->pushClientFailureClass = $failure::class;
     }
 
     /**
@@ -645,22 +682,154 @@ class NotificationService
     ): PushSendProgress {
         $attempted = [];
 
-        foreach ($notificationIds as $notificationId) {
-            if (!$shouldContinue()) {
-                break;
+        $this->noteWhetherThePushClientIsAvailable();
+
+        $tally = new PushPassTally();
+        $this->passTally = $tally;
+        try {
+            foreach ($notificationIds as $notificationId) {
+                if (!$shouldContinue()) {
+                    break;
+                }
+
+                $record = $this->notificationRepository->findById($notificationId);
+                if ($record !== null) {
+                    $unsent = $this->pushToAccount($record, $shouldContinue, $onlyDevices[$notificationId] ?? null);
+                    if ($unsent !== null) {
+                        return new PushSendProgress($attempted, [$notificationId => $unsent]);
+                    }
+                }
+                $attempted[] = $notificationId;
             }
 
-            $record = $this->notificationRepository->findById($notificationId);
-            if ($record !== null) {
-                $unsent = $this->pushToAccount($record, $shouldContinue, $onlyDevices[$notificationId] ?? null);
-                if ($unsent !== null) {
-                    return new PushSendProgress($attempted, [$notificationId => $unsent]);
-                }
-            }
-            $attempted[] = $notificationId;
+            return new PushSendProgress($attempted);
+        } finally {
+            $this->passTally = null;
+            $this->journalPushPass($tally);
+        }
+    }
+
+    /**
+     * One line for the pass, not one per device (issue #1496): how many
+     * devices were reached, how many turned the push away and how many
+     * subscriptions it cost. Only a pass that had something to send says
+     * anything, so an idle cron leaves the journal alone.
+     *
+     * A second, louder line when the refusals are WIDESPREAD — nothing
+     * delivered and several devices turned away — because that is the
+     * signature of a problem with the site (VAPID keys renewed, a rejected
+     * subject) rather than with a phone, and five more such passes delete
+     * every family's subscription. No endpoint, no device id.
+     *
+     * Never fatal: the pass has already done its work.
+     */
+    private function journalPushPass(PushPassTally $tally): void
+    {
+        if ($tally->isEmpty()) {
+            return;
         }
 
-        return new PushSendProgress($attempted);
+        try {
+            $this->journalService->log(
+                'core',
+                'push_pass_summary',
+                'info',
+                sprintf(
+                    'Notifications push : %d appareil(s) joint(s), %d refus, %d abonnement(s) retiré(s)',
+                    $tally->deliveredCount(),
+                    $tally->refusedCount(),
+                    $tally->removedCount()
+                ),
+                [
+                    'delivered' => $tally->deliveredCount(),
+                    'refused' => $tally->refusedCount(),
+                    'subscriptions_removed' => $tally->removedCount(),
+                ]
+            );
+
+            if ($tally->deliveredCount() === 0 && $tally->refusedCount() >= self::WIDE_REFUSAL_MINIMUM) {
+                $this->journalService->log(
+                    'core',
+                    'push_refused_widely',
+                    'warning',
+                    'Notifications push : le service push a refusé tous les envois de cette passe — '
+                        . 'vérifiez la configuration push du site',
+                    [
+                        'refused' => $tally->refusedCount(),
+                        'attempted' => $tally->attempted(),
+                        'status' => $tally->dominantStatus(),
+                    ]
+                );
+            }
+        } catch (\Throwable $e) {
+            error_log('Push pass summary skipped: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Says to the journal, once per change of state, that this pass has no
+     * push client to send with (`push_client_unavailable`, issue #1496).
+     *
+     * pushToAccount() hands back without a word when there is no client —
+     * a VAPID configuration the composition root could not load — and
+     * sendPushForNotifications() counts the ids as attempted, so the push
+     * of every notification vanished with nothing said. The reason last
+     * said is remembered in an internal setting, swapped atomically, so
+     * ten passes with the same broken client write one line, a different
+     * reason writes another, and a client that works again clears it (the
+     * next breakage is then said afresh).
+     *
+     * Never fatal: it is bookkeeping for the journal.
+     */
+    private function noteWhetherThePushClientIsAvailable(): void
+    {
+        try {
+            $this->settingService->register(
+                self::PUSH_CLIENT_STATE_SETTING,
+                '',
+                'text',
+                'Dernier motif d\'indisponibilité du client push',
+                'Motif pour lequel le journal a dit que le client d\'envoi push est indisponible, vide quand il '
+                    . 'fonctionne. Géré automatiquement.',
+                null,
+                null,
+                null,
+                false,
+                291
+            );
+
+            $remembered = (string) $this->settingService->get(self::PUSH_CLIENT_STATE_SETTING, null, '');
+            $current = $this->webPush === null ? ($this->pushClientFailureClass ?? 'not_configured') : '';
+            if ($remembered === $current) {
+                return;
+            }
+            if (!$this->settingService->replaceIfUnchanged(self::PUSH_CLIENT_STATE_SETTING, $remembered, $current)) {
+                return;
+            }
+            if ($current === '') {
+                return;
+            }
+
+            try {
+                $this->journalService->log(
+                    'core',
+                    'push_client_unavailable',
+                    'warning',
+                    'Notifications push non envoyées : le client d\'envoi push n\'a pas pu être construit '
+                        . '(configuration VAPID absente ou invalide)',
+                    ['error_class' => $current]
+                );
+            } catch (\Throwable $failure) {
+                // The marker says « already journaled »: keep it only when
+                // the line is stored, or the next pass would skip it for
+                // good. No transaction spans the two writes, so the marker
+                // is put back by hand.
+                $this->settingService->replaceIfUnchanged(self::PUSH_CLIENT_STATE_SETTING, $current, $remembered);
+                throw $failure;
+            }
+        } catch (\Throwable $e) {
+            error_log('Push client state skipped: ' . $e->getMessage());
+        }
     }
 
     /**
@@ -1326,7 +1495,9 @@ class NotificationService
             // the browser never re-registers on its own.
             $verdict = SsrfUrlValidator::storedHttpsTargetVerdict($subscription->endpoint);
             if ($verdict === StoredTargetVerdict::Unsafe) {
-                $this->pushSubscriptionRepository->delete($subscription->id);
+                if ($this->pushSubscriptionRepository->delete($subscription->id)) {
+                    $this->passTally?->removed($subscription->id);
+                }
                 continue;
             }
             if ($verdict !== StoredTargetVerdict::Safe) {
@@ -1425,7 +1596,17 @@ class NotificationService
                 }
 
                 foreach ($unusable as $device) {
-                    $this->pushSubscriptionRepository->recordFailure($device->id);
+                    $removed = $this->pushSubscriptionRepository->recordFailure($device->id);
+                    // Not a refusal: this device never reached the push
+                    // service — its stored keys were excluded locally — and
+                    // push_subscription_unusable says so below. Counted as
+                    // refused it would let a few corrupt devices pass for a
+                    // site-wide refusal (push_refused_widely) and send the
+                    // administrator to the VAPID configuration. Only the
+                    // removal it may cost is counted.
+                    if ($removed) {
+                        $this->passTally?->removed($device->id);
+                    }
                     $this->journalPushSubscriptionUnusable($device, $failure);
                 }
                 $queued = array_diff_key($unreported, $unusable);
@@ -1494,9 +1675,19 @@ class NotificationService
 
     private function recordPushReport(MessageSentReport $report, int $subscriptionId): void
     {
+        // What the push service answered is counted BEFORE the bookkeeping
+        // it triggers: a database that fails under recordSuccess() must not
+        // take a delivery out of the pass's summary (and turn a pass that
+        // reached a device into a « refused widely » one). A removal is
+        // counted only once the row is confirmed gone.
         if ($report->isSubscriptionExpired()) {
-            $this->pushSubscriptionRepository->delete($subscriptionId);
+            // The deletion is its own statement: inside the null-safe call
+            // below it would not run at all outside a pass (notify()), where
+            // there is no tally, and an expired subscription would stay.
+            $removed = $this->pushSubscriptionRepository->delete($subscriptionId);
+            $this->passTally?->gone($subscriptionId, $removed);
         } elseif ($report->isSuccess()) {
+            $this->passTally?->delivered($subscriptionId);
             $this->pushSubscriptionRepository->recordSuccess($subscriptionId);
         } else {
             // Covers both a transient failure and a 429 — the module
@@ -1505,7 +1696,10 @@ class NotificationService
             // device, and repeated 429s eventually cross
             // FAILURE_THRESHOLD like any other repeated failure,
             // without needing a distinct requeue path.
-            $this->pushSubscriptionRepository->recordFailure($subscriptionId);
+            $this->passTally?->refused($subscriptionId, $report->getResponse()?->getStatusCode());
+            if ($this->pushSubscriptionRepository->recordFailure($subscriptionId)) {
+                $this->passTally?->removed($subscriptionId);
+            }
         }
     }
 

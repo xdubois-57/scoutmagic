@@ -146,6 +146,19 @@ class SettingService
     }
 
     /**
+     * A core setting's value as the database holds it now, read by a
+     * locking read (SettingRepository::findValueForUpdate()) — never the
+     * cache. Meant for inside transactionally(): the row stays locked until
+     * the transaction ends, so a value read, changed and written back
+     * cannot lose a concurrent writer's change. '' for a missing row or a
+     * NULL value.
+     */
+    public function lockedValue(string $key): string
+    {
+        return $this->repository->findValueForUpdate($key) ?? '';
+    }
+
+    /**
      * The checks `set()` makes, without the write — so a batch can make
      * all of them before it writes any of it.
      *
@@ -530,11 +543,14 @@ class SettingService
 
     /**
      * Resets every setting (core + every module) back to its declared
-     * default — see SettingRepository::resetAllToDefaults().
+     * default, but the core settings named in $keepCoreKeys — see
+     * SettingRepository::resetAllToDefaults().
+     *
+     * @param list<string> $keepCoreKeys
      */
-    public function resetAllToDefaults(): void
+    public function resetAllToDefaults(array $keepCoreKeys = []): void
     {
-        $this->repository->resetAllToDefaults();
+        $this->repository->resetAllToDefaults($keepCoreKeys);
         $this->clearCache();
     }
 

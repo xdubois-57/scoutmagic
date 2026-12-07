@@ -63,6 +63,20 @@ class ConfigModulesController extends AbstractController
             // French names needs a collation Twig's `sort` does not offer,
             // and « Éclaireurs » has to land under E.
             'categories' => self::shelve($moduleItems),
+            // Modules switched on but not loaded because a required module is
+            // absent, invalid or off — the attention point at the top of the
+            // page. Same test ModuleManager::loadEnabledModules() applies,
+            // so the page never disagrees with what actually loads.
+            'held_back_modules' => array_values(array_map(
+                static fn(array $i): string => $i['info']->manifest->name,
+                array_filter(
+                    $moduleItems,
+                    static fn(array $i): bool => $i['info']->enabled
+                        && $i['info']->presentOnDisk
+                        && $i['info']->validationError === null
+                        && !$i['requirements_met']
+                )
+            )),
             'active_count' => count(array_filter($moduleItems, static fn(array $i): bool => $i['info']->enabled)),
             // Hard dependencies are declared as ids; the page shows
             // names. Core never knows any module's name, so the map is

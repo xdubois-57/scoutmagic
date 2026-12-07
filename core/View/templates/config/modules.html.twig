@@ -30,6 +30,22 @@
         s'il est désactivé. Chaque changement est enregistré immédiatement.
     </p>
 
+    {# Attention point: an enabled module that is not loaded is silent
+       everywhere else (its pages and menu entries simply do not exist), so
+       the page that switches modules on and off says it first. #}
+    {% if held_back_modules is not empty %}
+        <div class="alert alert-warning" role="alert" data-held-back-modules>
+            {% if held_back_modules|length == 1 %}
+                Le module « {{ held_back_modules|first }} » est activé mais n'est pas chargé :
+            {% else %}
+                {{ held_back_modules|length }} modules sont activés mais ne sont pas chargés :
+                {{ held_back_modules|join(', ') }} —
+            {% endif %}
+            un module requis est absent, invalide ou désactivé. Activez ou réinstallez le module requis
+            (indiqué sous « Nécessite » ci-dessous).
+        </div>
+    {% endif %}
+
     {# The filter is a client-side view of a list already fully rendered:
        no request, no spinner, and the page still reads correctly with
        JavaScript off — every module is in the DOM, the chips simply do

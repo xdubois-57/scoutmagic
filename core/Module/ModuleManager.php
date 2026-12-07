@@ -20,6 +20,9 @@ use Core\View\MenuBuilder;
 
 class ModuleManager implements \Core\Privacy\ModulePrivacySource
 {
+    /** Internal setting remembering which modules the journal already said are held back. */
+    public const UNMET_STATE_SETTING = 'module_requirements_unmet_state';
+
     /** @var array<string, string> module_id::task_key => handler class */
     private array $taskHandlers = [];
 
@@ -388,6 +391,131 @@ class ModuleManager implements \Core\Privacy\ModulePrivacySource
     }
 
     /**
+     * Tell the journal when a module STARTS or STOPS being held back by an
+     * unmet requirement — not every time somebody asks.
+     *
+     * loadEnabledModules() runs on every request and on every cron pass; a
+     * line written there each time filled the journal (and its retention
+     * window) with one identical line per request for as long as a
+     * dependency stayed missing, and drowned everything else in it.
+     *
+     * The set of held-back modules is remembered in an internal setting;
+     * only a difference from it is written. The swap is atomic
+     * (SettingService::replaceIfUnchanged()), so two simultaneous requests
+     * that both see the change cannot both journal it — the one that loses
+     * the swap stays quiet.
+     *
+     * A module that was held back and is now loaded says
+     * `module_requirements_restored`; one that was held back and is now
+     * deactivated, removed or invalid simply leaves the set — nothing was
+     * restored, and the page that disabled it said so already.
+     *
+     * Never fatal: this runs from public/cron.php, which does not migrate,
+     * and the module that is quietly skipped must stay quietly skipped.
+     *
+     * @param ModuleInfo[] $modules
+     */
+    private function reportRequirementChanges(array $modules): void
+    {
+        try {
+            $unmet = [];
+            $loaded = [];
+            foreach ($modules as $module) {
+                if (!$module->enabled || !$module->presentOnDisk || $module->validationError !== null) {
+                    continue;
+                }
+                $id = $module->manifest->id;
+                if ($this->areRequirementsSatisfied($id, $modules)) {
+                    $loaded[$id] = true;
+                } else {
+                    $unmet[$id] = $module->manifest->requires;
+                }
+            }
+
+            $this->settingService->register(
+                self::UNMET_STATE_SETTING,
+                '',
+                'text',
+                'Modules retenus par un module requis absent',
+                'Liste des modules activés mais non chargés faute d\'un module requis, telle que le journal '
+                    . 'l\'a déjà dite. Géré automatiquement.',
+                null,
+                null,
+                null,
+                false,
+                290
+            );
+
+            $remembered = (string) $this->settingService->get(self::UNMET_STATE_SETTING, null, '');
+            $previous = self::decodeUnmetState($remembered);
+            $currentIds = array_keys($unmet);
+            sort($currentIds);
+
+            if ($previous === $currentIds) {
+                return;
+            }
+
+            $encoded = json_encode($currentIds, JSON_THROW_ON_ERROR);
+            if (!$this->settingService->replaceIfUnchanged(self::UNMET_STATE_SETTING, $remembered, $encoded)) {
+                return;
+            }
+
+            foreach (array_diff($currentIds, $previous) as $id) {
+                $this->journalService->log(
+                    'core',
+                    'module_requirements_unmet',
+                    // Deliberately 'info' even though event_log.level now
+                    // has an 'error' member (ARCHITECTURE.md §8.6). A
+                    // value the INSTALLED database does not know yet makes
+                    // the INSERT itself throw, and this is the one code
+                    // path whose entire purpose is that a module with an
+                    // unmet requirement is quietly skipped rather than
+                    // fatal — while public/cron.php, which calls
+                    // loadEnabledModules(), never migrates. So this stays
+                    // on the value every schema has always had.
+                    'info',
+                    "Module « {$id} » non chargé : un module requis est absent, invalide ou désactivé",
+                    ['module_id' => $id, 'requires' => $unmet[$id]]
+                );
+            }
+            foreach (array_diff($previous, $currentIds) as $id) {
+                if (!isset($loaded[$id])) {
+                    continue;
+                }
+                $this->journalService->log(
+                    'core',
+                    'module_requirements_restored',
+                    'info',
+                    "Module « {$id} » de nouveau chargé : ses modules requis sont présents et activés",
+                    ['module_id' => $id]
+                );
+            }
+        } catch (\Throwable $e) {
+            // The remembered state is bookkeeping for the journal; failing
+            // to keep it must never take a request or a cron pass down.
+            error_log('Module requirements journal skipped: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function decodeUnmetState(string $raw): array
+    {
+        if ($raw === '') {
+            return [];
+        }
+        $decoded = json_decode($raw, true);
+        if (!is_array($decoded)) {
+            return [];
+        }
+        $ids = array_values(array_filter($decoded, is_string(...)));
+        sort($ids);
+
+        return $ids;
+    }
+
+    /**
      * Load all enabled modules: register routes, settings, cookies, menu pages, task handlers.
      */
     public function loadEnabledModules(): void
@@ -423,6 +551,8 @@ class ModuleManager implements \Core\Privacy\ModulePrivacySource
             $modules[$index] = new ModuleInfo($module->manifest, true, $module->manifest->version, true, null);
         }
 
+        $this->reportRequirementChanges($modules);
+
         foreach ($modules as $module) {
             if (!$module->presentOnDisk || $module->validationError !== null) {
                 continue;
@@ -439,24 +569,11 @@ class ModuleManager implements \Core\Privacy\ModulePrivacySource
             // $this->enabledModuleIds, which only fills progressively inside
             // this loop and would report a dependency sorted after its
             // dependent as absent.
+            //
+            // Said to the journal by reportRequirementChanges() above,
+            // once per CHANGE of state — never here, which runs on every
+            // request and every cron pass.
             if (!$this->areRequirementsSatisfied($module->manifest->id, $modules)) {
-                $this->journalService->log(
-                    'core',
-                    'module_requirements_unmet',
-                    // Deliberately 'info' even though event_log.level now
-                    // has an 'error' member (ARCHITECTURE.md §8.6). A
-                    // value the INSTALLED database does not know yet makes
-                    // the INSERT itself throw, and this is the one code
-                    // path whose entire purpose is that a module with an
-                    // unmet requirement is quietly skipped rather than
-                    // fatal — while public/cron.php, which calls
-                    // loadEnabledModules(), never migrates. So this stays
-                    // on the value every schema has always had.
-                    'info',
-                    "Module « {$module->manifest->id} » non chargé : un module requis est absent, invalide ou "
-                        . "désactivé",
-                    ['module_id' => $module->manifest->id, 'requires' => $module->manifest->requires]
-                );
                 continue;
             }
 

@@ -889,4 +889,131 @@ class ModuleManagerTest extends TestCase
             'valid_module declares nothing; no disabled module is listed'
         );
     }
+
+    /**
+     * Issue #1494: loadEnabledModules() runs on every request and every
+     * cron pass. The journal says a module is held back once, when it
+     * starts being, not once per call.
+     */
+    public function testAHeldBackModuleIsJournaledOnceWhateverTheNumberOfRequests(): void
+    {
+        $this->registryRepo->upsert('dependent_module', true, '1.0.0', null);
+
+        for ($i = 0; $i < 10; $i++) {
+            $this->manager->loadEnabledModules();
+        }
+
+        $this->assertSame(1, $this->journalLinesFor('module_requirements_unmet', 'dependent_module'));
+        $this->assertSame(0, $this->journalLinesFor('module_requirements_restored', 'dependent_module'));
+    }
+
+    public function testTheRememberedStateSurvivesANewRequest(): void
+    {
+        $this->registryRepo->upsert('dependent_module', true, '1.0.0', null);
+        $this->manager->loadEnabledModules();
+
+        // A fresh manager over the same database is what the next request is.
+        $this->newManager()->loadEnabledModules();
+
+        $this->assertSame(1, $this->journalLinesFor('module_requirements_unmet', 'dependent_module'));
+    }
+
+    public function testTheJournalLineKeepsTheModuleAndItsRequirementsInItsContext(): void
+    {
+        $this->registryRepo->upsert('dependent_module', true, '1.0.0', null);
+
+        $this->manager->loadEnabledModules();
+
+        $context = $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'module_requirements_unmet' "
+                . "AND context LIKE '%dependent_module%'"
+        )->fetchColumn();
+        $this->assertSame(
+            ['module_id' => 'dependent_module', 'requires' => ['valid_module']],
+            json_decode((string) $context, true)
+        );
+    }
+
+    public function testARestoredRequirementIsJournaledOnceAndThenQuiet(): void
+    {
+        $this->registryRepo->upsert('dependent_module', true, '1.0.0', null);
+        $this->manager->loadEnabledModules();
+
+        $this->registryRepo->upsert('valid_module', true, '1.0.0', null);
+        for ($i = 0; $i < 5; $i++) {
+            $this->newManager()->loadEnabledModules();
+        }
+
+        $this->assertSame(1, $this->journalLinesFor('module_requirements_unmet', 'dependent_module'));
+        $this->assertSame(1, $this->journalLinesFor('module_requirements_restored', 'dependent_module'));
+    }
+
+    public function testAModuleHeldBackAgainIsJournaledAgain(): void
+    {
+        $this->registryRepo->upsert('dependent_module', true, '1.0.0', null);
+        $this->registryRepo->upsert('valid_module', true, '1.0.0', null);
+        $this->manager->loadEnabledModules();
+        $this->assertSame(0, $this->journalLinesFor('module_requirements_unmet', 'dependent_module'));
+
+        $this->registryRepo->upsert('valid_module', false, '1.0.0', null);
+        $this->newManager()->loadEnabledModules();
+        $this->newManager()->loadEnabledModules();
+
+        $this->assertSame(1, $this->journalLinesFor('module_requirements_unmet', 'dependent_module'));
+
+        $this->registryRepo->upsert('valid_module', true, '1.0.0', null);
+        $this->newManager()->loadEnabledModules();
+        $this->registryRepo->upsert('valid_module', false, '1.0.0', null);
+        $this->newManager()->loadEnabledModules();
+
+        $this->assertSame(2, $this->journalLinesFor('module_requirements_unmet', 'dependent_module'));
+        $this->assertSame(1, $this->journalLinesFor('module_requirements_restored', 'dependent_module'));
+    }
+
+    public function testAHeldBackModuleThatIsDeactivatedIsNotReportedAsRestored(): void
+    {
+        $this->registryRepo->upsert('dependent_module', true, '1.0.0', null);
+        $this->manager->loadEnabledModules();
+
+        $this->registryRepo->upsert('dependent_module', false, '1.0.0', null);
+        $this->newManager()->loadEnabledModules();
+
+        $this->assertSame(0, $this->journalLinesFor('module_requirements_restored', 'dependent_module'));
+    }
+
+    public function testAFailureToRememberTheStateNeverBreaksTheLoad(): void
+    {
+        $this->registryRepo->upsert('dependent_module', true, '1.0.0', null);
+        // The settings table is what cron.php can find in a half-restored site.
+        $this->pdo->exec('DROP TABLE settings');
+
+        $this->manager->loadEnabledModules();
+
+        $this->assertNotContains('dependent_module', $this->manager->getEnabledModuleIds());
+    }
+
+    private function newManager(): ModuleManager
+    {
+        $settingService = new SettingService(new SettingRepository($this->pdo));
+
+        return new ModuleManager(
+            $this->fixturesDir,
+            $settingService,
+            $this->cookieConsentService,
+            $this->menuBuilder,
+            $this->registryRepo,
+            new JournalService(new JournalRepository($this->pdo)),
+            new Router(),
+            null,
+            $this->offlineWhitelist
+        );
+    }
+
+    private function journalLinesFor(string $eventType, string $moduleId): int
+    {
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM event_log WHERE event_type = ? AND description LIKE ?');
+        $stmt->execute([$eventType, '%« ' . $moduleId . ' »%']);
+
+        return (int) $stmt->fetchColumn();
+    }
 }

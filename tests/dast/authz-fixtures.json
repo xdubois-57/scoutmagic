@@ -192,6 +192,9 @@
     "/config/inscriptions/demandes/{id}": {
       "id": "1"
     },
+    "/config/rgpd/demandes/{id}": {
+      "id": "1"
+    },
     "/config/inscriptions/gabarits/{template}": {
       "template": "registration.request_receipt"
     },

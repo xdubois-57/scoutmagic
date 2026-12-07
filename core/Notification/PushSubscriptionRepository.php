@@ -119,10 +119,16 @@ class PushSubscriptionRepository
         return (int) $this->pdo->lastInsertId();
     }
 
-    public function delete(int $id): void
+    /**
+     * @return bool whether a row was actually removed — false when another
+     *         request had already taken it away
+     */
+    public function delete(int $id): bool
     {
         $stmt = $this->pdo->prepare('DELETE FROM push_subscriptions WHERE id = ?');
         $stmt->execute([$id]);
+
+        return $stmt->rowCount() > 0;
     }
 
     public function deleteByEndpoint(int $userAccountId, string $endpoint): void
@@ -250,8 +256,13 @@ class PushSubscriptionRepository
      * and drops the subscription once it crosses FAILURE_THRESHOLD. A
      * 404/410 (subscription gone) is NOT routed through this — that's an
      * immediate delete() from the caller, no threshold involved.
+     *
+     * @return bool whether this call removed the subscription — false when
+     *         it stays, and also when another request took it away first
+     *         (so a caller counting removals does not have to read the
+     *         table again)
      */
-    public function recordFailure(int $id): void
+    public function recordFailure(int $id): bool
     {
         $stmt = $this->pdo->prepare('UPDATE push_subscriptions SET failure_count = failure_count + 1 WHERE id = ?');
         $stmt->execute([$id]);
@@ -261,8 +272,10 @@ class PushSubscriptionRepository
         $count = $stmt->fetchColumn();
 
         if ($count !== false && (int) $count >= self::FAILURE_THRESHOLD) {
-            $this->delete($id);
+            return $this->delete($id);
         }
+
+        return false;
     }
 
     /**

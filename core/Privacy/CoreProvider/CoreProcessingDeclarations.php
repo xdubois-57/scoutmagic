@@ -14,6 +14,7 @@ use Core\Privacy\ProcessingDeclaration;
 use Core\Privacy\ProcessingDeclarationProvider;
 use Core\Privacy\PrivacyPolicyService;
 use Core\Privacy\PrivacyProviderRegistry;
+use Core\Privacy\Request\PrivacyRequest;
 use Core\Privacy\RetentionRule;
 use Core\Privacy\RetentionUnit;
 
@@ -212,21 +213,46 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                 )
             ),
             // docs/privacy/core.md section 2.16: the register itself, whose
-            // texts describe processings but may name somebody.
+            // texts describe processings but may name somebody, and its
+            // annual review (IT-09), kept with its date and its author.
             new ProcessingDeclaration(
                 'processing_register',
                 'Registre des activités de traitement',
                 'Tenir le registre que l\'article 30 du RGPD demande à l\'unité : ce que le site traite, complété '
                     . 'par l\'unité, et ce qu\'elle traite en dehors du site.',
                 [DataSubjectCategory::Staff],
-                ['Textes rédigés par l\'unité pour décrire ses traitements, qui peuvent nommer quelqu\'un'],
+                ['Textes rédigés par l\'unité pour décrire ses traitements, qui peuvent nommer quelqu\'un',
+                    'Date de la dernière revue annuelle et compte qui l\'a confirmée'],
                 'Les superadministrateurs du site',
                 ['Les superadministrateurs du site'],
                 [LegalBasis::LegalObligation],
                 RetentionRule::described(
                     'Tant que l\'unité garde l\'entrée : elle la supprime ou la vide elle-même ; rien ne l\'efface '
-                        . 'automatiquement.',
+                        . 'automatiquement. La date de la revue annuelle et le compte qui l\'a confirmée sont '
+                        . 'remplacés par ceux de la revue suivante.',
                     false
+                )
+            ),
+            // docs/privacy/core.md section 2.17: the requests a person made
+            // to exercise a right (IT-10), kept as the proof the unit
+            // answered, then erased by the retention purge.
+            new ProcessingDeclaration(
+                'privacy_requests',
+                'Demandes d\'exercice des droits',
+                'Suivre les demandes d\'accès, de rectification, d\'effacement, d\'opposition, de limitation ou '
+                    . 'de portabilité reçues par l\'unité, respecter leur délai de réponse et pouvoir prouver '
+                    . 'qu\'elles ont été traitées.',
+                [DataSubjectCategory::Member, DataSubjectCategory::AccountHolder, DataSubjectCategory::ThirdParty],
+                ['Personne concernée et demandeur, s\'il est une autre personne',
+                    'Type, contenu, dates et statut de la demande, notes de suivi'],
+                'La personne qui fait la demande, par e-mail, courrier ou de vive voix',
+                ['Les superadministrateurs du site'],
+                [LegalBasis::LegalObligation],
+                RetentionRule::fixed(
+                    PrivacyRequest::RETENTION_YEARS,
+                    RetentionUnit::Years,
+                    '{duration} après la clôture de la demande ; une demande en cours est gardée jusqu\'à sa '
+                        . 'clôture.'
                 )
             ),
         ];

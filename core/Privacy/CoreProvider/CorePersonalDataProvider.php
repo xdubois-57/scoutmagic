@@ -20,6 +20,9 @@ use Core\Privacy\PersonalDataExport;
 use Core\Privacy\PersonalDataProvider;
 use Core\Privacy\PersonalFile;
 use Core\Privacy\PrivacyProviderRegistry;
+use Core\Privacy\Request\PrivacyRequest;
+use Core\Privacy\Request\PrivacyRequestStatus;
+use Core\Privacy\Request\PrivacyRequestType;
 use Core\Privacy\PrivacySubject;
 use Core\Scheduler\TaskContext;
 
@@ -262,6 +265,17 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                 ], $this->repository->policyAcknowledgements($emails)),
                 'Chaque version reste consultable sur la page /rgpd/ suivie de son numéro.'
             ),
+            new PersonalDataBlock(
+                'Demandes d\'exercice de vos droits',
+                array_map(static fn(array $row): array => [
+                    'Type' => PrivacyRequestType::tryFrom($row['request_type'])?->label() ?? $row['request_type'],
+                    'Reçue le' => $row['received_on'],
+                    'Statut' => PrivacyRequestStatus::tryFrom($row['status'])?->label() ?? $row['status'],
+                    'Clôturée le' => $row['closed_at'],
+                ], $this->repository->privacyRequests($members, $accounts, $emails)),
+                'Le contenu de chaque demande et les notes de son suivi restent auprès de l\'unité, qui les garde '
+                    . 'comme preuve de sa réponse.'
+            ),
         ];
 
         return new PersonalDataExport($blocks, self::files([
@@ -369,6 +383,21 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                 'Il ne contient ni nom ni adresse e-mail, mais il garde l\'adresse IP depuis laquelle les actions '
                     . 'sensibles ont été faites, et des identifiants internes ; il garde aussi la trace de l\'effacement '
                     . 'lui-même ; il s\'efface à sa propre durée de conservation.'
+            );
+        }
+
+        $requests = count($this->repository->privacyRequests($members, $accounts, $emails));
+        if ($requests > 0) {
+            // Kept, and said so: a request is the proof the unit answered
+            // it — this erasure's own request among them (IT-10). The
+            // record it points at goes; its encrypted label stays.
+            $lines[] = new ErasurePreviewLine(
+                'privacy_requests',
+                'Demandes d\'exercice de vos droits et leur suivi',
+                ErasureAction::Keep,
+                $requests,
+                'Elles prouvent que l\'unité a répondu : elles sont effacées '
+                    . PrivacyRequest::RETENTION_YEARS . ' ans après leur clôture.'
             );
         }
 

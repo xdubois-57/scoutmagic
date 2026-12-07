@@ -196,4 +196,25 @@ class PushSubscriptionRepositoryTest extends TestCase
         $this->assertTrue($this->repository->hasAnyForUser($this->userId));
         $this->assertFalse($this->repository->hasAnyForUser($withoutDevice));
     }
+
+    public function testRecordFailureSaysWhetherItWasTheFailureThatRemovedTheDevice(): void
+    {
+        $id = $this->repository->create($this->userId, 'https://example.com/push/tired', 'auth', 'p256dh');
+
+        for ($i = 1; $i < PushSubscriptionRepository::FAILURE_THRESHOLD; $i++) {
+            $this->assertFalse($this->repository->recordFailure($id), "failure {$i} keeps the device");
+        }
+        $this->assertNotNull($this->repository->findById($id));
+
+        $this->assertTrue($this->repository->recordFailure($id), 'the threshold failure removes it');
+        $this->assertNull($this->repository->findById($id));
+    }
+
+    public function testDeleteSaysWhetherItRemovedARow(): void
+    {
+        $id = $this->repository->create($this->userId, 'https://example.com/push/once', 'auth', 'p256dh');
+
+        $this->assertTrue($this->repository->delete($id));
+        $this->assertFalse($this->repository->delete($id), 'already gone: nothing removed');
+    }
 }

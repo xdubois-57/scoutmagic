@@ -18,6 +18,8 @@ use Core\Privacy\ErasureOrigin;
 use Core\Privacy\PrivacySubject;
 use Core\Privacy\PrivacySubjectRepository;
 use Core\Privacy\PrivacySubjectResolver;
+use Core\Privacy\Request\PrivacyRequest;
+use Core\Privacy\Request\PrivacyRequestRepository;
 use Core\Privacy\Statistics\ErasedMemberStatisticsRepository;
 use Core\Scheduler\TaskContext;
 
@@ -49,6 +51,11 @@ use Core\Scheduler\TaskContext;
  * 5. The statistics the erasures kept are folded (D3) at the end, and the
  *    printable section lists' cache is emptied again after any recent
  *    erasure (see {@see sweepRosterSheets()}).
+ * 6. **The data-subject requests closed for more than
+ *    {@see PrivacyRequest::RETENTION_YEARS} years** are erased with their
+ *    notes (IT-10) — whatever the confirmation, which is about former
+ *    members: this duration is fixed, declared, and has no setting. An
+ *    open request is never erased, however old.
  *
  * It says how many are left, so the task comes back within the hour
  * rather than the next day while there are.
@@ -162,6 +169,7 @@ class RetentionPurge
         $remaining += count($stillThere[ErasureLog::KIND_MEMBER]) + count($stillThere[ErasureLog::KIND_USER_ACCOUNT]);
 
         $this->sweepRosterSheets($now);
+        $this->purgeClosedRequests($now);
 
         if ($erased + $replayed > 0) {
             $this->context->journal->log(
@@ -320,6 +328,26 @@ class RetentionPurge
         }
         $files = new ErasedFileDeleter($this->pdo, $this->context->storagePath);
         $files->deleteQueued($files->queue($sheets, $now), $now);
+    }
+
+    /**
+     * Erases the data-subject requests closed more than
+     * {@see PrivacyRequest::RETENTION_YEARS} years ago, and journals how
+     * many — a count, never who.
+     */
+    private function purgeClosedRequests(\DateTimeImmutable $now): void
+    {
+        $purged = (new PrivacyRequestRepository($this->pdo, $this->context->encryption))
+            ->deleteClosedBefore($now->modify('-' . PrivacyRequest::RETENTION_YEARS . ' years'));
+        if ($purged > 0) {
+            $this->context->journal->log(
+                'core',
+                'privacy_requests_purged',
+                'info',
+                sprintf('Demandes RGPD clôturées depuis plus de %d ans effacées : %d.', PrivacyRequest::RETENTION_YEARS, $purged),
+                ['purged' => $purged]
+            );
+        }
     }
 
     private function retryFiles(\DateTimeImmutable $now): void

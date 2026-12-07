@@ -19,6 +19,9 @@ use Core\Privacy\ErasureOrigin;
 use Core\Privacy\ModulePrivacyEntry;
 use Core\Privacy\ModulePrivacySource;
 use Core\Privacy\PrivacySubject;
+use Core\Privacy\Request\PrivacyRequestRepository;
+use Core\Privacy\Request\PrivacyRequestSubjectKind;
+use Core\Privacy\Request\PrivacyRequestType;
 use Core\Privacy\Retention\FormerMemberRetention;
 use Core\Privacy\Retention\RetentionAttentionProvider;
 use Core\Privacy\Retention\RetentionPurge;
@@ -502,6 +505,31 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
         $this->assertSame(0, $this->countWhere('member_years', 'member_id = ?', [$lea]), 'No year landed on a record erased as former.');
     }
 
+    public function testRequestsClosedMoreThanThreeYearsAgoAreErasedWhateverTheConfirmation(): void
+    {
+        $requests = new PrivacyRequestRepository($this->pdo, $this->encryption);
+        $old = $this->privacyRequest($requests, '2031-09-01 02:59:59');
+        $requests->addNote($old, 'Note', new \DateTimeImmutable('2031-09-01'));
+        $recent = $this->privacyRequest($requests, '2031-09-02 03:00:01');
+        $open = $this->privacyRequest($requests, null);
+
+        $result = $this->pass();
+
+        $this->assertFalse($result['confirmed'], 'The former members\' duration was never confirmed.');
+        $this->assertSame(0, $this->countWhere('privacy_requests', 'id = ?', [$old]));
+        $this->assertSame(0, $this->countWhere('privacy_request_notes', 'request_id = ?', [$old]));
+        $this->assertSame(2, $this->countWhere('privacy_requests', 'id IN (?, ?)', [$recent, $open]), 'Within three years, or open.');
+        $statement = $this->pdo->prepare('SELECT context FROM event_log WHERE event_type = ?');
+        $statement->execute(['privacy_requests_purged']);
+        $this->assertSame([['purged' => 1]], array_map(
+            static fn (string $context): mixed => json_decode($context, true),
+            $statement->fetchAll(\PDO::FETCH_COLUMN)
+        ));
+
+        $this->pass();
+        $this->assertSame(1, $this->countWhere('event_log', "event_type = 'privacy_requests_purged'"), 'Nothing to purge, nothing journaled.');
+    }
+
     public function testTheAttentionPointNamesWhatIsWaiting(): void
     {
         $this->oldAccount('orphelin@example.org');
@@ -623,6 +651,28 @@ final class RetentionPurgeOnMysqlTest extends ModulePrivacyTestCase
     {
         $this->settings->set(FormerMemberRetention::SETTING_KEY, (string) $years);
         $this->settings->setInternal(FormerMemberRetention::CONFIRMED_SETTING_KEY, (string) $years);
+    }
+
+    /** A request about an address, closed at $closedAt (null: still open); its id. */
+    private function privacyRequest(PrivacyRequestRepository $requests, ?string $closedAt): int
+    {
+        $id = $requests->create([
+            'type' => PrivacyRequestType::Access,
+            'subject_kind' => PrivacyRequestSubjectKind::Email,
+            'subject_member_id' => null,
+            'subject_user_account_id' => null,
+            'subject_email' => 'x@example.org',
+            'subject_label' => 'x@example.org',
+            'requester' => '',
+            'details' => 'Contenu',
+            'received_on' => new \DateTimeImmutable('2031-07-01'),
+            'extension_notified_on' => null,
+        ], new \DateTimeImmutable('2031-07-01'));
+        if ($closedAt !== null) {
+            $this->pdo->prepare("UPDATE privacy_requests SET status = 'completed', closed_at = ? WHERE id = ?")->execute([$closedAt, $id]);
+        }
+
+        return $id;
     }
 
     private function year(string $label, string $start, string $end): int

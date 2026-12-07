@@ -70,6 +70,8 @@ use Core\Http\Controller\ConfigModulesController;
 use Core\Http\Controller\BadgeConfigurationController;
 use Core\Http\Controller\BadgeHoldersController;
 use Core\Http\Controller\PrivacyRegisterController;
+use Core\Http\Controller\PrivacyRequestController;
+use Core\Http\Controller\PrivacyReviewController;
 use Core\Http\Controller\RgpdConfigController;
 use Core\Http\Controller\FunctionsController;
 use Core\Http\Controller\CookieController;
@@ -1389,6 +1391,10 @@ $settingService->register(
     false,
     247
 );
+// The annual review of the register and of the policy, and the register's
+// changes the policy may have to follow (chantier RGPD, IT-09): the month
+// is an ordinary setting of this page, the rest is kept by the site.
+\Core\Privacy\Review\PrivacyReviewService::registerSettings($settingService);
 // The data protection officer, if the unit designated one: shown by the
 // privacy notice (Core\Privacy\Notice\PrivacyNotice), which says nothing
 // about one while this is empty. Edited on the RGPD configuration page,
@@ -2623,6 +2629,7 @@ $vapidSubject = $vapidSubjectEmail !== ''
 // WebPush's constructor validates VAPID eagerly and throws on any
 // invalid config — belt-and-braces so push notifications being broken
 // can never take the entire site down again, whatever the cause.
+$webPushFailure = null;
 try {
     // Through the factory, which bounds the outbound push request (audit
     // M4): a slow or unreachable endpoint must not hold a request/worker
@@ -2630,6 +2637,7 @@ try {
     $webPush = \Core\Notification\WebPushFactory::fromSecrets($vapidSubject, $secrets);
 } catch (\Throwable $e) {
     $webPush = null;
+    $webPushFailure = $e;
     $journalService->log(
         'core',
         'vapid_construction_failed',
@@ -2908,6 +2916,12 @@ $notificationService = new NotificationService(
     // actually rendered, so an ordinary request pays for one object.
     new \Core\Notification\NotificationMailerFactory($mailService, $pdo, $settingService, $journalService)
 );
+// Why there is no push client, when there is none — the cron pass that finds it
+// missing names it in the journal (issue #1496); this entry point keeps the same
+// answer so an immediate delivery raised on a page view says the same thing.
+if ($webPushFailure !== null) {
+    $notificationService->setPushClientFailure($webPushFailure);
+}
 
 // The one session-aware temporary-member resolver (ARCHITECTURE.md §8.42).
 // Constructed here, in the composition root, because it is the only place
@@ -6544,6 +6558,43 @@ $router->addRoute('POST', '/config/rgpd/registre/traitement', PrivacyRegisterCon
 $router->addRoute('POST', '/config/rgpd/registre/traitement/supprimer', PrivacyRegisterController::class, 'deleteProcessing', 'superadmin');
 $router->addRoute('GET', '/config/rgpd/registre/excel', PrivacyRegisterController::class, 'exportExcel', 'superadmin');
 $router->addRoute('GET', '/config/rgpd/registre/pdf', PrivacyRegisterController::class, 'exportPdf', 'superadmin');
+// The annual review of the register and of the policy (RGPD chantier,
+// IT-09): its date, the register's changes since, the confirmation.
+$router->addRoute(
+    'GET',
+    '/config/rgpd/revue',
+    PrivacyReviewController::class,
+    'index',
+    'superadmin',
+    ['label' => 'Revue du registre et de la politique RGPD', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
+        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd']]]
+);
+$router->addRoute('POST', '/config/rgpd/revue/confirmer', PrivacyReviewController::class, 'confirm', 'superadmin');
+// The data-subject requests received by another channel (RGPD chantier,
+// IT-10): filed and followed, never executed here. The fixed paths are
+// registered before /{id}, which only matches digits anyway.
+$router->addRoute(
+    'GET',
+    '/config/rgpd/demandes',
+    PrivacyRequestController::class,
+    'index',
+    'superadmin',
+    ['label' => 'Demandes RGPD', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
+        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd']]]
+);
+$router->addRoute('GET', '/config/rgpd/demandes/membres', PrivacyRequestController::class, 'searchMembers', 'superadmin');
+$router->addRoute('POST', '/config/rgpd/demandes/nouvelle', PrivacyRequestController::class, 'create', 'superadmin');
+$router->addRoute('POST', '/config/rgpd/demandes/suivi', PrivacyRequestController::class, 'update', 'superadmin');
+$router->addRoute('POST', '/config/rgpd/demandes/note', PrivacyRequestController::class, 'addNote', 'superadmin');
+$router->addRoute(
+    'GET',
+    '/config/rgpd/demandes/{id}',
+    PrivacyRequestController::class,
+    'show',
+    'superadmin',
+    ['label' => 'Demande RGPD', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
+        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd'], ['label' => 'Demandes', 'path' => '/config/rgpd/demandes']]]
+);
 
 // Staffs
 $router->addRoute(
@@ -7204,6 +7255,17 @@ $privacyPolicyService = new \Core\Privacy\PrivacyPolicyService(
 // The unit's own text no longer follows the facts once it exists (IT-07):
 // when they change under it, the attention page asks for a rereading.
 $attentionProviders[] = new \Core\Privacy\PolicyReviewAttentionProvider($privacyPolicyService);
+// The annual review, and the register's changes the policy may have to
+// follow (IT-09): told on the attention page, never applied.
+$privacyReviewService = new \Core\Privacy\Review\PrivacyReviewService($settingService, $userAccountRepo);
+$attentionProviders[] = new \Core\Privacy\Review\PrivacyReviewAttentionProvider(
+    $privacyReviewService,
+    $schedulerTaskContext->privacy()
+);
+// The data-subject requests whose deadline nears or has passed (IT-10):
+// counts and dates only, since a chef d'unité sees the attention page.
+$privacyRequestRepository = new \Core\Privacy\Request\PrivacyRequestRepository($pdo, $encryptionService);
+$attentionProviders[] = new \Core\Privacy\Request\PrivacyRequestAttentionProvider($privacyRequestRepository);
 
 // Core-hook implementations (the sections page's responsable, the home
 // page's banner/news/activity/payment bands, the member pages' payment,
@@ -14786,18 +14848,47 @@ $frontController->registerController(
 // own selection, core and enabled modules —, the controller and the
 // sub-processors through the notice's service, and the unit's own entries,
 // encrypted, in two core tables.
+$privacyRegisterService = new \Core\Privacy\Register\PrivacyRegisterService(
+    $schedulerTaskContext->privacy(),
+    $rgpdContentService,
+    new \Core\Privacy\Register\RegisterComplementRepository($pdo, $encryptionService),
+    new \Core\Privacy\Register\UnitProcessingRepository($pdo, $encryptionService),
+    // A change the policy may have to follow is noted for the review in
+    // the register's own transaction (IT-09).
+    $privacyReviewService
+);
 $frontController->registerController(
     PrivacyRegisterController::class,
     new PrivacyRegisterController(
         $twig,
-        new \Core\Privacy\Register\PrivacyRegisterService(
-            $schedulerTaskContext->privacy(),
-            $rgpdContentService,
-            new \Core\Privacy\Register\RegisterComplementRepository($pdo, $encryptionService),
-            new \Core\Privacy\Register\UnitProcessingRepository($pdo, $encryptionService)
-        ),
+        $privacyRegisterService,
         $journalService,
         new \Core\Pdf\DocumentPdfService()
+    )
+);
+// The annual review of the register and of the policy (RGPD chantier, IT-09).
+$frontController->registerController(
+    PrivacyReviewController::class,
+    new PrivacyReviewController(
+        $twig,
+        $privacyReviewService,
+        $privacyRegisterService,
+        $privacyPolicyService,
+        $journalService
+    )
+);
+// The data-subject requests (RGPD chantier, IT-10).
+$frontController->registerController(
+    PrivacyRequestController::class,
+    new PrivacyRequestController(
+        $twig,
+        new \Core\Privacy\Request\PrivacyRequestService(
+            $privacyRequestRepository,
+            new \Core\Privacy\PrivacySubjectRepository($pdo, $encryptionService),
+            $userAccountRepo,
+            $memberSearchService
+        ),
+        $journalService
     )
 );
 $frontController->registerController(
