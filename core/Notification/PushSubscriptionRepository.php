@@ -250,8 +250,12 @@ class PushSubscriptionRepository
      * and drops the subscription once it crosses FAILURE_THRESHOLD. A
      * 404/410 (subscription gone) is NOT routed through this — that's an
      * immediate delete() from the caller, no threshold involved.
+     *
+     * @return bool whether this failure was the one that removed the
+     *         subscription (so a caller counting removals does not have to
+     *         read the table again)
      */
-    public function recordFailure(int $id): void
+    public function recordFailure(int $id): bool
     {
         $stmt = $this->pdo->prepare('UPDATE push_subscriptions SET failure_count = failure_count + 1 WHERE id = ?');
         $stmt->execute([$id]);
@@ -262,7 +266,11 @@ class PushSubscriptionRepository
 
         if ($count !== false && (int) $count >= self::FAILURE_THRESHOLD) {
             $this->delete($id);
+
+            return true;
         }
+
+        return false;
     }
 
     /**

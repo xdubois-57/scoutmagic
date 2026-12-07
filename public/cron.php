@@ -406,6 +406,7 @@ $mailService = MailServiceFactory::create(
 // after that one as 'pending' forever (caught by
 // tests/e2e/specs/mass-mail-merge.spec.js).
 $webPush = null;
+$webPushFailure = null;
 if (VapidKeyPairFactory::isValid(
     (string) ($secrets['vapid_public_key'] ?? ''),
     (string) ($secrets['vapid_private_key'] ?? '')
@@ -428,6 +429,7 @@ if (VapidKeyPairFactory::isValid(
         $webPush = WebPushFactory::fromSecrets($vapidSubject, $secrets);
     } catch (\Throwable $e) {
         $webPush = null;
+        $webPushFailure = $e;
         $journalService->log(
             'core',
             'vapid_construction_failed',
@@ -470,6 +472,11 @@ $notificationService = new NotificationService(
     // message is actually rendered.
     new \Core\Notification\NotificationMailerFactory($mailService, $pdo, $settingService, $journalService)
 );
+// Why there is no push client, when there is none — named in the journal by
+// the pass that finds it missing (issue #1496).
+if ($webPushFailure !== null) {
+    $notificationService->setPushClientFailure($webPushFailure);
+}
 
 // Load enabled modules so their scheduled task handlers (module.json
 // "scheduled_tasks") are resolvable — without this, every module-registered
