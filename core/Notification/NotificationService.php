@@ -736,18 +736,18 @@ class NotificationService
                 'info',
                 sprintf(
                     'Notifications push : %d appareil(s) joint(s), %d refus, %d abonnement(s) retiré(s)',
-                    $tally->delivered,
-                    $tally->refused,
-                    $tally->removed
+                    $tally->deliveredCount(),
+                    $tally->refusedCount(),
+                    $tally->removedCount()
                 ),
                 [
-                    'delivered' => $tally->delivered,
-                    'refused' => $tally->refused,
-                    'subscriptions_removed' => $tally->removed,
+                    'delivered' => $tally->deliveredCount(),
+                    'refused' => $tally->refusedCount(),
+                    'subscriptions_removed' => $tally->removedCount(),
                 ]
             );
 
-            if ($tally->delivered === 0 && $tally->refused >= self::WIDE_REFUSAL_MINIMUM) {
+            if ($tally->deliveredCount() === 0 && $tally->refusedCount() >= self::WIDE_REFUSAL_MINIMUM) {
                 $this->journalService->log(
                     'core',
                     'push_refused_widely',
@@ -755,7 +755,7 @@ class NotificationService
                     'Notifications push : le service push a refusé tous les envois de cette passe — '
                         . 'vérifiez la configuration push du site',
                     [
-                        'refused' => $tally->refused,
+                        'refused' => $tally->refusedCount(),
                         'attempted' => $tally->attempted(),
                         'status' => $tally->dominantStatus(),
                     ]
@@ -810,14 +810,23 @@ class NotificationService
                 return;
             }
 
-            $this->journalService->log(
-                'core',
-                'push_client_unavailable',
-                'warning',
-                'Notifications push non envoyées : le client d\'envoi push n\'a pas pu être construit '
-                    . '(configuration VAPID absente ou invalide)',
-                ['error_class' => $current]
-            );
+            try {
+                $this->journalService->log(
+                    'core',
+                    'push_client_unavailable',
+                    'warning',
+                    'Notifications push non envoyées : le client d\'envoi push n\'a pas pu être construit '
+                        . '(configuration VAPID absente ou invalide)',
+                    ['error_class' => $current]
+                );
+            } catch (\Throwable $failure) {
+                // The marker says « already journaled »: keep it only when
+                // the line is stored, or the next pass would skip it for
+                // good. No transaction spans the two writes, so the marker
+                // is put back by hand.
+                $this->settingService->replaceIfUnchanged(self::PUSH_CLIENT_STATE_SETTING, $current, $remembered);
+                throw $failure;
+            }
         } catch (\Throwable $e) {
             error_log('Push client state skipped: ' . $e->getMessage());
         }
@@ -1486,8 +1495,9 @@ class NotificationService
             // the browser never re-registers on its own.
             $verdict = SsrfUrlValidator::storedHttpsTargetVerdict($subscription->endpoint);
             if ($verdict === StoredTargetVerdict::Unsafe) {
-                $this->pushSubscriptionRepository->delete($subscription->id);
-                $this->passTally?->removed();
+                if ($this->pushSubscriptionRepository->delete($subscription->id)) {
+                    $this->passTally?->removed($subscription->id);
+                }
                 continue;
             }
             if ($verdict !== StoredTargetVerdict::Safe) {
@@ -1595,7 +1605,7 @@ class NotificationService
                     // administrator to the VAPID configuration. Only the
                     // removal it may cost is counted.
                     if ($removed) {
-                        $this->passTally?->removed();
+                        $this->passTally?->removed($device->id);
                     }
                     $this->journalPushSubscriptionUnusable($device, $failure);
                 }
@@ -1665,12 +1675,16 @@ class NotificationService
 
     private function recordPushReport(MessageSentReport $report, int $subscriptionId): void
     {
+        // What the push service answered is counted BEFORE the bookkeeping
+        // it triggers: a database that fails under recordSuccess() must not
+        // take a delivery out of the pass's summary (and turn a pass that
+        // reached a device into a « refused widely » one). A removal is
+        // counted only once the row is confirmed gone.
         if ($report->isSubscriptionExpired()) {
-            $this->pushSubscriptionRepository->delete($subscriptionId);
-            $this->passTally?->gone();
+            $this->passTally?->gone($subscriptionId, $this->pushSubscriptionRepository->delete($subscriptionId));
         } elseif ($report->isSuccess()) {
+            $this->passTally?->delivered($subscriptionId);
             $this->pushSubscriptionRepository->recordSuccess($subscriptionId);
-            $this->passTally?->delivered();
         } else {
             // Covers both a transient failure and a 429 — the module
             // spec's "reschedule" for 429 is satisfied naturally here:
@@ -1678,10 +1692,9 @@ class NotificationService
             // device, and repeated 429s eventually cross
             // FAILURE_THRESHOLD like any other repeated failure,
             // without needing a distinct requeue path.
-            $removed = $this->pushSubscriptionRepository->recordFailure($subscriptionId);
-            $this->passTally?->refused($report->getResponse()?->getStatusCode());
-            if ($removed) {
-                $this->passTally?->removed();
+            $this->passTally?->refused($subscriptionId, $report->getResponse()?->getStatusCode());
+            if ($this->pushSubscriptionRepository->recordFailure($subscriptionId)) {
+                $this->passTally?->removed($subscriptionId);
             }
         }
     }

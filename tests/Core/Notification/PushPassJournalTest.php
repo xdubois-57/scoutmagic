@@ -50,7 +50,7 @@ class PushPassJournalTest extends TestCase
         $this->service = $this->serviceWith($this->webPush);
     }
 
-    private function serviceWith(?WebPush $webPush): NotificationService
+    private function serviceWith(?WebPush $webPush, ?JournalService $journal = null): NotificationService
     {
         return new NotificationService(
             $this->notifications,
@@ -58,7 +58,7 @@ class PushPassJournalTest extends TestCase
             new NotificationPreferenceRepository($this->pdo),
             $webPush,
             new SettingService(new SettingRepository($this->pdo)),
-            new JournalService(new JournalRepository($this->pdo)),
+            $journal ?? new JournalService(new JournalRepository($this->pdo)),
             new SchedulerService(new SchedulerRepository($this->pdo)),
             new UserAccountRepository($this->pdo, $this->encryption)
         );
@@ -129,6 +129,115 @@ class PushPassJournalTest extends TestCase
         );
         $this->assertSame('warning', $this->journalLevel('push_refused_widely'));
         $this->assertSame([['delivered' => 0, 'refused' => 3, 'subscriptions_removed' => 0]], $this->journalContexts('push_pass_summary'));
+    }
+
+    /** One phone that refuses three notifications of a pass is one device, not the site (review of #1729). */
+    public function testOneDeviceRefusingSeveralNotificationsIsNotAWideRefusal(): void
+    {
+        $userId = $this->createUserAccount();
+        $this->device($userId, 'only');
+        $ids = [];
+        for ($i = 0; $i < 3; $i++) {
+            $ids[] = $this->notifications->create($userId, null, 'core.system', 'A' . $i, 'B', null);
+        }
+        $this->webPush->method('flush')->willReturnCallback(function (): \Generator {
+            $report = $this->createStub(MessageSentReport::class);
+            $report->method('getEndpoint')->willReturn('https://93.184.216.34/only');
+            $report->method('isSuccess')->willReturn(false);
+            $report->method('isSubscriptionExpired')->willReturn(false);
+            $report->method('getResponse')->willReturn(new Response(503));
+            yield $report;
+        });
+
+        $this->service->sendPushForNotifications($ids, fn() => true);
+
+        $this->assertSame([], $this->journalContexts('push_refused_widely'));
+        $this->assertSame(
+            [['delivered' => 0, 'refused' => 1, 'subscriptions_removed' => 0]],
+            $this->journalContexts('push_pass_summary')
+        );
+    }
+
+    /** A database failing under recordSuccess() must not take the delivery out of the summary (review of #1729). */
+    public function testADeliveryIsCountedEvenWhenTheBookkeepingAfterItFails(): void
+    {
+        $userId = $this->createUserAccount();
+        $this->device($userId, 'good');
+        foreach (['a', 'b', 'c'] as $name) {
+            $this->device($userId, $name);
+        }
+        $notificationId = $this->notifications->create($userId, null, 'core.system', 'A', 'B', null);
+        $this->libraryAnswers([
+            'a' => [false, false, 503],
+            'b' => [false, false, 503],
+            'c' => [false, false, 503],
+            'good' => [true, false, 201],
+        ]);
+        // recordSuccess() throws for the device that was reached.
+        $subscriptions = $this->createMock(PushSubscriptionRepository::class);
+        $subscriptions->method('findByUserAccountId')
+            ->willReturn($this->subscriptions->findByUserAccountId($userId));
+        $subscriptions->method('recordSuccess')->willThrowException(new \RuntimeException('database gone'));
+        $service = new NotificationService(
+            $this->notifications,
+            $subscriptions,
+            new NotificationPreferenceRepository($this->pdo),
+            $this->webPush,
+            new SettingService(new SettingRepository($this->pdo)),
+            new JournalService(new JournalRepository($this->pdo)),
+            new SchedulerService(new SchedulerRepository($this->pdo)),
+            new UserAccountRepository($this->pdo, $this->encryption)
+        );
+
+        try {
+            $service->sendPushForNotifications([$notificationId], fn() => true);
+            $this->fail('The bookkeeping failure must reach the caller.');
+        } catch (\RuntimeException) {
+            // expected: deliverNow() reschedules
+        }
+
+        $this->assertSame([], $this->journalContexts('push_refused_widely'), 'a device was reached');
+        $this->assertSame(
+            [['delivered' => 1, 'refused' => 3, 'subscriptions_removed' => 0]],
+            $this->journalContexts('push_pass_summary')
+        );
+    }
+
+    /** The « already said » marker is kept only when the line was stored (review of #1729). */
+    public function testTheClientMarkerIsRestoredWhenItsJournalLineCannotBeWritten(): void
+    {
+        $userId = $this->createUserAccount();
+        $notificationId = $this->notifications->create($userId, null, 'core.system', 'A', 'B', null);
+        // A journal that refuses this one line, on whatever engine the suite runs on.
+        $failing = new class (new JournalRepository($this->pdo)) extends JournalService {
+            public bool $down = true;
+
+            public function log(
+                string $category,
+                string $type,
+                string $level,
+                string $description,
+                array $context = [],
+                ?int $userId = null
+            ): void {
+                if ($this->down && $type === 'push_client_unavailable') {
+                    throw new \RuntimeException('journal down');
+                }
+                parent::log($category, $type, $level, $description, $context, $userId);
+            }
+        };
+
+        $this->serviceWith(null, $failing)->sendPushForNotifications([$notificationId], fn() => true);
+        $this->assertSame([], $this->journalContexts('push_client_unavailable'));
+
+        $failing->down = false;
+        $this->serviceWith(null, $failing)->sendPushForNotifications([$notificationId], fn() => true);
+
+        $this->assertSame(
+            [['error_class' => 'not_configured']],
+            $this->journalContexts('push_client_unavailable'),
+            'the next pass says it, because the first one did not'
+        );
     }
 
     public function testNoWarningWhenAtLeastOneDeviceWasReached(): void

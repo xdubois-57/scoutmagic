@@ -9,57 +9,69 @@ declare(strict_types=1);
 namespace Core\Notification;
 
 /**
- * What one push pass (NotificationService::sendPushForNotifications())
- * did, counted per outcome so the journal can say it in one line instead
- * of one per device (issue #1496).
+ * What one push pass (NotificationService::sendPushForNotifications()) did,
+ * counted per DEVICE and per outcome so the journal can say it in one line
+ * instead of one per device (issue #1496).
  *
- * Counts only — never an endpoint, a device id or a word of what was
- * pushed: the line it feeds is read by an administrator asking « pourquoi
- * je n'ai pas reçu la notification ? », and must answer without exposing
- * anybody's device.
+ * **Devices, not reports.** A pass sends several notifications, and one
+ * device is reported once for each. Counting reports would let a single
+ * phone that refuses three notifications pass for three refused devices —
+ * and for the site being refused (`push_refused_widely`). Each outcome is
+ * therefore a set of subscription ids.
  *
- * `refused` is a device the push service turned away or could not reach.
- * A subscription the service reports as gone (404/410) is not a refusal —
- * it is `removed`, with the ones dropped for an unsafe address or for
- * having reached the failure threshold.
+ * Counts only — never an endpoint or a word of what was pushed: the line it
+ * feeds is read by an administrator asking « pourquoi je n'ai pas reçu la
+ * notification ? », and must answer without exposing anybody's device.
+ *
+ * `refused` is a device the push service turned away or could not reach. A
+ * subscription the service reports as gone (404/410) is not a refusal — it
+ * is `removed`, with the ones dropped for an unsafe address or for having
+ * reached the failure threshold.
  */
 final class PushPassTally
 {
-    public int $delivered = 0;
+    /** @var array<int, true> */
+    private array $delivered = [];
 
-    public int $refused = 0;
+    /** @var array<int, true> */
+    private array $refused = [];
 
-    /** Every subscription the pass cost, whatever the reason. */
-    public int $removed = 0;
+    /** @var array<int, true> devices the push service reported gone */
+    private array $gone = [];
 
-    /** Devices the push service reported gone: attempted, and removed. */
-    private int $gone = 0;
+    /** @var array<int, true> */
+    private array $removed = [];
 
     /** @var array<int, int> HTTP status => how many refusals carried it */
     private array $refusalStatuses = [];
 
-    public function delivered(): void
+    public function delivered(int $subscriptionId): void
     {
-        $this->delivered++;
+        $this->delivered[$subscriptionId] = true;
     }
 
     /**
      * @param int|null $status the push service's HTTP status when it
      *        answered, null when nothing answered (network error)
      */
-    public function refused(?int $status): void
+    public function refused(int $subscriptionId, ?int $status): void
     {
-        $this->refused++;
+        $this->refused[$subscriptionId] = true;
         if ($status !== null) {
             $this->refusalStatuses[$status] = ($this->refusalStatuses[$status] ?? 0) + 1;
         }
     }
 
-    /** A device the push service says no longer exists (404/410): attempted, and removed. */
-    public function gone(): void
+    /**
+     * A device the push service says no longer exists (404/410): attempted,
+     * and removed — unless another request had already taken the row away.
+     */
+    public function gone(int $subscriptionId, bool $removedByThisPass): void
     {
-        $this->gone++;
-        $this->removed++;
+        $this->gone[$subscriptionId] = true;
+        if ($removedByThisPass) {
+            $this->removed[$subscriptionId] = true;
+        }
     }
 
     /**
@@ -67,21 +79,36 @@ final class PushPassTally
      * stored address, or the refusal that reached the failure threshold
      * (that device is already counted as refused).
      */
-    public function removed(): void
+    public function removed(int $subscriptionId): void
     {
-        $this->removed++;
+        $this->removed[$subscriptionId] = true;
     }
 
-    /** Every device the pass sent to or tried to, whatever came of it. */
+    public function deliveredCount(): int
+    {
+        return count($this->delivered);
+    }
+
+    public function refusedCount(): int
+    {
+        return count($this->refused);
+    }
+
+    public function removedCount(): int
+    {
+        return count($this->removed);
+    }
+
+    /** Every distinct device the pass sent to or tried to, whatever came of it. */
     public function attempted(): int
     {
-        return $this->delivered + $this->refused + $this->gone;
+        return count($this->delivered + $this->refused + $this->gone);
     }
 
     /** True when the pass had nothing to send and removed nothing — nothing worth a line. */
     public function isEmpty(): bool
     {
-        return $this->attempted() === 0 && $this->removed === 0;
+        return $this->attempted() === 0 && $this->removed === [];
     }
 
     /** The status most refusals carried, or null when none answered. */
