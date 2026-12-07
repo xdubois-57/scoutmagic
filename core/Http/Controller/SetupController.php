@@ -346,8 +346,8 @@ class SetupController extends AbstractController
             'security',
             'Base de données installée depuis l\'assistant de configuration',
             [
-                'statements_executed' => count($migrationResult->executedStatements),
-                'warnings' => count($migrationResult->warnings)
+                'statements_executed' => $migrationResult->executedCount(),
+                'warnings' => $migrationResult->warningTotal()
             ]
         );
 
@@ -356,7 +356,7 @@ class SetupController extends AbstractController
             'has_existing_tables' => false,
             'migrated' => true,
             'table_count' => count((new SchemaIntrospector($connection->getPdo()))->getTables()),
-            'statements_executed' => count($migrationResult->executedStatements),
+            'statements_executed' => $migrationResult->executedCount(),
             'warnings' => $migrationResult->warnings,
         ]);
     }

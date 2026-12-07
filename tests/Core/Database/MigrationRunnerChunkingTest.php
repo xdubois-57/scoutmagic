@@ -289,10 +289,11 @@ class MigrationRunnerChunkingTest extends TestCase
 
         $stored = json_decode((string) $this->settingValue($counting, 'schema_migration_progress_test'), true);
         $this->assertSame(
-            ['ALTER TABLE t1 ADD COLUMN late INT'],
-            $stored['executed_statements'],
+            1,
+            $stored['executed_statement_count'],
             'and it must write the state as of leaving, not as of the last spaced write'
         );
+        $this->assertArrayNotHasKey('executed_statements', $stored, 'the text of a statement is never persisted');
     }
 
     public function testFullyCachedRunAfterCompletionSkipsAllWork(): void

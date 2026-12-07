@@ -50,18 +50,38 @@ class MigrationResult
      *   declare. A caller for whom that is a failed operation rather than
      *   a degraded one (Core\Maintenance\Task\InstallUpdateHandler, which
      *   has a backup to roll back to) must check this, not just $complete.
+     * @param int|null $executedStatementCount How many statements the whole
+     *   attempt ran, across every pass. $executedStatements lists only what
+     *   THIS pass ran: the text of earlier passes' statements is no longer
+     *   kept between requests (issue #1492). Null when this pass is all
+     *   there is.
+     * @param int|null $warningCount The same, for the warnings.
      */
     public function __construct(
         public readonly array $executedStatements,
         public readonly array $warnings,
         public readonly bool $complete = true,
         public readonly float $progressFraction = 1.0,
-        public readonly bool $converged = true
+        public readonly bool $converged = true,
+        public readonly ?int $executedStatementCount = null,
+        public readonly ?int $warningCount = null
     ) {
+    }
+
+    /** Statements run by the whole attempt, not only by the last pass. */
+    public function executedCount(): int
+    {
+        return $this->executedStatementCount ?? count($this->executedStatements);
+    }
+
+    /** Warnings raised by the whole attempt, not only by the last pass. */
+    public function warningTotal(): int
+    {
+        return $this->warningCount ?? count($this->warnings);
     }
 
     public function hasChanges(): bool
     {
-        return count($this->executedStatements) > 0;
+        return $this->executedCount() > 0;
     }
 }

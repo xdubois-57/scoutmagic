@@ -42,9 +42,19 @@ final class MigrationProgress
      *   fewer. Display only; never a source of truth.
      * @param int $remainingStatementCount How many the current pass had
      *   left when it last checkpointed, for the same progress bar.
-     * @param array<string> $executedStatements Accumulated across the
-     *   passes of one attempt, for the final MigrationResult.
-     * @param array<string> $warnings Accumulated the same way.
+     * @param int $executedStatementCount How many statements the PREVIOUS
+     *   passes of this attempt ran. Only a number is persisted: the text of
+     *   each statement used to be, and a large migration (a fresh install
+     *   runs a couple of hundred statements, a few hundred kilobytes of
+     *   JSON) outgrew the 64 KiB `settings.setting_value` column. The
+     *   write was refused, nothing said so, and the failure counter below
+     *   went with it — so a migration that could never converge was never
+     *   abandoned (issue #1492).
+     * @param int $warningCount The same, for warnings.
+     * @param array<string> $executedStatements What THIS pass has run so
+     *   far. Memory only — never written to the row — and reported by the
+     *   pass's MigrationResult.
+     * @param array<string> $warnings What this pass has said, the same way.
      * @param string $failureSignature Fingerprint of the set of statements
      *   that failed on the last pass — empty when none did.
      * @param int $sameFailureCount How many consecutive passes have failed
@@ -59,6 +69,8 @@ final class MigrationProgress
         public readonly string $targetHash,
         public int $totalStatementCount = 0,
         public int $remainingStatementCount = 0,
+        public int $executedStatementCount = 0,
+        public int $warningCount = 0,
         public array $executedStatements = [],
         public array $warnings = [],
         public string $failureSignature = '',
@@ -72,6 +84,18 @@ final class MigrationProgress
         return new self($targetHash);
     }
 
+    /** Every statement this attempt has run, this pass included. */
+    public function totalExecutedStatements(): int
+    {
+        return $this->executedStatementCount + count($this->executedStatements);
+    }
+
+    /** Every warning this attempt has raised, this pass included. */
+    public function totalWarnings(): int
+    {
+        return $this->warningCount + count($this->warnings);
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -81,8 +105,8 @@ final class MigrationProgress
             'target_hash' => $this->targetHash,
             'total_statement_count' => $this->totalStatementCount,
             'remaining_statement_count' => $this->remainingStatementCount,
-            'executed_statements' => $this->executedStatements,
-            'warnings' => $this->warnings,
+            'executed_statement_count' => $this->totalExecutedStatements(),
+            'warning_count' => $this->totalWarnings(),
             'failure_signature' => $this->failureSignature,
             'same_failure_count' => $this->sameFailureCount,
             'drops_applied' => $this->dropsApplied,
@@ -102,6 +126,9 @@ final class MigrationProgress
      * `backup_done` — resumes on this code instead of being thrown away
      * mid-migration.
      *
+     * A row written before only counts were kept still carries the lists:
+     * their length is the count, so such a row resumes where it was.
+     *
      * @param array<string, mixed> $data
      */
     public static function fromArray(array $data): ?self
@@ -114,11 +141,23 @@ final class MigrationProgress
             targetHash: $data['target_hash'],
             totalStatementCount: (int) ($data['total_statement_count'] ?? 0),
             remainingStatementCount: (int) ($data['remaining_statement_count'] ?? 0),
-            executedStatements: is_array($data['executed_statements'] ?? null) ? $data['executed_statements'] : [],
-            warnings: is_array($data['warnings'] ?? null) ? $data['warnings'] : [],
+            executedStatementCount: self::countOf($data, 'executed_statement_count', 'executed_statements'),
+            warningCount: self::countOf($data, 'warning_count', 'warnings'),
             failureSignature: is_string($data['failure_signature'] ?? null) ? $data['failure_signature'] : '',
             sameFailureCount: (int) ($data['same_failure_count'] ?? 0),
             dropsApplied: (bool) ($data['drops_applied'] ?? false)
         );
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private static function countOf(array $data, string $countKey, string $legacyListKey): int
+    {
+        if (isset($data[$countKey])) {
+            return max(0, (int) $data[$countKey]);
+        }
+
+        return is_array($data[$legacyListKey] ?? null) ? count($data[$legacyListKey]) : 0;
     }
 }

@@ -37,7 +37,7 @@
             </p>
             {% if abandoned_migration.failedStatements is not empty %}
                 <details>
-                    <summary class="small">Instructions concernées ({{ abandoned_migration.failedStatements|length }})</summary>
+                    <summary class="small">Instructions concernées ({% if abandoned_migration.isTruncated %}{{ abandoned_migration.failedStatements|length }} sur {{ abandoned_migration.failureCount }}{% else %}{{ abandoned_migration.failureCount }}{% endif %})</summary>
                     <ul class="small mb-0 mt-2">
                         {% for statement in abandoned_migration.failedStatements %}
                             <li><code>{{ statement }}</code></li>

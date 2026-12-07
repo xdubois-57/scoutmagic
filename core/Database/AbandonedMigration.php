@@ -26,12 +26,31 @@ final class AbandonedMigration
     /**
      * @param array<string> $failedStatements DDL text only — a statement
      *   names tables and columns, never a row's contents, so this is safe
-     *   to render on a page and to carry into a support package.
+     *   to render on a page and to carry into a support package. The runner
+     *   keeps at most MigrationRunner::MAX_RECORDED_FAILURES of them (#1492).
+     * @param int|null $totalFailures how many statements failed in all, which
+     *   exceeds the list's length when the list was capped; null means the
+     *   list is complete (and is what a row written before the cap holds)
      */
     public function __construct(
         public readonly string $at,
-        public readonly array $failedStatements
+        public readonly array $failedStatements,
+        public readonly ?int $totalFailures = null
     ) {
+    }
+
+    /**
+     * The real number of failed statements — what the banner must show, not
+     * the length of a list that may have been capped.
+     */
+    public function failureCount(): int
+    {
+        return max(count($this->failedStatements), $this->totalFailures ?? 0);
+    }
+
+    public function isTruncated(): bool
+    {
+        return $this->failureCount() > count($this->failedStatements);
     }
 
     /**
@@ -54,7 +73,11 @@ final class AbandonedMigration
             ? array_values(array_filter($data['failed_statements'], 'is_string'))
             : [];
 
-        return new self($data['at'], $statements);
+        $total = isset($data['total_failures']) && is_int($data['total_failures']) && $data['total_failures'] >= 0
+            ? $data['total_failures']
+            : null;
+
+        return new self($data['at'], $statements, $total);
     }
 
     /**
@@ -62,6 +85,10 @@ final class AbandonedMigration
      */
     public function toArray(): array
     {
-        return ['at' => $this->at, 'failed_statements' => $this->failedStatements];
+        return [
+            'at' => $this->at,
+            'failed_statements' => $this->failedStatements,
+            'total_failures' => $this->failureCount(),
+        ];
     }
 }
