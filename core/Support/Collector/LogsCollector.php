@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Support\Collector;
 
+use Core\Support\LogTokenRedaction;
 use Core\Support\SupportCollectorContext;
 use Core\Support\SupportCollectorInterface;
 
@@ -32,6 +33,12 @@ use Core\Support\SupportCollectorInterface;
  * warn about the archive's contents: server logs contain visitors' IP
  * addresses. **No process or service snapshot is ever taken** — explicitly
  * out of scope.
+ *
+ * **Every copied line has its tokens masked** (Core\Support\LogTokenRedaction)
+ * as it is copied: an access log writes the URL each visitor asked for, and a
+ * sign-in link, a calendar feed or a shared page is a URL that grants access
+ * by itself. The masking happens here, on the copy — the server's own files
+ * are only ever read.
  */
 class LogsCollector implements SupportCollectorInterface
 {
@@ -87,6 +94,8 @@ class LogsCollector implements SupportCollectorInterface
         $summary = [];
         $summary[] = '# Journaux serveur — ' . self::WINDOW_HOURS . ' dernières heures';
         $summary[] = '# Chaque fichier est tronqué à ' . self::MAX_BYTES_PER_FILE . ' octets au maximum.';
+        $summary[] = '# Les jetons des adresses (liens de connexion, flux, partages, paramètres) sont remplacés par '
+            . LogTokenRedaction::MARKER . ' ; les fichiers du serveur ne sont pas modifiés.';
         // The copied lines keep whatever clock wrote them, which is local
         // time and not the UTC of this archive's JSON files. Both zones are
         // named because they can differ: PHP runs on the application clock
@@ -353,13 +362,14 @@ class LogsCollector implements SupportCollectorInterface
             }
             $timestamp = self::timestampOf($line);
             if ($timestamp === null || $timestamp >= $cutoff) {
-                $kept[] = $line;
+                $kept[] = LogTokenRedaction::redact($line);
             }
         }
 
         $header = '# Source : ' . $path . "\n"
             . '# Fenêtre : ' . self::WINDOW_HOURS . ' dernières heures'
-            . ($truncated ? ' (fichier tronqué au début)' : '') . "\n\n";
+            . ($truncated ? ' (fichier tronqué au début)' : '') . "\n"
+            . '# Jetons masqués : ' . LogTokenRedaction::MARKER . "\n\n";
 
         return [
             'content' => $header . implode("\n", $kept) . "\n",

@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\SupportDashboard\Service;
 
+use Core\Support\LogTokenRedaction;
 use Modules\SupportDashboard\TicketCategory;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
@@ -499,6 +500,9 @@ final class TriageExtractBuilder
         $lines[] = '  ou dans un champ member_id, user_id, *_id — id-N (' . $scrubber->count('id') . ').';
         $lines[] = '- La valeur de tout paramètre d\'URL qui n\'est pas un simple nombre est masquée :';
         $lines[] = '  une recherche, un filtre par nom, un jeton de réinitialisation voyagent ainsi.';
+        $lines[] = '- Chaque jeton d\'accès d\'une adresse — lien de connexion, flux d\'agenda, partage,';
+        $lines[] = '  tableau de rétro, lien court, fichier, ancre — devient ' . LogTokenRedaction::MARKER . ',';
+        $lines[] = '  même si l\'installation l\'avait laissé en clair dans ses journaux.';
         $lines[] = '- Les feuilles de calcul sont converties en CSV ; les colonnes « Compte';
         $lines[] = '  utilisateur » et « Adresse IP » du journal des événements sont tokenisées';
         $lines[] = '  en entier.';

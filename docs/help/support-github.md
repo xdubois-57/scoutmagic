@@ -31,8 +31,8 @@ réponse — répondez-lui alors en la citant.
 
 Le triage demande alors à l'équipe de support une **copie réduite et
 anonymisée** de l'archive transmise avec cet envoi. Les adresses IP, les
-comptes utilisateurs, les adresses e-mail et les identifiants de membres
-reconnaissables y sont remplacés par des jetons sans correspondance
+comptes utilisateurs, les adresses e-mail, les jetons des liens consultés
+et les identifiants de membres reconnaissables y sont remplacés par des jetons sans correspondance
 conservée ; la configuration détaillée du serveur, les paramètres du site
 et le texte de votre description en sont retirés ; l'adresse de contact
 n'y figure pas. L'adresse de votre site peut y rester là où le serveur

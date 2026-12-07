@@ -8,6 +8,8 @@ declare(strict_types=1);
 
 namespace Modules\SupportDashboard\Service;
 
+use Core\Support\LogTokenRedaction;
+
 /**
  * Replaces what identifies a person in a diagnostic archive with stable,
  * meaningless tokens (ARCHITECTURE.md §8.49sexies).
@@ -33,6 +35,14 @@ namespace Modules\SupportDashboard\Service;
  *   - long hexadecimal identifiers (32 characters and more): session
  *     ids, password-reset tokens, file ids — none of them personal by
  *     themselves, all of them worth nothing to a triage;
+ *   - every capability token Core\Support\LogTokenRedaction masks in the
+ *     generating installation — a tokenised route's segment (a retro
+ *     board, a calendar feed, a short link, a file id), a token-shaped
+ *     path segment, a fragment, a long mixed run, `token=…`. Applied
+ *     here AGAIN because the archive is another installation's: one
+ *     running a version from before that masking sends its access log
+ *     as the server wrote it, and the extract must be at least as strict
+ *     as the archive a current version would have sent;
  *   - the internal identifier of a person where it is recognisable as
  *     one: the numeric segment after `/members/`, `/membres/`,
  *     `/users/`, `/comptes/` and their kin in a path, and the value of
@@ -91,9 +101,10 @@ final class TriageExtractScrubber
      * `/members/{id}`, `/passage/membre/{id}`, `/mass-mail/recipients/{id}`,
      * `/inscriptions/suivi/demande/{id}`, `/password-reset/{id}` and their
      * kin, read off the routes this codebase declares. Deliberately not
-     * `/finance/accounts/{id}`, `/gallery/{id}` or `/files/{id}`: an
-     * account, an album or a file is not a person, and a log that keeps
-     * those numbers is a log a triage can still follow.
+     * `/finance/accounts/{id}` or `/gallery/{id}`: an account or an album
+     * is not a person, and a log that keeps those numbers is a log a
+     * triage can still follow. (`/files/{file}` is masked anyway, by
+     * LogTokenRedaction: a file's address is a capability.)
      */
     private const PERSON_PATH_ID = '~(/(?:'
         . 'members?|membres?|users?|utilisateurs?|comptes?|user-accounts?'
@@ -147,6 +158,7 @@ final class TriageExtractScrubber
             fn (array $m): string => $this->token('hex', strtolower($m[0])),
             $text
         );
+        $text = LogTokenRedaction::redact($text);
         $text = (string) preg_replace_callback(
             self::PERSON_PATH_ID,
             fn (array $m): string => $m[1] . $this->token('id', $m[2]),

@@ -25,17 +25,15 @@ contient aucune donnée de membre : ni nom, ni adresse, ni contenu.
 
 Le bloc « Aperçu de ce qui est envoyé » montre le contenu exact du
 rapport, même quand l'envoi est désactivé. « Envoyer un rapport de test maintenant » en transmet un
-immédiatement et affiche la réponse — c'est le moyen de vérifier que la
-chaîne fonctionne. « État des envois » garde la date du dernier envoi
+aussitôt et affiche la réponse. « État des envois » garde la date du dernier envoi
 réussi et du dernier échec, avec son motif.
 
 ## Signaler un problème
 
 **Tout se signale sur GitHub**, bugs comme demandes : le bouton
 « Signaler un problème sur GitHub » ouvre la page des signalements. Un
-compte y est nécessaire, gratuit ; c'est lui qui vous permet de suivre
-votre signalement et ses réponses, devant tout le monde.
-N'hésitez jamais : une gêne minuscule chez vous l'est souvent ailleurs.
+compte gratuit y est nécessaire pour suivre votre signalement et ses
+réponses.
 
 ## Envoyer des informations techniques
 
@@ -47,8 +45,7 @@ celle de PHP. Envoyer **n'active pas** le rapport quotidien : s'il
 est refusé, il le reste.
 
 La page affiche ensuite la **référence** de l'envoi : recopiez-la dans
-votre signalement GitHub. Les cinq derniers envois restent affichés,
-repliés. Si le serveur est injoignable, rien n'est envoyé et **votre
+votre signalement GitHub. Si le serveur est injoignable, rien n'est envoyé et **votre
 texte reste à l'écran**.
 
 ## Le paquet de support
@@ -69,6 +66,11 @@ qui annonce sa taille et ses rubriques — « Voir le détail » les énumère �
 et vous demande de cocher que vous acceptez. Une archive de **plus
 d'une heure** est régénérée, puis jointe. Un envoi qui échoue
 reste marqué « archive non transmise », avec un bouton pour réessayer.
+
+Les jetons des liens consultés — connexion, agenda, partage — sont
+masqués dans les journaux copiés. Une archive téléchargée avant cette
+protection peut en contenir : supprimez-la, et régénérez ces liens si
+elle a circulé.
 
 > Avant de l'envoyer, ouvrez l'archive : les journaux peuvent contenir
 > des adresses IP de visiteurs, et la configuration décrit votre

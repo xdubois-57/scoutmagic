@@ -496,6 +496,10 @@ class SupportPackageService
           technique). Aucune donnée de membre, aucun identifiant de sécurité.
         - logs/errors-resume.txt : les erreurs des journaux serveur regroupées,
           la plus fréquente en premier. À lire avant les journaux eux-mêmes.
+        - logs/ : les journaux serveur des 48 dernières heures. Les jetons que
+          portent les adresses (liens de connexion, de confirmation ou de
+          désinscription, flux d'agenda, partages, paramètres d'URL) y sont
+          remplacés par [jeton] ; les fichiers du serveur ne sont pas modifiés.
         - update-history.xlsx : quelle version tournait à quel moment, et ce
           qu'a fait chaque installation (y compris celles qui ont échoué).
         - event-journal-resume.txt : ce que contiennent les {$window} du journal,

@@ -725,6 +725,41 @@ class SystemCollectorsTest extends TestCase
         $this->assertStringNotContainsString('/old', $extract);
     }
 
+    /**
+     * The finding this was written for: an access log line carries the URL
+     * the visitor asked for, and several URLs of this application are
+     * capabilities — a sign-in link, a calendar feed, a shared page. The
+     * copy in the archive masks them; the server's own file is untouched.
+     * Every token below is made up.
+     */
+    public function testTokensInCopiedLogLinesAreMaskedAndTheServersFileIsLeftAlone(): void
+    {
+        $recent = (new \DateTimeImmutable('-1 hour'))->format('d/M/Y:H:i:s O');
+        $magic = str_repeat('0a1b', 16);
+        $original = "203.0.113.5 - - [{$recent}] \"GET /auth/verify?token={$magic}&id=12 HTTP/1.1\" 302 512"
+            . " \"-\" \"Mozilla/5.0\"\n"
+            . "203.0.113.5 - - [{$recent}] \"GET /calendar/feed/personal/feedtokenvalue.ics HTTP/1.1\" 200 9000"
+            . " \"https://example.org/r/retroboardtoken?x=feedsecret\" \"Mozilla/5.0\"\n"
+            . '[' . (new \DateTimeImmutable('-1 hour'))->format('D M j H:i:s.u Y') . '] [php:error] [pid 1] PHP Warning: oops,'
+            . " referer: https://example.org/partage/sharedtoken\n";
+        file_put_contents($this->storagePath . '/logs/access.log', $original);
+
+        $result = $this->runCollector(new LogsCollector());
+        $extract = $result['entries']['logs/access.log'];
+
+        foreach ([$magic, 'feedtokenvalue', 'retroboardtoken', 'feedsecret', 'sharedtoken'] as $secret) {
+            $this->assertStringNotContainsString($secret, $extract);
+        }
+        $this->assertStringContainsString('"GET /auth/verify?token=[jeton]&id=12 HTTP/1.1" 302 512', $extract);
+        $this->assertStringContainsString('/calendar/feed/personal/[jeton].ics', $extract);
+        $this->assertStringContainsString('https://example.org/r/[jeton]?x=[jeton]', $extract);
+        $this->assertStringContainsString('referer: https://example.org/partage/[jeton]', $extract);
+        $this->assertStringContainsString('[' . $recent . ']', $extract, 'the time stays');
+        $this->assertStringContainsString('jetons', $result['entries']['logs/summary.txt']);
+
+        $this->assertSame($original, file_get_contents($this->storagePath . '/logs/access.log'));
+    }
+
     public function testALineWithoutAParseableTimestampIsKept(): void
     {
         file_put_contents(
