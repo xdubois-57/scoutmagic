@@ -100,6 +100,21 @@ final class PresenceMergeListenerTest extends TestCase
         $this->assertSame(0, $this->familyNotes->countForMember($this->duplicate));
     }
 
+    /** A meeting the family noted under both identities is journalled too, never silently merged. */
+    public function testAFamilyNoteCollisionIsJournalled(): void
+    {
+        $this->familyNotes->saveComment(10, $this->kept, 'Premier mot', null);
+        $this->familyNotes->saveComment(10, $this->duplicate, 'Second mot', null);
+
+        $this->merge->merge($this->kept, $this->duplicate, 1);
+
+        $context = json_decode((string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'presences_merge_collisions'"
+        )->fetchColumn(), true);
+        $this->assertSame(0, $context['collisions']);
+        $this->assertSame(1, $context['family_note_collisions']);
+    }
+
     /**
      * An evening pointed under both identities keeps the decision written
      * last, and the journal says how many such evenings there were.
@@ -134,6 +149,7 @@ final class PresenceMergeListenerTest extends TestCase
             "SELECT context FROM event_log WHERE event_type = 'presences_merge_collisions'"
         )->fetchColumn(), true);
         $this->assertSame(2, $context['collisions']);
+        $this->assertSame(0, $context['family_note_collisions']);
         $merged = json_decode((string) $this->pdo->query(
             "SELECT context FROM event_log WHERE event_type = 'member_merged'"
         )->fetchColumn(), true);

@@ -24,7 +24,8 @@ use Modules\Presences\Repository\PresenceRepository;
  * other is deleted, since the sheet holds one decision per animé and
  * evening. Nothing goes unsaid: the number of such evenings is journalled
  * (`presences_merge_collisions`, ids and a count, never a name or a
- * comment).
+ * comment). The same holds for what a family said (#1713): a meeting
+ * noted under both identities is counted in `family_note_collisions`.
  */
 final class PresenceMergeListener implements MemberMergeListener
 {
@@ -46,25 +47,29 @@ final class PresenceMergeListener implements MemberMergeListener
     public function onMembersMerged(int $keptMemberId, int $duplicateMemberId): int
     {
         $result = $this->presences->mergeMember($keptMemberId, $duplicateMemberId);
+        // What the family said comes along too (#1713): the excuse and the
+        // word given last are kept, each with its author and date.
+        $family = $this->familyNotes->mergeMember($keptMemberId, $duplicateMemberId);
 
-        if ($result['collisions'] > 0) {
+        if ($result['collisions'] > 0 || $family['collisions'] > 0) {
             $this->journal->log(
                 'presences',
                 'presences_merge_collisions',
                 'info',
                 'Fusion de fiches : soirées pointées sous les deux fiches, la saisie la plus récente est gardée : '
-                    . $result['collisions'],
+                    . $result['collisions']
+                    . ' ; absences signalées sous les deux fiches, la plus récente est gardée : '
+                    . $family['collisions'],
                 [
                     'kept_member_id' => $keptMemberId,
                     'merged_member_id' => $duplicateMemberId,
                     'collisions' => $result['collisions'],
+                    'family_note_collisions' => $family['collisions'],
                 ]
             );
         }
 
-        // What the family said comes along too (#1713): the excuse and the
-        // word given last are kept, each with its author and date.
-        return $result['handled'] + $this->familyNotes->mergeMember($keptMemberId, $duplicateMemberId)['handled'];
+        return $result['handled'] + $family['handled'];
     }
 
     public function moduleId(): string
