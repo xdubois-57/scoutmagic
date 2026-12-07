@@ -12,7 +12,7 @@
   lands on another line, and the copy it makes is what the archive holds.
   The password is rendered only in the answer to the POST that prepared
   the copy; the status script then opens this page by its address
-  (data-page-url), never by reloading that answer.
+  (built from data-request-id), never by reloading that answer.
 #}
 
 {% block title %}Copie des données — {{ site_name }}{% endblock %}
@@ -62,8 +62,7 @@
     <div class="card-body">
         <h3 class="h6 mb-3">Copie préparée</h3>
         <p class="mb-2" id="rgpd-copy-status"
-           data-status-url="/config/rgpd/demandes/{{ privacy_request.id }}/copie/etat"
-           data-page-url="/config/rgpd/demandes/{{ privacy_request.id }}/copie"
+           data-request-id="{{ privacy_request.id }}"
            data-under-way="{{ export_status.under_way ? '1' : '0' }}">
             État : <strong id="rgpd-copy-status-label">{{ export_status.label }}</strong>
             {% if export_status.under_way %}

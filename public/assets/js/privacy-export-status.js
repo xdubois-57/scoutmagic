@@ -10,9 +10,12 @@
 // opens the page again — which then offers the download or says why it
 // failed.
 //
-// Opened by its address (data-page-url), never reloaded: the page that
-// shows the password is the answer to the preparation's POST, and
-// reloading it would post the form again — a new copy, a new password.
+// Opened by its address, never reloaded: the page that shows the password
+// is the answer to the preparation's POST, and reloading it would post the
+// form again — a new copy, a new password.
+//
+// Both addresses are built here from the request's number (data-request-id,
+// read as an integer): nothing the page holds is ever followed as a URL.
 //
 // The status route answers a state and a French label, nothing else: no
 // name, no archive name, no password. Opening the page rather than drawing
@@ -20,11 +23,12 @@
 // written by the server.
 (function () {
     var box = document.getElementById('rgpd-copy-status');
-    var url = box ? box.getAttribute('data-status-url') : null;
-    var pageUrl = box ? box.getAttribute('data-page-url') : null;
-    if (!box || !url || !pageUrl || box.getAttribute('data-under-way') !== '1') {
+    var requestId = box ? parseInt(box.getAttribute('data-request-id') || '', 10) : NaN;
+    if (!box || !(requestId > 0) || box.getAttribute('data-under-way') !== '1') {
         return;
     }
+    var pageUrl = '/config/rgpd/demandes/' + requestId + '/copie';
+    var url = pageUrl + '/etat';
     var label = document.getElementById('rgpd-copy-status-label');
     var INTERVAL_MS = 4000;
     // An hour of asking at most: a task that never ran is the scheduler's
@@ -45,7 +49,7 @@
     /** @returns {void} */
     function ask() {
         attempts++;
-        if (attempts > MAX_ATTEMPTS || !url) {
+        if (attempts > MAX_ATTEMPTS) {
             return;
         }
         void fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }, cache: 'no-store' })
@@ -62,13 +66,7 @@
                     window.setTimeout(ask, INTERVAL_MS);
                     return;
                 }
-                // The address is written by the server; it is still read
-                // as a URL and followed only on this site, by its path —
-                // never as whatever the attribute might hold.
-                var target = new URL(/** @type {string} */ (pageUrl), window.location.href);
-                if (target.origin === window.location.origin) {
-                    window.location.assign(target.pathname + target.search);
-                }
+                window.location.assign(pageUrl);
             })
             .catch(function () {
                 window.setTimeout(ask, INTERVAL_MS);

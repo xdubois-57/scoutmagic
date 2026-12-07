@@ -11,9 +11,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** core/View/templates/config/rgpd/request_copy.html.twig, reduced to what the script reads. */
-function page(underWay, pageUrl = '/config/rgpd/demandes/7/copie') {
+function page(underWay, requestId = '7') {
     return `
-        <p id="rgpd-copy-status" data-status-url="/config/rgpd/demandes/7/copie/etat" data-page-url="${pageUrl}" data-under-way="${underWay}">
+        <p id="rgpd-copy-status" data-request-id="${requestId}" data-under-way="${underWay}">
             État : <strong id="rgpd-copy-status-label">En attente de préparation</strong>
         </p>`;
 }
@@ -106,8 +106,8 @@ describe('privacy-export-status.js', () => {
         expect(window.location.reload).not.toHaveBeenCalled();
     });
 
-    it('never follows an address that is not a page of this site', async () => {
-        for (const foreign of ['https://ailleurs.example/config/rgpd/demandes/7/copie', 'javascript:alert(1)']) {
+    it('does nothing when the request number is not one, and never reads an address from the page', async () => {
+        for (const foreign of ['', 'abc', '0', '-3', 'https://ailleurs.example/', 'javascript:alert(1)']) {
             vi.resetModules();
             assign.mockClear();
             document.body.innerHTML = page('1', foreign);
@@ -115,6 +115,7 @@ describe('privacy-export-status.js', () => {
             await boot();
             await tick();
 
+            expect(global.fetch).not.toHaveBeenCalled();
             expect(assign).not.toHaveBeenCalled();
         }
     });
