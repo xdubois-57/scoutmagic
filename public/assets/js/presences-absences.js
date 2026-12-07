@@ -136,8 +136,48 @@
     }
 
     /**
+     * The writes of one row, one after another. Two requests for the same
+     * child in flight at once could be committed in the wrong order — the
+     * older word stored over the newer one — or answered in the wrong
+     * order, the older answer painting a switch the server no longer
+     * holds. So a row's writes queue: each starts once the previous one is
+     * answered, and only the answer to the LAST queued write repaints the
+     * row (an older answer would put back a moment already gone).
+     *
+     * @type {WeakMap<HTMLElement, {tail: Promise<unknown>, waiting: number}>}
+     */
+    var queues = new WeakMap();
+
+    /**
+     * @param {HTMLElement} row
+     * @returns {{tail: Promise<unknown>, waiting: number}}
+     */
+    function queueOf(row) {
+        var queue = queues.get(row);
+        if (!queue) {
+            queue = { tail: Promise.resolve(), waiting: 0 };
+            queues.set(row, queue);
+        }
+        return queue;
+    }
+
+    /**
+     * @param {HTMLElement} row
+     * @param {() => Promise<unknown>} task
+     */
+    function enqueue(row, task) {
+        var queue = queueOf(row);
+        queue.waiting++;
+        var done = function () {
+            queue.waiting--;
+        };
+        queue.tail = queue.tail.then(task).then(done, done);
+    }
+
+    /**
      * One write. Resolves to whether the server recorded it; the row is
-     * repainted from the answer either way, when there is one.
+     * repainted from the answer, when there is one and no newer write for
+     * this row is waiting behind it.
      *
      * @param {string} url
      * @param {HTMLElement} row
@@ -154,7 +194,7 @@
 
         return api.postJson(url, payload).then(function (res) {
             var data = res.data || {};
-            if (data.row) {
+            if (data.row && queueOf(row).waiting <= 1) {
                 paint(row, data.row, isComment && !data.success);
             }
             if (data.success) {
@@ -178,13 +218,16 @@
             return;
         }
         var wanted = toggle.checked;
+        var target = row;
 
-        void save('/presences/absences/excuse', row, { excused: wanted }, false).then(function (recorded) {
-            // No answer at all (the network): nothing says what the server
-            // holds, so the switch goes back to where it was.
-            if (!recorded && toggle.checked === wanted && !toggle.disabled) {
-                toggle.checked = !wanted;
-            }
+        enqueue(target, function () {
+            return save('/presences/absences/excuse', target, { excused: wanted }, false).then(function (recorded) {
+                // No answer at all (the network): nothing says what the
+                // server holds, so the switch goes back to where it was.
+                if (!recorded && toggle.checked === wanted && !toggle.disabled) {
+                    toggle.checked = !wanted;
+                }
+            });
         });
     });
 
@@ -195,6 +238,12 @@
     var pending = {};
 
     /**
+     * Queue a save of the word. At most one waits per field, and it reads
+     * the field when its turn comes — not when it was queued — so it sends
+     * the latest text, compared with what the previous answer recorded:
+     * clearing the field while « A » is in flight still sends the deletion
+     * once « A » is stored.
+     *
      * @param {HTMLTextAreaElement} field
      */
     function saveComment(field) {
@@ -202,19 +251,28 @@
         delete pending[field.id];
 
         var row = /** @type {HTMLElement|null} */ (field.closest('.absence-row'));
-        var saved = field.dataset.savedComment !== undefined ? field.dataset.savedComment : field.defaultValue;
-        if (!row || field.disabled || field.value === saved) {
+        if (!row || field.dataset.commentQueued === '1') {
             return;
         }
+        var target = row;
+        field.dataset.commentQueued = '1';
 
-        // Captured now: somebody still typing while the request is in
-        // flight must not have the newer text marked saved by the answer
-        // to the older one.
-        var sent = field.value;
-        void save('/presences/absences/mot', row, { comment: sent }, true).then(function (recorded) {
-            if (recorded) {
-                field.dataset.savedComment = sent;
+        enqueue(target, function () {
+            delete field.dataset.commentQueued;
+            var saved = field.dataset.savedComment !== undefined ? field.dataset.savedComment : field.defaultValue;
+            if (field.disabled || field.value === saved) {
+                return Promise.resolve();
             }
+
+            // Captured now: somebody still typing while the request is in
+            // flight must not have the newer text marked saved by the
+            // answer to the older one.
+            var sent = field.value;
+            return save('/presences/absences/mot', target, { comment: sent }, true).then(function (recorded) {
+                if (recorded) {
+                    field.dataset.savedComment = sent;
+                }
+            });
         });
     }
 

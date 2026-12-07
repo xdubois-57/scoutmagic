@@ -150,7 +150,8 @@ class FamilyAbsencesController extends AbstractController
     /**
      * POST /presences/absences/mot — the word for the staff, saved after a
      * pause in typing and when the field is left. Body: `event_id`,
-     * `member_id`, `comment` (blank deletes it).
+     * `member_id`, `comment` (blank or null deletes it; a body without
+     * the key is malformed, never a deletion).
      *
      * @param array<string, string> $params
      */
@@ -160,7 +161,10 @@ class FamilyAbsencesController extends AbstractController
         if ($data instanceof Response) {
             return $data;
         }
-        $comment = $data['comment'] ?? null;
+        if (!array_key_exists('comment', $data)) {
+            return $this->json(['success' => false, 'error' => self::INVALID], 400);
+        }
+        $comment = $data['comment'];
         if ($comment !== null && !is_string($comment)) {
             return $this->json(['success' => false, 'error' => self::INVALID], 400);
         }

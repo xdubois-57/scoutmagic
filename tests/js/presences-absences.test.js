@@ -82,6 +82,20 @@ describe('presences-absences.js', () => {
         toggle().dispatchEvent(new Event('change', { bubbles: true }));
     }
 
+    // A fetch whose answers the test releases one by one, in its order.
+    function deferredFetch() {
+        const answers = [];
+        global.fetch = vi.fn(() => new Promise((resolve) => answers.push(resolve)));
+        return (body, status = 200) => answers.shift()({
+            ok: status < 400, status, json: () => Promise.resolve(body),
+        });
+    }
+
+    function leave(text) {
+        comment().value = text;
+        comment().dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    }
+
     it('does nothing at all on a page without the list or the search', async () => {
         document.body.innerHTML = '<p>Une autre page</p>';
         await expect(boot()).resolves.not.toThrow();
@@ -155,6 +169,28 @@ describe('presences-absences.js', () => {
                 { variant: 'error' }
             );
         });
+
+        it('sends a second change only once the first is answered, and paints the last answer only', async () => {
+            const answer = deferredFetch();
+            await boot();
+
+            flip(true);
+            await flush();
+            flip(false);
+            await flush();
+            expect(fetch).toHaveBeenCalledTimes(1);
+
+            answer({ success: true, message: 'Signalée.', row: EXCUSED_ROW });
+            await flush();
+            expect(fetch).toHaveBeenCalledTimes(2);
+            expect(lastBody()).toMatchObject({ excused: false });
+            expect(toggle().checked).toBe(false);
+
+            answer({ success: true, message: 'Retirée.', row: { ...EXCUSED_ROW, excused: false, excuse_meta: null } });
+            await flush();
+            expect(toggle().checked).toBe(false);
+            expect(role('excuse-meta').classList.contains('d-none')).toBe(true);
+        });
     });
 
     describe('the word', () => {
@@ -187,6 +223,45 @@ describe('presences-absences.js', () => {
             await flush();
 
             expect(fetch).toHaveBeenCalledTimes(1);
+        });
+
+        it('never has two saves of the word in flight, and sends the latest text last', async () => {
+            const answer = deferredFetch();
+            await boot();
+
+            leave('A');
+            await flush();
+            leave('AB');
+            await flush();
+            leave('ABC');
+            await flush();
+            expect(fetch).toHaveBeenCalledTimes(1);
+
+            answer({ success: true, message: 'Mot enregistré.', row: { ...EXCUSED_ROW, comment: 'A' } });
+            await flush();
+            expect(fetch).toHaveBeenCalledTimes(2);
+            expect(lastBody()).toMatchObject({ comment: 'ABC' });
+
+            answer({ success: true, message: 'Mot enregistré.', row: { ...EXCUSED_ROW, comment: 'ABC' } });
+            await flush();
+            expect(fetch).toHaveBeenCalledTimes(2);
+            expect(comment().value).toBe('ABC');
+        });
+
+        it('sends the deletion when the field is cleared while the first word is in flight', async () => {
+            const answer = deferredFetch();
+            await boot();
+
+            leave('A');
+            await flush();
+            leave('');
+            await flush();
+
+            answer({ success: true, message: 'Mot enregistré.', row: { ...EXCUSED_ROW, comment: 'A' } });
+            await flush();
+
+            expect(fetch).toHaveBeenCalledTimes(2);
+            expect(lastBody()).toMatchObject({ comment: '' });
         });
 
         it('leaves an untouched field alone', async () => {

@@ -264,6 +264,21 @@ final class FamilyAbsencesControllerTest extends TestCase
         self::assertTrue($this->json($late)['row']['comment_locked']);
     }
 
+    /**
+     * Only a blank word deletes it: a body that forgets the field is a
+     * malformed request, not a deletion.
+     */
+    public function testAWriteWithoutTheWordIsABadRequestAndKeepsIt(): void
+    {
+        $this->signIn(FamilyAbsenceFixture::PARENT);
+        $this->postLea('mot', ['comment' => 'Un mot']);
+
+        $response = $this->postLea('mot', []);
+
+        self::assertSame(400, $response->getStatusCode());
+        self::assertSame('Un mot', $this->stored()?->comment);
+    }
+
     public function testABlankWordDeletesIt(): void
     {
         $this->signIn(FamilyAbsenceFixture::PARENT);
@@ -387,12 +402,24 @@ final class FamilyAbsencesControllerTest extends TestCase
     private function handle(Request $request): Response
     {
         $router = new Router();
-        // Mirrors modules/presences/module.json.
+        // Read from modules/presences/module.json, floors included: a
+        // route whose role_min changes there changes here too, and the
+        // anonymous-visitor test sees it.
         $controller = FamilyAbsencesController::class;
-        $router->addRoute('GET', '/presences/absences', $controller, 'index', 'identified');
-        $router->addRoute('GET', '/presences/absences/recherche', $controller, 'search', 'identified');
-        $router->addRoute('POST', '/presences/absences/excuse', $controller, 'excuse', 'identified');
-        $router->addRoute('POST', '/presences/absences/mot', $controller, 'comment', 'identified');
+        $manifest = json_decode(
+            (string) file_get_contents(dirname(__DIR__, 4) . '/modules/presences/module.json'),
+            true
+        );
+        self::assertIsArray($manifest);
+        $declared = 0;
+        foreach ($manifest['routes'] as $route) {
+            if ($route['controller'] !== $controller) {
+                continue;
+            }
+            $router->addRoute($route['method'], $route['path'], $controller, $route['action'], $route['role_min']);
+            $declared++;
+        }
+        self::assertSame(count(self::familyRoutes()), $declared, 'every route of the page is tested');
 
         $absences = $this->unit->absences();
         $now = FamilyAbsenceFixture::at($this->now);
