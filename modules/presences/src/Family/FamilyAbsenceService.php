@@ -189,17 +189,29 @@ class FamilyAbsenceService
      * read: the query is scoped to each child, so no other family's word is
      * fetched or decrypted.
      *
-     * The pairs are FamilyMeeting values, which only resolve() and
-     * upcomingMeetings() build, from the rule above, in the same request.
+     * Access is checked again here, not taken from the FamilyMeeting values:
+     * a pair whose child this account no longer reaches today, in this
+     * section and year, is dropped before anything is read.
      *
      * @param list<FamilyMeeting> $meetings
      * @return array<int, array<int, FamilyNote>>
      */
-    public function notesFor(array $meetings): array
+    public function notesFor(string $email, int $scoutYearId, array $meetings): array
     {
+        $reachable = [];
+        foreach ($this->children($email, $scoutYearId) as $child) {
+            $reachable[$child->memberId . ':' . $child->sectionId] = true;
+        }
+
         $eventsByChild = [];
         foreach ($meetings as $meeting) {
-            $eventsByChild[$meeting->child->memberId][$meeting->event->id] = true;
+            $child = $meeting->child;
+            if (
+                $meeting->event->sectionId === $child->sectionId
+                && isset($reachable[$child->memberId . ':' . $child->sectionId])
+            ) {
+                $eventsByChild[$child->memberId][$meeting->event->id] = true;
+            }
         }
 
         $notes = [];

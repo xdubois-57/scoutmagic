@@ -284,7 +284,7 @@ final class FamilyAbsenceServiceTest extends TestCase
             ->saveComment($this->meeting, $this->stranger, 'Un autre enfant', 7);
 
         $meetings = $this->service->upcomingMeetings($this->service->children(self::PARENT, $this->year), $now);
-        $notes = $this->service->notesFor($meetings);
+        $notes = $this->service->notesFor(self::PARENT, $this->year, $meetings);
 
         self::assertSame([$this->basile], array_keys($notes[$this->meeting]));
         self::assertSame('Basile', $notes[$this->meeting][$this->basile]->comment);
@@ -304,9 +304,20 @@ final class FamilyAbsenceServiceTest extends TestCase
             ->execute(['x', $this->stranger]);
 
         $meetings = $this->service->upcomingMeetings($this->service->children(self::PARENT, $this->year), $now);
-        $notes = $this->service->notesFor($meetings);
+        $notes = $this->service->notesFor(self::PARENT, $this->year, $meetings);
 
         self::assertSame([$this->meeting => [$this->basile]], array_map(array_keys(...), $notes));
+    }
+
+    /** A meeting kept from earlier reads nothing once the account no longer reaches the child. */
+    public function testNotesAreNotReadOnceAccessIsLost(): void
+    {
+        $now = $this->at('2026-03-12 10:00');
+        $this->service->saveComment(self::PARENT, $this->year, 42, $this->meeting, $this->basile, 'Basile', $now);
+        $meetings = $this->service->upcomingMeetings($this->service->children(self::PARENT, $this->year), $now);
+        self::assertNotSame([], $meetings);
+
+        self::assertSame([], $this->service->notesFor('quelquun.dautre@example.org', $this->year, $meetings));
     }
 
     /** The cut-off follows the end the calendar stores, not the end of the day. */
