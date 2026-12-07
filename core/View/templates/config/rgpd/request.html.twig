@@ -149,7 +149,7 @@
                 label: 'Prolongation annoncée le',
                 type: 'date',
                 value: typed.extension_notified_on ?? (privacy_request.extensionNotifiedOn ? privacy_request.extensionNotifiedOn|iso_date : ''),
-                help: 'L\'échéance passe à ' ~ (extension_months + 1) ~ ' mois après la réception. La personne doit avoir été prévenue, avec les raisons, avant l\'échéance initiale (' ~ privacy_request.initialDeadline|french_date ~ ').',
+                help: 'L\'échéance est prolongée de ' ~ extension_months ~ ' mois à partir de l\'échéance initiale. La personne doit avoir été prévenue, avec les raisons, au plus tard le jour de l\'échéance initiale (' ~ privacy_request.initialDeadline|french_date ~ ').',
             } only %}
 
             {% include 'partials/form_field.html.twig' with {

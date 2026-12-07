@@ -36,8 +36,8 @@ par erreur se clôture avec le statut « Retirée par la personne ».
 L'unité doit répondre dans un mois à partir de la réception : une demande
 reçue le 10 mars est due le 10 avril, une demande reçue le 31 janvier le
 28 ou 29 février. Si la demande est complexe, le délai peut être prolongé
-de deux mois, à condition de prévenir la personne, avec les raisons, avant
-la première échéance. Notez alors cette date dans « Prolongation annoncée
+de deux mois à partir de cette première échéance, à condition de prévenir
+la personne, avec les raisons, au plus tard ce jour-là. Notez alors cette date dans « Prolongation annoncée
 le » : l'échéance est recalculée.
 
 Une semaine avant l'échéance, la demande est marquée « Échéance proche » et
