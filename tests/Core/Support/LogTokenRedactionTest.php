@@ -157,6 +157,33 @@ class LogTokenRedactionTest extends TestCase
         $this->assertStringContainsString('example.org', $fragment);
     }
 
+    public function testADoubledLeadingSlashDoesNotHideATokenisedRoute(): void
+    {
+        // A six-letter short code is masked by its route alone: the first
+        // segment must not be taken for a host and dropped before matching.
+        $this->assertSame(
+            '"GET //s/[jeton] HTTP/1.1" 302',
+            LogTokenRedaction::redact('"GET //s/aB3xYz HTTP/1.1" 302')
+        );
+        $this->assertSame(
+            '"GET ///r/[jeton]/poll?x=[jeton] HTTP/1.1" 200',
+            LogTokenRedaction::redact('"GET ///r/aboardtoken/poll?x=secret1 HTTP/1.1" 200')
+        );
+        $this->assertSame(
+            'referer: https://example.org//s/[jeton]',
+            LogTokenRedaction::redact('referer: https://example.org//s/aB3xYz')
+        );
+        $this->assertSame(
+            '{"url":"\\/\\/s\\/[jeton]"}',
+            LogTokenRedaction::redact('{"url":"\\/\\/s\\/aB3xYz"}')
+        );
+        // The host reading still stands when no route claims the path.
+        $this->assertSame(
+            '{"url":"https:\\/\\/example.org\\/s\\/[jeton]"}',
+            LogTokenRedaction::redact('{"url":"https:\\/\\/example.org\\/s\\/aB3xYz"}')
+        );
+    }
+
     public function testCredentialsInAnAuthorityAreMasked(): void
     {
         $this->assertSame(

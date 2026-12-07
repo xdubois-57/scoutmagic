@@ -224,6 +224,19 @@ final class LogTokenRedaction
 
         $prefix = '';
         if (str_starts_with($tail, '//')) {
+            // `//s/abc` is as often a request path with a doubled slash
+            // (a base URL ending in `/` joined to a route) as `//host/…`.
+            // Read as a path first: when a tokenised route recognises it,
+            // it is one, and the authority reading would drop the very
+            // segment the route is known by.
+            $pathEnd = strcspn($tail, '?#');
+            $collapsed = '/' . ltrim(substr($tail, 0, $pathEnd), '/');
+            if (self::maskTokenisedRoute($collapsed) !== $collapsed) {
+                $prefix = str_repeat('/', $pathEnd - strlen($collapsed));
+                $tail = $collapsed . substr($tail, $pathEnd);
+            }
+        }
+        if ($prefix === '' && str_starts_with($tail, '//')) {
             // The authority ends at the path, the query or the fragment,
             // whichever comes first: `//host?t=…` has no path at all.
             $authorityEnd = 2 + strcspn($tail, '/?#', 2);
