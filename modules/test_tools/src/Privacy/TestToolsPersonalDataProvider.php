@@ -20,6 +20,7 @@ use Core\Privacy\PersonalDataProvider;
 use Core\Privacy\PersonalFile;
 use Core\Privacy\PrivacySubject;
 use Core\Scheduler\TaskContext;
+use Modules\TestTools\Repository\AllowedRecipientRepository;
 use Modules\TestTools\Repository\TestToolsPrivacyRepository;
 
 /**
@@ -30,10 +31,15 @@ use Modules\TestTools\Repository\TestToolsPrivacyRepository;
  * The copy lists the messages, not their files: a captured message is a
  * test artefact, and its full content is what the site sent — the person
  * received nothing, but the list says what would have reached them.
+ *
+ * An address of theirs on the allowed-recipient list (issue #1702) is
+ * copied and removed too: once removed, mail to it is captured again
+ * like everyone else's.
  */
 final class TestToolsPersonalDataProvider implements PersonalDataProvider
 {
     private const CAPTURED = 'captured_emails';
+    private const ALLOWED = 'mail_capture_allowed_recipients';
 
     private TestToolsPrivacyRepository $repository;
 
@@ -55,36 +61,59 @@ final class TestToolsPersonalDataProvider implements PersonalDataProvider
                 'Objet' => $row['subject'],
                 'Expéditeur' => $row['from'],
             ], $this->captured($subject))),
+            new PersonalDataBlock(
+                'Adresses autorisées à recevoir les courriels de test',
+                array_map(
+                    static fn(array $row): array => ['Adresse' => $row['address'], 'Ajoutée le' => $row['created_at']],
+                    $this->allowed($subject)
+                )
+            ),
         ]);
     }
 
     public function erasurePreview(PrivacySubject $subject, ErasureContext $context): ErasurePreview
     {
         $emails = array_column($this->captured($subject), 'id');
-        if ($emails === []) {
+        $allowed = $this->allowed($subject);
+        if ($emails === [] && $allowed === []) {
             return ErasurePreview::none();
         }
 
-        return new ErasurePreview([
-            new ErasurePreviewLine(
+        $lines = [];
+        if ($emails !== []) {
+            $lines[] = new ErasurePreviewLine(
                 self::CAPTURED,
                 'Courriels de test qui vous étaient adressés, retenus avant envoi, avec leurs pièces jointes',
                 ErasureAction::Delete,
                 count($emails)
-            ),
-        ], [], $this->personalFiles($this->repository->filesOf($emails)));
+            );
+        }
+        if ($allowed !== []) {
+            $lines[] = new ErasurePreviewLine(
+                self::ALLOWED,
+                'Votre adresse dans la liste des destinataires autorisés à recevoir les courriels de test',
+                ErasureAction::Delete,
+                count($allowed)
+            );
+        }
+
+        return new ErasurePreview($lines, [], $this->personalFiles($this->repository->filesOf($emails)));
     }
 
     public function erase(PrivacySubject $subject, ErasurePlan $plan, ErasureContext $context): ErasureResult
     {
+        $deleted = 0;
+        if ($plan->covers(self::ALLOWED)) {
+            $deleted += $this->repository->deleteAllowedRecipients(array_column($this->allowed($subject), 'id'));
+        }
         if (!$plan->covers(self::CAPTURED)) {
-            return new ErasureResult(0, 0);
+            return new ErasureResult($deleted, 0);
         }
         $emails = array_column($this->captured($subject), 'id');
         $files = $this->repository->filesOf($emails);
 
         return new ErasureResult(
-            $this->repository->delete($emails, array_column($files, 'id')),
+            $deleted + $this->repository->delete($emails, array_column($files, 'id')),
             0,
             $this->personalFiles($files)
         );
@@ -95,6 +124,14 @@ final class TestToolsPersonalDataProvider implements PersonalDataProvider
     {
         return $this->repository->capturedFor(
             $subject->emailBlindIndexes($this->context->encryption, TestToolsPrivacyRepository::RECIPIENT_PURPOSE)
+        );
+    }
+
+    /** @return list<array{id: int, address: string, created_at: string}> */
+    private function allowed(PrivacySubject $subject): array
+    {
+        return $this->repository->allowedRecipientsFor(
+            $subject->emailBlindIndexes($this->context->encryption, AllowedRecipientRepository::BLIND_INDEX_PURPOSE)
         );
     }
 

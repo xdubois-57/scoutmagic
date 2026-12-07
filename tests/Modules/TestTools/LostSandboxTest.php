@@ -24,6 +24,7 @@ use Modules\SosStaff\Repository\ProviderCredentialRepository;
 use Modules\SosStaff\Service\ProviderConfigService;
 use Modules\TestTools\Mail\CaptureTransport;
 use Modules\TestTools\Mail\CaptureTransportFactory;
+use Modules\TestTools\Repository\AllowedRecipientRepository;
 use Modules\TestTools\Sandbox\SandboxLoss;
 use Modules\TestTools\Service\MailSandboxService;
 use Modules\TestTools\Telephony\SimulatedPhoneProvider;
@@ -217,6 +218,43 @@ final class LostSandboxTest extends TestCase
         $points = (new SandboxLossAttentionProvider($lost['state']))->collect(1);
         $this->assertCount(1, $points);
         $this->assertStringContainsString('capture des e-mails', $points[0]->title);
+    }
+
+    /**
+     * Issue #1702: the allowed-recipient list is a capture setting, and a
+     * capture that is no longer acting applies none of its settings but the
+     * sign-in link it was already letting out. An address on the list is
+     * blocked like any other while the loss is unreleased.
+     */
+    public function testALostCaptureBlocksEvenAnAllowedRecipient(): void
+    {
+        $this->arm(MailSandboxService::SETTING_ARMED);
+        (new AllowedRecipientRepository($this->pdo, TestToolsTestHelper::encryption()))
+            ->replaceAll(['parent@example.be']);
+
+        $lost = $this->request([]);
+        $transport = $this->mailTransport($lost);
+        $this->assertInstanceOf(SuspendedMailTransport::class, $transport);
+        $mailService = MailServiceFactory::create(
+            ['mail_mode' => 'local', 'mail_from_address' => 'unite@example.be'],
+            new DkimManager($this->tempDir . '/dkim'),
+            MailTransportFactory::build(
+                $this->pdo,
+                [],
+                $lost['settings'],
+                TestToolsTestHelper::encryption(),
+                $transport,
+                $this->journal
+            )['chain'],
+            $this->journal
+        );
+
+        try {
+            $mailService->send('parent@example.be', 'Convocation', '<p>Bonjour</p>', 'Bonjour');
+            $this->fail('The list must not reopen sending while the capture is lost.');
+        } catch (MailException $e) {
+            $this->assertStringContainsString('suspendu', $e->getMessage());
+        }
     }
 
     public function testAReleaseHandsBackTheOrdinaryPathUntilTheCaptureHoldsAgain(): void

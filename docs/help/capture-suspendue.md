@@ -29,7 +29,9 @@ d'attention.
 
 Une seule exception : si le bac à sable était réglé pour laisser passer
 les liens de connexion, ils partent encore. C'est ce qui vous permet de
-vous connecter pour décider.
+vous connecter pour décider. La liste des destinataires autorisés, elle,
+ne compte plus : même vers une adresse de cette liste, rien d'autre ne
+part.
 
 ## En sortir
 

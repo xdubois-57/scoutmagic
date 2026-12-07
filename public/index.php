@@ -11600,7 +11600,10 @@ if ($isEnabled('test_tools')) {
         new \Modules\TestTools\Repository\CapturedEmailRepository($pdo, $encryptionService),
         $settingService,
         $encryptedFileStorageService,
-        $journalService
+        $journalService,
+        // The allowed recipients (issue #1702): edited here, read by the
+        // capture transport on every message it handles.
+        new \Modules\TestTools\Repository\AllowedRecipientRepository($pdo, $encryptionService)
     );
 
     $frontController->registerController(

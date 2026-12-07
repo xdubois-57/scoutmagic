@@ -56,6 +56,13 @@ class TestToolsTestHelper
             size_bytes INTEGER NOT NULL DEFAULT 0,
             file_id INTEGER NULL
         )');
+
+        $pdo->exec('CREATE TABLE mail_capture_allowed_recipients (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            address BLOB NOT NULL,
+            address_blind_index TEXT NOT NULL UNIQUE,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )');
     }
 
     public static function encryption(): EncryptionService

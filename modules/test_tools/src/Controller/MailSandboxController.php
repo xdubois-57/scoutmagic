@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\TestTools\Controller;
 
 use Core\Http\Controller\AbstractController;
+use Core\Http\FlashMessage;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Security\AuthSession;
@@ -20,7 +21,8 @@ use Twig\Environment;
 /**
  * `/test-tools/mail-sandbox` (`role_min: superadmin`) — the captured
  * messages, the switch that decides whether mail leaves the server at all,
- * and the one exception that switch admits (ARCHITECTURE.md §8.63).
+ * and the two exceptions that switch admits: the sign-in links, and the
+ * allowed recipients (ARCHITECTURE.md §8.63, issue #1702).
  */
 class MailSandboxController extends AbstractController
 {
@@ -35,7 +37,21 @@ class MailSandboxController extends AbstractController
      */
     public function index(Request $request, array $params): Response
     {
+        return $this->renderIndex($request);
+    }
+
+    /**
+     * The page, with — after a refused save — the list the operator
+     * submitted and why it was refused, so the dialog reopens on their own
+     * list rather than throwing it away.
+     *
+     * @param list<string>|null $recipientDraft
+     * @param list<string> $recipientErrors
+     */
+    private function renderIndex(Request $request, ?array $recipientDraft = null, array $recipientErrors = []): Response
+    {
         $filters = MailSandboxFilters::fromQuery($request->getQueryAll());
+        $allowedRecipients = $this->sandboxService->readableAllowedRecipients();
 
         // The body scan is opt-in and bounded: it decrypts each candidate
         // to read it, so it narrows the id set the ordinary query then
@@ -53,6 +69,12 @@ class MailSandboxController extends AbstractController
         return $this->render('@test_tools/mail_sandbox.html.twig', [
             'armed' => $this->sandboxService->armed(),
             'magic_links_delivered' => $this->sandboxService->magicLinksDelivered(),
+            'allowed_recipients' => $allowedRecipients ?? [],
+            'allowed_recipient_count' => count($allowedRecipients ?? []),
+            'allowed_recipients_unreadable' => $allowedRecipients === null,
+            'recipient_draft' => $recipientDraft,
+            'recipient_errors' => $recipientErrors,
+            'max_allowed_recipients' => MailSandboxService::MAX_ALLOWED_RECIPIENTS,
             'filters' => $filters,
             'emails' => $this->sandboxService->page(
                 MailSandboxFilters::PAGE_SIZE,
@@ -145,7 +167,7 @@ class MailSandboxController extends AbstractController
     }
 
     /**
-     * `POST /test-tools/mail-sandbox/magic-links` — the one exception the
+     * `POST /test-tools/mail-sandbox/magic-links` — the category exception the
      * capture admits: let the sign-in e-mail out, or capture it like
      * everything else.
      *
@@ -166,6 +188,43 @@ class MailSandboxController extends AbstractController
             (string) $request->getBody('deliver_magic_links', '0') === '1',
             AuthSession::getUserAccountId()
         );
+
+        return $this->redirect('/test-tools/mail-sandbox');
+    }
+
+    /**
+     * `POST /test-tools/mail-sandbox/recipients` — the dialog's
+     * « Enregistrer »: the whole list, as one decision.
+     *
+     * Validated and decided in MailSandboxService, never here; this only
+     * reads the request. A refused list is not saved at all and the page
+     * is rendered again with the dialog open on what was submitted, so the
+     * operator corrects one line instead of retyping the list.
+     *
+     * @param array<string, string> $params
+     */
+    public function saveRecipients(Request $request, array $params): Response
+    {
+        if (($guard = $this->guardCsrf($request, '/test-tools/mail-sandbox')) !== null) {
+            return $guard;
+        }
+
+        $submitted = $request->getBody('recipients', []);
+        if (!is_array($submitted)) {
+            $submitted = [$submitted];
+        }
+
+        $errors = $this->sandboxService->saveAllowedRecipients($submitted, AuthSession::getUserAccountId());
+        if ($errors !== []) {
+            $draft = array_values(array_filter(
+                array_map(static fn(mixed $value): string => is_string($value) ? trim($value) : '', $submitted),
+                static fn(string $value): bool => $value !== ''
+            ));
+
+            return $this->renderIndex($request, $draft, $errors)->setStatusCode(422);
+        }
+
+        FlashMessage::set('success', 'Liste des destinataires autorisés enregistrée.');
 
         return $this->redirect('/test-tools/mail-sandbox');
     }

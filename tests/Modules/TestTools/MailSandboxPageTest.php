@@ -19,6 +19,7 @@ use Core\View\TwigFactory;
 use Modules\TestTools\Controller\MailSandboxController;
 use Modules\TestTools\Repository\CapturedEmailRepository;
 use Modules\TestTools\Service\MailSandboxFilters;
+use Modules\TestTools\Repository\AllowedRecipientRepository;
 use Modules\TestTools\Service\MailSandboxService;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -88,7 +89,8 @@ class MailSandboxPageTest extends TestCase
             $this->repository,
             $settingService,
             $this->fileStorage,
-            new JournalService(new JournalRepository($this->pdo))
+            new JournalService(new JournalRepository($this->pdo)),
+            new AllowedRecipientRepository($this->pdo, $encryption)
         );
 
         $root = dirname(__DIR__, 3);
@@ -343,31 +345,49 @@ class MailSandboxPageTest extends TestCase
         $this->assertStringContainsString('Activez la capture', $body);
     }
 
-    public function testTheArmedStateWarnsAboutMagicLinks(): void
+    public function testTheArmedStateSaysOnlyAllowedMailLeaves(): void
     {
         $this->sandboxService->setArmed(true, 1);
 
         $body = $this->list();
 
-        $this->assertStringContainsString('Les liens de connexion arrivent désormais sur cette page', $body);
-        $this->assertStringContainsString('passkey', $body);
+        $this->assertStringContainsString('Capture active — seuls les e-mails autorisés sont envoyés.', $body);
+        $this->assertStringContainsString('Les autres messages sont enregistrés ici sans être envoyés.', $body);
     }
 
-    public function testTheDisarmedStateCarriesNoWarning(): void
+    public function testTheDisarmedStateSaysMailLeavesNormally(): void
     {
         $body = $this->list();
 
-        $this->assertStringNotContainsString('Les liens de connexion arrivent désormais sur cette page', $body);
+        $this->assertStringContainsString('Capture inactive — les e-mails partent normalement.', $body);
+        $this->assertStringNotContainsString('Capture active', $body);
     }
 
     /**
-     * The exemption only means anything once the capture is armed, so the
-     * checkbox exists only then — a control that changes nothing is worse
-     * than no control at all.
+     * With the links captured, the operator is told how to still sign in
+     * — and that an allowed address is the one way a link still arrives.
      */
-    public function testTheExemptionCheckboxAppearsOnlyWhenArmed(): void
+    public function testCapturedSignInLinksSayHowToStillSignIn(): void
     {
-        $this->assertStringNotContainsString('deliver_magic_links', $this->list());
+        $this->sandboxService->setArmed(true, 1);
+
+        $body = $this->list();
+
+        $this->assertStringContainsString('Ils sont capturés, sauf vers une adresse autorisée', $body);
+        $this->assertStringContainsString('passkey', $body);
+        $this->assertStringNotContainsString('Les liens de connexion continuent de partir', $body);
+    }
+
+    /**
+     * Issue #1702: the setting is shown whether or not the capture is
+     * armed, so the operator can prepare it first — and the card says
+     * plainly when it changes nothing.
+     */
+    public function testTheExemptionCheckboxIsAlwaysThereAndSaysWhenItHasNoEffect(): void
+    {
+        $disarmed = $this->list();
+        $this->assertStringContainsString('name="deliver_magic_links"', $disarmed);
+        $this->assertStringContainsString('Sans effet tant que la capture est inactive.', $disarmed);
 
         $this->sandboxService->setArmed(true, 1);
 
@@ -375,20 +395,108 @@ class MailSandboxPageTest extends TestCase
         $this->assertStringContainsString('name="deliver_magic_links"', $armed);
         $this->assertStringContainsString('/test-tools/mail-sandbox/magic-links', $armed);
         $this->assertStringContainsString('Laisser partir les liens de connexion', $armed);
+        $this->assertStringNotContainsString('Sans effet tant que la capture est inactive.', $armed);
     }
 
-    public function testTheCheckboxIsTickedAndTheWarningReversedWhenSignInLinksGoOut(): void
+    public function testTheCheckboxIsTickedAndTheTextReversedWhenSignInLinksGoOut(): void
     {
         $this->sandboxService->setArmed(true, 1);
         $this->sandboxService->setMagicLinksDelivered(true, 1);
 
         $body = $this->list();
 
-        $this->assertStringContainsString('checked', $body);
+        $this->assertMatchesRegularExpression('/name="deliver_magic_links"\s+checked/', $body);
         $this->assertStringContainsString('Les liens de connexion continuent de partir', $body);
-        // The lock-yourself-out warning is the OTHER state's, and showing
-        // both at once would be worse than showing neither.
-        $this->assertStringNotContainsString('Les liens de connexion arrivent désormais sur cette page', $body);
+        $this->assertStringContainsString('même vers une adresse hors liste', $body);
+        $this->assertStringNotContainsString('Ils sont capturés, sauf vers une adresse autorisée', $body);
+    }
+
+    // ── Destinataires autorisés (issue #1702) ───────────────────────────
+
+    /**
+     * @return array<string, array{list<string>, string}>
+     */
+    public static function recipientCounts(): array
+    {
+        return [
+            'none' => [[], '0 adresse\s+autorisée\b'],
+            'one' => [['chef@exemple.be'], '1 adresse\s+autorisée\b'],
+            'several' => [['a@exemple.be', 'b@exemple.be'], '2 adresses\s+autorisées'],
+        ];
+    }
+
+    /**
+     * @param list<string> $addresses
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('recipientCounts')]
+    public function testTheCardCountsTheAllowedRecipients(array $addresses, string $expected): void
+    {
+        $this->sandboxService->saveAllowedRecipients($addresses, 1);
+
+        $this->assertMatchesRegularExpression('/' . $expected . '/u', $this->list());
+    }
+
+    public function testTheCardOpensTheDialogAndTheDialogListsTheSavedAddresses(): void
+    {
+        $this->sandboxService->saveAllowedRecipients(['chef@exemple.be'], 1);
+
+        $body = $this->list();
+
+        $this->assertStringContainsString('data-bs-target="#sandbox-recipients-dialog"', $body);
+        $this->assertStringContainsString('Gérer la liste', $body);
+        $this->assertStringContainsString('aria-labelledby="sandbox-recipients-dialog-title"', $body);
+        $this->assertStringContainsString('action="/test-tools/mail-sandbox/recipients"', $body);
+        $this->assertStringContainsString('name="_csrf_token"', $body);
+        $this->assertStringContainsString('<input type="hidden" name="recipients[]" value="chef@exemple.be">', $body);
+        $this->assertStringContainsString('aria-label="Retirer chef@exemple.be"', $body);
+        $this->assertStringContainsString('data-saved-recipients="[&quot;chef@exemple.be&quot;]"', $body);
+        $this->assertStringContainsString('form="sandbox-recipients-form"', $body);
+        $this->assertStringNotContainsString('data-open-on-load', $body);
+    }
+
+    /**
+     * One row that no longer decrypts must not take the page down with it:
+     * the switch and the sign-in-link setting are on it, and so is the one
+     * way to replace the damaged list.
+     */
+    public function testThePageStillOpensWhenTheListCannotBeRead(): void
+    {
+        $this->pdo->exec(
+            "INSERT INTO mail_capture_allowed_recipients (address, address_blind_index) VALUES ('abîmé', 'index')"
+        );
+
+        $body = $this->list();
+
+        $this->assertStringContainsString('Capture inactive — les e-mails partent normalement.', $body);
+        $this->assertStringContainsString('name="deliver_magic_links"', $body);
+        $this->assertStringContainsString('La liste enregistrée ne peut pas être affichée', $body);
+        $this->assertStringContainsString('Elle reste appliquée telle quelle', $body);
+        $this->assertStringContainsString('Enregistrer remplace entièrement la liste', $body);
+        $this->assertStringNotContainsString('id="sandbox-recipient-count"', $body);
+        // Its addresses still go out, so « aucun e-mail ne part » would be false.
+        $this->assertMatchesRegularExpression('/class="[^"]*\bd-none\b[^"]*"\s+id="sandbox-recipient-empty"/', $body);
+        $this->assertStringContainsString('data-list-unreadable', $body);
+    }
+
+    public function testAnEmptyListSaysWhatThatMeans(): void
+    {
+        $body = $this->list();
+
+        $this->assertStringContainsString('Aucune adresse autorisée', $body);
+        $this->assertStringContainsString('data-saved-recipients="[]"', $body);
+        $this->assertDoesNotMatchRegularExpression('/\bd-none\b[^"]*"\s+id="sandbox-recipient-empty"/', $body);
+        $this->assertStringNotContainsString('data-list-unreadable', $body);
+    }
+
+    public function testTheListIsSaidToApplyOnlyWhileTheCaptureIsActive(): void
+    {
+        $this->assertStringContainsString(
+            "La liste ne s'applique que lorsque la capture est active.",
+            $this->list()
+        );
+
+        $this->sandboxService->setArmed(true, 1);
+        $this->assertStringNotContainsString("La liste ne s'applique", $this->list());
     }
 
     /**

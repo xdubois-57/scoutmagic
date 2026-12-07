@@ -12,7 +12,7 @@
     "require": {
         "php": "^8.4",
         "twig/twig": "^3.0",
-        "phpmailer/phpmailer": "^7.1",
+        "phpmailer/phpmailer": "^7.3",
         "smalot/pdfparser": "^2.12",
         "dompdf/dompdf": "^3.1",
         "endroid/qr-code": "^6.1",

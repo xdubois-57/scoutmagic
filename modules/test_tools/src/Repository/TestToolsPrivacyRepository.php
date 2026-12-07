@@ -18,17 +18,60 @@ use Core\Security\EncryptionService;
  * {@see CapturedEmailRepository}), and the stored files of each — the raw
  * message, its bodies, its attachments. A copy (`cc`) is encrypted with no
  * index: not searchable.
+ *
+ * And the allowed recipients (issue #1702): an address on that list is
+ * the person's own, matched by its own blind-index purpose
+ * ({@see AllowedRecipientRepository::BLIND_INDEX_PURPOSE}).
  */
 class TestToolsPrivacyRepository
 {
     /** The blind-index purpose of `captured_emails.recipient_blind_index`. */
     public const RECIPIENT_PURPOSE = 'email';
 
+    /** The encryption context of `mail_capture_allowed_recipients.address`. */
+    private const ALLOWED_ADDRESS_PURPOSE = 'mail_capture_allowed_recipients.address';
+
     private PrivacyRows $rows;
 
     public function __construct(\PDO $pdo, EncryptionService $encryption)
     {
         $this->rows = new PrivacyRows($pdo, $encryption);
+    }
+
+    /**
+     * The person's addresses on the sandbox's allowed-recipient list.
+     *
+     * @param list<string> $indexes Blind indexes under
+     *     AllowedRecipientRepository::BLIND_INDEX_PURPOSE.
+     * @return list<array{id: int, address: string, created_at: string}>
+     */
+    public function allowedRecipientsFor(array $indexes): array
+    {
+        $rows = $this->rows->fetchAll(
+            'SELECT id, address, created_at FROM mail_capture_allowed_recipients
+              WHERE address_blind_index IN ({in}) ORDER BY id',
+            $indexes
+        );
+
+        return array_map(
+            fn(array $row): array => [
+                'id' => (int) $row['id'],
+                // Tolerant: a row that no longer decrypts is still the person's
+                // (its index matched), and must not block their copy or erasure.
+                'address' => $this->rows->decrypt($row['address'], self::ALLOWED_ADDRESS_PURPOSE)
+                    ?? PrivacyRows::UNREADABLE,
+                'created_at' => (string) $row['created_at'],
+            ],
+            $rows
+        );
+    }
+
+    /**
+     * @param list<int> $ids
+     */
+    public function deleteAllowedRecipients(array $ids): int
+    {
+        return $this->rows->execute('DELETE FROM mail_capture_allowed_recipients WHERE id IN ({in})', $ids);
     }
 
     /**
