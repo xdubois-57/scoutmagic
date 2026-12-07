@@ -247,31 +247,40 @@ class SettingRepository
     }
 
     /**
-     * Resets every setting's value back to its declared default — module
-     * spec "Paramètres par défaut" (Core\Maintenance\Task\
-     * ResetSettingsHandler). A single UPDATE covering every row (core and
-     * every module), not filtered by editable — internal bookkeeping
-     * settings (e.g. cron_last_run) tolerate their default value fine, and
-     * the spec doesn't carve out an exception for them.
+     * Resets every EDITABLE setting's value back to its declared default —
+     * « Paramètres par défaut » (Core\Maintenance\Task\
+     * ResetSettingsHandler). A single UPDATE covering the editable rows of
+     * the core and of every module.
      *
-     * Except the core settings the caller names in $keepCoreKeys: a record
-     * of something that happened (a review confirmed, its author) is not a
-     * configuration, and its default is « it never happened ». Which keys
-     * those are is the caller's knowledge, not this repository's.
+     * **An internal setting (`editable = 0`) is never touched** (chantier
+     * RGPD, IT-12). Nobody typed its value on the Réglages page, so there
+     * is nothing of an administrator's to undo — it is state the site
+     * keeps for itself, and its default is not « as configured » but « as
+     * if it had never happened »: the public scout year back to 0, a
+     * one-time migration's marker back to « not done » (which would run it
+     * again over the unit's data), the policy version in force, a token's
+     * hash. Internal bookkeeping such as `cron_last_run` used to be reset
+     * on the reasoning that it tolerates its default; the others do not,
+     * and none is configuration.
+     *
+     * The core settings the caller names in $keepCoreKeys are kept too,
+     * editable or not: a record of something that happened (a review
+     * confirmed, its author) is not a configuration, and which keys those
+     * are is the caller's knowledge, not this repository's.
      *
      * @param list<string> $keepCoreKeys
      */
     public function resetAllToDefaults(array $keepCoreKeys = []): void
     {
         if ($keepCoreKeys === []) {
-            $this->pdo->exec('UPDATE settings SET setting_value = default_value');
+            $this->pdo->exec('UPDATE settings SET setting_value = default_value WHERE editable = 1');
 
             return;
         }
         $placeholders = implode(', ', array_fill(0, count($keepCoreKeys), '?'));
         $this->pdo->prepare(
             'UPDATE settings SET setting_value = default_value '
-                . "WHERE NOT (module_id IS NULL AND setting_key IN ({$placeholders}))"
+                . "WHERE editable = 1 AND NOT (module_id IS NULL AND setting_key IN ({$placeholders}))"
         )->execute($keepCoreKeys);
     }
 

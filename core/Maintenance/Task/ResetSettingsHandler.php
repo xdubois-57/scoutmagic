@@ -22,11 +22,13 @@ use Core\Storage\Location\DeclaredStorageDirectories;
 /**
  * Background "Paramètres par défaut" reset — scheduled by
  * Core\Http\Controller\MaintenanceController::resetSettings() after its own
- * server-side keyword confirmation check. Resets every Core\Config\
+ * server-side keyword confirmation check. Resets every editable Core\Config\
  * SettingService-registered setting (core and every module) back to its
  * declared default (Core\Config\SettingRepository::resetAllToDefaults()),
- * but the records of KEPT_ON_RESET — never touches accounts, members,
- * editable content, uploaded files, or any module's own data tables.
+ * but the records of KEPT_ON_RESET — never an internal setting (registered
+ * `editable` false: the public scout year, a migration's marker, the policy
+ * version in force…), and never accounts, members, editable content,
+ * uploaded files, or any module's own data tables.
  */
 class ResetSettingsHandler implements TaskHandlerInterface
 {

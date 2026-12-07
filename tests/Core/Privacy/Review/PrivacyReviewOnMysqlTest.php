@@ -355,7 +355,11 @@ final class PrivacyReviewOnMysqlTest extends TestCase
         );
 
         $this->settings->resetAllToDefaults();
-        $this->assertNull($this->review()->lastReview(), 'Without the list, a reset takes everything — as before.');
+        $this->assertSame(
+            2026,
+            $this->review()->lastReview()?->year,
+            'Without the list too: the records are internal settings, which no reset touches (IT-12).'
+        );
     }
 
     // ── The attention points ───────────────────────────────────────────

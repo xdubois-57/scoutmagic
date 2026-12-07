@@ -21,7 +21,10 @@ actions demandent le rôle d'administrateur du site.
 
 Remet tous les réglages (généraux et modules) à leurs valeurs
 d'origine. Les comptes, les membres, les contenus et les fichiers ne
-sont pas touchés, ni la trace de la dernière revue RGPD. Confirmation : tapez REINITIALISER. Une nouvelle connexion
+sont pas touchés, ni la trace de la dernière revue RGPD. Les réglages
+que le site tient lui-même, ceux que la page Paramètres ne permet pas
+de modifier (l'année scoute en cours, la version de la politique RGPD
+en vigueur, par exemple), gardent aussi leur valeur. Confirmation : tapez REINITIALISER. Une nouvelle connexion
 sera demandée.
 
 Restaurer une sauvegarde n'est pas réinitialiser : cela se fait dans
