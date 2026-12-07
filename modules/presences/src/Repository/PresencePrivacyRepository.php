@@ -72,20 +72,25 @@ class PresencePrivacyRepository
      */
     public function familyNotesOf(array $memberIds): array
     {
-        return array_map(fn(array $row): array => [
-            'event_id' => (int) $row['calendar_event_id'],
-            'excused' => (bool) $row['excused'],
-            'excused_at' => $row['excused_at'] !== null ? (string) $row['excused_at'] : null,
-            'comment' => $row['comment_encrypted'] !== null
-                ? ($this->rows->decrypt($row['comment_encrypted'], FamilyNoteRepository::COMMENT_CONTEXT)
-                    ?? PrivacyRows::UNREADABLE)
-                : null,
-            'comment_at' => $row['comment_at'] !== null ? (string) $row['comment_at'] : null,
-        ], $this->rows->fetchAll(
+        $rows = $this->rows->fetchAll(
             'SELECT calendar_event_id, excused, excused_at, comment_encrypted, comment_at
              FROM presences_family_notes WHERE member_id IN ({in}) ORDER BY created_at, id',
             $memberIds
-        ));
+        );
+
+        return array_map(
+            fn(array $row): array => [
+                'event_id' => (int) $row['calendar_event_id'],
+                'excused' => (bool) $row['excused'],
+                'excused_at' => $row['excused_at'] !== null ? (string) $row['excused_at'] : null,
+                'comment' => $row['comment_encrypted'] !== null
+                    ? ($this->rows->decrypt($row['comment_encrypted'], FamilyNoteRepository::COMMENT_CONTEXT)
+                        ?? PrivacyRows::UNREADABLE)
+                    : null,
+                'comment_at' => $row['comment_at'] !== null ? (string) $row['comment_at'] : null,
+            ],
+            $rows
+        );
     }
 
     /**

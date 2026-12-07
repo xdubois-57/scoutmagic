@@ -74,23 +74,29 @@ final class PresencesPersonalDataProvider implements PersonalDataProvider
             ),
             new PersonalDataBlock(
                 'Absences signalées par la famille',
-                array_map(static fn(array $row): array => [
-                    'Réunion (numéro dans l\'agenda)' => $row['event_id'],
-                    'Excusé par la famille' => $row['excused'] ? 'oui' : 'non',
-                    'Excusé le' => $row['excused_at'] ?? '',
-                    'Mot pour le staff' => $row['comment'] ?? '',
-                    'Écrit le' => $row['comment_at'] ?? '',
-                ], $this->repository->familyNotesOf($subject->memberIds()))
+                array_map(
+                    static fn(array $row): array => [
+                        'Réunion (numéro dans l\'agenda)' => $row['event_id'],
+                        'Excusé par la famille' => $row['excused'] ? 'oui' : 'non',
+                        'Excusé le' => $row['excused_at'] ?? '',
+                        'Mot pour le staff' => $row['comment'] ?? '',
+                        'Écrit le' => $row['comment_at'] ?? '',
+                    ],
+                    $this->repository->familyNotesOf($subject->memberIds())
+                )
             ),
             new PersonalDataBlock(
                 'Absences signalées depuis ce compte',
-                array_map(static fn(array $row): array => [
-                    'Réunion (numéro dans l\'agenda)' => $row['event_id'],
-                    'Animé (numéro de membre)' => $row['member_id'],
-                    'Excusé par ce compte le' => $row['excused_at'] ?? '',
-                    'Mot écrit par ce compte' => $row['comment'] ?? '',
-                    'Écrit le' => $row['comment_at'] ?? '',
-                ], $this->repository->familyNotesWrittenBy($subject->userAccountIds())),
+                array_map(
+                    static fn(array $row): array => [
+                        'Réunion (numéro dans l\'agenda)' => $row['event_id'],
+                        'Animé (numéro de membre)' => $row['member_id'],
+                        'Excusé par ce compte le' => $row['excused_at'] ?? '',
+                        'Mot écrit par ce compte' => $row['comment'] ?? '',
+                        'Écrit le' => $row['comment_at'] ?? '',
+                    ],
+                    $this->repository->familyNotesWrittenBy($subject->userAccountIds())
+                ),
                 'Ce que ce compte a dit au staff au sujet d\'un animé : chaque partie n\'apparaît que si ce compte '
                     . 'en est l\'auteur.'
             ),

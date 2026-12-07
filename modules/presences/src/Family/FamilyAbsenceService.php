@@ -172,9 +172,12 @@ class FamilyAbsenceService
             }
         }
 
-        usort($meetings, static fn(FamilyMeeting $a, FamilyMeeting $b): int
-            => [$a->window->start, $a->event->id, $a->child->displayName()]
-                <=> [$b->window->start, $b->event->id, $b->child->displayName()]);
+        usort(
+            $meetings,
+            static fn(FamilyMeeting $a, FamilyMeeting $b): int
+                => [$a->window->start, $a->event->id, $a->child->displayName()]
+                    <=> [$b->window->start, $b->event->id, $b->child->displayName()]
+        );
 
         return $meetings;
     }
