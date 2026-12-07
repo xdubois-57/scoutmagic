@@ -36,6 +36,27 @@
 
 {% if refused and not refused.in_form %}
 <div class="alert alert-danger rgpd-register-refused" role="alert">{{ refused.error }}</div>
+{# No form can take the text back: it is shown once, read-only, so that it can be copied. #}
+{% set typed = refused.values|filter(value => value|trim != '') %}
+{% if refused.form == 'complement' and typed is not empty %}
+<div class="card mb-4" id="rgpd-register-typed-text">
+    <div class="card-body">
+        <h2 class="h6 mb-2">Ce que vous aviez saisi</h2>
+        <p class="small text-body-secondary">
+            Rien n'a été enregistré. Copiez ce texte si vous voulez le garder : il disparaît dès que vous quittez
+            cette page.
+        </p>
+        <dl class="mb-0">
+            {% for key, label in complement_fields %}
+                {% if typed[key] is defined %}
+                    <dt>{{ label }}</dt>
+                    <dd>{{ typed[key]|nl2br }}</dd>
+                {% endif %}
+            {% endfor %}
+        </dl>
+    </div>
+</div>
+{% endif %}
 {% endif %}
 
 {% if not register.isComplete %}

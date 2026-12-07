@@ -283,7 +283,7 @@ final class PrivacyRegisterControllerOnMysqlTest extends TestCase
         $this->assertSame(['xlsx', 'pdf'], $formats);
     }
 
-    public function testAComplementToAProcessingNoLongerDeclaredSaysWhyAboveTheRegister(): void
+    public function testAComplementToAProcessingNoLongerDeclaredSaysWhyAndShowsTheTextToCopy(): void
     {
         $response = $this->controller->saveComplement($this->form('/config/rgpd/registre/complement', [
             'processing' => 'asleep/bookings',
@@ -294,7 +294,9 @@ final class PrivacyRegisterControllerOnMysqlTest extends TestCase
         $this->assertSame(422, $response->getStatusCode());
         $this->assertSame(1, substr_count($body, 'rgpd-register-refused'));
         $this->assertStringContainsString('n\'est plus déclaré par le site', html_entity_decode($body, ENT_QUOTES));
-        $this->assertStringNotContainsString('Jeanne', $body, 'No form shows it, so nothing repeats it.');
+        $this->assertSame(1, substr_count($body, 'Jeanne'), 'No form can take it back: shown once, to be copied.');
+        $this->assertStringContainsString('rgpd-register-typed-text', $body);
+        $this->assertStringNotContainsString('Jeanne', serialize($_SESSION));
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_register_complements')->fetchColumn());
     }
 
