@@ -321,11 +321,12 @@ class FamilyAbsenceService
             $action,
             $comment !== null ? 'Mot de la famille enregistré' : 'Mot de la famille supprimé'
         );
-        $this->tellStaffIfLate($meeting, $scoutYearId, $accountId, match (true) {
+        $change = match (true) {
             $comment === null => FamilyChangeNotifier::DELETED_COMMENT,
             $before?->comment === null => FamilyChangeNotifier::NEW_COMMENT,
             default => FamilyChangeNotifier::CHANGED_COMMENT,
-        }, $now);
+        };
+        $this->tellStaffIfLate($meeting, $scoutYearId, $accountId, $change, $now);
 
         return new FamilyChangeResult(FamilyChangeResult::ACCEPTED, $meeting, $this->noteOf($meeting), true);
     }
