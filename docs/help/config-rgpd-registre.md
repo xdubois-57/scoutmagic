@@ -9,7 +9,7 @@ question: Où trouver le registre des traitements RGPD de l'unité ?
 question: Comment ajouter au registre un fichier papier ou un dossier partagé ?
 question: Comment exporter le registre RGPD en Excel ou en PDF ?
 paths: /config/rgpd/registre
-related: config-rgpd, donnees-personnelles
+related: config-rgpd, config-rgpd-revue, donnees-personnelles
 ---
 
 Le RGPD demande à l'unité de tenir un registre de ce qu'elle fait de

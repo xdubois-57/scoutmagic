@@ -1,0 +1,104 @@
+{% extends "base.html.twig" %}
+
+{#
+  Configuration › RGPD › Revue (chantier RGPD #1672, IT-09) — the date of
+  the last review of the register and of the policy, what changed in the
+  register since that the policy may have to follow, and the explicit
+  confirmation. Nothing on this page changes the register or the policy:
+  it points to them, and records that somebody looked.
+#}
+
+{% block title %}Revue du registre et de la politique RGPD — {{ site_name }}{% endblock %}
+
+{% block content %}
+{% include 'partials/page_header.html.twig' with { title: 'Configuration RGPD' } only %}
+
+{% include 'config/rgpd/_nav.html.twig' %}
+
+<p>
+    Une fois par an, l'unité relit son <a href="/config/rgpd/registre">registre des activités de traitement</a>
+    et sa <a href="/config/rgpd">politique de protection des données</a>, vérifie qu'ils décrivent encore ce
+    qu'elle fait réellement, et les met à jour si nécessaire. Le site ne modifie ni ne publie jamais la politique
+    lui-même, et n'envoie aucun e-mail.
+</p>
+
+<div class="card mb-4" id="rgpd-review-state">
+    <div class="card-body">
+        <h2 class="h6 mb-3">Dernière revue</h2>
+        {% if last_review %}
+            <p class="mb-2">
+                Revue {{ last_review.year }} confirmée
+                {% if last_review.confirmedAt %}le {{ last_review.confirmedAt|french_date }} à {{ last_review.confirmedAt|time_fr }}{% endif %}
+                par {{ last_review_author }}.
+            </p>
+        {% else %}
+            <p class="mb-2">Aucune revue n'a encore été confirmée dans le site.</p>
+        {% endif %}
+        {% if due %}
+            <p class="mb-2"><span class="badge text-bg-warning">Revue {{ due_year }} à faire</span></p>
+        {% else %}
+            <p class="mb-2"><span class="badge text-bg-success">À jour</span></p>
+        {% endif %}
+        <p class="small text-body-secondary mb-0">
+            La revue est demandée chaque année à partir de {{ review_month }} : un point d'attention reste affiché
+            jusqu'à sa confirmation. Le mois se règle dans <a href="/config/settings">Paramètres</a>
+            (« Mois de la revue RGPD annuelle »).
+        </p>
+    </div>
+</div>
+
+<div class="card mb-4" id="rgpd-review-changes">
+    <div class="card-body">
+        <h2 class="h6 mb-3">Changements du registre depuis la dernière revue</h2>
+        {% if changes is empty and changes_unnamed == 0 %}
+            <p class="mb-0">
+                Aucun changement de finalité, de données, de destinataire, de transfert, de durée ou de base légale
+                n'a été enregistré au registre depuis la dernière revue.
+            </p>
+        {% else %}
+            <p>
+                Ces traitements ont changé sur un point que la politique publiée peut devoir dire. Elle ne reprend pas
+                d'elle-même ce que l'unité écrit au registre : vérifiez-la, et modifiez-la au besoin dans
+                <a href="/config/rgpd">Politique</a>.
+            </p>
+            <ul class="mb-0">
+                {% for change in changes %}
+                    <li>
+                        {% if change.anchor %}<a href="/config/rgpd/registre#{{ change.anchor }}">{{ change.label }}</a>{% else %}{{ change.label }}{% endif %}
+                        — {{ change.changed }}
+                    </li>
+                {% endfor %}
+                {% if changes_unnamed > 0 %}
+                    <li>et d'autres changements que le site ne détaille pas</li>
+                {% endif %}
+            </ul>
+        {% endif %}
+    </div>
+</div>
+
+{% if policy_review_reason %}
+<div class="alert alert-info" role="status" id="rgpd-review-policy-facts">
+    <i class="bi bi-info-circle-fill me-2"></i>
+    Les faits que le site déclare ont aussi changé depuis l'enregistrement du texte de l'unité :
+    <a href="/config/rgpd">Politique</a> le signale et propose de le relire face à la notice remplie par le site.
+</div>
+{% endif %}
+
+<div class="card mb-4" id="rgpd-review-confirm">
+    <div class="card-body">
+        <h2 class="h6 mb-3">Confirmer la revue</h2>
+        <form method="post" action="/config/rgpd/revue/confirmer">
+            {{ csrf_field()|raw }}
+            <input type="hidden" name="changes_token" value="{{ changes_token }}">
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" name="reviewed" value="1" id="rgpd-review-reviewed" required>
+                <label class="form-check-label" for="rgpd-review-reviewed">Le registre des activités de traitement et la politique RGPD ont été revus et, si nécessaire, mis à jour.</label>
+            </div>
+            <button type="submit" class="btn btn-primary">Confirmer la revue</button>
+        </form>
+        <p class="small text-body-secondary mt-3 mb-0">
+            La confirmation garde sa date et le compte qui l'a faite, et efface la liste des changements ci-dessus.
+        </p>
+    </div>
+</div>
+{% endblock %}

@@ -10,6 +10,8 @@ namespace Core\Privacy\Register;
 
 use Core\Privacy\LegalBasis;
 use Core\Privacy\PrivacyOrchestrator;
+use Core\Privacy\Review\PrivacyReviewService;
+use Core\Privacy\Review\RegisterPolicyChanges;
 use Core\View\RgpdContentService;
 
 /**
@@ -31,6 +33,11 @@ use Core\View\RgpdContentService;
  * - **The register living in the site is the source of truth.** The Excel
  *   file and the PDF are readings of {@see register()} at a moment, and
  *   say so.
+ * - **A change the policy may have to follow** (IT-09) — purpose, data,
+ *   recipients, transfers, duration, legal basis, a processing of the
+ *   unit's deleted — is noted by {@see PrivacyReviewService} in the same
+ *   transaction as the write, so the review is asked for exactly when the
+ *   register changed.
  */
 class PrivacyRegisterService
 {
@@ -44,7 +51,8 @@ class PrivacyRegisterService
         private readonly PrivacyOrchestrator $privacy,
         private readonly RgpdContentService $notice,
         private readonly RegisterComplementRepository $complements,
-        private readonly UnitProcessingRepository $unitProcessings
+        private readonly UnitProcessingRepository $unitProcessings,
+        private readonly PrivacyReviewService $review
     ) {
     }
 
@@ -144,12 +152,17 @@ class PrivacyRegisterService
 
             if ($complement->isEmpty()) {
                 $this->complements->delete($complement->moduleId, $complement->processingKey);
-
-                return new RegisterChange($changed, null, false, true);
+                $change = new RegisterChange($changed, null, false, true);
+            } else {
+                $this->complements->save($complement, $at);
+                $change = new RegisterChange($changed);
             }
-            $this->complements->save($complement, $at);
+            $this->review->recordRegisterChange(
+                RegisterPolicyChanges::declaredReference($complement->moduleId, $complement->processingKey),
+                $change
+            );
 
-            return new RegisterChange($changed);
+            return $change;
         });
     }
 
@@ -179,14 +192,18 @@ class PrivacyRegisterService
         }
 
         if ($id === null) {
-            $newId = $this->unitProcessings->create($values, $basis, $at);
+            return $this->unitProcessings->atomically(function () use ($values, $basis, $at): RegisterChange {
+                $newId = $this->unitProcessings->create($values, $basis, $at);
+                $change = new RegisterChange(
+                    [...array_keys(array_filter($values, static fn (string $value): bool => $value !== '')),
+                        UnitProcessing::LEGAL_BASIS_FIELD],
+                    $newId,
+                    true
+                );
+                $this->review->recordRegisterChange(RegisterPolicyChanges::unitReference($newId), $change);
 
-            return new RegisterChange(
-                [...array_keys(array_filter($values, static fn (string $value): bool => $value !== '')),
-                    UnitProcessing::LEGAL_BASIS_FIELD],
-                $newId,
-                true
-            );
+                return $change;
+            });
         }
 
         // Read, compared and written under one lock, as a complement is.
@@ -209,15 +226,28 @@ class PrivacyRegisterService
                     'Ce traitement n\'existe plus : il a peut-être été supprimé entre-temps.'
                 );
             }
+            $change = new RegisterChange($changed, $id);
+            $this->review->recordRegisterChange(RegisterPolicyChanges::unitReference($id), $change);
 
-            return new RegisterChange($changed, $id);
+            return $change;
         });
     }
 
-    /** Whether there was such a processing to delete. */
+    /**
+     * Whether there was such a processing to delete. A processing gone is
+     * a purpose the policy may still describe: noted for the review in
+     * the deletion's transaction.
+     */
     public function deleteUnitProcessing(int $id): bool
     {
-        return $this->unitProcessings->delete($id);
+        return $this->unitProcessings->atomically(function () use ($id): bool {
+            if (!$this->unitProcessings->delete($id)) {
+                return false;
+            }
+            $this->review->recordRemoved($id);
+
+            return true;
+        });
     }
 
     /**

@@ -27,6 +27,7 @@ use Core\Privacy\Register\RegisterComplementRepository;
 use Core\Privacy\Register\RegisterInputException;
 use Core\Privacy\Register\UnitProcessing;
 use Core\Privacy\Register\UnitProcessingRepository;
+use Core\Privacy\Review\PrivacyReviewService;
 use Core\Scheduler\TaskContext;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
@@ -530,11 +531,14 @@ final class PrivacyRegisterOnMysqlTest extends TestCase
             }
         });
 
+        PrivacyReviewService::registerSettings($this->settings);
+
         return new PrivacyRegisterService(
             $context->privacy(),
             $notice,
             $complements ?? $this->complements,
-            $processings ?? $this->processings
+            $processings ?? $this->processings,
+            new PrivacyReviewService($this->settings)
         );
     }
 }

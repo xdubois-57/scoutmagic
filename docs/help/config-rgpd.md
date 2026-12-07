@@ -10,7 +10,7 @@ question: Comment revenir à la notice remplie par le site ?
 question: Comment faire personnaliser la politique RGPD par l'IA ?
 question: Où indiquer notre délégué à la protection des données ?
 paths: /config/rgpd
-related: config-rgpd-registre, donnees-personnelles, points-attention, reglages
+related: config-rgpd-registre, config-rgpd-revue, donnees-personnelles, points-attention, reglages
 ---
 
 La page publique « Protection des données » explique aux familles ce
