@@ -29,7 +29,9 @@ use PHPUnit\Framework\TestCase;
  *
  * A whole-table drop is deliberately checked the same way: `DROP TABLE`
  * on a table still declared is the same mistake, one order of magnitude
- * worse.
+ * worse. So is an index drop (#1713): it runs after the comparator has
+ * created every declared index, so naming one the schema still declares
+ * would drop it on every migration and recreate it on the next.
  *
  * **The declarations are gathered across every schema file, not just the
  * one beside the drop.** Migration applies the whole set as one: a module
@@ -55,6 +57,8 @@ class ExplicitDropsTargetRetiredColumnsTest extends TestCase
         $declared = [];
         /** @var array<string, string> $declaredBy */
         $declaredBy = [];
+        /** @var array<string, list<string>> $declaredIndexes */
+        $declaredIndexes = [];
         foreach ($schemaFiles as $schemaFile) {
             foreach ($parser->parseFile($schemaFile) as $table) {
                 $declared[$table->name] = array_map(
@@ -62,6 +66,10 @@ class ExplicitDropsTargetRetiredColumnsTest extends TestCase
                     $table->columns
                 );
                 $declaredBy[$table->name] = self::relative($schemaFile);
+                $declaredIndexes[$table->name] = array_map(
+                    static fn ($index): string => $index->name,
+                    $table->indexes
+                );
             }
         }
 
@@ -83,6 +91,15 @@ class ExplicitDropsTargetRetiredColumnsTest extends TestCase
                         $table,
                         $declared,
                         "{$where} drops the table `{$table}`, which {$owner} still declares."
+                    );
+                    continue;
+                }
+
+                if (isset($drop['index'])) {
+                    $this->assertNotContains(
+                        $drop['index'],
+                        $declaredIndexes[$table] ?? [],
+                        "{$where} drops the index `{$table}.{$drop['index']}`, which {$owner} still declares."
                     );
                     continue;
                 }

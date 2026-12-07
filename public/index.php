@@ -8492,6 +8492,22 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
         $shortUrlService,
         (string) ($settingService->get('base_url') ?: '')
     ));
+    // A parent's agenda gets « Prévenir d'une absence » under each meeting
+    // of a child's section (#1713, D13) — personal feed only, like the
+    // carpool line, through the same registry.
+    $calendarDescriptionEnrichers->register(new \Modules\Presences\Family\FamilyAbsenceAgendaEnricher(
+        new \Modules\Presences\Family\FamilyAbsenceService(
+            $memberService,
+            $sectionService,
+            $calendarSectionEventLookupForOthers,
+            $presenceFamilyNoteRepository,
+            \Modules\Presences\Family\FamilyAbsenceRules::fromSettings($settingService),
+            $journalService
+        ),
+        $calendarSectionEventLookupForOthers,
+        new \Modules\Presences\Service\EventLinkCodes($presenceEventLinkRepository, $shortUrlService),
+        (string) ($settingService->get('base_url') ?: '')
+    ));
     // The same pair the other way round: the calendar tells this module
     // that an evening is gone, so its states, its comments and its short
     // code go with it.
