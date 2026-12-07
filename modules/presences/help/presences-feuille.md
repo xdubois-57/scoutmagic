@@ -46,9 +46,8 @@ pointillé : il compte comme excusé tant que personne ne le pointe.
 
 **Votre pointage l'emporte toujours**, sans effacer l'excuse : si l'animé
 vient quand même, touchez « Présent », et la ligne rappelle qui l'avait
-excusé et quand. Si la famille retire son excuse, la ligne redevient
-« Non renseigné » — à moins que vous ayez déjà pointé l'animé : votre
-« Présent », « Excusé » ou « Absent » reste alors tel quel.
+excusé et quand. Si la famille retire son excuse, une ligne que vous
+n'avez pas pointée redevient « Non renseigné » ; votre pointage reste.
 
 Le mot de la famille s'affiche dans un cadre à part, avec son auteur et
 sa date. Seul le staff de la section le lit.
@@ -66,13 +65,11 @@ du Staff d'Unité, et de personne d'autre. Il s'enregistre tout seul.
 
 Si vous êtes abonné à votre agenda personnel du site, chaque évènement de
 votre section y porte une ligne « Prendre les présences » avec un lien
-court vers la feuille du jour. Vous n'avez donc rien à chercher le samedi
-après-midi.
+court vers la feuille du jour.
 
-Ce lien n'apparaît que dans **votre** agenda, et il est recalculé à chaque
-synchronisation : si vous quittez la section, il disparaît tout seul. Il
-ne protège rien par lui-même — c'est la page qui refuse quelqu'un qui
-n'anime pas la section — mais ne le faites pas circuler pour autant.
+Ce lien n'apparaît que dans **votre** agenda, et disparaît si vous quittez
+la section. Il ne protège rien par lui-même — c'est la page qui refuse
+quelqu'un qui n'anime pas la section — mais ne le faites pas circuler.
 
 ## L'année scoute affichée
 
