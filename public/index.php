@@ -8525,8 +8525,7 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
                 $presenceFamilyAbsenceService,
                 $calendarSectionEventLookupForOthers,
                 $sectionService,
-                $userAccountRepo,
-                $moduleHooks->getOptional(\Core\Module\SectionResponsableProvider::class)
+                $userAccountRepo
             ),
             $scoutYearResolver
         )

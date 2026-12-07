@@ -173,10 +173,12 @@ final class FamilyAbsencePageServiceTest extends TestCase
         self::assertTrue($row->excuseLocked);
         self::assertNull($row->hint);
         self::assertSame(
-            'Trop tard pour excuser en ligne (délai : 11/12/2026 à 14:00). Prévenez le staff : meute@example.org · '
-            . FamilyAbsenceFixture::MOBILE . '.',
+            'Trop tard pour excuser en ligne (délai : 11/12/2026 à 14:00). Prévenez le staff : meute@example.org.',
             $row->warning
         );
+        // Akela leads the Louveteaux and has a GSM: a leader's personal
+        // number is never shown to the families.
+        self::assertStringNotContainsString(FamilyAbsenceFixture::MOBILE, (string) $row->warning);
     }
 
     public function testASectionWithoutContactsStillSaysToTellTheStaff(): void

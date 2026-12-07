@@ -9,7 +9,6 @@ declare(strict_types=1);
 namespace Modules\Presences\Family;
 
 use Core\Member\SectionService;
-use Core\Module\SectionResponsableProvider;
 use Core\Security\UserAccountRepository;
 use Core\Service\TextNormalizerService;
 use Core\View\DateFilterExtension;
@@ -45,15 +44,14 @@ class FamilyAbsencePageService
     /** @var array<int, array<string, mixed>> section rows, keyed by id */
     private array $sectionRows = [];
 
-    /** @var array<int, string> « e-mail · téléphone », keyed by section id */
+    /** @var array<int, string> the section's e-mail, keyed by section id */
     private array $contacts = [];
 
     public function __construct(
         private FamilyAbsenceService $absences,
         private SectionEventLookupInterface $sectionEvents,
         private SectionService $sections,
-        private UserAccountRepository $accounts,
-        private ?SectionResponsableProvider $responsables = null
+        private UserAccountRepository $accounts
     ) {
     }
 
@@ -342,7 +340,7 @@ class FamilyAbsencePageService
             return ['Le délai pour excuser est passé ; vous pouvez encore retirer l\'excuse jusqu\'au début '
                 . 'de la réunion.', null];
         }
-        $contact = $this->staffContact($meeting->event->sectionId, $scoutYearId);
+        $contact = $this->staffContact($meeting->event->sectionId);
 
         return [null, 'Trop tard pour excuser en ligne (délai : ' . $deadline . '). '
             . ($contact !== '' ? 'Prévenez le staff : ' . $contact . '.' : 'Prévenez le staff de la section.')];
@@ -417,23 +415,15 @@ class FamilyAbsencePageService
     }
 
     /**
-     * D5: « Prévenez le staff : {e-mail et téléphone de la section} ». The
-     * e-mail is the section's own (Configuration › Correspondances Desk);
-     * a section has no telephone of its own, so the number is its
-     * responsable's — the person the site already names as answering for
-     * the section — when the trombinoscope module designates one.
+     * D5: « Prévenez le staff : {contact de la section} ». Only the
+     * section's own e-mail (Configuration › Correspondances Desk): a
+     * section has no telephone of its own, and the maintainer chose not to
+     * show a leader's personal number to the families instead.
      */
-    private function staffContact(int $sectionId, int $scoutYearId): string
+    private function staffContact(int $sectionId): string
     {
         if (!isset($this->contacts[$sectionId])) {
-            $email = trim((string) ($this->sectionRow($sectionId)['email'] ?? ''));
-            $responsable = $this->responsables?->getResponsable($sectionId, $scoutYearId);
-            $phone = trim((string) ($responsable->mobile ?? ''));
-            if ($phone === '') {
-                $phone = trim((string) ($responsable->phone ?? ''));
-            }
-            $this->contacts[$sectionId] = implode(' · ', array_filter([$email, $phone], static fn(string $part)
-                => $part !== ''));
+            $this->contacts[$sectionId] = trim((string) ($this->sectionRow($sectionId)['email'] ?? ''));
         }
 
         return $this->contacts[$sectionId];

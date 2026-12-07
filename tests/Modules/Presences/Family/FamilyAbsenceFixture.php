@@ -9,10 +9,8 @@ use Core\Database\Connection;
 use Core\Import\MemberYearRepository;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
-use Core\Member\MemberProfile;
 use Core\Member\MemberService;
 use Core\Member\Repository\MemberProfileRepository;
-use Core\Module\SectionResponsableProvider;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
 use Modules\Presences\Family\FamilyAbsencePageService;
@@ -129,40 +127,14 @@ final class FamilyAbsenceFixture
         );
     }
 
-    /**
-     * The page service as the composition root builds it, with the
-     * trombinoscope's responsable hook answering Akela for the Louveteaux.
-     */
+    /** The page service as the composition root builds it. */
     public function pageService(?FamilyAbsenceService $absences = null): FamilyAbsencePageService
     {
-        $sections = PresencesTestHelper::sectionService($this->pdo, $this->encryption);
-        $akela = $sections->hydrateMemberProfile($this->akelaYear);
-        $louveteaux = $this->louveteaux;
-        $responsables = new class ($akela, $louveteaux) implements SectionResponsableProvider {
-            public function __construct(private ?MemberProfile $akela, private int $louveteaux)
-            {
-            }
-
-            public function getResponsable(int $sectionId, int $scoutYearId): ?MemberProfile
-            {
-                return $sectionId === $this->louveteaux ? $this->akela : null;
-            }
-
-            public function getResponsables(array $sectionIds, int $scoutYearId): array
-            {
-                return array_combine(
-                    $sectionIds,
-                    array_map(fn(int $id): ?MemberProfile => $this->getResponsable($id, $scoutYearId), $sectionIds)
-                );
-            }
-        };
-
         return new FamilyAbsencePageService(
             $absences ?? $this->absences(),
             PresencesTestHelper::calendarService($this->pdo, $this->encryption),
-            $sections,
-            new UserAccountRepository($this->pdo, $this->encryption),
-            $responsables
+            PresencesTestHelper::sectionService($this->pdo, $this->encryption),
+            new UserAccountRepository($this->pdo, $this->encryption)
         );
     }
 

@@ -37,7 +37,7 @@ Le texte ci-dessous vient de l'ancienne page « Protection des données » par d
 
 **Qui peut les voir** : la famille de l'animé, et les animateurs de la section et chefs d'unité qui voient déjà la feuille de présence. Le pointage du staff l'emporte toujours sur l'excuse de la famille, sans l'effacer ; la remarque du staff, elle, reste invisible pour la famille.
 
-**Ce que la famille voit en retour** : passé le délai pour excuser en ligne, la page « Absences » donne à la famille de quoi prévenir le staff directement — l'adresse e-mail de la section et, quand le trombinoscope désigne un animateur responsable de la section, son numéro de GSM (à défaut, son téléphone). Seuls les comptes liés à un animé de cette section le voient, et seulement pour une réunion dont le délai est passé.
+**Ce que la famille voit en retour** : passé le délai pour excuser en ligne, la page « Absences » donne à la famille de quoi prévenir le staff directement — l'adresse e-mail de la section, et elle seule : aucun numéro personnel d'un animateur ne lui est montré.
 
 **Base légale** : intérêt légitime (organisation de la réunion et sécurité de l'encadrement).
 

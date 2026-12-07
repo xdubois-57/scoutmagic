@@ -34,7 +34,7 @@ Votre unité peut fixer un délai : par exemple, pour une réunion le samedi
 La ligne de chaque enfant dit jusqu'à quand vous pouvez excuser.
 
 Passé ce délai, l'interrupteur est grisé et la page affiche l'adresse
-e-mail et le téléphone à utiliser : prévenez alors le staff directement.
+e-mail de la section : prévenez alors le staff directement.
 
 ## Le mot pour le staff
 
