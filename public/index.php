@@ -8467,6 +8467,25 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
     $presenceAuthorization = new \Modules\Presences\Service\PresenceAuthorizationService(
         $sectionStaffAuthorizationService
     );
+    // The family side (#1713). The notifier tells the section's staff of
+    // a late change (D14); the service is the one every family-side
+    // caller (page, endpoints) is handed, so it carries the notifier.
+    $presenceFamilyChangeNotifier = new \Modules\Presences\Family\FamilyChangeNotifier(
+        $notificationService,
+        $sectionService,
+        $sectionStaffAuthorizationService,
+        $userAccountRepo,
+        $encryptionService
+    );
+    $presenceFamilyAbsenceService = new \Modules\Presences\Family\FamilyAbsenceService(
+        $memberService,
+        $sectionService,
+        $calendarSectionEventLookupForOthers,
+        $presenceFamilyNoteRepository,
+        \Modules\Presences\Family\FamilyAbsenceRules::fromSettings($settingService),
+        $journalService,
+        $presenceFamilyChangeNotifier
+    );
     $presenceSheetService = new \Modules\Presences\Service\PresenceSheetService(
         $calendarSectionEventLookupForOthers,
         $presenceAuthorization,
@@ -8502,14 +8521,7 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
     // of a child's section (#1713, D13) — personal feed only, like the
     // carpool line, through the same registry.
     $calendarDescriptionEnrichers->register(new \Modules\Presences\Family\FamilyAbsenceAgendaEnricher(
-        new \Modules\Presences\Family\FamilyAbsenceService(
-            $memberService,
-            $sectionService,
-            $calendarSectionEventLookupForOthers,
-            $presenceFamilyNoteRepository,
-            \Modules\Presences\Family\FamilyAbsenceRules::fromSettings($settingService),
-            $journalService
-        ),
+        $presenceFamilyAbsenceService,
         $calendarSectionEventLookupForOthers,
         new \Modules\Presences\Service\EventLinkCodes($presenceEventLinkRepository, $shortUrlService),
         (string) ($settingService->get('base_url') ?: '')
