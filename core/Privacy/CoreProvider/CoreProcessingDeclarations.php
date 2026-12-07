@@ -14,6 +14,7 @@ use Core\Privacy\ProcessingDeclaration;
 use Core\Privacy\ProcessingDeclarationProvider;
 use Core\Privacy\PrivacyPolicyService;
 use Core\Privacy\PrivacyProviderRegistry;
+use Core\Privacy\Request\Copy\PrivacyExport;
 use Core\Privacy\Request\PrivacyRequest;
 use Core\Privacy\RetentionRule;
 use Core\Privacy\RetentionUnit;
@@ -235,16 +236,22 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
             ),
             // docs/privacy/core.md section 2.17: the requests a person made
             // to exercise a right (IT-10), kept as the proof the unit
-            // answered, then erased by the retention purge.
+            // answered, then erased by the retention purge. IT-11 answers
+            // them: the copy of the data (privacy_exports, an encrypted ZIP
+            // in storage/temp/privacy-exports/ until it is downloaded, the
+            // request is closed, or Copy\PrivacyExport::LIFETIME_HOURS)
+            // and the erasure, by the engine of IT-04.
             new ProcessingDeclaration(
                 'privacy_requests',
                 'Demandes d\'exercice des droits',
                 'Suivre les demandes d\'accès, de rectification, d\'effacement, d\'opposition, de limitation ou '
-                    . 'de portabilité reçues par l\'unité, respecter leur délai de réponse et pouvoir prouver '
+                    . 'de portabilité reçues par l\'unité, respecter leur délai de réponse, y répondre — préparer '
+                    . 'la copie des données demandée, exécuter l\'effacement demandé — et pouvoir prouver '
                     . 'qu\'elles ont été traitées.',
                 [DataSubjectCategory::Member, DataSubjectCategory::AccountHolder, DataSubjectCategory::ThirdParty],
                 ['Personne concernée et demandeur, s\'il est une autre personne',
-                    'Type, contenu, dates et statut de la demande, notes de suivi'],
+                    'Type, contenu, dates et statut de la demande, notes de suivi',
+                    'Copie des données préparée pour la personne, chiffrée, le temps de son téléchargement'],
                 'La personne qui fait la demande, par e-mail, courrier ou de vive voix',
                 ['Les superadministrateurs du site'],
                 [LegalBasis::LegalObligation],
@@ -252,7 +259,9 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                     PrivacyRequest::RETENTION_YEARS,
                     RetentionUnit::Years,
                     '{duration} après la clôture de la demande ; une demande en cours est gardée jusqu\'à sa '
-                        . 'clôture.'
+                        . 'clôture. La copie des données préparée pour une demande ne se télécharge que pendant '
+                        . PrivacyExport::LIFETIME_HOURS . ' heures ; elle est supprimée dès son téléchargement, à '
+                        . 'la clôture de la demande, sinon par la tâche de nettoyage qui suit son expiration.'
                 )
             ),
         ];

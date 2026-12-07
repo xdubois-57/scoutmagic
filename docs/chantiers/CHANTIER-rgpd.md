@@ -1357,6 +1357,143 @@ d'accès ou d'effacement depuis cette page (IT-11).
 
 ## IT-11 — Copie des données et effacement sur demande
 
+### Résultat (livré)
+
+**Deux pages accrochées à une demande**, toutes deux `superadmin` : « Copie des données »
+(`/config/rgpd/demandes/{id}/copie`, `Core\Http\Controller\PrivacyRequestCopyController`, gabarit
+`config/rgpd/request_copy.html.twig`) pour une demande d'accès ou de portabilité, « Effacement »
+(`/config/rgpd/demandes/{id}/effacement`, `PrivacyRequestErasureController`, gabarit
+`config/rgpd/request_erasure.html.twig`) pour une demande d'effacement. La page d'une demande ouverte
+porte le lien qui correspond à son type. **Qui** : `PrivacyRequestSubjects::subjectOf()` résout
+exactement ce que la demande désigne, par le `PrivacySubjectResolver` de l'IT-04 — une fiche (et celles
+qu'une fusion y a versées), un compte (et son adresse), une adresse (et ses comptes). Un compte ou une
+adresse n'apporte aucune fiche de membre : la copie d'un parent ne contient pas les données de ses
+enfants ; il faut une demande faite pour l'enfant.
+
+**La relecture** : la page lit la capacité 2 (`PrivacyOrchestrator::export()`) et montre chaque partie
+du site, chaque bloc, chaque ligne et chaque fichier, chacun avec une case pour l'écarter, et un champ
+« Passages à masquer » (un par ligne, de 2 à 200 caractères, 50 au plus) : chaque occurrence, dans
+chaque valeur, sans égard à la casse, devient « [passage masqué] » (`PrivacyExportReview`). Une pièce
+jointe ne se masque pas, elle s'écarte. Le formulaire porte l'empreinte des données affichées
+(`PersonalDataFingerprint`, SHA-256 sur le numéro de la demande et tout ce que la page montre) ;
+l'affichage est journalisé `privacy_export_reviewed` (`info`, des nombres).
+
+**La préparation** (`PrivacyExportService::prepare()`) refuse, sans rien garder, un hébergeur dont
+libzip ne sait pas chiffrer (message en français, aucun repli en clair), une autre préparation de la
+même demande en cours (`AdvisoryLock` `privacy_export:{id}`, délai 0), des données qui n'ont plus
+l'empreinte affichée (la page les remontre), une position qui n'existe pas, et — dans
+`TransactionScope`, la demande et sa copie lues `FOR UPDATE` — une demande close ou d'un autre type, ou
+une copie déjà en préparation. Sinon elle applique la relecture **tout de suite** aux données qu'elle
+vient de vérifier (`ReviewedCopy` : ce qui a été écarté ou masqué en est absent, pas caché), génère le
+mot de passe (`BackupPasswords::generate()`), remplace la copie précédente et enregistre dans
+`privacy_exports` (une par demande) la copie relue et le mot de passe, **chiffrés**
+(`privacy_exports.copy`, `privacy_exports.password`), puis programme `core`/`privacy_export_build`
+avec le seul `export_id`, dans la même transaction. Le mot de passe est affiché dans la réponse à ce
+POST (`no-store`), une seule fois, nulle part ailleurs.
+
+**La génération** en tâche de fond (`Task\BuildPrivacyExportHandler` → `build()`) réserve la ligne,
+vérifie que la demande est toujours ouverte et du bon type et que la personne existe encore, relit la
+copie relue — **jamais les données à nouveau** : ce qui arrive entre-temps (une notification, une
+connexion, un e-mail envoyé) n'est ni envoyé sans relecture, ni une raison d'échouer — et écrit le ZIP
+(`PrivacyExportArchive`) : `copie-des-donnees.html` (une page autonome, tout échappé),
+`donnees.json` (le même contenu, clés en français) et `pieces/001.pdf`…, noms d'entrée toujours ceux
+du site. Chaque entrée est AES-256, chaque réponse de `setEncryptionName()` vérifiée, l'archive relue
+une fois fermée pour prouver qu'aucune entrée n'est en clair ; le contenu passe à libzip depuis la
+mémoire, les fichiers chiffrés déchiffrés au vol, si bien qu'aucun fichier en clair ne touche le disque.
+Les pièces sont lues à ce moment, par leur chemin de stockage et seulement sous la racine : une pièce
+disparue ou illisible est dite dans le document. L'archive, nommée par 128 bits aléatoires, vit dans
+`storage/temp/privacy-exports/` (0700, hors du web et de toute sauvegarde). La copie passe « Prête à
+télécharger », la copie relue et le mot de passe sont effacés de la ligne et une note de suivi (des
+nombres) s'ajoute à la demande, dans une transaction ; un échec est noté par un code
+(`PrivacyExport::FAILURES`, une phrase française chacun), sans rien garder.
+
+**Le téléchargement** : la page interroge `GET …/copie/etat` (un état et un libellé, rien d'autre,
+`public/assets/js/privacy-export-status.js`) et met à jour le libellé. La page qui montre le mot de passe
+n'est **jamais quittée d'elle-même** (`data-password-shown="1"`) : le site oublie le mot de passe dès
+l'archive écrite, la quitter le perdrait. La copie prête, le script fait seulement apparaître le lien
+« J'ai noté le mot de passe — voir la copie », rendu masqué par le serveur, que la personne suit
+elle-même. Sans mot de passe à l'écran, la page se rouvre par son adresse, construite à partir du
+numéro de la demande — jamais un rechargement, qui renverrait la préparation. `POST …/copie/telecharger` (CSRF) ne sert la copie
+qu'une fois, au seul compte qui l'a préparée, tant que la demande est ouverte et avant son expiration
+(une réservation atomique) ; le fichier est mis de côté sous un nouveau nom, envoyé par PHP puis
+supprimé, et une note s'ajoute. `POST …/copie/supprimer` supprime la copie dans tout état. La copie et
+son archive disparaissent aussi à la clôture de la demande ou au changement de son type
+(`PrivacyRequestService::update()`), et **24 heures** après la préparation au plus tard
+(`core`/`privacy_export_purge`, semée chaque jour et avancée à la première expiration, qui balaie aussi
+tout fichier que plus aucune copie ne nomme).
+
+**L'effacement** (`PrivacyRequestErasureService`) : la page montre l'aperçu du moteur de l'IT-04
+(`ErasureContext` d'origine `request`, avec `request_id`), journalisé `privacy_erasure_previewed` avec
+des nombres, dit quand le membre est inscrit dans une année scoute pas encore finie (le prochain import
+Desk le recréera ; l'effacer reste possible), et demande une **confirmation renforcée** : une case dont
+la phrase cite les comptes de l'aperçu (« N donnée(s) supprimée(s), N anonymisée(s) et N gardée(s), dans
+N partie(s) du site ») et « EFFACER N » à taper, N étant le nombre de données supprimées. Le formulaire
+porte la révision de la demande et un jeton (SHA-256 du numéro, de la révision et de
+`ErasurePreviewReport::fingerprint()`). L'exécution prend `AdvisoryLock` `privacy_request_erasure:{id}`
+(délai 0), vérifie la révision, recalcule l'aperçu et compare le jeton, puis appelle
+`PrivacyOrchestrator::erase()` avec cet aperçu comme aperçu approuvé, une fermeture qui relit la demande
+`FOR UPDATE` dans la transaction SERIALIZABLE du moteur (même révision, ouverte, toujours un effacement)
+et une fermeture `$alongside` — nouveau dernier argument du moteur, appelé après tous les modules et
+avant la validation — qui ajoute la note de suivi (des nombres) et avance la révision : une seconde
+confirmation de la même page, à la suite ou en même temps, est refusée. Le statut reste au
+superadministrateur, qui répond encore à la personne.
+
+**Journal** : `core`/`privacy_export_prepared` et `privacy_export_downloaded` en `security`, avec
+`request_id`, `export_id` et le compte ; `privacy_export_failed` (un code, la classe d'erreur au plus),
+`privacy_export_discarded`, `privacy_exports_purged` (des nombres), `privacy_export_reviewed` et
+`privacy_erasure_previewed` (des nombres). L'effacement écrit les lignes de l'IT-04
+(`privacy_erasure_done`, `_failed`, `_files_pending`) avec `origin: request` et `request_id`
+(`ErasureContext::$requestId`). Jamais un nom, une adresse, un passage, un contenu ni le mot de passe.
+
+**Déclaré** : la déclaration `privacy_requests` du cœur (finalité, données, durée, avec
+`PrivacyExport::LIFETIME_HOURS`), `docs/privacy/core.md` sections 2.17 et 3.1 et le paragraphe des
+notes internes, `SECURITY.md`, `ARCHITECTURE.md` (§ 8.7ter). **L'aide** :
+`docs/help/config-rgpd-demandes-copie.md`, `docs/help/config-rgpd-demandes-effacement.md`, et
+`config-rgpd-demandes.md` qui renvoie aux deux.
+
+**Les tests** : `PrivacyExportReviewTest` (positions, masques, empreinte, la copie relue et son JSON,
+une copie stockée d'une autre forme refusée entière), `PrivacyExportArchiveTest` (chaque entrée
+AES-256, rien en clair sur le disque, ce qui est écarté ou masqué absent, un hébergeur sans
+chiffrement, une pièce hors de la racine, les noms de fichier forgés, le balayage),
+`PrivacyRequestAnswerOnMysqlTest` (copie de bout en bout, un seul téléchargement, par le seul compte
+préparateur, une relecture d'autres données refusée, l'archive qui ne contient que ce qui a été relu,
+la copie d'un parent sans les fiches de ses enfants, clôture, purge, effacement confirmé, aperçu périmé,
+deux confirmations à la suite ou en même temps, membre actif signalé, sur MariaDB),
+`PrivacyRequestAnswerControllersOnMysqlTest`, `PrivacyRequestAnswerControllersRbacTest`,
+`CorePersonalDataOnMysqlTest` (les notes internes avec leur texte), `tests/js/privacy-export-status.test.js`,
+et le scénario `tests/e2e/specs/rgpd-request-answer.spec.js` (relecture, mot de passe, vraie tâche de
+fond, téléchargement unique ; effacement sur la seule confirmation qui cite les comptes).
+
+**Lectures retenues** :
+
+- Une table `privacy_exports`, une copie par demande, plutôt qu'une ligne de `scheduled_actions` ou un
+  fichier seul : son état, son compte et son expiration doivent se lire sans déchiffrer.
+- L'archive est écrite à partir de **la copie relue, figée au moment où la relecture est envoyée**, et
+  non des données relues par la tâche : sur le compte d'un superadministrateur, une notification ou un
+  e-mail arrive à chaque passage du cron, et une copie qui échoue dès que la fiche bouge ne pourrait
+  jamais être préparée. Les pièces jointes, elles, sont lues à la génération.
+- Le mot de passe est affiché une fois, dans la réponse à la préparation, et gardé chiffré jusqu'à la
+  génération seulement ; il n'est ni journalisé ni redonné.
+- Durée de vie : **24 heures** après la préparation, téléchargée ou non.
+- Données structurées en **JSON** seulement (la feuille de route disait « CSV ou JSON ») : des blocs de
+  colonnes différentes tiennent dans un seul fichier.
+- Un passage masqué l'est partout dans la copie, sans égard à la casse, et non à un endroit précis.
+- Les notes internes du Staff sur une fiche (cœur) sont dans la copie avec leur texte et leur date,
+  jamais leur auteur (décidé) ; les textes libres du Staff des modules (inscriptions, présences) restent
+  annoncés sans être copiés, comme avant.
+- Le parent sans l'enfant découle de la résolution : une demande faite pour un compte ou une adresse
+  reprend ce que les modules rattachent à ce compte ou à cette adresse, jamais une fiche de membre.
+- L'effacement ne change pas le statut de la demande : une note et une nouvelle révision.
+- La confirmation renforcée : la case qui cite les comptes et « EFFACER N » tapé.
+- Seul le compte qui a préparé la copie peut la télécharger.
+
+**Le scénario** recule d'un jour la sauvegarde automatique qu'une instance neuve a d'échéance
+(`scripts/e2e-support.php defer-auto-backup`) avant de lancer le planificateur : sans cela, le premier
+passage archive toute l'instance et tient la file plusieurs minutes. La sauvegarde reste testée là où
+elle est le sujet.
+
+**Reste** : les règles de conduite et la clôture du chantier (IT-12).
+
 ### À faire
 
 - Depuis une demande d'accès : préparer le dossier par la capacité 2 du contrat. Un écran de
@@ -1419,7 +1556,7 @@ d'accès ou d'effacement depuis cette page (IT-11).
 | IT-08 | Registre | deux tables | faible |
 | IT-09 | Revue annuelle | réglages | faible |
 | IT-10 | Demandes | une table | faible |
-| IT-11 | Copie et effacement sur demande | — | **élevé : données d'une personne hors du site** |
+| IT-11 | Copie et effacement sur demande | une table | **élevé : données d'une personne hors du site** |
 | IT-12 | Règles et clôture | — | faible |
 
 **Le prix de cet ordre.** La page actuelle, avec ses mentions fausses, reste en ligne jusqu'à
