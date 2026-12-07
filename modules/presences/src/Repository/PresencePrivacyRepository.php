@@ -155,12 +155,14 @@ class PresencePrivacyRepository
               WHERE excused_by IN ({in}) OR comment_by IN ({in})',
             $accountIds
         );
-        foreach (['excused_by', 'comment_by'] as $column) {
-            $this->rows->execute(
-                'UPDATE presences_family_notes SET ' . $column . ' = NULL WHERE ' . $column . ' IN ({in})',
-                $accountIds
-            );
-        }
+        $this->rows->execute(
+            'UPDATE presences_family_notes SET excused_by = NULL WHERE excused_by IN ({in})',
+            $accountIds
+        );
+        $this->rows->execute(
+            'UPDATE presences_family_notes SET comment_by = NULL WHERE comment_by IN ({in})',
+            $accountIds
+        );
 
         return $rows;
     }
