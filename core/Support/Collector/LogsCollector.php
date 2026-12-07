@@ -125,7 +125,17 @@ class LogsCollector implements SupportCollectorInterface
                 continue;
             }
 
-            $extract = $this->extractRecent($path, self::MAX_TOTAL_BYTES - $totalBytes);
+            // What is left must hold more than a header: a copy that could
+            // only say where it came from would still spend the budget, and
+            // could carry the total past it.
+            $remaining = self::MAX_TOTAL_BYTES - $totalBytes;
+            if ($remaining <= strlen(self::extractHeader($path, true, true))) {
+                $summary[] = '- ' . $path . ' : non copié (budget global atteint)';
+                $skippedForBudget++;
+                continue;
+            }
+
+            $extract = $this->extractRecent($path, $remaining);
             if ($extract === null) {
                 $summary[] = '- ' . $path . ' : illisible';
                 continue;
@@ -391,7 +401,7 @@ class LogsCollector implements SupportCollectorInterface
 
         return [
             'content' => self::extractHeader($path, $truncated || $cutAfterMasking, $cutAfterMasking)
-                . implode("\n", $kept) . "\n",
+                . ($kept === [] ? '' : implode("\n", $kept) . "\n"),
             'lines' => count($kept),
             'truncated' => $truncated || $cutAfterMasking,
         ];

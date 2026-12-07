@@ -295,15 +295,15 @@ class CollectorBudgetsTest extends TestCase
 
         $total = 0;
         foreach ($result['entries'] as $name => $content) {
-            if ($name !== 'logs/summary.txt') {
+            if ($name !== 'logs/summary.txt' && $name !== 'logs/errors-resume.txt') {
                 $total += strlen($content);
             }
         }
 
-        $this->assertLessThanOrEqual(
-            LogsCollector::MAX_TOTAL_BYTES + LogsCollector::MAX_BYTES_PER_FILE,
-            $total
-        );
+        // the bound is strict: the last copy fits in what is left, header
+        // included, or is not made at all
+        $this->assertLessThanOrEqual(LogsCollector::MAX_TOTAL_BYTES, $total);
+        $this->assertStringContainsString('budget global atteint', $result['entries']['logs/summary.txt']);
     }
 
     // ---------------------------------------------------------------
