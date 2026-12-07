@@ -124,6 +124,7 @@ class SupportPackageServiceTest extends TestCase
         $this->settings->register('support_email', 'support@scoutmagic.be', 'email', 'L', 'D', null, null, null, false);
         $this->settings->register(SupportPackageState::FILE_ID, '', 'text', 'L', 'D', null, null, null, false);
         $this->settings->register(SupportPackageState::GENERATED_AT, '', 'text', 'L', 'D', null, null, null, false);
+        $this->settings->register(SupportPackageState::LOG_REDACTION_VERSION, '', 'text', 'L', 'D', null, null, null, false);
         $this->settings->register('statistics_enabled', '1', 'boolean', 'L', 'D');
         $this->settings->register('base_url', 'https://unite-exemple.be', 'url', 'L', 'D');
         $this->settings->register(InstallationIdentityService::INSTALLATION_ID_SETTING, '', 'text', 'L', 'D', null, null, null, false);
@@ -394,6 +395,31 @@ class SupportPackageServiceTest extends TestCase
         $this->assertFileDoesNotExist($firstPath);
         $this->settings->clearCache();
         $this->assertSame((string) $second, $this->settings->get(SupportPackageState::FILE_ID));
+    }
+
+    /**
+     * The package records the log masking it was built with — the marker
+     * SupportArchiveSender requires before anything is transmitted — and
+     * loses it with the package, so no later package inherits it.
+     */
+    public function testAPackageRecordsItsLogMaskingVersionAndLosesItWhenDeleted(): void
+    {
+        $service = $this->service([$this->statisticsCollector()]);
+
+        $fileId = $service->generate(null);
+        $this->settings->clearCache();
+        $this->assertSame(
+            (string) \Core\Support\LogTokenRedaction::VERSION,
+            $this->settings->get(SupportPackageState::LOG_REDACTION_VERSION)
+        );
+        $this->assertStringContainsString(
+            'masquage version ' . \Core\Support\LogTokenRedaction::VERSION,
+            $this->readArchive($fileId)['README.txt']
+        );
+
+        $service->deleteCurrentPackage();
+        $this->settings->clearCache();
+        $this->assertSame('', (string) $this->settings->get(SupportPackageState::LOG_REDACTION_VERSION));
     }
 
     public function testNoTemporaryFileIsLeftBehind(): void

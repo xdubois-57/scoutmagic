@@ -97,9 +97,32 @@ class TriageExtractScrubberTest extends TestCase
 
     public function testAPathThatIsNotAboutAPersonKeepsItsNumbers(): void
     {
-        $line = 'GET /articles/12 GET /calendar/2026/9 GET /files/3081/thumb GET /finance/accounts/5';
+        $line = 'GET /articles/12 GET /calendar/2026/9 GET /gallery/3081 GET /finance/accounts/5';
 
         $this->assertSame($line, $this->scrubber->scrub($line));
+    }
+
+    /**
+     * An installation running a version from before the support package
+     * masked tokens sends its access log as the server wrote it. The
+     * extract must not be the place where a sign-in link, a calendar feed
+     * or a shared page reaches the triage. Every token here is made up.
+     */
+    public function testATokenAnOlderInstallationLeftInItsLogIsMaskedInTheExtract(): void
+    {
+        $out = $this->scrubber->scrub(
+            '203.0.113.7 - - [06/Sep/2026:10:00:00 +0200] "GET /r/myboard HTTP/1.1" 200 10'
+            . ' "https://example.org/calendar/feed/personal/feedword.ics" "Mozilla/5.0"' . "\n"
+            . '"GET /s/abcdef HTTP/1.1" "GET /files/AbCdEfGhIjKlMnOpQrStUv/thumbnail HTTP/1.1"'
+            . ' "GET /password-reset/12#resetword HTTP/1.1" "GET /zz/Zx81secretTokenValue0000 HTTP/1.1"'
+        );
+
+        foreach (['myboard', 'feedword', '/s/abcdef', 'AbCdEfGhIjKlMnOpQrStUv', 'resetword', 'Zx81secret'] as $secret) {
+            $this->assertStringNotContainsString($secret, $out);
+        }
+        $this->assertStringContainsString('ip-1 - - [06/Sep/2026:10:00:00 +0200] "GET /r/[jeton] HTTP/1.1" 200 10', $out);
+        $this->assertStringContainsString('/calendar/feed/personal/[jeton].ics', $out);
+        $this->assertStringContainsString('/files/[jeton]/thumbnail', $out);
     }
 
     public function testAnEmailAddressBecomesAStableToken(): void

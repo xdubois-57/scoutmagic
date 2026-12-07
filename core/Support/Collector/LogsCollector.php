@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Support\Collector;
 
+use Core\Support\LogTokenRedaction;
 use Core\Support\SupportCollectorContext;
 use Core\Support\SupportCollectorInterface;
 
@@ -32,6 +33,12 @@ use Core\Support\SupportCollectorInterface;
  * warn about the archive's contents: server logs contain visitors' IP
  * addresses. **No process or service snapshot is ever taken** — explicitly
  * out of scope.
+ *
+ * **Every copied line has its tokens masked** (Core\Support\LogTokenRedaction)
+ * as it is copied: an access log writes the URL each visitor asked for, and a
+ * sign-in link, a calendar feed or a shared page is a URL that grants access
+ * by itself. The masking happens here, on the copy — the server's own files
+ * are only ever read.
  */
 class LogsCollector implements SupportCollectorInterface
 {
@@ -87,6 +94,8 @@ class LogsCollector implements SupportCollectorInterface
         $summary = [];
         $summary[] = '# Journaux serveur — ' . self::WINDOW_HOURS . ' dernières heures';
         $summary[] = '# Chaque fichier est tronqué à ' . self::MAX_BYTES_PER_FILE . ' octets au maximum.';
+        $summary[] = '# Les jetons des adresses (liens de connexion, flux, partages, paramètres) sont remplacés par '
+            . LogTokenRedaction::MARKER . ' ; les fichiers du serveur ne sont pas modifiés.';
         // The copied lines keep whatever clock wrote them, which is local
         // time and not the UTC of this archive's JSON files. Both zones are
         // named because they can differ: PHP runs on the application clock
@@ -116,7 +125,17 @@ class LogsCollector implements SupportCollectorInterface
                 continue;
             }
 
-            $extract = $this->extractRecent($path, self::MAX_TOTAL_BYTES - $totalBytes);
+            // What is left must hold more than a header: a copy that could
+            // only say where it came from would still spend the budget, and
+            // could carry the total past it.
+            $remaining = self::MAX_TOTAL_BYTES - $totalBytes;
+            if ($remaining <= strlen(self::extractHeader($path, true, true))) {
+                $summary[] = '- ' . $path . ' : non copié (budget global atteint)';
+                $skippedForBudget++;
+                continue;
+            }
+
+            $extract = $this->extractRecent($path, $remaining);
             if ($extract === null) {
                 $summary[] = '- ' . $path . ' : illisible';
                 continue;
@@ -310,7 +329,9 @@ class LogsCollector implements SupportCollectorInterface
 
     /**
      * Reads at most MAX_BYTES_PER_FILE from the END of the file (the recent
-     * end), then keeps only lines that are provably within the window.
+     * end), then keeps only lines that are provably within the window,
+     * masked — and bounds the masked copy to the same cap, since masking
+     * can lengthen a line.
      *
      * A line whose timestamp cannot be parsed is **kept**: log formats vary
      * far too much to treat "I could not read a date here" as "this is
@@ -353,19 +374,47 @@ class LogsCollector implements SupportCollectorInterface
             }
             $timestamp = self::timestampOf($line);
             if ($timestamp === null || $timestamp >= $cutoff) {
-                $kept[] = $line;
+                $kept[] = LogTokenRedaction::redact($line);
             }
         }
 
-        $header = '# Source : ' . $path . "\n"
-            . '# Fenêtre : ' . self::WINDOW_HOURS . ' dernières heures'
-            . ($truncated ? ' (fichier tronqué au début)' : '') . "\n\n";
+        // The cap bounds what is WRITTEN, not what was read: masking makes a
+        // line longer whenever a token is shorter than the marker
+        // (`?q=x` → `?q=[jeton]`), so a file read just under the cap could
+        // come out well over it. Complete lines are kept from the recent
+        // end, within the room the header (in its longest form) leaves.
+        $room = $cap - strlen(self::extractHeader($path, true, true));
+        $bodyBytes = 0;
+        $first = count($kept);
+        for ($i = count($kept) - 1; $i >= 0; $i--) {
+            $length = strlen($kept[$i]) + 1;
+            if ($bodyBytes + $length > $room) {
+                break;
+            }
+            $bodyBytes += $length;
+            $first = $i;
+        }
+        $cutAfterMasking = $first > 0;
+        if ($cutAfterMasking) {
+            $kept = array_slice($kept, $first);
+        }
 
         return [
-            'content' => $header . implode("\n", $kept) . "\n",
+            'content' => self::extractHeader($path, $truncated || $cutAfterMasking, $cutAfterMasking)
+                . ($kept === [] ? '' : implode("\n", $kept) . "\n"),
             'lines' => count($kept),
-            'truncated' => $truncated,
+            'truncated' => $truncated || $cutAfterMasking,
         ];
+    }
+
+    private static function extractHeader(string $path, bool $truncated, bool $cutAfterMasking): string
+    {
+        return '# Source : ' . $path . "\n"
+            . '# Fenêtre : ' . self::WINDOW_HOURS . ' dernières heures'
+            . ($truncated ? ' (fichier tronqué au début)' : '') . "\n"
+            . ($cutAfterMasking ? "# Lignes les plus anciennes retirées : le masquage des jetons allongeait le fichier"
+                . " au-delà de la limite.\n" : '')
+            . '# Jetons masqués : ' . LogTokenRedaction::MARKER . "\n\n";
     }
 
     /**

@@ -31,7 +31,9 @@ use Core\Support\SupportPackageState;
  *
  * **What travels is what was already on disk.** The archive is read back
  * through `EncryptedFileStorageService` — secrets were redacted when it
- * was built, and nothing here rebuilds or re-reads a collector.
+ * was built, and nothing here rebuilds or re-reads a collector. Which is
+ * why a package that does not record the current log masking
+ * (SupportPackageState::LOG_REDACTION_VERSION) is refused outright.
  */
 class SupportArchiveSender
 {
@@ -44,6 +46,12 @@ class SupportArchiveSender
     public const FAILURE_NO_TICKET = 'no_ticket';
     public const FAILURE_NO_ARCHIVE = 'no_archive';
     public const FAILURE_UNREADABLE_ARCHIVE = 'unreadable_archive';
+    /**
+     * The stored package predates the log masking it would be sent under
+     * (SupportPackageState::LOG_REDACTION_VERSION): it must be regenerated,
+     * never transmitted as it is.
+     */
+    public const FAILURE_UNMASKED_ARCHIVE = 'unmasked_archive';
     public const FAILURE_REFUSED = 'refused';
     public const FAILURE_UNREACHABLE = ReceiverFailure::UNREACHABLE;
     /** It answered 2xx with something this version cannot read: not a refusal, so not final. */
@@ -100,6 +108,16 @@ class SupportArchiveSender
         $fileId = (int) ($this->settingService->get(SupportPackageState::FILE_ID) ?? '0');
         if ($fileId <= 0) {
             return SupportTicketResult::failed(self::FAILURE_NO_ARCHIVE);
+        }
+
+        // The one gate every transmission passes — the ticket's immediate
+        // send, the hand resend and the deferred task alike. The consent box
+        // says the logs' tokens are masked; a package built before that
+        // masking (or before a stronger one) does not leave under it.
+        if (!SupportPackageState::logsMaskedAtCurrentVersion(
+            $this->settingService->get(SupportPackageState::LOG_REDACTION_VERSION)
+        )) {
+            return SupportTicketResult::failed(self::FAILURE_UNMASKED_ARCHIVE);
         }
 
         try {

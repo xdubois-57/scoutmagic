@@ -725,6 +725,41 @@ class SystemCollectorsTest extends TestCase
         $this->assertStringNotContainsString('/old', $extract);
     }
 
+    /**
+     * The finding this was written for: an access log line carries the URL
+     * the visitor asked for, and several URLs of this application are
+     * capabilities — a sign-in link, a calendar feed, a shared page. The
+     * copy in the archive masks them; the server's own file is untouched.
+     * Every token below is made up.
+     */
+    public function testTokensInCopiedLogLinesAreMaskedAndTheServersFileIsLeftAlone(): void
+    {
+        $recent = (new \DateTimeImmutable('-1 hour'))->format('d/M/Y:H:i:s O');
+        $magic = str_repeat('0a1b', 16);
+        $original = "203.0.113.5 - - [{$recent}] \"GET /auth/verify?token={$magic}&id=12 HTTP/1.1\" 302 512"
+            . " \"-\" \"Mozilla/5.0\"\n"
+            . "203.0.113.5 - - [{$recent}] \"GET /calendar/feed/personal/feedtokenvalue.ics HTTP/1.1\" 200 9000"
+            . " \"https://example.org/r/retroboardtoken?x=feedsecret\" \"Mozilla/5.0\"\n"
+            . '[' . (new \DateTimeImmutable('-1 hour'))->format('D M j H:i:s.u Y') . '] [php:error] [pid 1] PHP Warning: oops,'
+            . " referer: https://example.org/partage/sharedtoken\n";
+        file_put_contents($this->storagePath . '/logs/access.log', $original);
+
+        $result = $this->runCollector(new LogsCollector());
+        $extract = $result['entries']['logs/access.log'];
+
+        foreach ([$magic, 'feedtokenvalue', 'retroboardtoken', 'feedsecret', 'sharedtoken'] as $secret) {
+            $this->assertStringNotContainsString($secret, $extract);
+        }
+        $this->assertStringContainsString('"GET /auth/verify?token=[jeton]&id=12 HTTP/1.1" 302 512', $extract);
+        $this->assertStringContainsString('/calendar/feed/personal/[jeton].ics', $extract);
+        $this->assertStringContainsString('https://example.org/r/[jeton]?x=[jeton]', $extract);
+        $this->assertStringContainsString('referer: https://example.org/partage/[jeton]', $extract);
+        $this->assertStringContainsString('[' . $recent . ']', $extract, 'the time stays');
+        $this->assertStringContainsString('jetons', $result['entries']['logs/summary.txt']);
+
+        $this->assertSame($original, file_get_contents($this->storagePath . '/logs/access.log'));
+    }
+
     public function testALineWithoutAParseableTimestampIsKept(): void
     {
         file_put_contents(
@@ -753,6 +788,34 @@ class SystemCollectorsTest extends TestCase
         $this->assertNotSame([], $result['notes']);
         $this->assertStringContainsString('tronqué', implode(' ', $result['notes']));
         $this->assertStringContainsString('tronqué', $result['entries']['logs/summary.txt']);
+    }
+
+    /**
+     * Masking lengthens a short query value (`?q=x` → `?q=[jeton]`), so a
+     * file read just under the cap would come out over it. The cap holds
+     * on what is written; the newest complete lines are the ones kept.
+     */
+    public function testTheCapBoundsTheMaskedCopyNotTheBytesRead(): void
+    {
+        $line = '"GET /members/42?q=x HTTP/1.1" 200' . "\n";
+        $count = intdiv(LogsCollector::MAX_BYTES_PER_FILE - 1024, strlen($line));
+        file_put_contents(
+            $this->storagePath . '/logs/access.log',
+            str_repeat($line, $count - 1) . '"GET /members/43?q=last HTTP/1.1" 200' . "\n"
+        );
+        $this->assertLessThan(LogsCollector::MAX_BYTES_PER_FILE, filesize($this->storagePath . '/logs/access.log'));
+
+        $result = $this->runCollector(new LogsCollector());
+        $extract = $result['entries']['logs/access.log'];
+
+        $this->assertLessThanOrEqual(LogsCollector::MAX_BYTES_PER_FILE, strlen($extract));
+        $this->assertStringContainsString('(fichier tronqué au début)', $extract);
+        $this->assertStringContainsString('Lignes les plus anciennes retirées', $extract);
+        $this->assertStringEndsWith('"GET /members/43?q=[jeton] HTTP/1.1" 200' . "\n", $extract, 'the newest line is kept whole');
+        $this->assertStringNotContainsString('q=x ', $extract);
+        $this->assertStringContainsString('tronqué', implode(' ', $result['notes']));
+        $this->assertStringContainsString('access.log : copié sous logs/access.log', $result['entries']['logs/summary.txt']);
+        $this->assertMatchesRegularExpression('/access\.log \(\d+ ligne\(s\), tronqué\)/', $result['entries']['logs/summary.txt']);
     }
 
     public function testAnUnreadableCandidateIsReportedNotFatal(): void

@@ -14,10 +14,12 @@ use Core\Security\EncryptionService;
 use Core\Security\SecretManager;
 use Core\Statistics\InstallationIdentityService;
 use Core\Statistics\StatisticsTransportResponse;
+use Core\Support\LogTokenRedaction;
 use Core\Support\SupportPackageState;
 use Core\Support\Ticket\ArchiveTransportInterface;
 use Core\Support\Ticket\ReceiverFailure;
 use Core\Support\Ticket\SupportArchiveSender;
+use Core\Support\Ticket\SupportFailureMessage;
 use Core\Support\Ticket\TicketIdentityService;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
@@ -69,6 +71,7 @@ class SupportArchiveSenderTest extends TestCase
         foreach ([
             InstallationIdentityService::INSTALLATION_ID_SETTING,
             SupportPackageState::FILE_ID,
+            SupportPackageState::LOG_REDACTION_VERSION,
             SupportArchiveSender::ARCHIVE_SENT_AT_SETTING,
             SupportArchiveSender::ARCHIVE_REFERENCE_SETTING,
         ] as $key) {
@@ -85,6 +88,7 @@ class SupportArchiveSenderTest extends TestCase
             'superadmin'
         );
         $this->settings->setInternal(SupportPackageState::FILE_ID, (string) $this->fileId);
+        $this->settings->setInternal(SupportPackageState::LOG_REDACTION_VERSION, (string) LogTokenRedaction::VERSION);
     }
 
     protected function tearDown(): void
@@ -245,6 +249,36 @@ class SupportArchiveSenderTest extends TestCase
                 "SELECT COUNT(*) FROM event_log WHERE event_type = 'support_ticket_archive_failed'"
             )->fetchColumn()
         );
+    }
+
+    /**
+     * The consent box says the logs' tokens are masked. A package built
+     * before that masking — the settings record no version, or an older
+     * one — is refused here, on every path that transmits, and nothing
+     * travels.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('unmaskedVersions')]
+    public function testAnArchiveBuiltBeforeTheLogMaskingIsNeverTransmitted(string $version): void
+    {
+        $this->settings->setInternal(SupportPackageState::LOG_REDACTION_VERSION, $version);
+        $transport = $this->transport(200, ['status' => 'accepted']);
+
+        $result = $this->sender($transport)->send('SUP-7KQ4F2', true);
+
+        $this->assertFalse($result->sent);
+        $this->assertSame(SupportArchiveSender::FAILURE_UNMASKED_ARCHIVE, $result->failureReason);
+        $this->assertSame([], $transport->calls);
+        $this->assertStringContainsString('avant le masquage des jetons', SupportFailureMessage::forArchive($result));
+        $this->assertStringContainsString('Générez-en une nouvelle', SupportFailureMessage::forArchive($result));
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function unmaskedVersions(): array
+    {
+        return [
+            'no version recorded' => [''],
+            'an older masking' => [(string) (LogTokenRedaction::VERSION - 1)],
+        ];
     }
 
     public function testWithNoArchiveOnDiskNothingIsAttempted(): void

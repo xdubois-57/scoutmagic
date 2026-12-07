@@ -63,7 +63,8 @@ final class ArchiveContents
             . "sait faire, l'état de son dernier test, et la place occupée par volume. Aucun identifiant, "
             . 'aucune clé.',
         'webserver' => 'Le serveur web utilisé et ses réglages visibles.',
-        'logs' => "Les journaux du serveur web, qui contiennent des adresses IP de visiteurs.",
+        'logs' => "Les journaux du serveur web, qui contiennent des adresses IP de visiteurs. Les jetons des "
+            . "adresses consultées (liens de connexion, flux d'agenda, partages) y sont masqués.",
     ];
 
     /**

@@ -160,6 +160,7 @@ class SupportPackageService
 
             $this->writeSetting(SupportPackageState::FILE_ID, (string) $fileId);
             $this->writeSetting(SupportPackageState::GENERATED_AT, self::nowIso());
+            $this->writeSetting(SupportPackageState::LOG_REDACTION_VERSION, (string) LogTokenRedaction::VERSION);
 
             return $fileId;
         } finally {
@@ -199,6 +200,7 @@ class SupportPackageService
 
         $this->writeSetting(SupportPackageState::FILE_ID, '');
         $this->writeSetting(SupportPackageState::GENERATED_AT, '');
+        $this->writeSetting(SupportPackageState::LOG_REDACTION_VERSION, '');
     }
 
     /**
@@ -463,6 +465,7 @@ class SupportPackageService
             : "Adresse du support ScoutMagic : non renseignée sur ce site.";
 
         $window = DiagnosticWindow::label();
+        $maskingVersion = LogTokenRedaction::VERSION;
         $clock = self::timezoneInfo();
         $clockLine = "Fuseau horaire de l'application : {$clock['application_timezone']} "
             . "(UTC{$clock['utc_offset']})\n        Fuseau horaire PHP de l'hébergement : "
@@ -496,6 +499,11 @@ class SupportPackageService
           technique). Aucune donnée de membre, aucun identifiant de sécurité.
         - logs/errors-resume.txt : les erreurs des journaux serveur regroupées,
           la plus fréquente en premier. À lire avant les journaux eux-mêmes.
+        - logs/ : les journaux serveur des 48 dernières heures. Les jetons que
+          portent les adresses (liens de connexion, de confirmation ou de
+          désinscription, flux d'agenda, partages, paramètres d'URL) y sont
+          remplacés par [jeton] (masquage version {$maskingVersion}) ; les
+          fichiers du serveur ne sont pas modifiés.
         - update-history.xlsx : quelle version tournait à quel moment, et ce
           qu'a fait chaque installation (y compris celles qui ont échoué).
         - event-journal-resume.txt : ce que contiennent les {$window} du journal,
@@ -585,6 +593,7 @@ class SupportPackageService
                 if ($fileId === $current) {
                     $this->writeSetting(SupportPackageState::FILE_ID, '');
                     $this->writeSetting(SupportPackageState::GENERATED_AT, '');
+                    $this->writeSetting(SupportPackageState::LOG_REDACTION_VERSION, '');
                 }
             }
         } catch (\Throwable) {

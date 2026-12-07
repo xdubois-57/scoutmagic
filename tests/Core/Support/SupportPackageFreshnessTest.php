@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Core\Support;
 
 use Core\Debug\MeasurementWindow;
+use Core\Support\LogTokenRedaction;
 use Core\Support\SupportPackageFreshness;
 use Core\Support\SupportPackageService;
 use PHPUnit\Framework\TestCase;
@@ -18,6 +19,12 @@ final class SupportPackageFreshnessTest extends TestCase
 {
     private const NOW = 1_790_000_000;
 
+    /** A package whose logs were masked at the current version, as the settings store it. */
+    private static function masked(): string
+    {
+        return (string) LogTokenRedaction::VERSION;
+    }
+
     private static function stamp(int $timestamp): string
     {
         return (new \DateTimeImmutable('@' . $timestamp))->format(\DateTimeInterface::ATOM);
@@ -25,14 +32,14 @@ final class SupportPackageFreshnessTest extends TestCase
 
     public function testATenMinuteOldArchiveMayGoAsItIs(): void
     {
-        $this->assertNull(SupportPackageFreshness::staleReason(self::stamp(self::NOW - 600), null, self::NOW));
+        $this->assertNull(SupportPackageFreshness::staleReason(self::stamp(self::NOW - 600), null, self::NOW, self::masked()));
     }
 
     public function testAFiveDayOldArchiveIsTooOld(): void
     {
         $this->assertSame(
             SupportPackageFreshness::REASON_AGE,
-            SupportPackageFreshness::staleReason(self::stamp(self::NOW - 5 * 86400), null, self::NOW)
+            SupportPackageFreshness::staleReason(self::stamp(self::NOW - 5 * 86400), null, self::NOW, self::masked())
         );
     }
 
@@ -40,10 +47,10 @@ final class SupportPackageFreshnessTest extends TestCase
     {
         $limit = SupportPackageFreshness::MAX_AGE_SECONDS;
 
-        $this->assertNull(SupportPackageFreshness::staleReason(self::stamp(self::NOW - $limit), null, self::NOW));
+        $this->assertNull(SupportPackageFreshness::staleReason(self::stamp(self::NOW - $limit), null, self::NOW, self::masked()));
         $this->assertSame(
             SupportPackageFreshness::REASON_AGE,
-            SupportPackageFreshness::staleReason(self::stamp(self::NOW - $limit - 1), null, self::NOW)
+            SupportPackageFreshness::staleReason(self::stamp(self::NOW - $limit - 1), null, self::NOW, self::masked())
         );
     }
 
@@ -63,13 +70,13 @@ final class SupportPackageFreshnessTest extends TestCase
     {
         $this->assertSame(
             SupportPackageFreshness::REASON_MEASUREMENT_WINDOW,
-            SupportPackageFreshness::staleReason(self::stamp(self::NOW - 1200), self::NOW - 900, self::NOW)
+            SupportPackageFreshness::staleReason(self::stamp(self::NOW - 1200), self::NOW - 900, self::NOW, self::masked())
         );
     }
 
     public function testAnArchiveBuiltAfterTheLastWindowCarriesItsMeasurements(): void
     {
-        $this->assertNull(SupportPackageFreshness::staleReason(self::stamp(self::NOW - 600), self::NOW - 900, self::NOW));
+        $this->assertNull(SupportPackageFreshness::staleReason(self::stamp(self::NOW - 600), self::NOW - 900, self::NOW, self::masked()));
     }
 
     /** A window still open is recording up to now. */
@@ -77,7 +84,7 @@ final class SupportPackageFreshnessTest extends TestCase
     {
         $this->assertSame(
             SupportPackageFreshness::REASON_MEASUREMENT_WINDOW,
-            SupportPackageFreshness::staleReason(self::stamp(self::NOW - 60), self::NOW + 240, self::NOW)
+            SupportPackageFreshness::staleReason(self::stamp(self::NOW - 60), self::NOW + 240, self::NOW, self::masked())
         );
     }
 
@@ -94,7 +101,7 @@ final class SupportPackageFreshnessTest extends TestCase
     {
         $this->assertSame(
             SupportPackageFreshness::REASON_UNDATED,
-            SupportPackageFreshness::staleReason($stamp, null, self::NOW)
+            SupportPackageFreshness::staleReason($stamp, null, self::NOW, self::masked())
         );
         $this->assertNull(SupportPackageFreshness::ageHours($stamp, self::NOW));
     }
@@ -112,6 +119,42 @@ final class SupportPackageFreshnessTest extends TestCase
             ->setTimezone(new \DateTimeZone('Europe/Brussels'))
             ->format(\DateTimeInterface::ATOM);
 
-        $this->assertNull(SupportPackageFreshness::staleReason($brussels, null, self::NOW));
+        $this->assertNull(SupportPackageFreshness::staleReason($brussels, null, self::NOW, self::masked()));
+    }
+
+    /** @return array<string, array{0: mixed}> */
+    public static function unmaskedVersions(): array
+    {
+        return [
+            'built before the masking existed' => [null],
+            'cleared' => [''],
+            'an older masking' => [(string) (LogTokenRedaction::VERSION - 1)],
+            'not a number' => ['v1'],
+        ];
+    }
+
+    /**
+     * A package built minutes ago is still refused when its logs were not
+     * masked at the current version: the consent box says they are, and
+     * age is not what decides that.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('unmaskedVersions')]
+    public function testAnArchiveWithoutTheCurrentMaskingIsNeverFreshEnoughToSend(mixed $version): void
+    {
+        $this->assertSame(
+            SupportPackageFreshness::REASON_UNMASKED_LOGS,
+            SupportPackageFreshness::staleReason(self::stamp(self::NOW - 60), null, self::NOW, $version)
+        );
+    }
+
+    public function testAnArchiveMaskedAtTheCurrentOrALaterVersionMayGo(): void
+    {
+        $this->assertNull(SupportPackageFreshness::staleReason(self::stamp(self::NOW - 60), null, self::NOW, self::masked()));
+        $this->assertNull(SupportPackageFreshness::staleReason(
+            self::stamp(self::NOW - 60),
+            null,
+            self::NOW,
+            (string) (LogTokenRedaction::VERSION + 1)
+        ));
     }
 }

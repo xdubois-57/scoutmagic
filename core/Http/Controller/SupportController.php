@@ -187,6 +187,11 @@ class SupportController extends AbstractController
             // (issue #1481): the form must not present it as the one that
             // will travel, since sending regenerates it first.
             'archive_stale' => $this->packageStaleReason(time()) !== null,
+            // …and the one case where age is not the reason: an archive
+            // built before its logs' tokens were masked, which the box
+            // below would otherwise be agreeing to send under the sentence
+            // that says they are.
+            'archive_unmasked' => $this->packageStaleReason(time()) === SupportPackageFreshness::REASON_UNMASKED_LOGS,
             'archive_transmitted' => $this->archiveTransmitted(),
             // The archive of the latest ticket is still being generated and
             // will be joined by itself (issue #1613): no hand resend then.
@@ -732,11 +737,18 @@ class SupportController extends AbstractController
         $this->deferArchive($reference, $now);
         $this->journalRegeneration($reference, $staleReason, $now);
 
-        return $staleReason === SupportPackageFreshness::REASON_MEASUREMENT_WINDOW
-            ? "L'archive de diagnostic existante précédait votre dernière mesure : une nouvelle, qui la contient, "
-                . "est en cours de génération et partira ensuite, jointe automatiquement."
-            : "L'archive de diagnostic existante était trop ancienne pour couvrir ce problème : une nouvelle est en "
-                . "cours de génération et partira ensuite, jointe automatiquement.";
+        return match ($staleReason) {
+            SupportPackageFreshness::REASON_MEASUREMENT_WINDOW =>
+                "L'archive de diagnostic existante précédait votre dernière mesure : une nouvelle, qui la contient, "
+                    . "est en cours de génération et partira ensuite, jointe automatiquement.",
+            SupportPackageFreshness::REASON_UNMASKED_LOGS =>
+                "L'archive de diagnostic existante a été produite avant le masquage des jetons dans les journaux "
+                    . "du serveur : elle n'est pas envoyée. Une nouvelle, masquée, est en cours de génération et "
+                    . "partira ensuite, jointe automatiquement.",
+            default =>
+                "L'archive de diagnostic existante était trop ancienne pour couvrir ce problème : une nouvelle est en "
+                    . "cours de génération et partira ensuite, jointe automatiquement.",
+        };
     }
 
     /**
@@ -752,7 +764,8 @@ class SupportController extends AbstractController
         return SupportPackageFreshness::staleReason(
             self::nonEmpty($this->settingService->get(SupportPackageState::GENERATED_AT)),
             $this->measurementWindow?->measuredUntil($now),
-            $now
+            $now,
+            $this->settingService->get(SupportPackageState::LOG_REDACTION_VERSION)
         );
     }
 
@@ -805,6 +818,7 @@ class SupportController extends AbstractController
             SupportPackageFreshness::REASON_MEASUREMENT_WINDOW
                 => 'la précédente précédait la dernière fenêtre de mesure',
             SupportPackageFreshness::REASON_UNDATED => 'la date de la précédente est illisible',
+            SupportPackageFreshness::REASON_UNMASKED_LOGS => 'la précédente précédait le masquage des jetons des journaux',
             default => 'la précédente datait de plus d\'une heure',
         };
 

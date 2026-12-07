@@ -80,6 +80,10 @@ final class SupportFailureMessage
                 "Aucune archive de diagnostic n'est disponible : générez-en une d'abord." . $intact,
             SupportArchiveSender::FAILURE_UNREADABLE_ARCHIVE =>
                 "L'archive conservée est illisible : générez-en une nouvelle." . $intact,
+            SupportArchiveSender::FAILURE_UNMASKED_ARCHIVE =>
+                "L'archive conservée a été produite avant le masquage des jetons dans les journaux du serveur "
+                    . "(liens de connexion, flux d'agenda, partages) : elle n'est pas transmise telle quelle. "
+                    . "Générez-en une nouvelle, puis réessayez." . $intact,
             SupportArchiveSender::FAILURE_REFUSED =>
                 self::refusedArchive($result->receiverReason) . $intact,
             SupportArchiveSender::FAILURE_MALFORMED_ANSWER =>

@@ -1817,7 +1817,8 @@ $settingService->register(
     287
 );
 // Support package bookkeeping (Core\Support, ARCHITECTURE.md §8.48) — one
-// package is ever kept, so two settings replace what would be a one-row table.
+// package is ever kept, so three settings replace what would be a one-row
+// table.
 $settingService->register(
     'support_package_file_id',
     '',
@@ -1836,6 +1837,23 @@ $settingService->register(
     'text',
     'Date de génération du paquet de support',
     'Horodatage de génération de l\'archive de support conservée, utilisé pour sa purge automatique. Renseigné '
+        . 'automatiquement.',
+    null,
+    null,
+    null,
+    false,
+    289
+);
+// Core\Support\SupportPackageState::LOG_REDACTION_VERSION: absent on a package
+// built before its logs' tokens were masked, which is what keeps such a
+// package from being transmitted (Core\Support\Ticket\SupportArchiveSender).
+$settingService->register(
+    'support_package_log_redaction_version',
+    '',
+    'text',
+    'Version du masquage des journaux du paquet de support',
+    'Version du masquage des jetons appliqué aux journaux de l\'archive de support conservée. Une archive sans '
+        . 'cette valeur, ou avec une version plus ancienne, est régénérée avant d\'être transmise. Renseigné '
         . 'automatiquement.',
     null,
     null,
