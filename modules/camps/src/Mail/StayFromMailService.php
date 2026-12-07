@@ -46,9 +46,9 @@ use Modules\LlmConnector\Api\LlmTier;
  * **A place NAME is only ever read out of the message body, by the model.**
  * The sender's display name is not a source: a farmer signs their own
  * e-mails, so naming a new place after the `From:` header put a natural
- * person's name into `camp_places.name` — a clear-text column whose whole
- * justification is that "a place is not a natural person" (ARCHITECTURE.md
- * §8.67). The model is asked for the venue the message is ABOUT, is told
+ * person's name into `camp_places.name` — a clear-text column then, whose
+ * whole justification was that "a place is not a natural person"
+ * (ARCHITECTURE.md §8.67); it is encrypted since. The model is asked for the venue the message is ABOUT, is told
  * in as many words never to answer a person's name nor the sender's, and
  * is told to answer nothing when it hesitates; whatever comes back still
  * has to pass the same guards as before (long enough, not an address).
@@ -824,9 +824,13 @@ class StayFromMailService
      * prompt or response, and it is right to: it serves every module and
      * cannot know what any of them is sending. Here the module knows
      * exactly what it asked for — the name of a camp site — and it is a
-     * name this same reading would write into `camp_places.name`, a
-     * clear-text column whose justification is that a place is not a
-     * natural person (ARCHITECTURE.md §8.67). Writing it down when it is
+     * name this same reading would write into `camp_places.name`. That
+     * column was in clear when this was decided, on the ground that a place
+     * is not a natural person; it is encrypted since, because a place's name
+     * is often a family's (ARCHITECTURE.md §8.67), so this bounded answer is
+     * now the one copy of a place's name the module leaves in clear in the
+     * journal — kept as it was, pending a decision on this exception.
+     * Writing it down when it is
      * REFUSED costs nothing more than accepting it would, and it is the
      * only way to tell « le modèle a répondu "Camp" » from « le modèle n'a
      * rien répondu » from « aucun modèle n'a été appelé » — three causes of

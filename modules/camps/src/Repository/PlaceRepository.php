@@ -15,22 +15,31 @@ use Core\Service\TextNormalizerService;
 use Modules\Camps\Support;
 
 /**
- * camp_places. Every column is in clear but one: the street address, which
- * can be a private person's home (a field behind a farm, a family's
- * garden) and is therefore personal data, encrypted at rest under
- * ADDRESS_CONTEXT and decrypted only here (see schema.sql). Name, postal
- * code and city stay in clear and are filtered in SQL; the address is
- * matched after decryption (search()).
+ * camp_places. Two columns are encrypted at rest and decrypted only here
+ * (see schema.sql): the street address, which can be a private person's
+ * home (a field behind a farm, a family's garden), under ADDRESS_CONTEXT,
+ * and the place's name, which is as often as not that person's name
+ * (« Ferme Dupont », « Chez les Martin »), under NAME_CONTEXT. Postal code
+ * and city stay in clear and are filtered in SQL; the name and the address
+ * are matched after decryption (search()), and the lists are sorted by
+ * name in PHP — a unit has tens of places, not tens of thousands.
  *
- * The address used to be a clear `address VARCHAR(255)`. An upgraded
- * installation still carries that column, and carryOverClearAddresses()
- * encrypts and empties it on the first read — the same carry-over as
+ * Both used to be clear columns. An upgraded installation still carries
+ * them, and carryOverClearColumns() encrypts and empties them on the first
+ * read — the same carry-over as
  * `Modules\Rental\Repository\RentalBookingRepository::adoptLegacyCountryColumn()`,
- * whose docblock explains each clause.
+ * whose docblock explains each clause. `name` was NOT NULL without a
+ * default, so it stays declared, nullable and never written (schema.sql).
  */
 class PlaceRepository
 {
     private const ADDRESS_CONTEXT = 'camp_places.address';
+
+    /** The context of `name_encrypted`: the retired column's own name. */
+    public const NAME_CONTEXT = 'camp_places.name';
+
+    /** The retired plaintext name, still declared (nullable) in schema.sql. */
+    private const LEGACY_NAME_COLUMN = 'name';
 
     /** The retired plaintext column. */
     private const LEGACY_ADDRESS_COLUMN = 'address';
@@ -49,13 +58,16 @@ class PlaceRepository
      */
     private static ?bool $legacyAddressColumnPresent = null;
 
+    /** The same as $clearAddressesCarriedOver, for the name. */
+    private static bool $clearNamesCarriedOver = false;
+
     public function __construct(private \PDO $pdo, private EncryptionService $encryption)
     {
     }
 
     public function findById(int $id): ?Place
     {
-        $this->carryOverClearAddresses();
+        $this->carryOverClearColumns();
         $stmt = $this->pdo->prepare('SELECT * FROM camp_places WHERE id = ?');
         $stmt->execute([$id]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
@@ -78,27 +90,76 @@ class PlaceRepository
      */
     public function findAllVisible(bool $archived = false): array
     {
-        $this->carryOverClearAddresses();
+        $this->carryOverClearColumns();
         $stmt = $this->pdo->prepare(
             'SELECT p.*, (SELECT MAX(COALESCE(c.end_date, CONCAT(c.year_only, \'-12-31\')))
                             FROM camp_camps c WHERE c.place_id = p.id) AS last_stay
                FROM camp_places p
-              WHERE p.is_archived = ?
-              ORDER BY last_stay IS NULL, last_stay DESC, p.name ASC'
+              WHERE p.is_archived = ?'
         );
         $stmt->execute([$archived ? 1 : 0]);
 
-        return array_map([$this, 'hydrate'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
+        return $this->byLastStayThenName($stmt->fetchAll(\PDO::FETCH_ASSOC));
     }
 
     /**
-     * The search behind the main screen: name, postal code and city in
-     * SQL, and the street address once decrypted.
+     * The order of the main list: most recently visited first, never
+     * visited last, then by name — in PHP, because the name is encrypted.
+     * The name compares case and accents folded, as `utf8mb4_unicode_ci`
+     * compared the clear column, and the id settles a tie so the order is
+     * the same on every load.
      *
-     * The address is encrypted at rest, so no SQL can look inside it: the
+     * @param list<array<string, mixed>> $rows each with its `last_stay`
+     * @param (\Closure(Place, array<string, mixed>): bool)|null $keep
+     * @return Place[]
+     */
+    private function byLastStayThenName(array $rows, ?\Closure $keep = null): array
+    {
+        $entries = [];
+        foreach ($rows as $row) {
+            $place = $this->hydrate($row);
+            if ($keep !== null && !$keep($place, $row)) {
+                continue;
+            }
+            $lastStay = $row['last_stay'] ?? null;
+            $entries[] = [
+                'place' => $place,
+                'last_stay' => $lastStay === null ? null : (string) $lastStay,
+                'name' => self::foldForSearch($place->name),
+            ];
+        }
+
+        usort($entries, static function (array $a, array $b): int {
+            if (($a['last_stay'] === null) !== ($b['last_stay'] === null)) {
+                return $a['last_stay'] === null ? 1 : -1;
+            }
+
+            return [$b['last_stay'], $a['name'], $a['place']->id] <=> [$a['last_stay'], $b['name'], $b['place']->id];
+        });
+
+        return array_column($entries, 'place');
+    }
+
+    /**
+     * @param Place[] $places
+     * @return Place[]
+     */
+    private static function byName(array $places): array
+    {
+        usort($places, static fn(Place $a, Place $b): int => [self::foldForSearch($a->name), $a->id]
+            <=> [self::foldForSearch($b->name), $b->id]);
+
+        return $places;
+    }
+
+    /**
+     * The search behind the main screen: postal code and city in SQL, and
+     * the name and the street address once decrypted.
+     *
+     * Both are encrypted at rest, so no SQL can look inside them: the
      * places of the archive state asked for are read once, and those the
      * clear columns did not already match are kept when their decrypted
-     * address contains the term, case and accents folded as
+     * name or address contains the term, case and accents folded as
      * `utf8mb4_unicode_ci` folds the clear columns. A unit has tens of
      * places, not tens of thousands, and the search runs when the form is
      * sent, not on every keystroke.
@@ -117,31 +178,25 @@ class PlaceRepository
             return $this->findAllVisible($archived);
         }
 
-        $this->carryOverClearAddresses();
+        $this->carryOverClearColumns();
         $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $term) . '%';
         $stmt = $this->pdo->prepare(
             'SELECT p.*, (SELECT MAX(COALESCE(c.end_date, CONCAT(c.year_only, \'-12-31\')))
                             FROM camp_camps c WHERE c.place_id = p.id) AS last_stay,
-                    (p.name LIKE ? OR p.postal_code LIKE ? OR p.city LIKE ?) AS matched_in_clear
+                    (p.postal_code LIKE ? OR p.city LIKE ?) AS matched_in_clear
                FROM camp_places p
-              WHERE p.is_archived = ?
-              ORDER BY last_stay IS NULL, last_stay DESC, p.name ASC'
+              WHERE p.is_archived = ?'
         );
-        $stmt->execute([$like, $like, $like, $archived ? 1 : 0]);
+        $stmt->execute([$like, $like, $archived ? 1 : 0]);
 
         $needle = self::foldForSearch($term);
-        $found = [];
-        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
-            $place = $this->hydrate($row);
-            if (
-                (bool) $row['matched_in_clear']
-                || str_contains(self::foldForSearch($place->address), $needle)
-            ) {
-                $found[] = $place;
-            }
-        }
 
-        return $found;
+        return $this->byLastStayThenName(
+            $stmt->fetchAll(\PDO::FETCH_ASSOC),
+            static fn(Place $place, array $row): bool => (bool) $row['matched_in_clear']
+                || str_contains(self::foldForSearch($place->name), $needle)
+                || str_contains(self::foldForSearch($place->address), $needle)
+        );
     }
 
     /**
@@ -161,7 +216,7 @@ class PlaceRepository
      */
     public function findByIds(array $ids): array
     {
-        $this->carryOverClearAddresses();
+        $this->carryOverClearColumns();
         $ids = array_values(array_unique(array_map('intval', $ids)));
         if ($ids === []) {
             return [];
@@ -184,11 +239,14 @@ class PlaceRepository
     ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO camp_places (
-                name, address_encrypted, postal_code, city, country, website_url, created_at, updated_at
+                name_encrypted, address_encrypted, postal_code, city, country, website_url, created_at, updated_at
              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $now = date('Y-m-d H:i:s');
-        $stmt->execute([$name, $this->encryptAddress($address), $postalCode, $city, $country, $websiteUrl, $now, $now]);
+        $stmt->execute([
+            $this->encryptName($name), $this->encryptAddress($address), $postalCode, $city, $country, $websiteUrl,
+            $now, $now,
+        ]);
 
         return (int) $this->pdo->lastInsertId();
     }
@@ -203,7 +261,7 @@ class PlaceRepository
         ?string $websiteUrl
     ): void {
         $values = [
-            $name, $this->encryptAddress($address), $postalCode, $city, $country, $websiteUrl,
+            $this->encryptName($name), $this->encryptAddress($address), $postalCode, $city, $country, $websiteUrl,
             date('Y-m-d H:i:s'), $id,
         ];
 
@@ -227,10 +285,11 @@ class PlaceRepository
 
     /**
      * The place's own fields, emptying the retired plaintext address in the
-     * same statement while that column exists. One statement, not two: a
-     * chief who CLEARS the address leaves `address_encrypted` NULL, which
-     * is what the carry-over reads as « never carried over », and a stale
-     * clear address left beside it would be restored by the next pass
+     * same statement while that column exists, and the retired plaintext
+     * name always (it stays declared). One statement, not two: a chief who
+     * CLEARS the address leaves `address_encrypted` NULL, which is what the
+     * carry-over reads as « never carried over », and a stale clear address
+     * left beside it would be restored by the next pass
      * (RentalBookingRepository::writeBillingIdentity() has the history).
      *
      * @param list<string|int|null> $values
@@ -238,11 +297,35 @@ class PlaceRepository
     private function writePlace(array $values, bool $emptyTheRetiredColumn): void
     {
         $this->pdo->prepare(
-            'UPDATE camp_places SET name = ?, address_encrypted = ?, postal_code = ?, city = ?, country = ?,
-                    website_url = ?, updated_at = ?'
+            'UPDATE camp_places SET name_encrypted = ?, name = NULL, address_encrypted = ?, postal_code = ?,
+                    city = ?, country = ?, website_url = ?, updated_at = ?'
             . ($emptyTheRetiredColumn ? ', address = NULL' : '')
             . ' WHERE id = ?'
         )->execute($values);
+    }
+
+    private function encryptName(string $name): string
+    {
+        return $this->encryption->encrypt($name, self::NAME_CONTEXT);
+    }
+
+    /**
+     * The name of a place from a row that joined `camp_places`: its
+     * `name_encrypted` decrypted, otherwise what the retired `name` still
+     * holds (a carry-over that failed or was rolled back leaves it there),
+     * otherwise ''. Public and static for the queries of this module that
+     * join a place to name it (CampRepository, CampsPrivacyRepository):
+     * they select both columns and read them here, so that no reader of
+     * the name decrypts it under another context or misses a name not yet
+     * carried over.
+     */
+    public static function nameFrom(EncryptionService $encryption, mixed $encrypted, mixed $clear): string
+    {
+        if ($encrypted !== null && $encrypted !== '') {
+            return $encryption->decrypt((string) $encrypted, self::NAME_CONTEXT);
+        }
+
+        return is_string($clear) ? $clear : '';
     }
 
     private function encryptAddress(?string $address): ?string
@@ -280,6 +363,71 @@ class PlaceRepository
         return $encrypted !== null && $encrypted !== ''
             ? Support::nullableString($this->encryption->decrypt((string) $encrypted, self::ADDRESS_CONTEXT))
             : null;
+    }
+
+    /** Both carry-overs a read of `camp_places` relies on. */
+    private function carryOverClearColumns(): void
+    {
+        $this->carryOverClearAddresses();
+        $this->carryOverClearNames();
+    }
+
+    /**
+     * Encrypts the retired plaintext `camp_places.name`, once per process,
+     * emptying each value as it carries it — carryOverClearAddresses()
+     * clause for clause, below. The column stays declared (it was NOT NULL
+     * without a default, and an undeclared one would refuse every new
+     * place), so it is there on every migrated database; should a later
+     * release drop it, the probe's « unknown column » ends the carry-over
+     * as it does for the address.
+     */
+    private function carryOverClearNames(): void
+    {
+        if (self::$clearNamesCarriedOver) {
+            return;
+        }
+
+        try {
+            $rows = $this->pdo->query(
+                'SELECT id, name FROM camp_places WHERE name IS NOT NULL AND name <> \'\''
+            );
+            if ($rows === false) {
+                return;
+            }
+            $legacy = $rows->fetchAll(\PDO::FETCH_ASSOC);
+        } catch (\PDOException $e) {
+            if (self::saysTheColumnIsGone($e, self::LEGACY_NAME_COLUMN)) {
+                self::$clearNamesCarriedOver = true;
+            }
+
+            return;
+        }
+
+        try {
+            $write = $this->pdo->prepare(
+                'UPDATE camp_places
+                    SET name_encrypted = ?, name = NULL, updated_at = updated_at
+                  WHERE id = ? AND name = ? AND name_encrypted IS NULL'
+            );
+
+            foreach ($legacy as $row) {
+                $clear = (string) $row['name'];
+                $write->execute([$this->encryptName($clear), (int) $row['id'], $clear]);
+            }
+
+            // A clear name beside one a save already encrypted is stale:
+            // it goes too, so that no name stays in clear on disk.
+            $this->pdo->exec(
+                'UPDATE camp_places SET name = NULL, updated_at = updated_at
+                  WHERE name IS NOT NULL AND name_encrypted IS NOT NULL'
+            );
+        } catch (\PDOException) {
+            return;
+        }
+
+        if (!$this->pdo->inTransaction()) {
+            self::$clearNamesCarriedOver = true;
+        }
     }
 
     /**
@@ -387,15 +535,15 @@ class PlaceRepository
      */
     public function findMappable(): array
     {
-        $this->carryOverClearAddresses();
+        $this->carryOverClearColumns();
         $stmt = $this->pdo->prepare(
             'SELECT * FROM camp_places
-              WHERE is_archived = 0 AND latitude IS NOT NULL AND longitude IS NOT NULL
-              ORDER BY name ASC'
+              WHERE is_archived = 0 AND latitude IS NOT NULL AND longitude IS NOT NULL'
         );
         $stmt->execute();
 
-        return array_map([$this, 'hydrate'], $stmt->fetchAll(\PDO::FETCH_ASSOC));
+        // By name, in PHP: the name is encrypted.
+        return self::byName(array_map([$this, 'hydrate'], $stmt->fetchAll(\PDO::FETCH_ASSOC)));
     }
 
     /**
@@ -409,7 +557,7 @@ class PlaceRepository
      */
     public function findNextToGeocode(): ?Place
     {
-        $this->carryOverClearAddresses();
+        $this->carryOverClearColumns();
         $stmt = $this->pdo->prepare(
             'SELECT * FROM camp_places
               WHERE coordinates_are_manual = 0
@@ -579,7 +727,7 @@ class PlaceRepository
      */
     public function findStaleSummaries(int $limit): array
     {
-        $this->carryOverClearAddresses();
+        $this->carryOverClearColumns();
         $stmt = $this->pdo->prepare(
             'SELECT * FROM camp_places WHERE ai_summary_is_stale = 1 AND is_archived = 0
               ORDER BY id ASC LIMIT ' . max(1, $limit)
@@ -596,7 +744,11 @@ class PlaceRepository
     {
         return new Place(
             id: (int) $row['id'],
-            name: (string) $row['name'],
+            name: self::nameFrom(
+                $this->encryption,
+                $row['name_encrypted'] ?? null,
+                $row[self::LEGACY_NAME_COLUMN] ?? null
+            ),
             address: $this->addressOf($row),
             postalCode: Support::nullableString($row['postal_code']),
             city: Support::nullableString($row['city']),

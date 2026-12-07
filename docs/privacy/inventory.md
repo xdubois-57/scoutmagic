@@ -400,7 +400,7 @@ Répertoire des lieux de camp. IL. Source : le staff, le courrier reçu (`camp_f
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
 | `camp_contacts` | **T** · nom, rôle, e-mail, téléphone d'un propriétaire, chiffrés + index | non appliquée | anonymisée par l'index de l'adresse, comme le bouton « Anonymiser » du module (IT-03 ; le rôle reste) |
-| `camp_places` | adresse d'un lieu — peut être le domicile d'un particulier | non appliquée | non recherchable par personne |
+| `camp_places` | nom et adresse d'un lieu, chiffrés — l'adresse peut être le domicile d'un particulier, le nom porter celui de sa famille | non appliquée | non recherchable par personne |
 | `camp_camps` | M · réservé par (`booked_by_member_id`), nom chiffré | non appliquée | anonymisée (`ON DELETE SET NULL`, `modules/camps/schema.sql:135`) ; nom chiffré à effacer par le fournisseur |
 | `camp_reviews` | M · avis | non appliquée | anonymisée (`modules/camps/schema.sql:290`) |
 | `camp_field_proposals`, `camp_documents`, `camp_links`, `entity_changes` (`camp_place`, `camp_camp`) | valeurs proposées chiffrées ; documents | non appliquée | suivent le lieu |
