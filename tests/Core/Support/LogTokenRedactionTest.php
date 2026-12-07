@@ -340,4 +340,23 @@ class LogTokenRedactionTest extends TestCase
             $this->assertStringContainsString(LogTokenRedaction::MARKER, $redacted, $line);
         }
     }
+
+    public function testTheTextArgumentsOfAStackFrameAreMasked(): void
+    {
+        $trace = "PHP Fatal error: Uncaught PDOException in /home/u/app/core/Url/ShortUrlRepository.php:31\n"
+            . "#0 /home/u/app/core/Url/ShortUrlRepository.php(31): PDOStatement->execute(Array)\n"
+            . "#1 /home/u/app/core/Url/ShortUrlService.php(44): Core\\Url\\ShortUrlRepository->findByCode('aB3xYz')\n"
+            . "#2 [internal function]: Core\\Auth\\Mailer->send('O\\'Brien', 12, 'bonjour', NULL)\n"
+            . "#3 {main}";
+
+        $redacted = LogTokenRedaction::redact($trace);
+
+        $this->assertStringNotContainsString('aB3xYz', $redacted);
+        $this->assertStringNotContainsString('Brien', $redacted);
+        $this->assertStringNotContainsString('bonjour', $redacted);
+        $this->assertStringContainsString("ShortUrlService.php(44): Core\\Url\\ShortUrlRepository->findByCode('[jeton]')", $redacted);
+        $this->assertStringContainsString("->send('[jeton]', 12, '[jeton]', NULL)", $redacted);
+        $this->assertStringContainsString('PDOStatement->execute(Array)', $redacted);
+        $this->assertSame($redacted, LogTokenRedaction::redact($redacted));
+    }
 }

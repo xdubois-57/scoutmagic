@@ -126,6 +126,12 @@ final class LogTokenRedaction
     private const NAMED_VALUE = '/(?<![A-Za-z0-9_])((?:[a-z0-9_]*(?:token|key|secret|password)|code|state|signature|sig)=)'
         . '(?!\[jeton\])[^\s&"\',;]+/i';
 
+    /** One frame of a PHP stack trace: `#1 /path/File.php(44): Class->method('arg')`. */
+    private const STACK_FRAME = '/(#\d+ (?:[^\n]*?\(\d+\)|\[internal function\]): )([^\n]+)/';
+
+    /** A non-empty quoted string argument of a stack frame, escaped quotes included. */
+    private const QUOTED_ARGUMENT = "/'(?:[^'\\\\\n]|\\\\.)+'/";
+
     /** A source file name, alone or with the line a stack frame gives it. */
     private const SOURCE_FILE = '/\.(?:php|phtml|inc|twig|js)(?::\d+|\(\d+\):?)?$/i';
 
@@ -211,7 +217,23 @@ final class LogTokenRedaction
             }
         }
 
-        return preg_replace(self::NAMED_VALUE, '$1' . self::MARKER, $text);
+        $text = preg_replace(self::NAMED_VALUE, '$1' . self::MARKER, $text);
+        if ($text === null) {
+            return null;
+        }
+
+        // A stack frame quotes the text arguments of its call, and a short
+        // code handed to a function has no shape to be known by: every one
+        // of them is masked. The file, the line and the call stay.
+        return preg_replace_callback(
+            self::STACK_FRAME,
+            static fn(array $m): string => $m[1] . (string) preg_replace(
+                self::QUOTED_ARGUMENT,
+                "'" . self::MARKER . "'",
+                $m[2]
+            ),
+            $text
+        );
     }
 
     /** Credentials in an authority (`user:pass@host`) are masked, the host kept. */
