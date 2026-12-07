@@ -37,6 +37,8 @@ Le texte ci-dessous vient de l'ancienne page « Protection des données » par d
 
 **Qui peut les voir** : la famille de l'animé, et les animateurs de la section et chefs d'unité qui voient déjà la feuille de présence. Le pointage du staff l'emporte toujours sur l'excuse de la famille, sans l'effacer ; la remarque du staff, elle, reste invisible pour la famille.
 
+**Changement tardif** : une excuse, un retrait d'excuse ou un mot ajouté, modifié ou supprimé moins de `family_late_change_notify_hours` heures avant le début (0 : jamais) envoie une notification « Absence signalée par une famille » aux animateurs de la section qui ont un compte, et à eux seuls. Elle donne la section, la réunion et sa date, le nom de l'animé, l'action, son auteur et l'heure, avec un lien vers la feuille. **Le texte du mot n'y figure jamais** (« nouveau mot de la famille ») : une notification s'affiche sur un écran verrouillé et peut partir par e-mail. Un envoi qui échoue n'annule pas ce que la famille a enregistré ; le journal n'en garde que les identifiants.
+
 **Base légale** : intérêt légitime (organisation de la réunion et sécurité de l'encadrement).
 
 **Conservation** : comme les présences — avec l'évènement s'il est supprimé du calendrier, et au plus tard avec la fiche du membre. Une copie des données remet l'excuse et le mot en entier : c'est la parole de la famille. L'effacement d'un animé supprime toutes les excuses et tous les mots qui le concernent. L'effacement du seul compte qui les a écrits garde l'excuse et le mot (ils concernent l'enfant), et n'en retire que l'auteur.

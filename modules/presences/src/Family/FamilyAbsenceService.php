@@ -43,6 +43,14 @@ use Modules\Presences\Repository\FamilyNoteRepository;
  * deleted, and per refusal for a deadline — ids, action and reason, never
  * a name nor the text — so « j'avais pourtant excusé ma fille » has an
  * answer.
+ *
+ * **Late changes (D14)**: a change saved less than
+ * `family_late_change_notify_hours` before the start is told to the
+ * section's staff through FamilyChangeNotifier — optional, so a caller
+ * built without it writes exactly as before. The family's change is saved
+ * first and stays saved: a notification that fails is journaled (ids and
+ * the exception's class, never a name nor the word) and the family still
+ * gets its answer.
  */
 class FamilyAbsenceService
 {
@@ -61,7 +69,8 @@ class FamilyAbsenceService
         private SectionEventLookupInterface $sectionEvents,
         private FamilyNoteRepository $notes,
         private FamilyAbsenceRules $rules,
-        private JournalService $journal
+        private JournalService $journal,
+        private ?FamilyChangeNotifier $lateChanges = null
     ) {
     }
 
@@ -263,6 +272,13 @@ class FamilyAbsenceService
             $action,
             $excused ? 'Absence excusée par la famille' : 'Excuse retirée par la famille'
         );
+        $this->tellStaffIfLate(
+            $meeting,
+            $scoutYearId,
+            $accountId,
+            $excused ? FamilyChangeNotifier::EXCUSE : FamilyChangeNotifier::WITHDRAW_EXCUSE,
+            $now
+        );
 
         return new FamilyChangeResult(FamilyChangeResult::ACCEPTED, $meeting, $this->noteOf($meeting), true);
     }
@@ -305,6 +321,11 @@ class FamilyAbsenceService
             $action,
             $comment !== null ? 'Mot de la famille enregistré' : 'Mot de la famille supprimé'
         );
+        $this->tellStaffIfLate($meeting, $scoutYearId, $accountId, match (true) {
+            $comment === null => FamilyChangeNotifier::DELETED_COMMENT,
+            $before?->comment === null => FamilyChangeNotifier::NEW_COMMENT,
+            default => FamilyChangeNotifier::CHANGED_COMMENT,
+        }, $now);
 
         return new FamilyChangeResult(FamilyChangeResult::ACCEPTED, $meeting, $this->noteOf($meeting), true);
     }
@@ -333,6 +354,31 @@ class FamilyAbsenceService
         }
 
         return $this->rules->mayWithdrawExcuse($window, $now) ? null : FamilyChangeResult::STARTED;
+    }
+
+    /** $action is one of FamilyChangeNotifier's action constants. */
+    private function tellStaffIfLate(
+        FamilyMeeting $meeting,
+        int $scoutYearId,
+        ?int $accountId,
+        string $action,
+        \DateTimeImmutable $now
+    ): void {
+        if ($this->lateChanges === null || !$this->rules->isLateChange($meeting->window, $now)) {
+            return;
+        }
+        try {
+            $this->lateChanges->notify($meeting, $scoutYearId, $action, $accountId, $now);
+        } catch (\Throwable $e) {
+            $this->journal->log(
+                self::MODULE,
+                'presences_family_notify_failed',
+                'warning',
+                'Changement tardif de la famille : notification au staff non envoyée',
+                [...$this->context($meeting, $accountId, $action), 'error' => $e::class],
+                $accountId
+            );
+        }
     }
 
     private function journalChange(FamilyMeeting $meeting, ?int $accountId, string $action, string $description): void

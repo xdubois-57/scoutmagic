@@ -8442,6 +8442,25 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
     $presenceAuthorization = new \Modules\Presences\Service\PresenceAuthorizationService(
         $sectionStaffAuthorizationService
     );
+    // The family side (#1713). The notifier tells the section's staff of
+    // a late change (D14); the service is the one every family-side
+    // caller (page, endpoints) is handed, so it carries the notifier.
+    $presenceFamilyChangeNotifier = new \Modules\Presences\Family\FamilyChangeNotifier(
+        $notificationService,
+        $sectionService,
+        $sectionStaffAuthorizationService,
+        $userAccountRepo,
+        $encryptionService
+    );
+    $presenceFamilyAbsenceService = new \Modules\Presences\Family\FamilyAbsenceService(
+        $memberService,
+        $sectionService,
+        $calendarSectionEventLookupForOthers,
+        $presenceFamilyNoteRepository,
+        \Modules\Presences\Family\FamilyAbsenceRules::fromSettings($settingService),
+        $journalService,
+        $presenceFamilyChangeNotifier
+    );
     $presenceSheetService = new \Modules\Presences\Service\PresenceSheetService(
         $calendarSectionEventLookupForOthers,
         $presenceAuthorization,
