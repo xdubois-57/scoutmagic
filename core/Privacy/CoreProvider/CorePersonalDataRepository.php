@@ -8,9 +8,11 @@ declare(strict_types=1);
 
 namespace Core\Privacy\CoreProvider;
 
+use Core\Member\MemberNoteRepository;
 use Core\Photo\PersonPhotoOwnershipChecker;
 use Core\Security\DecryptionException;
 use Core\Security\EncryptionService;
+use Core\Security\UserAccountRepository;
 
 /**
  * The SQL and the decryption behind {@see CorePersonalDataProvider}: the
@@ -434,26 +436,20 @@ class CorePersonalDataRepository
     }
 
     /**
-     * The dates of the staff's notes about these members — never their
-     * text. SECURITY.md (« The most sensitive free text the site holds »)
-     * keeps the body out of any copy; whether it is communicated on an
-     * access request is the roadmap's IT-11 to decide, so the body is not
-     * even read here.
+     * The staff's notes about these members, text and dates — what an
+     * access request now communicates (chantier RGPD, IT-11, « Décidé » :
+     * « les notes internes sur un membre ne sont pas exclues d'office »).
+     * The body is decrypted by Core\Member\MemberNoteRepository, the one
+     * place it ever is (SECURITY.md « The most sensitive free text the site
+     * holds »), and the copy is reviewed by a superadmin before it leaves.
      *
      * @param list<int> $memberIds
-     * @return list<array{created_at: string, updated_at: string|null}>
+     * @return list<array{body: string, created_at: string, updated_at: string|null}>
      */
-    public function memberNoteDates(array $memberIds): array
+    public function memberNotes(array $memberIds): array
     {
-        $rows = $this->select(
-            'SELECT created_at, updated_at FROM member_notes WHERE member_id IN (%s) ORDER BY created_at, id',
-            $memberIds
-        );
-
-        return array_map(static fn(array $row): array => [
-            'created_at' => (string) $row['created_at'],
-            'updated_at' => isset($row['updated_at']) ? (string) $row['updated_at'] : null,
-        ], $rows);
+        return (new MemberNoteRepository($this->pdo, $this->encryption, new UserAccountRepository($this->pdo, $this->encryption)))
+            ->forPrivacyCopy($memberIds, self::UNREADABLE);
     }
 
     /**

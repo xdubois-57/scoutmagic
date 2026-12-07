@@ -54,8 +54,9 @@ final class RegistrationPersonalDataProvider implements PersonalDataProvider
     /**
      * The staff's free text about the child — internal notes, passage
      * notes — is said to exist, never copied: SECURITY.md keeps it out of
-     * any copy, and whether it is communicated on an access request is the
-     * roadmap's IT-11 to decide.
+     * any copy. IT-11 (the copy that answers an access request) decided to
+     * copy the core's notes on a member record with their text, and left
+     * the modules' staff free texts, these included, withheld as before.
      */
     private const STAFF_TEXT_WITHHELD = 'Le contenu des notes écrites par le Staff d\'unité n\'est pas joint à cette '
         . 'copie : sa communication se décide lors de la demande d\'accès.';

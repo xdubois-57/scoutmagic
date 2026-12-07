@@ -158,6 +158,11 @@ final class EncryptedCoreColumnsAreAccountedForTest extends TestCase
         // says what is kept, and section 3.1 for how long.
         'privacy_requests' => [16, 'section 2.17 « Demandes d\'exercice des droits », and section 3.1 for its retention'],
         'privacy_request_notes' => [4, 'section 2.17 « Demandes d\'exercice des droits »'],
+        // Chantier RGPD IT-11: the copy of a person's data being prepared
+        // for a request. The review (passages masked name third parties)
+        // and the archive's password are encrypted until the build task
+        // empties them; section 2.17 says what is kept and for how long.
+        'privacy_exports' => [13, 'section 2.17 « Demandes d\'exercice des droits », copie des données'],
         // Issue #926: the signature an account keeps for signing documents
         // in any module. The image only — never the stroke's dynamics — and
         // readable by its owner alone; sections 2.1 and 3.1 say so, with its

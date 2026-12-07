@@ -1148,6 +1148,15 @@ function scoutmagicBootstrapScheduler(
         \Core\Privacy\Task\PurgePolicyAcknowledgementsHandler::REFERENCE,
         new \DateTimeImmutable()
     );
+    // The purge of the copies of a person's data past their lifetime and
+    // of any archive no copy names (chantier #1672 IT-11). Brought forward
+    // to the first expiry by every copy prepared; daily otherwise.
+    $schedulerService->seed(
+        'core',
+        \Core\Privacy\Request\Copy\Task\PurgePrivacyExportsHandler::TASK_KEY,
+        \Core\Privacy\Request\Copy\PrivacyExportService::PURGE_REFERENCE,
+        new \DateTimeImmutable()
+    );
 
     if (in_array('rental', $enabledModuleIds, true)) {
         \Modules\Rental\Task\SendRentalRemindersHandler::bootstrap($schedulerService);

@@ -167,6 +167,17 @@ class PrivacyRequestRepository
         ]);
     }
 
+    /**
+     * Moves the revision on without changing a field — an erasure executed
+     * for the request (IT-11): a page shown before it can no longer save, or
+     * confirm the same erasure a second time. Inside {@see atomically()}.
+     */
+    public function touch(int $id, \DateTimeImmutable $at): void
+    {
+        $this->pdo->prepare('UPDATE privacy_requests SET revision = revision + 1, updated_at = ? WHERE id = ?')
+            ->execute([$at->format('Y-m-d H:i:s'), $id]);
+    }
+
     /** @return int the note's id */
     public function addNote(int $requestId, string $text, \DateTimeImmutable $at): int
     {

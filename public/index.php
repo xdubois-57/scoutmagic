@@ -6649,6 +6649,31 @@ $router->addRoute(
         ],
     ]
 );
+// The copy of the data and the erasure a request asks for (RGPD chantier,
+// IT-11). Every route superadmin, the copy's status and its download too.
+$router->addRoute(
+    'GET',
+    '/config/rgpd/demandes/{id}/copie',
+    \Core\Http\Controller\PrivacyRequestCopyController::class,
+    'show',
+    'superadmin',
+    ['label' => 'Copie des données', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
+        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd'], ['label' => 'Demandes', 'path' => '/config/rgpd/demandes']]]
+);
+$router->addRoute('POST', '/config/rgpd/demandes/{id}/copie', \Core\Http\Controller\PrivacyRequestCopyController::class, 'prepare', 'superadmin');
+$router->addRoute('GET', '/config/rgpd/demandes/{id}/copie/etat', \Core\Http\Controller\PrivacyRequestCopyController::class, 'status', 'superadmin');
+$router->addRoute('POST', '/config/rgpd/demandes/{id}/copie/telecharger', \Core\Http\Controller\PrivacyRequestCopyController::class, 'download', 'superadmin');
+$router->addRoute('POST', '/config/rgpd/demandes/{id}/copie/supprimer', \Core\Http\Controller\PrivacyRequestCopyController::class, 'discard', 'superadmin');
+$router->addRoute(
+    'GET',
+    '/config/rgpd/demandes/{id}/effacement',
+    \Core\Http\Controller\PrivacyRequestErasureController::class,
+    'show',
+    'superadmin',
+    ['label' => 'Effacement', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
+        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd'], ['label' => 'Demandes', 'path' => '/config/rgpd/demandes']]]
+);
+$router->addRoute('POST', '/config/rgpd/demandes/{id}/effacement', \Core\Http\Controller\PrivacyRequestErasureController::class, 'execute', 'superadmin');
 
 // Staffs
 $router->addRoute(
@@ -8442,6 +8467,25 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
     $presenceAuthorization = new \Modules\Presences\Service\PresenceAuthorizationService(
         $sectionStaffAuthorizationService
     );
+    // The family side (#1713). The notifier tells the section's staff of
+    // a late change (D14); the service is the one every family-side
+    // caller (page, endpoints) is handed, so it carries the notifier.
+    $presenceFamilyChangeNotifier = new \Modules\Presences\Family\FamilyChangeNotifier(
+        $notificationService,
+        $sectionService,
+        $sectionStaffAuthorizationService,
+        $userAccountRepo,
+        $encryptionService
+    );
+    $presenceFamilyAbsenceService = new \Modules\Presences\Family\FamilyAbsenceService(
+        $memberService,
+        $sectionService,
+        $calendarSectionEventLookupForOthers,
+        $presenceFamilyNoteRepository,
+        \Modules\Presences\Family\FamilyAbsenceRules::fromSettings($settingService),
+        $journalService,
+        $presenceFamilyChangeNotifier
+    );
     $presenceSheetService = new \Modules\Presences\Service\PresenceSheetService(
         $calendarSectionEventLookupForOthers,
         $presenceAuthorization,
@@ -8477,14 +8521,7 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
     // of a child's section (#1713, D13) — personal feed only, like the
     // carpool line, through the same registry.
     $calendarDescriptionEnrichers->register(new \Modules\Presences\Family\FamilyAbsenceAgendaEnricher(
-        new \Modules\Presences\Family\FamilyAbsenceService(
-            $memberService,
-            $sectionService,
-            $calendarSectionEventLookupForOthers,
-            $presenceFamilyNoteRepository,
-            \Modules\Presences\Family\FamilyAbsenceRules::fromSettings($settingService),
-            $journalService
-        ),
+        $presenceFamilyAbsenceService,
         $calendarSectionEventLookupForOthers,
         new \Modules\Presences\Service\EventLinkCodes($presenceEventLinkRepository, $shortUrlService),
         (string) ($settingService->get('base_url') ?: '')
@@ -8520,23 +8557,14 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
     );
 
     // The families' side (#1713): « Absences », where a parent excuses a
-    // child and leaves a word for the staff. The deadlines are the
-    // module's settings, read once per request (FamilyAbsenceRules).
-    $presenceFamilyAbsenceService = new \Modules\Presences\Family\FamilyAbsenceService(
-        $memberService,
-        $sectionService,
-        $calendarSectionEventLookupForOthers,
-        $presenceFamilyNoteRepository,
-        \Modules\Presences\Family\FamilyAbsenceRules::fromSettings($settingService),
-        $journalService
-    );
+    // child and leaves a word for the staff — through the one
+    // $presenceFamilyAbsenceService built above, which carries the
+    // late-change notifier.
     $frontController->registerController(
         \Modules\Presences\Controller\FamilyAbsencesController::class,
         new \Modules\Presences\Controller\FamilyAbsencesController(
             $twig,
             $presenceFamilyAbsenceService,
-            // The responsable hook resolves at construction: trombinoscope's
-            // block, which registers it, runs before this one.
             new \Modules\Presences\Family\FamilyAbsencePageService(
                 $presenceFamilyAbsenceService,
                 $calendarSectionEventLookupForOthers,
@@ -15007,17 +15035,35 @@ $frontController->registerController(
         $journalService
     )
 );
-// The data-subject requests (RGPD chantier, IT-10).
+// The data-subject requests (RGPD chantier, IT-10), their copy of the data
+// and their erasure (IT-11). Closing a request deletes its copy.
+$privacyRequestService = new \Core\Privacy\Request\PrivacyRequestService(
+    $privacyRequestRepository,
+    new \Core\Privacy\PrivacySubjectRepository($pdo, $encryptionService),
+    $userAccountRepo,
+    $memberSearchService,
+    new \Core\Privacy\Request\Copy\PrivacyExportRepository($pdo, $encryptionService),
+    new \Core\Privacy\Request\Copy\PrivacyExportArchive($schedulerTaskContext->storagePath, $encryptionService)
+);
 $frontController->registerController(
     PrivacyRequestController::class,
-    new PrivacyRequestController(
+    new PrivacyRequestController($twig, $privacyRequestService, $journalService)
+);
+$frontController->registerController(
+    \Core\Http\Controller\PrivacyRequestCopyController::class,
+    new \Core\Http\Controller\PrivacyRequestCopyController(
         $twig,
-        new \Core\Privacy\Request\PrivacyRequestService(
-            $privacyRequestRepository,
-            new \Core\Privacy\PrivacySubjectRepository($pdo, $encryptionService),
-            $userAccountRepo,
-            $memberSearchService
-        ),
+        $privacyRequestService,
+        \Core\Privacy\Request\Copy\PrivacyExportService::fromContext($schedulerTaskContext),
+        $journalService
+    )
+);
+$frontController->registerController(
+    \Core\Http\Controller\PrivacyRequestErasureController::class,
+    new \Core\Http\Controller\PrivacyRequestErasureController(
+        $twig,
+        $privacyRequestService,
+        \Core\Privacy\Request\PrivacyRequestErasureService::fromContext($schedulerTaskContext),
         $journalService
     )
 );

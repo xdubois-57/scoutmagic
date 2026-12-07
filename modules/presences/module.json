@@ -166,6 +166,20 @@
       "validation_regex": "^(0|[1-9]|[1-9]\\d|1[0-5]\\d|16[0-8])$"
     }
   ],
+  "notifications": [
+    {
+      "id": "presences.family_change",
+      "label": "Absence signalée par une famille",
+      "description": "Quand une famille excuse un animé de votre section, retire une excuse ou écrit un mot peu avant le début d'une réunion.",
+      "group": "Présences",
+      "role_min": "chief",
+      "channels": {
+        "in_app": "default_on",
+        "push": "default_on",
+        "email": "default_off"
+      }
+    }
+  ],
   "cookies": [],
   "scheduled_tasks": [],
   "storage": {},

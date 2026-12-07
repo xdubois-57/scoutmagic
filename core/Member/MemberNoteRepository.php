@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Member;
 
+use Core\Security\DecryptionException;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
 use Core\Service\DateInput;
@@ -109,6 +110,47 @@ class MemberNoteRepository
     {
         $stmt = $this->pdo->prepare('DELETE FROM member_notes WHERE id = ?');
         $stmt->execute([$id]);
+    }
+
+    /**
+     * The notes about these members as the RGPD copy of their data gives
+     * them (chantier RGPD, IT-11: « les notes internes sur un membre ne
+     * sont pas exclues d'office d'une demande d'accès »): their text and
+     * their dates, oldest first — never their author, who is somebody else.
+     * Read for Core\Privacy\CoreProvider\CorePersonalDataProvider::export()
+     * only, whose copy a superadmin reviews, block by block and passage by
+     * passage, before it leaves the site. A body that no longer decrypts is
+     * said to be unreadable rather than failing the whole copy.
+     *
+     * @param list<int> $memberIds
+     * @return list<array{body: string, created_at: string, updated_at: string|null}>
+     */
+    public function forPrivacyCopy(array $memberIds, string $unreadable): array
+    {
+        if ($memberIds === []) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($memberIds), '?'));
+        $stmt = $this->pdo->prepare(
+            'SELECT body, created_at, updated_at FROM member_notes WHERE member_id IN (' . $placeholders . ') ORDER BY created_at, id'
+        );
+        $stmt->execute($memberIds);
+
+        $notes = [];
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            try {
+                $body = $this->encryption->decrypt((string) $row['body'], self::ENCRYPTION_CONTEXT);
+            } catch (DecryptionException) {
+                $body = $unreadable;
+            }
+            $notes[] = [
+                'body' => $body,
+                'created_at' => (string) $row['created_at'],
+                'updated_at' => $row['updated_at'] !== null ? (string) $row['updated_at'] : null,
+            ];
+        }
+
+        return $notes;
     }
 
     /**

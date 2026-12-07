@@ -9,6 +9,8 @@ declare(strict_types=1);
 namespace Core\Privacy\Request;
 
 use Core\Member\Service\MemberSearchService;
+use Core\Privacy\Request\Copy\PrivacyExportArchive;
+use Core\Privacy\Request\Copy\PrivacyExportRepository;
 use Core\Privacy\PrivacySubjectRepository;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
@@ -21,10 +23,13 @@ use Core\View\SearchPickerResult;
  * data subject made by another channel, filed and followed by a
  * superadmin, and the only writer of `privacy_requests`.
  *
- * - **A request is tracked, never executed here.** Its copy and its
- *   erasure are IT-11's; a rectification is made in the existing screens
- *   and in Desk, and the page says so — the site has no tool of its own
- *   for it (« Décidé »).
+ * - **A request is tracked here, not executed.** Its copy and its erasure
+ *   are IT-11's (Copy\PrivacyExportService, PrivacyRequestErasureService);
+ *   a rectification is made in the existing screens and in Desk, and the
+ *   page says so — the site has no tool of its own for it (« Décidé »).
+ * - **A copy of the data does not outlive its request** (IT-11): closing a
+ *   request, or giving it a type that has no copy, deletes its copy in the
+ *   transaction of the change, and its archive once that transaction holds.
  * - **The person is a member, an account or an address** — what
  *   {@see \Core\Privacy\PrivacySubjectResolver} starts from —, and is also
  *   noted in words at reception, encrypted, so the request still says who
@@ -60,7 +65,9 @@ class PrivacyRequestService
         private readonly PrivacyRequestRepository $requests,
         private readonly PrivacySubjectRepository $subjects,
         private readonly UserAccountRepository $accounts,
-        private readonly ?MemberSearchService $memberSearch = null
+        private readonly ?MemberSearchService $memberSearch = null,
+        private readonly ?PrivacyExportRepository $exports = null,
+        private readonly ?PrivacyExportArchive $archives = null
     ) {
     }
 
@@ -134,6 +141,8 @@ class PrivacyRequestService
      *
      * Closing records the moment (the three years of decision D5 run from
      * it); moving between two closed statuses keeps it; reopening clears it.
+     * Closing, or a type that has no copy, also deletes the request's copy
+     * of the data (IT-11): the row here, the archive after the commit.
      *
      * @param array<string, mixed> $input the form: `type`, `status`,
      *        `requester`, `details`, `received_on`, `extension_notified_on`
@@ -150,7 +159,8 @@ class PrivacyRequestService
         $receivedOn = self::receivedOn($input['received_on'] ?? null, $at);
         $extension = self::extension($input['extension_notified_on'] ?? null, $receivedOn, $at);
 
-        return $this->requests->atomically(function () use (
+        $discardedArchive = null;
+        $change = $this->requests->atomically(function () use (
             $id,
             $revision,
             $type,
@@ -158,7 +168,8 @@ class PrivacyRequestService
             $texts,
             $receivedOn,
             $extension,
-            $at
+            $at,
+            &$discardedArchive
         ): PrivacyRequestChange {
             $previous = $this->requests->findForUpdate($id)
                 ?? throw new PrivacyRequestInputException('Cette demande n\'existe plus : rien n\'a été enregistré.');
@@ -201,9 +212,17 @@ class PrivacyRequestService
                 'extension_notified_on' => $extension,
                 'closed_at' => $closedAt,
             ], $at);
+            if ($this->exports !== null
+                && ($status->isClosed() || ($type !== PrivacyRequestType::Access && $type !== PrivacyRequestType::Portability))
+            ) {
+                $discardedArchive = $this->exports->deleteForRequest($id);
+            }
 
             return new PrivacyRequestChange($id, $type, $status, $fields, $statusChanged);
         });
+        $this->archives?->delete($discardedArchive);
+
+        return $change;
     }
 
     /**

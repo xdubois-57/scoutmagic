@@ -2,7 +2,9 @@
 
 {#
   Configuration › RGPD › Demandes › one request (chantier RGPD #1672,
-  IT-10): who it is about, its deadline, its follow-up form and its notes.
+  IT-10): who it is about, its deadline, its follow-up form and its notes;
+  for an open access or portability request, the way to its copy of the
+  data, and for an open erasure request, to its erasure (IT-11).
 
   The follow-up form posts the revision this page showed. A save the
   service refuses re-renders this page with status 422: on what was typed
@@ -75,6 +77,30 @@
     et dans Desk pour ce qui vient de la fédération : le site reprend ensuite la donnée corrigée.
     Notez ici ce qui a été corrigé, puis passez la demande à « Traitée ».
 </output>
+{% endif %}
+
+{% if privacy_request.isOpen and allows_copy %}
+<div class="card mb-4" id="rgpd-request-copy">
+    <div class="card-body">
+        <h2 class="h6 mb-2">Copie des données</h2>
+        <p class="mb-3">
+            Relisez ce que le site détient sur cette personne, écartez ou masquez ce qui concerne un tiers, puis
+            préparez une archive chiffrée à lui transmettre, avec son mot de passe à part.
+        </p>
+        <a class="btn btn-outline-primary" href="/config/rgpd/demandes/{{ privacy_request.id }}/copie">Relire et préparer la copie</a>
+    </div>
+</div>
+{% elseif privacy_request.isOpen and allows_erasure %}
+<div class="card mb-4" id="rgpd-request-erasure">
+    <div class="card-body">
+        <h2 class="h6 mb-2">Effacement</h2>
+        <p class="mb-3">
+            Voyez ce que l'effacement de cette personne supprimerait, anonymiserait ou garderait, puis exécutez-le
+            après une confirmation renforcée.
+        </p>
+        <a class="btn btn-outline-danger" href="/config/rgpd/demandes/{{ privacy_request.id }}/effacement">Voir l'aperçu de l'effacement</a>
+    </div>
+</div>
 {% endif %}
 
 {% set follow_up_refused = refused and refused.form == 'follow_up' %}
