@@ -32,7 +32,7 @@ final class RegisterEvent
         /** Present animés over the section's whole roster, 0–100. */
         public readonly int $rate,
         /**
-         * Animés the STAFF has not pointed yet (#1713). Not the same as
+         * Animés on today's roll the STAFF has not pointed yet (#1713). Not the same as
          * $notRecorded: a family's excuse fills a line for the counts, but
          * nobody on the staff has looked at it — so « everyone is pointed »
          * reads this one.

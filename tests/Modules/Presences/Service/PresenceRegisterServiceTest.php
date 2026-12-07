@@ -407,6 +407,25 @@ class PresenceRegisterServiceTest extends TestCase
         $this->assertSame(1, $register->nextEventPending);
     }
 
+    public function testAnExcuseForSomebodyWhoLeftDoesNotKeepAFinishedEveningOpen(): void
+    {
+        $this->anime('Basile', 'Hargot');
+        $this->anime('Dounia', 'Ayoute');
+        $finished = $this->eventOn($this->sectionId, (new \DateTimeImmutable('-7 days'))->format('Y-m-d'));
+        PresencesTestHelper::familyNotes($this->pdo, $this->encryption)
+            ->saveExcused($finished, $this->animes['Ayoute'], true, null);
+        // Dounia leaves the section after her family excused her: the
+        // staff points everyone still on the roll.
+        $this->pdo->prepare('UPDATE member_years SET is_active = 0 WHERE member_id = ?')
+            ->execute([$this->animes['Ayoute']]);
+        $this->repository->saveStatus($finished, $this->animes['Hargot'], PresenceStatus::PRESENT, null);
+
+        $register = $this->service->buildRegister($this->sectionId, $this->scoutYearId);
+
+        $this->assertSame(0, $register->events[0]->staffPending);
+        $this->assertNull($register->nextEvent);
+    }
+
     private function event(int $sectionId, string $monthDay, string $title = 'Réunion'): int
     {
         return $this->eventOn($sectionId, $this->year . '-' . $monthDay, $title);

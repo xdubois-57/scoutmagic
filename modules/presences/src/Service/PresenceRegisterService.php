@@ -149,7 +149,7 @@ class PresenceRegisterService
                 // produced.
                 notRecorded: $roll - $decided,
                 rate: $rate,
-                staffPending: $roll - self::staffDecidedCount($records[$event->id] ?? [])
+                staffPending: self::staffPendingCount($animes, $records[$event->id] ?? [])
             );
         }
 
@@ -303,6 +303,29 @@ class PresenceRegisterService
         }
 
         return $count;
+    }
+
+    /**
+     * The animés on today's roll the staff has not pointed at this evening
+     * (#1713). Counted from the roll itself rather than subtracted from
+     * `$roll`: a family's excuse for somebody who has since left the
+     * section widens the roll, and nobody on the staff could ever point
+     * them back to zero.
+     *
+     * @param MemberProfile[] $animes
+     * @param array<int, \Modules\Presences\Repository\PresenceRecord> $records keyed by member id
+     */
+    private static function staffPendingCount(array $animes, array $records): int
+    {
+        $pending = 0;
+        foreach ($animes as $anime) {
+            $record = $records[$anime->memberId] ?? null;
+            if ($record === null || $record->status === PresenceStatus::UNSET) {
+                $pending++;
+            }
+        }
+
+        return $pending;
     }
 
     /**
