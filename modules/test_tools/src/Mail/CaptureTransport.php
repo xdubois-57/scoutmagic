@@ -10,6 +10,7 @@ namespace Modules\TestTools\Mail;
 
 use Core\File\EncryptedFileStorageService;
 use Core\Journal\JournalService;
+use Core\Journal\JournalTextRedaction;
 use Core\Mail\MailErrorRedaction;
 use Core\Mail\MailPurpose;
 use Core\Mail\MailTransportInterface;
@@ -407,16 +408,21 @@ final class CaptureTransport implements MailTransportInterface
             mimeFileId: null,
             bodyHtmlFileId: null,
             bodyTextFileId: null,
-            // Through the SAME redaction the journal uses. PHPMailer glues
-            // the address that failed to the SMTP code that explains it,
-            // and a per-recipient refusal (« 550 5.1.1 <x@y> User
-            // unknown ») is the ordinary case on the exempted path, not an
-            // edge one. Writing it verbatim would put a recipient in clear
-            // in the very table that encrypts `recipient` as a BLOB
-            // because a recipient is personal data.
-            errorMessage: MailErrorRedaction::withoutAddresses(
+            // Through the SAME redaction the journal applies to the same
+            // text (MailService::journalFailure(), then JournalService::
+            // log() on its free-text key). PHPMailer glues the address that
+            // failed to the SMTP code that explains it, and a per-recipient
+            // refusal (« 550 5.1.1 <x@y> User unknown ») is the ordinary
+            // case on the exempted path, not an edge one. Writing it
+            // verbatim would put a recipient in clear in the very table
+            // that encrypts `recipient` as a BLOB because a recipient is
+            // personal data — and an exception's message can quote more
+            // than an address: an authorisation header, a relay's
+            // credentials in a URL, a token. The SMTP code, the server's
+            // words and the exception's class stay readable.
+            errorMessage: JournalTextRedaction::redact(MailErrorRedaction::withoutAddresses(
                 $mail->ErrorInfo !== '' ? $mail->ErrorInfo : $e->getMessage()
-            ),
+            )),
             attachments: $attachments,
             delivered: false,
             cc: self::copiesOf($mail)

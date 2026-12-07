@@ -614,6 +614,31 @@ class StatisticsSenderTest extends TestCase
         $this->assertDoesNotMatchRegularExpression('/[\x00-\x1F\x7F]/', $reason);
     }
 
+    /**
+     * The receiver's body is text this site did not write, and the setting
+     * that keeps it is rendered on the Support page and carried by the
+     * support package: it goes through the journal's own redaction, which
+     * masks what is not our secret too — an address, a token in a URL —
+     * and keeps the status.
+     */
+    public function testTheStoredFailureReasonIsRedactedAsTheJournalRedactsIt(): void
+    {
+        $transport = new RecordingTransport(StatisticsTransportResponse::response(
+            403,
+            'refused for contact@example.be, see https://receiver.example/v1/check?key=Zq81LmP0aaBBcc'
+        ));
+
+        $result = $this->sender($transport)->send();
+
+        $this->settings->clearCache();
+        $stored = (string) $this->settings->get(StatisticsStateSettings::LAST_FAILURE_REASON);
+        foreach ([(string) $result->reason, $stored] as $reason) {
+            $this->assertStringStartsWith('http_403', $reason);
+            $this->assertStringNotContainsString('contact@example.be', $reason);
+            $this->assertStringNotContainsString('Zq81LmP0aaBBcc', $reason);
+        }
+    }
+
     // --- destination guards (audit M4/M5/M6 applied to where the bearer
     // secret actually goes) ---
 
