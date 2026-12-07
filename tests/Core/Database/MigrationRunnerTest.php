@@ -1169,4 +1169,73 @@ class MigrationRunnerTest extends TestCase
             @rmdir($tmpDir);
         }
     }
+
+    /**
+     * An index is matched by name only, so a redefined one is declared under
+     * a new name — and the superseded one, left in place, would go on
+     * refusing what the new one allows (#1713: a UNIQUE on one column
+     * replaced by a UNIQUE on two). The explicit drop removes it, after the
+     * new index exists, and once only.
+     */
+    public function testMigrateAppliesExplicitIndexDropFromSiblingDropsFile(): void
+    {
+        $pdo = $this->connection->getPdo();
+        $pdo->exec(
+            'CREATE TABLE index_drop_test (id INT PRIMARY KEY, event_id INT NOT NULL,
+                UNIQUE INDEX idx_index_drop_old (event_id))'
+        );
+        $pdo->exec('INSERT INTO index_drop_test (id, event_id) VALUES (1, 7)');
+
+        $tmpDir = sys_get_temp_dir() . '/migration_index_drop_test_' . uniqid();
+        mkdir($tmpDir);
+        file_put_contents(
+            $tmpDir . '/schema.sql',
+            "CREATE TABLE index_drop_test (\n    id INT PRIMARY KEY,\n    event_id INT NOT NULL,\n"
+            . "    kind VARCHAR(10) NOT NULL DEFAULT 'sheet',\n"
+            . "    UNIQUE INDEX idx_index_drop_new (event_id, kind)\n);"
+        );
+        file_put_contents($tmpDir . '/drops.sql', 'ALTER TABLE index_drop_test DROP INDEX idx_index_drop_old;');
+
+        try {
+            $journal = $this->createMock(JournalService::class);
+            $journal->expects($this->once())
+                ->method('log')
+                ->with(
+                    'core',
+                    'schema_drop_executed',
+                    'security',
+                    $this->anything(),
+                    ['table' => 'index_drop_test', 'index' => 'idx_index_drop_old']
+                );
+            $runner = new MigrationRunner(
+                $this->connection,
+                $this->introspector,
+                new SchemaComparator(),
+                new SqlParser(),
+                journal: $journal
+            );
+
+            $result = $runner->migrate([$tmpDir . '/schema.sql']);
+
+            $indexes = array_map(fn($i) => $i->name, $this->introspector->getIndexes('index_drop_test'));
+            $this->assertNotContains('idx_index_drop_old', $indexes);
+            $this->assertContains('idx_index_drop_new', $indexes);
+            $this->assertContains(
+                'ALTER TABLE `index_drop_test` DROP INDEX `idx_index_drop_old`',
+                $result->executedStatements
+            );
+            $pdo->exec("INSERT INTO index_drop_test (id, event_id, kind) VALUES (2, 7, 'family')");
+
+            $secondResult = $runner->migrate([$tmpDir . '/schema.sql']);
+            $this->assertEmpty($secondResult->warnings);
+            $this->assertNotContains(
+                'ALTER TABLE `index_drop_test` DROP INDEX `idx_index_drop_old`',
+                $secondResult->executedStatements
+            );
+        } finally {
+            @unlink($tmpDir . '/schema.sql');
+            @unlink($tmpDir . '/drops.sql');
+            @rmdir($tmpDir);
+        }
+    }
 }

@@ -88,12 +88,14 @@ class PresencesTestHelper
         )');
         $pdo->exec('CREATE INDEX idx_presences_family_member ON presences_family_notes (member_id)');
 
-        $pdo->exec('CREATE TABLE presences_event_links (
+        $pdo->exec("CREATE TABLE presences_event_links (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            calendar_event_id INTEGER NOT NULL UNIQUE,
+            calendar_event_id INTEGER NOT NULL,
             short_code VARCHAR(16) NOT NULL UNIQUE CHECK (length(short_code) <= 16),
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )');
+            kind TEXT NOT NULL DEFAULT 'sheet' CHECK (kind IN ('sheet', 'family')),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (calendar_event_id, kind)
+        )");
     }
 
     public static function encryption(): EncryptionService

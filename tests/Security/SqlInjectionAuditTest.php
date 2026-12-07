@@ -173,10 +173,11 @@ class SqlInjectionAuditTest extends TestCase
                 . 'declared before, quoted the same way.',
         ],
         'core/Database/MigrationRunner.php' => [
-            '{$drop[\'table\']}' => 'An explicit drop listed in the repository\'s own drops.sql, and checked against '
-                . 'INFORMATION_SCHEMA before it runs.',
+            '{$table}' => 'The table of an explicit drop listed in the repository\'s own drops.sql, and checked '
+                . 'against INFORMATION_SCHEMA before it runs.',
             '{$drop[\'column\']}' => 'Same drops.sql entry, same check.',
             '{$drop[\'constraint\']}' => 'Same drops.sql entry, same check.',
+            '{$drop[\'index\']}' => 'Same drops.sql entry, same check.',
         ],
 
         // A table name the calling repository passes as a literal
