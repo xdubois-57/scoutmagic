@@ -24,6 +24,23 @@ Le texte ci-dessous vient de l'ancienne page « Protection des données » par d
 
 **Base légale** : Intérêt légitime (suivi de la participation des animés et sécurité de l'encadrement — savoir qui était présent lors d'une activité).
 
+## Ce que la famille signale (#1713)
+
+**Finalité** : permettre à la famille de prévenir le staff qu'un animé sera absent à une réunion à venir, et de lui laisser un mot (« arrivera vers 15 h »).
+
+**Données traitées**, dans une table à part (`presences_family_notes`), jamais mélangée à ce que pointe le staff :
+
+- Une absence excusée par la famille, par (réunion, animé), avec le compte qui l'a donnée et sa date. Retirer l'excuse efface aussi son auteur et sa date.
+- Un mot libre pour le staff, **chiffré au repos** (AES-256-GCM), limité à 500 caractères, avec le compte qui l'a écrit et sa date. Il n'apparaît jamais dans le journal, qui ne garde que des identifiants, l'action et, pour un refus, sa raison.
+
+**Qui peut les écrire** : un compte lié à l'animé (adresse principale ou secondaire de sa fiche de l'année), pour une réunion du calendrier de la section de cet animé. Ce lien est recalculé à chaque requête : rien n'est à révoquer quand un enfant change de section ou qu'une adresse cesse d'être liée. Les délais (excuser jusqu'à X heures avant la réunion, retirer l'excuse jusqu'à son début, écrire le mot jusqu'à sa fin) sont appliqués par le serveur.
+
+**Qui peut les voir** : la famille de l'animé, et les animateurs de la section et chefs d'unité qui voient déjà la feuille de présence. Le pointage du staff l'emporte toujours sur l'excuse de la famille, sans l'effacer ; la remarque du staff, elle, reste invisible pour la famille.
+
+**Base légale** : intérêt légitime (organisation de la réunion et sécurité de l'encadrement).
+
+**Conservation** : comme les présences — avec l'évènement s'il est supprimé du calendrier, et au plus tard avec la fiche du membre. Une copie des données remet l'excuse et le mot en entier : c'est la parole de la famille. L'effacement d'un animé supprime toutes les excuses et tous les mots qui le concernent. L'effacement du seul compte qui les a écrits garde l'excuse et le mot (ils concernent l'enfant), et n'en retire que l'auteur.
+
 ## Durées de conservation
 
 - **Présences** : une présence est rattachée à l'**évènement** du calendrier qui l'a vue écrire et à l'identité persistante de l'animé, jamais à son inscription d'une année ; elle survit donc au changement d'année scoute, comme l'évènement lui-même. Elle disparaît avec la fiche du membre — donc au terme de la période d'archivage décrite en section 3.2 — ou avec l'évènement s'il est supprimé du calendrier. Une demande d'effacement adressée à l'unité (section 7) retire les **commentaires** et laisse les états : qu'un animé ait participé à une activité n'est ni un récit ni une appréciation, tandis que ce qui était écrit à côté en était une. Comme les autres demandes décrites en section 7, celle-ci est traitée par l'unité dans le délai qui y est indiqué ; il n'existe pas d'écran qui l'effectue en un clic. Voir la sous-section « Module Présences » en section 2.4.

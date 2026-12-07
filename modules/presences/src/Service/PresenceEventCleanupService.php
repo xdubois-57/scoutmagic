@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\Presences\Service;
 
 use Modules\Presences\Api\PresenceEventCleanupInterface;
+use Modules\Presences\Repository\FamilyNoteRepository;
 use Modules\Presences\Repository\PresenceEventLinkRepository;
 use Modules\Presences\Repository\PresenceRepository;
 
@@ -16,9 +17,9 @@ use Modules\Presences\Repository\PresenceRepository;
  * The module's answer to « that evening is being deleted » — see the
  * interface for why the database cannot answer it on its own.
  *
- * Both tables in one place because both are keyed by the event and
- * neither means anything without it: the states and comments, and the
- * short code the sheet was reached by.
+ * Every table in one place because each is keyed by the event and none
+ * means anything without it: the states and comments, what the family
+ * said (#1713), and the short code the sheet was reached by.
  *
  * The `short_urls` row that code points at is deliberately left where it
  * is. Nothing here owns it — `Core\Url\ShortUrlService` mints codes and
@@ -30,7 +31,8 @@ class PresenceEventCleanupService implements PresenceEventCleanupInterface
 {
     public function __construct(
         private PresenceRepository $repository,
-        private PresenceEventLinkRepository $linkRepository
+        private PresenceEventLinkRepository $linkRepository,
+        private FamilyNoteRepository $familyNotes
     ) {
     }
 
@@ -38,5 +40,6 @@ class PresenceEventCleanupService implements PresenceEventCleanupInterface
     {
         $this->repository->deleteByEvent($eventId);
         $this->linkRepository->forgetEvent($eventId);
+        $this->familyNotes->deleteByEvent($eventId);
     }
 }

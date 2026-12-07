@@ -94,3 +94,49 @@ CREATE TABLE IF NOT EXISTS presences_event_links (
     UNIQUE INDEX idx_presences_link_event (calendar_event_id),
     UNIQUE INDEX idx_presences_link_code (short_code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- What a FAMILY said about one meeting (issue #1713): « absent, excusé »,
+-- and a short word for the staff. One row per (event, animé), created the
+-- first time a parent touches either and deleted again when both are
+-- taken back — the same « no row means nothing said » rule as above.
+--
+-- WHY A SEPARATE TABLE AND NOT TWO MORE COLUMNS ON presences_records. The
+-- two rows are written by different people, under different rights, and
+-- read by different people: what the staff pointed and wrote stays the
+-- staff's and is never shown to the family, while everything here is the
+-- family's own word. Keeping them apart is what makes « the family never
+-- sees the staff's comment » a property of the schema rather than of every
+-- query that would otherwise have to leave a column out. The sheet shows
+-- an EFFECTIVE state computed from both (the staff's pointing wins).
+--
+-- The excuse and the word each keep their own author and date: two
+-- parents can each change either, and the screen says who did it last.
+-- `excused_by` / `comment_by` point at the account, set to NULL when the
+-- account goes — the excuse stays, its author becomes unknown.
+--
+-- No foreign key on calendar_event_id, for the reason given above
+-- presences_records; the event's cleanup and the member's cascade are
+-- the two ways a row disappears with what it is about.
+CREATE TABLE IF NOT EXISTS presences_family_notes (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    calendar_event_id INT UNSIGNED NOT NULL,
+    member_id INT UNSIGNED NOT NULL,
+    excused TINYINT(1) NOT NULL DEFAULT 0,
+    excused_by INT UNSIGNED NULL,
+    excused_at DATETIME NULL,
+    -- Free text about a minor, written by a parent for the staff:
+    -- encrypted at rest, decrypted in the Repository only, never
+    -- journaled, never in an error message or a notification.
+    comment_encrypted BLOB NULL,
+    comment_by INT UNSIGNED NULL,
+    comment_at DATETIME NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE INDEX idx_presences_family_event_member (calendar_event_id, member_id),
+    INDEX idx_presences_family_member (member_id),
+    CONSTRAINT fk_presences_family_member FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
+    CONSTRAINT fk_presences_family_excused_by FOREIGN KEY (excused_by)
+        REFERENCES user_accounts(id) ON DELETE SET NULL,
+    CONSTRAINT fk_presences_family_comment_by FOREIGN KEY (comment_by)
+        REFERENCES user_accounts(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

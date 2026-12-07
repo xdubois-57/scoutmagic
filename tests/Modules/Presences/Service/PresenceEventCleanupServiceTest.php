@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Modules\Presences\Service;
 
 use Core\Security\EncryptionService;
+use Modules\Presences\Repository\FamilyNoteRepository;
 use Modules\Presences\Repository\PresenceEventLinkRepository;
 use Modules\Presences\Repository\PresenceRepository;
 use Modules\Presences\Service\PresenceEventCleanupService;
@@ -30,6 +31,7 @@ class PresenceEventCleanupServiceTest extends TestCase
     private PresenceRepository $repository;
     private PresenceEventLinkRepository $links;
     private PresenceEventCleanupService $service;
+    private FamilyNoteRepository $familyNotes;
     private int $memberA;
     private int $memberB;
 
@@ -40,7 +42,11 @@ class PresenceEventCleanupServiceTest extends TestCase
         $encryption = PresencesTestHelper::encryption();
         $this->repository = new PresenceRepository($this->pdo, $encryption);
         $this->links = new PresenceEventLinkRepository($this->pdo);
-        $this->service = new PresenceEventCleanupService($this->repository, $this->links);
+        $this->service = new PresenceEventCleanupService(
+            $this->repository,
+            $this->links,
+            $this->familyNotes = new FamilyNoteRepository($this->pdo, $encryption)
+        );
 
         [$label, $start, $end] = DatabaseTestHelper::scoutYear();
         $scoutYearId = PresencesTestHelper::createScoutYear($this->pdo, $label, $start, $end);
@@ -81,6 +87,19 @@ class PresenceEventCleanupServiceTest extends TestCase
             0,
             (int) $this->prepared('SELECT COUNT(*) FROM presences_records')
         );
+    }
+
+    /** Issue #1713: what the family said about a deleted meeting goes with it. */
+    public function testForgettingAnEventErasesWhatTheFamilySaidAboutIt(): void
+    {
+        $this->familyNotes->saveExcused(10, $this->memberA, true, null);
+        $this->familyNotes->saveComment(10, $this->memberB, 'Arrivera tard', null);
+        $this->familyNotes->saveExcused(11, $this->memberA, true, null);
+
+        $this->service->forgetEvent(10);
+
+        $this->assertSame([], $this->familyNotes->findByEvent(10));
+        $this->assertTrue($this->familyNotes->find(11, $this->memberA)?->excused);
     }
 
     public function testForgettingAnEventDropsTheShortCodeItsSheetWasReachedBy(): void
