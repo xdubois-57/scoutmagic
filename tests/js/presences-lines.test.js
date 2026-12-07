@@ -46,10 +46,13 @@ function line({ rowId, memberId, endpoint, status, comment = null, familyExcused
         <button type="button" data-status="${value}" data-tone="${tone}"
                 class="btn presence-state ${buttonClass(value, tone)}"
                 aria-pressed="${value === status}"></button>`).join('');
-    const family = familyExcused ? `
-                <p class="presence-family-counted${familyCounts ? '' : ' d-none'}"></p>
-                <p class="presence-family-overridden${['present', 'absent'].includes(status) ? '' : ' d-none'}"></p>`
-        : '';
+    // Drawn on every row, hidden unless the excuse stands — the script
+    // shows them from what a save answers.
+    const hidden = (visible) => (visible ? '' : ' d-none');
+    const family = `
+                <span class="presence-family-badge${hidden(familyExcused)}"></span>
+                <p class="presence-family-counted${hidden(familyCounts)}"></p>
+                <p class="presence-family-overridden${hidden(familyExcused && ['present', 'absent'].includes(status))}"></p>`;
 
     return `
         <article class="card presence-line" data-row-id="${rowId}" data-member-id="${memberId}"
@@ -226,6 +229,42 @@ describe('presences-lines.js', () => {
 
             expect(row('22').dataset.status).toBe('excused');
             expect(ghostOf('22')).toBe(true);
+        });
+
+        it('shows the family lines only while the excuse the server holds stands', async () => {
+            await boot();
+            const shown = (rowId, selector) => !row(rowId).querySelector(selector).classList.contains('d-none');
+
+            // Withdrawn while the page was open, then the staff points
+            // Présent: no badge, no « le pointage du staff l'emporte ».
+            fetch.mockImplementationOnce(() => jsonResponse({ success: true, status: 'present', family_excused: false }));
+            stateButton('21', 'present').click();
+            await flush();
+            await flush();
+
+            expect(shown('21', '.presence-family-badge')).toBe(false);
+            expect(shown('21', '.presence-family-overridden')).toBe(false);
+            expect(shown('21', '.presence-family-counted')).toBe(false);
+
+            // Given while the page was open, on a row drawn with no excuse:
+            // the badge and « le pointage du staff l'emporte » appear on a
+            // staff « Absent », then « compté Excusé » once put back unset.
+            fetch.mockImplementationOnce(() => jsonResponse({ success: true, status: 'absent', family_excused: true }));
+            stateButton('22', 'absent').click();
+            await flush();
+            await flush();
+
+            expect(shown('22', '.presence-family-badge')).toBe(true);
+            expect(shown('22', '.presence-family-overridden')).toBe(true);
+
+            fetch.mockImplementationOnce(() => jsonResponse({ success: true, status: 'unset', family_excused: true }));
+            stateButton('22', 'unset').click();
+            await flush();
+            await flush();
+
+            expect(shown('22', '.presence-family-badge')).toBe(true);
+            expect(shown('22', '.presence-family-counted')).toBe(true);
+            expect(shown('22', '.presence-family-overridden')).toBe(false);
         });
 
         it('filters on the state the row counts as', async () => {

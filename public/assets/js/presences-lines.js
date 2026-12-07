@@ -117,7 +117,8 @@
      * @param {string} staffStatus
      */
     function paintLine(line, staffStatus) {
-        var familyCounts = staffStatus === 'unset' && line.dataset.familyExcused === '1';
+        var familyExcused = line.dataset.familyExcused === '1';
+        var familyCounts = staffStatus === 'unset' && familyExcused;
         line.dataset.staffStatus = staffStatus;
         line.dataset.status = effectiveStatus(line, staffStatus);
 
@@ -135,8 +136,9 @@
             button.setAttribute('aria-pressed', chosen ? 'true' : 'false');
         });
 
+        showIn(line, '.presence-family-badge', familyExcused);
         showIn(line, '.presence-family-counted', familyCounts);
-        showIn(line, '.presence-family-overridden', staffStatus === 'present' || staffStatus === 'absent');
+        showIn(line, '.presence-family-overridden', familyExcused && (staffStatus === 'present' || staffStatus === 'absent'));
     }
 
     /**

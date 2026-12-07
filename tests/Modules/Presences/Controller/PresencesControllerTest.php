@@ -656,7 +656,7 @@ class PresencesControllerTest extends TestCase
         $this->assertStringContainsString('data-staff-status="unset"', $body);
         $this->assertStringContainsString('data-status="excused"', $body);
         $this->assertStringContainsString('data-family-excused="1"', $body);
-        $this->assertStringContainsString('Excusé par la famille', $body);
+        $this->assertStringContainsString('presence-family-badge">Excusé par la famille', $body, 'the badge is shown');
         $this->assertStringContainsString('presence-family-ghost', $body);
         $this->assertStringContainsString('Mot de la famille', $body);
         $this->assertStringContainsString('Fièvre depuis ce matin.', $body);
@@ -695,7 +695,10 @@ class PresencesControllerTest extends TestCase
             ->getBody();
 
         $this->assertStringContainsString('data-status="unset"', $body);
-        $this->assertStringNotContainsString('Excusé par la famille', $body);
+        // The badge is drawn on every row for the script to show after a
+        // save, but hidden here: the excuse no longer stands.
+        $this->assertStringContainsString('presence-family-badge d-none"', $body);
+        $this->assertStringNotContainsString('presence-family-badge"', $body);
         $this->assertStringNotContainsString('data-family-excused', $body);
     }
 
@@ -708,7 +711,7 @@ class PresencesControllerTest extends TestCase
             ->getBody();
 
         $this->assertStringContainsString('data-status="excused"', $body);
-        $this->assertStringContainsString('Excusé par la famille', $body);
+        $this->assertStringContainsString('presence-family-badge">Excusé par la famille', $body, 'the badge is shown');
         $this->assertStringContainsString('Rendez-vous chez le dentiste.', $body);
         $this->assertStringContainsString('Écrit par Marie Dupont le', $body);
     }
