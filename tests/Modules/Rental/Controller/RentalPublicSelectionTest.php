@@ -148,16 +148,29 @@ final class RentalPublicSelectionTest extends TestCase
         return ['page' => ['show'], 'fragment' => ['fragment']];
     }
 
+    /**
+     * The page must not allocate in proportion to the nights asked for.
+     * Measured on a second rendering of the same request, from the memory
+     * in use when it starts: the first one loads and compiles the
+     * templates and the classes, a one-time cost whose size depends on
+     * what the process already holds — in the full suite, with coverage,
+     * the tables of everything loaded before (CI saw 21 MB there and
+     * 4 MB alone) —, never on the request.
+     */
     #[\PHPUnit\Framework\Attributes\DataProvider('actions')]
     public function testSevenCenturiesAnswerWithTheMaximumDurationInNoTime(string $action): void
     {
-        $before = memory_get_peak_usage();
-        $started = microtime(true);
-        $response = $this->page($action, [
+        $query = [
             'arrival' => self::date('+10 days'),
             'departure' => '9999-12-31',
             'estimate' => '1',
-        ]);
+        ];
+        $this->page($action, $query);
+
+        $before = memory_get_usage();
+        memory_reset_peak_usage();
+        $started = microtime(true);
+        $response = $this->page($action, $query);
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertStringContainsString('La durée maximum est de 30 nuits.', $this->body($response));
