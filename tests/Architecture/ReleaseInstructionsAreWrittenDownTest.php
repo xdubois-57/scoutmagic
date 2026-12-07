@@ -65,7 +65,15 @@ final class ReleaseInstructionsAreWrittenDownTest extends TestCase
     {
         $section = self::flat(self::part('## The two release instructions: « prepare the release » and « release now »'));
 
-        foreach (['« prepare the release »', '« release now »', '« prépare la release »'] as $words) {
+        // Needles the heading does not contain: part() returns the heading
+        // with its section, so the two phrases as the heading spells them
+        // would be found whatever the body said.
+        foreach ([
+            'quand je dis "prepare the release"',
+            'quand je dis "release now"',
+            '« prépare la release »',
+            '« release maintenant »',
+        ] as $words) {
             $this->assertStringContainsString($words, $section);
         }
         $this->assertStringContainsString('neither implying the other', $section, 'the two instructions are no longer said to be separate');
