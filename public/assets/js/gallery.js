@@ -235,27 +235,36 @@
                 if (errors.length) {
                     window.ScoutMagicToast.show('Certains fichiers n\'ont pas pu être envoyés :\n' + errors.join('\n'), { variant: 'error' });
                 }
-                // One journal line for the whole batch, not one per file: the
-                // server counts only the ids that really belong to the album.
-                // The page reloads whatever the answer — the line is a trace,
-                // not part of the upload.
-                var reloaded = false;
-                var reload = function () {
-                    if (reloaded) return;
-                    reloaded = true;
-                    window.location.reload();
-                };
-                if (!uploadedIds.length || !zone.dataset.uploadedUrl) {
-                    reload();
-                    return Promise.resolve();
-                }
-                // Bounded: a request that never answers must not keep the
-                // page on the progress screen, the files are already stored.
-                var timer = setTimeout(reload, JOURNAL_CALL_TIMEOUT_MS);
-                var done = function () { clearTimeout(timer); reload(); };
-                return window.ScoutMagicApi.postJson(zone.dataset.uploadedUrl, { media_ids: uploadedIds })
-                    .then(done, done);
+                return journalThenReload(uploadedIds);
             });
+        }
+
+        /**
+         * One journal line for the whole batch, not one per file: the
+         * server counts only the ids that really belong to the album.
+         * The page reloads whatever the answer — the line is a trace,
+         * not part of the upload.
+         *
+         * @param {Array<number>} uploadedIds
+         * @returns {Promise<void>}
+         */
+        function journalThenReload(uploadedIds) {
+            var reloaded = false;
+            var reload = function () {
+                if (reloaded) return;
+                reloaded = true;
+                window.location.reload();
+            };
+            if (!uploadedIds.length || !zone.dataset.uploadedUrl) {
+                reload();
+                return Promise.resolve();
+            }
+            // Bounded: a request that never answers must not keep the
+            // page on the progress screen, the files are already stored.
+            var timer = setTimeout(reload, JOURNAL_CALL_TIMEOUT_MS);
+            var done = function () { clearTimeout(timer); reload(); };
+            return window.ScoutMagicApi.postJson(zone.dataset.uploadedUrl, { media_ids: uploadedIds })
+                .then(done, done);
         }
 
         function handleFiles(fileList) {

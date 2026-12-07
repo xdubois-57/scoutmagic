@@ -19,6 +19,13 @@ describe('settledState', () => {
         expect(settledState(true, { status: 0, data: null })).toEqual({ checked: false, ok: false, message: 'Erreur réseau.' });
         expect(settledState(false, { status: 500, data: null }).checked).toBe(true);
     });
+
+    it('says a generic refusal when the server answered without words of its own', () => {
+        expect(settledState(true, { status: 500, data: null }).message).toBe("Erreur lors de l'enregistrement.");
+        expect(settledState(true, { status: 422, data: { success: false } }).message).toBe("Erreur lors de l'enregistrement.");
+        // The network wins over anything a half-read answer might carry.
+        expect(settledState(true, { status: 0, data: { error: 'Associez un compte.' } }).message).toBe('Erreur réseau.');
+    });
 });
 
 describe('showCardFor', () => {

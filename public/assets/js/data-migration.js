@@ -87,7 +87,7 @@
         try {
             var raw = window.sessionStorage.getItem(key);
             return raw ? JSON.parse(raw) : null;
-        } catch (e) {
+        } catch {
             // Storage blocked or value not valid JSON: treated as no saved state.
             return null;
         }
@@ -104,7 +104,7 @@
             } else {
                 window.sessionStorage.setItem(key, JSON.stringify(value));
             }
-        } catch (e) {
+        } catch {
             // A private window may refuse storage; the deposit still works,
             // it just cannot resume after a reload.
         }
