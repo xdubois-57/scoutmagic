@@ -278,7 +278,9 @@ class PrivacyReviewService
                 self::CONFIRMED_YEAR_SETTING => (string) $review->year,
                 self::CONFIRMED_AT_SETTING => $at->format('Y-m-d H:i:s'),
                 self::CONFIRMED_BY_SETTING => (string) $accountId,
-                self::CHANGES_SETTING => '',
+                // Empty under a fresh mark: a page shown before this
+                // confirmation, even one listing no change, is now stale.
+                self::CHANGES_SETTING => RegisterPolicyChanges::cleared()->toStored(),
             ]);
 
             return $review;

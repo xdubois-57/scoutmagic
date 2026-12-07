@@ -233,10 +233,21 @@ final class RegisterPolicyChanges
         return implode(', ', $labels) . ' et ' . $last;
     }
 
-    /** As stored; '' for none. */
+    /**
+     * No change, as a confirmed review leaves the setting: empty, but
+     * under a fresh mark. A review page shown BEFORE that confirmation —
+     * with no change listed either — then holds a token that no longer
+     * matches, and cannot confirm over a change it never showed.
+     */
+    public static function cleared(): self
+    {
+        return new self([], 0, false, self::newMark());
+    }
+
+    /** As stored; '' for none that no review ever cleared. */
     public function toStored(): string
     {
-        if ($this->entries === [] && $this->more === 0) {
+        if ($this->entries === [] && $this->more === 0 && $this->mark === '') {
             return '';
         }
 

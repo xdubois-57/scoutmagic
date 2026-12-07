@@ -285,6 +285,28 @@ final class PrivacyReviewOnMysqlTest extends TestCase
         $this->assertNotNull($this->review()->confirm(1, $this->today, $this->review()->changesToken()));
     }
 
+    public function testAPageShownWithNoChangeIsStaleOnceSomeoneElseConfirmedAChange(): void
+    {
+        // Shown with nothing to follow…
+        $shown = $this->review()->changesToken();
+        // …then the register changes and someone else confirms the review.
+        $this->register()->saveComplement('owner/bookings', ['recipients' => 'Le comité'], $this->today);
+        $this->assertNotNull($this->review()->confirm(42, $this->today, $this->review()->changesToken()));
+        $this->assertTrue($this->review()->pendingChanges()->isEmpty());
+
+        // The list is empty again, the first page is stale all the same.
+        $later = new \DateTimeImmutable('2026-12-08 09:00:00');
+        $this->assertNull($this->review()->confirm(7, $later, $shown));
+        $last = $this->review()->lastReview();
+        $this->assertSame(42, $last?->confirmedBy, 'The author of the review is not replaced.');
+        $this->assertSame('2026-12-07 10:00:00', $last?->confirmedAt?->format('Y-m-d H:i:s'));
+
+        // Two confirmations in a row never leave the same token either.
+        $first = $this->review()->changesToken();
+        $this->assertNotNull($this->review()->confirm(42, $later, $first));
+        $this->assertNotSame($first, $this->review()->changesToken());
+    }
+
     public function testAConfirmationNeverLowersALaterYearAndStillRecordsItsDateAndAuthor(): void
     {
         $january = new \DateTimeImmutable('2026-01-15 09:00:00');

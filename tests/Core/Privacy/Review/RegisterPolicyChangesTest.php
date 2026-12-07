@@ -37,6 +37,23 @@ final class RegisterPolicyChangesTest extends TestCase
         $this->assertSame('', $none->toStored());
     }
 
+    public function testAClearedListIsEmptyUnderAMarkThatSurvivesARemark(): void
+    {
+        $stored = RegisterPolicyChanges::cleared()->toStored();
+
+        $this->assertNotSame('', $stored);
+        $this->assertNotSame($stored, RegisterPolicyChanges::cleared()->toStored(), 'A fresh mark each time.');
+        $read = RegisterPolicyChanges::fromStored($stored);
+        $this->assertTrue($read->isEmpty());
+        $this->assertSame([], $read->entries());
+        $this->assertFalse($read->unreadable);
+        $this->assertSame(
+            $stored,
+            $read->with('declared:core/member_records', new RegisterChange(['notes']))->toStored(),
+            'A save that concerns no policy field leaves the mark alone.'
+        );
+    }
+
     public function testEveryKeyOfThePolicyIsKeptAndTheLegalBasisWithThem(): void
     {
         $this->assertSame(
