@@ -378,6 +378,39 @@ class ConfigModulesControllerTest extends TestCase
         $this->assertStringContainsString('Activation impossible', $body);
     }
 
+    public function testIndexRaisesAnAttentionPointForAnEnabledModuleThatIsNotLoaded(): void
+    {
+        $this->registryRepo->upsert('dependent_module', true, '1.0.0', null);
+
+        $request = new Request('GET', '/config/modules', [], [], [], []);
+        $body = $this->controller->index($request, [])->getBody();
+
+        $this->assertStringContainsString('data-held-back-modules', $body);
+        $this->assertStringContainsString('Module dépendant', $body);
+        $this->assertStringContainsString('est activé mais n\'est pas chargé', $body);
+    }
+
+    public function testIndexRaisesNoAttentionPointWhenEveryEnabledModuleLoads(): void
+    {
+        $this->registryRepo->upsert('valid_module', true, '1.0.0', null);
+        $this->registryRepo->upsert('dependent_module', true, '1.0.0', null);
+
+        $request = new Request('GET', '/config/modules', [], [], [], []);
+        $body = $this->controller->index($request, [])->getBody();
+
+        $this->assertStringNotContainsString('data-held-back-modules', $body);
+    }
+
+    public function testIndexRaisesNoAttentionPointForAModuleThatIsSimplyOff(): void
+    {
+        // dependent_module has an unmet requirement but is not enabled:
+        // nothing is being held back, it just cannot be switched on yet.
+        $request = new Request('GET', '/config/modules', [], [], [], []);
+        $body = $this->controller->index($request, [])->getBody();
+
+        $this->assertStringNotContainsString('data-held-back-modules', $body);
+    }
+
     public function testIndexLeavesTheToggleUsableOnceRequirementsAreMet(): void
     {
         $this->registryRepo->upsert('valid_module', true, '1.0.0', 1);
