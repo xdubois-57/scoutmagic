@@ -149,6 +149,16 @@ final class LogTokenRedaction
     }
 
     /**
+     * A whole file, masked line by line: should a pattern ever fail on one
+     * pathological line, that line alone becomes the marker — never the
+     * megabytes around it.
+     */
+    public static function redactLines(string $text): string
+    {
+        return implode("\n", array_map(self::redact(...), explode("\n", $text)));
+    }
+
+    /**
      * Whether a single path segment (or query name) reads as a token rather
      * than as a word of a route: sixteen characters or more mixing letters
      * and digits once a short file extension is set aside, a long run of

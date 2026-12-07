@@ -158,7 +158,7 @@ final class TriageExtractScrubber
             fn (array $m): string => $this->token('hex', strtolower($m[0])),
             $text
         );
-        $text = LogTokenRedaction::redact($text);
+        $text = LogTokenRedaction::redactLines($text);
         $text = (string) preg_replace_callback(
             self::PERSON_PATH_ID,
             fn (array $m): string => $m[1] . $this->token('id', $m[2]),

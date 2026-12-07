@@ -359,4 +359,14 @@ class LogTokenRedactionTest extends TestCase
         $this->assertStringContainsString('PDOStatement->execute(Array)', $redacted);
         $this->assertSame($redacted, LogTokenRedaction::redact($redacted));
     }
+
+    public function testAFileIsMaskedLineByLineAndKeepsItsLineEndings(): void
+    {
+        $text = "premier /s/aB3xYz\n\nligne ordinaire\r\ndernier token=abc";
+
+        $this->assertSame(
+            "premier /s/[jeton]\n\nligne ordinaire\r\ndernier token=[jeton]",
+            LogTokenRedaction::redactLines($text)
+        );
+    }
 }
