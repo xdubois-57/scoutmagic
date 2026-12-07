@@ -127,7 +127,7 @@ final class PresencesPersonalDataProvider implements PersonalDataProvider
                 self::FAMILY_AUTHORSHIP,
                 'Auteur des absences signalées et des mots pour le staff',
                 ErasureAction::Anonymise,
-                $this->repository->countFamilyNotesWrittenBy($subject->userAccountIds())
+                $this->repository->countFamilyNotesWrittenBy($subject->userAccountIds(), $subject->memberIds())
             );
         }
 
@@ -146,7 +146,7 @@ final class PresencesPersonalDataProvider implements PersonalDataProvider
 
         $anonymised = 0;
         if ($plan->covers(self::FAMILY_AUTHORSHIP)) {
-            $anonymised = $this->repository->forgetFamilyNoteAuthor($subject->userAccountIds());
+            $anonymised = $this->repository->forgetFamilyNoteAuthor($subject->userAccountIds(), $subject->memberIds());
         }
 
         return new ErasureResult($deleted, $anonymised);

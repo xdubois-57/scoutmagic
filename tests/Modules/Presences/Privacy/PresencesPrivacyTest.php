@@ -149,6 +149,32 @@ final class PresencesPrivacyTest extends ModulePrivacyTestCase
         $this->assertSame(1, $this->countWhere('presences_family_notes', 'comment_by = ?', [$father]));
     }
 
+    /**
+     * A member erased together with their own account: a note about that
+     * member, written from that account, is one row — deleted with the
+     * member, never also counted as an author to forget.
+     */
+    public function testAMemberWithTheirOwnAccountCountsEachNoteOnce(): void
+    {
+        $lea = $this->member('DESK-1');
+        $leaAccount = $this->account('lea@example.org');
+        $brother = $this->member('DESK-2');
+        $this->familyNote(10, $lea, true, 'Mon propre mot', $leaAccount, $leaAccount);
+        $this->familyNote(11, $brother, true, null, $leaAccount, null);
+        $provider = new PresencesPersonalDataProvider($this->context);
+        $subject = new PrivacySubject([$lea], [$leaAccount]);
+
+        $preview = $provider->erasurePreview($subject, self::erasureContext());
+        $this->assertSame(1, self::lineCount($preview, 'presence_family_notes'));
+        $this->assertSame(1, self::lineCount($preview, 'presence_family_authorship'));
+        $result = $this->eraseAsPreviewed($provider, $subject);
+
+        $this->assertSame(1, $result->anonymised);
+        $this->assertSame(0, $this->countWhere('presences_family_notes', 'member_id = ?', [$lea]));
+        $this->assertSame(0, $this->countWhere('presences_family_notes', 'excused_by = ?', [$leaAccount]));
+        $this->assertSame(1, $this->countWhere('presences_family_notes', 'member_id = ?', [$brother]));
+    }
+
     private function familyNote(
         int $eventId,
         int $memberId,
