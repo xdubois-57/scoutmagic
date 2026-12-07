@@ -10,17 +10,22 @@ namespace Core\Privacy\Request;
 
 use Core\Privacy\ErasureAction;
 use Core\Privacy\ErasurePreviewReport;
+use Core\Privacy\PrivacySubject;
 
 /**
  * What erasing the person a request names would do, as the confirmation
  * screen shows it (chantier RGPD, IT-11): the engine's preview, its counts,
  * and the token the confirmation posts back.
  *
- * The token is the SHA-256 of the request's id, its revision and the
- * preview's fingerprint (ErasurePreviewReport::fingerprint()): a
- * confirmation is executed only when the request has not changed and the
- * preview computed again gives the same token — the exact preview that was
- * confirmed, never another.
+ * The token is the SHA-256 of the request's id, its revision, the
+ * preview's fingerprint (ErasurePreviewReport::fingerprint()) and the
+ * identity of the person it was computed for ({@see identityOf()}: their
+ * records, accounts, addresses and keys): a confirmation is executed only
+ * when the request has not changed and the preview computed again, for
+ * the person resolved again, gives the same token — the exact preview that
+ * was confirmed, of the person it showed, never another. An account opened
+ * or replaced for the address since the page was shown refuses it, even
+ * with the same counts.
  */
 final class PrivacyRequestErasurePreview
 {
@@ -41,9 +46,10 @@ final class PrivacyRequestErasurePreview
         public readonly PrivacyRequest $request,
         public readonly ErasurePreviewReport $report,
         /** The member is in a scout year not yet ended: the next Desk import recreates their record. */
-        public readonly bool $activeMember
+        public readonly bool $activeMember,
+        PrivacySubject $subject
     ) {
-        $this->token = self::tokenOf($request, $report);
+        $this->token = self::tokenOf($request, $report, $subject);
         $this->deleted = $report->countOf(ErasureAction::Delete);
         $this->anonymised = $report->countOf(ErasureAction::Anonymise);
         $this->kept = $report->countOf(ErasureAction::Keep);
@@ -61,12 +67,33 @@ final class PrivacyRequestErasurePreview
         $this->hasUnknownCount = $unknown;
     }
 
-    public static function tokenOf(PrivacyRequest $request, ErasurePreviewReport $report): string
+    public static function tokenOf(PrivacyRequest $request, ErasurePreviewReport $report, PrivacySubject $subject): string
     {
         return hash('sha256', json_encode(
-            [$request->id, $request->revision, $report->fingerprint()],
+            [$request->id, $request->revision, $report->fingerprint(), self::identityOf($subject)],
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE
         ));
+    }
+
+    /**
+     * Who a subject is, order aside: what must not change between the
+     * preview shown and the erasure — part of the token, and compared
+     * again inside the engine's transaction.
+     *
+     * @return array{list<int>, list<int>, list<string>, list<string>, bool}
+     */
+    public static function identityOf(PrivacySubject $subject): array
+    {
+        $members = $subject->memberIds();
+        $accounts = $subject->userAccountIds();
+        $addresses = $subject->emailAddresses();
+        $keys = $subject->nameDobKeys();
+        sort($members);
+        sort($accounts);
+        sort($addresses);
+        sort($keys);
+
+        return [$members, $accounts, $addresses, $keys, $subject->isComplete()];
     }
 
     public function modules(): int

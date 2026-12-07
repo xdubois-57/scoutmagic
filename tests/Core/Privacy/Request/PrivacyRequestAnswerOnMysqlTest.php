@@ -249,6 +249,56 @@ final class PrivacyRequestAnswerOnMysqlTest extends ModulePrivacyTestCase
         unlink($path);
     }
 
+    public function testAnArchiveThatCannotBeDatedIsNotClaimed(): void
+    {
+        $request = $this->builtCopy();
+        $name = (string) $this->exportRow($request->id)['archive_name'];
+        $archive = $this->storage . '/' . PrivacyExportArchive::DIRECTORY . '/' . $name;
+        rename($archive, $archive . '.aside');
+
+        try {
+            $this->exports->download($request->id, $this->superadmin, self::now());
+            self::fail('A download was claimed on a file that could not be dated.');
+        } catch (PrivacyExportException $e) {
+            $this->assertStringContainsString('rien n\'a été téléchargé', $e->getMessage());
+        }
+        $this->assertSame('ready', $this->exportRow($request->id)['status'], 'Not spent.');
+        $this->assertSame($name, $this->exportRow($request->id)['archive_name']);
+        $this->assertCount(1, $this->requests->notes($request->id));
+
+        // Back in place, the same copy downloads.
+        rename($archive . '.aside', $archive);
+        $path = $this->exports->download($request->id, $this->superadmin, self::now());
+        $this->assertFileExists($path);
+        unlink($path);
+    }
+
+    public function testAnAccountReplacedForTheAddressSinceThePreviewWasShownIsRefused(): void
+    {
+        $address = 'personne@example.org';
+        $first = $this->account($address);
+        $request = $this->filedFor('erasure', ['subject_kind' => 'email', 'subject_email' => $address]);
+        $shown = $this->erasure->preview($request, self::now());
+        $this->assertNotNull($shown);
+
+        // Another account for the same address: the same counts, another person's account.
+        $this->pdo->prepare('DELETE FROM user_accounts WHERE id = ?')->execute([$first]);
+        $second = $this->account($address);
+        $now = $this->erasure->preview($request, self::now());
+        $this->assertNotNull($now);
+        $this->assertSame($shown->report->fingerprint(), $now->report->fingerprint(), 'The counts alone do not tell.');
+        $this->assertNotSame($shown->token, $now->token);
+
+        try {
+            $this->erasure->execute($request->id, $request->revision, $shown->token, PrivacyRequestErasureService::expectedConfirmation($shown), '1', $this->superadmin, self::now());
+            self::fail('An erasure ran on an account the preview did not show.');
+        } catch (PrivacyRequestErasureException $e) {
+            $this->assertTrue($e->stale);
+        }
+        $this->assertSame(1, $this->countWhere('user_accounts', 'id = ?', [$second]));
+        $this->assertSame([], $this->requests->notes($request->id));
+    }
+
     public function testABuildAbandonedByItsRunFailsWhenTheSchedulerHandsItBack(): void
     {
         $request = $this->filed('access', $this->member('DESK-1'));
@@ -269,6 +319,51 @@ final class PrivacyRequestAnswerOnMysqlTest extends ModulePrivacyTestCase
         $this->assertSame('failed', $row['status']);
         $this->assertSame('error', $row['failure']);
         $this->assertFalse($this->exports->status($request->id, $this->superadmin, self::now())['under_way']);
+    }
+
+    public function testAnAbandonedBuildThatCannotBeRecordedFailedHandsTheTaskBack(): void
+    {
+        $request = $this->filed('access', $this->member('DESK-1'));
+        $this->prepare($request);
+        $exportId = (int) $this->exportRow($request->id)['id'];
+        $this->pdo->prepare("UPDATE privacy_exports SET status = 'building', created_at = ? WHERE id = ?")
+            ->execute([self::now()->modify('-7 hours')->format('Y-m-d H:i:s'), $exportId]);
+        // Its first UPDATE is refused, as by a database that just went away.
+        $exports = new class ($this->pdo, $this->encryption) extends PrivacyExportRepository {
+            private int $refusals = 1;
+
+            public function markFailed(int $id, string $failure, \DateTimeImmutable $at): void
+            {
+                if ($this->refusals-- > 0) {
+                    throw new \RuntimeException('database down');
+                }
+                parent::markFailed($id, $failure, $at);
+            }
+        };
+        $context = $this->answerContext;
+        $service = new PrivacyExportService(
+            $this->pdo,
+            $context->privacy(),
+            new PrivacyRequestRepository($this->pdo, $this->encryption),
+            $exports,
+            new PrivacyExportArchive($this->storage, $this->encryption),
+            new PrivacyRequestSubjects(new PrivacySubjectResolver(new PrivacySubjectRepository($this->pdo, $this->encryption))),
+            $context->journal,
+            SchedulerService::forPdo($this->pdo),
+            'Unité'
+        );
+
+        try {
+            $service->build($exportId, self::now());
+            self::fail('The task returned with the copy still being written.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('database down', $e->getMessage());
+        }
+        $this->assertSame('building', $this->exportRow($request->id)['status']);
+
+        // The scheduler runs it again.
+        $service->build($exportId, self::now());
+        $this->assertSame('failed', $this->exportRow($request->id)['status']);
     }
 
     public function testAReviewCutShortIsRefusedAndNothingIsQueued(): void

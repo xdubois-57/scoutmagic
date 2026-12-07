@@ -96,7 +96,7 @@ class PrivacyRequestErasureService
     {
         $report = $this->privacy->erasurePreview($subject, self::context($request, $now));
 
-        return new PrivacyRequestErasurePreview($request, $report, $this->hasCurrentYear($subject->memberIds(), $now));
+        return new PrivacyRequestErasurePreview($request, $report, $this->hasCurrentYear($subject->memberIds(), $now), $subject);
     }
 
     /**
@@ -171,7 +171,8 @@ class PrivacyRequestErasureService
                             // into the member, is a person the preview did
                             // not show.
                             $current = $this->subjects->subjectOf($locked);
-                            $changed = $current === null || self::identityOf($current) !== self::identityOf($subject);
+                            $changed = $current === null
+                                || PrivacyRequestErasurePreview::identityOf($current) !== PrivacyRequestErasurePreview::identityOf($subject);
                         }
 
                         return !$changed;
@@ -214,26 +215,6 @@ class PrivacyRequestErasureService
         if (!PrivacyRequestSubjects::allowsErasure($request)) {
             throw new PrivacyRequestErasureException('Un effacement ne s\'exécute que pour une demande d\'effacement.');
         }
-    }
-
-    /**
-     * Who a subject is, order aside: what must not change between the
-     * preview and the erasure.
-     *
-     * @return array{list<int>, list<int>, list<string>, list<string>, bool}
-     */
-    private static function identityOf(PrivacySubject $subject): array
-    {
-        $members = $subject->memberIds();
-        $accounts = $subject->userAccountIds();
-        $addresses = $subject->emailAddresses();
-        $keys = $subject->nameDobKeys();
-        sort($members);
-        sort($accounts);
-        sort($addresses);
-        sort($keys);
-
-        return [$members, $accounts, $addresses, $keys, $subject->isComplete()];
     }
 
     private static function context(PrivacyRequest $request, \DateTimeImmutable $now): ErasureContext

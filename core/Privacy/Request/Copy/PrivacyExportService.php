@@ -208,9 +208,11 @@ class PrivacyExportService
     }
 
     /**
-     * Writes the archive of copy $exportId — the build task. Never throws:
-     * a copy that cannot be written is recorded as failed, with a code its
-     * page explains, and nothing of it is kept on the disk.
+     * Writes the archive of copy $exportId — the build task. A copy that
+     * cannot be written is recorded as failed, with a code its page
+     * explains, and nothing of it is kept on the disk. Throws only when an
+     * abandoned build cannot be recorded as failed: the scheduler then
+     * runs the task again.
      */
     public function build(int $exportId, \DateTimeImmutable $now): void
     {
@@ -229,6 +231,11 @@ class PrivacyExportService
             if ($export->status === PrivacyExportStatus::Building
                 && $export->createdAt <= $now->sub(new \DateInterval('PT' . self::ABANDONED_AFTER_HOURS . 'H'))
             ) {
+                // Recorded first, and not swallowed: a task that returned
+                // with the row still `building` would be marked done, and
+                // the copy would block every new preparation until it
+                // expires. Throwing hands the task back to the scheduler.
+                $this->exports->markFailed($export->id, 'error', $now);
                 $this->fail($export, null, 'error', null, $now);
             }
 
@@ -334,7 +341,14 @@ class PrivacyExportService
         // copy names the file, and the purge spares only the files younger
         // than an hour (PrivacyExportArchive::sweep()) — the archive is one
         // until it has been sent.
-        $this->archive->refresh($name);
+        if (!$this->archive->refresh($name)) {
+            // Not claimed: the copy stays to download once the file can be
+            // reached, or to prepare again.
+            throw new PrivacyExportException(
+                'Le fichier de cette copie n\'a pas pu être préparé pour l\'envoi : rien n\'a été téléchargé. '
+                    . 'Réessayez dans un instant ; si cela se répète, préparez une nouvelle copie.'
+            );
+        }
         $claimed = $this->requests->atomically(function () use ($export, $name, $actorUserId, $request, $now): bool {
             if (!$this->exports->claimDownload($export->id, $name, $actorUserId, $now)) {
                 return false;

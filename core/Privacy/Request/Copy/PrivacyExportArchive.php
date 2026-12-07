@@ -184,14 +184,14 @@ final class PrivacyExportArchive
 
     /**
      * Dates archive $name now, so that {@see sweep()} spares it for the
-     * next hour — a download about to stop naming it.
+     * next hour — a download about to stop naming it. False when it is not
+     * there or cannot be dated: the download must not be claimed then.
      */
-    public function refresh(string $name): void
+    public function refresh(string $name): bool
     {
         $path = $this->pathOf($name);
-        if ($path !== null) {
-            @touch($path);
-        }
+
+        return $path !== null && @touch($path);
     }
 
     public function delete(?string $name): void
