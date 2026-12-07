@@ -8,11 +8,16 @@
   fields come from Core\Privacy\Register\UnitProcessing::FIELDS, so the
   page, the form and the exports list them in one order. The legal basis
   is a closed choice, placed after the purpose, with no default: a basis
-  is chosen, never inherited from the first option.
+  is chosen, never inherited from the first option. `refused`, when given,
+  is a save the service turned down: the form shows why, and what was
+  typed rather than what is stored.
 #}
 <form method="post" action="/config/rgpd/registre/traitement" class="mt-2">
     {{ csrf_field()|raw }}
     <input type="hidden" name="id" value="{{ processing ? processing.id : '' }}">
+    {% if refused %}
+        <div class="alert alert-danger rgpd-register-refused" role="alert">{{ refused.error }}</div>
+    {% endif %}
     {% for key, label in processing_fields %}
         {% include 'partials/form_field.html.twig' with {
             field_id: field_prefix ~ '-' ~ key,
@@ -20,9 +25,10 @@
             label: label,
             type: key == 'name' ? 'text' : 'textarea',
             rows: 2,
-            value: processing ? processing.values[key] : '',
+            value: refused ? refused.values[key] : (processing ? processing.values[key] : ''),
             maxlength: key == 'name' ? name_max_length : text_max_length,
             required: key in required_fields,
+            autofocus: refused and loop.first,
             size: 'sm',
         } only %}
         {% if key == 'purpose' %}
@@ -35,7 +41,9 @@
                 field_name: 'legal_basis',
                 label: 'Base légale',
                 type: 'select',
-                value: processing and processing.legalBasis ? processing.legalBasis.value : null,
+                value: refused
+                    ? refused.values.legal_basis
+                    : (processing and processing.legalBasis ? processing.legalBasis.value : null),
                 options: basis_options,
                 required: true,
                 size: 'sm',

@@ -24,6 +24,7 @@ use Core\Privacy\Register\PrivacyRegisterService;
 use Core\Privacy\Register\RegisterComplement;
 use Core\Privacy\Register\RegisterComplementRepository;
 use Core\Privacy\Register\RegisterInputException;
+use Core\Privacy\Register\UnitProcessing;
 use Core\Privacy\Register\UnitProcessingRepository;
 use Core\Scheduler\TaskContext;
 use Core\Security\EncryptionService;
@@ -92,7 +93,76 @@ final class PrivacyRegisterOnMysqlTest extends TestCase
         $this->assertSame('Le comité', $stored->values['recipients']);
         $this->assertSame('', $stored->values['transfers']);
         $this->assertSame('2026-12-06 10:01:00', $stored->updatedAt?->format('Y-m-d H:i:s'));
-        $this->assertCount(1, $this->complements->findAll());
+        $this->assertCount(1, $this->complements->findFor([['core', 'member_records'], ['core', 'security']]));
+        $this->assertSame([], $this->complements->findFor([['core', 'security']]));
+        $this->assertSame([], $this->complements->findFor([]));
+    }
+
+    /**
+     * The read, the comparison and the write of a complement hold one lock:
+     * a second superadmin's save, probed right after the first one has read
+     * the complement, waits — it cannot change the row the first is
+     * comparing against, so the journal never names the wrong fields.
+     */
+    public function testASecondSaveOfAComplementWaitsForTheFirstToWrite(): void
+    {
+        $this->complements->save(new RegisterComplement('owner', 'bookings', ['notes' => 'Avant']), new \DateTimeImmutable());
+        $other = $this->secondConnection();
+        $probe = null;
+        $complements = new class ($this->pdo, $this->encryption, function () use ($other, &$probe): void {
+            $probe = self::probe(static fn () => $other->exec(
+                "UPDATE privacy_register_complements SET notes_encrypted = NULL WHERE module_id = 'owner'"
+            ));
+        }) extends RegisterComplementRepository {
+            public function __construct(\PDO $pdo, EncryptionService $encryption, private \Closure $afterTheRead)
+            {
+                parent::__construct($pdo, $encryption);
+            }
+
+            public function findForUpdate(string $moduleId, string $processingKey): ?RegisterComplement
+            {
+                $complement = parent::findForUpdate($moduleId, $processingKey);
+                ($this->afterTheRead)();
+
+                return $complement;
+            }
+        };
+
+        $change = $this->service(complements: $complements)
+            ->saveComplement('owner/bookings', ['notes' => 'Après', 'recipients' => 'Le comité'], new \DateTimeImmutable());
+
+        $this->assertSame('the other session waited', $probe);
+        $this->assertSame(['recipients', 'notes'], $change->fields);
+        $this->assertSame('Après', $this->complements->find('owner', 'bookings')?->values['notes']);
+        $this->assertFalse($this->pdo->inTransaction(), 'The lock is released once the save is written.');
+    }
+
+    /**
+     * A complement nobody sees — a disabled module's, a declaration that
+     * went — is never decrypted: one that would no longer open breaks
+     * neither the page nor the exports, and stays stored.
+     */
+    public function testADormantComplementIsNeverDecrypted(): void
+    {
+        $at = new \DateTimeImmutable();
+        $this->complements->save(new RegisterComplement('asleep', 'bookings', ['notes' => 'Gardé']), $at);
+        $this->complements->save(new RegisterComplement('core', 'retired_processing', ['notes' => 'Gardé']), $at);
+        $this->complements->save(new RegisterComplement('core', 'member_records', ['notes' => 'Lu']), $at);
+        $this->pdo->exec(
+            "UPDATE privacy_register_complements SET notes_encrypted = 'not a ciphertext'
+             WHERE processing_key IN ('bookings', 'retired_processing')"
+        );
+        try {
+            $this->complements->find('asleep', 'bookings');
+            $this->fail('The premise: a damaged complement does not decrypt.');
+        } catch (\Throwable) {
+            $this->addToAssertionCount(1);
+        }
+
+        $register = $this->service()->register();
+
+        $this->assertSame('Lu', $register->modules[0]->processings[0]->complement?->values['notes']);
+        $this->assertSame(3, $this->rows('privacy_register_complements'), 'A dormant complement stays stored.');
     }
 
     public function testEveryTextIsEncryptedAtRestAndAnEmptyFieldIsNull(): void
@@ -138,6 +208,61 @@ final class PrivacyRegisterOnMysqlTest extends TestCase
         $this->assertFalse($this->processings->delete($id));
         $this->assertFalse($this->processings->update($id, ['name' => 'X', 'purpose' => 'Y'], LegalBasis::Consent, $at));
         $this->assertSame([], $this->processings->findAll());
+    }
+
+    /**
+     * update() reported success from a read made before its UPDATE: a
+     * deletion committed between the two left « true » for a row that was
+     * gone. The deletion, probed right after the existence check, now
+     * waits for the write; once it has gone through, update() says so.
+     */
+    public function testNoDeletionLandsBetweenTheExistenceCheckAndTheUpdate(): void
+    {
+        $at = new \DateTimeImmutable('2026-12-06 10:00:00');
+        $id = $this->processings->create(['name' => 'Drive', 'purpose' => 'Partager'], LegalBasis::Consent, $at);
+        $other = $this->secondConnection();
+        $probe = null;
+        $processings = $this->probedProcessings(function () use ($other, $id, &$probe): void {
+            $probe = self::probe(static fn () => $other->exec('DELETE FROM privacy_register_processings WHERE id = ' . $id));
+        });
+
+        $this->assertTrue($processings->update($id, ['name' => 'Drive partagé', 'purpose' => 'Partager'], LegalBasis::Consent, $at));
+
+        $this->assertSame('the other session waited', $probe);
+        $this->assertSame('Drive partagé', $this->processings->find($id)?->name());
+        $this->assertFalse($this->pdo->inTransaction());
+        $other->exec('DELETE FROM privacy_register_processings WHERE id = ' . $id);
+        $this->assertFalse($this->processings->update($id, ['name' => 'X', 'purpose' => 'Y'], LegalBasis::Consent, $at));
+    }
+
+    /**
+     * The service reads, compares and writes one of the unit's processings
+     * under one lock, not only the repository's write: a second save,
+     * probed right after the service's own read, waits.
+     */
+    public function testASecondSaveOfAUnitProcessingWaitsForTheFirstToWrite(): void
+    {
+        $id = $this->processings->create(['name' => 'Drive', 'purpose' => 'Partager'], LegalBasis::Consent, new \DateTimeImmutable());
+        $other = $this->secondConnection();
+        $probe = null;
+        $calls = 0;
+        $processings = $this->probedProcessings(function () use ($other, $id, &$probe, &$calls): void {
+            if (++$calls === 1) {
+                $probe = self::probe(static fn () => $other->exec(
+                    "UPDATE privacy_register_processings SET legal_basis = 'contract' WHERE id = " . $id
+                ));
+            }
+        });
+
+        $change = $this->service(processings: $processings)->saveUnitProcessing(
+            $id,
+            ['name' => 'Drive', 'purpose' => 'Partager', 'legal_basis' => 'consent', 'medium' => 'Google Drive'],
+            new \DateTimeImmutable()
+        );
+
+        $this->assertSame('the other session waited', $probe);
+        $this->assertSame(['medium'], $change->fields);
+        $this->assertFalse($this->pdo->inTransaction());
     }
 
     public function testAStoredLegalBasisTheListNoLongerKnowsReadsAsUnknownNeverAsAnother(): void
@@ -294,8 +419,55 @@ final class PrivacyRegisterOnMysqlTest extends TestCase
         return $statement !== false ? (int) $statement->fetchColumn() : -1;
     }
 
-    private function service(): PrivacyRegisterService
+    /** A repository that runs $afterTheRead right after each locking read. */
+    private function probedProcessings(\Closure $afterTheRead): UnitProcessingRepository
     {
+        return new class ($this->pdo, $this->encryption, $afterTheRead) extends UnitProcessingRepository {
+            public function __construct(\PDO $pdo, EncryptionService $encryption, private \Closure $afterTheRead)
+            {
+                parent::__construct($pdo, $encryption);
+            }
+
+            public function findForUpdate(int $id): ?UnitProcessing
+            {
+                $processing = parent::findForUpdate($id);
+                ($this->afterTheRead)();
+
+                return $processing;
+            }
+        };
+    }
+
+    /**
+     * What a write from another session met: the lock (it waited, then
+     * timed out), or nothing (it went through).
+     */
+    private static function probe(\Closure $write): string
+    {
+        try {
+            $write();
+
+            return 'the other session wrote';
+        } catch (\PDOException $e) {
+            // 1205: ER_LOCK_WAIT_TIMEOUT. Anything else proves nothing.
+            return (int) ($e->errorInfo[1] ?? 0) === 1205 ? 'the other session waited' : 'failed: ' . $e->getMessage();
+        }
+    }
+
+    /** Another session on this class's database, that gives up a lock wait after a second. */
+    private function secondConnection(): \PDO
+    {
+        $database = (string) $this->pdo->query('SELECT DATABASE()')->fetchColumn();
+        $other = self::productionEngineConnection($database)->getPdo();
+        $other->exec('SET SESSION innodb_lock_wait_timeout = 1');
+
+        return $other;
+    }
+
+    private function service(
+        ?RegisterComplementRepository $complements = null,
+        ?UnitProcessingRepository $processings = null
+    ): PrivacyRegisterService {
         $modules = $this->modules;
         $context = new TaskContext(
             Connection::withPdo($this->pdo),
@@ -331,6 +503,11 @@ final class PrivacyRegisterOnMysqlTest extends TestCase
             }
         });
 
-        return new PrivacyRegisterService($context->privacy(), $notice, $this->complements, $this->processings);
+        return new PrivacyRegisterService(
+            $context->privacy(),
+            $notice,
+            $complements ?? $this->complements,
+            $processings ?? $this->processings
+        );
     }
 }

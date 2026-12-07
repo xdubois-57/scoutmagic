@@ -15,6 +15,7 @@ use Core\Http\SpreadsheetResponse;
 use Core\Journal\JournalService;
 use Core\Pdf\DocumentPdfService;
 use Core\Privacy\LegalBasis;
+use Core\Privacy\Register\PrivacyRegister;
 use Core\Privacy\Register\PrivacyRegisterService;
 use Core\Privacy\Register\PrivacyRegisterSpreadsheet;
 use Core\Privacy\Register\RegisterChange;
@@ -57,8 +58,37 @@ class PrivacyRegisterController extends AbstractController
      */
     public function index(Request $request, array $params): Response
     {
+        return $this->renderPage(null);
+    }
+
+    /**
+     * The page, with the form a refused save came from — when there is
+     * one — open again on what was typed and the reason it was refused.
+     *
+     * @param array{form: string, reference: string, id: ?int, values: array<string, string>, error: string}|null $refused
+     *        `in_form` is added: whether a form on the page shows the refusal
+     */
+    private function renderPage(?array $refused): Response
+    {
+        $register = $this->register->register();
+        if ($refused !== null && $refused['id'] !== null) {
+            $ids = array_map(static fn (UnitProcessing $processing): int => $processing->id, $register->unitProcessings);
+            if (!in_array($refused['id'], $ids, true)) {
+                // Deleted meanwhile: what was typed goes back into the
+                // form that adds a processing, rather than nowhere.
+                $refused['id'] = null;
+            }
+        }
+        if ($refused !== null) {
+            // A complement to a processing no longer declared has no form
+            // to open again: the reason is then said above the register.
+            $refused['in_form'] = $refused['form'] === 'processing'
+                || in_array($refused['reference'], self::references($register), true);
+        }
+
         return $this->render('config/rgpd/register.html.twig', [
-            'register' => $this->register->register(),
+            'register' => $register,
+            'refused' => $refused,
             'complement_fields' => RegisterComplement::FIELDS,
             'processing_fields' => UnitProcessing::FIELDS,
             'required_fields' => UnitProcessing::REQUIRED,
@@ -80,17 +110,12 @@ class PrivacyRegisterController extends AbstractController
             return $guard;
         }
         $reference = (string) $request->getBody('processing', '');
+        $values = $this->fields($request, array_keys(RegisterComplement::FIELDS));
 
         try {
-            $change = $this->register->saveComplement(
-                $reference,
-                $this->fields($request, array_keys(RegisterComplement::FIELDS)),
-                new \DateTimeImmutable()
-            );
+            $change = $this->register->saveComplement($reference, $values, new \DateTimeImmutable());
         } catch (RegisterInputException $e) {
-            FlashMessage::set('error', $e->getMessage());
-
-            return $this->redirect(self::PATH);
+            return $this->refused('complement', $reference, null, $values, $e);
         }
 
         if ($change->isEmpty()) {
@@ -131,16 +156,12 @@ class PrivacyRegisterController extends AbstractController
             return $this->redirect(self::PATH);
         }
 
-        try {
-            $change = $this->register->saveUnitProcessing(
-                $id,
-                $this->fields($request, [...array_keys(UnitProcessing::FIELDS), UnitProcessing::LEGAL_BASIS_FIELD]),
-                new \DateTimeImmutable()
-            );
-        } catch (RegisterInputException $e) {
-            FlashMessage::set('error', $e->getMessage());
+        $values = $this->fields($request, [...array_keys(UnitProcessing::FIELDS), UnitProcessing::LEGAL_BASIS_FIELD]);
 
-            return $this->redirect(self::PATH);
+        try {
+            $change = $this->register->saveUnitProcessing($id, $values, new \DateTimeImmutable());
+        } catch (RegisterInputException $e) {
+            return $this->refused('processing', '', $id, $values, $e);
         }
 
         if ($change->isEmpty()) {
@@ -238,6 +259,49 @@ class PrivacyRegisterController extends AbstractController
                 'Content-Disposition',
                 'attachment; filename="registre-rgpd-' . $at->format('Y-m-d') . '.pdf"'
             );
+    }
+
+    /**
+     * A save the service refused: the page again, answered 422, with the
+     * form open on what was typed. Re-rendered rather than redirected
+     * (the pattern of SupportController::sendTicket()) so the texts —
+     * encrypted at rest, possibly naming somebody — are never parked in
+     * the session to survive a redirect; they live in this response only,
+     * and the message names a field, never its content.
+     *
+     * @param array<string, string> $values
+     */
+    private function refused(
+        string $form,
+        string $reference,
+        ?int $id,
+        array $values,
+        RegisterInputException $e
+    ): Response {
+        return $this->renderPage([
+            'form' => $form,
+            'reference' => $reference,
+            'id' => $id,
+            'values' => $values,
+            'error' => $e->getMessage(),
+        ])->setStatusCode(422);
+    }
+
+    /**
+     * `<module>/<key>` of every processing the page shows.
+     *
+     * @return list<string>
+     */
+    private static function references(PrivacyRegister $register): array
+    {
+        $references = [];
+        foreach ($register->modules as $module) {
+            foreach ($module->processings as $processing) {
+                $references[] = $processing->reference();
+            }
+        }
+
+        return $references;
     }
 
     /**

@@ -88,6 +88,7 @@ final class PrivacyContractValuesTest extends TestCase
         yield 'a declaration without a legal basis' => [static fn() => self::declaration(legalBases: [])];
         yield 'a declaration without a data subject' => [static fn() => self::declaration(subjects: [])];
         yield 'a declaration with a camelCase key' => [static fn() => self::declaration(key: 'memberRecords')];
+        yield 'a key longer than the register column' => [static fn() => self::declaration(key: 'k' . str_repeat('_', 64))];
         yield 'a keep line without its reason' => [static fn() => new ErasurePreviewLine('a', 'A', ErasureAction::Keep, 1)];
         yield 'a deadline on a deleted line' => [static fn() => new ErasurePreviewLine(
             'a',
@@ -224,6 +225,18 @@ final class PrivacyContractValuesTest extends TestCase
         }
     }
 
+    public function testAKeyAsLongAsTheRegisterColumnIsAccepted(): void
+    {
+        $key = 'k' . str_repeat('_', ProcessingDeclaration::KEY_MAX_LENGTH - 1);
+
+        $this->assertSame($key, self::declaration(key: $key)->key);
+        $this->assertSame(
+            'processing_key VARCHAR(' . ProcessingDeclaration::KEY_MAX_LENGTH . ')',
+            self::registerKeyColumn(),
+            'The bound is the column\'s: change both together.'
+        );
+    }
+
     public function testLegalBasesNameTheirArticle(): void
     {
         $this->assertSame('article 6.1.f', LegalBasis::LegitimateInterest->article());
@@ -249,5 +262,19 @@ final class PrivacyContractValuesTest extends TestCase
             $legalBases,
             RetentionRule::described('Avec la fiche.', true)
         );
+    }
+
+    /** The column definition of the key in schema/core.sql, as written there. */
+    private static function registerKeyColumn(): string
+    {
+        $schema = (string) file_get_contents(dirname(__DIR__, 3) . '/schema/core.sql');
+        preg_match(
+            '/CREATE TABLE IF NOT EXISTS privacy_register_complements \((.*?)\) ENGINE/s',
+            $schema,
+            $table
+        );
+        preg_match('/processing_key VARCHAR\(\d+\)/', $table[1] ?? '', $column);
+
+        return $column[0] ?? '';
     }
 }

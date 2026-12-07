@@ -103,6 +103,17 @@ test('the register shows the site\'s declarations, keeps the unit\'s additions b
             await add.locator('summary').click();
         }
         await add.getByLabel('Nom du traitement').fill(PROCESSING_NAME);
+        // A « Finalité » of spaces passes the browser and is refused by the
+        // site: the form comes back open on what was typed, with the reason.
+        await add.getByLabel('Finalité').fill('   ');
+        await add.getByLabel('Base légale').selectOption('consent');
+        await add.getByRole('button', { name: 'Ajouter au registre' }).click();
+        await page.waitForLoadState('load');
+        await expect(add.locator('.rgpd-register-refused')).toContainText('Finalité');
+        await expect(add.getByLabel('Nom du traitement')).toHaveValue(PROCESSING_NAME);
+        await expect(add.getByLabel('Base légale')).toHaveValue('consent');
+        await expect(page.locator('.rgpd-register-unit-processing', { hasText: PROCESSING_NAME })).toHaveCount(0);
+
         await add.getByLabel('Finalité').fill('Recueillir les autorisations parentales');
         await add.getByLabel('Base légale').selectOption('consent');
         await add.getByRole('button', { name: 'Ajouter au registre' }).click();

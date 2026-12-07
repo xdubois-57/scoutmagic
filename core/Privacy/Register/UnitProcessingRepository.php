@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Privacy\Register;
 
+use Core\Database\TransactionScope;
 use Core\Privacy\LegalBasis;
 use Core\Security\EncryptionService;
 use Core\Service\DateInput;
@@ -49,16 +50,30 @@ class UnitProcessingRepository
 
     public function find(int $id): ?UnitProcessing
     {
-        $statement = $this->pdo->prepare(
-            'SELECT id, name_encrypted, purpose_encrypted, legal_basis, data_subjects_encrypted,
-                    data_categories_encrypted, medium_encrypted, recipients_encrypted, transfers_encrypted,
-                    retention_encrypted, security_encrypted, updated_at
-             FROM privacy_register_processings WHERE id = ?'
-        );
-        $statement->execute([$id]);
-        $row = $statement->fetch(\PDO::FETCH_ASSOC);
+        return $this->findOne($id, '');
+    }
 
-        return is_array($row) ? $this->hydrate($row) : null;
+    /**
+     * {@see find()} as a locking read, inside {@see atomically()}: the row
+     * committed last, held until the transaction ends — a second save
+     * waits, and a deletion cannot slip in before the write.
+     */
+    public function findForUpdate(int $id): ?UnitProcessing
+    {
+        return $this->findOne($id, $this->forUpdate());
+    }
+
+    /**
+     * Runs $work in one transaction on this repository's connection, or in
+     * the caller's if one is open.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public function atomically(callable $work): mixed
+    {
+        return TransactionScope::run($this->pdo, $work);
     }
 
     /**
@@ -87,19 +102,25 @@ class UnitProcessingRepository
     {
         // Existence first, and not rowCount() after the UPDATE: MySQL
         // counts the rows CHANGED, and a processing saved unchanged — same
-        // second, same texts — would read as gone.
-        if ($this->find($id) === null) {
-            return false;
-        }
-        $this->pdo->prepare(
-            'UPDATE privacy_register_processings
-             SET name_encrypted = ?, purpose_encrypted = ?, legal_basis = ?, data_subjects_encrypted = ?,
-                 data_categories_encrypted = ?, medium_encrypted = ?, recipients_encrypted = ?,
-                 transfers_encrypted = ?, retention_encrypted = ?, security_encrypted = ?, updated_at = ?
-             WHERE id = ?'
-        )->execute([...$this->sealedValues($values, $legalBasis), $at->format('Y-m-d H:i:s'), $id]);
+        // second, same texts — would read as gone. Checked by a locking
+        // read in the same transaction as the write, so a deletion cannot
+        // land between the two and leave a « true » for a row that is gone:
+        // it waits for this write, or committed before the check and is
+        // reported.
+        return $this->atomically(function () use ($id, $values, $legalBasis, $at): bool {
+            if ($this->findForUpdate($id) === null) {
+                return false;
+            }
+            $this->pdo->prepare(
+                'UPDATE privacy_register_processings
+                 SET name_encrypted = ?, purpose_encrypted = ?, legal_basis = ?, data_subjects_encrypted = ?,
+                     data_categories_encrypted = ?, medium_encrypted = ?, recipients_encrypted = ?,
+                     transfers_encrypted = ?, retention_encrypted = ?, security_encrypted = ?, updated_at = ?
+                 WHERE id = ?'
+            )->execute([...$this->sealedValues($values, $legalBasis), $at->format('Y-m-d H:i:s'), $id]);
 
-        return true;
+            return true;
+        });
     }
 
     /** Whether there was a processing to delete. */
@@ -136,6 +157,30 @@ class UnitProcessingRepository
             $this->seal('retention', $values['retention'] ?? ''),
             $this->seal('security', $values['security'] ?? ''),
         ];
+    }
+
+    private function findOne(int $id, string $lock): ?UnitProcessing
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT id, name_encrypted, purpose_encrypted, legal_basis, data_subjects_encrypted,
+                    data_categories_encrypted, medium_encrypted, recipients_encrypted, transfers_encrypted,
+                    retention_encrypted, security_encrypted, updated_at
+             FROM privacy_register_processings WHERE id = ?' . $lock
+        );
+        $statement->execute([$id]);
+        $row = $statement->fetch(\PDO::FETCH_ASSOC);
+
+        return is_array($row) ? $this->hydrate($row) : null;
+    }
+
+    /**
+     * ` FOR UPDATE`, or nothing on SQLite, which has no such clause and
+     * serialises its writers itself (the convention of
+     * Core\Security\PasswordResetRepository).
+     */
+    private function forUpdate(): string
+    {
+        return $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
     }
 
     private function seal(string $field, string $value): ?string

@@ -56,8 +56,14 @@ class PrivacyRegisterService
     public function register(): PrivacyRegister
     {
         $overview = $this->privacy->processings();
+        $declared = [];
+        foreach ($overview->modules as $module) {
+            foreach ($module->declarations as $declaration) {
+                $declared[] = [$module->moduleId, $declaration->key];
+            }
+        }
         $complements = [];
-        foreach ($this->complements->findAll() as $complement) {
+        foreach ($this->complements->findFor($declared) as $complement) {
             $complements[$complement->moduleId . '/' . $complement->processingKey] = $complement;
         }
 
@@ -107,20 +113,26 @@ class PrivacyRegisterService
             $values[$field] = self::text($input[$field] ?? '', self::TEXT_MAX_LENGTH, $label);
         }
         $complement = new RegisterComplement($moduleId, $processingKey, $values);
-        $previous = $this->complements->find($moduleId, $processingKey)
-            ?? new RegisterComplement($moduleId, $processingKey, []);
-        $changed = self::changedFields($previous->values, $complement->values);
-        if ($changed === []) {
-            return new RegisterChange([]);
-        }
 
-        if ($complement->isEmpty()) {
-            $this->complements->delete($moduleId, $processingKey);
-        } else {
-            $this->complements->save($complement, $at);
-        }
+        // Read, compared and written under one lock: a second superadmin's
+        // save waits, then compares against this one's, so the fields the
+        // journal names are the ones each save really changed.
+        return $this->complements->atomically(function () use ($complement, $at): RegisterChange {
+            $previous = $this->complements->findForUpdate($complement->moduleId, $complement->processingKey)
+                ?? new RegisterComplement($complement->moduleId, $complement->processingKey, []);
+            $changed = self::changedFields($previous->values, $complement->values);
+            if ($changed === []) {
+                return new RegisterChange([]);
+            }
 
-        return new RegisterChange($changed);
+            if ($complement->isEmpty()) {
+                $this->complements->delete($complement->moduleId, $complement->processingKey);
+            } else {
+                $this->complements->save($complement, $at);
+            }
+
+            return new RegisterChange($changed);
+        });
     }
 
     /**
@@ -159,22 +171,29 @@ class PrivacyRegisterService
             );
         }
 
-        $previous = $this->unitProcessings->find($id);
-        if ($previous === null) {
-            throw new RegisterInputException('Ce traitement n\'existe plus : il a peut-être été supprimé entre-temps.');
-        }
-        $changed = self::changedFields($previous->values, $values);
-        if ($previous->legalBasis !== $basis) {
-            $changed[] = UnitProcessing::LEGAL_BASIS_FIELD;
-        }
-        if ($changed === []) {
-            return new RegisterChange([], $id);
-        }
-        if (!$this->unitProcessings->update($id, $values, $basis, $at)) {
-            throw new RegisterInputException('Ce traitement n\'existe plus : il a peut-être été supprimé entre-temps.');
-        }
+        // Read, compared and written under one lock, as a complement is.
+        return $this->unitProcessings->atomically(function () use ($id, $values, $basis, $at): RegisterChange {
+            $previous = $this->unitProcessings->findForUpdate($id);
+            if ($previous === null) {
+                throw new RegisterInputException(
+                    'Ce traitement n\'existe plus : il a peut-être été supprimé entre-temps.'
+                );
+            }
+            $changed = self::changedFields($previous->values, $values);
+            if ($previous->legalBasis !== $basis) {
+                $changed[] = UnitProcessing::LEGAL_BASIS_FIELD;
+            }
+            if ($changed === []) {
+                return new RegisterChange([], $id);
+            }
+            if (!$this->unitProcessings->update($id, $values, $basis, $at)) {
+                throw new RegisterInputException(
+                    'Ce traitement n\'existe plus : il a peut-être été supprimé entre-temps.'
+                );
+            }
 
-        return new RegisterChange($changed, $id);
+            return new RegisterChange($changed, $id);
+        });
     }
 
     /** Whether there was such a processing to delete. */

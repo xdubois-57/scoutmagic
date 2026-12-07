@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Privacy\Register;
 
+use Core\Database\TransactionScope;
 use Core\Security\EncryptionService;
 use Core\Service\DateInput;
 
@@ -28,34 +29,64 @@ class RegisterComplementRepository
     }
 
     /**
-     * Every complement stored, whatever its module's state: the service
-     * shows only those of a processing declared today.
+     * The complements of these processings, and of no other: a complement
+     * of a disabled module or of a declaration that went stays stored
+     * but unread — a row that would not decrypt any more cannot break the
+     * page or an export for a processing nobody sees.
      *
+     * @param list<array{string, string}> $processings each a module id and a processing key
      * @return list<RegisterComplement>
      */
-    public function findAll(): array
+    public function findFor(array $processings): array
     {
-        $statement = $this->pdo->query(
+        if ($processings === []) {
+            return [];
+        }
+        $statement = $this->pdo->prepare(
             'SELECT module_id, processing_key, data_categories_encrypted, recipients_encrypted,
                     transfers_encrypted, retention_encrypted, notes_encrypted, updated_at
-             FROM privacy_register_complements ORDER BY module_id, processing_key'
+             FROM privacy_register_complements
+             WHERE ' . implode(' OR ', array_fill(0, count($processings), '(module_id = ? AND processing_key = ?)')) . '
+             ORDER BY module_id, processing_key'
         );
-        $rows = $statement !== false ? $statement->fetchAll(\PDO::FETCH_ASSOC) : [];
+        $statement->execute(array_merge(...array_map(
+            static fn (array $processing): array => [$processing[0], $processing[1]],
+            $processings
+        )));
 
-        return array_map(fn (array $row): RegisterComplement => $this->hydrate($row), $rows);
+        return array_map(
+            fn (array $row): RegisterComplement => $this->hydrate($row),
+            $statement->fetchAll(\PDO::FETCH_ASSOC)
+        );
     }
 
     public function find(string $moduleId, string $processingKey): ?RegisterComplement
     {
-        $statement = $this->pdo->prepare(
-            'SELECT module_id, processing_key, data_categories_encrypted, recipients_encrypted,
-                    transfers_encrypted, retention_encrypted, notes_encrypted, updated_at
-             FROM privacy_register_complements WHERE module_id = ? AND processing_key = ?'
-        );
-        $statement->execute([$moduleId, $processingKey]);
-        $row = $statement->fetch(\PDO::FETCH_ASSOC);
+        return $this->findOne($moduleId, $processingKey, '');
+    }
 
-        return is_array($row) ? $this->hydrate($row) : null;
+    /**
+     * {@see find()} as a locking read, inside {@see atomically()}: the row
+     * committed last, held until the transaction ends, so a second
+     * superadmin's save waits for this one rather than comparing against a
+     * complement about to change.
+     */
+    public function findForUpdate(string $moduleId, string $processingKey): ?RegisterComplement
+    {
+        return $this->findOne($moduleId, $processingKey, $this->forUpdate());
+    }
+
+    /**
+     * Runs $work in one transaction on this repository's connection, or in
+     * the caller's if one is open.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public function atomically(callable $work): mixed
+    {
+        return TransactionScope::run($this->pdo, $work);
     }
 
     /**
@@ -101,6 +132,29 @@ class RegisterComplementRepository
         $statement->execute([$moduleId, $processingKey]);
 
         return $statement->rowCount() > 0;
+    }
+
+    private function findOne(string $moduleId, string $processingKey, string $lock): ?RegisterComplement
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT module_id, processing_key, data_categories_encrypted, recipients_encrypted,
+                    transfers_encrypted, retention_encrypted, notes_encrypted, updated_at
+             FROM privacy_register_complements WHERE module_id = ? AND processing_key = ?' . $lock
+        );
+        $statement->execute([$moduleId, $processingKey]);
+        $row = $statement->fetch(\PDO::FETCH_ASSOC);
+
+        return is_array($row) ? $this->hydrate($row) : null;
+    }
+
+    /**
+     * ` FOR UPDATE`, or nothing on SQLite, which has no such clause and
+     * serialises its writers itself (the convention of
+     * Core\Security\PasswordResetRepository).
+     */
+    private function forUpdate(): string
+    {
+        return $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
     }
 
     /** An empty field is NULL: nothing to encrypt, nothing to read back. */

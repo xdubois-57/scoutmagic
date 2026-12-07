@@ -34,6 +34,10 @@
     il n'est pas mis à jour.
 </p>
 
+{% if refused and not refused.in_form %}
+<div class="alert alert-danger rgpd-register-refused" role="alert">{{ refused.error }}</div>
+{% endif %}
+
 {% if not register.isComplete %}
 <div class="alert alert-danger" role="alert" id="rgpd-register-incomplete">
     <i class="bi bi-x-octagon-fill me-2"></i>
@@ -81,6 +85,8 @@
     {% for processing in module.processings %}
         {% set declaration = processing.declaration %}
         {% set field_prefix = 'complement-' ~ processing.moduleId ~ '-' ~ declaration.key %}
+        {# A refused save of this complement: its form opens again on what was typed. #}
+        {% set reopened = refused and refused.form == 'complement' and refused.reference == processing.reference %}
         <div class="card mb-3 rgpd-register-processing" id="registre-{{ processing.moduleId }}-{{ declaration.key }}">
             <div class="card-body">
                 <h4 class="h6">{{ declaration.name }}</h4>
@@ -125,11 +131,14 @@
                 </div>
                 {% endif %}
 
-                <details class="mt-2">
+                <details class="mt-2"{% if reopened %} open{% endif %}>
                     <summary>{{ processing.complement ? 'Modifier le complément' : 'Compléter' }}</summary>
                     <form method="post" action="/config/rgpd/registre/complement" class="mt-2">
                         {{ csrf_field()|raw }}
                         <input type="hidden" name="processing" value="{{ processing.reference }}">
+                        {% if reopened %}
+                            <div class="alert alert-danger rgpd-register-refused" role="alert">{{ refused.error }}</div>
+                        {% endif %}
                         {% for key, label in complement_fields %}
                             {% include 'partials/form_field.html.twig' with {
                                 field_id: field_prefix ~ '-' ~ key,
@@ -137,8 +146,9 @@
                                 label: label,
                                 type: 'textarea',
                                 rows: 2,
-                                value: processing.complement ? processing.complement.values[key] : '',
+                                value: reopened ? refused.values[key] : (processing.complement ? processing.complement.values[key] : ''),
                                 maxlength: text_max_length,
+                                autofocus: reopened and loop.first,
                                 size: 'sm',
                             } only %}
                         {% endfor %}
@@ -168,6 +178,7 @@
 
 {% for processing in register.unitProcessings %}
     {% set field_prefix = 'unit-processing-' ~ processing.id %}
+    {% set reopened = refused and refused.form == 'processing' and refused.id == processing.id %}
     <div class="card mb-3 rgpd-register-unit-processing" id="registre-unite-{{ processing.id }}">
         <div class="card-body">
             <h3 class="h6">{{ processing.name }}</h3>
@@ -184,10 +195,11 @@
                 {% endfor %}
             </dl>
 
-            <details class="mt-2">
+            <details class="mt-2"{% if reopened %} open{% endif %}>
                 <summary>Modifier</summary>
                 {% include 'config/rgpd/_register_processing_form.html.twig' with {
                     processing: processing,
+                    refused: reopened ? refused : null,
                     field_prefix: field_prefix,
                     processing_fields: processing_fields,
                     required_fields: required_fields,
@@ -210,11 +222,13 @@
     </div>
 {% endfor %}
 
-<details class="card mb-4" id="rgpd-register-add"{% if register.unitProcessings is empty %} open{% endif %}>
+{% set reopened = refused and refused.form == 'processing' and refused.id is null %}
+<details class="card mb-4" id="rgpd-register-add"{% if register.unitProcessings is empty or reopened %} open{% endif %}>
     <summary class="card-header">Ajouter un traitement</summary>
     <div class="card-body">
         {% include 'config/rgpd/_register_processing_form.html.twig' with {
             processing: null,
+            refused: reopened ? refused : null,
             field_prefix: 'unit-processing-new',
             processing_fields: processing_fields,
             required_fields: required_fields,

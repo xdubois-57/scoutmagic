@@ -784,7 +784,12 @@ enabled. `processingDeclarations()` returns a non-empty
 `list<ProcessingDeclaration>` (anything else is reported as a failure of
 the module, not shown), one per purpose, written **in French for the person reading the notice**:
 name, purpose, `DataSubjectCategory`s, data categories, source, recipients,
-`LegalBasis`(es) and a `RetentionRule`. Static: a declaration describes what
+`LegalBasis`(es) and a `RetentionRule`. Each one opens with a key: a
+snake_case English identifier, unique within the module and at most 64
+characters (`ProcessingDeclaration::KEY_MAX_LENGTH`, the width of the
+register's `processing_key` column — a longer one is refused when the
+declaration is built). The register hangs the unit's complements on it, so
+it never changes once shipped. Static: a declaration describes what
 the code does, never what the current configuration happens to enable.
 Sub-processors stay with `SubProcessorProvider` (above). `privacyDocument()`
 names the module's `modules/<id>/PRIVACY.md`, or null when there is nothing

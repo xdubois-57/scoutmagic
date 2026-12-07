@@ -34,6 +34,7 @@ use Core\Security\UserAccountRepository;
 use Core\View\RgpdContentService;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Smalot\PdfParser\Parser;
 use Tests\Core\Http\Controller\PrivacyRegisterControllerRbacTest;
 use Tests\TestTwig;
 use Tests\UsesProductionEngine;
@@ -167,20 +168,80 @@ final class PrivacyRegisterControllerOnMysqlTest extends TestCase
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_register_processings')->fetchColumn());
     }
 
-    public function testARefusedEntryWritesNothingAndSaysWhyWithoutRepeatingIt(): void
+    /**
+     * A refused save answers the page again, 422, with the form it came
+     * from open on what was typed — a « Finalité » of spaces only must not
+     * cost the superadmin the rest of the form. Nothing is written, nothing
+     * journaled, and the typed text is in this response only: never in
+     * the session, never in the message.
+     */
+    public function testARefusedEntryWritesNothingAndReopensTheFormOnWhatWasTyped(): void
     {
-        $this->controller->saveProcessing($this->form('/config/rgpd/registre/traitement', [
+        $response = $this->controller->saveProcessing($this->form('/config/rgpd/registre/traitement', [
             'name' => self::NAMING_TEXT,
-            'purpose' => '',
+            'purpose' => '   ',
             'legal_basis' => 'consent',
+            'recipients' => "Le staff\nLa fédération",
         ]), []);
+        $body = $response->getBody();
 
-        $flash = FlashMessage::get();
-        $this->assertSame('error', $flash['type'] ?? null);
-        $this->assertStringContainsString('« Finalité » est obligatoire', (string) ($flash['message'] ?? ''));
-        $this->assertStringNotContainsString('Jeanne', (string) ($flash['message'] ?? ''));
+        $this->assertSame(422, $response->getStatusCode());
+        $add = self::between($body, 'id="rgpd-register-add"', '</details>');
+        $this->assertStringContainsString('« Finalité » est obligatoire', $add);
+        $this->assertStringContainsString('value="' . self::NAMING_TEXT . '"', $add);
+        $this->assertStringContainsString("Le staff\nLa fédération</textarea>", $add);
+        $this->assertMatchesRegularExpression('/<option value="consent"[^>]*selected/', $add);
+        $this->assertMatchesRegularExpression('/id="rgpd-register-add"[^>]*\bopen\b/', $body);
+        $this->assertSame(1, substr_count($body, 'rgpd-register-refused'), 'Only the form the save came from says why.');
+        $this->assertNull(FlashMessage::get());
+        $this->assertStringNotContainsString('Jeanne', serialize($_SESSION));
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_register_processings')->fetchColumn());
         $this->assertSame(0, (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type LIKE 'privacy_register_%'")->fetchColumn());
+    }
+
+    public function testARefusedRewriteReopensThatProcessingsOwnForm(): void
+    {
+        $this->controller->saveProcessing($this->form('/config/rgpd/registre/traitement', [
+            'name' => 'Fichier papier',
+            'purpose' => 'Camp',
+            'legal_basis' => 'consent',
+        ]), []);
+        $id = (int) $this->pdo->query('SELECT id FROM privacy_register_processings')->fetchColumn();
+
+        $response = $this->controller->saveProcessing($this->form('/config/rgpd/registre/traitement', [
+            'id' => (string) $id,
+            'name' => 'Fichier papier',
+            'purpose' => 'Camp',
+            'legal_basis' => 'consent',
+            'security' => str_repeat('s', 2001),
+        ]), []);
+        $body = $response->getBody();
+
+        $this->assertSame(422, $response->getStatusCode());
+        $card = self::between($body, 'id="registre-unite-' . $id . '"', '</form>');
+        $this->assertMatchesRegularExpression('/<details class="mt-2"\s+open>/', $card);
+        $this->assertStringContainsString('« Mesures de sécurité » ne peut dépasser 2000 caractères', $card);
+        $this->assertStringContainsString(str_repeat('s', 2001) . '</textarea>', $card);
+        $this->assertDoesNotMatchRegularExpression('/id="rgpd-register-add"[^>]*\bopen\b/', $body);
+    }
+
+    public function testARefusedComplementReopensItsFormOnWhatWasTyped(): void
+    {
+        $response = $this->controller->saveComplement($this->form('/config/rgpd/registre/complement', [
+            'processing' => 'core/member_records',
+            'recipients' => self::NAMING_TEXT,
+            'notes' => str_repeat('n', 2001),
+        ]), []);
+        $body = $response->getBody();
+
+        $this->assertSame(422, $response->getStatusCode());
+        $card = self::between($body, 'id="registre-core-member_records"', '</form>');
+        $this->assertMatchesRegularExpression('/<details class="mt-2"\s+open>/', $card);
+        $this->assertStringContainsString('ne peut dépasser 2000 caractères', $card);
+        $this->assertStringContainsString(self::NAMING_TEXT . '</textarea>', $card);
+        $this->assertSame(1, substr_count($body, 'rgpd-register-refused'));
+        $this->assertStringNotContainsString('Jeanne', serialize($_SESSION));
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_register_complements')->fetchColumn());
     }
 
     public function testAFormWithoutAValidTokenWritesNothing(): void
@@ -222,6 +283,65 @@ final class PrivacyRegisterControllerOnMysqlTest extends TestCase
         $this->assertSame(['xlsx', 'pdf'], $formats);
     }
 
+    public function testAComplementToAProcessingNoLongerDeclaredSaysWhyAboveTheRegister(): void
+    {
+        $response = $this->controller->saveComplement($this->form('/config/rgpd/registre/complement', [
+            'processing' => 'asleep/bookings',
+            'notes' => self::NAMING_TEXT,
+        ]), []);
+        $body = $response->getBody();
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertSame(1, substr_count($body, 'rgpd-register-refused'));
+        $this->assertStringContainsString('n\'est plus déclaré par le site', html_entity_decode($body, ENT_QUOTES));
+        $this->assertStringNotContainsString('Jeanne', $body, 'No form shows it, so nothing repeats it.');
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_register_complements')->fetchColumn());
+    }
+
+    /**
+     * A text of a hundred short lines — within the 2 000 characters a field
+     * takes — is printed whole, its last line on a page: in a table cell,
+     * which dompdf cannot split across pages, it ran off the A4 sheet and
+     * was lost. The text a PDF reader extracts still holds what is drawn
+     * below the sheet, so the marker's place on its page is what is checked.
+     */
+    public function testALongTextIsPrintedWholeInThePdf(): void
+    {
+        $lines = static fn (string $marker): string => implode("\n", array_map(
+            static fn (int $line): string => 'Ligne ' . $line,
+            range(1, 100)
+        )) . "\n" . $marker;
+        $this->controller->saveComplement($this->form('/config/rgpd/registre/complement', [
+            'processing' => 'core/member_records',
+            'notes' => $lines('FIN-DU-COMPLEMENT'),
+        ]), []);
+        $this->controller->saveProcessing($this->form('/config/rgpd/registre/traitement', [
+            'name' => 'Fichier papier',
+            'purpose' => 'Camp',
+            'legal_basis' => 'consent',
+            'security' => $lines('FIN-DU-TRAITEMENT'),
+        ]), []);
+        $this->assertSame(2, (int) $this->pdo->query(
+            'SELECT (SELECT COUNT(*) FROM privacy_register_complements) + (SELECT COUNT(*) FROM privacy_register_processings)'
+        )->fetchColumn(), 'The premise: both texts fit in a field.');
+
+        $pdf = $this->controller->exportPdf(new Request('GET', '/config/rgpd/registre/pdf', [], [], [], []), []);
+
+        $document = (new Parser())->parseContent($pdf->getBody());
+        foreach (['FIN-DU-COMPLEMENT', 'FIN-DU-TRAITEMENT'] as $marker) {
+            $placed = [];
+            foreach ($document->getPages() as $page) {
+                $height = (float) ($page->getDetails()['MediaBox'][3] ?? 0);
+                foreach ($page->getDataTm() as [$matrix, $text]) {
+                    if (str_contains((string) $text, $marker)) {
+                        $placed[] = (float) $matrix[5] > 0 && (float) $matrix[5] < $height;
+                    }
+                }
+            }
+            $this->assertSame([true], $placed, "{$marker} is printed once, on its page.");
+        }
+    }
+
     /**
      * Through the real Router, RbacGuard and FrontController at the role
      * public/index.php registers: a « chef d'unité » is refused, and
@@ -244,6 +364,18 @@ final class PrivacyRegisterControllerOnMysqlTest extends TestCase
 
         $this->assertSame(403, $response->getStatusCode());
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_register_processings')->fetchColumn());
+    }
+
+    /** The page from $start to the first $end after it, or '' when $start is not there. */
+    private static function between(string $body, string $start, string $end): string
+    {
+        $from = strpos($body, $start);
+        if ($from === false) {
+            return '';
+        }
+        $to = strpos($body, $end, $from);
+
+        return substr($body, $from, $to === false ? null : $to - $from + strlen($end));
     }
 
     /** @param array<string, string> $fields */

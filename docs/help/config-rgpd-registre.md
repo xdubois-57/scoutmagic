@@ -25,7 +25,8 @@ données, source, base légale, destinataires et durée de conservation en
 vigueur, avec un lien vers la documentation détaillée. Un module activé
 ou désactivé y entre ou en sort de lui-même. Le responsable, l'adresse
 de contact et le délégué sont ceux de la politique ; les prestataires,
-ceux que la configuration engage réellement.
+ceux que la configuration engage réellement. Le registre lui-même y
+figure, parmi les traitements du cœur du site.
 
 Ces descriptions ne se modifient pas : elles disent ce que le logiciel
 fait. Si l'unité fait plus — une copie papier, un autre destinataire,
@@ -41,6 +42,10 @@ registre ». Le nom, la finalité et la base légale sont obligatoires ;
 décrivez aussi les personnes concernées, les données, l'outil, les
 destinataires, la durée et les mesures de sécurité. « Modifier » et
 « Supprimer » sont sous chaque traitement.
+
+Un enregistrement refusé — un champ obligatoire vide, un texte trop
+long — rouvre le formulaire avec ce que vous aviez écrit et la raison du
+refus : corrigez, puis enregistrez à nouveau.
 
 Ce que vous écrivez est chiffré et n'apparaît jamais dans le journal,
 qui note seulement quelle entrée et quels champs ont changé. Évitez
