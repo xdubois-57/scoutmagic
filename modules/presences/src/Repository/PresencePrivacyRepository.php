@@ -88,6 +88,83 @@ class PresencePrivacyRepository
         ));
     }
 
+    /**
+     * What these accounts wrote, whatever the child — the account copy
+     * (#1713). Each half is the author's own: an excuse given by this
+     * account and a word written by another parent show the excuse only,
+     * and the other way round.
+     *
+     * @param list<int> $accountIds
+     * @return list<array{event_id: int, member_id: int, excused_at: ?string, comment: ?string, comment_at: ?string}>
+     */
+    public function familyNotesWrittenBy(array $accountIds): array
+    {
+        $rows = $this->rows->fetchAll(
+            'SELECT calendar_event_id, member_id, excused, excused_by, excused_at,
+                    comment_encrypted, comment_by, comment_at
+               FROM presences_family_notes WHERE excused_by IN ({in}) OR comment_by IN ({in})
+              ORDER BY created_at, id',
+            $accountIds
+        );
+
+        $accounts = array_flip($accountIds);
+        $notes = [];
+        foreach ($rows as $row) {
+            $excuseIsTheirs = (bool) $row['excused'] && isset($accounts[(int) $row['excused_by']]);
+            $wordIsTheirs = $row['comment_encrypted'] !== null && isset($accounts[(int) $row['comment_by']]);
+            $notes[] = [
+                'event_id' => (int) $row['calendar_event_id'],
+                'member_id' => (int) $row['member_id'],
+                'excused_at' => $excuseIsTheirs ? (string) $row['excused_at'] : null,
+                'comment' => $wordIsTheirs
+                    ? ($this->rows->decrypt($row['comment_encrypted'], FamilyNoteRepository::COMMENT_CONTEXT)
+                        ?? PrivacyRows::UNREADABLE)
+                    : null,
+                'comment_at' => $wordIsTheirs ? (string) $row['comment_at'] : null,
+            ];
+        }
+
+        return $notes;
+    }
+
+    /**
+     * The notes these accounts are named the author of, either half.
+     *
+     * @param list<int> $accountIds
+     */
+    public function countFamilyNotesWrittenBy(array $accountIds): int
+    {
+        return $this->rows->count(
+            'SELECT COUNT(*) FROM presences_family_notes
+              WHERE excused_by IN ({in}) OR comment_by IN ({in})',
+            $accountIds
+        );
+    }
+
+    /**
+     * Drop these accounts as the author of an excuse or a word, keeping
+     * both: they are about the child. What the user_accounts foreign key
+     * does on its own when the account row goes, done here so it is counted.
+     *
+     * @param list<int> $accountIds
+     */
+    public function forgetFamilyNoteAuthor(array $accountIds): int
+    {
+        $rows = $this->rows->count(
+            'SELECT COUNT(*) FROM presences_family_notes
+              WHERE excused_by IN ({in}) OR comment_by IN ({in})',
+            $accountIds
+        );
+        foreach (['excused_by', 'comment_by'] as $column) {
+            $this->rows->execute(
+                'UPDATE presences_family_notes SET ' . $column . ' = NULL WHERE ' . $column . ' IN ({in})',
+                $accountIds
+            );
+        }
+
+        return $rows;
+    }
+
     /** @param list<int> $memberIds */
     public function countFamilyNotesOf(array $memberIds): int
     {

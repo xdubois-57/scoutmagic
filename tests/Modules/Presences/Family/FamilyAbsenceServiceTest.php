@@ -10,6 +10,7 @@ use Core\Import\MemberYearRepository;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Member\MemberService;
+use Core\Member\TemporaryMemberProviderInterface;
 use Core\Member\Repository\MemberProfileRepository;
 use Core\Security\EncryptionService;
 use Modules\Presences\Family\FamilyAbsenceRules;
@@ -40,6 +41,10 @@ final class FamilyAbsenceServiceTest extends TestCase
     private int $meeting;
     private int $otherSectionMeeting;
     private int $inesMeeting;
+    private int $strangerYear;
+    private int $louveteaux;
+    private int $lutins;
+    private int $louveteauxCalendar;
 
     protected function setUp(): void
     {
@@ -56,7 +61,14 @@ final class FamilyAbsenceServiceTest extends TestCase
 
         $this->basile = $this->member('Basile', 'Hargot', 'animated', $louveteaux, self::PARENT);
         $this->ines = $this->member('Inès', 'Hargot', 'animated', $lutins, self::PARENT);
-        $this->stranger = $this->member('Côme', 'Rolin', 'animated', $louveteaux, 'autre@example.org');
+        $stranger = PresencesTestHelper::createMember(
+            $this->pdo, $this->encryption, $this->year, 'Côme', 'Rolin', 'animated', $louveteaux, 'autre@example.org'
+        );
+        $this->stranger = $stranger['memberId'];
+        $this->strangerYear = $stranger['memberYearId'];
+        $this->louveteaux = $louveteaux;
+        $this->lutins = $lutins;
+        $this->louveteauxCalendar = $louveteauxCalendar;
         // The parent is an animateur too: their own profile is no child (D2).
         $this->member('Marie', 'Hargot', 'chief', $louveteaux, self::PARENT);
 
@@ -65,10 +77,16 @@ final class FamilyAbsenceServiceTest extends TestCase
         $this->otherSectionMeeting = $this->inesMeeting;
         PresencesTestHelper::createEvent($this->pdo, $louveteauxCalendar, 'Passée', '2026-02-01');
 
-        $this->service = new FamilyAbsenceService(
+        $this->service = $this->service();
+    }
+
+    private function service(?TemporaryMemberProviderInterface $temporary = null): FamilyAbsenceService
+    {
+        return new FamilyAbsenceService(
             new MemberService(
                 new MemberYearRepository($this->pdo, $this->encryption),
-                new MemberProfileRepository(Connection::withPdo($this->pdo), $this->encryption)
+                new MemberProfileRepository(Connection::withPdo($this->pdo), $this->encryption),
+                $temporary
             ),
             PresencesTestHelper::sectionService($this->pdo, $this->encryption),
             PresencesTestHelper::calendarService($this->pdo, $this->encryption),
@@ -208,6 +226,100 @@ final class FamilyAbsenceServiceTest extends TestCase
                 self::PARENT, $this->year, 42, $this->otherSectionMeeting, $this->basile, 'Mot',
                 $this->at('2026-03-12 10:00')
             )->outcome
+        );
+        self::assertSame(
+            0,
+            (int) $this->pdo->query('SELECT COUNT(*) FROM presences_family_notes')->fetchColumn(),
+            'a refused word is not written either'
+        );
+    }
+
+    /**
+     * A support override (ARCHITECTURE.md §8.42) shows the site as the
+     * member sees it; it does not make the admin the child's family.
+     */
+    public function testATemporaryMemberIsNoChildOfTheFamily(): void
+    {
+        $override = new class ($this->strangerYear) implements TemporaryMemberProviderInterface {
+            public function __construct(private int $memberYearId)
+            {
+            }
+
+            public function resolveMemberYearId(string $email): ?int
+            {
+                return $this->memberYearId;
+            }
+        };
+        $service = $this->service($override);
+
+        self::assertNotContains(
+            $this->stranger,
+            array_map(static fn($child) => $child->memberId, $service->children(self::PARENT, $this->year))
+        );
+        self::assertSame(
+            FamilyChangeResult::NOT_FOUND,
+            $service->setExcused(
+                self::PARENT, $this->year, 42, $this->meeting, $this->stranger, true, $this->at('2026-03-12 10:00')
+            )->outcome
+        );
+    }
+
+    public function testAChildInTwoSectionsReachesTheMeetingsOfBoth(): void
+    {
+        $this->pdo->prepare(
+            'INSERT INTO member_functions (member_year_id, function_id, section_id)
+             SELECT member_year_id, function_id, ? FROM member_functions
+              WHERE member_year_id = (SELECT id FROM member_years WHERE member_id = ?)'
+        )->execute([$this->lutins, $this->basile]);
+
+        self::assertNotNull($this->service->resolve(self::PARENT, $this->year, $this->meeting, $this->basile));
+        self::assertNotNull($this->service->resolve(self::PARENT, $this->year, $this->inesMeeting, $this->basile));
+    }
+
+    public function testNotesAreReadForTheGivenChildrenOnly(): void
+    {
+        $now = $this->at('2026-03-12 10:00');
+        $this->service->saveComment(self::PARENT, $this->year, 42, $this->meeting, $this->basile, 'Basile', $now);
+        (new FamilyNoteRepository($this->pdo, $this->encryption))
+            ->saveComment($this->meeting, $this->stranger, 'Un autre enfant', 7);
+
+        $meetings = $this->service->upcomingMeetings($this->service->children(self::PARENT, $this->year), $now);
+        $notes = $this->service->notesFor($meetings);
+
+        self::assertSame([$this->basile], array_keys($notes[$this->meeting]));
+        self::assertSame('Basile', $notes[$this->meeting][$this->basile]->comment);
+    }
+
+    /** The cut-off follows the end the calendar stores, not the end of the day. */
+    public function testTheWordClosesAtTheStoredEndTime(): void
+    {
+        $this->pdo->prepare('UPDATE calendar_events SET end_time = ? WHERE id = ?')->execute(['16:00', $this->meeting]);
+
+        self::assertTrue($this->service->saveComment(
+            self::PARENT, $this->year, 42, $this->meeting, $this->basile, 'Avant', $this->at('2026-03-14 15:59')
+        )->accepted());
+        self::assertSame(FamilyChangeResult::OVER, $this->service->saveComment(
+            self::PARENT, $this->year, 42, $this->meeting, $this->basile, 'Après', $this->at('2026-03-14 16:00:01')
+        )->outcome);
+    }
+
+    /** A word cut at the limit on a space is stored as compared: sending it again changes nothing. */
+    public function testALongWordSentTwiceChangesNothingTheSecondTime(): void
+    {
+        $word = str_repeat('a', 499) . ' b';
+        $now = $this->at('2026-03-12 10:00');
+
+        $first = $this->service->saveComment(self::PARENT, $this->year, 42, $this->meeting, $this->basile, $word, $now);
+        $again = $this->service->saveComment(self::PARENT, $this->year, 42, $this->meeting, $this->basile, $word, $now);
+
+        self::assertTrue($first->changed);
+        self::assertTrue($again->accepted());
+        self::assertFalse($again->changed);
+        self::assertSame(
+            1,
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM event_log WHERE event_type = 'presences_family_save_comment'"
+            )->fetchColumn()
         );
     }
 

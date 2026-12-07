@@ -182,7 +182,10 @@ class FamilyNoteRepository
             return null;
         }
 
-        return mb_substr(trim($comment), 0, self::MAX_COMMENT_LENGTH);
+        // Trimmed again after the cut, so normalising a normalised word
+        // changes nothing: a cut landing on a space would otherwise store
+        // one character less than what the service compared.
+        return rtrim(mb_substr(trim($comment), 0, self::MAX_COMMENT_LENGTH));
     }
 
     /** Every trace of one meeting, for when the meeting itself is deleted. */

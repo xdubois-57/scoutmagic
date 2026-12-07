@@ -21,13 +21,20 @@ use Modules\Presences\Repository\FamilyNoteRepository;
  * and the word — with the deadlines of D5 applied here, on the server.
  *
  * **The boundary is one rule, recomputed on every call.** A child is
- * reachable when it is linked to the account's address
- * (`MemberService::getLinkedMembers()`, secondary addresses included) AND
- * is an animé of a section at the effective scout year — the composition
- * the staff's own sheet offers. A meeting is reachable when it sits on that
- * section's calendar. Nothing is remembered between requests: a child who
- * changes section, or an address that stops being linked, changes the
- * answer on the next call with nothing to revoke.
+ * reachable when the account's address is one of the child's addresses NOW
+ * (`MemberService::memberIdsReachedBy()`: the Desk address on the latest
+ * record, or a secondary address still valid) AND the child is an animé of
+ * a section at the effective scout year — the composition the staff's own
+ * sheet offers. A meeting is reachable when it sits on that section's
+ * calendar. Nothing is remembered between calls: a child who changes
+ * section, or an address that stops being linked, changes the answer on
+ * the next call with nothing to revoke.
+ *
+ * `getLinkedMembers()` only supplies the profiles, filtered by that rule:
+ * it is memoised per instance and carries the session's temporary member
+ * (ARCHITECTURE.md §8.42), and a family's word must come from the family —
+ * an override shows the page as the member sees it, it does not excuse
+ * the child in their name.
  *
  * Every refusal for want of a right is the same `not_found`, whatever its
  * cause, so a caller cannot map out which ids exist.
@@ -54,7 +61,7 @@ class FamilyAbsenceService
         private SectionEventLookupInterface $sectionEvents,
         private FamilyNoteRepository $notes,
         private FamilyAbsenceRules $rules,
-        private ?JournalService $journal = null
+        private JournalService $journal
     ) {
     }
 
@@ -65,7 +72,8 @@ class FamilyAbsenceService
 
     /**
      * The children this account may speak for, in the order of their
-     * names. Empty for an account linked to no animé — including an
+     * names — one entry per (child, section) when a child is an animé of
+     * two sections. Empty for an account linked to no animé, including an
      * animateur linked only to their own profile (D2).
      *
      * @return list<FamilyChild>
@@ -76,9 +84,12 @@ class FamilyAbsenceService
             return [];
         }
 
+        $reached = array_flip($this->memberService->memberIdsReachedBy($email));
         $linked = [];
         foreach ($this->memberService->getLinkedMembers($email, $scoutYearId) as $profile) {
-            $linked[$profile->memberId] = $profile;
+            if (isset($reached[$profile->memberId])) {
+                $linked[$profile->memberId] = $profile;
+            }
         }
         if ($linked === []) {
             return [];
@@ -89,8 +100,12 @@ class FamilyAbsenceService
             $sectionId = (int) $section['id'];
             foreach ($this->sectionService->getSectionAnimeMemberIds($sectionId, $scoutYearId) as $memberId) {
                 $profile = $linked[(int) $memberId] ?? null;
-                if ($profile !== null && !isset($children[$profile->memberId])) {
-                    $children[$profile->memberId] = new FamilyChild($profile->memberId, $sectionId, $profile);
+                if ($profile !== null) {
+                    $children[$profile->memberId . ':' . $sectionId] = new FamilyChild(
+                        $profile->memberId,
+                        $sectionId,
+                        $profile
+                    );
                 }
             }
         }
@@ -98,7 +113,9 @@ class FamilyAbsenceService
         $children = array_values($children);
         usort(
             $children,
-            static fn(FamilyChild $a, FamilyChild $b): int => strcasecmp($a->displayName(), $b->displayName())
+            static fn(FamilyChild $a, FamilyChild $b): int
+                => [strcasecmp($a->displayName(), $b->displayName()), $a->sectionId]
+                    <=> [0, $b->sectionId]
         );
 
         return $children;
@@ -112,23 +129,17 @@ class FamilyAbsenceService
      */
     public function resolve(string $email, int $scoutYearId, int $eventId, int $memberId): ?FamilyMeeting
     {
-        $child = null;
-        foreach ($this->children($email, $scoutYearId) as $candidate) {
-            if ($candidate->memberId === $memberId) {
-                $child = $candidate;
-                break;
+        $event = $this->sectionEvents->findSectionEvent($eventId);
+        if ($event === null) {
+            return null;
+        }
+        foreach ($this->children($email, $scoutYearId) as $child) {
+            if ($child->memberId === $memberId && $child->sectionId === $event->sectionId) {
+                return new FamilyMeeting($child, $event, MeetingWindow::of($event));
             }
         }
-        if ($child === null) {
-            return null;
-        }
 
-        $event = $this->sectionEvents->findSectionEvent($eventId);
-        if ($event === null || $event->sectionId !== $child->sectionId) {
-            return null;
-        }
-
-        return new FamilyMeeting($child, $event, MeetingWindow::of($event));
+        return null;
     }
 
     /**
@@ -169,22 +180,32 @@ class FamilyAbsenceService
     }
 
     /**
-     * What the family said about these meetings, keyed `[eventId][memberId]`.
+     * What the family said about these meetings, keyed `[eventId][memberId]`
+     * — for the (meeting, child) pairs given and nothing else: another
+     * family's child at the same meeting is never in the answer.
+     *
+     * The pairs are FamilyMeeting values, which only resolve() and
+     * upcomingMeetings() build, from the rule above, in the same request.
      *
      * @param list<FamilyMeeting> $meetings
      * @return array<int, array<int, FamilyNote>>
      */
     public function notesFor(array $meetings): array
     {
-        return $this->notes->findByEvents(array_map(
+        $byEvent = $this->notes->findByEvents(array_map(
             static fn(FamilyMeeting $meeting): int => $meeting->event->id,
             $meetings
         ));
-    }
 
-    public function noteFor(FamilyMeeting $meeting): ?FamilyNote
-    {
-        return $this->notes->find($meeting->event->id, $meeting->child->memberId);
+        $notes = [];
+        foreach ($meetings as $meeting) {
+            $note = $byEvent[$meeting->event->id][$meeting->child->memberId] ?? null;
+            if ($note !== null) {
+                $notes[$meeting->event->id][$meeting->child->memberId] = $note;
+            }
+        }
+
+        return $notes;
     }
 
     /**
@@ -205,7 +226,7 @@ class FamilyAbsenceService
             return new FamilyChangeResult(FamilyChangeResult::NOT_FOUND);
         }
 
-        $before = $this->noteFor($meeting);
+        $before = $this->noteOf($meeting);
         $action = $excused ? 'excuse' : 'withdraw_excuse';
         if (($before->excused ?? false) === $excused) {
             return new FamilyChangeResult(FamilyChangeResult::ACCEPTED, $meeting, $before, false);
@@ -226,7 +247,7 @@ class FamilyAbsenceService
             $excused ? 'Absence excusée par la famille' : 'Excuse retirée par la famille'
         );
 
-        return new FamilyChangeResult(FamilyChangeResult::ACCEPTED, $meeting, $this->noteFor($meeting), true);
+        return new FamilyChangeResult(FamilyChangeResult::ACCEPTED, $meeting, $this->noteOf($meeting), true);
     }
 
     /**
@@ -247,7 +268,7 @@ class FamilyAbsenceService
             return new FamilyChangeResult(FamilyChangeResult::NOT_FOUND);
         }
 
-        $before = $this->noteFor($meeting);
+        $before = $this->noteOf($meeting);
         $comment = FamilyNoteRepository::normalize($comment);
         $action = $comment !== null ? 'save_comment' : 'delete_comment';
         if ($before?->comment === $comment) {
@@ -268,7 +289,12 @@ class FamilyAbsenceService
             $comment !== null ? 'Mot de la famille enregistré' : 'Mot de la famille supprimé'
         );
 
-        return new FamilyChangeResult(FamilyChangeResult::ACCEPTED, $meeting, $this->noteFor($meeting), true);
+        return new FamilyChangeResult(FamilyChangeResult::ACCEPTED, $meeting, $this->noteOf($meeting), true);
+    }
+
+    private function noteOf(FamilyMeeting $meeting): ?FamilyNote
+    {
+        return $this->notes->find($meeting->event->id, $meeting->child->memberId);
     }
 
     /**
@@ -294,7 +320,7 @@ class FamilyAbsenceService
 
     private function journalChange(FamilyMeeting $meeting, ?int $accountId, string $action, string $description): void
     {
-        $this->journal?->log(
+        $this->journal->log(
             self::MODULE,
             'presences_family_' . $action,
             'info',
@@ -306,7 +332,7 @@ class FamilyAbsenceService
 
     private function journalRefusal(FamilyMeeting $meeting, ?int $accountId, string $action, string $reason): void
     {
-        $this->journal?->log(
+        $this->journal->log(
             self::MODULE,
             'presences_family_change_refused',
             'info',

@@ -112,7 +112,7 @@
       "default_value": "24",
       "type": "number",
       "label": "Délai pour excuser (heures avant le début)",
-      "description": "Par défaut 24 h. Pour une réunion le samedi à 14:00, la dernière excuse en ligne est le vendredi à 14:00. De 1 à 168 heures.",
+      "description": "Par défaut 24 h. Pour une réunion le samedi à 14:00, une excuse en ligne doit être donnée avant le vendredi à 14:00. De 1 à 168 heures.",
       "validation_regex": "^([1-9]|[1-9]\\d|1[0-5]\\d|16[0-8])$"
     },
     {

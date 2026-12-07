@@ -530,7 +530,7 @@ Feuilles de présence. IL. Source : le staff ; la famille pour `presences_family
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
 | `presences_records` | M · état, commentaire chiffré (« malade », situation familiale) ; A (auteur) | **non appliquée** ; part avec l'évènement (`modules/presences/src/Repository/PresenceRepository.php:268`) | supprimée (cascade `modules/presences/schema.sql:66`) |
-| `presences_family_notes` | M · absence excusée par la famille, mot chiffré pour le staff ; A (qui a excusé, qui a écrit) — source : la famille (#1713) | **non appliquée** ; part avec l'évènement (`modules/presences/src/Repository/FamilyNoteRepository.php:189`) | supprimée (cascade `modules/presences/schema.sql:137`) |
+| `presences_family_notes` | M · absence excusée par la famille, mot chiffré pour le staff ; A (qui a excusé, qui a écrit) — source : la famille (#1713) | **non appliquée** ; part avec l'évènement (`modules/presences/src/Repository/FamilyNoteRepository.php:189`) | supprimée (cascade `modules/presences/schema.sql:137`) ; compte seul : l'auteur est anonymisé, l'excuse et le mot restent |
 | `presences_event_links` | aucune personne | — | — |
 
 ### registration

@@ -36,6 +36,7 @@ final class PresencesPersonalDataProvider implements PersonalDataProvider
 {
     private const RECORDS = 'presence_records';
     private const FAMILY_NOTES = 'presence_family_notes';
+    private const FAMILY_AUTHORSHIP = 'presence_family_authorship';
 
     private const STATUS_LABELS = [
         'present' => 'Présent',
@@ -81,29 +82,50 @@ final class PresencesPersonalDataProvider implements PersonalDataProvider
                     'Écrit le' => $row['comment_at'] ?? '',
                 ], $this->repository->familyNotesOf($subject->memberIds()))
             ),
+            new PersonalDataBlock(
+                'Absences signalées depuis ce compte',
+                array_map(static fn(array $row): array => [
+                    'Réunion (numéro dans l\'agenda)' => $row['event_id'],
+                    'Animé (numéro de membre)' => $row['member_id'],
+                    'Excusé par ce compte le' => $row['excused_at'] ?? '',
+                    'Mot écrit par ce compte' => $row['comment'] ?? '',
+                    'Écrit le' => $row['comment_at'] ?? '',
+                ], $this->repository->familyNotesWrittenBy($subject->userAccountIds())),
+                'Ce que ce compte a dit au staff au sujet d\'un animé : chaque partie n\'apparaît que si ce compte '
+                    . 'en est l\'auteur.'
+            ),
         ]);
     }
 
     public function erasurePreview(PrivacySubject $subject, ErasureContext $context): ErasurePreview
     {
-        if ($subject->memberIds() === []) {
-            return ErasurePreview::none();
-        }
-
-        return new ErasurePreview([
-            new ErasurePreviewLine(
+        $lines = [];
+        if ($subject->memberIds() !== []) {
+            $lines[] = new ErasurePreviewLine(
                 self::RECORDS,
                 'Présences aux réunions et remarques du staff',
                 ErasureAction::Delete,
                 $this->repository->countRecordsOf($subject->memberIds())
-            ),
-            new ErasurePreviewLine(
+            );
+            $lines[] = new ErasurePreviewLine(
                 self::FAMILY_NOTES,
                 'Absences signalées par la famille et mots pour le staff',
                 ErasureAction::Delete,
                 $this->repository->countFamilyNotesOf($subject->memberIds())
-            ),
-        ]);
+            );
+        }
+        if ($subject->userAccountIds() !== []) {
+            // The excuse and the word are about the child and stay theirs;
+            // only the account named as their author goes.
+            $lines[] = new ErasurePreviewLine(
+                self::FAMILY_AUTHORSHIP,
+                'Auteur des absences signalées et des mots pour le staff',
+                ErasureAction::Anonymise,
+                $this->repository->countFamilyNotesWrittenBy($subject->userAccountIds())
+            );
+        }
+
+        return $lines === [] ? ErasurePreview::none() : new ErasurePreview($lines);
     }
 
     public function erase(PrivacySubject $subject, ErasurePlan $plan, ErasureContext $context): ErasureResult
@@ -116,6 +138,11 @@ final class PresencesPersonalDataProvider implements PersonalDataProvider
             $deleted += $this->repository->deleteFamilyNotesOf($subject->memberIds());
         }
 
-        return new ErasureResult($deleted, 0);
+        $anonymised = 0;
+        if ($plan->covers(self::FAMILY_AUTHORSHIP)) {
+            $anonymised = $this->repository->forgetFamilyNoteAuthor($subject->userAccountIds());
+        }
+
+        return new ErasureResult($deleted, $anonymised);
     }
 }

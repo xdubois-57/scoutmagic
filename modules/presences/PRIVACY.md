@@ -39,7 +39,7 @@ Le texte ci-dessous vient de l'ancienne page « Protection des données » par d
 
 **Base légale** : intérêt légitime (organisation de la réunion et sécurité de l'encadrement).
 
-**Conservation** : comme les présences — avec l'évènement s'il est supprimé du calendrier, et au plus tard avec la fiche du membre. Une copie des données remet l'excuse et le mot en entier : c'est la parole de la famille. L'effacement d'une personne supprime ses excuses et ses mots.
+**Conservation** : comme les présences — avec l'évènement s'il est supprimé du calendrier, et au plus tard avec la fiche du membre. Une copie des données remet l'excuse et le mot en entier : c'est la parole de la famille. L'effacement d'un animé supprime toutes les excuses et tous les mots qui le concernent. L'effacement du seul compte qui les a écrits garde l'excuse et le mot (ils concernent l'enfant), et n'en retire que l'auteur.
 
 ## Durées de conservation
 

@@ -105,16 +105,71 @@ final class PresencesPrivacyTest extends ModulePrivacyTestCase
         $this->assertSame(1, $this->countWhere('presences_family_notes', 'member_id = ?', [$tom]));
     }
 
-    private function familyNote(int $eventId, int $memberId, bool $excused, ?string $comment): void
+    /**
+     * The account copy: what this account wrote, half by half — an excuse
+     * it gave beside another parent's word shows the excuse only.
+     */
+    public function testAnAccountCopyHoldsWhatThatAccountWroteAndNothingElse(): void
     {
+        $lea = $this->member('DESK-1');
+        $mother = $this->account('mere@example.org');
+        $father = $this->account('pere@example.org');
+        $this->familyNote(10, $lea, true, 'Le mot du père', $mother, $father);
+        $this->familyNote(11, $lea, false, 'Le mot de la mère', null, $mother);
+        $this->familyNote(12, $lea, true, null, $father, null);
+
+        $export = (new PresencesPersonalDataProvider($this->context))->export(new PrivacySubject([], [$mother]));
+
+        $records = self::block($export, 'Absences signalées depuis ce compte')->records;
+        $this->assertSame([10, 11], array_column($records, 'Réunion (numéro dans l\'agenda)'));
+        $this->assertSame(['', 'Le mot de la mère'], array_column($records, 'Mot écrit par ce compte'));
+        $this->assertNotSame('', $records[0]['Excusé par ce compte le']);
+        $this->assertSame('', $records[1]['Excusé par ce compte le']);
+        $copy = (string) json_encode($export->blocks, JSON_UNESCAPED_UNICODE);
+        $this->assertStringNotContainsString('Le mot du père', $copy);
+    }
+
+    /** Erasing only the account keeps what was said about the child and drops its author, counted. */
+    public function testErasingTheAccountKeepsTheNotesAndForgetsTheirAuthor(): void
+    {
+        $lea = $this->member('DESK-1');
+        $mother = $this->account('mere@example.org');
+        $father = $this->account('pere@example.org');
+        $this->familyNote(10, $lea, true, 'Le mot du père', $mother, $father);
+        $this->familyNote(11, $lea, true, null, $father, null);
+        $provider = new PresencesPersonalDataProvider($this->context);
+
+        $preview = $provider->erasurePreview(new PrivacySubject([], [$mother]), self::erasureContext());
+        $this->assertSame(1, self::lineCount($preview, 'presence_family_authorship'));
+        $result = $this->eraseAsPreviewed($provider, new PrivacySubject([], [$mother]));
+
+        $this->assertSame(1, $result->anonymised);
+        $this->assertSame(2, $this->countWhere('presences_family_notes', 'member_id = ?', [$lea]));
+        $this->assertSame(0, $this->countWhere('presences_family_notes', 'excused_by = ?', [$mother]));
+        $this->assertSame(1, $this->countWhere('presences_family_notes', 'comment_by = ?', [$father]));
+    }
+
+    private function familyNote(
+        int $eventId,
+        int $memberId,
+        bool $excused,
+        ?string $comment,
+        ?int $excusedBy = null,
+        ?int $commentBy = null
+    ): void {
         $this->pdo->prepare(
-            'INSERT INTO presences_family_notes (calendar_event_id, member_id, excused, comment_encrypted)
-             VALUES (?, ?, ?, ?)'
+            'INSERT INTO presences_family_notes (calendar_event_id, member_id, excused, excused_by, excused_at,
+                comment_encrypted, comment_by, comment_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
         )->execute([
             $eventId,
             $memberId,
             $excused ? 1 : 0,
+            $excused ? $excusedBy : null,
+            $excused ? '2026-03-01 10:00:00' : null,
             $comment === null ? null : $this->encryption->encrypt($comment, FamilyNoteRepository::COMMENT_CONTEXT),
+            $comment === null ? null : $commentBy,
+            $comment === null ? null : '2026-03-02 10:00:00',
         ]);
     }
 

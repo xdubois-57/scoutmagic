@@ -21,7 +21,8 @@ use Modules\Calendar\Api\SectionEvent;
  *
  * An end that would fall before the start (a time typed the wrong way
  * round) is read as the start: a meeting never ends before it begins.
- * A date that cannot be read places the meeting in 1970: over, so read-only.
+ * A start or end date that cannot be read places the whole meeting in
+ * 1970: over, so read-only.
  */
 final class MeetingWindow
 {
@@ -34,6 +35,11 @@ final class MeetingWindow
     public static function of(SectionEvent $event): self
     {
         $zone = AppClock::zone();
+        if (DateInput::iso($event->startDate) === null || DateInput::iso($event->endDate) === null) {
+            $past = (new \DateTimeImmutable('@0'))->setTimezone($zone);
+
+            return new self($past, $past);
+        }
         $start = self::at($event->startDate, $event->startTime, '00:00:00', $zone);
         $end = self::at($event->endDate, $event->endTime, '23:59:59', $zone);
 
@@ -59,10 +65,8 @@ final class MeetingWindow
         $clock = $time !== null && preg_match('/^\d{1,2}:\d{2}(:\d{2})?$/', $time) === 1
             ? (strlen($time) <= 5 ? $time . ':00' : $time)
             : $fallback;
-        // A malformed value is no reason to throw on a family's page: an
-        // unreadable time falls back to the date alone, which is what the
-        // calendar shows, and an unreadable date to a moment long past —
-        // the meeting then reads as over, so nothing can be changed on it.
+        // The date was checked by of(); an unreadable time falls back to
+        // the date alone, which is what the calendar shows.
         return DateInput::fromStorage($date . ' ' . $clock, $zone)
             ?? DateInput::fromStorage($date . ' ' . $fallback, $zone)
             ?? (new \DateTimeImmutable('@0'))->setTimezone($zone);
