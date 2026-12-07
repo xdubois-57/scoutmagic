@@ -1,0 +1,333 @@
+<?php
+/**
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+declare(strict_types=1);
+
+namespace Modules\Presences\Family;
+
+use Core\Journal\JournalService;
+use Core\Member\MemberService;
+use Core\Member\SectionService;
+use Modules\Calendar\Api\SectionEventLookupInterface;
+use Modules\Presences\Repository\FamilyNote;
+use Modules\Presences\Repository\FamilyNoteRepository;
+
+/**
+ * The family side of the presences module (issue #1713): which children an
+ * account may speak for, which meetings, and the two writes — the excuse
+ * and the word — with the deadlines of D5 applied here, on the server.
+ *
+ * **The boundary is one rule, recomputed on every call.** A child is
+ * reachable when it is linked to the account's address
+ * (`MemberService::getLinkedMembers()`, secondary addresses included) AND
+ * is an animé of a section at the effective scout year — the composition
+ * the staff's own sheet offers. A meeting is reachable when it sits on that
+ * section's calendar. Nothing is remembered between requests: a child who
+ * changes section, or an address that stops being linked, changes the
+ * answer on the next call with nothing to revoke.
+ *
+ * Every refusal for want of a right is the same `not_found`, whatever its
+ * cause, so a caller cannot map out which ids exist.
+ *
+ * **Journal (D16)**: one `info` line per excuse, withdrawal, word saved or
+ * deleted, and per refusal for a deadline — ids, action and reason, never
+ * a name nor the text — so « j'avais pourtant excusé ma fille » has an
+ * answer.
+ */
+class FamilyAbsenceService
+{
+    private const MODULE = 'presences';
+
+    /**
+     * How far ahead the family-side lists look for meetings. A scout year
+     * and a little: the page shows upcoming meetings, and none is planned
+     * further out than the year after.
+     */
+    private const HORIZON_DAYS = 400;
+
+    public function __construct(
+        private MemberService $memberService,
+        private SectionService $sectionService,
+        private SectionEventLookupInterface $sectionEvents,
+        private FamilyNoteRepository $notes,
+        private FamilyAbsenceRules $rules,
+        private ?JournalService $journal = null
+    ) {
+    }
+
+    public function rules(): FamilyAbsenceRules
+    {
+        return $this->rules;
+    }
+
+    /**
+     * The children this account may speak for, in the order of their
+     * names. Empty for an account linked to no animé — including an
+     * animateur linked only to their own profile (D2).
+     *
+     * @return list<FamilyChild>
+     */
+    public function children(string $email, int $scoutYearId): array
+    {
+        if (trim($email) === '') {
+            return [];
+        }
+
+        $linked = [];
+        foreach ($this->memberService->getLinkedMembers($email, $scoutYearId) as $profile) {
+            $linked[$profile->memberId] = $profile;
+        }
+        if ($linked === []) {
+            return [];
+        }
+
+        $children = [];
+        foreach ($this->sectionService->getAllWithBranches(true) as $section) {
+            $sectionId = (int) $section['id'];
+            foreach ($this->sectionService->getSectionAnimeMemberIds($sectionId, $scoutYearId) as $memberId) {
+                $profile = $linked[(int) $memberId] ?? null;
+                if ($profile !== null && !isset($children[$profile->memberId])) {
+                    $children[$profile->memberId] = new FamilyChild($profile->memberId, $sectionId, $profile);
+                }
+            }
+        }
+
+        $children = array_values($children);
+        usort(
+            $children,
+            static fn(FamilyChild $a, FamilyChild $b): int => strcasecmp($a->displayName(), $b->displayName())
+        );
+
+        return $children;
+    }
+
+    /**
+     * One meeting of one child, if and only if this account may speak for
+     * that child and the meeting is on the child's section calendar. A
+     * meeting that is over still resolves — the page shows it read-only —
+     * and the writes below refuse it.
+     */
+    public function resolve(string $email, int $scoutYearId, int $eventId, int $memberId): ?FamilyMeeting
+    {
+        $child = null;
+        foreach ($this->children($email, $scoutYearId) as $candidate) {
+            if ($candidate->memberId === $memberId) {
+                $child = $candidate;
+                break;
+            }
+        }
+        if ($child === null) {
+            return null;
+        }
+
+        $event = $this->sectionEvents->findSectionEvent($eventId);
+        if ($event === null || $event->sectionId !== $child->sectionId) {
+            return null;
+        }
+
+        return new FamilyMeeting($child, $event, MeetingWindow::of($event));
+    }
+
+    /**
+     * Every meeting of each child that is not over yet, soonest first, one
+     * FamilyMeeting per (meeting, child). One calendar read per section,
+     * however many children share it.
+     *
+     * @param list<FamilyChild> $children
+     * @return list<FamilyMeeting>
+     */
+    public function upcomingMeetings(array $children, \DateTimeImmutable $now): array
+    {
+        $bySection = [];
+        foreach ($children as $child) {
+            $bySection[$child->sectionId][] = $child;
+        }
+
+        $meetings = [];
+        $until = $now->modify('+' . self::HORIZON_DAYS . ' days');
+        foreach ($bySection as $sectionId => $sectionChildren) {
+            $events = $this->sectionEvents->findSectionEventsInWindow($sectionId, $now->setTime(0, 0), $until);
+            foreach ($events as $event) {
+                $window = MeetingWindow::of($event);
+                if ($window->isOver($now)) {
+                    continue;
+                }
+                foreach ($sectionChildren as $child) {
+                    $meetings[] = new FamilyMeeting($child, $event, $window);
+                }
+            }
+        }
+
+        usort($meetings, static fn(FamilyMeeting $a, FamilyMeeting $b): int
+            => [$a->window->start, $a->event->id, $a->child->displayName()]
+                <=> [$b->window->start, $b->event->id, $b->child->displayName()]);
+
+        return $meetings;
+    }
+
+    /**
+     * What the family said about these meetings, keyed `[eventId][memberId]`.
+     *
+     * @param list<FamilyMeeting> $meetings
+     * @return array<int, array<int, FamilyNote>>
+     */
+    public function notesFor(array $meetings): array
+    {
+        return $this->notes->findByEvents(array_map(
+            static fn(FamilyMeeting $meeting): int => $meeting->event->id,
+            $meetings
+        ));
+    }
+
+    public function noteFor(FamilyMeeting $meeting): ?FamilyNote
+    {
+        return $this->notes->find($meeting->event->id, $meeting->child->memberId);
+    }
+
+    /**
+     * Excuse the child, or withdraw the excuse (D5): excusing closes at the
+     * deadline, withdrawing at the start.
+     */
+    public function setExcused(
+        string $email,
+        int $scoutYearId,
+        ?int $accountId,
+        int $eventId,
+        int $memberId,
+        bool $excused,
+        \DateTimeImmutable $now
+    ): FamilyChangeResult {
+        $meeting = $this->resolve($email, $scoutYearId, $eventId, $memberId);
+        if ($meeting === null) {
+            return new FamilyChangeResult(FamilyChangeResult::NOT_FOUND);
+        }
+
+        $before = $this->noteFor($meeting);
+        $action = $excused ? 'excuse' : 'withdraw_excuse';
+        if (($before->excused ?? false) === $excused) {
+            return new FamilyChangeResult(FamilyChangeResult::ACCEPTED, $meeting, $before, false);
+        }
+
+        $refusal = $this->excuseRefusal($meeting->window, $excused, $now);
+        if ($refusal !== null) {
+            $this->journalRefusal($meeting, $accountId, $action, $refusal);
+
+            return new FamilyChangeResult($refusal, $meeting, $before);
+        }
+
+        $this->notes->saveExcused($eventId, $memberId, $excused, $accountId);
+        $this->journalChange(
+            $meeting,
+            $accountId,
+            $action,
+            $excused ? 'Absence excusée par la famille' : 'Excuse retirée par la famille'
+        );
+
+        return new FamilyChangeResult(FamilyChangeResult::ACCEPTED, $meeting, $this->noteFor($meeting), true);
+    }
+
+    /**
+     * Save the family's word for the staff (D5: until the end of the
+     * meeting). A blank word deletes it.
+     */
+    public function saveComment(
+        string $email,
+        int $scoutYearId,
+        ?int $accountId,
+        int $eventId,
+        int $memberId,
+        ?string $comment,
+        \DateTimeImmutable $now
+    ): FamilyChangeResult {
+        $meeting = $this->resolve($email, $scoutYearId, $eventId, $memberId);
+        if ($meeting === null) {
+            return new FamilyChangeResult(FamilyChangeResult::NOT_FOUND);
+        }
+
+        $before = $this->noteFor($meeting);
+        $comment = FamilyNoteRepository::normalize($comment);
+        $action = $comment !== null ? 'save_comment' : 'delete_comment';
+        if ($before?->comment === $comment) {
+            return new FamilyChangeResult(FamilyChangeResult::ACCEPTED, $meeting, $before, false);
+        }
+
+        if (!$this->rules->mayWriteComment($meeting->window, $now)) {
+            $this->journalRefusal($meeting, $accountId, $action, FamilyChangeResult::OVER);
+
+            return new FamilyChangeResult(FamilyChangeResult::OVER, $meeting, $before);
+        }
+
+        $this->notes->saveComment($eventId, $memberId, $comment, $accountId);
+        $this->journalChange(
+            $meeting,
+            $accountId,
+            $action,
+            $comment !== null ? 'Mot de la famille enregistré' : 'Mot de la famille supprimé'
+        );
+
+        return new FamilyChangeResult(FamilyChangeResult::ACCEPTED, $meeting, $this->noteFor($meeting), true);
+    }
+
+    /**
+     * Why an excuse change is refused now, or null when it is allowed. The
+     * end is checked first so a meeting that is over says so, rather than
+     * « started ».
+     */
+    private function excuseRefusal(MeetingWindow $window, bool $excused, \DateTimeImmutable $now): ?string
+    {
+        if ($window->isOver($now)) {
+            return FamilyChangeResult::OVER;
+        }
+        if ($excused) {
+            if ($window->hasStarted($now)) {
+                return FamilyChangeResult::STARTED;
+            }
+
+            return $this->rules->mayExcuse($window, $now) ? null : FamilyChangeResult::TOO_LATE_TO_EXCUSE;
+        }
+
+        return $this->rules->mayWithdrawExcuse($window, $now) ? null : FamilyChangeResult::STARTED;
+    }
+
+    private function journalChange(FamilyMeeting $meeting, ?int $accountId, string $action, string $description): void
+    {
+        $this->journal?->log(
+            self::MODULE,
+            'presences_family_' . $action,
+            'info',
+            $description,
+            $this->context($meeting, $accountId, $action),
+            $accountId
+        );
+    }
+
+    private function journalRefusal(FamilyMeeting $meeting, ?int $accountId, string $action, string $reason): void
+    {
+        $this->journal?->log(
+            self::MODULE,
+            'presences_family_change_refused',
+            'info',
+            'Changement de la famille refusé : délai',
+            [...$this->context($meeting, $accountId, $action), 'reason' => $reason],
+            $accountId
+        );
+    }
+
+    /**
+     * Ids only, never a name nor the word (ARCHITECTURE.md §8.6).
+     *
+     * @return array<string, int|string|null>
+     */
+    private function context(FamilyMeeting $meeting, ?int $accountId, string $action): array
+    {
+        return [
+            'event_id' => $meeting->event->id,
+            'member_id' => $meeting->child->memberId,
+            'account_id' => $accountId,
+            'action' => $action,
+        ];
+    }
+}

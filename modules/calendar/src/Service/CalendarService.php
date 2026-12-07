@@ -545,7 +545,8 @@ class CalendarService implements
             title: $event->title,
             startDate: $event->startDate,
             endDate: $event->endDate ?? $event->startDate,
-            startTime: $event->startTime
+            startTime: $event->startTime,
+            endTime: $event->endTime
         );
     }
 

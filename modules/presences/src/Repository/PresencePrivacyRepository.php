@@ -61,4 +61,42 @@ class PresencePrivacyRepository
     {
         return $this->rows->execute('DELETE FROM presences_records WHERE member_id IN ({in})', $memberIds);
     }
+
+    /**
+     * What the family said about the person's meetings (issue #1713). The
+     * word is the family's own and is copied in full; one that no longer
+     * decrypts reads « (illisible) » rather than blocking the whole copy.
+     *
+     * @param list<int> $memberIds
+     * @return list<array{event_id: int, excused: bool, excused_at: ?string, comment: ?string, comment_at: ?string}>
+     */
+    public function familyNotesOf(array $memberIds): array
+    {
+        return array_map(fn(array $row): array => [
+            'event_id' => (int) $row['calendar_event_id'],
+            'excused' => (bool) $row['excused'],
+            'excused_at' => $row['excused_at'] !== null ? (string) $row['excused_at'] : null,
+            'comment' => $row['comment_encrypted'] !== null
+                ? ($this->rows->decrypt($row['comment_encrypted'], FamilyNoteRepository::COMMENT_CONTEXT)
+                    ?? PrivacyRows::UNREADABLE)
+                : null,
+            'comment_at' => $row['comment_at'] !== null ? (string) $row['comment_at'] : null,
+        ], $this->rows->fetchAll(
+            'SELECT calendar_event_id, excused, excused_at, comment_encrypted, comment_at
+             FROM presences_family_notes WHERE member_id IN ({in}) ORDER BY created_at, id',
+            $memberIds
+        ));
+    }
+
+    /** @param list<int> $memberIds */
+    public function countFamilyNotesOf(array $memberIds): int
+    {
+        return $this->rows->count('SELECT COUNT(*) FROM presences_family_notes WHERE member_id IN ({in})', $memberIds);
+    }
+
+    /** @param list<int> $memberIds */
+    public function deleteFamilyNotesOf(array $memberIds): int
+    {
+        return $this->rows->execute('DELETE FROM presences_family_notes WHERE member_id IN ({in})', $memberIds);
+    }
 }

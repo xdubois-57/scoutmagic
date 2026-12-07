@@ -54,6 +54,27 @@ final class PresencesProcessingDeclarations implements ProcessingDeclarationProv
                 ),
                 'La remarque n\'est jamais montrée à la famille.'
             ),
+            new ProcessingDeclaration(
+                'family_absence',
+                'Absences signalées par la famille',
+                'Permettre à la famille de prévenir le staff qu\'un animé sera absent à une réunion, et de lui '
+                    . 'laisser un mot.',
+                [DataSubjectCategory::Member, DataSubjectCategory::AccountHolder],
+                [
+                    'Absence excusée par la famille à une réunion à venir',
+                    'Mot écrit par la famille pour le staff',
+                    'Compte qui a excusé ou écrit, et à quel moment',
+                ],
+                'La famille de l\'animé, depuis son compte',
+                ['La famille de l\'animé et les animateurs de la section'],
+                [LegalBasis::LegitimateInterest],
+                RetentionRule::described(
+                    'Tant que la réunion reste à l\'agenda, et au plus tard avec la fiche du membre.',
+                    false
+                ),
+                'Gardé à part de ce que pointe le staff : le pointage du staff l\'emporte, et sa remarque reste '
+                    . 'invisible pour la famille.'
+            ),
         ];
     }
 }

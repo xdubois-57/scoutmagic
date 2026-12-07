@@ -22,6 +22,12 @@ namespace Modules\Calendar\Api;
  * $startTime is null for an all-day event, exactly like the column behind
  * it — a consumer rendering « samedi 13 septembre » never needs it, one
  * ordering two events on the same day does.
+ *
+ * $endTime is null when the event carries none (all-day, or a start time
+ * alone). Added for `presences` (#1713), whose family-side deadlines need
+ * the moment a meeting ends — an evening that ends at 21:00 is over at
+ * 21:00, not at midnight. Optional, so a consumer built before it is
+ * unaffected.
  */
 final class SectionEvent
 {
@@ -31,7 +37,8 @@ final class SectionEvent
         public readonly string $title,
         public readonly string $startDate,
         public readonly string $endDate,
-        public readonly ?string $startTime
+        public readonly ?string $startTime,
+        public readonly ?string $endTime = null
     ) {
     }
 }

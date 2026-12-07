@@ -2,7 +2,7 @@
   "id": "presences",
   "name": "Présences",
   "description": "Une feuille de présence par réunion.",
-  "version": "1.6.5",
+  "version": "1.7.0",
   "privacy": {
     "declarations": "Modules\\Presences\\Privacy\\PresencesProcessingDeclarations",
     "data_provider": "Modules\\Presences\\Privacy\\PresencesPersonalDataProvider"
@@ -99,7 +99,31 @@
       "label": ""
     }
   ],
-  "settings": [],
+  "settings": [
+    {
+      "key": "family_excuse_limit_enabled",
+      "default_value": "1",
+      "type": "boolean",
+      "label": "Limiter les excuses en ligne",
+      "description": "Activé : une famille ne peut plus excuser son enfant en ligne passé le délai ci-dessous ; elle peut encore retirer une excuse jusqu'au début. Désactivé : elle peut excuser jusqu'au début de la réunion."
+    },
+    {
+      "key": "family_excuse_deadline_hours",
+      "default_value": "24",
+      "type": "number",
+      "label": "Délai pour excuser (heures avant le début)",
+      "description": "Par défaut 24 h. Pour une réunion le samedi à 14:00, la dernière excuse en ligne est le vendredi à 14:00. De 1 à 168 heures.",
+      "validation_regex": "^([1-9]|[1-9]\\d|1[0-5]\\d|16[0-8])$"
+    },
+    {
+      "key": "family_late_change_notify_hours",
+      "default_value": "24",
+      "type": "number",
+      "label": "Prévenir le staff d'un changement tardif (heures avant le début)",
+      "description": "Une excuse, un retrait ou un mot écrit moins de ce nombre d'heures avant le début envoie une notification au staff de la section. 0 : jamais. De 0 à 168 heures.",
+      "validation_regex": "^(0|[1-9]|[1-9]\\d|1[0-5]\\d|16[0-8])$"
+    }
+  ],
   "cookies": [],
   "scheduled_tasks": [],
   "storage": {},

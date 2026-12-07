@@ -69,6 +69,25 @@ class PresencesTestHelper
         )');
         $pdo->exec('CREATE INDEX idx_presences_member ON presences_records (member_id)');
 
+        $pdo->exec('CREATE TABLE presences_family_notes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            calendar_event_id INTEGER NOT NULL,
+            member_id INTEGER NOT NULL,
+            excused INTEGER NOT NULL DEFAULT 0 CHECK (excused IN (0, 1)),
+            excused_by INTEGER,
+            excused_at TEXT,
+            comment_encrypted BLOB,
+            comment_by INTEGER,
+            comment_at TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(calendar_event_id, member_id),
+            FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE,
+            FOREIGN KEY (excused_by) REFERENCES user_accounts(id) ON DELETE SET NULL,
+            FOREIGN KEY (comment_by) REFERENCES user_accounts(id) ON DELETE SET NULL
+        )');
+        $pdo->exec('CREATE INDEX idx_presences_family_member ON presences_family_notes (member_id)');
+
         $pdo->exec('CREATE TABLE presences_event_links (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             calendar_event_id INTEGER NOT NULL UNIQUE,

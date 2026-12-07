@@ -14,6 +14,7 @@ use Core\Member\Duplicate\MemberMergeListenerRegistry;
 use Core\Member\Duplicate\MemberMergeRepository;
 use Core\Member\Duplicate\MemberMergeService;
 use Core\Security\EncryptionService;
+use Modules\Presences\Repository\FamilyNoteRepository;
 use Modules\Presences\Repository\PresenceRepository;
 use Modules\Presences\Service\PresenceMergeListener;
 use Modules\Presences\Value\PresenceStatus;
@@ -32,6 +33,7 @@ final class PresenceMergeListenerTest extends TestCase
     private EncryptionService $encryption;
     private PresenceRepository $presences;
     private MemberMergeService $merge;
+    private FamilyNoteRepository $familyNotes;
     private int $kept;
     private int $duplicate;
 
@@ -55,7 +57,8 @@ final class PresenceMergeListenerTest extends TestCase
         )['memberId'];
 
         $registry = new MemberMergeListenerRegistry();
-        $registry->register(new PresenceMergeListener($this->presences, $journal));
+        $this->familyNotes = new FamilyNoteRepository($this->pdo, $this->encryption);
+        $registry->register(new PresenceMergeListener($this->presences, $journal, $this->familyNotes));
         $duplicates = new DuplicateMemberRepository($this->pdo, $this->encryption);
         $this->merge = new MemberMergeService(
             new MemberMergeRepository($this->pdo, $duplicates, $registry),
@@ -78,6 +81,23 @@ final class PresenceMergeListenerTest extends TestCase
         $this->assertSame(PresenceStatus::PRESENT, $this->presences->find(10, $this->kept)?->status);
         $this->assertSame('Malade.', $this->presences->find(11, $this->kept)?->comment);
         $this->assertSame(0, $this->presences->countForMember($this->duplicate));
+    }
+
+    /** Issue #1713: what the family said under the absorbed identity comes along. */
+    public function testWhatTheFamilySaidFollowsTheMerge(): void
+    {
+        $this->familyNotes->saveExcused(10, $this->duplicate, true, null);
+        $this->familyNotes->saveComment(11, $this->duplicate, 'Arrivera tard', null);
+
+        $this->assertSame(
+            2,
+            $this->merge->preview($this->kept, $this->duplicate)->moduleItems['absence(s) signalée(s) par la famille']
+        );
+        $this->merge->merge($this->kept, $this->duplicate, 1);
+
+        $this->assertTrue($this->familyNotes->find(10, $this->kept)?->excused);
+        $this->assertSame('Arrivera tard', $this->familyNotes->find(11, $this->kept)?->comment);
+        $this->assertSame(0, $this->familyNotes->countForMember($this->duplicate));
     }
 
     /**
@@ -135,7 +155,11 @@ final class PresenceMergeListenerTest extends TestCase
         );
 
         $handled = $repository->catchUp(
-            new PresenceMergeListener($this->presences, new JournalService(new JournalRepository($this->pdo)))
+            new PresenceMergeListener(
+                $this->presences,
+                new JournalService(new JournalRepository($this->pdo)),
+                new FamilyNoteRepository($this->pdo, $this->encryption)
+            )
         );
 
         $this->assertSame(1, $handled);
@@ -161,7 +185,7 @@ final class PresenceMergeListenerTest extends TestCase
                     $repository,
                     new SettingService(new SettingRepository($this->pdo)),
                     $journal
-                ))->register(new PresenceMergeListener($this->presences, $journal));
+                ))->register(new PresenceMergeListener($this->presences, $journal, new FamilyNoteRepository($this->pdo, $this->encryption)));
             }
 
             return new MemberMergeService($repository, $duplicates, $journal);

@@ -24,8 +24,10 @@ use Modules\Presences\Repository\PresencePrivacyRepository;
 /**
  * A member's presences, copied and erased (docs/privacy/inventory.md,
  * « presences »): every `presences_records` row under one of the
- * person's member ids is deleted. The rows would go with the member by
- * cascade anyway; deleting them here is what lets the preview count them.
+ * person's member ids is deleted, and so is every `presences_family_notes`
+ * row — what the family said, copied in full since it is the family's own
+ * word. The rows would go with the member by cascade anyway; deleting them
+ * here is what lets the preview count them.
  *
  * The meeting is named by its number: its title and date are the
  * calendar module's, and a provider reads no other module's tables.
@@ -33,6 +35,7 @@ use Modules\Presences\Repository\PresencePrivacyRepository;
 final class PresencesPersonalDataProvider implements PersonalDataProvider
 {
     private const RECORDS = 'presence_records';
+    private const FAMILY_NOTES = 'presence_family_notes';
 
     private const STATUS_LABELS = [
         'present' => 'Présent',
@@ -68,6 +71,16 @@ final class PresencesPersonalDataProvider implements PersonalDataProvider
                 'La remarque est écrite par un animateur et n\'est jamais montrée à la famille : son contenu n\'est '
                     . 'pas joint à cette copie, sa communication se décide lors de la demande d\'accès.'
             ),
+            new PersonalDataBlock(
+                'Absences signalées par la famille',
+                array_map(static fn(array $row): array => [
+                    'Réunion (numéro dans l\'agenda)' => $row['event_id'],
+                    'Excusé par la famille' => $row['excused'] ? 'oui' : 'non',
+                    'Excusé le' => $row['excused_at'] ?? '',
+                    'Mot pour le staff' => $row['comment'] ?? '',
+                    'Écrit le' => $row['comment_at'] ?? '',
+                ], $this->repository->familyNotesOf($subject->memberIds()))
+            ),
         ]);
     }
 
@@ -84,15 +97,25 @@ final class PresencesPersonalDataProvider implements PersonalDataProvider
                 ErasureAction::Delete,
                 $this->repository->countRecordsOf($subject->memberIds())
             ),
+            new ErasurePreviewLine(
+                self::FAMILY_NOTES,
+                'Absences signalées par la famille et mots pour le staff',
+                ErasureAction::Delete,
+                $this->repository->countFamilyNotesOf($subject->memberIds())
+            ),
         ]);
     }
 
     public function erase(PrivacySubject $subject, ErasurePlan $plan, ErasureContext $context): ErasureResult
     {
-        if (!$plan->covers(self::RECORDS)) {
-            return ErasureResult::nothing();
+        $deleted = 0;
+        if ($plan->covers(self::RECORDS)) {
+            $deleted += $this->repository->deleteRecordsOf($subject->memberIds());
+        }
+        if ($plan->covers(self::FAMILY_NOTES)) {
+            $deleted += $this->repository->deleteFamilyNotesOf($subject->memberIds());
         }
 
-        return new ErasureResult($this->repository->deleteRecordsOf($subject->memberIds()), 0);
+        return new ErasureResult($deleted, 0);
     }
 }

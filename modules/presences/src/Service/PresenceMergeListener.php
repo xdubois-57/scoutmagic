@@ -10,6 +10,7 @@ namespace Modules\Presences\Service;
 
 use Core\Journal\JournalService;
 use Core\Member\Duplicate\MemberMergeListener;
+use Modules\Presences\Repository\FamilyNoteRepository;
 use Modules\Presences\Repository\PresenceRepository;
 
 /**
@@ -29,13 +30,17 @@ final class PresenceMergeListener implements MemberMergeListener
 {
     public function __construct(
         private PresenceRepository $presences,
-        private JournalService $journal
+        private JournalService $journal,
+        private FamilyNoteRepository $familyNotes
     ) {
     }
 
     public function mergePreview(int $duplicateMemberId): array
     {
-        return ['soirée(s) de présence' => $this->presences->countForMember($duplicateMemberId)];
+        $preview = ['soirée(s) de présence' => $this->presences->countForMember($duplicateMemberId)];
+        $preview['absence(s) signalée(s) par la famille'] = $this->familyNotes->countForMember($duplicateMemberId);
+
+        return $preview;
     }
 
     public function onMembersMerged(int $keptMemberId, int $duplicateMemberId): int
@@ -57,7 +62,9 @@ final class PresenceMergeListener implements MemberMergeListener
             );
         }
 
-        return $result['handled'];
+        // What the family said comes along too (#1713): the excuse and the
+        // word given last are kept, each with its author and date.
+        return $result['handled'] + $this->familyNotes->mergeMember($keptMemberId, $duplicateMemberId)['handled'];
     }
 
     public function moduleId(): string

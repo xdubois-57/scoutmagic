@@ -8310,7 +8310,8 @@ if ($isEnabled('official_documents')) {
 if ($isEnabled('presences')) {
     $registerMemberMergeListener(new \Modules\Presences\Service\PresenceMergeListener(
         new \Modules\Presences\Repository\PresenceRepository($pdo, $encryptionService),
-        $journalService
+        $journalService,
+        new \Modules\Presences\Repository\FamilyNoteRepository($pdo, $encryptionService)
     ));
 }
 
@@ -8318,6 +8319,7 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
     \Core\Debug\RequestTimeline::mark('module_presences');
     $presenceRepository = new \Modules\Presences\Repository\PresenceRepository($pdo, $encryptionService);
     $presenceEventLinkRepository = new \Modules\Presences\Repository\PresenceEventLinkRepository($pdo);
+    $presenceFamilyNoteRepository = new \Modules\Presences\Repository\FamilyNoteRepository($pdo, $encryptionService);
     // The section boundary is core's own service, injected rather than
     // re-derived: one rule, one implementation, for the documents page,
     // the calendar, Départs and now the sheets.
@@ -8360,7 +8362,8 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
     // code go with it.
     $calendarPresenceEventCleanup->provide(new \Modules\Presences\Service\PresenceEventCleanupService(
         $presenceRepository,
-        $presenceEventLinkRepository
+        $presenceEventLinkRepository,
+        $presenceFamilyNoteRepository
     ));
 
     $presenceExportService = new \Modules\Presences\Service\PresenceExportService(
