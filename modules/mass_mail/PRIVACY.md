@@ -4,8 +4,6 @@ Le détail du traitement des données personnelles par le module `mass_mail`, po
 
 Les faits structurés — finalité, données, base légale, durée — sont déclarés dans `modules/mass_mail/src/Privacy/MassMailProcessingDeclarations.php` : c'est là que la notice les lit. Ce fichier garde le récit, le pourquoi et le comment.
 
-Le texte ci-dessous vient de l'ancienne page « Protection des données » par défaut (`core/View/rgpd_default.html`), déplacé tel quel à l'IT-05 du chantier RGPD (#1672) ; seuls les passages qui contredisaient une décision du chantier ont été corrigés.
-
 ## Ce que le module traite
 
 **Finalité** : Permettre aux chefs d'envoyer des communications groupées (par email) aux membres de l'unité, à partir de listes de diffusion par section, par fonction, ou personnalisées — et, depuis une liste personnalisée, à des personnes extérieures à l'unité dont l'unité conserve elle-même l'adresse (voir « Groupes de contacts » ci-dessous).

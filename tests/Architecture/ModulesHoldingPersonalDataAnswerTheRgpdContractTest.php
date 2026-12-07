@@ -99,6 +99,26 @@ final class ModulesHoldingPersonalDataAnswerTheRgpdContractTest extends TestCase
         $this->assertSame([], $missing, "modules hold people outside the RGPD contract:\n  " . implode("\n  ", $missing) . "\n");
     }
 
+    /**
+     * The final rule of the chantier (IT-12, AGENTS.md § RGPD): the
+     * declaration is the one mandatory piece. A module that holds a person
+     * — it answers for their data — also says why it holds it: purpose,
+     * data, legal basis, recipients, retention. Without it the person is
+     * copied and erased, but the notice and the register never mention the
+     * processing.
+     */
+    public function testEveryModuleWithADataProviderDeclaresItsProcessings(): void
+    {
+        $undeclared = [];
+        foreach ($this->modules() as $id => $module) {
+            if ($module['data_provider'] !== null && $module['declarations'] === null) {
+                $undeclared[] = "{$id} has a privacy.data_provider but no privacy.declarations in module.json";
+            }
+        }
+
+        $this->assertSame([], $undeclared, "modules hold people without declaring why:\n  " . implode("\n  ", $undeclared) . "\n");
+    }
+
     public function testEveryExceptionStillApplies(): void
     {
         $modules = $this->modules();
@@ -174,7 +194,7 @@ final class ModulesHoldingPersonalDataAnswerTheRgpdContractTest extends TestCase
         return null;
     }
 
-    /** @return array<string, array{tables: array<TableDefinition>, data_provider: ?string}> */
+    /** @return array<string, array{tables: array<TableDefinition>, data_provider: ?string, declarations: ?string}> */
     private function modules(): array
     {
         $root = dirname(__DIR__, 2) . '/modules';
@@ -186,9 +206,11 @@ final class ModulesHoldingPersonalDataAnswerTheRgpdContractTest extends TestCase
             $this->assertIsArray($manifest);
             $schema = $directory . '/schema.sql';
             $provider = $manifest['privacy']['data_provider'] ?? null;
+            $declarations = $manifest['privacy']['declarations'] ?? null;
             $modules[basename($directory)] = [
                 'tables' => is_file($schema) ? $parser->parseFile($schema) : [],
                 'data_provider' => is_string($provider) ? $provider : null,
+                'declarations' => is_string($declarations) ? $declarations : null,
             ];
         }
 

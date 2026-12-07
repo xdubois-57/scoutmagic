@@ -4,8 +4,6 @@ Le détail du traitement des données personnelles par le module `sos_staff`, po
 
 Les faits structurés — finalité, données, base légale, durée — sont déclarés dans `modules/sos_staff/src/Privacy/SosStaffProcessingDeclarations.php` : c'est là que la notice les lit. Ce fichier garde le récit, le pourquoi et le comment.
 
-Le texte ci-dessous vient de l'ancienne page « Protection des données » par défaut (`core/View/rgpd_default.html`), déplacé tel quel à l'IT-05 du chantier RGPD (#1672) ; seuls les passages qui contredisaient une décision du chantier ont été corrigés.
-
 ## Ce que le module traite
 
 **Finalité** : Organiser les permanences téléphoniques des chefs et transférer automatiquement les appels entrants vers le chef de garde via un fournisseur de téléphonie sur IP.

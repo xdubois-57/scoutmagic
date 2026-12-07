@@ -13,6 +13,7 @@ use Core\Maintenance\BackupPasswords;
 use Core\Maintenance\BackupRepository;
 use Core\Maintenance\BackupService;
 use Core\Maintenance\RequesterNotice;
+use Core\Privacy\Policy\GenerationModeRetirement;
 use Core\Privacy\Review\PrivacyReviewService;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
@@ -31,15 +32,30 @@ use Core\Storage\Location\DeclaredStorageDirectories;
 class ResetSettingsHandler implements TaskHandlerInterface
 {
     /**
-     * Core settings a reset leaves as they are: records of what happened,
-     * not configuration — resetting them would rewrite history (« no
-     * review was ever confirmed ») rather than restore a default. Each
-     * owner names its own; the review's month stays an ordinary setting
-     * and is reset like any other.
+     * Core settings a reset leaves as they are, each named by its owner
+     * with the reason: what its default would break. Everything else —
+     * core or module, shown on Réglages or written by a page of its own
+     * (`editable` false says where a setting is edited, not whether it is
+     * configuration) — goes back to its default.
+     *
+     * - The annual review's records ({@see PrivacyReviewService::RECORD_SETTINGS}):
+     *   their default would rewrite history (« no review was ever
+     *   confirmed »), not restore a choice; the review's month stays an
+     *   ordinary setting and is reset.
+     * - {@see GenerationModeRetirement::DONE_SETTING}: back to « not done », the
+     *   one-time move of IT-07 would run again and empty the unit's
+     *   published privacy policy.
+     *
+     * Add a key only with what its reset would break, in the owner's own
+     * words; in doubt, it is reset (Tests\Core\Config\SettingResetMysqlTest
+     * pins this list).
      *
      * @var list<string>
      */
-    public const KEPT_ON_RESET = PrivacyReviewService::RECORD_SETTINGS;
+    public const KEPT_ON_RESET = [
+        ...PrivacyReviewService::RECORD_SETTINGS,
+        GenerationModeRetirement::DONE_SETTING,
+    ];
 
 
     private const TYPE_COMPLETED = 'core.settings_reset_completed';

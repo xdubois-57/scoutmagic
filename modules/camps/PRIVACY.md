@@ -4,8 +4,6 @@ Le détail du traitement des données personnelles par le module `camps`, pour q
 
 Les faits structurés — finalité, données, base légale, durée — sont déclarés dans `modules/camps/src/Privacy/CampsProcessingDeclarations.php` : c'est là que la notice les lit. Ce fichier garde le récit, le pourquoi et le comment.
 
-Le texte ci-dessous vient de l'ancienne page « Protection des données » par défaut (`core/View/rgpd_default.html`), déplacé tel quel à l'IT-05 du chantier RGPD (#1672) ; seuls les passages qui contredisaient une décision du chantier ont été corrigés.
-
 ## Prestataires et services extérieurs
 
 **Résumé automatique des lieux de camp** (module camps avec connecteur IA actif) : un court texte résumant ce que les séjours et les avis d'un terrain racontent est écrit par le modèle configuré dans le connecteur IA (voir le paragraphe « Intelligence artificielle » de cette section). Ne lui sont transmis que les avis, notes, prix, statuts, dates, nombres de participants et sections — **jamais les coordonnées des contacts, jamais les e-mails reçus**. Cette fonctionnalité peut être désactivée dans la configuration du module.

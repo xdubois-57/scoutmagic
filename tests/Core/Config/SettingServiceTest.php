@@ -428,6 +428,32 @@ class SettingServiceTest extends TestCase
         $this->assertSame('default_b', $this->service->get('key_b'));
     }
 
+    /**
+     * `editable` false says where a setting is edited, not that it is no
+     * configuration: a setting written by a page of its own goes back to
+     * its default like one of Réglages. Only the core keys the caller
+     * names are kept — a module's row of the same key is not the core's.
+     */
+    public function testResetAllToDefaultsTakesTheSettingsNotOnReglagesTooAndKeepsOnlyTheNamedCoreKeys(): void
+    {
+        $this->service->register('written_elsewhere', '0', 'boolean', 'L', 'D', 'calendar', null, null, false);
+        $this->service->register('internal_core', '', 'text', 'L', 'D', null, null, null, false);
+        $this->service->register('named_record', '', 'text', 'L', 'D', null, null, null, false);
+        $this->service->register('named_record', '', 'text', 'L', 'D', 'calendar', null, null, false);
+        $this->service->setInternal('written_elsewhere', '1', 'calendar');
+        $this->service->setInternal('internal_core', 'changed');
+        $this->service->setInternal('named_record', 'recorded');
+        $this->service->setInternal('named_record', 'module', 'calendar');
+
+        $this->service->resetAllToDefaults(['named_record']);
+
+        $this->service->clearCache();
+        $this->assertSame('0', $this->service->get('written_elsewhere', 'calendar'));
+        $this->assertSame('', $this->service->get('internal_core'));
+        $this->assertSame('recorded', $this->service->get('named_record'));
+        $this->assertSame('', $this->service->get('named_record', 'calendar'));
+    }
+
     public function testGetReturnsValue(): void
     {
         $this->service->register('key1', 'value1', 'text', 'L', 'D');

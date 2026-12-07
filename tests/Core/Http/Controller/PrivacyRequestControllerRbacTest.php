@@ -47,6 +47,7 @@ final class PrivacyRequestControllerRbacTest extends TestCase
             'the filing' => ['POST', '/config/rgpd/demandes/nouvelle', 'create'],
             'the follow-up' => ['POST', '/config/rgpd/demandes/suivi', 'update'],
             'a note' => ['POST', '/config/rgpd/demandes/note', 'addNote'],
+            'the deletion' => ['POST', '/config/rgpd/demandes/supprimer', 'delete'],
         ];
     }
 

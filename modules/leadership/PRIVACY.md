@@ -2,8 +2,6 @@
 
 Le détail du traitement des données personnelles par le module `leadership`, pour qui veut aller plus loin que la notice publiée par chaque site. Ce document décrit le logiciel : ce qu'une unité en active, et avec quels prestataires, c'est sa notice qui le dit.
 
-Le texte ci-dessous vient de l'ancienne page « Protection des données » par défaut (`core/View/rgpd_default.html`), déplacé tel quel à l'IT-05 du chantier RGPD (#1672) ; seuls les passages qui contredisaient une décision du chantier ont été corrigés.
-
 ## Ce que le module traite
 
 **Finalité** : Aider l'équipe d'unité à savoir qui contacter au sujet de sa formation d'animateur, des échéances légales liées à l'âge, et des inscriptions d'intendants. Ce module ne collecte rien : il relit les données déjà importées de Desk et les présente sous forme de listes.

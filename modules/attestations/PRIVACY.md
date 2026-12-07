@@ -4,8 +4,6 @@ Le détail du traitement des données personnelles par le module `attestations`,
 
 Les faits structurés — finalité, données, base légale, durée — sont déclarés dans `modules/attestations/src/Privacy/AttestationsProcessingDeclarations.php` : c'est là que la notice les lit. Ce fichier garde le récit, le pourquoi et le comment.
 
-Le texte ci-dessous vient de l'ancienne page « Protection des données » par défaut (`core/View/rgpd_default.html`), déplacé tel quel à l'IT-05 du chantier RGPD (#1672) ; seuls les passages qui contredisaient une décision du chantier ont été corrigés.
-
 ## Ce que le module traite
 
 **Finalité** : Découper le PDF unique d'attestations nominatives envoyé par la fédération (attestation fiscale, attestation de présence après un camp) en un document par membre, le déposer sur la page du membre concerné et l'envoyer à sa famille.

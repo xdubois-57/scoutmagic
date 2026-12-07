@@ -4,8 +4,6 @@ Le détail du traitement des données personnelles par le module `groups`, pour 
 
 Les faits structurés — finalité, données, base légale, durée — sont déclarés dans `modules/groups/src/Privacy/GroupsProcessingDeclarations.php` : c'est là que la notice les lit. Ce fichier garde le récit, le pourquoi et le comment.
 
-Le texte ci-dessous vient de l'ancienne page « Protection des données » par défaut (`core/View/rgpd_default.html`), déplacé tel quel à l'IT-05 du chantier RGPD (#1672) ; seuls les passages qui contredisaient une décision du chantier ont été corrigés.
-
 ## Ce que le module traite
 
 **Finalité** : Permettre aux membres d'une section, et aux membres invités d'un groupe créé par un chef, d'échanger entre eux dans un espace privé propre à l'unité — messages, réponses, photos, vidéos et réactions.

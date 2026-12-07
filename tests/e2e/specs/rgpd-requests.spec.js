@@ -20,6 +20,7 @@
 import { expect, test } from '@playwright/test';
 
 import { answerCookieBanner } from '../support/cookie-banner.js';
+import { autoConfirm } from '../support/confirm-dialog.js';
 import { loginAsAdmin } from '../support/admin-login.js';
 
 const STAMP = Date.now();
@@ -133,6 +134,48 @@ test('a request received by e-mail is filed, flagged when overdue, and closed', 
         await closeOwnRequest(page).catch(() => null);
     }
 
+    expect(pageErrors).toEqual([]);
+    expect(serverErrors).toEqual([]);
+});
+
+// IT-12: a request filed by mistake — « Reçue », no note — is deleted from
+// its own page, behind the site's confirmation dialog; nothing of it is
+// left in the list. The refusals (any other status, a note, a stale page)
+// are PHPUnit's: PrivacyRequestControllerOnMysqlTest.
+test('a request filed by mistake is deleted while it is received and has no note', async ({ page }) => {
+    /** @type {string[]} */
+    const pageErrors = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    /** @type {string[]} */
+    const serverErrors = [];
+    page.on('response', (response) => {
+        if (response.status() >= 500) {
+            serverErrors.push(`HTTP ${response.status()} on ${response.url()}`);
+        }
+    });
+    const mistaken = `erreur-${STAMP}@example.org`;
+
+    await autoConfirm(page);
+    await loginAsAdmin(page);
+    await answerCookieBanner(page);
+
+    await page.goto('/config/rgpd/demandes', { waitUntil: 'load' });
+    const add = page.locator('#rgpd-request-add');
+    if (await add.getAttribute('open') === null) {
+        await add.locator('summary').click();
+    }
+    await add.getByRole('radio', { name: 'Une adresse e-mail' }).check();
+    await add.getByLabel('Adresse e-mail (si « Un compte du site » ou « Une adresse e-mail »)').fill(mistaken);
+    await add.getByLabel('Type de demande').selectOption('access');
+    await add.getByLabel('Date de réception').fill(daysAgo(0));
+    await add.getByRole('button', { name: 'Enregistrer la demande' }).click();
+    await page.waitForLoadState('load');
+    await expect(page).toHaveURL(/\/config\/rgpd\/demandes\/\d+$/);
+
+    await page.locator('#rgpd-request-delete').getByRole('button', { name: 'Supprimer la demande' }).click();
+    await page.waitForURL(/\/config\/rgpd\/demandes$/);
+
+    await expect(page.locator('#rgpd-requests-list a', { hasText: mistaken })).toHaveCount(0);
     expect(pageErrors).toEqual([]);
     expect(serverErrors).toEqual([]);
 });

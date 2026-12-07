@@ -4,8 +4,6 @@ Le détail du traitement des données personnelles par le module `official_docum
 
 Les faits structurés — finalité, données, base légale, durée — sont déclarés dans `modules/official_documents/src/Privacy/OfficialDocumentsProcessingDeclarations.php` : c'est là que la notice les lit. Ce fichier garde le récit, le pourquoi et le comment.
 
-Le texte ci-dessous vient de l'ancienne page « Protection des données » par défaut (`core/View/rgpd_default.html`), déplacé tel quel à l'IT-05 du chantier RGPD (#1672) ; seuls les passages qui contredisaient une décision du chantier ont été corrigés.
-
 ## Ce que le module traite
 
 **Finalité** : Remettre à une famille le formulaire officiel de la fédération — l'autorisation parentale — **déjà pré-rempli** avec ce que le site sait déjà, pour qu'elle l'imprime, le signe à la main et le remette à l'animateur.

@@ -250,6 +250,25 @@ final class GenerationModeRetirementOnMysqlTest extends TestCase
         );
     }
 
+    /**
+     * Why « Paramètres par défaut » keeps the marker
+     * (ResetSettingsHandler::KEPT_ON_RESET): the reset empties the version
+     * in force, and a second pass after it — the old mode long deleted —
+     * takes the unit's published text for a row it does not recognise.
+     */
+    public function testARerunAfterASettingsResetWouldEmptyTheUnitsPublishedText(): void
+    {
+        $this->retirement()->run('default');
+        $superadmin = $this->account();
+        AuthSession::login($superadmin, 'super@example.org', 'superadmin');
+        $this->policy()->saveUnitText('<p>Politique de l\'unité</p>', PrivacyPolicyVersion::ORIGIN_EDIT, $superadmin);
+
+        (new SettingRepository($this->pdo))->resetAllToDefaults();
+        $this->retirement()->run(null);
+
+        $this->assertSame(['html' => self::NOTICE, 'unitText' => false], $this->policy()->currentText());
+    }
+
     /** An older version, archived before the upgrade and copied into the row, is nobody's save. */
     public function testAnOldArchivedVersionLeftInTheRowIsNotPublishedAgain(): void
     {

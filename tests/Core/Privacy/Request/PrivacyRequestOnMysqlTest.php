@@ -325,6 +325,130 @@ final class PrivacyRequestOnMysqlTest extends ModulePrivacyTestCase
         $this->service->addNote($id + 1000, 'Note', self::at('2026-10-07'));
     }
 
+    // ── Deleting a request filed by mistake (IT-12) ────────────────────
+
+    public function testAReceivedRequestWithoutANoteIsDeletedAndNothingElse(): void
+    {
+        $id = $this->filed();
+        $other = $this->filed();
+        $this->service->addNote($other, self::NOTE, self::at('2026-10-06'));
+
+        $change = $this->service->delete($id, 1);
+
+        $this->assertSame(['request_id' => $id, 'type' => 'objection', 'status' => 'received'], $change->journalContext());
+        $this->assertNull($this->service->request($id));
+        $this->assertNotNull($this->service->request($other), 'Another request is untouched…');
+        $this->assertCount(1, $this->service->notes($other), '…and so are its notes.');
+        $this->assertSame(1, $this->countWhere('privacy_requests', '1 = 1', []));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function statusesThatKeepTheRequest(): array
+    {
+        return [
+            'en cours' => [PrivacyRequestStatus::InProgress->value],
+            'traitée' => [PrivacyRequestStatus::Completed->value],
+            'refusée' => [PrivacyRequestStatus::Refused->value],
+            'retirée' => [PrivacyRequestStatus::Withdrawn->value],
+        ];
+    }
+
+    #[DataProvider('statusesThatKeepTheRequest')]
+    public function testARequestPastReceivedIsNeverDeleted(string $status): void
+    {
+        $id = $this->filed();
+        $this->service->update($id, 1, $this->followUp(['status' => $status]), self::at('2026-10-06'));
+
+        try {
+            $this->service->delete($id, 2);
+            $this->fail('A request whose follow-up began was deleted.');
+        } catch (PrivacyRequestInputException $e) {
+            $this->assertNotInstanceOf(PrivacyRequestStaleException::class, $e);
+            $this->assertStringContainsString('Seule une demande au statut « Reçue » peut être supprimée.', $e->getMessage());
+        }
+        $this->assertNotNull($this->service->request($id));
+    }
+
+    public function testAReceivedRequestWithANoteIsNeverDeleted(): void
+    {
+        $id = $this->filed();
+        $this->service->addNote($id, self::NOTE, self::at('2026-10-06'));
+
+        try {
+            $this->service->delete($id, 1);
+            $this->fail('A request with a note was deleted.');
+        } catch (PrivacyRequestInputException $e) {
+            $this->assertStringContainsString('Une demande qui a une note de suivi ne peut pas être supprimée', $e->getMessage());
+            $this->assertStringNotContainsString('Marie', $e->getMessage());
+        }
+        $this->assertNotNull($this->service->request($id));
+        $this->assertCount(1, $this->service->notes($id));
+    }
+
+    public function testAReopenedRequestBackToReceivedWithoutANoteMayBeDeleted(): void
+    {
+        $id = $this->filed();
+        $this->service->update($id, 1, $this->followUp(['status' => 'in_progress']), self::at('2026-10-06'));
+        $this->service->update($id, 2, $this->followUp(['status' => 'received']), self::at('2026-10-07'));
+
+        $this->service->delete($id, 3);
+
+        $this->assertNull($this->service->request($id), 'The rule is the status and the notes, as they are now.');
+    }
+
+    public function testADeletionFromAStalePageOrOfAMissingRequestIsRefused(): void
+    {
+        $id = $this->filed();
+        $this->service->update($id, 1, $this->followUp(['details' => 'Autre contenu']), self::at('2026-10-06'));
+
+        try {
+            $this->service->delete($id, 1);
+            $this->fail('A stale page deleted the request.');
+        } catch (PrivacyRequestStaleException) {
+        }
+        $this->assertNotNull($this->service->request($id));
+
+        $this->expectException(PrivacyRequestInputException::class);
+        $this->service->delete($id + 1000, 1);
+    }
+
+    public function testARequestWithACopyOfTheDataIsNotDeletedUntilTheCopyIs(): void
+    {
+        $exports = new \Core\Privacy\Request\Copy\PrivacyExportRepository($this->pdo, $this->encryption);
+        $service = new PrivacyRequestService(
+            $this->repository,
+            new PrivacySubjectRepository($this->pdo, $this->encryption),
+            new UserAccountRepository($this->pdo, $this->encryption),
+            null,
+            $exports
+        );
+        $id = $this->filed();
+        $request = $service->request($id);
+        $this->assertNotNull($request);
+        $this->assertSame(PrivacyRequestService::DELETION_ALLOWED, $service->deletionStep($request, 0));
+        $exports->create($id, null, str_repeat('0', 64), '{}', 'secret', self::at('2026-10-06'));
+        $this->assertSame(
+            PrivacyRequestService::DELETION_AFTER_COPY,
+            $service->deletionStep($request, 0),
+            'While a copy exists, the page must send to the copy rather than offer a deletion it would refuse.'
+        );
+        $this->assertNull($service->deletionStep($request, 1), 'A request with a note is never deletable.');
+
+        try {
+            $service->delete($id, 1);
+            $this->fail('A request with a copy under way was deleted.');
+        } catch (PrivacyRequestInputException $e) {
+            $this->assertStringContainsString('Une copie des données existe pour cette demande', $e->getMessage());
+        }
+        $this->assertNotNull($service->request($id));
+
+        $exports->deleteForRequest($id);
+        $service->delete($id, 1);
+        $this->assertNull($service->request($id));
+    }
+
     public function testTheOpenRequestsComeFirstByDeadlineThenTheClosedOnesLatestClosedFirst(): void
     {
         $late = $this->filed('2026-09-01');

@@ -32,6 +32,12 @@ et le point d'attention disparaît jusqu'au début du prochain cycle de
 revue. Il reste affiché tant que la revue du cycle en cours n'est pas
 confirmée.
 
+Quelques points juridiques propres à votre unité restent à confirmer,
+par exemple auprès de la fédération : son statut, la base légale des
+photos, la durée de conservation après un départ. La documentation vers
+laquelle renvoie la notice les liste ; la revue est le bon moment pour
+voir s'ils ont été tranchés.
+
 Le mois se change dans Paramètres, au réglage « Mois de la revue RGPD
 annuelle » (1 pour janvier, 12 pour décembre).
 

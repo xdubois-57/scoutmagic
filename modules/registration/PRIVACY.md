@@ -4,8 +4,6 @@ Le détail du traitement des données personnelles par le module `registration`,
 
 Les faits structurés — finalité, données, base légale, durée — sont déclarés dans `modules/registration/src/Privacy/RegistrationProcessingDeclarations.php` : c'est là que la notice les lit. Ce fichier garde le récit, le pourquoi et le comment.
 
-Le texte ci-dessous vient de l'ancienne page « Protection des données » par défaut (`core/View/rgpd_default.html`), déplacé tel quel à l'IT-05 du chantier RGPD (#1672) ; seuls les passages qui contredisaient une décision du chantier ont été corrigés.
-
 ## Ce que le module traite
 
 **Finalité** : Permettre aux familles de déposer une demande d'inscription pour un enfant via un formulaire public, de consulter à tout moment l'état de leur demande, et à l'unité de traiter cette demande de bout en bout : examen, acceptation ou refus, rapprochement avec l'import Desk une fois l'enfant réellement encodé, et conservation limitée dans le temps une fois la demande clôturée.

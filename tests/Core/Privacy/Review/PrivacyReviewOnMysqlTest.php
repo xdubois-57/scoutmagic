@@ -351,7 +351,7 @@ final class PrivacyReviewOnMysqlTest extends TestCase
         $this->assertSame($changes, $this->settings->get(PrivacyReviewService::CHANGES_SETTING), '…and so are the changes waiting.');
         $this->assertSame(
             ['privacy_review_confirmed_year', 'privacy_review_confirmed_at', 'privacy_review_confirmed_by', 'privacy_register_policy_changes'],
-            ResetSettingsHandler::KEPT_ON_RESET
+            array_values(array_intersect(ResetSettingsHandler::KEPT_ON_RESET, PrivacyReviewService::RECORD_SETTINGS))
         );
 
         $this->settings->resetAllToDefaults();

@@ -250,14 +250,19 @@ class SettingRepository
      * Resets every setting's value back to its declared default — module
      * spec "Paramètres par défaut" (Core\Maintenance\Task\
      * ResetSettingsHandler). A single UPDATE covering every row (core and
-     * every module), not filtered by editable — internal bookkeeping
-     * settings (e.g. cron_last_run) tolerate their default value fine, and
-     * the spec doesn't carve out an exception for them.
+     * every module), not filtered by editable: `editable` false says a
+     * setting is not edited on Réglages, not that it is no configuration —
+     * many are written by a page of their own (the registration's
+     * automatic decisions, the fee scale's year, the remote backup's
+     * destination, the privacy delegate) and are reset like the others;
+     * internal bookkeeping (e.g. cron_last_run) tolerates its default.
      *
-     * Except the core settings the caller names in $keepCoreKeys: a record
-     * of something that happened (a review confirmed, its author) is not a
-     * configuration, and its default is « it never happened ». Which keys
-     * those are is the caller's knowledge, not this repository's.
+     * Except the core settings the caller names in $keepCoreKeys: those
+     * whose default would break something — a record of something that
+     * happened (a review confirmed, its author), a one-time migration's
+     * marker whose rerun would be harmful. Which keys those are, and why,
+     * is the caller's knowledge, not this repository's
+     * (ResetSettingsHandler::KEPT_ON_RESET).
      *
      * @param list<string> $keepCoreKeys
      */
