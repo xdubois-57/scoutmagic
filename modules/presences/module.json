@@ -97,6 +97,48 @@
       "menu": "espace_chefs",
       "role_min": "chief",
       "label": ""
+    },
+    {
+      "path": "/presences/absences",
+      "method": "GET",
+      "controller": "Modules\\Presences\\Controller\\FamilyAbsencesController",
+      "action": "index",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": "",
+      "breadcrumb": {
+        "label": "Absences",
+        "parents": [
+          "Espace membres"
+        ]
+      }
+    },
+    {
+      "path": "/presences/absences/recherche",
+      "method": "GET",
+      "controller": "Modules\\Presences\\Controller\\FamilyAbsencesController",
+      "action": "search",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
+      "path": "/presences/absences/excuse",
+      "method": "POST",
+      "controller": "Modules\\Presences\\Controller\\FamilyAbsencesController",
+      "action": "excuse",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
+    },
+    {
+      "path": "/presences/absences/mot",
+      "method": "POST",
+      "controller": "Modules\\Presences\\Controller\\FamilyAbsencesController",
+      "action": "comment",
+      "menu": "espace_animes",
+      "role_min": "identified",
+      "label": ""
     }
   ],
   "settings": [

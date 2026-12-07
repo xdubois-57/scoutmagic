@@ -3,45 +3,34 @@
  * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
  */
 
-// The register's one search field (modules/presences/views/index.html.twig).
+// The presences module's one search field, on two pages: the staff's
+// register (modules/presences/views/index.html.twig, wired at the bottom
+// of this file) and the families' « Absences » page
+// (views/absences.html.twig, wired by presences-absences.js through
+// window.ScoutMagicPresencesSearch.attach()). The mechanics are shared;
+// each page says only where to ask and how to draw the answer.
 //
-// ONE field for two kinds of thing — the section's evenings and its
-// animés — because somebody types what they have rather than choosing a
-// mode first; the results are grouped by nature rather than mixed, so the
-// answer is still readable. Same shape as the receipt-to-movement picker
-// in finance: type, wait a beat, ask the server, click a result.
+// ONE field for several kinds of thing — evenings and animés on the
+// register; meetings, children and sections for a family — because
+// somebody types what they have rather than choosing a mode first; the
+// results are grouped by nature rather than mixed, so the answer is still
+// readable. Same shape as the receipt-to-movement picker in finance: type,
+// wait a beat, ask the server, click a result.
 //
 // It searches server-side rather than filtering in the browser: the
 // animés' names are encrypted at rest and only ever decrypted there, so
 // there is no list here to filter in the first place.
 //
-// The empty field ALREADY answers, with the most recent evenings and a
-// first few animés. A panel that opened empty would read as « you must
-// know a syntax ».
+// The empty field ALREADY answers. A panel that opened empty would read
+// as « you must know a syntax ».
 (function () {
     'use strict';
 
-    var api = window.ScoutMagicApi;
-
-    var container = /** @type {HTMLElement|null} */ (document.getElementById('presences-search'));
-    var input = /** @type {HTMLInputElement|null} */ (document.getElementById('presences-search-input'));
-    var panel = /** @type {HTMLElement|null} */ (document.getElementById('presences-search-results'));
-
-    // A no-op on every other page of the site.
-    if (!api || !container || !input || !panel) {
-        return;
-    }
-
     var DEBOUNCE_MS = 250;
-    var sectionId = container.dataset.sectionId || '';
-
-    function close() {
-        panel.classList.add('d-none');
-        panel.replaceChildren();
-    }
 
     /**
      * @param {string} label
+     * @returns {HTMLElement}
      */
     function heading(label) {
         var element = document.createElement('p');
@@ -60,6 +49,7 @@
      * @param {string} label
      * @param {string} trailing
      * @param {string} [tone]
+     * @returns {HTMLAnchorElement}
      */
     function row(url, label, trailing, tone) {
         var link = document.createElement('a');
@@ -87,6 +77,107 @@
     }
 
     /**
+     * Wire one search field: ask `options.url(query)` on focus and, after
+     * a beat, on typing; hand a successful answer to `options.render`,
+     * which appends its groups to the panel and says whether it found
+     * anything — `options.emptyText` is shown when it did not.
+     *
+     * @param {{
+     *     container: HTMLElement,
+     *     input: HTMLInputElement,
+     *     panel: HTMLElement,
+     *     url: (query: string) => string,
+     *     render: (results: any, panel: HTMLElement) => boolean,
+     *     emptyText: string
+     * }} options
+     */
+    function attach(options) {
+        var api = window.ScoutMagicApi;
+        var container = options.container;
+        var input = options.input;
+        var panel = options.panel;
+        if (!api) {
+            return;
+        }
+
+        function close() {
+            panel.classList.add('d-none');
+            panel.replaceChildren();
+        }
+
+        /**
+         * @param {any} results
+         */
+        function show(results) {
+            panel.replaceChildren();
+            if (!options.render(results, panel)) {
+                var empty = document.createElement('p');
+                empty.className = 'list-group-item text-body-secondary mb-0';
+                empty.textContent = options.emptyText;
+                panel.appendChild(empty);
+            }
+            panel.classList.remove('d-none');
+        }
+
+        // Two searches can be open at once — a focus fires one while a
+        // debounced keystroke is still in flight — and on a slow
+        // connection the earlier one can answer last. Only the newest
+        // request may paint the panel, or somebody taps a row belonging to
+        // a query the field no longer holds.
+        var newestRequest = 0;
+
+        function run() {
+            var token = ++newestRequest;
+
+            return api.getJson(options.url(input.value)).then(function (res) {
+                if (token !== newestRequest) {
+                    return;
+                }
+                if (!res.data?.success) {
+                    close();
+                    return;
+                }
+                show(res.data);
+            });
+        }
+
+        input.addEventListener('input', api.debounce(run, DEBOUNCE_MS));
+        input.addEventListener('focus', function () {
+            if (panel.classList.contains('d-none')) {
+                void run();
+            }
+        });
+
+        // A panel floating over the page has to be closable without
+        // picking anything, or it sits on top of what is underneath it.
+        input.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') {
+                close();
+            }
+        });
+        document.addEventListener('click', function (event) {
+            if (!container.contains(/** @type {Node} */ (event.target))) {
+                close();
+            }
+        });
+    }
+
+    window.ScoutMagicPresencesSearch = { attach: attach, heading: heading, row: row };
+
+    // ---- The staff's register ------------------------------------------
+
+    var registerContainer = /** @type {HTMLElement|null} */ (document.getElementById('presences-search'));
+    var registerInput = /** @type {HTMLInputElement|null} */ (document.getElementById('presences-search-input'));
+    var registerPanel = /** @type {HTMLElement|null} */ (document.getElementById('presences-search-results'));
+
+    // A no-op on every other page of the site.
+    if (!registerContainer || !registerInput || !registerPanel) {
+        return;
+    }
+
+    var sectionId = registerContainer.dataset.sectionId || '';
+
+    /**
      * @param {string} stored a `YYYY-MM-DD` date as the column holds it
      */
     function frenchDate(stored) {
@@ -94,86 +185,38 @@
         return parts.length === 3 ? parts[2] + '/' + parts[1] + '/' + parts[0] : String(stored);
     }
 
-    /**
-     * @param {{events: any[], animes: any[]}} results
-     */
-    function render(results) {
-        panel.replaceChildren();
+    attach({
+        container: registerContainer,
+        input: registerInput,
+        panel: registerPanel,
+        emptyText: 'Aucun résultat.',
+        url: function (query) {
+            return '/chefs/presences/recherche?section=' + encodeURIComponent(sectionId)
+                + '&q=' + encodeURIComponent(query);
+        },
+        render: function (results, panel) {
+            var events = results.events || [];
+            var animes = results.animes || [];
 
-        var events = results.events || [];
-        var animes = results.animes || [];
-
-        if (events.length === 0 && animes.length === 0) {
-            var empty = document.createElement('p');
-            empty.className = 'list-group-item text-body-secondary mb-0';
-            empty.textContent = 'Aucun résultat.';
-            panel.appendChild(empty);
-            panel.classList.remove('d-none');
-            return;
-        }
-
-        if (events.length > 0) {
-            panel.appendChild(heading('Évènements'));
-            events.forEach(function (event) {
-                panel.appendChild(row(
-                    event.url,
-                    event.title + ' — ' + frenchDate(event.date),
-                    event.pointed ? event.rate + ' %' : 'non pointé'
-                ));
-            });
-        }
-
-        if (animes.length > 0) {
-            panel.appendChild(heading('Animés'));
-            animes.forEach(function (anime) {
-                panel.appendChild(row(anime.url, anime.name, anime.rate + ' %', anime.tone));
-            });
-        }
-
-        panel.classList.remove('d-none');
-    }
-
-    // Two searches can be open at once — a focus fires one while a
-    // debounced keystroke is still in flight — and on a slow connection
-    // the earlier one can answer last. Only the newest request may paint
-    // the panel, or somebody taps a row belonging to a query the field no
-    // longer holds.
-    var newestRequest = 0;
-
-    function run() {
-        var url = '/chefs/presences/recherche?section=' + encodeURIComponent(sectionId)
-            + '&q=' + encodeURIComponent(input.value);
-        var token = ++newestRequest;
-
-        return api.getJson(url).then(function (res) {
-            if (token !== newestRequest) {
-                return;
+            if (events.length > 0) {
+                panel.appendChild(heading('Évènements'));
+                events.forEach(function (event) {
+                    panel.appendChild(row(
+                        event.url,
+                        event.title + ' — ' + frenchDate(event.date),
+                        event.pointed ? event.rate + ' %' : 'non pointé'
+                    ));
+                });
             }
-            if (!res.data?.success) {
-                close();
-                return;
+
+            if (animes.length > 0) {
+                panel.appendChild(heading('Animés'));
+                animes.forEach(function (anime) {
+                    panel.appendChild(row(anime.url, anime.name, anime.rate + ' %', anime.tone));
+                });
             }
-            render(res.data);
-        });
-    }
 
-    input.addEventListener('input', api.debounce(run, DEBOUNCE_MS));
-    input.addEventListener('focus', function () {
-        if (panel.classList.contains('d-none')) {
-            void run();
-        }
-    });
-
-    // A panel floating over the page has to be closable without picking
-    // anything, or it sits on top of what is underneath it.
-    input.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape') {
-            close();
-        }
-    });
-    document.addEventListener('click', function (event) {
-        if (!container.contains(/** @type {Node} */ (event.target))) {
-            close();
+            return events.length + animes.length > 0;
         }
     });
 })();

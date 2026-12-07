@@ -327,6 +327,21 @@ interface Window {
         isOfflineConfirmed: () => boolean;
         recheck: () => Promise<boolean>;
     };
+    // public/assets/js/presences-search.js — the presences module's
+    // search field, shared by the staff's register and the families'
+    // « Absences » page (presences-absences.js).
+    ScoutMagicPresencesSearch?: {
+        attach: (options: {
+            container: HTMLElement;
+            input: HTMLInputElement;
+            panel: HTMLElement;
+            url: (query: string) => string;
+            render: (results: any, panel: HTMLElement) => boolean;
+            emptyText: string;
+        }) => void;
+        heading: (label: string) => HTMLElement;
+        row: (url: string, label: string, trailing: string, tone?: string) => HTMLAnchorElement;
+    };
     // public/assets/js/toast.js — the non-blocking replacement for
     // alert(), loaded by base.html.twig on every page. Every toast lasts
     // DURATION_MS and carries no action but its close cross (#1657): there
