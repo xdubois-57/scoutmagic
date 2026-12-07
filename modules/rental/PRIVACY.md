@@ -4,8 +4,6 @@ Le détail du traitement des données personnelles par le module `rental`, pour 
 
 Les faits structurés — finalité, données, base légale, durée — sont déclarés dans `modules/rental/src/Privacy/RentalProcessingDeclarations.php` : c'est là que la notice les lit. Ce fichier garde le récit, le pourquoi et le comment.
 
-Le texte ci-dessous vient de l'ancienne page « Protection des données » par défaut (`core/View/rgpd_default.html`), déplacé tel quel à l'IT-05 du chantier RGPD (#1672) ; seuls les passages qui contredisaient une décision du chantier ont été corrigés.
-
 ## Ce que le module traite
 
 **Finalité** : Permettre à l'unité de mettre en location ses propres biens (locaux, terrains, tentes, remorques, matériel) : présenter chaque bien publiquement et désigner, parmi les membres, les personnes qui en assurent la gestion.

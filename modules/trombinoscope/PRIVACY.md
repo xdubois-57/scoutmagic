@@ -4,8 +4,6 @@ Le détail du traitement des données personnelles par le module `trombinoscope`
 
 Les faits structurés — finalité, données, base légale, durée — sont déclarés dans `modules/trombinoscope/src/Privacy/TrombinoscopeProcessingDeclarations.php` : c'est là que la notice les lit. Ce fichier garde le récit, le pourquoi et le comment.
 
-Le texte ci-dessous vient de l'ancienne page « Protection des données » par défaut (`core/View/rgpd_default.html`), déplacé tel quel à l'IT-05 du chantier RGPD (#1672) ; seuls les passages qui contredisaient une décision du chantier ont été corrigés.
-
 ## Ce que le module traite
 
 **Finalité** : Montrer aux familles, section par section, les photos, totems, noms et fonctions des animateurs et des chefs d'unité, et leur permettre de les joindre. La page est réservée aux personnes connectées : elle n'est jamais accessible sans authentification.

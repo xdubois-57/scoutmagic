@@ -804,7 +804,24 @@ and links to `docs/privacy/README.md` at the installed version for the
 detail. The why and the how of your processing go in your module's
 `PRIVACY.md`, in French, for anybody who follows that link. A line of the
 notice proper to a module appears only while the module is enabled; add
-one only for a new category of data, purpose or recipient.
+one only for a new category of data, purpose, legal basis or recipient.
+
+**The rule, as AGENTS.md states it** (§ RGPD — documenting what the site
+processes): the declaration is mandatory, the `PRIVACY.md` comes when there
+is something to explain, the notice changes only for a new category. The
+tests hold each part:
+
+- `Tests\Architecture\ModulesHoldingPersonalDataAnswerTheRgpdContractTest`
+  fails a module whose schema holds a person without a `data_provider`, or
+  with a `data_provider` and no `declarations`;
+- `PrivacyNoticeTest` keeps the notice under 1 500 words, and reads it
+  against every module's declarations: each displayed duration comes from
+  one, each declared legal basis appears in the purposes table, each
+  declared recipient is among the notice's recipients. A declaration whose
+  basis or recipient the notice does not know fails there — that is the
+  signal of a new category. A recipient that is only a new wording of a
+  known kind (« les animateurs de la section » is staff) is classified in
+  the test's `RECIPIENT_KINDS`, not given a line of its own.
 
 ```php
 new ProcessingDeclaration(

@@ -1326,7 +1326,8 @@ a été saisi sans journal, page périmée, note, 404, chef d'unité refusé par
 `tests/e2e/specs/rgpd-requests.spec.js`.
 
 **Lectures retenues** : la personne concernée ne se change plus après l'enregistrement, et une demande
-ne se supprime pas à la main (une erreur se clôture « Retirée par la personne ») ; un compte se désigne
+ne se supprime pas à la main (une erreur se clôture « Retirée par la personne » — lecture amendée à
+l'IT-12 : une demande « Reçue », sans note ni copie, peut être supprimée par un superadmin) ; un compte se désigne
 par son adresse de connexion ; la prolongation se compte depuis la première échéance, la lecture la plus
 prudente ; la réouverture d'une demande close est permise ; les notes sont chiffrées comme le contenu ;
 le point d'attention n'existe que pour les demandes ouvertes. **Reste** : l'exécution d'une demande
@@ -1540,6 +1541,69 @@ elle est le sujet.
 - Supprimer ce qui ne sert plus : l'ancien fichier `rgpd_default.html` s'il en reste une trace, les
   réglages des modes.
 
+### Ajouts décidés par le mainteneur
+
+- « Paramètres par défaut » ne touche plus aux réglages internes (non modifiables sur Réglages), avec
+  des tests.
+- La suppression limitée d'une demande : superadmin, seulement « Reçue » et sans note ; journal sans
+  donnée personnelle ; POST destructif avec CSRF et confirmation ; tout autre état refusé en français.
+- Une section qui rappelle les points juridiques ouverts et renvoie au ticket public #1738.
+
+### Résultat (livré)
+
+**La règle finale** est dans `AGENTS.md`, § « RGPD — documenting what the site processes », en trois
+lignes : la déclaration est obligatoire, le `PRIVACY.md` vient quand il y a quelque chose à expliquer,
+la notice ne change que pour une nouvelle catégorie (de données, de finalité, de base légale ou de
+destinataire). La déclaration est gardée par un nouveau test,
+`ModulesHoldingPersonalDataAnswerTheRgpdContractTest::testEveryModuleWithADataProviderDeclaresItsProcessings()` :
+un module qui répond pour une personne déclare aussi ce qu'il en fait. La notice ne doit pas regrossir :
+`PrivacyNoticeTest::testTheNoticeStaysUnder1500WordsWithEveryModuleActive()` la garde, et la règle
+interdit d'en relever le seuil. Repris dans `docs/module-development.md`, ARCHITECTURE.md §8.7ter et
+`docs/privacy/README.md`.
+
+**La notice relue contre le registre.** Les durées venaient déjà toutes d'une déclaration (test de
+l'IT-05). Deux nouveaux tests lisent chaque module activé seul : chaque base légale déclarée figure
+dans le tableau des finalités, chaque destinataire déclaré entre dans une des catégories de
+destinataires de la notice (`RECIPIENT_KINDS`). Ils ont trouvé trois manques, comblés : la finalité
+« Répondre à vos demandes sur vos données » (obligation légale : les demandes et le registre du
+cœur), la finalité des inscriptions à un évènement d'Actualités (contrat), et les destinataires autres
+que le Staff — les autres membres et leurs familles (`PrivacyNotice::OTHER_RECIPIENTS` : Discussions,
+Covoiturage, Photos, Trombinoscope, Calendrier, Rétrospectives), le public (Actualités, Réseaux
+sociaux) et le locataire (Locations), chacun seulement tant qu'un module concerné est actif. La notice
+passe de 1 299 à 1 390 mots, tous modules actifs.
+
+**Ce qui ne servait plus.** Le paragraphe de provenance qui nommait `core/View/rgpd_default.html` est
+retiré des 25 `PRIVACY.md` et de `docs/privacy/core.md`. Les réglages des modes avaient disparu à
+l'IT-07 ; le bloc `GenerationModeRetirement` et son marqueur `rgpd_generation_mode_retired` restent,
+pour les installations qui se mettent à jour depuis une version antérieure. Les mentions dans
+`inventory.md` et dans ce fichier sont de l'histoire et restent.
+
+**« Paramètres par défaut »** (`SettingRepository::resetAllToDefaults()`) ne remet plus que les
+réglages modifiables : un réglage interne (`editable` faux) n'a rien d'un administrateur à défaire,
+et son défaut voudrait dire « jamais arrivé » — l'année scoute publique à 0, le marqueur d'une
+migration unique à « pas faite », qui la rejouerait. Les clés de `ResetSettingsHandler::KEPT_ON_RESET`
+restent gardées en plus. Tests : `SettingServiceTest`, `SettingResetMysqlTest` (moteur de production),
+`PrivacyReviewOnMysqlTest`.
+
+**La suppression d'une demande enregistrée par erreur** : `POST /config/rgpd/demandes/supprimer`
+(`superadmin`, CSRF, `data-confirm` en français), `PrivacyRequestService::delete()` — sous la lecture
+verrouillée de la demande, dans la transaction du `DELETE` : la révision affichée, le statut « Reçue »,
+aucune note, aucune copie des données. Tout autre état est refusé par une phrase française (422, la page
+de la demande). Journal `privacy_request_deleted` (`security`) : `request_id` et le compte, rien
+d'autre. Tests : `PrivacyRequestOnMysqlTest`, `PrivacyRequestControllerOnMysqlTest`,
+`PrivacyRequestControllerRbacTest`, scénario `rgpd-requests.spec.js`.
+
+**Les points juridiques ouverts** sont rappelés dans `docs/privacy/README.md`, § « Points juridiques à
+faire valider », avec un renvoi au ticket #1738, et signalés dans l'aide de Configuration › RGPD ›
+Revue (la revue annuelle est le moment de voir s'ils ont été tranchés).
+
+**Lectures retenues** : un réglage interne est un réglage `editable` faux, y compris le délégué et les
+instructions de l'IA — ce qui n'est pas saisi sur Réglages ; une demande qui a une copie des données
+est refusée plutôt que supprimée avec elle ; une demande rouverte revenue à « Reçue » sans note est
+supprimable ; le journal de la suppression est au niveau `security` ; le bloc de retrait des modes est
+gardé ; les destinataires sont classés en quatre catégories (Staff — y compris le mainteneur du
+tableau de bord du support —, membres et familles, public, locataire).
+
 ---
 
 ## Récapitulatif
@@ -1569,6 +1633,7 @@ pas ; effacées sur demande ».
 
 ## Points juridiques à faire valider
 
+Suivis publiquement dans le ticket #1738 et rappelés dans `docs/privacy/README.md`.
 Rappelés dans le compte rendu de l'IT-05. Ils ne bloquent pas les itérations ; ils sont à confirmer
 avant qu'une unité publie la notice en production.
 

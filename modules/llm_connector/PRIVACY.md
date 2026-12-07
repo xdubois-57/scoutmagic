@@ -4,8 +4,6 @@ Le détail du traitement des données personnelles par le module `llm_connector`
 
 Les faits structurés — finalité, données, base légale, durée — sont déclarés dans `modules/llm_connector/src/Privacy/LlmConnectorProcessingDeclarations.php` : c'est là que la notice les lit. Ce fichier garde le récit, le pourquoi et le comment.
 
-Le texte ci-dessous vient de l'ancienne page « Protection des données » par défaut (`core/View/rgpd_default.html`), déplacé tel quel à l'IT-05 du chantier RGPD (#1672) ; seuls les passages qui contredisaient une décision du chantier ont été corrigés.
-
 ## Ce que le module traite
 
 **Finalité** : Automatiser des tâches administratives répétitives (reconnaissance de texte sur photos de factures, génération de contenu RGPD personnalisé) et répondre aux questions posées à l'assistant d'aide (section 2.7), via des modèles d'intelligence artificielle hébergés par des fournisseurs tiers.

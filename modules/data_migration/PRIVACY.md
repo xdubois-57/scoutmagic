@@ -2,8 +2,6 @@
 
 Le détail du traitement des données personnelles par le module `data_migration`, pour qui veut aller plus loin que la notice publiée par chaque site. Ce document décrit le logiciel : ce qu'une unité en active, et avec quels prestataires, c'est sa notice qui le dit.
 
-Le texte ci-dessous vient de l'ancienne page « Protection des données » par défaut (`core/View/rgpd_default.html`), déplacé tel quel à l'IT-05 du chantier RGPD (#1672) ; seuls les passages qui contredisaient une décision du chantier ont été corrigés.
-
 ## Ce que le module traite
 
 **Finalité** : Reprendre une seule fois, lors de l'adoption du site, des données que l'unité tenait sur son ancien site (courriels envoyés, actualités, photos des membres, galeries, endroits de camp, demandes d'inscription, événements de calendrier). Chaque import ne fonctionne que si le module qui accueille ces données est actif.

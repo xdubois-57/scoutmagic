@@ -106,12 +106,122 @@ final class PrivacyNoticeTest extends TestCase
                 'accepter automatiquement une demande d\'inscription',
             ]],
             'finance' => ['finance', ['Percevoir les cotisations et les paiements', 'Comptes et justificatifs']],
-            'rental' => ['rental', ['Louer nos locaux', 'Locations']],
+            'rental' => ['rental', [
+                'Louer nos locaux',
+                'Locations',
+                'Le locataire de nos locaux, pour les coordonnées de la personne qui suit sa location.',
+            ]],
             'official_documents' => ['official_documents', ['Conserver une fiche santé', 'La fiche santé']],
-            'gallery' => ['gallery', ['Partager les photos des activités', 'Photos des activités']],
-            'groups' => ['groups', ['Messages des groupes de discussion']],
+            'gallery' => ['gallery', [
+                'Partager les photos des activités',
+                'Photos des activités',
+                'D\'autres membres et familles connectés, pour ce qu\'une fonction du site partage avec eux : les '
+                    . 'albums photo.',
+            ]],
+            'groups' => ['groups', ['Messages des groupes de discussion', 'partage avec eux : les groupes de discussion.']],
             'llm_connector' => ['llm_connector', ['une intelligence artificielle']],
+            'news' => ['news', [
+                'Gérer les inscriptions à un évènement',
+                'Le public, pour ce que l\'unité choisit de publier : ses actualités publiques.',
+            ]],
+            'social' => ['social', ['pour ce que l\'unité choisit de publier : sa page sur les réseaux sociaux.']],
+            'covoiturage' => ['covoiturage', ['partage avec eux : le covoiturage.']],
+            'trombinoscope' => ['trombinoscope', ['partage avec eux : le trombinoscope du staff.']],
+            'calendar' => ['calendar', ['partage avec eux : l\'agenda.']],
+            'retro' => ['retro', ['partage avec eux : les rétrospectives.']],
         ];
+    }
+
+    // ── The notice read against the register (IT-12) ──────────────────
+
+    /**
+     * The words the purposes table uses for each legal basis a declaration
+     * may rest on — the notice's own, never LegalBasis::label().
+     */
+    private const BASIS_WORDING = [
+        'legitimate_interest' => 'Intérêt légitime',
+        'contract' => ['Exécution du contrat', 'Mesures prises à votre demande'],
+        'legal_obligation' => ['Obligation légale', 'obligations comptables'],
+        'consent' => 'Votre accord',
+        'explicit_consent' => 'Votre consentement explicite',
+    ];
+
+    /**
+     * Every legal basis the core or a module declares is stated in the
+     * purposes table while that module is the only one active: a module
+     * resting on a basis the notice never names is a purpose it does not
+     * cover yet, and gets its line.
+     *
+     * @return array<string, array{list<string>}>
+     */
+    public static function eachModuleAlone(): array
+    {
+        $cases = ['the core alone' => [[]]];
+        foreach (self::everyModuleId() as $moduleId) {
+            $cases[$moduleId] = [[$moduleId]];
+        }
+
+        return $cases;
+    }
+
+    /**
+     * @param list<string> $enabled
+     */
+    #[DataProvider('eachModuleAlone')]
+    public function testEveryDeclaredLegalBasisIsStatedInThePurposes(array $enabled): void
+    {
+        $purposes = self::section(self::plainText($this->notice($enabled, [])->render()), '3. ', '4. ');
+
+        foreach ($this->declarations($enabled) as $where => $declaration) {
+            foreach ($declaration->legalBases as $basis) {
+                $wordings = (array) self::BASIS_WORDING[$basis->value];
+                $stated = array_filter($wordings, static fn (string $wording): bool => str_contains($purposes, $wording));
+                $this->assertNotSame([], $stated, "{$where} rests on « {$basis->value} », which the purposes table never states.");
+            }
+        }
+    }
+
+    /**
+     * Who may receive each declared recipient's data, in the notice's
+     * section 6 — first matching pattern wins. A recipient none of them
+     * matches is one the notice was never read against: classify it, and
+     * give the notice its line if it is a new kind.
+     */
+    private const RECIPIENT_KINDS = [
+        // Data the person sees about themselves, or nobody sees.
+        '/^(Vous-même|Personne\b|Le membre et sa famille$|La famille de l\'animé)/u' => null,
+        '/^Les (membres|personnes à qui|familles connectées|participants)|^D\'autres membres|membres connectés/u'
+            => 'D\'autres membres et familles connectés',
+        '/public|visiteurs du site/u' => 'Le public, pour ce que l\'unité choisit de publier',
+        '/locataire/u' => 'Le locataire de nos locaux',
+        '/fournisseur|service d\'envoi|Meta Platforms/u' => 'Nos prestataires techniques',
+        '/animateur|[Ss]taff|trésorier|gestionnaire|administrateur|chef d\'unité|mainteneur|adresse choisie/u'
+            => 'Les animateurs et le Staff d\'unité, selon leur rôle',
+    ];
+
+    /**
+     * @param list<string> $enabled
+     */
+    #[DataProvider('eachModuleAlone')]
+    public function testEveryDeclaredRecipientIsAmongTheNoticesRecipients(array $enabled): void
+    {
+        $recipients = self::section(self::plainText($this->notice($enabled, [])->render()), '6. ', '7. ');
+
+        foreach ($this->declarations($enabled) as $where => $declaration) {
+            foreach ($declaration->recipients as $recipient) {
+                $kind = false;
+                foreach (self::RECIPIENT_KINDS as $pattern => $line) {
+                    if (preg_match($pattern, $recipient) === 1) {
+                        $kind = $line;
+                        break;
+                    }
+                }
+                $this->assertNotFalse($kind, "{$where}: « {$recipient} » is no kind of recipient the notice knows.");
+                if ($kind !== null) {
+                    $this->assertStringContainsString($kind, $recipients, "{$where}: « {$recipient} » is not covered.");
+                }
+            }
+        }
     }
 
     /**
@@ -381,6 +491,37 @@ final class PrivacyNoticeTest extends TestCase
         );
 
         return self::privacyOrchestrator($settings, $enabledModuleIds);
+    }
+
+    /**
+     * The declarations of the core and of the enabled modules, by
+     * `module/key`.
+     *
+     * @param list<string> $enabledModuleIds
+     * @return array<string, \Core\Privacy\ProcessingDeclaration>
+     */
+    private function declarations(array $enabledModuleIds): array
+    {
+        $declarations = [];
+        foreach ($this->orchestrator($enabledModuleIds)->processings()->modules as $module) {
+            foreach ($module->declarations as $declaration) {
+                $declarations[$module->moduleId . '/' . $declaration->key] = $declaration;
+            }
+        }
+        $this->assertNotSame([], $declarations);
+
+        return $declarations;
+    }
+
+    /** The plain text of the notice from the heading starting with $from to the one starting with $to. */
+    private static function section(string $text, string $from, string $to): string
+    {
+        $start = strpos($text, $from);
+        self::assertNotFalse($start);
+        $end = strpos($text, $to, $start);
+        self::assertNotFalse($end);
+
+        return substr($text, $start, $end - $start);
     }
 
     private static function processor(string $name, bool $outside): SubProcessorView

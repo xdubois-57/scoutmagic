@@ -76,8 +76,37 @@ final class PrivacyNotice
             'Allergies, traitements, personnes à prévenir, médecin', 'Votre consentement explicite'],
         ['gallery', 'Partager les photos des activités dans des espaces réservés', 'Photos et vidéos',
             'Intérêt légitime ; vous pouvez vous y opposer ou demander un retrait'],
+        ['news', 'Gérer les inscriptions à un évènement', 'Adresse e-mail, réponses au formulaire, billet',
+            'Exécution du contrat ou mesures prises à votre demande'],
         [null, 'Publier une photo publiquement', 'Photos', 'Votre accord'],
         [null, 'Protéger le site', 'Adresse IP, journal des actions sensibles', 'Intérêt légitime'],
+        [null, 'Répondre à vos demandes sur vos données', 'Votre demande, son suivi et notre réponse',
+            'Obligation légale'],
+    ];
+
+    /**
+     * The recipients beyond the unit's staff, the federation and the
+     * technical providers (chantier RGPD, IT-12, the notice read again
+     * against the register): who else a feature shows personal data to,
+     * each named only while its module is active. Group => the sentence's
+     * opening and, per module, what it shares.
+     */
+    private const OTHER_RECIPIENTS = [
+        'members' => ['D\'autres membres et familles connectés, pour ce qu\'une fonction du site partage avec eux', [
+            'groups' => 'les groupes de discussion',
+            'covoiturage' => 'le covoiturage',
+            'gallery' => 'les albums photo',
+            'trombinoscope' => 'le trombinoscope du staff',
+            'calendar' => 'l\'agenda',
+            'retro' => 'les rétrospectives',
+        ]],
+        'public' => ['Le public, pour ce que l\'unité choisit de publier', [
+            'news' => 'ses actualités publiques',
+            'social' => 'sa page sur les réseaux sociaux',
+        ]],
+        'renter' => ['Le locataire de nos locaux, pour les coordonnées de la personne qui suit sa location', [
+            'rental' => null,
+        ]],
     ];
 
     /**
@@ -249,9 +278,24 @@ final class PrivacyNotice
             $processors .= '<li>' . self::e($processor->name) . ' — ' . self::e($processor->purpose) . '</li>';
         }
 
+        $others = '';
+        foreach (self::OTHER_RECIPIENTS as [$opening, $features]) {
+            $active = array_filter(
+                $features,
+                fn (string $moduleId): bool => $this->isActive($moduleId),
+                ARRAY_FILTER_USE_KEY
+            );
+            if ($active === []) {
+                continue;
+            }
+            $named = array_values(array_filter($active, static fn (?string $feature): bool => $feature !== null));
+            $others .= '<li>' . self::e($opening . ($named === [] ? '' : ' : ' . self::enumerate($named))) . '.</li>';
+        }
+
         return '<h2>6. Qui reçoit vos données</h2><ul>'
             . '<li>Les animateurs et le Staff d\'unité, selon leur rôle : un animateur voit sa section, un trésorier '
             . 'les comptes dont il a la charge.</li>'
+            . $others
             . '<li>La fédération Les Scouts, pour l\'affiliation et l\'assurance.</li>'
             . '<li>Nos prestataires techniques, qui agissent sur nos instructions'
             . ($processors === '' ? '.' : ' :<ul>' . $processors . '</ul>')
