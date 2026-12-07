@@ -12,15 +12,21 @@ use Core\Service\DateInput;
 
 /**
  * Whether the support package that exists now still describes what a
- * ticket opened now is about (issue #1481, ARCHITECTURE.md §8.48ter).
+ * ticket opened now is about (issue #1481, ARCHITECTURE.md §8.48ter) — and
+ * whether it may leave under the sentence the consent box shows.
  *
  * A package is kept seven days (SupportPackageService::RETENTION_DAYS), and
  * a ticket used to take whichever one was there: an archive built on
  * Monday went with Saturday's report, its journal and its measurements
  * stopping before the incident, while the page said « l'archive est partie
- * avec lui ». Two things make a package too old for a ticket, and either
- * one is enough:
+ * avec lui ». Three things make a package unfit for a ticket, and any one
+ * is enough:
  *
+ * - logs **not masked at the current LogTokenRedaction::VERSION**
+ *   (SupportPackageState::LOG_REDACTION_VERSION absent or older): the
+ *   consent sentence says the tokens of the copied logs are masked, and a
+ *   package built before that masking — however recent — would leave
+ *   carrying sign-in links and feed tokens in clear under it;
  * - its **age**, past MAX_AGE_SECONDS;
  * - a **measurement window** (Core\Debug\MeasurementWindow) that recorded
  *   after it was built — the measurements are what the window was opened
@@ -56,6 +62,7 @@ final class SupportPackageFreshness
     public const REASON_AGE = 'age';
     public const REASON_MEASUREMENT_WINDOW = 'measurement_window';
     public const REASON_UNDATED = 'undated';
+    public const REASON_UNMASKED_LOGS = 'unmasked_logs';
 
     /**
      * Why the package generated at $generatedAtUtc is too old for a ticket
@@ -65,9 +72,20 @@ final class SupportPackageFreshness
      * @param int|null    $measuredUntil  when the latest measurement window
      *                                    stopped recording (now while one is
      *                                    open), null when none was ever opened
+     * @param mixed       $logRedactionVersion SupportPackageState::LOG_REDACTION_VERSION
+     *                                    as stored — null for a package built
+     *                                    before log masking existed
      */
-    public static function staleReason(?string $generatedAtUtc, ?int $measuredUntil, int $now): ?string
-    {
+    public static function staleReason(
+        ?string $generatedAtUtc,
+        ?int $measuredUntil,
+        int $now,
+        mixed $logRedactionVersion
+    ): ?string {
+        if (!SupportPackageState::logsMaskedAtCurrentVersion($logRedactionVersion)) {
+            return self::REASON_UNMASKED_LOGS;
+        }
+
         $generatedAt = self::timestamp($generatedAtUtc);
         if ($generatedAt === null) {
             // A package whose stamp cannot be read cannot be shown to be

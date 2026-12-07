@@ -44,7 +44,7 @@ class SettingsController extends AbstractController
         'statistics_enabled', 'statistics_destination', 'statistics_installation_id', 'statistics_restored_from',
         'support_email', 'installed_at',
         'statistics_last_success_at', 'statistics_last_failure_at', 'statistics_last_failure_reason',
-        'support_package_file_id', 'support_package_generated_at',
+        'support_package_file_id', 'support_package_generated_at', 'support_package_log_redaction_version',
         // The outbound transport's cadence, and the flag that says the
         // chains have been laid down (Core\Mail\Transport,
         // ARCHITECTURE.md §8.106). Same reason as the six update keys

@@ -151,6 +151,23 @@ class SendTicketArchiveHandler implements TaskHandlerInterface
             return;
         }
 
+        // A package built before the log masking it would be sent under is
+        // waited past like a missing one — the generation queued with the
+        // ticket replaces it — and never sent: a look queued before the
+        // upgrade, with no `generated_after`, would otherwise take it.
+        // SupportArchiveSender refuses it as well; this keeps the wait.
+        if (!SupportPackageState::logsMaskedAtCurrentVersion($settings->get(SupportPackageState::LOG_REDACTION_VERSION))) {
+            $this->retryOrGiveUp(
+                $reference,
+                $attempt,
+                $context,
+                $generatedAfter,
+                SupportArchiveSender::FAILURE_UNMASKED_ARCHIVE
+            );
+
+            return;
+        }
+
         $sender = new SupportArchiveSender(
             $settings,
             new TicketIdentityService(

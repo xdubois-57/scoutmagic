@@ -68,9 +68,9 @@ d'une heure** est régénérée, puis jointe. Un envoi qui échoue
 reste marqué « archive non transmise », avec un bouton pour réessayer.
 
 Les jetons des liens consultés — connexion, agenda, partage — sont
-masqués dans les journaux copiés. Une archive téléchargée avant cette
-protection peut en contenir : supprimez-la, et régénérez ces liens si
-elle a circulé.
+masqués dans les journaux copiés ; une archive sans ce masquage est
+régénérée avant envoi. Supprimez toute copie téléchargée antérieure ;
+régénérez ces liens si elle a circulé.
 
 > Avant de l'envoyer, ouvrez l'archive : les journaux peuvent contenir
 > des adresses IP de visiteurs, et la configuration décrit votre

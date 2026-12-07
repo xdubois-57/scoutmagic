@@ -319,7 +319,9 @@ class LogsCollector implements SupportCollectorInterface
 
     /**
      * Reads at most MAX_BYTES_PER_FILE from the END of the file (the recent
-     * end), then keeps only lines that are provably within the window.
+     * end), then keeps only lines that are provably within the window,
+     * masked — and bounds the masked copy to the same cap, since masking
+     * can lengthen a line.
      *
      * A line whose timestamp cannot be parsed is **kept**: log formats vary
      * far too much to treat "I could not read a date here" as "this is
@@ -366,16 +368,43 @@ class LogsCollector implements SupportCollectorInterface
             }
         }
 
-        $header = '# Source : ' . $path . "\n"
-            . '# Fenêtre : ' . self::WINDOW_HOURS . ' dernières heures'
-            . ($truncated ? ' (fichier tronqué au début)' : '') . "\n"
-            . '# Jetons masqués : ' . LogTokenRedaction::MARKER . "\n\n";
+        // The cap bounds what is WRITTEN, not what was read: masking makes a
+        // line longer whenever a token is shorter than the marker
+        // (`?q=x` → `?q=[jeton]`), so a file read just under the cap could
+        // come out well over it. Complete lines are kept from the recent
+        // end, within the room the header (in its longest form) leaves.
+        $room = $cap - strlen(self::extractHeader($path, true, true));
+        $bodyBytes = 0;
+        $first = count($kept);
+        for ($i = count($kept) - 1; $i >= 0; $i--) {
+            $length = strlen($kept[$i]) + 1;
+            if ($bodyBytes + $length > $room) {
+                break;
+            }
+            $bodyBytes += $length;
+            $first = $i;
+        }
+        $cutAfterMasking = $first > 0;
+        if ($cutAfterMasking) {
+            $kept = array_slice($kept, $first);
+        }
 
         return [
-            'content' => $header . implode("\n", $kept) . "\n",
+            'content' => self::extractHeader($path, $truncated || $cutAfterMasking, $cutAfterMasking)
+                . implode("\n", $kept) . "\n",
             'lines' => count($kept),
-            'truncated' => $truncated,
+            'truncated' => $truncated || $cutAfterMasking,
         ];
+    }
+
+    private static function extractHeader(string $path, bool $truncated, bool $cutAfterMasking): string
+    {
+        return '# Source : ' . $path . "\n"
+            . '# Fenêtre : ' . self::WINDOW_HOURS . ' dernières heures'
+            . ($truncated ? ' (fichier tronqué au début)' : '') . "\n"
+            . ($cutAfterMasking ? "# Lignes les plus anciennes retirées : le masquage des jetons allongeait le fichier"
+                . " au-delà de la limite.\n" : '')
+            . '# Jetons masqués : ' . LogTokenRedaction::MARKER . "\n\n";
     }
 
     /**

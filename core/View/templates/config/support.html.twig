@@ -376,7 +376,9 @@
                     {# An archive too old for a ticket opened now is
                        regenerated at sending (issue #1481): its size is
                        not the size of what will travel. #}
-                    {%- if archive_stale %}
+                    {%- if archive_unmasked %}
+                        (celle qui existe précède le masquage des jetons dans les journaux : une nouvelle sera générée à l'envoi, puis jointe automatiquement)
+                    {%- elseif archive_stale %}
                         (celle qui existe est trop ancienne pour cet envoi : une nouvelle sera générée à l'envoi, puis jointe automatiquement)
                     {%- elseif archive_size_bytes %}
                         (<strong>{{ (archive_size_bytes / 1048576)|number_format(1, ',', ' ') }} Mo</strong>)

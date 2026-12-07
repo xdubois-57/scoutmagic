@@ -49,6 +49,21 @@ namespace Core\Support;
  */
 final class LogTokenRedaction
 {
+    /**
+     * The version of this masking, recorded with every support package
+     * (SupportPackageState::LOG_REDACTION_VERSION) when its logs went
+     * through it.
+     *
+     * A package is only transmitted while its recorded version is at least
+     * this one: the consent sentence (Ticket\ArchiveContents) says the
+     * tokens are masked, and an archive built before the masking — or
+     * before a later strengthening of it — must not leave under that
+     * sentence. **Raise it whenever the masking is strengthened**: every
+     * package built with the weaker rules then stops being sendable and is
+     * regenerated before a ticket takes it.
+     */
+    public const VERSION = 1;
+
     /** What replaces a token. No space, so a log line keeps its fields. */
     public const MARKER = '[jeton]';
 

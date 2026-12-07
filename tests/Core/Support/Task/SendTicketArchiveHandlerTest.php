@@ -18,6 +18,7 @@ use Core\File\FileRepository;
 use Core\Security\SecretManager;
 use Core\Statistics\InstallationIdentityService;
 use Core\Statistics\StatisticsTransportResponse;
+use Core\Support\LogTokenRedaction;
 use Core\Support\SupportPackageState;
 use Core\Support\Task\SendTicketArchiveHandler;
 use Core\Support\Ticket\ArchiveTransportInterface;
@@ -538,6 +539,49 @@ class SendTicketArchiveHandlerTest extends TestCase
         $this->assertSame('PK-first', $transport->calls[0]['bytes']);
     }
 
+    /**
+     * A look queued before the upgrade carries no `generated_after`, and the
+     * package in place was built before its logs' tokens were masked: it is
+     * waited past like a missing one, never sent, and the give-up line
+     * names why.
+     */
+    public function testAQueuedLookNeverSendsAnArchiveBuiltBeforeTheLogMasking(): void
+    {
+        $transport = $this->receiverThatAcceptsArchives();
+        $this->storeArchive('PK-unmasked', new \DateTimeImmutable('-2 minutes'), '');
+
+        (new SendTicketArchiveHandler($transport))->handle(['reference' => self::REFERENCE, 'attempt' => 1], $this->context());
+
+        $this->assertSame([], $transport->calls);
+        $this->assertSame([['reference' => self::REFERENCE, 'attempt' => 2]], $this->retries());
+
+        $this->pdo->exec("DELETE FROM scheduled_actions WHERE task_key = 'send_ticket_archive'");
+        (new SendTicketArchiveHandler($transport))->handle(
+            ['reference' => self::REFERENCE, 'attempt' => SendTicketArchiveHandler::MAX_ATTEMPTS],
+            $this->context()
+        );
+
+        $this->assertSame([], $transport->calls);
+        $gaveUp = array_values(array_filter(
+            $this->journal(),
+            static fn (array $row): bool => $row['event_type'] === 'support_ticket_archive_not_sent'
+        ));
+        $this->assertCount(1, $gaveUp);
+        $this->assertStringContainsString(SupportArchiveSender::FAILURE_UNMASKED_ARCHIVE, (string) $gaveUp[0]['context']);
+    }
+
+    /** Once the regenerated, masked package replaces it, the same look sends that one. */
+    public function testOnceAMaskedPackageReplacesItTheLookSendsIt(): void
+    {
+        $transport = $this->receiverThatAcceptsArchives();
+        $this->storeArchive('PK-masked', new \DateTimeImmutable('-1 minute'));
+
+        (new SendTicketArchiveHandler($transport))->handle(['reference' => self::REFERENCE, 'attempt' => 4], $this->context());
+
+        $this->assertCount(1, $transport->calls);
+        $this->assertSame('PK-masked', $transport->calls[0]['bytes']);
+    }
+
     // ── harness ───────────────────────────────────────────────────────
 
     /**
@@ -561,6 +605,7 @@ class SendTicketArchiveHandlerTest extends TestCase
         foreach ([
             SupportPackageState::FILE_ID,
             SupportPackageState::GENERATED_AT,
+            SupportPackageState::LOG_REDACTION_VERSION,
             SupportArchiveSender::ARCHIVE_SENT_AT_SETTING,
             SupportArchiveSender::ARCHIVE_REFERENCE_SETTING,
         ] as $key) {
@@ -571,9 +616,16 @@ class SendTicketArchiveHandlerTest extends TestCase
         return new HandlerRecordingArchiveTransport($answer);
     }
 
-    /** An archive stored and stamped the way SupportPackageService does it. */
-    private function storeArchive(string $bytes, \DateTimeImmutable $generatedAt): void
-    {
+    /**
+     * An archive stored and stamped the way SupportPackageService does it —
+     * with the log masking version it records, unless $maskedVersion says
+     * otherwise ('' for a package built before the masking existed).
+     */
+    private function storeArchive(
+        string $bytes,
+        \DateTimeImmutable $generatedAt,
+        ?string $maskedVersion = null
+    ): void {
         $fileId = (new EncryptedFileStorageService(
             new FileRepository($this->pdo),
             $this->encryption(),
@@ -584,6 +636,10 @@ class SendTicketArchiveHandlerTest extends TestCase
         $this->settingService->setInternal(
             SupportPackageState::GENERATED_AT,
             $generatedAt->setTimezone(new \DateTimeZone('UTC'))->format(\DateTimeInterface::ATOM)
+        );
+        $this->settingService->setInternal(
+            SupportPackageState::LOG_REDACTION_VERSION,
+            $maskedVersion ?? (string) LogTokenRedaction::VERSION
         );
     }
 

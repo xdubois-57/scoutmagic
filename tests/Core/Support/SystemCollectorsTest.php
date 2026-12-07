@@ -790,6 +790,34 @@ class SystemCollectorsTest extends TestCase
         $this->assertStringContainsString('tronqué', $result['entries']['logs/summary.txt']);
     }
 
+    /**
+     * Masking lengthens a short query value (`?q=x` → `?q=[jeton]`), so a
+     * file read just under the cap would come out over it. The cap holds
+     * on what is written; the newest complete lines are the ones kept.
+     */
+    public function testTheCapBoundsTheMaskedCopyNotTheBytesRead(): void
+    {
+        $line = '"GET /members/42?q=x HTTP/1.1" 200' . "\n";
+        $count = intdiv(LogsCollector::MAX_BYTES_PER_FILE - 1024, strlen($line));
+        file_put_contents(
+            $this->storagePath . '/logs/access.log',
+            str_repeat($line, $count - 1) . '"GET /members/43?q=last HTTP/1.1" 200' . "\n"
+        );
+        $this->assertLessThan(LogsCollector::MAX_BYTES_PER_FILE, filesize($this->storagePath . '/logs/access.log'));
+
+        $result = $this->runCollector(new LogsCollector());
+        $extract = $result['entries']['logs/access.log'];
+
+        $this->assertLessThanOrEqual(LogsCollector::MAX_BYTES_PER_FILE, strlen($extract));
+        $this->assertStringContainsString('(fichier tronqué au début)', $extract);
+        $this->assertStringContainsString('Lignes les plus anciennes retirées', $extract);
+        $this->assertStringEndsWith('"GET /members/43?q=[jeton] HTTP/1.1" 200' . "\n", $extract, 'the newest line is kept whole');
+        $this->assertStringNotContainsString('q=x ', $extract);
+        $this->assertStringContainsString('tronqué', implode(' ', $result['notes']));
+        $this->assertStringContainsString('access.log : copié sous logs/access.log', $result['entries']['logs/summary.txt']);
+        $this->assertMatchesRegularExpression('/access\.log \(\d+ ligne\(s\), tronqué\)/', $result['entries']['logs/summary.txt']);
+    }
+
     public function testAnUnreadableCandidateIsReportedNotFatal(): void
     {
         $result = $this->runCollector(new LogsCollector());

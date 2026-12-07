@@ -285,6 +285,7 @@ class SupportControllerTest extends TestCase
         $this->settings->register(SupportController::LAST_FAILURE_REASON_SETTING, '', 'text', 'L', 'D', null, null, null, false);
         $this->settings->register(SupportPackageState::FILE_ID, '', 'text', 'L', 'D', null, null, null, false);
         $this->settings->register(SupportPackageState::GENERATED_AT, '', 'text', 'L', 'D', null, null, null, false);
+        $this->settings->register(SupportPackageState::LOG_REDACTION_VERSION, '', 'text', 'L', 'D', null, null, null, false);
         $this->settings->register(SupportTicketSender::LAST_REFERENCE_SETTING, '', 'text', 'L', 'D', null, null, null, false);
         $this->settings->register(SupportTicketSender::LAST_SENT_AT_SETTING, '', 'text', 'L', 'D', null, null, null, false);
         $this->settings->register(SupportTicketSender::CATEGORIES_SETTING, '', 'text', 'L', 'D', null, null, null, false);
@@ -892,14 +893,22 @@ class SupportControllerTest extends TestCase
         );
     }
 
-    /** A stored, readable archive, stamped as SupportPackageService stamps one. */
-    private function archiveGeneratedAt(\DateTimeImmutable $generatedAt): void
+    /**
+     * A stored, readable archive, stamped as SupportPackageService stamps
+     * one — with the current log masking version, unless $maskedVersion is
+     * '' (a package built before the masking existed).
+     */
+    private function archiveGeneratedAt(\DateTimeImmutable $generatedAt, ?string $maskedVersion = null): void
     {
         $fileId = $this->archiveStorage()->store('PK-archive', 'application/zip', 'support.zip', 'core/support', 'superadmin');
         $this->settings->setInternal(SupportPackageState::FILE_ID, (string) $fileId);
         $this->settings->setInternal(
             SupportPackageState::GENERATED_AT,
             $generatedAt->setTimezone(new \DateTimeZone('UTC'))->format(\DateTimeInterface::ATOM)
+        );
+        $this->settings->setInternal(
+            SupportPackageState::LOG_REDACTION_VERSION,
+            $maskedVersion ?? (string) \Core\Support\LogTokenRedaction::VERSION
         );
     }
 
@@ -1047,6 +1056,50 @@ class SupportControllerTest extends TestCase
         $this->assertStringContainsString("L'archive de diagnostic est partie avec lui.", $this->flashMessage());
         $this->assertSame([], $this->scheduledTasks(), 'nothing to generate, nothing to wait for');
         $this->assertSame([], $this->regenerationLines());
+    }
+
+    /**
+     * An archive generated minutes before the upgrade is recent, but its
+     * logs were copied with their tokens in clear: the ticket must not send
+     * it under the box that says they are masked. It is regenerated, and
+     * the confirmation says why.
+     */
+    public function testARecentArchiveBuiltBeforeTheLogMaskingIsRegeneratedNotSent(): void
+    {
+        $this->controllerThatAcceptsTickets();
+        $this->archiveGeneratedAt(new \DateTimeImmutable('-5 minutes'), '');
+
+        $form = $this->supportPage();
+        $this->assertStringContainsString('précède le masquage des jetons dans les journaux', $form);
+
+        $this->issueCsrfToken();
+        $this->sendTicket();
+
+        $this->assertSame([], $this->archiveTransport->calls);
+        $this->assertArrayHasKey(SendTicketArchiveHandler::TASK_KEY, $this->scheduledTasks());
+        $flash = $this->flashMessage();
+        $this->assertStringContainsString('avant le masquage des jetons', $flash);
+        $this->assertStringNotContainsString('est partie avec lui', $flash);
+        $this->assertCount(1, $this->regenerationLines());
+    }
+
+    /** The hand resend passes the same gate: nothing travels, and the page says what to do. */
+    public function testTheHandResendRefusesAnArchiveBuiltBeforeTheLogMasking(): void
+    {
+        $this->controllerThatAcceptsTickets();
+        $this->archiveGeneratedAt(new \DateTimeImmutable('-5 minutes'));
+        $this->issueCsrfToken();
+        $this->sendTicket();
+        $this->assertCount(1, $this->archiveTransport->calls, 'a masked archive goes at once');
+        $this->settings->setInternal(SupportArchiveSender::ARCHIVE_REFERENCE_SETTING, '');
+        $this->settings->setInternal(SupportPackageState::LOG_REDACTION_VERSION, '');
+
+        $this->resendArchiveByHand();
+
+        $this->assertCount(1, $this->archiveTransport->calls, 'the unmasked archive did not travel');
+        $flash = $this->flashMessage();
+        $this->assertStringContainsString('avant le masquage des jetons', $flash);
+        $this->assertStringContainsString('Générez-en une nouvelle', $flash);
     }
 
     /**
