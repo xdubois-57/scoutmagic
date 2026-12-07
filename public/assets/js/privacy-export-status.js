@@ -62,7 +62,13 @@
                     window.setTimeout(ask, INTERVAL_MS);
                     return;
                 }
-                window.location.assign(/** @type {string} */ (pageUrl));
+                // The address is written by the server; it is still read
+                // as a URL and followed only on this site, by its path —
+                // never as whatever the attribute might hold.
+                var target = new URL(/** @type {string} */ (pageUrl), window.location.href);
+                if (target.origin === window.location.origin) {
+                    window.location.assign(target.pathname + target.search);
+                }
             })
             .catch(function () {
                 window.setTimeout(ask, INTERVAL_MS);

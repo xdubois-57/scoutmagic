@@ -11,9 +11,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** core/View/templates/config/rgpd/request_copy.html.twig, reduced to what the script reads. */
-function page(underWay) {
+function page(underWay, pageUrl = '/config/rgpd/demandes/7/copie') {
     return `
-        <p id="rgpd-copy-status" data-status-url="/config/rgpd/demandes/7/copie/etat" data-page-url="/config/rgpd/demandes/7/copie" data-under-way="${underWay}">
+        <p id="rgpd-copy-status" data-status-url="/config/rgpd/demandes/7/copie/etat" data-page-url="${pageUrl}" data-under-way="${underWay}">
             État : <strong id="rgpd-copy-status-label">En attente de préparation</strong>
         </p>`;
 }
@@ -29,7 +29,11 @@ describe('privacy-export-status.js', () => {
         vi.resetModules();
         vi.useFakeTimers();
         assign = vi.fn();
-        Object.defineProperty(window, 'location', { value: { assign, reload: vi.fn() }, writable: true, configurable: true });
+        Object.defineProperty(window, 'location', {
+            value: { assign, reload: vi.fn(), href: 'https://unite.example/config/rgpd/demandes/7/copie', origin: 'https://unite.example' },
+            writable: true,
+            configurable: true,
+        });
         global.fetch = vi.fn(() => answer({ under_way: true, label: 'En préparation' }));
     });
 
@@ -100,5 +104,18 @@ describe('privacy-export-status.js', () => {
         expect(assign).toHaveBeenCalledTimes(1);
         expect(assign).toHaveBeenCalledWith('/config/rgpd/demandes/7/copie');
         expect(window.location.reload).not.toHaveBeenCalled();
+    });
+
+    it('never follows an address that is not a page of this site', async () => {
+        for (const foreign of ['https://ailleurs.example/config/rgpd/demandes/7/copie', 'javascript:alert(1)']) {
+            vi.resetModules();
+            assign.mockClear();
+            document.body.innerHTML = page('1', foreign);
+            global.fetch = vi.fn(() => answer({ under_way: false, label: 'Prête à télécharger' }));
+            await boot();
+            await tick();
+
+            expect(assign).not.toHaveBeenCalled();
+        }
     });
 });
