@@ -542,10 +542,10 @@ class SchedulerRunnerTest extends TestCase
      */
     public function testAPassThatReadsAPdfBuiltToKillTheParserFinishes(): void
     {
-        // Without a child these PDFs are read in-process, and the
-        // recursive one would end PHPUnit itself (PR #1645 review).
+        // Without a child this PDF is read in-process, and what it costs
+        // would be paid by PHPUnit itself (PR #1645 review).
         if (!(new \Core\File\PdfTextExtractor())->isolates()) {
-            $this->markTestSkipped('No child process can be started here: the recursion would end the suite.');
+            $this->markTestSkipped('No child process can be started here: the PDF would be read by the suite itself.');
         }
 
         $reader = new class implements TaskHandlerInterface {
@@ -554,8 +554,9 @@ class SchedulerRunnerTest extends TestCase
             public function handle(array $payload, TaskContext $context): void
             {
                 $extractor = new \Core\File\PdfTextExtractor($context->journal);
-                $this->text = $extractor->extractText(\Tests\Core\File\PdfTextExtractorTest::bomb())
-                    ?? $extractor->extractText(\Tests\Core\File\PdfTextExtractorTest::selfDrawingForm());
+                // The form that draws itself is no longer part of this: since
+                // smalot/pdfparser 2.15 the library reads it to the end.
+                $this->text = $extractor->extractText(\Tests\Core\File\PdfTextExtractorTest::bomb());
             }
         };
         $after = new class implements TaskHandlerInterface {
