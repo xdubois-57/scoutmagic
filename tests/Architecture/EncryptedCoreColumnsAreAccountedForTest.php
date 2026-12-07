@@ -152,6 +152,12 @@ final class EncryptedCoreColumnsAreAccountedForTest extends TestCase
         // somebody, so every one is encrypted; section 2.16 says so.
         'privacy_register_complements' => [10, 'section 2.16 « Registre des activités de traitement »'],
         'privacy_register_processings' => [13, 'section 2.16 « Registre des activités de traitement »'],
+        // Chantier RGPD IT-10: the requests a person made to exercise a
+        // right, and their follow-up notes. Who the request is about, the
+        // requester, the content and every note are encrypted; section 2.17
+        // says what is kept, and section 3.1 for how long.
+        'privacy_requests' => [16, 'section 2.17 « Demandes d\'exercice des droits », and section 3.1 for its retention'],
+        'privacy_request_notes' => [4, 'section 2.17 « Demandes d\'exercice des droits »'],
         // Issue #926: the signature an account keeps for signing documents
         // in any module. The image only — never the stroke's dynamics — and
         // readable by its owner alone; sections 2.1 and 3.1 say so, with its

@@ -2908,3 +2908,69 @@ CREATE TABLE IF NOT EXISTS privacy_register_processings (
     created_at DATETIME NOT NULL,
     updated_at DATETIME NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ============================================================
+-- Data-subject requests (chantier RGPD #1672, IT-10)
+-- ============================================================
+-- A request a person made by another channel — a letter, an e-mail, a word
+-- at the local — to exercise a right (access, erasure, rectification,
+-- objection, restriction, portability), filed and followed by a superadmin
+-- on Configuration › RGPD › Demandes (Core\Http\Controller\
+-- PrivacyRequestController). Tracked only: the copy and the erasure are
+-- IT-11's, a rectification is made in the existing screens and Desk.
+--
+-- In clear, what the deadline, the attention point, the journal and the
+-- purge read: the type, the status (closed vocabularies, Core\Privacy\
+-- Request\PrivacyRequestType and PrivacyRequestStatus), the dates, the
+-- record ids, and the core's `email` blind index of an address. Encrypted
+-- (context `<table>.<column>`): the person as noted at reception, the
+-- requester, the content and every note — all of which name somebody, and
+-- none of which ever reaches the journal.
+--
+-- The person is pointed at (a member, an account) AND named in words
+-- (`subject_label_encrypted`): the pointer goes when that record is erased
+-- (ON DELETE SET NULL), the words stay, because a closed request is kept
+-- three years after its closing to prove the unit answered (decision D5,
+-- docs/privacy/inventory.md), then deleted by the retention purge with its
+-- notes (Core\Privacy\Retention\RetentionPurge). A merge repoints
+-- `subject_member_id` (Core\Member\Duplicate\MemberMergeRepository).
+-- `closed_at` is set exactly while the status is a closed one: an open
+-- request is never purged. `revision` grows at every change; a follow-up
+-- form posts the one its page showed, and a stale one is refused. No author
+-- column: the journal carries the account.
+CREATE TABLE IF NOT EXISTS privacy_requests (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    request_type VARCHAR(20) NOT NULL,
+    status VARCHAR(20) NOT NULL,
+    subject_kind VARCHAR(10) NOT NULL,
+    subject_member_id INT UNSIGNED NULL,
+    subject_user_account_id INT UNSIGNED NULL,
+    subject_email_blind_index CHAR(64) NULL,
+    subject_label_encrypted BLOB NOT NULL,
+    requester_encrypted BLOB NULL,
+    details_encrypted BLOB NULL,
+    received_on DATE NOT NULL,
+    extension_notified_on DATE NULL,
+    closed_at DATETIME NULL,
+    revision INT UNSIGNED NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL,
+    KEY idx_privacy_requests_closed (closed_at),
+    KEY idx_privacy_requests_email (subject_email_blind_index),
+    CONSTRAINT fk_privacy_requests_member FOREIGN KEY (subject_member_id)
+        REFERENCES members(id) ON DELETE SET NULL,
+    CONSTRAINT fk_privacy_requests_account FOREIGN KEY (subject_user_account_id)
+        REFERENCES user_accounts(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- The follow-up notes of one request: added, never rewritten, so that two
+-- superadmins writing at once each keep theirs. Deleted with the request.
+CREATE TABLE IF NOT EXISTS privacy_request_notes (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    request_id INT UNSIGNED NOT NULL,
+    note_encrypted BLOB NOT NULL,
+    created_at DATETIME NOT NULL,
+    KEY idx_privacy_request_notes_request (request_id, id),
+    CONSTRAINT fk_privacy_request_notes_request FOREIGN KEY (request_id)
+        REFERENCES privacy_requests(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

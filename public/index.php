@@ -70,6 +70,7 @@ use Core\Http\Controller\ConfigModulesController;
 use Core\Http\Controller\BadgeConfigurationController;
 use Core\Http\Controller\BadgeHoldersController;
 use Core\Http\Controller\PrivacyRegisterController;
+use Core\Http\Controller\PrivacyRequestController;
 use Core\Http\Controller\PrivacyReviewController;
 use Core\Http\Controller\RgpdConfigController;
 use Core\Http\Controller\FunctionsController;
@@ -6561,6 +6562,31 @@ $router->addRoute(
         'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd']]]
 );
 $router->addRoute('POST', '/config/rgpd/revue/confirmer', PrivacyReviewController::class, 'confirm', 'superadmin');
+// The data-subject requests received by another channel (RGPD chantier,
+// IT-10): filed and followed, never executed here. The fixed paths are
+// registered before /{id}, which only matches digits anyway.
+$router->addRoute(
+    'GET',
+    '/config/rgpd/demandes',
+    PrivacyRequestController::class,
+    'index',
+    'superadmin',
+    ['label' => 'Demandes RGPD', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
+        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd']]]
+);
+$router->addRoute('GET', '/config/rgpd/demandes/membres', PrivacyRequestController::class, 'searchMembers', 'superadmin');
+$router->addRoute('POST', '/config/rgpd/demandes/nouvelle', PrivacyRequestController::class, 'create', 'superadmin');
+$router->addRoute('POST', '/config/rgpd/demandes/suivi', PrivacyRequestController::class, 'update', 'superadmin');
+$router->addRoute('POST', '/config/rgpd/demandes/note', PrivacyRequestController::class, 'addNote', 'superadmin');
+$router->addRoute(
+    'GET',
+    '/config/rgpd/demandes/{id}',
+    PrivacyRequestController::class,
+    'show',
+    'superadmin',
+    ['label' => 'Demande RGPD', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
+        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd'], ['label' => 'Demandes', 'path' => '/config/rgpd/demandes']]]
+);
 
 // Staffs
 $router->addRoute(
@@ -7228,6 +7254,10 @@ $attentionProviders[] = new \Core\Privacy\Review\PrivacyReviewAttentionProvider(
     $privacyReviewService,
     $schedulerTaskContext->privacy()
 );
+// The data-subject requests whose deadline nears or has passed (IT-10):
+// counts and dates only, since a chef d'unité sees the attention page.
+$privacyRequestRepository = new \Core\Privacy\Request\PrivacyRequestRepository($pdo, $encryptionService);
+$attentionProviders[] = new \Core\Privacy\Request\PrivacyRequestAttentionProvider($privacyRequestRepository);
 
 // Core-hook implementations (the sections page's responsable, the home
 // page's banner/news/activity/payment bands, the member pages' payment,
@@ -14833,6 +14863,20 @@ $frontController->registerController(
         $privacyReviewService,
         $privacyRegisterService,
         $privacyPolicyService,
+        $journalService
+    )
+);
+// The data-subject requests (RGPD chantier, IT-10).
+$frontController->registerController(
+    PrivacyRequestController::class,
+    new PrivacyRequestController(
+        $twig,
+        new \Core\Privacy\Request\PrivacyRequestService(
+            $privacyRequestRepository,
+            new \Core\Privacy\PrivacySubjectRepository($pdo, $encryptionService),
+            $userAccountRepo,
+            $memberSearchService
+        ),
         $journalService
     )
 );

@@ -1256,6 +1256,82 @@ due tout de suite.
 
 ## IT-10 — Les demandes
 
+### Résultat (livré)
+
+**La sous-page** : Configuration › RGPD › **Demandes**, à l'adresse `/config/rgpd/demandes`
+(`Core\Http\Controller\PrivacyRequestController`, gabarits `config/rgpd/requests.html.twig` et
+`config/rgpd/request.html.twig`), quatrième onglet du rail ; ses six routes sont `superadmin` (la liste,
+la recherche de membre du formulaire, la page d'une demande, l'enregistrement, le suivi, la note). La
+liste montre d'abord les demandes ouvertes, l'échéance la plus proche en tête, avec « En retard »,
+« Échéance proche » et « Prolongée », puis les demandes clôturées, la plus récemment clôturée en tête.
+La page d'une demande montre la personne, le demandeur, le statut, les dates et l'échéance, le formulaire
+de suivi et les notes.
+
+**Les données** (`Core\Privacy\Request`) : deux tables du cœur, `privacy_requests` et
+`privacy_request_notes`, lues et écrites par `PrivacyRequestRepository` seul. En clair : le type, le
+statut, le genre de personne concernée, les dates, les identifiants de la fiche ou du compte, et
+l'empreinte `email` partagée du cœur pour une adresse. Chiffrés, chacun sous son contexte
+`table.colonne` : la personne telle qu'elle a été notée à la réception, le demandeur, le contenu et
+chaque note. La personne concernée est **un membre** (choisi par une recherche sur toutes les années,
+anciens compris, à partir de deux lettres et vingt résultats au plus ; une fiche absorbée par une fusion
+est remplacée par celle qui l'a reçue), **un compte** (trouvé par son adresse de connexion) ou **une
+adresse** (toute adresse valable). Elle est à la fois pointée (clés étrangères `ON DELETE SET NULL` ;
+la fusion la repointe, `MemberMergeRepository::MEMBER_REFERENCES`) et nommée par son libellé chiffré, si
+bien qu'une demande prouve encore la réponse une fois la fiche effacée.
+
+**L'échéance** (`PrivacyRequestDeadline`) : un mois civil après la réception, ramené au dernier jour du
+mois quand le jour n'existe pas (31 janvier → 28 ou 29 février) ; la prolongation ajoute deux mois à
+cette première échéance (31 janvier → 28 février → 28 avril). Ni week-end ni jour férié ne la déplace.
+Une prolongation n'est acceptée qu'annoncée entre la réception et la première échéance, et pas dans le
+futur. Une demande est « proche » de son échéance pendant les **7 jours** qui la précèdent, jour même
+compris (`APPROACHING_DAYS`, documenté dans la classe et sur la page), « en retard » dès le lendemain.
+
+**Le suivi** : statuts « Reçue » et « En cours » (ouverts), « Traitée », « Refusée » et « Retirée par la
+personne » (clos). La clôture note l'heure du serveur dans `closed_at`, gardée d'un statut clos à
+l'autre, effacée à la réouverture. Le formulaire porte la `revision` affichée ; `PrivacyRequestService::
+update()` lit la ligne sous `FOR UPDATE` dans `TransactionScope`, refuse une autre révision même pour un
+enregistrement qui ne change rien (deux envois de la même page : le second est refusé), compare, et
+n'écrit ni ne journalise un enregistrement inchangé. Un refus re-rend la page en 422 sur ce qui a été
+saisi ; une page périmée montre la demande telle qu'elle est maintenant, avec « Ce que vous aviez
+saisi » à côté. Les notes s'ajoutent seulement. La rectification n'a pas d'outil : la page renvoie à la
+fiche du membre et à Desk.
+
+**Le point d'attention** (`PrivacyRequestAttentionProvider`) : « N demandes RGPD ont dépassé leur
+échéance » (urgent, la plus ancienne échéance) et « N demandes RGPD arrivent à échéance » (la plus
+proche) — des nombres et des dates seulement, lus sans rien déchiffrer, car un chef d'unité voit la page
+des points d'attention.
+
+**Journal** (`core`, `info`, avec le compte) : `privacy_request_created`,
+`privacy_request_status_changed` (`request_id`, `type`, `status`), et deux de plus :
+`privacy_request_updated` (avec les CLÉS des champs modifiés) et `privacy_request_note_added`. La purge
+journalise `privacy_requests_purged` avec le nombre seul.
+
+**La conservation** : `RetentionPurge` efface à chaque passe, notes comprises, les demandes clôturées
+depuis plus de `PrivacyRequest::RETENTION_YEARS` (3) ans, que la durée des anciens membres soit
+confirmée ou non ; une demande ouverte n'est jamais effacée. **Déclaré** : la déclaration
+`privacy_requests` du cœur (obligation légale, durée fixe), une ligne de la notice (« Vos demandes
+d'exercice de vos droits »), `docs/privacy/core.md` sections 2.17 et 3.1. Le fournisseur du cœur reprend
+les demandes d'une personne dans sa copie (type, dates, statut — ni contenu, ni demandeur, ni notes) et
+les **garde** à l'effacement, en le disant dans l'aperçu.
+
+**L'aide** : `docs/help/config-rgpd-demandes.md`.
+
+**Les tests** : `PrivacyRequestDeadlineTest` (fins de mois, année bissextile, prolongation chaînée,
+seuils), `PrivacyRequestOnMysqlTest` (personne pointée et fusion, chiffrement au repos, empreinte
+d'adresse, seize refus sans écriture, clôture et réouverture, page périmée y compris inchangée, deux
+envois de suite, notes, ordre de la liste, point d'attention sans nom, purge, recherche, copie et
+aperçu d'effacement, sur MariaDB), `PrivacyRequestControllerOnMysqlTest` (journal sans nom, 422 sur ce qui
+a été saisi sans journal, page périmée, note, 404, chef d'unité refusé par le vrai routeur),
+`PrivacyRequestControllerRbacTest`, la purge dans `RetentionPurgeOnMysqlTest`, scénario
+`tests/e2e/specs/rgpd-requests.spec.js`.
+
+**Lectures retenues** : la personne concernée ne se change plus après l'enregistrement, et une demande
+ne se supprime pas à la main (une erreur se clôture « Retirée par la personne ») ; un compte se désigne
+par son adresse de connexion ; la prolongation se compte depuis la première échéance, la lecture la plus
+prudente ; la réouverture d'une demande close est permise ; les notes sont chiffrées comme le contenu ;
+le point d'attention n'existe que pour les demandes ouvertes. **Reste** : l'exécution d'une demande
+d'accès ou d'effacement depuis cette page (IT-11).
+
 ### À faire
 
 - Sous-page **Demandes** : créer et suivre une demande reçue par un autre canal.

@@ -668,6 +668,48 @@ class CorePersonalDataRepository
     }
 
     /**
+     * The data-subject requests about these members, accounts or addresses
+     * (`privacy_requests`, IT-10): what was asked and how it stands, never
+     * the content, the requester or the notes — which may name somebody
+     * else, and stay with the unit as the proof it answered.
+     *
+     * @param list<int> $memberIds
+     * @param list<int> $accountIds
+     * @param list<string> $emailIndexes
+     * @return list<array{request_type: string, status: string, received_on: string, closed_at: string|null}>
+     */
+    public function privacyRequests(array $memberIds, array $accountIds, array $emailIndexes): array
+    {
+        $clauses = [];
+        $parameters = [];
+        foreach ([
+            'subject_member_id' => $memberIds,
+            'subject_user_account_id' => $accountIds,
+            'subject_email_blind_index' => $emailIndexes,
+        ] as $column => $values) {
+            if ($values !== []) {
+                $clauses[] = $column . ' IN (' . self::placeholders($values) . ')';
+                $parameters = [...$parameters, ...$values];
+            }
+        }
+        if ($clauses === []) {
+            return [];
+        }
+        $statement = $this->pdo->prepare(
+            'SELECT request_type, status, received_on, closed_at FROM privacy_requests WHERE '
+                . implode(' OR ', $clauses) . ' ORDER BY received_on, id'
+        );
+        $statement->execute($parameters);
+
+        return array_map(static fn(array $row): array => [
+            'request_type' => (string) $row['request_type'],
+            'status' => (string) $row['status'],
+            'received_on' => (string) $row['received_on'],
+            'closed_at' => $row['closed_at'] === null ? null : (string) $row['closed_at'],
+        ], $statement->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
      * How many archived versions of the privacy policy these accounts
      * published — the text the unit wrote or had the AI write
      * (`privacy_policy_versions.created_by_user_account_id`).

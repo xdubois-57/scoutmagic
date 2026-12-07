@@ -1,0 +1,185 @@
+{% extends "base.html.twig" %}
+
+{#
+  Configuration › RGPD › Demandes (chantier RGPD #1672, IT-10) — the
+  requests a person made by another channel (mail, letter, in person) to
+  exercise a right, and the form to file one. A request is tracked here,
+  never executed: no copy, no erasure, and a rectification is made in the
+  existing screens and in Desk.
+
+  The open requests come first, the nearest deadline first; the closed
+  ones follow, the latest closed first. A refused filing re-renders this
+  page with status 422, the form open on what was typed.
+#}
+
+{% block title %}Demandes RGPD — {{ site_name }}{% endblock %}
+
+{% block stylesheets %}
+    {# The member picker's result list is styled in components.css, which
+       base.html.twig does not load. #}
+    <link rel="stylesheet" href="{{ asset('/assets/css/components.css') }}">
+{% endblock %}
+
+{% block content %}
+{% include 'partials/page_header.html.twig' with { title: 'Configuration RGPD' } only %}
+
+{% include 'config/rgpd/_nav.html.twig' %}
+
+<p>
+    Une personne peut demander à l'unité d'accéder à ses données, de les rectifier, de les effacer, de s'opposer à
+    un traitement, de le limiter ou de recevoir ses données dans un format réutilisable. Notez ici chaque demande
+    reçue par e-mail, courrier ou de vive voix : le site calcule l'échéance d'un mois et la signale à l'approche.
+    Il n'exécute rien lui-même et n'envoie aucun e-mail.
+</p>
+
+<div class="table-responsive mb-4" id="rgpd-requests-list">
+    <table class="table table-sm align-middle">
+        <thead>
+            <tr>
+                <th scope="col">Reçue le</th>
+                <th scope="col">Personne concernée</th>
+                <th scope="col">Type</th>
+                <th scope="col">Statut</th>
+                <th scope="col">Échéance</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in requests %}
+                <tr>
+                    <td>{{ item.receivedOn|french_date }}</td>
+                    <td><a href="/config/rgpd/demandes/{{ item.id }}">{{ item.subjectLabel ?: 'Demande n° ' ~ item.id }}</a></td>
+                    <td>{{ item.type ? item.type.label : 'Type inconnu' }}</td>
+                    <td>{{ item.status ? item.status.label : 'Statut inconnu' }}</td>
+                    <td>
+                        {% if item.isOpen %}
+                            {{ item.dueOn|french_date }}
+                            {% if item.isOverdue(today) %}
+                                <span class="badge text-bg-danger">En retard</span>
+                            {% elseif item.isApproaching(today) %}
+                                <span class="badge text-bg-warning">Échéance proche</span>
+                            {% endif %}
+                            {% if item.extensionNotifiedOn %}
+                                <span class="badge text-bg-secondary">Prolongée</span>
+                            {% endif %}
+                        {% else %}
+                            <span class="text-body-secondary">Clôturée{% if item.closedAt %} le {{ item.closedAt|french_date }}{% endif %}</span>
+                        {% endif %}
+                    </td>
+                </tr>
+            {% else %}
+                {% include 'partials/empty_state.html.twig' with {
+                    message: 'Aucune demande enregistrée.',
+                    colspan: 5,
+                } only %}
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+<p class="small text-body-secondary">
+    Une demande est signalée « Échéance proche » à partir de {{ approaching_days }} jours avant son échéance, et
+    « En retard » le lendemain de celle-ci. Une demande clôturée est effacée trois ans après sa clôture.
+</p>
+
+<details class="card mb-4" id="rgpd-request-add"{% if refused or requests is empty %} open{% endif %}>
+    <summary class="card-header">Enregistrer une demande</summary>
+    <div class="card-body">
+        {% if refused %}
+            <div class="alert alert-danger" role="alert" id="rgpd-request-refused">{{ refused.error }}</div>
+        {% endif %}
+        {% set typed = refused ? refused.values : {} %}
+        <form method="post" action="/config/rgpd/demandes/nouvelle">
+            {{ csrf_field()|raw }}
+
+            <fieldset class="mb-3">
+                <legend class="form-label fs-6">Personne concernée</legend>
+                {% for kind in subject_kinds %}
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="subject_kind" value="{{ kind.value }}"
+                               id="rgpd-request-subject-{{ kind.value }}"
+                               {{- (typed.subject_kind ?? 'member') == kind.value ? ' checked' : '' }}>
+                        <label class="form-check-label" for="rgpd-request-subject-{{ kind.value }}">{{ kind.label }}</label>
+                    </div>
+                {% endfor %}
+            </fieldset>
+
+            {% include 'partials/search_picker.html.twig' with {
+                picker_id: 'rgpd-request-member',
+                search_url: '/config/rgpd/demandes/membres',
+                field_name: 'subject_member_id',
+                label: 'Membre (si « Un membre »)',
+                options: [],
+                selected: chosen_member ? [chosen_member] : [],
+                placeholder: 'Nom ou prénom…',
+                none_label: 'Aucun',
+                help: 'Tous les membres, anciens compris. Tapez au moins deux lettres.',
+            } only %}
+
+            {% include 'partials/form_field.html.twig' with {
+                field_id: 'rgpd-request-email',
+                field_name: 'subject_email',
+                label: 'Adresse e-mail (si « Un compte du site » ou « Une adresse e-mail »)',
+                type: 'email',
+                value: typed.subject_email ?? '',
+                maxlength: 254,
+                help: 'Pour un compte, l\'adresse de connexion du compte.',
+            } only %}
+
+            {% include 'partials/form_field.html.twig' with {
+                field_id: 'rgpd-request-type',
+                field_name: 'type',
+                label: 'Type de demande',
+                type: 'select',
+                value: typed.type ?? '',
+                required: true,
+                options: [{value: '', label: 'Choisir…'}]|merge(types|map(t => {value: t.value, label: t.label ~ ' (' ~ t.article ~ ')'})),
+            } only %}
+
+            {% include 'partials/form_field.html.twig' with {
+                field_id: 'rgpd-request-received-on',
+                field_name: 'received_on',
+                label: 'Date de réception',
+                type: 'date',
+                value: typed.received_on ?? today|iso_date,
+                required: true,
+                help: 'L\'échéance est d\'un mois à partir de cette date.',
+            } only %}
+
+            {% include 'partials/form_field.html.twig' with {
+                field_id: 'rgpd-request-requester',
+                field_name: 'requester',
+                label: text_fields.requester,
+                type: 'textarea',
+                rows: 2,
+                value: typed.requester ?? '',
+                maxlength: requester_max_length,
+                help: 'Par exemple un parent pour un enfant mineur. Laissez vide si la personne écrit elle-même.',
+            } only %}
+
+            {% include 'partials/form_field.html.twig' with {
+                field_id: 'rgpd-request-details',
+                field_name: 'details',
+                label: text_fields.details,
+                type: 'textarea',
+                rows: 4,
+                value: typed.details ?? '',
+                maxlength: text_max_length,
+            } only %}
+
+            {% include 'partials/form_field.html.twig' with {
+                field_id: 'rgpd-request-extension',
+                field_name: 'extension_notified_on',
+                label: 'Prolongation annoncée le',
+                type: 'date',
+                value: typed.extension_notified_on ?? '',
+                help: 'Seulement si l\'échéance a été prolongée de deux mois et la personne prévenue avant la première échéance.',
+            } only %}
+
+            <button type="submit" class="btn btn-primary">Enregistrer la demande</button>
+        </form>
+    </div>
+</details>
+{% endblock %}
+
+{% block scripts %}
+    <script src="{{ asset('/assets/js/search-picker.js') }}"></script>
+{% endblock %}
