@@ -123,7 +123,7 @@ final class LogTokenRedaction
         . '[A-Za-z0-9_\-]{22,}(?![A-Za-z0-9_\-])/';
 
     /** `token=…`, `key=…` outside a query string: the name kept, the value masked. */
-    private const NAMED_VALUE = '/(?<![A-Za-z0-9])((?:[a-z_]*token|code|state|key|secret|signature|sig|password)=)'
+    private const NAMED_VALUE = '/(?<![A-Za-z0-9_])((?:[a-z0-9_]*(?:token|key|secret|password)|code|state|signature|sig)=)'
         . '(?!\[jeton\])[^\s&"\',;]+/i';
 
     /** A source file name, alone or with the line a stack frame gives it. */
@@ -277,7 +277,18 @@ final class LogTokenRedaction
             return '';
         }
 
-        $path = self::maskTokenisedRoute($path);
+        $masked = self::maskTokenisedRoute($path);
+        if ($masked === $path && str_contains($path, '//')) {
+            // Slashes doubled anywhere — `//s/abc` left once a host is set
+            // aside, `/s//abc` — reach the same route: when the collapsed
+            // path is one a route knows, it is masked in that form.
+            $collapsed = (string) preg_replace('~/{2,}~', '/', $path);
+            $collapsedMasked = self::maskTokenisedRoute($collapsed);
+            if ($collapsedMasked !== $collapsed) {
+                $masked = $collapsedMasked;
+            }
+        }
+        $path = $masked;
 
         $segments = explode('/', $path);
         foreach ($segments as $i => $segment) {

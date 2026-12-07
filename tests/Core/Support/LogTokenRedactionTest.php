@@ -312,4 +312,32 @@ class LogTokenRedactionTest extends TestCase
             LogTokenRedaction::redact('"GET /s/aB3xYz.php HTTP/1.1" 404')
         );
     }
+
+    public function testADoubledSlashAfterAnEscapedHostDoesNotHideATokenisedRoute(): void
+    {
+        foreach ([
+            '{"url":"https:\\/\\/example.org\\/\\/s\\/aB3xYz"}',
+            '"GET /s//aB3xYz HTTP/1.1" 302',
+            'https://example.org/r///aboardtoken/poll',
+        ] as $line) {
+            $redacted = LogTokenRedaction::redact($line);
+            $this->assertStringNotContainsString('aB3xYz', $redacted, $line);
+            $this->assertStringNotContainsString('aboardtoken', $redacted, $line);
+        }
+    }
+
+    public function testANamedValueIsReadByItsWholeName(): void
+    {
+        // a status is what a diagnosis reads, and is no secret
+        foreach (['error_code=500', 'status_code=404 upstream', 'http_code=502', 'keystate=3'] as $kept) {
+            $this->assertSame($kept, LogTokenRedaction::redact($kept));
+        }
+
+        // a secret keeps its name whatever precedes the word
+        foreach (['apikey=supersecret', 'api_key=supersecret', 'client_secret=supersecret', 'db_password=supersecret'] as $line) {
+            $redacted = LogTokenRedaction::redact($line);
+            $this->assertStringNotContainsString('supersecret', $redacted, $line);
+            $this->assertStringContainsString(LogTokenRedaction::MARKER, $redacted, $line);
+        }
+    }
 }
