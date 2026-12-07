@@ -34,6 +34,12 @@ class MigrationRunner
     public const MAX_RECORDED_FAILURES = 25;
 
     /**
+     * Ceiling on the encoded banner row, comfortably under the 64 KiB of a
+     * `settings.setting_value`.
+     */
+    private const MAX_ABANDONED_RECORD_BYTES = 60000;
+
+    /**
      * Internal setting recording an abandoned migration, so the failure is
      * visible on the Maintenance page rather than only in the journal.
      */
@@ -415,13 +421,13 @@ class MigrationRunner
                 'failed_statements' => count($failures),
                 'first_failure' => $failures[0] ?? '',
                 // How many passes failed identically, which failure it was
-                // (the fingerprint the counter compares), and what the
-                // schema is still missing: what a maintainer reads first
-                // when a site is left on a schema that is not the declared
-                // one (issue #1492).
+                // (the fingerprint the counter compares), and how many
+                // statements the whole attempt did run before giving up:
+                // what a maintainer reads first when a site is left on a
+                // schema that is not the declared one (issue #1492).
                 'attempts' => $progress->sameFailureCount,
                 'failure_signature' => $progress->failureSignature,
-                'remaining_statements' => count($failures),
+                'executed_statements' => $progress->totalExecutedStatements(),
             ]);
         } catch (\Throwable) {
             // Same reasoning as journalDrop(): never turn a bookkeeping
@@ -430,18 +436,45 @@ class MigrationRunner
 
         $this->upsertInternalSetting(
             self::ABANDONED_SETTING,
-            (string) json_encode(
-                (new AbandonedMigration(
-                    (new \DateTimeImmutable())->format('Y-m-d H:i:s'),
-                    array_slice(array_values($failures), 0, self::MAX_RECORDED_FAILURES),
-                    count($failures)
-                ))->toArray()
-            ),
+            $this->encodeAbandonedRecord($failures),
             'Migration de schéma non convergée (interne)',
             'Renseigné quand une migration a été abandonnée après plusieurs tentatives identiquement '
             . 'infructueuses ; la page Maintenance en affiche un bandeau. Vidé automatiquement dès '
             . 'qu\'une migration se termine sans échec.'
         );
+    }
+
+    /**
+     * The banner row, bounded by its encoded size and not only by the number
+     * of statements: twenty-five CREATE TABLE statements of 6 KiB each would
+     * still outgrow the 64 KiB column, the write would be refused after the
+     * progress was already cleared, and the Maintenance page would show no
+     * banner for a schema that is incomplete (issue #1492). Statements are
+     * cut down, never dropped, and the real total travels beside them.
+     *
+     * @param array<string> $failures
+     */
+    private function encodeAbandonedRecord(array $failures): string
+    {
+        $kept = array_slice(array_values($failures), 0, self::MAX_RECORDED_FAILURES);
+        $at = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
+        $limit = 2000;
+
+        while (true) {
+            $statements = array_map(
+                static fn(string $statement): string => mb_strlen($statement) > $limit
+                    ? mb_substr($statement, 0, $limit) . '…'
+                    : $statement,
+                $kept
+            );
+            $encoded = (string) json_encode(
+                (new AbandonedMigration($at, $statements, count($failures)))->toArray()
+            );
+            if (strlen($encoded) <= self::MAX_ABANDONED_RECORD_BYTES || $limit <= 16) {
+                return $encoded;
+            }
+            $limit = intdiv($limit, 2);
+        }
     }
 
     private function clearAbandonedMigration(): void

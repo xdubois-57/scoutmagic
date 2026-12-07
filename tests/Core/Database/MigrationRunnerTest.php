@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Core\Database;
 
+use Core\Database\AbandonedMigration;
 use Core\Database\AdvisoryLock;
 use Core\Database\Connection;
 use Core\Database\MigrationRunner;
@@ -657,7 +658,7 @@ class MigrationRunnerTest extends TestCase
                     'security',
                     $this->anything(),
                     $this->callback(static fn(array $context): bool => $context['attempts'] === 3
-                        && $context['remaining_statements'] === 1
+                        && $context['executed_statements'] >= 320
                         && $context['failure_signature'] !== '')
                 );
             $runner = new MigrationRunner(
@@ -775,6 +776,38 @@ class MigrationRunnerTest extends TestCase
             @unlink($schema);
             @rmdir($tmpDir);
         }
+    }
+
+    /**
+     * The banner row is bounded by its encoded size, not only by the number
+     * of statements (#1492): 25 statements of 6 KiB would outgrow the 64 KiB
+     * column, and the refused write would leave the Maintenance page without
+     * a banner for an incomplete schema.
+     */
+    public function testTheAbandonmentRecordStaysUnderTheColumnWhateverTheStatementsWeigh(): void
+    {
+        $runner = new MigrationRunner(
+            $this->connection,
+            $this->introspector,
+            new SchemaComparator(),
+            new SqlParser()
+        );
+        $failures = [];
+        for ($i = 0; $i < 30; $i++) {
+            $failures[] = 'CREATE TABLE t' . $i . ' (' . str_repeat('c VARCHAR(10), ', 450) . 'x INT)';
+        }
+        $this->assertGreaterThan(65535, strlen(implode('', array_slice($failures, 0, 25))));
+
+        $encoded = (new \ReflectionMethod($runner, 'encodeAbandonedRecord'))->invoke($runner, $failures);
+        $this->assertIsString($encoded);
+        $this->assertLessThan(65535, strlen($encoded));
+
+        $record = AbandonedMigration::fromJson($encoded);
+        $this->assertNotNull($record);
+        $this->assertCount(MigrationRunner::MAX_RECORDED_FAILURES, $record->failedStatements);
+        $this->assertSame(30, $record->failureCount());
+        $this->assertTrue($record->isTruncated());
+        $this->assertStringStartsWith('CREATE TABLE t0 ', $record->failedStatements[0]);
     }
 
     /**
