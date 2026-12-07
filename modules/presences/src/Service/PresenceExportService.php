@@ -60,7 +60,11 @@ class PresenceExportService
     }
 
     /**
-     * @return array{0: Spreadsheet, 1: string, 2: array{animes: int, events: int, rows: int, comments: int, family_notes: int}}
+     * @return array{
+     *     0: Spreadsheet,
+     *     1: string,
+     *     2: array{animes: int, events: int, rows: int, comments: int, family_notes: int}
+     * }
      *         the workbook, the file name, and the counters the journal
      *         records — counters only, never a name (see the controller)
      */
