@@ -103,10 +103,9 @@ describe('data-migration.js on a page', () => {
         expect(counter.textContent).toBe('7');
     });
 
-    // The import's bar is decoration beside « N sur M »: it is drawn, and
-    // gets no value for assistive technology. The analysis bar is the one
-    // that carries its value, and keeps it in step.
-    it('draws the share on the bar, and updates aria-valuenow only where the bar carries one', async () => {
+    // Both bars are decoration: the import's beside « N sur M », the
+    // analysis one beside a label that says the percentage itself.
+    it('draws the share on the bar and says the analysis percentage in its label', async () => {
         const island = {
             importer: 'photos', step: 'run', state: 'running', max_bytes: 100,
             urls: { upload: '/config/migration-donnees/photos/depot', advance: '/config/migration-donnees/photos/avancer' },
@@ -123,12 +122,17 @@ describe('data-migration.js on a page', () => {
 
         await boot({ ...island, step: 'analyse', state: 'uploaded' });
         document.body.insertAdjacentHTML('beforeend',
-            '<div class="progress" aria-valuenow="0" id="data-migration-progress"><div class="progress-bar"></div></div>');
-        window.ScoutMagicApi.postJson.mockResolvedValue({ ok: true, status: 200, data: { success: true, state: 'uploaded', percent: 17 } });
+            '<p id="data-migration-analyse-label"></p>'
+            + '<div class="progress" aria-hidden="true" id="data-migration-progress"><div class="progress-bar"></div></div>');
+        window.ScoutMagicApi.postJson.mockResolvedValue({
+            ok: true, status: 200, data: { success: true, state: 'uploaded', phase: 'analyse', analysed: 12, percent: 17 },
+        });
 
         await window.ScoutMagicApi.poll.mock.calls[0][0]();
-        const announced = document.getElementById('data-migration-progress');
-        expect(announced.querySelector('.progress-bar').style.width).toBe('17%');
-        expect(announced.getAttribute('aria-valuenow')).toBe('17');
+        const analysis = document.getElementById('data-migration-progress');
+        expect(analysis.querySelector('.progress-bar').style.width).toBe('17%');
+        expect(analysis.hasAttribute('aria-valuenow')).toBe(false);
+        expect(document.getElementById('data-migration-analyse-label').textContent)
+            .toBe('Analyse des éléments : 12 lus. — 17 %');
     });
 });

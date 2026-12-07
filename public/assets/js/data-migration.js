@@ -111,9 +111,9 @@
     }
 
     /**
-     * Draws the share on a bar. Only a bar that tells assistive technology
-     * its value (the analysis step's) has that value kept in step; the
-     * others are decoration beside a text that already says it.
+     * Draws the share on a bar. Every bar here is decoration beside a text
+     * that already says the figure, so none carries a value for assistive
+     * technology.
      *
      * @param {HTMLElement|null} bar the .progress element
      * @param {number} percent
@@ -121,9 +121,6 @@
     function setBar(bar, percent) {
         if (!bar) {
             return;
-        }
-        if (bar.hasAttribute('aria-valuenow')) {
-            bar.setAttribute('aria-valuenow', String(percent));
         }
         var fill = /** @type {HTMLElement|null} */ (bar.querySelector('.progress-bar'));
         if (fill) {
@@ -271,9 +268,11 @@
         }
         var label = document.getElementById('data-migration-analyse-label');
         if (label) {
-            label.textContent = data.phase === 'verify'
+            // The bar is decoration: the figure it draws is said here.
+            label.textContent = (data.phase === 'verify'
                 ? 'Vérification du contenu de l\'archive…'
-                : 'Analyse des éléments : ' + Number(data.analysed || 0) + ' lus.';
+                : 'Analyse des éléments : ' + Number(data.analysed || 0) + ' lus.')
+                + (typeof data.percent === 'number' ? ' — ' + data.percent + ' %' : '');
         }
         ['imported', 'present', 'ignored', 'errors'].forEach(function (key) {
             var node = document.getElementById('data-migration-count-' + key);
