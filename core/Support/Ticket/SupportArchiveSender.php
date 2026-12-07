@@ -46,6 +46,8 @@ class SupportArchiveSender
     public const FAILURE_UNREADABLE_ARCHIVE = 'unreadable_archive';
     public const FAILURE_REFUSED = 'refused';
     public const FAILURE_UNREACHABLE = ReceiverFailure::UNREACHABLE;
+    /** It answered 2xx with something this version cannot read: not a refusal, so not final. */
+    public const FAILURE_MALFORMED_ANSWER = SupportTicketSender::FAILURE_MALFORMED_ANSWER;
 
     public function __construct(
         private SettingService $settingService,
@@ -135,7 +137,13 @@ class SupportArchiveSender
         }
 
         $answer = json_decode((string) $response->body, true);
-        if (!is_array($answer) || ($answer['status'] ?? '') !== 'accepted') {
+        // A body that is not JSON is a hiccup on the way, like the ticket's
+        // own `malformed_answer`, and worth another look; only an answer
+        // that SAYS « not accepted » is a refusal (issue #1493).
+        if (!is_array($answer)) {
+            return SupportTicketResult::failed(self::FAILURE_MALFORMED_ANSWER, null, $response->statusCode);
+        }
+        if (($answer['status'] ?? '') !== 'accepted') {
             return SupportTicketResult::failed(
                 self::FAILURE_REFUSED,
                 ReceiverFailure::receiverReason($answer),

@@ -184,8 +184,12 @@ class SendTicketArchiveHandler implements TaskHandlerInterface
             // address that are wrong, answers the same way ten times: the
             // retries would only spend the receiver's hourly allowance
             // for this address and delay the manual retry the ticket page
-            // offers (issue #1493). A server that did not answer, or
-            // answered with an error of its own, is worth another look.
+            // offers (issue #1493). That includes « rate_limited » and
+            // « archive_storage_full »: neither clears within the minute
+            // between two looks, and the manual retry is the one that
+            // waits for them. A server that did not answer, answered with
+            // an error of its own, or answered something unreadable, is
+            // worth another look.
             $this->retryOrGiveUp(
                 $reference,
                 $attempt,

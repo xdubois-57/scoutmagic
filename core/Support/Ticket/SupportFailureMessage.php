@@ -82,6 +82,8 @@ final class SupportFailureMessage
                 "L'archive conservée est illisible : générez-en une nouvelle." . $intact,
             SupportArchiveSender::FAILURE_REFUSED =>
                 self::refusedArchive($result->receiverReason) . $intact,
+            SupportArchiveSender::FAILURE_MALFORMED_ANSWER =>
+                "Le serveur de support a répondu quelque chose d'inattendu. Réessayez plus tard." . $intact,
             ReceiverFailure::ACCESS_DENIED =>
                 "Le serveur de support ne reconnaît pas cette installation{$status} : réessayer ne changera rien. "
                     . "Signalez-le au mainteneur par un autre moyen." . $intact,

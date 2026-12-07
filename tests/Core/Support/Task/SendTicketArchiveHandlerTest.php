@@ -442,6 +442,16 @@ class SendTicketArchiveHandlerTest extends TestCase
         $this->assertNotContains('support_ticket_archive_not_sent', $events);
     }
 
+    public function testAnUnreadableAnswerIsStillRetried(): void
+    {
+        $transport = $this->receiverThatAcceptsArchives(StatisticsTransportResponse::response(200, 'pas du json'));
+        $this->storeArchive('PK-archive', new \DateTimeImmutable());
+
+        (new SendTicketArchiveHandler($transport))->handle(['reference' => self::REFERENCE, 'attempt' => 2], $this->context());
+
+        $this->assertSame([['reference' => self::REFERENCE, 'attempt' => 3]], $this->retries());
+    }
+
     public function testTheGiveUpLineCarriesTheLastReason(): void
     {
         $transport = $this->receiverThatAcceptsArchives(StatisticsTransportResponse::response(503, 'maintenance'));

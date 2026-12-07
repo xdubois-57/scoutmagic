@@ -221,6 +221,20 @@ class SupportArchiveSenderTest extends TestCase
         $this->assertStringContainsString('"receiver_reason":"archive_too_large"', $context);
     }
 
+    /**
+     * A 2xx whose body is not JSON is a hiccup on the way, not a refusal the
+     * receiver made: it is kept apart from `refused` so it is retried.
+     */
+    public function testAnUnreadableAnswerIsNotARefusal(): void
+    {
+        $result = $this->sender(new RecordingArchiveTransport(StatisticsTransportResponse::response(200, '<html>oops')))
+            ->send('SUP-7KQ4F2', true);
+
+        $this->assertSame(SupportArchiveSender::FAILURE_MALFORMED_ANSWER, $result->failureReason);
+        $this->assertFalse($result->isDefinitive());
+        $this->assertSame(200, $result->httpStatus);
+    }
+
     public function testASuccessWritesNoFailureLine(): void
     {
         $this->assertTrue($this->sender($this->transport(200, ['status' => 'accepted']))->send('SUP-7KQ4F2', true)->sent);
