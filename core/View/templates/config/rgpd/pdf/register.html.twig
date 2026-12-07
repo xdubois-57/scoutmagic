@@ -1,0 +1,84 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+{#
+  The body of the register's PDF snapshot (chantier RGPD, IT-08), handed
+  to Core\Pdf\DocumentPdfService::generate(), which frames it with the
+  title, the controller and the date. Everything here is escaped by Twig
+  — the unit's texts included, which dompdf would otherwise interpret.
+  The same object as the page and the Excel file, so the three agree.
+
+  What the site declares is short and sits in a table; what the unit typed
+  — up to 2 000 characters, as many lines — never does: dompdf cannot
+  split a table row over two pages, so a long text in a cell runs off the
+  bottom of the A4 sheet and is lost. Those texts are paragraphs, which
+  break across pages.
+#}
+<h2>Responsable du traitement</h2>
+<p>
+    {{ register.controller }}.<br>
+    Adresse de contact : {{ register.contactAddress ?: 'non renseignée' }}.<br>
+    Délégué à la protection des données : {{ register.dpoContact ?: 'aucun désigné' }}.
+</p>
+{% if not register.isComplete %}
+<p><strong>Registre incomplet :</strong>
+    {% for failure in register.failures %}{{ failure.moduleName }} — {{ failure.message }}{% if not loop.last %} ; {% endif %}{% endfor %}
+</p>
+{% endif %}
+
+<h2>Traitements déclarés par le site</h2>
+{% for module in register.modules %}
+    <h3>{{ module.moduleName }}</h3>
+    {% for processing in module.processings %}
+        {% set declaration = processing.declaration %}
+        <table>
+            <tr><th colspan="2">{{ declaration.name }}</th></tr>
+            <tr><td>Finalité</td><td>{{ declaration.purpose }}</td></tr>
+            <tr><td>Personnes concernées</td><td>{% for subject in declaration.dataSubjects %}{{ subject.label }}{% if not loop.last %} ; {% endif %}{% endfor %}</td></tr>
+            <tr><td>Données traitées</td><td>{{ declaration.dataCategories|join(' ; ') }}</td></tr>
+            <tr><td>Source</td><td>{{ declaration.source }}</td></tr>
+            <tr><td>Base légale</td><td>{% for basis in declaration.legalBases %}{{ basis.label }} ({{ basis.article }}){% if not loop.last %} ; {% endif %}{% endfor %}{% if declaration.legalBasisNote %}. {{ declaration.legalBasisNote }}{% endif %}</td></tr>
+            <tr><td>Destinataires</td><td>{{ declaration.recipients|join(' ; ') }}</td></tr>
+            <tr><td>Conservation</td><td>{{ processing.retention }} ({{ declaration.retention.enforced ? 'appliquée par le site' : 'non appliquée automatiquement' }})</td></tr>
+        </table>
+        {% if processing.complement %}
+            <h4>Complément de l'unité — {{ declaration.name }}</h4>
+            {% for key, label in constant('Core\\Privacy\\Register\\RegisterComplement::FIELDS') %}
+                {% if processing.complement.values[key] != '' %}
+                    <p><strong>{{ label }}</strong><br>{{ processing.complement.values[key]|nl2br }}</p>
+                {% endif %}
+            {% endfor %}
+        {% endif %}
+    {% endfor %}
+{% endfor %}
+
+<h2>Traitements propres à l'unité</h2>
+{% if register.unitProcessings is empty %}
+    <p>Aucun traitement propre à l'unité.</p>
+{% endif %}
+{% for processing in register.unitProcessings %}
+    <h3>{{ processing.name }}</h3>
+    {% for key, label in constant('Core\\Privacy\\Register\\UnitProcessing::FIELDS') %}
+        {% if key != 'name' %}
+            <p><strong>{{ label }}</strong><br>{% if processing.values[key] != '' %}{{ processing.values[key]|nl2br }}{% else %}Non renseigné{% endif %}</p>
+        {% endif %}
+        {% if key == 'purpose' %}
+            <p><strong>Base légale</strong><br>{{ processing.legalBasis ? processing.legalBasis.label ~ ' (' ~ processing.legalBasis.article ~ ')' : 'Inconnue' }}</p>
+        {% endif %}
+    {% endfor %}
+{% endfor %}
+
+{% if register.subProcessors is not empty %}
+<h2>Prestataires du site</h2>
+<table>
+    <tr><th>Prestataire</th><th>Utilisation</th><th>Transfert hors de l'Espace économique européen</th></tr>
+    {% for processor in register.subProcessors %}
+        <tr>
+            <td>{{ processor.name }}{% if processor.details %} — {{ processor.details }}{% endif %}</td>
+            <td>{{ processor.purpose }}</td>
+            <td>{{ processor.transfersOutsideEea ? 'Possible' : 'Non' }}</td>
+        </tr>
+    {% endfor %}
+</table>
+{% endif %}

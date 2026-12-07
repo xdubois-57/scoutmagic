@@ -384,12 +384,20 @@ class RgpdContentService
         );
     }
 
-    private function unitName(): string
+    /**
+     * The unit's name as the notice and the register (IT-08) state the
+     * controller — `site_name`, « Unité scoute » when it is not set.
+     */
+    public function unitName(): string
     {
         return (string) ($this->settingService->get('site_name') ?: 'Unité scoute');
     }
 
-    private function contactAddress(): string
+    /**
+     * The address the notice and the register give for the controller:
+     * `contact_email`, else the sender address, else none ('').
+     */
+    public function contactAddress(): string
     {
         return (string) ($this->settingService->get('contact_email')
             ?: $this->settingService->get('mail_from_address')
@@ -462,6 +470,33 @@ Instructions de l'administrateur :
 Notice de référence :
 {$notice}
 PROMPT;
+    }
+
+    /**
+     * A file of the repository — a module's PRIVACY.md — at the installed
+     * version, as the notice links its documentation.
+     */
+    public function documentUrl(string $path): string
+    {
+        return PrivacyNotice::repositoryFileUrl($this->version, $path);
+    }
+
+    /** The delegate's details, '' when the unit designated none. */
+    public function dpoContact(): string
+    {
+        return trim((string) $this->settingService->get(self::DPO_SETTING));
+    }
+
+    /**
+     * The sub-processors the site engages today, as the notice lists them —
+     * what the register (chantier RGPD, IT-08) shows as the recipients
+     * outside the unit, from the same real configuration.
+     *
+     * @return list<SubProcessorView>
+     */
+    public function subProcessors(): array
+    {
+        return $this->collectSubProcessors();
     }
 
     /**

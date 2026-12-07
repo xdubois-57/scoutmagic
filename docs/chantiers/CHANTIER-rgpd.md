@@ -1087,6 +1087,73 @@ brouillon (`RgpdDraftChangedException`) est présenté comme un brouillon chang�
 
 ## IT-08 — Le registre
 
+### Résultat (livré)
+
+**La sous-page** : Configuration › RGPD › **Registre**, à l'adresse `/config/rgpd/registre`
+(`Core\Http\Controller\PrivacyRegisterController`, gabarit `config/rgpd/register.html.twig`), ajoutée
+au rail. Toutes ses routes sont `superadmin`. Elle montre le responsable (la désignation de la
+politique), l'adresse de contact et le délégué, puis, module par module (cœur d'abord), chaque
+traitement que `PrivacyOrchestrator::processings()` déclare pour le cœur et les modules actifs :
+finalité, personnes concernées, données, source, base légale, destinataires, durée **en vigueur**
+(`retentionText()`) et si le site l'applique lui-même, avec le lien vers la documentation du module.
+Un module qui n'a pas répondu est signalé, et le registre se dit incomplet. Les sous-traitants sont
+ceux que la configuration engage (`RgpdContentService::subProcessors()`, la même source que la
+notice).
+
+**Ce que le site sait ne se modifie pas.** Sous chaque traitement déclaré, « Compléter » ouvre le
+**complément** de l'unité (`privacy_register_complements`, un par traitement, clé unique
+`module_id` + `processing_key`) : données ajoutées, destinataires ajoutés, transferts hors de l'EEE,
+précisions sur la conservation, remarques et mesures de sécurité. Il s'affiche **à côté** de la
+déclaration, jamais à sa place. Un complément vidé est supprimé ; un complément à un traitement que le
+site ne déclare plus est refusé ; celui d'un module désactivé reste en base et réapparaît avec lui.
+
+**Les traitements propres à l'unité** (`privacy_register_processings`) : nom, finalité et base légale
+obligatoires ; personnes concernées, données, support ou outil, destinataires, transferts, durée,
+mesures de sécurité facultatifs. La base légale est une liste fermée (`LegalBasis`) ; une valeur
+inconnue relue en base s'affiche « Inconnue », jamais une autre base. « Ajouter un traitement »,
+« Modifier », « Supprimer ».
+
+**Le texte de l'unité** : chaque champ libre des deux tables est chiffré
+(`EncryptionService`, contexte `table.colonne`), longueur bornée (200 caractères pour un nom, 2 000
+pour un texte), un texte illisible (UTF-8 invalide) est refusé et le message ne le répète pas. Le
+journal ne reçoit que des **clés** : quel traitement, quels champs ont changé
+(`Core\Privacy\Register\RegisterChange`) — c'est ce que l'IT-09 lira pour détecter un changement de
+finalité, de données, de destinataire, de transfert ou de durée. Aucune colonne d'auteur : le journal
+porte le compte, et l'effacement d'un compte n'a rien à retirer du registre.
+
+**Les exports** : « Exporter en Excel » (`PrivacyRegisterSpreadsheet`, par `TabularSpreadsheet`, toutes
+les cellules en texte explicite — SECURITY.md §23) en trois feuilles, *Responsable* (avec la date
+d'export, l'état complet ou incomplet et la mention « Seul le registre tenu dans le site fait foi »),
+*Traitements* (une ligne par traitement, le complément de l'unité dans ses propres colonnes),
+*Prestataires* ; « Photographie en PDF » (`DocumentPdfService`, gabarit `config/rgpd/pdf/register.html.twig`, daté,
+pied de page « document interne, non public »). Les deux réponses sont `private, no-store`, en pièce
+jointe, et journalisées.
+
+**L'aide** : `docs/help/config-rgpd-registre.md`. **Le registre du cœur** : `docs/privacy/core.md`
+section 2.16 déclare le registre lui-même (obligation légale, article 30).
+
+**Les tests** : `PrivacyRegisterOnMysqlTest` (déclarations, complément à côté sans rien corriger,
+complément vidé supprimé, traitement disparu refusé, champs obligatoires, base légale fermée, texte
+chiffré au repos, changement réduit aux clés, sur MariaDB), `PrivacyRegisterControllerOnMysqlTest`
+(page, texte échappé, journal sans texte, jeton CSRF, exports privés, chef d'unité refusé par le vrai
+routeur), `PrivacyRegisterControllerRbacTest`, `PrivacyRegisterSpreadsheetTest` (trois feuilles, toute
+cellule texte, `=SOMME(A1)` reste un texte), `TabularSpreadsheetTest` (feuille ajoutée), inventaires
+des exceptions et des colonnes chiffrées, scénario `tests/e2e/specs/rgpd-register.spec.js`.
+
+**Lectures retenues** : adresse française `/config/rgpd/registre` ; identifiants dans le corps des
+`POST` ; un complément par traitement déclaré, cinq champs libres ; les transferts hors EEE d'un
+traitement déclaré viennent du complément de l'unité (les déclarations n'en portent pas) ; les
+sous-traitants sont listés pour l'ensemble du site, pas par traitement ; la base légale du registre
+lui-même est l'obligation légale.
+
+### Journal
+
+- `core` / `privacy_register_complement_saved` (`module_id`, `processing_key`, `fields`),
+  `privacy_register_complement_removed` (mêmes clés, quand le complément est vidé de tous ses champs),
+  `privacy_register_processing_created` et `privacy_register_processing_updated` (`processing_id`,
+  `fields`), `privacy_register_processing_deleted` (`processing_id`), `privacy_register_exported`
+  (`format` : `xlsx` ou `pdf`, `complete`).
+
 ### À faire
 
 - Sous-page **Registre** : les traitements déclarés par le cœur et les modules actifs (IT-02), plus

@@ -140,11 +140,23 @@ final class PrivacyNotice
      */
     public static function documentationUrl(string $version): string
     {
+        return self::repositoryFileUrl($version, self::DOCUMENTATION_PATH);
+    }
+
+    /**
+     * Any file of the repository at the installed version, by the same rule
+     * — the register (chantier RGPD, IT-08) links each module's PRIVACY.md
+     * this way.
+     *
+     * @param string $path relative to the repository root
+     */
+    public static function repositoryFileUrl(string $version, string $path): string
+    {
         $reference = preg_match('/^\d+\.\d+\.\d+$/', $version) === 1 && $version !== '0.0.0'
             ? 'v' . $version
             : 'main';
 
-        return self::REPOSITORY_URL . '/blob/' . $reference . '/' . self::DOCUMENTATION_PATH;
+        return self::REPOSITORY_URL . '/blob/' . $reference . '/' . ltrim($path, '/');
     }
 
     public function render(): string

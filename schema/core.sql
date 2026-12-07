@@ -2852,3 +2852,59 @@ CREATE TABLE IF NOT EXISTS privacy_policy_acknowledgements (
     CONSTRAINT fk_privacy_policy_ack_version FOREIGN KEY (policy_version)
         REFERENCES privacy_policy_versions(version)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── RGPD: the register of processing activities (chantier #1672, IT-08) ──
+--
+-- What the site declares about itself (Core\Privacy\ProcessingDeclaration,
+-- the core's and each enabled module's) is read from the code and is never
+-- stored nor edited here: the unit ADDS, it does not correct a declaration.
+-- These two tables hold what only the unit knows. Every text is typed by a
+-- superadmin and may name somebody (« le classeur de Jean au local »), so
+-- each one is encrypted (context `<table>.<column>`) and none ever reaches
+-- the journal, which names the row and the fields that changed, never what
+-- they say. No author column on purpose: who changed what is in the journal
+-- with the account id, and a row keyed on an account would be one more
+-- thing an account erasure has to rewrite. Kept until the unit deletes it:
+-- the register is the unit's own record (article 30), not data about a
+-- person. Not public: every route reading them is `superadmin`
+-- (Core\Http\Controller\PrivacyRegisterController).
+
+-- The unit's complement to ONE declared processing, named by the module id
+-- and the declaration's stable key (`core` / `member_records`). One row per
+-- processing; a complement emptied of every field is deleted. A row whose
+-- module was disabled or whose key disappeared stays, unread, and comes
+-- back with them. Empty fields are NULL.
+CREATE TABLE IF NOT EXISTS privacy_register_complements (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    module_id VARCHAR(64) NOT NULL,
+    processing_key VARCHAR(64) NOT NULL,
+    data_categories_encrypted BLOB NULL,
+    recipients_encrypted BLOB NULL,
+    transfers_encrypted BLOB NULL,
+    retention_encrypted BLOB NULL,
+    notes_encrypted BLOB NULL,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL,
+    UNIQUE KEY uq_privacy_register_complements_processing (module_id, processing_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- A processing the unit performs outside the site: a shared drive, a paper
+-- file, an external service. `legal_basis` is a Core\Privacy\LegalBasis
+-- value — a closed vocabulary, not a text anybody typed, hence in clear.
+-- The name and the purpose are required; the other fields are NULL when
+-- empty.
+CREATE TABLE IF NOT EXISTS privacy_register_processings (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    name_encrypted BLOB NOT NULL,
+    purpose_encrypted BLOB NOT NULL,
+    legal_basis VARCHAR(30) NOT NULL,
+    data_subjects_encrypted BLOB NULL,
+    data_categories_encrypted BLOB NULL,
+    medium_encrypted BLOB NULL,
+    recipients_encrypted BLOB NULL,
+    transfers_encrypted BLOB NULL,
+    retention_encrypted BLOB NULL,
+    security_encrypted BLOB NULL,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

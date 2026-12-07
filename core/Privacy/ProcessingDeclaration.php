@@ -24,6 +24,12 @@ namespace Core\Privacy;
  */
 final class ProcessingDeclaration
 {
+    /**
+     * The longest key: `privacy_register_complements.processing_key` is a
+     * VARCHAR(64), and a longer key could never carry a complement.
+     */
+    public const KEY_MAX_LENGTH = 64;
+
     /** @var list<DataSubjectCategory> */
     public readonly array $dataSubjects;
 
@@ -38,8 +44,9 @@ final class ProcessingDeclaration
 
     /**
      * @param string $key a stable English identifier, unique within its
-     *        module (`member_records`) — what the register (IT-08) hangs a
-     *        unit's additions on, so it never changes once shipped
+     *        module (`member_records`), of at most {@see KEY_MAX_LENGTH}
+     *        characters — what the register (IT-08) hangs a unit's additions
+     *        on, so it never changes once shipped
      * @param string $name what the processing is called, in French
      * @param string $purpose why, in French
      * @param list<DataSubjectCategory> $dataSubjects whose data, at least one
@@ -64,6 +71,13 @@ final class ProcessingDeclaration
     ) {
         if (preg_match('/^[a-z][a-z0-9_]*$/', $key) !== 1) {
             throw new \InvalidArgumentException('A processing key is a snake_case identifier: ' . $key);
+        }
+        if (strlen($key) > self::KEY_MAX_LENGTH) {
+            throw new \InvalidArgumentException(sprintf(
+                'A processing key is at most %d characters long: %s',
+                self::KEY_MAX_LENGTH,
+                $key
+            ));
         }
         foreach (['name' => $name, 'purpose' => $purpose, 'source' => $source] as $field => $value) {
             if (trim($value) === '') {

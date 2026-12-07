@@ -213,7 +213,7 @@ class SqlParserTest extends TestCase
         $schemaPath = dirname(__DIR__, 3) . '/schema/core.sql';
         $tables = $this->parser->parseFile($schemaPath);
 
-        $this->assertCount(83, $tables);
+        $this->assertCount(85, $tables);
 
         $tableNames = array_map(fn($t) => $t->name, $tables);
         $this->assertContains('sent_email_claims', $tableNames);
@@ -225,6 +225,10 @@ class SqlParserTest extends TestCase
         // which (ARCHITECTURE.md §8.7ter, chantier RGPD IT-06).
         $this->assertContains('privacy_policy_versions', $tableNames);
         $this->assertContains('privacy_policy_acknowledgements', $tableNames);
+        // The unit's additions to the register of processing activities
+        // (ARCHITECTURE.md §8.7ter, chantier RGPD IT-08).
+        $this->assertContains('privacy_register_complements', $tableNames);
+        $this->assertContains('privacy_register_processings', $tableNames);
         // A staff member's totem in one section for one year (#722).
         $this->assertContains('member_section_totems', $tableNames);
         // Where a mailing run actually landed (ARCHITECTURE.md §8.106).

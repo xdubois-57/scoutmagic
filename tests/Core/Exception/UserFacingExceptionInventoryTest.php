@@ -64,6 +64,7 @@ final class UserFacingExceptionInventoryTest extends TestCase
         \Core\Member\SectionException::class,
         \Core\Module\ModuleRefusalException::class,
         \Core\Page\TextPageException::class,
+        \Core\Privacy\Register\RegisterInputException::class,
         \Core\Security\SsrfValidationException::class,
         \Core\Geo\GeoPointException::class,
         \Core\Security\SuperAdminException::class,

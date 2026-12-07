@@ -1,0 +1,290 @@
+{% extends "base.html.twig" %}
+
+{#
+  Configuration › RGPD › Registre (chantier RGPD #1672, IT-08) — the
+  register of processing activities. What the site declares is shown
+  read-only, module by module: the unit completes a declaration, it never
+  corrects one. Below, the processings the unit performs outside the site.
+  Every text the unit typed is escaped, and shown with its line breaks.
+#}
+
+{% block title %}Registre des activités de traitement — {{ site_name }}{% endblock %}
+
+{% block content %}
+{% include 'partials/page_header.html.twig' with { title: 'Configuration RGPD' } only %}
+
+{% include 'config/rgpd/_nav.html.twig' %}
+
+<p>
+    Le registre des activités de traitement décrit, pour un usage interne, tout ce que l'unité fait de données
+    personnelles. Le site y inscrit lui-même ce qu'il traite, module actif par module actif ; l'unité le complète
+    et y ajoute ce qu'elle fait en dehors du site. Il n'est pas public.
+</p>
+
+<div class="d-flex flex-wrap gap-2 mb-4" id="rgpd-register-exports">
+    <a href="/config/rgpd/registre/excel" class="btn btn-sm btn-primary" download>
+        <i class="bi bi-file-earmark-spreadsheet me-1"></i>Exporter en Excel
+    </a>
+    <a href="/config/rgpd/registre/pdf" class="btn btn-sm btn-outline-primary" download>
+        <i class="bi bi-file-earmark-pdf me-1"></i>Photographie en PDF
+    </a>
+</div>
+<p class="small text-body-secondary">
+    Le registre tenu ici fait foi. Le PDF en est une photographie datée, utile pour un classeur ou une archive ;
+    il n'est pas mis à jour.
+</p>
+
+{% if refused and not refused.in_form %}
+<div class="alert alert-danger rgpd-register-refused" role="alert">{{ refused.error }}</div>
+{# No form can take the text back: it is shown once, read-only, so that it can be copied. #}
+{% set typed = refused.values|filter(value => value|trim != '') %}
+{% if refused.form == 'complement' and typed is not empty %}
+<div class="card mb-4" id="rgpd-register-typed-text">
+    <div class="card-body">
+        <h2 class="h6 mb-2">Ce que vous aviez saisi</h2>
+        <p class="small text-body-secondary">
+            Rien n'a été enregistré. Copiez ce texte si vous voulez le garder : il disparaît dès que vous quittez
+            cette page.
+        </p>
+        <dl class="mb-0">
+            {% for key, label in complement_fields %}
+                {% if typed[key] is defined %}
+                    <dt>{{ label }}</dt>
+                    <dd>{{ typed[key]|nl2br }}</dd>
+                {% endif %}
+            {% endfor %}
+        </dl>
+    </div>
+</div>
+{% endif %}
+{% endif %}
+
+{% if not register.isComplete %}
+<div class="alert alert-danger" role="alert" id="rgpd-register-incomplete">
+    <i class="bi bi-x-octagon-fill me-2"></i>
+    <strong>Le registre est incomplet.</strong> Ces modules n'ont pas pu dire ce qu'ils traitent :
+    <ul class="mb-0 mt-2">
+        {% for failure in register.failures %}
+            <li>{{ failure.moduleName }} — {{ failure.message }}</li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+
+<div class="card mb-4" id="rgpd-register-controller">
+    <div class="card-body">
+        <h2 class="h6 mb-3">Responsable du traitement</h2>
+        <dl class="row mb-0">
+            <dt class="col-sm-4">Responsable</dt>
+            <dd class="col-sm-8">{{ register.controller }}</dd>
+            <dt class="col-sm-4">Adresse de contact</dt>
+            <dd class="col-sm-8">{{ register.contactAddress ?: 'Non renseignée' }}</dd>
+            <dt class="col-sm-4">Délégué à la protection des données</dt>
+            <dd class="col-sm-8 mb-0">
+                {{ register.dpoContact ?: 'Aucun désigné' }}
+                <span class="small text-body-secondary">— se règle dans <a href="/config/rgpd">Politique</a>.</span>
+            </dd>
+        </dl>
+    </div>
+</div>
+
+<h2 class="h5 mt-4">Traitements déclarés par le site</h2>
+<p class="text-body-secondary">
+    {{ register.declaredCount }} traitement(s), décrits par le site lui-même à partir de ce qu'il fait réellement.
+    Ces descriptions ne se modifient pas ; « Compléter » ajoute ce que l'unité fait de plus : une copie papier,
+    un autre destinataire, une précision.
+</p>
+
+{% for module in register.modules %}
+<section class="mb-4" aria-labelledby="rgpd-register-module-{{ module.moduleId }}">
+    <h3 class="h6 mt-3 d-flex flex-wrap align-items-baseline gap-2" id="rgpd-register-module-{{ module.moduleId }}">
+        {{ module.moduleName }}
+        {% if module.documentUrl %}
+            <a href="{{ module.documentUrl }}" class="small fw-normal" target="_blank" rel="noopener">Documentation détaillée</a>
+        {% endif %}
+    </h3>
+    {% for processing in module.processings %}
+        {% set declaration = processing.declaration %}
+        {% set field_prefix = 'complement-' ~ processing.moduleId ~ '-' ~ declaration.key %}
+        {# A refused save of this complement: its form opens again on what was typed. #}
+        {% set reopened = refused and refused.form == 'complement' and refused.reference == processing.reference %}
+        <div class="card mb-3 rgpd-register-processing" id="registre-{{ processing.moduleId }}-{{ declaration.key }}">
+            <div class="card-body">
+                <h4 class="h6">{{ declaration.name }}</h4>
+                <dl class="row small mb-0">
+                    <dt class="col-sm-3">Finalité</dt>
+                    <dd class="col-sm-9">{{ declaration.purpose }}</dd>
+                    <dt class="col-sm-3">Personnes concernées</dt>
+                    <dd class="col-sm-9">{% for subject in declaration.dataSubjects %}{{ subject.label }}{% if not loop.last %} ; {% endif %}{% endfor %}</dd>
+                    <dt class="col-sm-3">Données traitées</dt>
+                    <dd class="col-sm-9">{{ declaration.dataCategories|join(' ; ') }}</dd>
+                    <dt class="col-sm-3">Source</dt>
+                    <dd class="col-sm-9">{{ declaration.source }}</dd>
+                    <dt class="col-sm-3">Base légale</dt>
+                    <dd class="col-sm-9">
+                        {% for basis in declaration.legalBases %}{{ basis.label }} ({{ basis.article }}){% if not loop.last %} ; {% endif %}{% endfor %}
+                        {% if declaration.legalBasisNote %}<br><span class="text-body-secondary">{{ declaration.legalBasisNote }}</span>{% endif %}
+                    </dd>
+                    <dt class="col-sm-3">Destinataires</dt>
+                    <dd class="col-sm-9">{{ declaration.recipients|join(' ; ') }}</dd>
+                    <dt class="col-sm-3">Conservation</dt>
+                    <dd class="col-sm-9 mb-0">
+                        {{ processing.retention }}
+                        {% if declaration.retention.enforced %}
+                            <span class="badge text-bg-success">Appliquée par le site</span>
+                        {% else %}
+                            <span class="badge text-bg-secondary">Non appliquée automatiquement</span>
+                        {% endif %}
+                    </dd>
+                </dl>
+
+                {% if processing.complement %}
+                <div class="border-top mt-3 pt-2 rgpd-register-complement">
+                    <h5 class="small fw-semibold mb-2">Complément de l'unité</h5>
+                    <dl class="row small mb-0">
+                        {% for key, label in complement_fields %}
+                            {% if processing.complement.values[key] != '' %}
+                                <dt class="col-sm-3">{{ label }}</dt>
+                                <dd class="col-sm-9">{{ processing.complement.values[key]|nl2br }}</dd>
+                            {% endif %}
+                        {% endfor %}
+                    </dl>
+                </div>
+                {% endif %}
+
+                <details class="mt-2"{% if reopened %} open{% endif %}>
+                    <summary>{{ processing.complement ? 'Modifier le complément' : 'Compléter' }}</summary>
+                    <form method="post" action="/config/rgpd/registre/complement" class="mt-2">
+                        {{ csrf_field()|raw }}
+                        <input type="hidden" name="processing" value="{{ processing.reference }}">
+                        {% if reopened %}
+                            <div class="alert alert-danger rgpd-register-refused" role="alert">{{ refused.error }}</div>
+                        {% endif %}
+                        {% for key, label in complement_fields %}
+                            {% include 'partials/form_field.html.twig' with {
+                                field_id: field_prefix ~ '-' ~ key,
+                                field_name: key,
+                                label: label,
+                                type: 'textarea',
+                                rows: 2,
+                                value: reopened ? refused.values[key] : (processing.complement ? processing.complement.values[key] : ''),
+                                maxlength: text_max_length,
+                                autofocus: reopened and loop.first,
+                                size: 'sm',
+                            } only %}
+                        {% endfor %}
+                        <p class="form-text">Videz tous les champs pour retirer le complément.</p>
+                        <button type="submit" class="btn btn-sm btn-primary">Enregistrer le complément</button>
+                    </form>
+                </details>
+            </div>
+        </div>
+    {% endfor %}
+</section>
+{% endfor %}
+
+<h2 class="h5 mt-5" id="rgpd-register-unit">Traitements propres à l'unité</h2>
+<p class="text-body-secondary">
+    Ce que l'unité fait en dehors du site : un dossier partagé, un fichier papier, un service extérieur.
+    Ce que vous écrivez ici est chiffré et n'est jamais recopié dans le journal ; évitez malgré tout d'y nommer
+    quelqu'un sans nécessité.
+</p>
+
+{% if register.unitProcessings is empty %}
+    {% include 'partials/empty_state.html.twig' with {
+        message: 'Aucun traitement propre à l\'unité. Ajoutez le premier ci-dessous.',
+        compact: true,
+    } only %}
+{% endif %}
+
+{% for processing in register.unitProcessings %}
+    {% set field_prefix = 'unit-processing-' ~ processing.id %}
+    {% set reopened = refused and refused.form == 'processing' and refused.id == processing.id %}
+    <div class="card mb-3 rgpd-register-unit-processing" id="registre-unite-{{ processing.id }}">
+        <div class="card-body">
+            <h3 class="h6">{{ processing.name }}</h3>
+            <dl class="row small mb-0">
+                {% for key, label in processing_fields %}
+                    {% if key != 'name' and processing.values[key] != '' %}
+                        <dt class="col-sm-3">{{ label }}</dt>
+                        <dd class="col-sm-9">{{ processing.values[key]|nl2br }}</dd>
+                    {% endif %}
+                    {% if key == 'purpose' %}
+                        <dt class="col-sm-3">Base légale</dt>
+                        <dd class="col-sm-9">{{ processing.legalBasis ? processing.legalBasis.label ~ ' (' ~ processing.legalBasis.article ~ ')' : 'Inconnue' }}</dd>
+                    {% endif %}
+                {% endfor %}
+            </dl>
+
+            <details class="mt-2"{% if reopened %} open{% endif %}>
+                <summary>Modifier</summary>
+                {% include 'config/rgpd/_register_processing_form.html.twig' with {
+                    processing: processing,
+                    refused: reopened ? refused : null,
+                    field_prefix: field_prefix,
+                    processing_fields: processing_fields,
+                    required_fields: required_fields,
+                    legal_bases: legal_bases,
+                    name_max_length: name_max_length,
+                    text_max_length: text_max_length,
+                    submit_label: 'Enregistrer le traitement',
+                } only %}
+            </details>
+            <form method="post" action="/config/rgpd/registre/traitement/supprimer" class="mt-2"
+                  data-confirm="Supprimer ce traitement du registre ? Son contenu sera perdu."
+                  data-confirm-label="Supprimer">
+                {{ csrf_field()|raw }}
+                <input type="hidden" name="id" value="{{ processing.id }}">
+                <button type="submit" class="btn btn-sm btn-outline-danger">
+                    <i class="bi bi-trash me-1"></i>Supprimer
+                </button>
+            </form>
+        </div>
+    </div>
+{% endfor %}
+
+{% set reopened = refused and refused.form == 'processing' and refused.id is null %}
+<details class="card mb-4" id="rgpd-register-add"{% if register.unitProcessings is empty or reopened %} open{% endif %}>
+    <summary class="card-header">Ajouter un traitement</summary>
+    <div class="card-body">
+        {% include 'config/rgpd/_register_processing_form.html.twig' with {
+            processing: null,
+            refused: reopened ? refused : null,
+            field_prefix: 'unit-processing-new',
+            processing_fields: processing_fields,
+            required_fields: required_fields,
+            legal_bases: legal_bases,
+            name_max_length: name_max_length,
+            text_max_length: text_max_length,
+            submit_label: 'Ajouter au registre',
+        } only %}
+    </div>
+</details>
+
+{% if register.subProcessors is not empty %}
+<h2 class="h5 mt-5">Prestataires du site</h2>
+<p class="text-body-secondary">
+    Les prestataires techniques que la configuration du site engage aujourd'hui, tels que la politique les nomme.
+</p>
+<div class="table-responsive mb-4">
+    <table class="table table-sm align-middle" id="rgpd-register-processors">
+        <thead>
+            <tr>
+                <th scope="col">Prestataire</th>
+                <th scope="col">Utilisation</th>
+                <th scope="col">Transfert hors de l'Espace économique européen</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for processor in register.subProcessors %}
+            <tr>
+                <td>{{ processor.name }}{% if processor.details %}<br><span class="small text-body-secondary">{{ processor.details }}</span>{% endif %}</td>
+                <td>{{ processor.purpose }}</td>
+                <td>{{ processor.transfersOutsideEea ? 'Possible' : 'Non' }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+{% endblock %}

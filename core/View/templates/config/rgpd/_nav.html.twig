@@ -8,15 +8,18 @@
   modules/finance/views/_nav.html.twig and the « Courrier sortant » rail use
   it (design.md §7.6).
 
-  One entry for now, « Politique », and on purpose: a tab is added with the
-  iteration that delivers its page — « Registre » at IT-08, « Demandes » at
-  IT-10 —, never before, since a tab pointing at a page that does not exist
-  yet is a 404 one click away. Every page of the rail is `superadmin`.
+  A tab is added with the iteration that delivers its page — « Politique »
+  at IT-07, « Registre » at IT-08, « Demandes » at IT-10 —, never before,
+  since a tab pointing at a page that does not exist yet is a 404 one click
+  away. Every page of the rail is `superadmin`. The rail picks the longest
+  matching address, so /config/rgpd/registre selects « Registre », never
+  also « Politique ».
 #}
 {% include 'partials/page_picker.html.twig' with {
     picker_id: 'rgpd-page-picker',
     pages: [
         {'url': '/config/rgpd', 'label': 'Politique'},
+        {'url': '/config/rgpd/registre', 'label': 'Registre'},
     ],
     current_path: current_path,
     match_prefix: true,

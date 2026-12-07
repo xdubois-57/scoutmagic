@@ -11,6 +11,7 @@ namespace Core\Export;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 /**
@@ -79,7 +80,31 @@ final class TabularSpreadsheet
     public static function buildSpreadsheet(array $headers, array $rows, string $sheetTitle): Spreadsheet
     {
         $spreadsheet = new Spreadsheet();
-        $sheet = $spreadsheet->getActiveSheet();
+        self::fill($spreadsheet->getActiveSheet(), $headers, $rows, $sheetTitle);
+
+        return $spreadsheet;
+    }
+
+    /**
+     * One more sheet after the last, filled by the same rules — every cell
+     * an explicit string. For a workbook that is several tables of one
+     * subject (the RGPD register: its controller, its processings, its
+     * sub-processors), rather than a second, hand-rolled writer.
+     *
+     * @param array<int, string> $headers
+     * @param array<int, array<int, string|null>> $rows
+     */
+    public static function addSheet(Spreadsheet $spreadsheet, array $headers, array $rows, string $sheetTitle): void
+    {
+        self::fill($spreadsheet->createSheet(), $headers, $rows, $sheetTitle);
+    }
+
+    /**
+     * @param array<int, string> $headers
+     * @param array<int, array<int, string|null>> $rows
+     */
+    private static function fill(Worksheet $sheet, array $headers, array $rows, string $sheetTitle): void
+    {
         $sheet->setTitle(self::sanitizeSheetTitle($sheetTitle));
 
         foreach ($headers as $index => $header) {
@@ -105,8 +130,6 @@ final class TabularSpreadsheet
             }
         }
         $sheet->freezePane('A2');
-
-        return $spreadsheet;
     }
 
     /**
