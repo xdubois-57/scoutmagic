@@ -1,0 +1,213 @@
+{% extends "base.html.twig" %}
+
+{#
+  Configuration › RGPD › Demandes › one request › Copie des données
+  (chantier RGPD #1672, IT-11): the review of what the site holds on the
+  person, the preparation of the encrypted copy, its state while the
+  background task writes it, its single download and its deletion.
+
+  Every checkbox posts a position (`module.block`, `module.block.line`,
+  `module.file`) and the form carries the fingerprint of the data this page
+  showed: the review is applied only to the same data, so a position never
+  lands on another line, and the copy it makes is what the archive holds.
+  The password is rendered only in the answer to the POST that prepared
+  the copy; the status script then opens this page by its address
+  (data-page-url), never by reloading that answer.
+#}
+
+{% block title %}Copie des données — {{ site_name }}{% endblock %}
+
+{% block content %}
+{% include 'partials/page_header.html.twig' with { title: 'Configuration RGPD' } only %}
+
+{% include 'config/rgpd/_nav.html.twig' %}
+
+
+<h2 class="h5 mb-3">Copie des données — {{ privacy_request.subjectLabel ?: 'Demande n° ' ~ privacy_request.id }}</h2>
+
+{% if error %}
+    <div class="alert alert-danger" role="alert" id="rgpd-copy-error">{{ error }}</div>
+{% endif %}
+
+{% if password %}
+<div class="alert alert-warning" role="status" id="rgpd-copy-password">
+    <p class="mb-2"><strong>Mot de passe de l'archive :</strong></p>
+    <p class="mb-2"><code class="fs-5 user-select-all" id="rgpd-copy-password-value">{{ password }}</code></p>
+    <p class="mb-0">
+        Notez-le maintenant : il n'est affiché qu'une fois, et le site ne le garde pas une fois l'archive écrite.
+        Transmettez-le à la personne par un autre canal que l'archive (par exemple par téléphone ou par SMS si
+        l'archive part par e-mail).
+    </p>
+</div>
+{% endif %}
+
+{% if not allowed %}
+    <div class="alert alert-info" role="status" id="rgpd-copy-not-allowed">
+        {% if not privacy_request.isOpen %}
+            Cette demande est clôturée : sa copie des données n'est plus disponible.
+        {% else %}
+            Une copie des données ne se prépare que pour une demande d'accès ou de portabilité.
+        {% endif %}
+    </div>
+{% elseif not encryption_supported %}
+    <div class="alert alert-danger" role="alert" id="rgpd-copy-no-encryption">
+        Ce serveur ne sait pas chiffrer une archive ZIP (sa bibliothèque libzip n'a pas le chiffrement AES) : la copie
+        des données ne peut pas être préparée, et elle n'est jamais produite sans chiffrement. Demandez à l'hébergeur
+        d'activer le chiffrement des archives ZIP.
+    </div>
+{% endif %}
+
+{% if export %}
+<div class="card mb-4" id="rgpd-copy-current">
+    <div class="card-body">
+        <h3 class="h6 mb-3">Copie préparée</h3>
+        <p class="mb-2" id="rgpd-copy-status"
+           data-status-url="/config/rgpd/demandes/{{ privacy_request.id }}/copie/etat"
+           data-page-url="/config/rgpd/demandes/{{ privacy_request.id }}/copie"
+           data-under-way="{{ export_status.under_way ? '1' : '0' }}">
+            État : <strong id="rgpd-copy-status-label">{{ export_status.label }}</strong>
+            {% if export_status.under_way %}
+                <span class="spinner-border spinner-border-sm ms-2" aria-hidden="true"></span>
+                <span class="d-block small text-body-secondary mt-1">
+                    La copie est préparée en arrière-plan : cette page se met à jour toute seule. Si rien ne change
+                    après quelques minutes, rechargez-la.
+                </span>
+            {% endif %}
+        </p>
+        {% if export_status.failure %}
+            <div class="alert alert-danger" role="alert" id="rgpd-copy-failure">{{ export_status.failure }}</div>
+        {% endif %}
+        <p class="small text-body-secondary">
+            Demandée le {{ export.createdAt|french_date }} à {{ export.createdAt|time_fr }}.
+            {% if not export.downloadedAt %}
+                Supprimée automatiquement le {{ export.expiresAt|french_date }} à {{ export.expiresAt|time_fr }} si
+                elle n'est pas téléchargée.
+            {% else %}
+                Téléchargée le {{ export.downloadedAt|french_date }} à {{ export.downloadedAt|time_fr }} : le fichier
+                n'est plus sur le serveur.
+            {% endif %}
+        </p>
+        <div class="d-flex flex-wrap gap-2">
+            {% if downloadable %}
+                <form method="post" action="/config/rgpd/demandes/{{ privacy_request.id }}/copie/telecharger">
+                    {{ csrf_field()|raw }}
+                    <button type="submit" class="btn btn-primary" id="rgpd-copy-download">
+                        <i class="bi bi-download me-1" aria-hidden="true"></i>Télécharger l'archive chiffrée (une seule fois)
+                    </button>
+                </form>
+            {% elseif export_status.status == 'ready' %}
+                <p class="small mb-0">Seul le compte qui a préparé cette copie peut la télécharger.</p>
+            {% endif %}
+            <form method="post" action="/config/rgpd/demandes/{{ privacy_request.id }}/copie/supprimer"
+                  data-confirm="Supprimer cette copie ? Son archive est effacée du serveur et son mot de passe ne sert plus à rien.">
+                {{ csrf_field()|raw }}
+                <button type="submit" class="btn btn-outline-danger" id="rgpd-copy-discard">Supprimer cette copie</button>
+            </form>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{% if review and not (export and export_status.under_way) and encryption_supported %}
+<form method="post" action="/config/rgpd/demandes/{{ privacy_request.id }}/copie" id="rgpd-copy-review">
+    {{ csrf_field()|raw }}
+    <input type="hidden" name="fingerprint" value="{{ fingerprint }}">
+
+    <div class="alert alert-info" role="status">
+        <p class="mb-2">
+            Relisez chaque rubrique avant de préparer la copie. Écartez ce qui concerne seulement une autre personne
+            — par exemple un enfant, si la demande vient d'un parent pour lui-même : les données d'un enfant ne se
+            donnent qu'à une demande faite pour cet enfant —, et masquez les passages qui nomment un tiers.
+        </p>
+        <p class="mb-0">
+            Les notes écrites par le Staff d'unité sur la fiche font partie de la copie, sauf si vous les écartez.
+        </p>
+    </div>
+
+    {% if review.failures is not empty %}
+        <div class="alert alert-warning" role="alert" id="rgpd-copy-failures">
+            <p class="mb-2">Une partie du site n'a pas pu répondre : la copie le dira, et ces données seront à transmettre séparément.</p>
+            <ul class="mb-0">
+                {% for failure in review.failures %}
+                    <li><strong>{{ failure.name }}</strong> : {{ failure.message }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    {% if review.modules is empty %}
+        {% include 'partials/empty_state.html.twig' with { message: 'Le site ne détient aucune donnée sur cette personne.', compact: true } only %}
+    {% endif %}
+
+    {% for module in review.modules %}
+        <div class="card mb-3 rgpd-copy-module">
+            <div class="card-body">
+                <h3 class="h6 mb-3">{{ module.name }}</h3>
+                {% for block in module.blocks %}
+                    <fieldset class="border rounded p-3 mb-3">
+                        <legend class="h6 float-none w-auto px-1 mb-1">{{ block.title }}</legend>
+                        {% if block.note %}<p class="small text-body-secondary">{{ block.note }}</p>{% endif %}
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="checkbox" name="discard_block[]" value="{{ block.position }}" id="discard-block-{{ block.position|replace({'.': '-'}) }}">
+                            <label class="form-check-label" for="discard-block-{{ block.position|replace({'.': '-'}) }}">Écarter toute cette rubrique de la copie</label>
+                        </div>
+                        {% for record in block.records %}
+                            <div class="table-responsive">
+                                <table class="table table-sm mb-1">
+                                    <tbody>
+                                        {% for label, value in record.values %}
+                                            <tr><th scope="row" class="w-25 fw-normal text-body-secondary">{{ label }}</th><td>{{ value is same as(null) or value == '' ? '—' : value|nl2br }}</td></tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class="form-check mb-3">
+                                <input class="form-check-input" type="checkbox" name="discard_record[]" value="{{ record.position }}" id="discard-record-{{ record.position|replace({'.': '-'}) }}">
+                                <label class="form-check-label small" for="discard-record-{{ record.position|replace({'.': '-'}) }}">Écarter cette ligne</label>
+                            </div>
+                        {% endfor %}
+                    </fieldset>
+                {% endfor %}
+                {% if module.files is not empty %}
+                    <p class="mb-1"><strong>Fichiers</strong></p>
+                    <ul class="list-unstyled mb-0">
+                        {% for file in module.files %}
+                            <li class="form-check">
+                                <input class="form-check-input" type="checkbox" name="discard_file[]" value="{{ file.position }}" id="discard-file-{{ file.position|replace({'.': '-'}) }}">
+                                <label class="form-check-label" for="discard-file-{{ file.position|replace({'.': '-'}) }}">{{ file.label }} — écarter ce fichier</label>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% endif %}
+            </div>
+        </div>
+    {% endfor %}
+
+    {% include 'partials/form_field.html.twig' with {
+        field_id: 'rgpd-copy-masks',
+        field_name: 'masks',
+        label: 'Passages à masquer',
+        type: 'textarea',
+        rows: 4,
+        value: '',
+        help: 'Un passage par ligne (le nom d\'un tiers, une phrase qui le concerne), de ' ~ mask_min ~ ' à ' ~ mask_max ~ ' caractères, ' ~ max_masks ~ ' au plus. Partout où il apparaît dans la copie, majuscules ou non, il est remplacé par « ' ~ mask ~ ' ». Un fichier ne se masque pas : écartez-le.',
+    } only %}
+
+    <p class="small text-body-secondary">
+        La copie est une archive ZIP chiffrée : un document lisible, les mêmes données dans un fichier JSON, et les
+        fichiers gardés. Elle est préparée en arrière-plan, se télécharge une seule fois, et est supprimée du serveur
+        {{ lifetime_hours }} heures après sa préparation au plus tard, ou dès la clôture de la demande.
+        {% if export %}Préparer une nouvelle copie supprime celle qui existe.{% endif %}
+    </p>
+    <button type="submit" class="btn btn-primary" id="rgpd-copy-prepare">Préparer la copie chiffrée</button>
+</form>
+{% elseif allowed and encryption_supported and not subject_found and not password and not (export and export_status.under_way) %}
+    <div class="alert alert-warning" role="status" id="rgpd-copy-subject-gone">
+        La fiche ou le compte que cette demande désigne n'existe plus : aucune copie ne peut être préparée.
+    </div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ asset('/assets/js/privacy-export-status.js') }}" defer></script>
+{% endblock %}

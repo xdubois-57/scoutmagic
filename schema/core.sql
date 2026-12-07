@@ -2974,3 +2974,50 @@ CREATE TABLE IF NOT EXISTS privacy_request_notes (
     CONSTRAINT fk_privacy_request_notes_request FOREIGN KEY (request_id)
         REFERENCES privacy_requests(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- The copy of a person's data prepared from an access or portability
+-- request (chantier RGPD #1672, IT-11): one at a time per request, built by
+-- the background task `core`/`privacy_export_build`
+-- (Core\Privacy\Request\Copy\Task\BuildPrivacyExportHandler) into an
+-- AES-256 encrypted ZIP under `storage/temp/privacy-exports/` — never under
+-- `public/`, never in a backup (`temp` is not archived) — and served once,
+-- through PHP, to the superadmin who asked for it.
+--
+-- No personal data in clear. `copy_encrypted` holds the copy as the
+-- superadmin reviewed it — the data the page showed, with what they left
+-- out removed and the passages they masked replaced — so the archive holds
+-- exactly that, whatever arrived since (a notification, a login);
+-- `password_encrypted` the archive's password, shown once on the page that
+-- asked for it. Both are encrypted (contexts `privacy_exports.copy` and
+-- `privacy_exports.password`) and emptied the moment the archive is built or
+-- fails. `content_fingerprint` is the SHA-256 of the data the review page
+-- showed, checked when the review is posted: a review is never applied to
+-- data it was not made on. The archive's file name is random and never
+-- derived from the request.
+--
+-- A row lives `expires_at` at most (Core\Privacy\Request\Copy\PrivacyExport::
+-- LIFETIME_HOURS after its creation): the task `core`/`privacy_export_purge`
+-- deletes it with its archive then, the retention purge does it again every
+-- day, closing the request deletes it, and so does erasing the request
+-- (cascade). A download marks it `downloaded` and deletes the archive.
+CREATE TABLE IF NOT EXISTS privacy_exports (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    request_id INT UNSIGNED NOT NULL,
+    status VARCHAR(12) NOT NULL,
+    requested_by_user_account_id INT UNSIGNED NULL,
+    content_fingerprint CHAR(64) NOT NULL,
+    copy_encrypted MEDIUMBLOB NULL,
+    password_encrypted BLOB NULL,
+    archive_name VARCHAR(64) NULL,
+    failure VARCHAR(32) NULL,
+    created_at DATETIME NOT NULL,
+    finished_at DATETIME NULL,
+    downloaded_at DATETIME NULL,
+    expires_at DATETIME NOT NULL,
+    UNIQUE KEY uq_privacy_exports_request (request_id),
+    KEY idx_privacy_exports_expires (expires_at),
+    CONSTRAINT fk_privacy_exports_request FOREIGN KEY (request_id)
+        REFERENCES privacy_requests(id) ON DELETE CASCADE,
+    CONSTRAINT fk_privacy_exports_account FOREIGN KEY (requested_by_user_account_id)
+        REFERENCES user_accounts(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

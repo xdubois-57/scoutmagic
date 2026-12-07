@@ -21,6 +21,7 @@ use Core\Privacy\Request\PrivacyRequestService;
 use Core\Privacy\Request\PrivacyRequestStaleException;
 use Core\Privacy\Request\PrivacyRequestStatus;
 use Core\Privacy\Request\PrivacyRequestSubjectKind;
+use Core\Privacy\Request\PrivacyRequestSubjects;
 use Core\Privacy\Request\PrivacyRequestType;
 use Core\Security\AuthSession;
 use Core\Service\IntegerInput;
@@ -33,8 +34,10 @@ use Twig\Environment;
  * followed here. Every route is `superadmin`, like the rest of
  * Configuration › RGPD: a request names a person.
  *
- * A request is tracked, never executed: no copy, no erasure (IT-11), and a
- * rectification is made in the existing screens and in Desk. The journal
+ * A request is tracked here; its copy of the data and its erasure have
+ * their own pages (IT-11: PrivacyRequestCopyController,
+ * PrivacyRequestErasureController), and a rectification is made in the
+ * existing screens and in Desk. The journal
  * names the request, its type and its status — never the person, the
  * requester, the content or a note (roadmap IT-10, « Journal »).
  *
@@ -288,6 +291,8 @@ class PrivacyRequestController extends AbstractController
             'requester_max_length' => PrivacyRequestService::REQUESTER_MAX_LENGTH,
             'text_max_length' => PrivacyRequestService::TEXT_MAX_LENGTH,
             'extension_months' => PrivacyRequestDeadline::EXTENSION_MONTHS,
+            'allows_copy' => PrivacyRequestSubjects::allowsCopy($privacyRequest),
+            'allows_erasure' => PrivacyRequestSubjects::allowsErasure($privacyRequest),
         ]);
     }
 

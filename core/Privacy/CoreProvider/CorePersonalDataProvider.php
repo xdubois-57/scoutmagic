@@ -28,8 +28,8 @@ use Core\Scheduler\TaskContext;
 
 /**
  * The core's own answer to the RGPD contract (roadmap IT-02): members,
- * their years, addresses, functions, e-mail addresses, notes (their dates,
- * never their text: {@see notesBlock()}), photos and
+ * their years, addresses, functions, e-mail addresses, the staff's notes
+ * (text and dates, for the review of IT-11: {@see notesBlock()}), photos and
  * private documents, notifications, accounts, and what an address leaves in
  * the sign-in and mail tables (docs/privacy/inventory.md, section 2).
  *
@@ -195,7 +195,7 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                 'Confirmée le' => $row['confirmed_at'],
                 'Ajoutée le' => $row['created_at'],
             ], $this->repository->memberEmails($members))),
-            self::notesBlock($this->repository->memberNoteDates($members)),
+            self::notesBlock($this->repository->memberNotes($members)),
             new PersonalDataBlock('Notifications', array_map(static fn(array $row): array => [
                 'Titre' => $row['title'],
                 'Texte' => $row['body'],
@@ -577,18 +577,21 @@ final class CorePersonalDataProvider implements PersonalDataProvider
     }
 
     /**
-     * The staff's notes, said to exist without their text: SECURITY.md keeps
-     * the body out of any copy, and whether it is communicated on an access
-     * request is the roadmap's IT-11 to decide (docs/chantiers/CHANTIER-rgpd.md).
+     * The staff's notes, with their text (chantier RGPD, IT-11, « Décidé » :
+     * the internal notes on a member are not excluded by default from an
+     * access request). Never their author. The superadmin who prepares the
+     * copy reviews this block like any other: discards it, a note of it, or
+     * masks a passage that concerns somebody else
+     * (Core\Privacy\Request\Copy\PrivacyExportReview).
      *
-     * @param list<array{created_at: string, updated_at: string|null}> $notes
+     * @param list<array{body: string, created_at: string, updated_at: string|null}> $notes
      */
     private static function notesBlock(array $notes): PersonalDataBlock
     {
         $records = [];
-        foreach ($notes as $index => $note) {
+        foreach ($notes as $note) {
             $records[] = [
-                'Note n°' => $index + 1,
+                'Note' => $note['body'],
                 'Écrite le' => $note['created_at'],
                 'Modifiée le' => $note['updated_at'],
             ];
@@ -597,8 +600,7 @@ final class CorePersonalDataProvider implements PersonalDataProvider
         return new PersonalDataBlock(
             'Notes internes du staff',
             $records,
-            'Nombre de notes : ' . count($notes) . '. Le contenu des notes écrites par le Staff d\'unité n\'est pas '
-                . 'joint à cette copie : sa communication se décide lors de la demande d\'accès.'
+            'Notes écrites par le Staff d\'unité à votre sujet, telles qu\'elles figurent sur votre fiche.'
         );
     }
 
