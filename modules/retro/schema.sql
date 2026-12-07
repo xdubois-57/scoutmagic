@@ -57,20 +57,32 @@ CREATE TABLE retro_boards (
     -- action, so this is explicitly allowed (unlike retro_comments/
     -- retro_votes below).
     created_by INT UNSIGNED NULL,
-    -- When true (default) and close_notify_email is set, Service\
+    -- When true (default) and a closing address is set, Service\
     -- BoardService::close() / Task\AutoCloseHandler emails the visible
-    -- comments + AI summary to that address on closure. close_notify_email
+    -- comments + AI summary to that address on closure. The address
     -- defaults to the creating chief's own address at creation time (form-
     -- layer default, not re-resolved later) but is editable per board and
     -- stays NULL for boards created before this feature existed — a NULL
     -- address never sends regardless of close_notify_enabled.
+    --
+    -- An e-mail address is personal data, so it is a BLOB encrypted under
+    -- the context `retro_boards.close_notify_email` and decrypted only in
+    -- Repository\BoardRepository, with a blind index (purpose
+    -- `retro_board_close_notify_email`, normalised address) for the RGPD
+    -- lookup of « the boards that notify this person ». It used to be a
+    -- clear `close_notify_email VARCHAR(255)`; that column no longer
+    -- appears here, so MigrationRunner leaves it on an upgraded database,
+    -- and Repository\NotifyAddressCarryOver encrypts and empties it (see
+    -- drops.sql for why it is not dropped in the same release).
     close_notify_enabled BOOLEAN NOT NULL DEFAULT TRUE,
-    close_notify_email VARCHAR(255) NULL,
+    close_notify_email_encrypted BLOB NULL,
+    close_notify_email_blind_index CHAR(64) NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     closed_at DATETIME NULL,
     UNIQUE INDEX idx_retro_boards_token (token_blind_index),
     UNIQUE INDEX idx_retro_boards_short_code (short_code),
     INDEX idx_retro_boards_status (status),
+    INDEX idx_retro_boards_notify_email (close_notify_email_blind_index),
     CONSTRAINT fk_retro_boards_created_by FOREIGN KEY (created_by) REFERENCES user_accounts(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

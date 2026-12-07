@@ -78,7 +78,7 @@ class CampsRbacTest extends TestCase
         $stmt->execute([$encryption->encrypt('chief@test.com', 'user_accounts.email'), $encryption->blindIndex('chief@test.com', 'email')]);
         $this->accountId = (int) $this->pdo->lastInsertId();
 
-        $places = new PlaceRepository($this->pdo);
+        $places = new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $camps = new CampRepository($this->pdo, $encryption);
         $this->placeId = $places->create('Domaine de Mozet', 'Rue du Tronquoy 4', '5340', 'Mozet', 'Belgique', null);
         $this->campId = $camps->create(

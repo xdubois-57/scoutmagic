@@ -104,7 +104,7 @@ class CampsChiefController extends AbstractController
         $places = $this->places->search($term, $archived);
         $upcoming = $archived ? [] : $this->camps->findUpcoming($today);
 
-        // The search box filters places in SQL; the upcoming list is
+        // The search box filters places (PlaceRepository::search()); the upcoming list is
         // filtered here against the SAME places, so a search that hides a
         // place never leaves one of its stays visible above it.
         if ($term !== '' && !$archived) {

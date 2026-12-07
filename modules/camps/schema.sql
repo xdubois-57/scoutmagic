@@ -14,11 +14,13 @@
 -- whole value of the module is that a staff in 2035 can read what a staff
 -- in 2026 thought of a field in Vielsalm. Archiving hides it instead.
 --
--- Every column here is in CLEAR, deliberately. A place is not a natural
--- person: its name and address identify a plot of land, they are what the
--- search runs on, and encrypting them would make the module's main screen
--- impossible to build. The people attached to a place — its owner, its
--- caretaker — are camp_contacts, and every one of their fields is a BLOB.
+-- Every column here is in CLEAR but the street address. A place is not a
+-- natural person: its name, postal code and city identify a plot of land
+-- and are what the search runs on in SQL. The street address is another
+-- matter — a camp site is often a farm or a family's garden, and then it
+-- is somebody's home — so it is a BLOB (address_encrypted below). The
+-- people attached to a place — its owner, its caretaker — are
+-- camp_contacts, and every one of their fields is a BLOB.
 CREATE TABLE IF NOT EXISTS camp_places (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(150) NOT NULL,
@@ -27,7 +29,17 @@ CREATE TABLE IF NOT EXISTS camp_places (
     -- address at all, only a point on a map. A module that demanded an
     -- address would be unusable for exactly the places it exists to
     -- remember.
-    address VARCHAR(255) NULL,
+    --
+    -- The street address is encrypted under the context
+    -- `camp_places.address` and decrypted only in Repository\
+    -- PlaceRepository, which also matches it for the search once decrypted.
+    -- No blind index: nothing looks a place up by its exact address. It
+    -- used to be a clear `address VARCHAR(255)`; that column no longer
+    -- appears here, so MigrationRunner leaves it on an upgraded database,
+    -- and PlaceRepository encrypts and empties it on the first read. No
+    -- drops.sql line removes it yet: dropping it in the same release would
+    -- race that carry-over and lose the addresses not carried over.
+    address_encrypted BLOB NULL,
     postal_code VARCHAR(20) NULL,
     city VARCHAR(120) NULL,
     country VARCHAR(80) NULL,

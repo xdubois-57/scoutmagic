@@ -47,7 +47,7 @@ class PlaceSummaryServiceTest extends TestCase
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         CampsTestHelper::createTables($this->pdo);
         $this->encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
-        $this->places = new PlaceRepository($this->pdo);
+        $this->places = new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $this->camps = new CampRepository($this->pdo, $this->encryption);
         $this->reviews = new ReviewRepository($this->pdo);
         $this->placeId = $this->places->create('Domaine de Mozet', null, null, 'Mozet', null, null);

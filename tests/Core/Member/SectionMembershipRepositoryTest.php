@@ -126,6 +126,73 @@ class SectionMembershipRepositoryTest extends TestCase
         self::assertSame($this->sectionA, $periods[0]->sectionId);
     }
 
+    // --- live periods: the discussion groups' membership ---------------
+
+    /**
+     * A LIVE period is still open, or closed on its year's own end date
+     * (the rollover). Closed before that, it is a departure — the member
+     * changed section — and every live-period question leaves it out.
+     */
+    public function testALivePeriodIsOpenOrClosedByTheYearEndNeverBefore(): void
+    {
+        $year = (new ScoutYearService($this->pdo))->ensureYear('2025-2026');
+        $yearEnd = (string) $this->pdo->query('SELECT end_date FROM scout_years WHERE id = ' . $year)->fetchColumn();
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK2')");
+        $rolledOver = (int) $this->pdo->lastInsertId();
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK3')");
+        $leftEarly = (int) $this->pdo->lastInsertId();
+
+        $this->insertPeriod($year, $this->sectionA, '2025-09-01', '2026-01-04');
+        $this->insertPeriod($year, $this->sectionB, '2026-01-05');
+        $this->insertPeriod($year, $this->sectionA, '2025-09-01', $yearEnd, $rolledOver);
+        $this->insertPeriod($year, $this->sectionA, '2025-09-01', '2026-03-01', $leftEarly);
+
+        self::assertFalse($this->repository->hasLivePeriod($this->memberId, $this->sectionA, $year));
+        self::assertTrue($this->repository->hasAnyPeriod($this->memberId, $this->sectionA, $year), 'the history stays');
+        self::assertTrue($this->repository->hasLivePeriod($this->memberId, $this->sectionB, $year));
+        self::assertTrue($this->repository->hasLivePeriod($rolledOver, $this->sectionA, $year));
+        self::assertFalse($this->repository->hasLivePeriod($leftEarly, $this->sectionA, $year));
+
+        self::assertSame(
+            [['section_id' => $this->sectionB, 'scout_year_id' => $year]],
+            $this->repository->findLiveSectionYearsForMember($this->memberId)
+        );
+
+        $forA = $this->repository->findMemberIdsForSections([$this->sectionA], $year);
+        sort($forA);
+        self::assertSame([$rolledOver], $forA);
+        self::assertSame([$this->memberId], $this->repository->findMemberIdsForSections([$this->sectionB], $year));
+
+        $bySection = $this->repository->findMemberIdsBySection([$this->sectionA, $this->sectionB], $year);
+        self::assertSame([$rolledOver], $bySection[$this->sectionA]);
+        self::assertSame([$this->memberId], $bySection[$this->sectionB]);
+    }
+
+    /**
+     * A member who joins on the year's last day and is then closed by the
+     * rollover (at max(year end, start), so on that same day) was in the
+     * section until the end of the year, like any other rolled-over period.
+     * Only a period that started AFTER the year's end — which an ended year
+     * imported again in configuration mode can open — stays closed for good.
+     */
+    public function testAPeriodStartedOnTheYearsLastDayStaysLiveOnceTheRolloverClosesIt(): void
+    {
+        $year = (new ScoutYearService($this->pdo))->ensureYear('2025-2026');
+        $yearEnd = (string) $this->pdo->query('SELECT end_date FROM scout_years WHERE id = ' . $year)->fetchColumn();
+        $dayAfter = (new \DateTimeImmutable($yearEnd))->modify('+1 day')->format('Y-m-d');
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK4')");
+        $lastDay = (int) $this->pdo->lastInsertId();
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('DESK5')");
+        $afterEnd = (int) $this->pdo->lastInsertId();
+
+        $this->insertPeriod($year, $this->sectionA, $yearEnd, $yearEnd, $lastDay);
+        $this->insertPeriod($year, $this->sectionA, $dayAfter, $dayAfter, $afterEnd);
+
+        self::assertTrue($this->repository->hasLivePeriod($lastDay, $this->sectionA, $year));
+        self::assertFalse($this->repository->hasLivePeriod($afterEnd, $this->sectionA, $year));
+        self::assertSame([$lastDay], $this->repository->findMemberIdsForSections([$this->sectionA], $year));
+    }
+
     private function createSection(string $deskCode, int $branchId): int
     {
         $stmt = $this->pdo->prepare('INSERT INTO sections (desk_code, age_branch_id) VALUES (?, ?)');

@@ -26,7 +26,7 @@ use Modules\Groups\Repository\ReplyRepository;
  * once per group (one or more queries each), this loads the caller's whole
  * membership picture in a fixed number of queries — every explicit row for
  * the linked members, every group's section links, and each linked
- * member's own period history — and then decides in PHP. The rules it
+ * member's live periods — and then decides in PHP. The rules it
  * applies are exactly GroupAccessService's, which stays the single
  * authority for a single group (and the only one a write path ever
  * consults).
@@ -90,14 +90,15 @@ class GroupListService
             $explicitByGroup[$row->groupId] = ($explicitByGroup[$row->groupId] ?? false) || $row->isModerator;
         }
 
-        // (section id, scout year id) pairs the caller was ever active in,
-        // one query per linked member — a handful at most, and enough to
-        // answer derived membership for every group without touching the
-        // database again.
+        // (section id, scout year id) pairs the caller has a LIVE period
+        // in — GroupAccessService's rule: a section left during the year
+        // no longer counts —, one query per linked member, a handful at
+        // most, and enough to answer derived membership for every group
+        // without touching the database again.
         $periods = [];
         foreach ($context->linkedMemberIds as $memberId) {
-            foreach ($this->membershipRepository->findAllForMember($memberId) as $period) {
-                $periods[$period->sectionId . ':' . $period->scoutYearId] = true;
+            foreach ($this->membershipRepository->findLiveSectionYearsForMember($memberId) as $pair) {
+                $periods[$pair['section_id'] . ':' . $pair['scout_year_id']] = true;
             }
         }
 

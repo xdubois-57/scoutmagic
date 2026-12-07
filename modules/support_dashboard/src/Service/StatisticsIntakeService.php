@@ -404,9 +404,21 @@ class StatisticsIntakeService
      * — the one place in this codebase where the spec asks for the raw
      * address, because an intake endpoint under abuse is unreadable without
      * it. The reason is never free text and never echoes the payload.
+     *
+     * Journaled up to {@see SupportIntakeGuard::REFUSAL_JOURNAL_LIMIT} times
+     * an hour per source address, the cap the three other intake routes
+     * apply and share (issue #1113): this route is public too, and one
+     * entry per refused request — rate-limited ones included — is what a
+     * flood would bury a real incident under. Past the cap the request is
+     * refused all the same; only the entry is dropped. Without a guard (a
+     * test that never floods) every refusal is journaled, as before.
      */
     private function reject(string $reason, int $statusCode, string $clientIp): StatisticsIntakeResult
     {
+        if ($this->guard !== null && !$this->guard->mayJournalRefusal($clientIp)) {
+            return StatisticsIntakeResult::rejected($reason, $statusCode);
+        }
+
         $this->journal->log(
             'support_dashboard',
             'statistics_report_rejected',

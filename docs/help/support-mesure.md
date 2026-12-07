@@ -25,8 +25,10 @@ page lente est souvent celle d'un animateur ou d'un parent, pas celle du
 super-administrateur qui a appuyé sur le bouton. Le site le dit avant de
 commencer et demande une confirmation.
 
-Seul le **chemin** des pages est enregistré, jamais leur contenu ni
-leurs paramètres. Les enregistrements vont dans le journal des
+Seule l'**adresse générique** des pages est enregistrée — la fiche d'un
+membre, pas la fiche du membre 42 —, jamais leur contenu, leurs
+paramètres ni les codes d'accès qu'une adresse peut contenir, comme
+celle d'un agenda personnel ou d'un document partagé. Les enregistrements vont dans le journal des
 évènements et s'arrêtent d'eux-mêmes au bout de cinq minutes, ou après
 cinq cents pages ; le bouton « Arrêter la mesure » les arrête avant.
 

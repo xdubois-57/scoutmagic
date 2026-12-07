@@ -27,8 +27,8 @@ CREATE TABLE discussion_groups (
     -- A section group always has one. When NULL, section-derived
     -- membership resolves against whatever the effective year currently
     -- is; when set, it resolves against that year forever, which is what
-    -- keeps a past-year group readable by whoever was a member that year
-    -- (Service\GroupAccessService).
+    -- keeps a past-year group readable by whoever was still in the section
+    -- when that year ended (Service\GroupAccessService).
     scout_year_id INT UNSIGNED NULL,
     -- Set for a section group (the section it belongs to), NULL for an
     -- invitation group. The section that "owns" the group is also listed

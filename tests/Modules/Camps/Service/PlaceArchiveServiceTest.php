@@ -31,7 +31,7 @@ class PlaceArchiveServiceTest extends TestCase
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         CampsTestHelper::createTables($this->pdo);
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
-        $this->places = new PlaceRepository($this->pdo);
+        $this->places = new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $this->camps = new CampRepository($this->pdo, $encryption);
         $this->service = new PlaceArchiveService(
             $this->places,

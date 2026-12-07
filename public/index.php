@@ -230,7 +230,9 @@ if (\Core\File\Held\InstalledAppFileInterceptor::isInstalledAppNavigation($_SERV
 
 // Create the request early to check the path
 $request = Request::fromGlobals();
-\Core\Debug\RequestTimeline::mark('request_parsed', ['path' => $request->getPath()]);
+// No path in the checkpoint: the timeline is journaled, and a concrete
+// path can carry a capability token (Core\Debug\JournaledRequestPath).
+\Core\Debug\RequestTimeline::mark('request_parsed');
 
 // A POST whose body exceeded post_max_size arrives with $_POST/$_FILES
 // both silently emptied by PHP — caught here, before the rest of the
@@ -2149,6 +2151,12 @@ if ($settingService->get('settings_migrated') !== '1') {
 $journalRepo = new JournalRepository($pdo);
 $journalService = new JournalService($journalRepo);
 
+// One-time removal of the concrete paths request timelines journaled
+// before they were limited to the route pattern — a path can be a
+// capability (Core\Debug\RequestTimelinePathScrub). One cached setting
+// lookup on every request after the first.
+(new \Core\Debug\RequestTimelinePathScrub($journalRepo, $settingService, $journalService))->ensure();
+
 // Per-entity change history (Core\Audit, ARCHITECTURE.md §8.66) — the
 // timeline a module renders on an entity's own page, distinct from the
 // journal above: that one is the installation's administrative log and
@@ -2183,14 +2191,19 @@ if (\Core\Debug\RequestTimeline::wasRequested() && \Core\Security\AuthSession::i
     // the only record of what happened. The end-of-request "Chronologie"
     // entry below still fires normally and carries the complete picture
     // when the request does finish.
+    //
+    // Routing has not run yet, so there is no route pattern to name: only
+    // the path's first segment is written — never the rest, where a
+    // capability token would sit (Core\Debug\JournaledRequestPath).
+    $debugRequestRoute = \Core\Debug\JournaledRequestPath::prefixOf($request->getPath());
     $journalService->log(
         'core',
         'debug_request_hit',
         'info',
-        'Requête en cours (?debug=1) : ' . $request->getMethod() . ' ' . $request->getPath(),
+        'Requête en cours (?debug=1) : ' . $request->getMethod() . ' ' . $debugRequestRoute,
         [
             'method' => $request->getMethod(),
-            'path' => $request->getPath(),
+            'route' => $debugRequestRoute,
             'timeline_so_far' => \Core\Debug\RequestTimeline::getEntries(),
         ],
         \Core\Security\AuthSession::getUserAccountId()
@@ -11614,7 +11627,7 @@ if ($isEnabled('camps')) {
         $journalService
     ));
     \Core\Debug\RequestTimeline::mark('module_camps');
-    $campsPlaceRepo = new \Modules\Camps\Repository\PlaceRepository($pdo);
+    $campsPlaceRepo = new \Modules\Camps\Repository\PlaceRepository($pdo, $encryptionService);
     $campsCampRepo = new \Modules\Camps\Repository\CampRepository($pdo, $encryptionService);
     $campsContactRepo = new \Modules\Camps\Repository\ContactRepository($pdo, $encryptionService);
     $campsLinkRepo = new \Modules\Camps\Repository\LinkRepository($pdo);
@@ -15007,16 +15020,24 @@ if (\Core\Debug\RequestTimeline::isActive() && (
         && in_array(\Core\Security\AuthSession::getRole(), ['admin', 'superadmin'], true))
     || (!\Core\Debug\RequestTimeline::wasRequested() && $measurementWindow->recordRequest())
 )) {
+    // The ROUTE PATTERN, never the URL: a path such as a personal
+    // calendar feed's or a shared document's is the capability itself,
+    // and this line is read by every admin and shipped in the support
+    // package (Core\Debug\JournaledRequestPath).
+    $timelineRoute = \Core\Debug\JournaledRequestPath::ofRoute(
+        $frontController->getLastResolvedRoute(),
+        $request->getPath()
+    );
     $journalService->log(
         'core',
         'debug_request_timeline',
         'info',
         'Chronologie détaillée de requête ('
             . (\Core\Debug\RequestTimeline::wasRequested() ? '?debug=1' : 'fenêtre de mesure') . ') : '
-            . $request->getMethod() . ' ' . $request->getPath(),
+            . $request->getMethod() . ' ' . $timelineRoute,
         [
             'method' => $request->getMethod(),
-            'path' => $request->getPath(),
+            'route' => $timelineRoute,
             'role' => \Core\Security\AuthSession::getRole(),
             'timeline' => \Core\Debug\RequestTimeline::getEntries(),
         ],

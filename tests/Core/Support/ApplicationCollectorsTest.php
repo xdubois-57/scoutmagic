@@ -799,7 +799,7 @@ class ApplicationCollectorsTest extends TestCase
 
     /**
      * A `debug_request_timeline` row as public/index.php writes it: the
-     * cumulative checkpoints of one request.
+     * cumulative checkpoints of one request, named by its route pattern.
      *
      * @param array<int, array{label: string, t_ms: float, sql: int, sql_ms: float}> $timeline
      */
@@ -816,7 +816,7 @@ class ApplicationCollectorsTest extends TestCase
             'debug_request_timeline',
             'info',
             'Chronologie détaillée de requête (fenêtre de mesure) : GET ' . $path,
-            json_encode(['method' => 'GET', 'path' => $path, 'role' => $role, 'timeline' => array_map(
+            json_encode(['method' => 'GET', 'route' => $path, 'role' => $role, 'timeline' => array_map(
                 static fn(array $entry): array => $entry + ['mem_mb' => 4.0],
                 $timeline
             )]),
@@ -851,6 +851,34 @@ class ApplicationCollectorsTest extends TestCase
         $this->assertCount(3, $lines, 'a header and one line per segment between two checkpoints');
         $this->assertStringContainsString(';GET;/chefs/staffs;chief;145.5;53;services_ready;20.0;30;8.0;4', $lines[1]);
         $this->assertStringContainsString(';GET;/chefs/staffs;chief;145.5;53;controller_dispatch_done;124.5;23;22.5;4', $lines[2]);
+    }
+
+    /**
+     * The archive names a page by the route pattern the line carries, and
+     * never copies a concrete path a line written before that might still
+     * hold: a path can be a capability token.
+     */
+    public function testOnlyTheRoutePatternReachesTheArchiveNeverAConcretePath(): void
+    {
+        $this->pdo->prepare(
+            'INSERT INTO event_log (logged_at, category, event_type, level, description, context) VALUES (?, ?, ?, ?, ?, ?)'
+        )->execute([
+            (new \DateTimeImmutable('-5 minutes'))->format('Y-m-d H:i:s'),
+            'core',
+            'debug_request_timeline',
+            'info',
+            'Chronologie détaillée de requête (fenêtre de mesure) : GET /calendar/…',
+            json_encode(['method' => 'GET', 'path' => '/calendar/feed/personal/Zx81secret.ics', 'role' => 'public', 'timeline' => [
+                ['label' => 'request_parsed', 't_ms' => 1.0, 'sql' => 0, 'sql_ms' => 0.0, 'mem_mb' => 2.0],
+                ['label' => 'controller_dispatch_done', 't_ms' => 9.0, 'sql' => 2, 'sql_ms' => 1.0, 'mem_mb' => 2.0],
+            ]]),
+        ]);
+
+        $result = $this->runCollector(new RequestTimelinesCollector());
+
+        $archive = implode("\n", $result['entries']);
+        $this->assertStringNotContainsString('Zx81secret', $archive);
+        $this->assertStringContainsString(';GET;?;public;', $result['entries']['request-timelines.csv']);
     }
 
     public function testTheSummaryNamesTheSlowestPathFirstAndItsHeaviestSegment(): void

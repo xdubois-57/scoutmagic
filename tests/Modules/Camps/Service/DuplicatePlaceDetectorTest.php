@@ -24,7 +24,7 @@ class DuplicatePlaceDetectorTest extends TestCase
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         CampsTestHelper::createTables($this->pdo);
-        $this->places = new PlaceRepository($this->pdo);
+        $this->places = new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
     }
 
     // ── Level 1: textual ────────────────────────────────────────────

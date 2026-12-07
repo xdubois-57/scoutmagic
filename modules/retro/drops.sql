@@ -16,3 +16,13 @@
 ALTER TABLE retro_boards DROP COLUMN listed;
 ALTER TABLE retro_boards DROP COLUMN anti_duplicate_mode;
 ALTER TABLE retro_boards DROP COLUMN link_visibility;
+
+-- NOT here, deliberately: `retro_boards.close_notify_email`. The closing
+-- address is now `close_notify_email_encrypted` (plus its blind index),
+-- and the old plaintext column no longer appears in schema.sql — so
+-- MigrationRunner leaves it alone, which is its data-loss safety net doing
+-- its job. Repository\NotifyAddressCarryOver carries each value over the
+-- first time a board is read or written, and empties it as it goes.
+-- Dropping the column in the same release would race that carry-over and
+-- lose every address a unit had set; once every installation has carried
+-- its values over, the drop can come here.

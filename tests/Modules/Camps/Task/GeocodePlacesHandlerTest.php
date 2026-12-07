@@ -54,7 +54,7 @@ class GeocodePlacesHandlerTest extends TestCase
         // No city and no postcode: the service refuses to build a query at
         // all, so nothing is sent anywhere and the answer is « non » with
         // no network in the way.
-        $placeId = (new PlaceRepository($this->pdo))->create('Le pré du fond', 'Chemin sans nom', null, null, null, null);
+        $placeId = (new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))->create('Le pré du fond', 'Chemin sans nom', null, null, null, null);
 
         (new GeocodePlacesHandler())->handle([], $this->taskContext());
 
@@ -67,7 +67,7 @@ class GeocodePlacesHandlerTest extends TestCase
     {
         // The address is what was refused; repeating it in a journal that
         // travels in a support archive adds nothing.
-        (new PlaceRepository($this->pdo))->create('Le pré du fond', 'Chemin sans nom', null, null, null, null);
+        (new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))->create('Le pré du fond', 'Chemin sans nom', null, null, null, null);
 
         (new GeocodePlacesHandler())->handle([], $this->taskContext());
 
@@ -84,7 +84,7 @@ class GeocodePlacesHandlerTest extends TestCase
                                    setting_type, label, description)
              VALUES (?, ?, ?, ?, ?, ?, ?)'
         )->execute(['camps', 'camps_geocoding_enabled', '0', '1', 'boolean', 'Géocodage', '']);
-        (new PlaceRepository($this->pdo))->create('Le pré du fond', 'Chemin sans nom', null, null, null, null);
+        (new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))->create('Le pré du fond', 'Chemin sans nom', null, null, null, null);
 
         (new GeocodePlacesHandler())->handle([], $this->taskContext());
 
@@ -119,7 +119,7 @@ class GeocodePlacesHandlerTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('serviceUnavailable')]
     public function testAnUnavailableServiceMarksNothingAndIsRetriedLater(?array $reply, string $status): void
     {
-        $places = new PlaceRepository($this->pdo);
+        $places = new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $first = $places->create('Le pré du fond', 'Rue des Grottes 12', '5580', 'Han-sur-Lesse', 'Belgique', null);
         $places->create('La ferme', 'Rue de la Ferme 1', '6900', 'Marche-en-Famenne', 'Belgique', null);
 
@@ -153,7 +153,7 @@ class GeocodePlacesHandlerTest extends TestCase
 
     public function testTheNextPassAfterTheServiceIsBackPlacesThePlace(): void
     {
-        $places = new PlaceRepository($this->pdo);
+        $places = new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $id = $places->create('Le pré du fond', 'Rue des Grottes 12', '5580', 'Han-sur-Lesse', 'Belgique', null);
         $quiet = static function (int $us): void {
         };
@@ -169,7 +169,7 @@ class GeocodePlacesHandlerTest extends TestCase
 
     public function testAValidEmptyAnswerMarksThePlaceUnknown(): void
     {
-        $places = new PlaceRepository($this->pdo);
+        $places = new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $id = $places->create('Le pré du fond', 'Rue des Grottes 12', '5580', 'Han-sur-Lesse', 'Belgique', null);
 
         (new GeocodePlacesHandler($this->geocoder(['status' => 200, 'body' => '[]']), static function (int $us): void {
@@ -185,7 +185,7 @@ class GeocodePlacesHandlerTest extends TestCase
 
     public function testAResultRecordsTheCoordinates(): void
     {
-        $places = new PlaceRepository($this->pdo);
+        $places = new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $id = $places->create('Le pré du fond', 'Rue des Grottes 12', '5580', 'Han-sur-Lesse', 'Belgique', null);
 
         (new GeocodePlacesHandler(
@@ -209,7 +209,7 @@ class GeocodePlacesHandlerTest extends TestCase
      */
     public function testAnAnswerForAnAddressChangedMeanwhileIsNotRecorded(): void
     {
-        $places = new PlaceRepository($this->pdo);
+        $places = new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $id = $places->create('Le pré du fond', 'Rue des Grottes 12', '5580', 'Han-sur-Lesse', 'Belgique', null);
         $this->pdo->exec("UPDATE camp_places SET updated_at = '2026-01-01 00:00:00'");
         $quiet = static function (int $us) : void {
@@ -245,7 +245,7 @@ class GeocodePlacesHandlerTest extends TestCase
     {
         // « Adresse non reconnue » would be said of an address the place no
         // longer has, and the new one has not been tried yet.
-        $places = new PlaceRepository($this->pdo);
+        $places = new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $id = $places->create('Le pré du fond', 'Rue des Grottes 12', '5580', 'Han-sur-Lesse', 'Belgique', null);
         $this->pdo->exec("UPDATE camp_places SET updated_at = '2026-01-01 00:00:00'");
 
@@ -264,7 +264,7 @@ class GeocodePlacesHandlerTest extends TestCase
 
     public function testAPointPlacedByHandDuringTheLookupIsKept(): void
     {
-        $places = new PlaceRepository($this->pdo);
+        $places = new PlaceRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $id = $places->create('Le pré du fond', 'Rue des Grottes 12', '5580', 'Han-sur-Lesse', 'Belgique', null);
 
         (new GeocodePlacesHandler(

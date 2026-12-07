@@ -26,8 +26,9 @@ use Core\Support\SupportCollectorInterface;
  *   ticket saying « le site est lent » is about; this line says where.
  *
  * Same 48-hour window as the event journal, from which these rows come
- * (`event_type = 'debug_request_timeline'`). The path is the only thing
- * about a page that is kept; never a query string, never any content.
+ * (`event_type = 'debug_request_timeline'`). The route pattern is the
+ * only thing about a page that is kept (`/members/{id}`, never the path
+ * the visitor asked for); never a query string, never any content.
  * A window that recorded nothing is said, not left as an empty file.
  *
  * @phpstan-type PathStats array{count: int, totals: list<float>, sql: list<int>, segments: array<string, list<float>>}
@@ -67,7 +68,10 @@ class RequestTimelinesCollector implements SupportCollectorInterface
                 continue;
             }
             $method = self::asString($decoded['method'] ?? 'GET');
-            $path = $context->redact(self::asString($decoded['path'] ?? '?'), 200);
+            // The route pattern (`/members/{id}`), never the concrete path:
+            // public/index.php writes nothing else since the path could
+            // carry a capability token (Core\Debug\JournaledRequestPath).
+            $path = $context->redact(self::asString($decoded['route'] ?? '?'), 200);
             $role = self::asString($decoded['role'] ?? '');
             $loggedAt = self::asString($entry['logged_at'] ?? '');
 

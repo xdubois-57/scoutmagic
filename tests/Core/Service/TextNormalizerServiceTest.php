@@ -160,6 +160,22 @@ class TextNormalizerServiceTest extends TestCase
         $this->assertSame('eeae', TextNormalizerService::fold('ÉÈÆ'));
     }
 
+    /**
+     * The accent half of fold() alone: punctuation, spaces and case are left
+     * as they are, and a ligature folds by the map, which `Normalizer` would
+     * not decompose anyway.
+     */
+    public function testWithoutAccentsFoldsOnlyTheAccents(): void
+    {
+        $this->assertSame("rue de l'eglise _oeuvre-3", TextNormalizerService::withoutAccents("rue de l'église _œuvre-3"));
+    }
+
+    /** A decomposed accent (letter + combining mark) needs no ext-intl to go. */
+    public function testWithoutAccentsDropsCombiningMarks(): void
+    {
+        $this->assertSame('eglise', TextNormalizerService::withoutAccents("e\u{0301}glise"));
+    }
+
     /** Two spellings of one place fold together — the duplicate detector's job. */
     public function testTwoSpellingsOfOnePlaceFoldTogether(): void
     {

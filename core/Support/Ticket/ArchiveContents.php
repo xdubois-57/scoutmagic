@@ -40,8 +40,9 @@ final class ArchiveContents
         'configuration_parameters' => "Les paramètres de configuration du site, secrets retirés.",
         'event_journal' => "Le journal des évènements des " . DiagnosticWindow::DAYS . " derniers jours et son "
             . "résumé, qui contiennent des identifiants internes.",
-        'request_timelines' => "Les chronologies de requêtes enregistrées pendant une fenêtre de mesure : le chemin de "
-            . "chaque page servie et le temps passé dans chaque étape, jamais le contenu des pages.",
+        'request_timelines' => "Les chronologies de requêtes enregistrées pendant une fenêtre de mesure : l'adresse "
+            . "générique de chaque page servie et le temps passé dans chaque étape, jamais le contenu des pages ni "
+            . "l'adresse exacte demandée.",
         'scheduled_tasks' => "L'état des tâches planifiées du site, et leurs exécutions des "
             . DiagnosticWindow::DAYS . " derniers jours.",
         'update_history' => 'Quelle version tournait à quel moment, et le résultat de chaque mise à jour.',

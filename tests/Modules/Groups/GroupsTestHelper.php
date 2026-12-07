@@ -614,6 +614,24 @@ class GroupsTestHelper
         return $memberId;
     }
 
+    /**
+     * One membership period of an existing member, open ($endDate null) or
+     * closed — what a Desk import leaves when a member changes section.
+     */
+    public static function addPeriod(
+        \PDO $pdo,
+        int $memberId,
+        int $sectionId,
+        int $scoutYearId,
+        string $startDate,
+        ?string $endDate
+    ): void {
+        $pdo->prepare(
+            'INSERT INTO member_section_periods (member_id, section_id, scout_year_id, start_date, end_date, created_at)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        )->execute([$memberId, $sectionId, $scoutYearId, $startDate, $endDate, '2026-01-01 00:00:00']);
+    }
+
     public static function createMember(\PDO $pdo, string $deskId): int
     {
         $stmt = $pdo->prepare('INSERT INTO members (desk_id, created_at) VALUES (?, ?)');

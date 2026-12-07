@@ -10,6 +10,7 @@ namespace Core\Http;
 
 use Core\Config\AppConfig;
 use Core\Database\ConstraintViolation;
+use Core\Debug\JournaledRequestPath;
 use Core\Help\HelpException;
 use Core\Help\HelpPageLinkResolver;
 use Core\Help\HelpService;
@@ -341,7 +342,14 @@ class FrontController
                 ];
             }
         } catch (HelpException $e) {
-            error_log('ScoutMagic contextual help unavailable for ' . $request->getPath() . ': ' . $e->getMessage());
+            // The route pattern, never the requested path: a path can carry
+            // a capability token, and the server log travels in the support
+            // package (Core\Debug\JournaledRequestPath).
+            error_log(
+                'ScoutMagic contextual help unavailable for '
+                . JournaledRequestPath::ofRoute($this->lastResolvedRoute, $request->getPath())
+                . ': ' . $e->getMessage()
+            );
 
             return [];
         }

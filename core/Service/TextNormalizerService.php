@@ -73,19 +73,35 @@ class TextNormalizerService
             return '';
         }
 
-        $value = mb_strtolower(trim($value), 'UTF-8');
-        $value = strtr($value, self::FOLD);
+        $value = self::withoutAccents(mb_strtolower(trim($value), 'UTF-8'));
+        $value = preg_replace('/[^a-z0-9]+/u', ' ', $value) ?? $value;
+
+        return trim($value);
+    }
+
+    /**
+     * $lowercase with its accents folded and nothing else changed — no
+     * case, no punctuation: the accent half of fold(), for a comparison
+     * that must keep punctuation significant. The explicit map applies
+     * whether or not ext-intl is loaded (fold()'s docblock says why);
+     * `Normalizer`, when present, handles what the map does not list.
+     */
+    public static function withoutAccents(string $lowercase): string
+    {
+        $value = strtr($lowercase, self::FOLD);
 
         if (class_exists(\Normalizer::class)) {
             $decomposed = \Normalizer::normalize($value, \Normalizer::FORM_D);
             if (is_string($decomposed)) {
-                $value = preg_replace('/\p{Mn}/u', '', $decomposed) ?? $decomposed;
+                $value = $decomposed;
             }
         }
 
-        $value = preg_replace('/[^a-z0-9]+/u', ' ', $value) ?? $value;
+        // Combining marks go with or without ext-intl: a text typed in
+        // decomposed form (« E » + U+0301) carries its accents this way.
+        $value = preg_replace('/\p{Mn}+/u', '', $value) ?? $value;
 
-        return trim($value);
+        return $value;
     }
 
     /**

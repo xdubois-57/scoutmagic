@@ -62,6 +62,7 @@ class FrontControllerHelpTest extends TestCase
         $router->addRoute('GET', '/covered-page', HelpStubController::class, 'index', 'public', ['label' => 'Page couverte', 'parents' => []]);
         $router->addRoute('POST', '/covered-page', HelpStubController::class, 'index', 'public');
         $router->addRoute('GET', '/other-page', HelpStubController::class, 'index', 'public', ['label' => 'Autre page', 'parents' => []]);
+        $router->addRoute('GET', '/shared/{token}', HelpStubController::class, 'index', 'public');
 
         $fc = new FrontController(
             $router,
@@ -153,6 +154,32 @@ class FrontControllerHelpTest extends TestCase
         $logged = (string) file_get_contents($log);
         @unlink($log);
         $this->assertStringContainsString('ScoutMagic contextual help unavailable for /covered-page', $logged);
+    }
+
+    /**
+     * The server log travels in the support package, and a path can be a
+     * capability: the line names the route pattern, never the token.
+     */
+    public function testTheLostPanelIsLoggedUnderTheRoutePatternNeverTheRequestedPath(): void
+    {
+        $dir = $this->makeTopicDir();
+        $path = $this->writeTopic($dir, 'sujet-partage', ['paths' => '/shared/*'], 'Contenu.');
+        $helpService = new HelpService(new HelpRegistry($dir));
+        $this->assertCount(1, $helpService->findForPath('/shared/Zx81secretToken', \Core\Security\Role::PUBLIC));
+        unlink($path);
+        $log = (string) tempnam(sys_get_temp_dir(), 'help_log_');
+        $previousLog = ini_set('error_log', $log);
+
+        try {
+            $this->frontController($helpService)->handle(new Request('GET', '/shared/Zx81secretToken', [], [], [], []));
+        } finally {
+            ini_set('error_log', (string) $previousLog);
+        }
+
+        $logged = (string) file_get_contents($log);
+        @unlink($log);
+        $this->assertStringContainsString('ScoutMagic contextual help unavailable for /shared/{token}', $logged);
+        $this->assertStringNotContainsString('Zx81secretToken', $logged);
     }
 
     public function testRouteHelpIsEmptyOnAPostRequest(): void

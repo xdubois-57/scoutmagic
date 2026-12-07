@@ -20,19 +20,24 @@ use Modules\Groups\Repository\Reply;
  *
  * Membership has one mechanism and two sources, unioned:
  *
- * - derived — every member with a membership period in one of the group's
- *   sections for the group's scout year. Never materialised as rows:
- *   resolved per request against Core\Member\SectionMembershipRepository,
+ * - derived — every member with a LIVE membership period in one of the
+ *   group's sections for the group's scout year
+ *   (SectionMembershipRepository::hasLivePeriod()). Never materialised as
+ *   rows: resolved per request against Core\Member\SectionMembershipRepository,
  *   so a Desk import that moves a member between sections takes effect on
  *   the next request with nothing to re-sync.
  * - explicit — a discussion_group_members row, which also carries the
  *   moderator flag.
  *
- * hasAnyPeriod() is the right granularity, the same "was a member that
- * year" reasoning Core\Member\SectionDocumentOwnershipChecker applies to
- * section documents: membership history only, never section visibility. A
- * section that is hidden or made inactive must not silently cut off the
- * members who legitimately belong to its group.
+ * Live, not « any period that year »: the maintainer's rule is that a
+ * family whose child changed section loses the former section's group as
+ * soon as the period there is closed — a closed period is history, not
+ * membership. A period the year's end closed is still live: that is the
+ * rollover, not a departure, and it is what keeps a past year's group
+ * readable by the people who were in the section when that year ended.
+ * Membership history only, never section visibility: a section that is
+ * hidden or made inactive must not silently cut off the members who
+ * legitimately belong to its group.
  *
  * Everything is decided from an already-resolved GroupSessionContext —
  * never $_SESSION, never a cached membership: the effective scout year is
@@ -434,14 +439,15 @@ class GroupAccessService
      * whatever the effective year currently is — "the members of section X
      * now". A group with a year always resolves against that year, which
      * is what keeps an archived group readable by exactly the people who
-     * were there.
+     * were in the section when it ended — and not by those who had left
+     * it before (hasLivePeriod(), see the class docblock).
      */
     private function hasPeriodInAnySection(DiscussionGroup $group, GroupSessionContext $context, int $memberId): bool
     {
         $scoutYearId = $group->scoutYearId ?? $context->effectiveScoutYearId;
 
         foreach ($this->sectionRepository->findSectionIds($group->id) as $sectionId) {
-            if ($this->membershipRepository->hasAnyPeriod($memberId, $sectionId, $scoutYearId)) {
+            if ($this->membershipRepository->hasLivePeriod($memberId, $sectionId, $scoutYearId)) {
                 return true;
             }
         }

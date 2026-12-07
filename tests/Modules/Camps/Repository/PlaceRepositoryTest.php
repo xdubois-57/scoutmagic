@@ -24,7 +24,7 @@ class PlaceRepositoryTest extends TestCase
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         CampsTestHelper::createTables($this->pdo);
-        $this->places = new PlaceRepository($this->pdo);
+        $this->places = new PlaceRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $this->camps = new CampRepository(
             $this->pdo,
             new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
@@ -123,6 +123,143 @@ class PlaceRepositoryTest extends TestCase
         // or "%" alone would silently match every place.
         $this->assertSame([], $this->places->search('%'));
         $this->assertSame([], $this->places->search('_ozet'));
+    }
+
+    public function testTheStreetIsFoundOnceDecryptedIgnoringCaseAndAccents(): void
+    {
+        $this->places->create('Le pré', 'Chaussée de Waterloo 12', null, null, null, null);
+
+        $this->assertCount(1, $this->places->search('chaussee de WATERLOO'));
+        $this->assertSame([], $this->places->search('_aterloo'), 'a LIKE wildcard is a literal in the address too');
+        $this->assertSame([], $this->places->search('Waterloo 13'));
+    }
+
+    /**
+     * Accents fold by an explicit map, not only through ext-intl's
+     * `Normalizer`, which this project does not require: « Œ » is « oe »
+     * for `utf8mb4_unicode_ci`, and `Normalizer` does not decompose it.
+     */
+    public function testTheStreetIsFoundWithoutItsAccentsOrLigatures(): void
+    {
+        $this->places->create('Le pré', "Rue de l'Œuvre de l'Église 3", null, null, null, null);
+
+        $this->assertCount(1, $this->places->search("l'oeuvre de l'eglise"));
+    }
+
+    /**
+     * The carry-over's write is refused (a lock wait, here a trigger): the
+     * read answers with the address still in the old column, and the next
+     * read, once the write goes through, carries it over.
+     */
+    public function testAReadAnswersFromTheOldColumnWhenTheCarryOverCannotWrite(): void
+    {
+        $this->pdo->exec('ALTER TABLE camp_places ADD COLUMN address TEXT NULL');
+        $id = $this->places->create('Le pré', null, null, null, null, null);
+        $this->pdo->prepare('UPDATE camp_places SET address = ? WHERE id = ?')->execute(['Rue du Tronquoy 4', $id]);
+        $this->pdo->exec(
+            "CREATE TRIGGER refuse_carry_over BEFORE UPDATE OF address_encrypted ON camp_places
+             BEGIN SELECT RAISE(ABORT, 'lock wait timeout'); END"
+        );
+        self::resetCarryOver();
+
+        $this->assertSame('Rue du Tronquoy 4', $this->places->findById($id)?->address);
+        $row = $this->pdo->query('SELECT address, address_encrypted FROM camp_places WHERE id = ' . $id)
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertSame('Rue du Tronquoy 4', $row['address'], 'nothing was carried over');
+        $this->assertNull($row['address_encrypted']);
+
+        $this->pdo->exec('DROP TRIGGER refuse_carry_over');
+
+        $this->assertSame('Rue du Tronquoy 4', $this->places->findById($id)?->address);
+        $row = $this->pdo->query('SELECT address, address_encrypted FROM camp_places WHERE id = ' . $id)
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertNull($row['address'], 'the next read retried the carry-over');
+        $this->assertNotNull($row['address_encrypted']);
+    }
+
+    /**
+     * A carry-over that could not write (a lock wait) or was rolled back
+     * with the caller's transaction leaves the address in the old column
+     * only. It is still the place's address: read as « none », the form
+     * would show an empty field and the next save would erase it.
+     */
+    public function testAnAddressLeftInTheOldColumnIsReadNotLost(): void
+    {
+        $this->pdo->exec('ALTER TABLE camp_places ADD COLUMN address TEXT NULL');
+        $id = $this->places->create('Le pré', null, null, null, null, null);
+        $this->pdo->prepare('UPDATE camp_places SET address = ? WHERE id = ?')->execute(['Rue du Tronquoy 4', $id]);
+        self::resetCarryOver();
+
+        $this->pdo->beginTransaction();
+        $this->assertSame('Rue du Tronquoy 4', $this->places->findById($id)?->address);
+        $this->pdo->rollBack();
+
+        $this->assertSame('Rue du Tronquoy 4', $this->places->findById($id)?->address, 'read from the old column');
+        $row = $this->pdo->query('SELECT address, address_encrypted FROM camp_places WHERE id = ' . $id)
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertNull($row['address'], 'the rolled-back carry-over was never run again');
+        $this->assertNotNull($row['address_encrypted']);
+
+        // And a stale encrypted value never loses to the old column: the
+        // encrypted one is the address a save wrote last.
+        $this->pdo->prepare('UPDATE camp_places SET address = ? WHERE id = ?')->execute(['Ancienne rue 1', $id]);
+        (new \ReflectionProperty(PlaceRepository::class, 'clearAddressesCarriedOver'))->setValue(null, true);
+        $this->assertSame('Rue du Tronquoy 4', $this->places->findById($id)?->address);
+    }
+
+    public function testTheStreetAddressIsStoredEncrypted(): void
+    {
+        $id = $this->places->create('Le pré', 'Chemin du Bois-Haut 12', '5360', 'Hamois', null, null);
+        $this->places->update($id, 'Le pré', 'Rue de la Ferme 3', '5360', 'Hamois', null, null);
+
+        $this->assertSame('Rue de la Ferme 3', $this->places->findById($id)?->address);
+        $row = $this->pdo->query('SELECT * FROM camp_places WHERE id = ' . $id)->fetch(\PDO::FETCH_ASSOC);
+        foreach ($row as $column => $value) {
+            $this->assertStringNotContainsString('Ferme', (string) $value, $column);
+            $this->assertStringNotContainsString('Bois-Haut', (string) $value, $column);
+        }
+
+        $this->places->update($id, 'Le pré', null, '5360', 'Hamois', null, null);
+        $this->assertNull($this->places->findById($id)?->address);
+    }
+
+    /**
+     * An upgraded database still has the plaintext column: its value is
+     * read, encrypted and emptied, and a later save that clears the address
+     * leaves nothing for a later pass to restore.
+     */
+    public function testAClearAddressOfAnUpgradedDatabaseIsCarriedOverAndEmptied(): void
+    {
+        $this->pdo->exec('ALTER TABLE camp_places ADD COLUMN address TEXT NULL');
+        $id = $this->places->create('Le pré', null, null, null, null, null);
+        $this->pdo->prepare('UPDATE camp_places SET address = ?, updated_at = ? WHERE id = ?')
+            ->execute(['Rue du Tronquoy 4', '2020-01-01 00:00:00', $id]);
+        self::resetCarryOver();
+
+        $this->assertSame('Rue du Tronquoy 4', $this->places->findById($id)?->address);
+        $row = $this->pdo->query('SELECT address, address_encrypted, updated_at FROM camp_places WHERE id = ' . $id)
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertNull($row['address']);
+        $this->assertNotNull($row['address_encrypted']);
+        $this->assertSame('2020-01-01 00:00:00', $row['updated_at']);
+
+        // A stale clear value beside a cleared address is emptied by the
+        // save itself, so a later pass cannot bring it back.
+        $this->pdo->prepare('UPDATE camp_places SET address = ? WHERE id = ?')->execute(['Rue du Tronquoy 4', $id]);
+        $this->places->update($id, 'Le pré', null, null, null, null, null);
+        self::resetCarryOver();
+        $this->assertNull($this->places->findById($id)?->address);
+    }
+
+    protected function tearDown(): void
+    {
+        self::resetCarryOver();
+    }
+
+    private static function resetCarryOver(): void
+    {
+        (new \ReflectionProperty(PlaceRepository::class, 'clearAddressesCarriedOver'))->setValue(null, false);
+        (new \ReflectionProperty(PlaceRepository::class, 'legacyAddressColumnPresent'))->setValue(null, null);
     }
 
     public function testSearchDoesNotReachArchivedPlaces(): void

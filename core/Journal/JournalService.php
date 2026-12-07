@@ -43,8 +43,14 @@ class JournalService
      *                                 « Erreur » would not see it (#1450).
      * @param string      $description Human-readable short description (no personal data!).
      *                                 Stored in a VARCHAR(500): this method cuts
-     *                                 it to fit, by characters (issue #1438).
-     * @param array<string, mixed> $context Optional JSON context
+     *                                 it to fit, by characters (issue #1438),
+     *                                 after JournalTextRedaction::redact().
+     * @param array<string, mixed> $context Optional JSON context. A value
+     *                                 under a free-text key (`error`,
+     *                                 `reason`, `detail`, `message`, …:
+     *                                 JournalTextRedaction::isFreeTextKey())
+     *                                 is redacted and bounded the same way;
+     *                                 put an exception's message under one.
      * @param int|null    $userId      User account ID, null for system actions
      */
     public function log(
@@ -61,7 +67,11 @@ class JournalService
         // — SQLite, which the suite runs on, stores anything — and a byte
         // that is not UTF-8 makes json_encode() fail on every engine. Cut
         // by characters, never bytes: half an « é » is refused too.
-        $description = self::fit($description, self::DESCRIPTION_MAX);
+        // Free text is redacted here, at the sink, rather than at the
+        // call sites (SECURITY.md §11): an exception's message or a
+        // provider's answer quotes addresses, values and tokens, and a call
+        // site written later would arrive without the check.
+        $description = self::fit(JournalTextRedaction::redact($description, 0), self::DESCRIPTION_MAX);
         $category = self::fit($category, self::CATEGORY_MAX);
         $type = self::fit($type, self::TYPE_MAX);
 
@@ -71,7 +81,7 @@ class JournalService
             // json_encode() whatever its flags: the line is still written,
             // with a marker in place of the context.
             try {
-                $contextJson = self::encodeContext($context);
+                $contextJson = self::encodeContext(JournalTextRedaction::redactContext($context));
             } catch (\Throwable) {
                 $contextJson = self::UNENCODABLE_CONTEXT;
             }
@@ -128,15 +138,15 @@ class JournalService
     /**
      * Whether an event of this type was already journaled with exactly this
      * description — see JournalRepository::existsEventWithDescription().
-     * The description is compared as stored, which is cut to fit
-     * (`DESCRIPTION_MAX`): the caller's text is cut the same way first.
+     * The description is compared as stored, which is redacted and cut to
+     * fit (`DESCRIPTION_MAX`): the caller's text goes the same way first.
      */
     public function hasEventWithDescription(string $category, string $type, string $description): bool
     {
         return $this->repository->existsEventWithDescription(
             self::fit($category, self::CATEGORY_MAX),
             self::fit($type, self::TYPE_MAX),
-            self::fit($description, self::DESCRIPTION_MAX)
+            self::fit(JournalTextRedaction::redact($description, 0), self::DESCRIPTION_MAX)
         );
     }
 

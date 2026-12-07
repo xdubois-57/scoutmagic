@@ -143,6 +143,65 @@ class BoardRepositoryTest extends TestCase
         $this->assertNull($updated->closeNotifyEmail);
     }
 
+    public function testTheCloseNotifyAddressIsStoredEncryptedWithABlindIndex(): void
+    {
+        $id = $this->createBoard(['closeNotifyEmail' => 'Chief@Example.com']);
+        $board = $this->repository->findById($id);
+        $this->repository->update(
+            $id, $board->title, $board->boardDate, null, $board->accessMode, $board->voteMode, $board->voteBudget,
+            $board->votesVisible, $board->maxCommentLength, $board->autoCloseDelay,
+            null, true, 'staff@example.com'
+        );
+
+        $this->assertSame('staff@example.com', $this->repository->findById($id)->closeNotifyEmail);
+        $row = $this->pdo->query('SELECT * FROM retro_boards WHERE id = ' . $id)->fetch(\PDO::FETCH_ASSOC);
+        foreach ($row as $column => $value) {
+            $this->assertStringNotContainsStringIgnoringCase('example.com', (string) $value, $column);
+        }
+        $encryption = new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $this->assertSame(
+            $encryption->blindIndex('staff@example.com', 'retro_board_close_notify_email'),
+            $row['close_notify_email_blind_index']
+        );
+    }
+
+    /**
+     * A carry-over rolled back with the caller's transaction (a refused
+     * purge) leaves the address in the retired column only. It is still
+     * the board's address — read as « none », the settings form would show
+     * an empty field and the next save would erase it — and the carry-over
+     * runs again rather than counting the rolled-back pass as done.
+     */
+    public function testAnAddressLeftInTheRetiredColumnIsReadAndCarriedOverAgain(): void
+    {
+        $this->pdo->exec('ALTER TABLE retro_boards ADD COLUMN close_notify_email VARCHAR(255) NULL');
+        $id = $this->createBoard();
+        $this->pdo->prepare('UPDATE retro_boards SET close_notify_email = ? WHERE id = ?')
+            ->execute(['chef@example.org', $id]);
+        self::resetCarryOver();
+
+        try {
+            $this->pdo->beginTransaction();
+            $this->assertSame('chef@example.org', $this->repository->findById($id)?->closeNotifyEmail);
+            $this->pdo->rollBack();
+
+            $this->assertSame('chef@example.org', $this->repository->findOpen()[0]->closeNotifyEmail);
+            $row = $this->pdo->query('SELECT * FROM retro_boards WHERE id = ' . $id)->fetch(\PDO::FETCH_ASSOC);
+            $this->assertNull($row['close_notify_email'], 'the rolled-back carry-over was never run again');
+            $this->assertNotNull($row['close_notify_email_encrypted']);
+        } finally {
+            self::resetCarryOver();
+        }
+    }
+
+    private static function resetCarryOver(): void
+    {
+        (new \ReflectionProperty(\Modules\Retro\Repository\NotifyAddressCarryOver::class, 'carriedOver'))
+            ->setValue(null, false);
+        (new \ReflectionProperty(\Modules\Retro\Repository\NotifyAddressCarryOver::class, 'legacyColumnPresent'))
+            ->setValue(null, null);
+    }
+
     public function testRegenerateLinkChangesTokenAndInvalidatesOld(): void
     {
         $id = $this->createBoard(['token' => 'old-token']);

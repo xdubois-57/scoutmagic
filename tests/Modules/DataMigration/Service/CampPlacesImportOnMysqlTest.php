@@ -85,7 +85,7 @@ final class CampPlacesImportOnMysqlTest extends TestCase
             $journal
         );
 
-        $this->places = new PlaceRepository($this->pdo);
+        $this->places = new PlaceRepository($this->pdo, $encryption);
         $audit = new AuditService(new AuditRepository($this->pdo, $encryption));
         $this->importer = new CampPlacesImporter(new PlaceImportWriter(
             $this->places,
@@ -118,7 +118,10 @@ final class CampPlacesImportOnMysqlTest extends TestCase
         $this->assertSame(['Domaine des Trois Sources', 'Ferme du Bois-Haut', 'Le pré du Moulin', 'Prairie Lambert'], array_keys($byName));
 
         $farm = $byName['Ferme du Bois-Haut'];
-        $this->assertSame('Chemin du Bois-Haut 12', $farm['address']);
+        // Encrypted at rest: read back through the repository, and never
+        // in clear in the row.
+        $this->assertSame('Chemin du Bois-Haut 12', $this->places->findById((int) $farm['id'])?->address);
+        $this->assertStringNotContainsString('Bois-Haut 12', (string) $farm['address_encrypted']);
         $this->assertSame('5360', $farm['postal_code']);
         $this->assertSame('https://ferme-du-bois-haut.example', $farm['website_url']);
         $this->assertSame('50.341205', (string) $farm['latitude']);

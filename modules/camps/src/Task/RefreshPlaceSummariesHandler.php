@@ -80,7 +80,7 @@ class RefreshPlaceSummariesHandler implements TaskHandlerInterface
 
     private function refresh(\PDO $pdo, TaskContext $context): void
     {
-        $places = new PlaceRepository($pdo);
+        $places = new PlaceRepository($pdo, $context->encryption);
         // The notes and the sections are half of what a summary is made
         // of (Service\PlaceSummaryService's own closed list), so the
         // nightly run has to build them exactly like the composition root
