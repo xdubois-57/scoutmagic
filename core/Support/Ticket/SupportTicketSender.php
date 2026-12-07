@@ -111,6 +111,11 @@ class SupportTicketSender
     public const FAILURE_REFUSED = 'refused';
     /** It answered something this version cannot read. */
     public const FAILURE_MALFORMED_ANSWER = 'malformed_answer';
+    /**
+     * The contact address is not one: refused here, before anything leaves,
+     * rather than by the receiver after a round trip (issue #1493).
+     */
+    public const FAILURE_INVALID_CONTACT = 'invalid_contact';
 
     public function __construct(
         private SettingService $settingService,
@@ -145,6 +150,13 @@ class SupportTicketSender
      */
     public function send(string $category, string $description, string $contactEmail): SupportTicketResult
     {
+        // The receiver applies the same test and answers « malformed
+        // payload » to a bad address, which the administrator could only
+        // read as a problem with the category (issue #1493).
+        if (filter_var($contactEmail, FILTER_VALIDATE_EMAIL) === false) {
+            return $this->refuse(self::FAILURE_INVALID_CONTACT, $category);
+        }
+
         $guard = $this->identityService->firstFailingGuard();
         if ($guard !== null) {
             return $this->refuse($guard, $category);
@@ -207,13 +219,17 @@ class SupportTicketSender
             return $this->refuse(self::FAILURE_UNREACHABLE, $category);
         }
 
-        if (!$response->isSuccessful()) {
-            return $this->refuse(self::FAILURE_UNREACHABLE, $category);
+        // « Unreachable » is for no answer at all. A 403 (the secret no
+        // longer matches) or a 404 (the receiving module is not loaded) is
+        // an answer, and a retry cannot change it (issue #1493).
+        $failure = ReceiverFailure::fromResponse($response);
+        if ($failure !== null) {
+            return $this->refuse($failure, $category, null, $response->statusCode);
         }
 
         $answer = json_decode((string) $response->body, true);
         if (!is_array($answer)) {
-            return $this->refuse(self::FAILURE_MALFORMED_ANSWER, $category);
+            return $this->refuse(self::FAILURE_MALFORMED_ANSWER, $category, null, $response->statusCode);
         }
 
         // Whatever else happened, the receiver's own list of categories is
@@ -223,14 +239,19 @@ class SupportTicketSender
         $this->rememberCategories($answer['categories'] ?? null);
 
         if (($answer['status'] ?? '') !== 'accepted') {
-            return $this->refuse(self::FAILURE_REFUSED, $category);
+            return $this->refuse(
+                self::FAILURE_REFUSED,
+                $category,
+                ReceiverFailure::receiverReason($answer),
+                $response->statusCode
+            );
         }
 
         $reference = is_string($answer['ticket_reference'] ?? null)
             ? (string) $answer['ticket_reference']
             : null;
         if ($reference === null || $reference === '') {
-            return $this->refuse(self::FAILURE_MALFORMED_ANSWER, $category);
+            return $this->refuse(self::FAILURE_MALFORMED_ANSWER, $category, null, $response->statusCode);
         }
 
         $sentAt = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
@@ -510,18 +531,33 @@ class SupportTicketSender
      * description and the contact address out. The reason is one of this
      * class's own constants, never the receiver's prose, because prose
      * can quote the request and the request carries what somebody wrote.
+     * The reason the RECEIVER named is held to a closed list too
+     * ({@see ReceiverFailure::receiverReason()}), and the HTTP status is a
+     * number: both are what a maintainer reads first (issue #1493).
      */
-    private function refuse(string $reason, string $category): SupportTicketResult
-    {
+    private function refuse(
+        string $reason,
+        string $category,
+        ?string $receiverReason = null,
+        ?int $httpStatus = null
+    ): SupportTicketResult {
         $this->journalService->log(
             'core',
             'support_ticket_not_sent',
             'warning',
             "Ticket de support non envoyé",
-            ['reason' => $reason, 'category' => $category]
+            array_filter(
+                [
+                    'reason' => $reason,
+                    'category' => $category,
+                    'receiver_reason' => $receiverReason,
+                    'http_status' => $httpStatus,
+                ],
+                static fn (mixed $value): bool => $value !== null
+            )
         );
 
-        return SupportTicketResult::failed($reason);
+        return SupportTicketResult::failed($reason, $receiverReason, $httpStatus);
     }
 
     /**

@@ -8,6 +8,7 @@ use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
+use Core\Support\Ticket\ReceiverFailure;
 use Core\Security\SecretManager;
 use Core\Statistics\InstallationIdentityService;
 use Core\Statistics\StatisticsTransportInterface;
@@ -270,7 +271,9 @@ class SupportTicketSenderTest extends TestCase
     public static function failureProvider(): array
     {
         return [
-            'the receiver never answered' => [503, 'oops', SupportTicketSender::FAILURE_UNREACHABLE],
+            'the receiver answered with an error of its own' => [503, 'oops', ReceiverFailure::SERVER_ERROR],
+            'the receiver refused the secret' => [403, ['status' => 'rejected'], ReceiverFailure::ACCESS_DENIED],
+            'nothing listens at that address' => [404, 'introuvable', ReceiverFailure::NOT_FOUND],
             'it answered something unreadable' => [200, 'pas du json', SupportTicketSender::FAILURE_MALFORMED_ANSWER],
             'it refused' => [200, ['status' => 'refused', 'reason' => 'unknown_category'], SupportTicketSender::FAILURE_REFUSED],
             'it accepted without saying which ticket' => [200, ['status' => 'accepted'], SupportTicketSender::FAILURE_MALFORMED_ANSWER],
@@ -296,6 +299,89 @@ class SupportTicketSenderTest extends TestCase
             0,
             (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'support_ticket_sent'")->fetchColumn()
         );
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function receiverReasonProvider(): array
+    {
+        return array_merge(
+            array_combine(
+                ReceiverFailure::RECEIVER_REASONS,
+                array_map(static fn (string $reason): array => [$reason, $reason], ReceiverFailure::RECEIVER_REASONS)
+            ),
+            ['a reason this version has never heard of' => ['une phrase libre du receveur', ReceiverFailure::REASON_OTHER]]
+        );
+    }
+
+    /**
+     * Issue #1493: the receiver refuses with a reason, and the sender used
+     * to keep only « refused ». The reason — held to a closed list, never
+     * the receiver's own words — travels to the result and to the journal.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('receiverReasonProvider')]
+    public function testTheReasonTheReceiverNamesReachesTheResultAndTheJournal(string $named, string $expected): void
+    {
+        $result = $this->sender($this->transport(200, ['status' => 'refused', 'reason' => $named]))
+            ->send('other', 'Bonjour', 'chef@unite.be');
+
+        $this->assertSame(SupportTicketSender::FAILURE_REFUSED, $result->failureReason);
+        $this->assertSame($expected, $result->receiverReason);
+        $this->assertSame(200, $result->httpStatus);
+
+        $context = (string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'support_ticket_not_sent'"
+        )->fetchColumn();
+        $this->assertStringContainsString('"receiver_reason":"' . $expected . '"', $context);
+        $this->assertStringContainsString('"http_status":200', $context);
+        $this->assertStringNotContainsString('phrase libre', $context);
+    }
+
+    /**
+     * « Injoignable » is for no answer at all: a 403 or a 404 is an answer
+     * and a retry cannot change it, so the status is recorded instead.
+     */
+    public function testAnAccessRefusalAndAMissingReceiverAreNotCalledUnreachable(): void
+    {
+        foreach ([403 => ReceiverFailure::ACCESS_DENIED, 404 => ReceiverFailure::NOT_FOUND] as $status => $reason) {
+            $result = $this->sender($this->transport($status, []))->send('other', 'Bonjour', 'chef@unite.be');
+
+            $this->assertSame($reason, $result->failureReason);
+            $this->assertSame($status, $result->httpStatus);
+            $this->assertTrue($result->isDefinitive());
+        }
+
+        $contexts = $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'support_ticket_not_sent' ORDER BY id"
+        )->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertStringContainsString('"http_status":403', (string) $contexts[0]);
+        $this->assertStringContainsString('"http_status":404', (string) $contexts[1]);
+    }
+
+    public function testNoAnswerAtAllIsUnreachableAndCarriesNoStatus(): void
+    {
+        $result = $this->sender(new RecordingTicketTransport(StatisticsTransportResponse::transportError('timeout')))
+            ->send('other', 'Bonjour', 'chef@unite.be');
+
+        $this->assertSame(ReceiverFailure::UNREACHABLE, $result->failureReason);
+        $this->assertNull($result->httpStatus);
+        $this->assertFalse($result->isDefinitive(), 'a server that did not answer may answer later');
+    }
+
+    public function testABadContactAddressIsRefusedBeforeAnythingLeaves(): void
+    {
+        $transport = $this->transport(200, ['status' => 'accepted', 'ticket_reference' => 'SUP-7KQ4F2']);
+
+        $result = $this->sender($transport)->send('other', 'Bonjour', 'pas une adresse');
+
+        $this->assertSame(SupportTicketSender::FAILURE_INVALID_CONTACT, $result->failureReason);
+        $this->assertSame([], $transport->calls);
+        $context = (string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'support_ticket_not_sent'"
+        )->fetchColumn();
+        $this->assertStringContainsString('invalid_contact', $context);
+        $this->assertStringNotContainsString('pas une adresse', $context);
     }
 
     /**
@@ -442,7 +528,8 @@ class SupportTicketSenderTest extends TestCase
         $this->assertIsArray($row, 'a failed send must leave a trace');
         // A failed attempt is not a broken site.
         $this->assertSame('warning', $row['level']);
-        $this->assertStringContainsString(SupportTicketSender::FAILURE_UNREACHABLE, (string) $row['context']);
+        $this->assertStringContainsString(ReceiverFailure::SERVER_ERROR, (string) $row['context']);
+        $this->assertStringContainsString('"http_status":502', (string) $row['context']);
         $this->assertStringContainsString('desk_import', (string) $row['context']);
         // Same rule as the success entry beside it.
         $this->assertStringNotContainsString('personne ne doit relire', (string) $row['context']);

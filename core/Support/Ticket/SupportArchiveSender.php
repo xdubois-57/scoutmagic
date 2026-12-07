@@ -45,7 +45,7 @@ class SupportArchiveSender
     public const FAILURE_NO_ARCHIVE = 'no_archive';
     public const FAILURE_UNREADABLE_ARCHIVE = 'unreadable_archive';
     public const FAILURE_REFUSED = 'refused';
-    public const FAILURE_UNREACHABLE = 'unreachable';
+    public const FAILURE_UNREACHABLE = ReceiverFailure::UNREACHABLE;
 
     public function __construct(
         private SettingService $settingService,
@@ -60,8 +60,27 @@ class SupportArchiveSender
     /**
      * @param string $reference the ticket the archive belongs to
      * @param bool $acknowledged what the administrator ticked
+     * @param int $attempt which try this is, for the journal: 1 for a hand
+     *        or immediate send, the task's own count for a deferred one
      */
-    public function send(string $reference, bool $acknowledged): SupportTicketResult
+    public function send(string $reference, bool $acknowledged, int $attempt = 1): SupportTicketResult
+    {
+        $result = $this->attempt($reference, $acknowledged);
+
+        // Every failure leaves a line (issue #1493): only the success used
+        // to, so « l'archive n'est jamais arrivée » had nothing to be read
+        // from. `warning`, not `error` — an attempt that did not get
+        // through is not a broken site. The reason is a category, the
+        // receiver's own closed reason and the HTTP status are numbers and
+        // codes; the reference is the ticket's, which the receiver minted.
+        if (!$result->sent) {
+            $this->journalFailure($reference, $result, $attempt);
+        }
+
+        return $result;
+    }
+
+    private function attempt(string $reference, bool $acknowledged): SupportTicketResult
     {
         if (!$acknowledged) {
             return SupportTicketResult::failed(self::FAILURE_NOT_ACKNOWLEDGED);
@@ -108,13 +127,20 @@ class SupportArchiveSender
             return SupportTicketResult::failed(self::FAILURE_UNREACHABLE);
         }
 
-        if (!$response->isSuccessful()) {
-            return SupportTicketResult::failed(self::FAILURE_UNREACHABLE);
+        // 403 and 404 are answers, not silence: « injoignable » invites a
+        // retry that cannot work (issue #1493).
+        $failure = ReceiverFailure::fromResponse($response);
+        if ($failure !== null) {
+            return SupportTicketResult::failed($failure, null, $response->statusCode);
         }
 
         $answer = json_decode((string) $response->body, true);
         if (!is_array($answer) || ($answer['status'] ?? '') !== 'accepted') {
-            return SupportTicketResult::failed(self::FAILURE_REFUSED);
+            return SupportTicketResult::failed(
+                self::FAILURE_REFUSED,
+                ReceiverFailure::receiverReason($answer),
+                $response->statusCode
+            );
         }
 
         $this->writeSetting(self::ARCHIVE_REFERENCE_SETTING, $reference);
@@ -135,6 +161,31 @@ class SupportArchiveSender
         );
 
         return SupportTicketResult::sent($reference);
+    }
+
+    private function journalFailure(string $reference, SupportTicketResult $result, int $attempt): void
+    {
+        try {
+            $this->journalService->log(
+                'core',
+                'support_ticket_archive_failed',
+                'warning',
+                "L'archive de diagnostic n'a pas pu être transmise au support",
+                array_filter(
+                    [
+                        'ticket_reference' => $reference,
+                        'reason' => $result->failureReason,
+                        'receiver_reason' => $result->receiverReason,
+                        'http_status' => $result->httpStatus,
+                        'attempt' => $attempt,
+                    ],
+                    static fn (mixed $value): bool => $value !== null
+                )
+            );
+        } catch (\Throwable) {
+            // A journal that cannot be written must not turn one failure
+            // into another.
+        }
     }
 
     /**
