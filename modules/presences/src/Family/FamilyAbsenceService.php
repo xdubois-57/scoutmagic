@@ -185,7 +185,9 @@ class FamilyAbsenceService
     /**
      * What the family said about these meetings, keyed `[eventId][memberId]`
      * — for the (meeting, child) pairs given and nothing else: another
-     * family's child at the same meeting is never in the answer.
+     * family's child at the same meeting is never in the answer, nor even
+     * read: the query is scoped to each child, so no other family's word is
+     * fetched or decrypted.
      *
      * The pairs are FamilyMeeting values, which only resolve() and
      * upcomingMeetings() build, from the rule above, in the same request.
@@ -195,16 +197,16 @@ class FamilyAbsenceService
      */
     public function notesFor(array $meetings): array
     {
-        $byEvent = $this->notes->findByEvents(array_map(
-            static fn(FamilyMeeting $meeting): int => $meeting->event->id,
-            $meetings
-        ));
+        $eventsByChild = [];
+        foreach ($meetings as $meeting) {
+            $eventsByChild[$meeting->child->memberId][$meeting->event->id] = true;
+        }
 
         $notes = [];
-        foreach ($meetings as $meeting) {
-            $note = $byEvent[$meeting->event->id][$meeting->child->memberId] ?? null;
-            if ($note !== null) {
-                $notes[$meeting->event->id][$meeting->child->memberId] = $note;
+        foreach ($eventsByChild as $memberId => $eventIds) {
+            $found = $this->notes->findByMemberAndEvents($memberId, array_keys($eventIds));
+            foreach ($found as $eventId => $note) {
+                $notes[$eventId][$memberId] = $note;
             }
         }
 

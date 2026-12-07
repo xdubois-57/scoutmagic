@@ -290,6 +290,25 @@ final class FamilyAbsenceServiceTest extends TestCase
         self::assertSame('Basile', $notes[$this->meeting][$this->basile]->comment);
     }
 
+    /**
+     * Another family's word is not even read: its row is never fetched, so a
+     * ciphertext that cannot be decrypted there does not reach this family.
+     */
+    public function testAnotherFamilysWordIsNeverDecrypted(): void
+    {
+        $now = $this->at('2026-03-12 10:00');
+        $this->service->saveComment(self::PARENT, $this->year, 42, $this->meeting, $this->basile, 'Basile', $now);
+        (new FamilyNoteRepository($this->pdo, $this->encryption))
+            ->saveComment($this->meeting, $this->stranger, 'Un autre enfant', 7);
+        $this->pdo->prepare('UPDATE presences_family_notes SET comment_encrypted = ? WHERE member_id = ?')
+            ->execute(['x', $this->stranger]);
+
+        $meetings = $this->service->upcomingMeetings($this->service->children(self::PARENT, $this->year), $now);
+        $notes = $this->service->notesFor($meetings);
+
+        self::assertSame([$this->meeting => [$this->basile]], array_map(array_keys(...), $notes));
+    }
+
     /** The cut-off follows the end the calendar stores, not the end of the day. */
     public function testTheWordClosesAtTheStoredEndTime(): void
     {
