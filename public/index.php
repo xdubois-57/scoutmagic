@@ -2629,6 +2629,7 @@ $vapidSubject = $vapidSubjectEmail !== ''
 // WebPush's constructor validates VAPID eagerly and throws on any
 // invalid config — belt-and-braces so push notifications being broken
 // can never take the entire site down again, whatever the cause.
+$webPushFailure = null;
 try {
     // Through the factory, which bounds the outbound push request (audit
     // M4): a slow or unreachable endpoint must not hold a request/worker
@@ -2636,6 +2637,7 @@ try {
     $webPush = \Core\Notification\WebPushFactory::fromSecrets($vapidSubject, $secrets);
 } catch (\Throwable $e) {
     $webPush = null;
+    $webPushFailure = $e;
     $journalService->log(
         'core',
         'vapid_construction_failed',
@@ -2914,6 +2916,12 @@ $notificationService = new NotificationService(
     // actually rendered, so an ordinary request pays for one object.
     new \Core\Notification\NotificationMailerFactory($mailService, $pdo, $settingService, $journalService)
 );
+// Why there is no push client, when there is none — the cron pass that finds it
+// missing names it in the journal (issue #1496); this entry point keeps the same
+// answer so an immediate delivery raised on a page view says the same thing.
+if ($webPushFailure !== null) {
+    $notificationService->setPushClientFailure($webPushFailure);
+}
 
 // The one session-aware temporary-member resolver (ARCHITECTURE.md §8.42).
 // Constructed here, in the composition root, because it is the only place
