@@ -35,7 +35,11 @@ class CorePersonalDataRepository
      * `email` columns the core's `email` blind index of an address.
      */
     public const TARGETS = [
-        'member_duplicate_candidates' => ['member_duplicate_candidates', ['kept_member_id', 'duplicate_member_id'], 'member'],
+        'member_duplicate_candidates' => [
+            'member_duplicate_candidates',
+            ['kept_member_id', 'duplicate_member_id'],
+            'member',
+        ],
         'fees_roster_snapshot_members' => ['fees_roster_snapshot_members', ['member_id'], 'member'],
         'member_notes' => ['member_notes', ['member_id'], 'member'],
         'member_emails' => ['member_emails', ['member_id'], 'member'],
@@ -284,7 +288,8 @@ class CorePersonalDataRepository
             return 0;
         }
         $statement = $this->pdo->prepare(
-            'SELECT COUNT(*) FROM ' . self::TARGETS[$kind][0] . ' WHERE file_id IN (' . self::placeholders($fileIds) . ')'
+            'SELECT COUNT(*) FROM ' . self::TARGETS[$kind][0]
+                . ' WHERE file_id IN (' . self::placeholders($fileIds) . ')'
         );
         $statement->execute($fileIds);
 
@@ -317,7 +322,8 @@ class CorePersonalDataRepository
     public function memberRecords(array $memberIds): array
     {
         return $this->select(
-            'SELECT id, desk_id, merged_into_member_id, merged_at, created_at FROM members WHERE id IN (%s) ORDER BY id',
+            'SELECT id, desk_id, merged_into_member_id, merged_at, created_at'
+                . ' FROM members WHERE id IN (%s) ORDER BY id',
             $memberIds
         );
     }
@@ -356,7 +362,10 @@ class CorePersonalDataRepository
                 'unit_mail_consent' => (bool) ($row['unit_mail_consent'] ?? false),
                 'is_active' => (bool) ($row['is_active'] ?? false),
                 'leaving' => (bool) ($row['leaving'] ?? false),
-                'leaving_comment' => $this->decrypt($row['leaving_comment_encrypted'] ?? null, 'member_years.leaving_comment'),
+                'leaving_comment' => $this->decrypt(
+                    $row['leaving_comment_encrypted'] ?? null,
+                    'member_years.leaving_comment'
+                ),
             ];
         }
 
@@ -411,7 +420,8 @@ class CorePersonalDataRepository
     public function memberEmails(array $memberIds): array
     {
         $rows = $this->select(
-            'SELECT email_encrypted, status, confirmed_at, created_at FROM member_emails WHERE member_id IN (%s) ORDER BY id',
+            'SELECT email_encrypted, status, confirmed_at, created_at'
+                . ' FROM member_emails WHERE member_id IN (%s) ORDER BY id',
             $memberIds
         );
 

@@ -100,7 +100,11 @@ final class MassMailPersonalDataProvider implements PersonalDataProvider
             ], $this->repository->contactsOf($this->contactIndexes($subject))), 'Retrouvé par votre adresse e-mail.'),
             new PersonalDataBlock(
                 'Désinscriptions',
-                array_fill(0, $this->countUnsubscribed($subject), ['Adresse désinscrite des mails de l\'unité' => 'Oui']),
+                array_fill(
+                    0,
+                    $this->countUnsubscribed($subject),
+                    ['Adresse désinscrite des mails de l\'unité' => 'Oui']
+                ),
                 'Seule une empreinte de l\'adresse est gardée, pas l\'adresse elle-même.'
             ),
         ]);
@@ -122,7 +126,8 @@ final class MassMailPersonalDataProvider implements PersonalDataProvider
                 'Mails reçus dans votre historique et adresses auxquelles ils sont partis (le contenu du mail, '
                     . 'commun à tous, reste)',
                 ErasureAction::Delete,
-                $this->repository->countTargetsOf($members) + $this->repository->countDeliveriesOf($members, $deliveryIndexes)
+                $this->repository->countTargetsOf($members)
+                    + $this->repository->countDeliveriesOf($members, $deliveryIndexes)
             ),
             new ErasurePreviewLine(
                 self::MERGE_ROWS,
@@ -194,6 +199,9 @@ final class MassMailPersonalDataProvider implements PersonalDataProvider
 
     private function countUnsubscribed(PrivacySubject $subject): int
     {
-        return count(array_filter($subject->emailAddresses(), fn(string $a): bool => $this->suppressed->isSuppressed($a)));
+        return count(array_filter(
+            $subject->emailAddresses(),
+            fn(string $a): bool => $this->suppressed->isSuppressed($a)
+        ));
     }
 }

@@ -116,7 +116,10 @@ final class HostSecurityStore
     /** @param array<string, mixed> $document */
     private function write(string $key, array $document): bool
     {
-        $encoded = json_encode($document, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $encoded = json_encode(
+            $document,
+            JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+        );
         if ($encoded === false || strlen($encoded) > $this->maxBytes) {
             return false;
         }

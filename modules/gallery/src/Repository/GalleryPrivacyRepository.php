@@ -37,7 +37,8 @@ class GalleryPrivacyRepository
             'album_date' => (string) $row['album_date'],
             'created_at' => (string) $row['created_at'],
         ], $this->rows->fetchAll(
-            'SELECT title, album_date, created_at FROM gallery_albums WHERE created_by IN ({in}) ORDER BY album_date, id',
+            'SELECT title, album_date, created_at FROM gallery_albums'
+                . ' WHERE created_by IN ({in}) ORDER BY album_date, id',
             $accountIds
         ));
     }
@@ -51,13 +52,19 @@ class GalleryPrivacyRepository
     /** @param list<int> $accountIds */
     public function unlinkAlbumsOf(array $accountIds): int
     {
-        return $this->rows->execute('UPDATE gallery_albums SET created_by = NULL WHERE created_by IN ({in})', $accountIds);
+        return $this->rows->execute(
+            'UPDATE gallery_albums SET created_by = NULL WHERE created_by IN ({in})',
+            $accountIds
+        );
     }
 
     /** @param list<int> $accountIds */
     public function countZipDownloadsOf(array $accountIds): int
     {
-        return $this->rows->count('SELECT COUNT(*) FROM gallery_zip_downloads WHERE user_account_id IN ({in})', $accountIds);
+        return $this->rows->count(
+            'SELECT COUNT(*) FROM gallery_zip_downloads WHERE user_account_id IN ({in})',
+            $accountIds
+        );
     }
 
     /** @param list<int> $accountIds */

@@ -38,7 +38,8 @@ final class RegistrationProcessingDeclarations implements ProcessingDeclarationP
             new ProcessingDeclaration(
                 'registration_requests',
                 'Demandes d\'inscription',
-                'Recevoir une demande d\'inscription, y répondre et, si elle est acceptée, inscrire l\'enfant dans Desk.',
+                'Recevoir une demande d\'inscription, y répondre et, si elle est acceptée, '
+                    . 'inscrire l\'enfant dans Desk.',
                 [DataSubjectCategory::ThirdParty, DataSubjectCategory::Member],
                 [
                     'Parent : nom, adresse, adresses e-mail, téléphones',

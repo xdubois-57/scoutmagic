@@ -47,7 +47,8 @@ final class CalendarProcessingDeclarations implements ProcessingDeclarationProvi
                 ['Les membres et les familles connectés, selon l\'agenda'],
                 [LegalBasis::LegitimateInterest],
                 RetentionRule::described(
-                    'Évènements : tant que l\'unité ne les supprime pas. Lien d\'abonnement : tant que le compte existe.',
+                    'Évènements : tant que l\'unité ne les supprime pas. '
+                        . 'Lien d\'abonnement : tant que le compte existe.',
                     false
                 )
             ),

@@ -44,7 +44,10 @@ class CalendarPrivacyRepository
     /** @param list<int> $accountIds */
     public function deletePersonalTokensOf(array $accountIds): int
     {
-        return $this->rows->execute('DELETE FROM calendar_personal_tokens WHERE user_account_id IN ({in})', $accountIds);
+        return $this->rows->execute(
+            'DELETE FROM calendar_personal_tokens WHERE user_account_id IN ({in})',
+            $accountIds
+        );
     }
 
     /**
@@ -71,6 +74,9 @@ class CalendarPrivacyRepository
     /** @param list<int> $accountIds */
     public function unlinkEventsOf(array $accountIds): int
     {
-        return $this->rows->execute('UPDATE calendar_events SET created_by = NULL WHERE created_by IN ({in})', $accountIds);
+        return $this->rows->execute(
+            'UPDATE calendar_events SET created_by = NULL WHERE created_by IN ({in})',
+            $accountIds
+        );
     }
 }

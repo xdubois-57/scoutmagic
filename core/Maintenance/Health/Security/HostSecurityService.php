@@ -75,7 +75,8 @@ final class HostSecurityService
 
     /**
      * @param list<ObservedComponent> $components
-     * @param array<string, int> $measurementGaps stored with the snapshot: {@see HostSecuritySnapshot::$measurementGaps}
+     * @param array<string, int> $measurementGaps stored with the snapshot:
+     *                                            {@see HostSecuritySnapshot::$measurementGaps}
      * @param bool $cachedFirst an early re-run (issue #1632): whatever the cache still believes is used
      *                          whatever its age, so only a component newly measured or whose version
      *                          changed — a branch source or a CPE name it never asked — reaches a source
@@ -112,7 +113,7 @@ final class HostSecurityService
             if ($cached !== null && self::usable($cached->fetchedAt, $now, $cachedFirst)) {
                 $advisories[$cpe] = self::isFresh($cached->fetchedAt, $now)
                     ? $cached
-                    : new AdvisoryLookup(AdvisoryLookup::STALE, $cached->advisories, $cached->total, $cached->fetchedAt, $cached->highIds, $cached->hasUnscored);
+                    : self::staleCopy($cached);
                 continue;
             }
             if (isset($failedAt[$cpe])) {
@@ -133,7 +134,14 @@ final class HostSecurityService
                 $kept = array_slice($found, 0, self::KEPT_ADVISORIES);
                 $highIds = array_slice(self::highIds($found), 0, self::KEPT_HIGH_IDS);
                 $unscored = self::hasUnscored($found);
-                $advisories[$cpe] = new AdvisoryLookup(AdvisoryLookup::OK, $kept, count($found), $now, $highIds, $unscored);
+                $advisories[$cpe] = new AdvisoryLookup(
+                    AdvisoryLookup::OK,
+                    $kept,
+                    count($found),
+                    $now,
+                    $highIds,
+                    $unscored
+                );
                 $cachedAdvisories[$cpe] = [
                     'fetched_at' => $now,
                     'total' => count($found),
@@ -207,7 +215,11 @@ final class HostSecurityService
         $cpes = [];
         foreach ($components as $component) {
             $family = ComponentFamily::get($component->family);
-            if ($family === null || $component->presence !== ObservedComponent::PRESENT || $component->version === null) {
+            if (
+                $family === null
+                || $component->presence !== ObservedComponent::PRESENT
+                || $component->version === null
+            ) {
                 continue;
             }
             $version = VersionNumber::parse($component->version, $family);
@@ -293,8 +305,21 @@ final class HostSecurityService
     private static function afterFailure(?AdvisoryLookup $cached, int $now): AdvisoryLookup
     {
         return $cached !== null && $now - (int) $cached->fetchedAt <= self::MAX_STALE_SECONDS
-            ? new AdvisoryLookup(AdvisoryLookup::STALE, $cached->advisories, $cached->total, $cached->fetchedAt, $cached->highIds, $cached->hasUnscored)
+            ? self::staleCopy($cached)
             : new AdvisoryLookup(AdvisoryLookup::UNAVAILABLE);
+    }
+
+    /** The same cached lookup, marked stale: what it found is kept, only its standing changes. */
+    private static function staleCopy(AdvisoryLookup $cached): AdvisoryLookup
+    {
+        return new AdvisoryLookup(
+            AdvisoryLookup::STALE,
+            $cached->advisories,
+            $cached->total,
+            $cached->fetchedAt,
+            $cached->highIds,
+            $cached->hasUnscored
+        );
     }
 
     private static function cachedAdvisories(mixed $entry): ?AdvisoryLookup

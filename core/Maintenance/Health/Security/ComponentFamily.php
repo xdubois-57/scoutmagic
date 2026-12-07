@@ -95,7 +95,14 @@ final class ComponentFamily
                 true,
                 ['log', 'debug']
             ),
-            self::OPENSSL => new self(self::OPENSSL, 'OpenSSL', self::SOURCE_ENDOFLIFE, 'openssl', 'openssl:openssl', false),
+            self::OPENSSL => new self(
+                self::OPENSSL,
+                'OpenSSL',
+                self::SOURCE_ENDOFLIFE,
+                'openssl',
+                'openssl:openssl',
+                false
+            ),
             self::CURL => new self(self::CURL, 'cURL (libcurl)', null, null, 'haxx:curl', false),
         ];
     }

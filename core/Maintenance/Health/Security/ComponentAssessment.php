@@ -140,7 +140,11 @@ final class ComponentAssessment
 
         $references = [];
         foreach (is_array($data['references'] ?? null) ? $data['references'] : [] as $reference) {
-            if (is_array($reference) && is_string($reference['label'] ?? null) && is_string($reference['url'] ?? null)) {
+            if (
+                is_array($reference)
+                && is_string($reference['label'] ?? null)
+                && is_string($reference['url'] ?? null)
+            ) {
                 $references[] = ['label' => $reference['label'], 'url' => $reference['url']];
             }
         }

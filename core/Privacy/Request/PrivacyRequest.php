@@ -57,7 +57,10 @@ final class PrivacyRequest
     ) {
     }
 
-    /** Whether the deadline still runs. A status nobody knows any more is read as open: it is watched, never forgotten. */
+    /**
+     * Whether the deadline still runs. A status nobody knows any more is
+     * read as open: it is watched, never forgotten.
+     */
     public function isOpen(): bool
     {
         return $this->status === null || !$this->status->isClosed();

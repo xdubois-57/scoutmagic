@@ -67,7 +67,9 @@ final class RetentionAttentionProvider implements AttentionPointProvider
 
         return [
             new AttentionPoint(
-                title: $members ? 'Des anciens membres attendent d\'être effacés' : 'Des comptes inutilisés attendent d\'être effacés',
+                title: $members
+                    ? 'Des anciens membres attendent d\'être effacés'
+                    : 'Des comptes inutilisés attendent d\'être effacés',
                 why: $who . ' Le site ne les efface pas tant qu\'un super-administrateur n\'a pas relu l\'aperçu '
                     . 'de l\'effacement et confirmé.',
                 actionLabel: 'Voir l\'aperçu',

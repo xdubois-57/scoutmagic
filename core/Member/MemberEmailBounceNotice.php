@@ -68,7 +68,9 @@ final class MemberEmailBounceNotice
     /**
      * The shape the member's own template has always read.
      *
-     * @return array{blocked: bool, label: string, guidance: string, reactivation_hint: ?string, since: \DateTimeImmutable}
+     * @return array{
+     *     blocked: bool, label: string, guidance: string, reactivation_hint: ?string, since: \DateTimeImmutable
+     * }
      */
     public function toArray(): array
     {

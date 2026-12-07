@@ -381,8 +381,8 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                 ErasureAction::Keep,
                 null,
                 'Il ne contient ni nom ni adresse e-mail, mais il garde l\'adresse IP depuis laquelle les actions '
-                    . 'sensibles ont été faites, et des identifiants internes ; il garde aussi la trace de l\'effacement '
-                    . 'lui-même ; il s\'efface à sa propre durée de conservation.'
+                    . 'sensibles ont été faites, et des identifiants internes ; il garde aussi la trace '
+                    . 'de l\'effacement lui-même ; il s\'efface à sa propre durée de conservation.'
             );
         }
 
@@ -549,8 +549,12 @@ final class CorePersonalDataProvider implements PersonalDataProvider
      * (`owner_type = 'member_photo'`, with no `member_photos` row left
      * pointing at it), may still have their files erased alone.
      *
-     * @param list<array{id: int, relative_path: string, encrypted: bool, mime_type: string, label: string}> $memberFiles
-     * @param list<array{id: int, relative_path: string, encrypted: bool, mime_type: string, label: string}> $accountFiles
+     * @param list<array{
+     *     id: int, relative_path: string, encrypted: bool, mime_type: string, label: string
+     * }> $memberFiles
+     * @param list<array{
+     *     id: int, relative_path: string, encrypted: bool, mime_type: string, label: string
+     * }> $accountFiles
      */
     private function assertFilesGoWithWhatPointsAtThem(ErasurePlan $plan, array $memberFiles, array $accountFiles): void
     {

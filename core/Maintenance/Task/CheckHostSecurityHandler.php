@@ -185,7 +185,11 @@ final class CheckHostSecurityHandler implements TaskHandlerInterface
                 ['rerun' => 'unmeasured']
             );
             if ($queued) {
-                self::journalEarlyRerun($context->journal, self::unmeasuredReason($waiting), ['reason' => 'unmeasured', 'contexts' => $waiting]);
+                self::journalEarlyRerun(
+                    $context->journal,
+                    self::unmeasuredReason($waiting),
+                    ['reason' => 'unmeasured', 'contexts' => $waiting]
+                );
             }
 
             return;
@@ -206,7 +210,11 @@ final class CheckHostSecurityHandler implements TaskHandlerInterface
     private static function unmeasuredReason(array $waiting): string
     {
         $parts = [];
-        foreach ([HostInventory::GAP_MISSING => 'composant jamais mesuré', HostInventory::GAP_STALE => 'mesure trop ancienne'] as $kind => $words) {
+        $wordsByKind = [
+            HostInventory::GAP_MISSING => 'composant jamais mesuré',
+            HostInventory::GAP_STALE => 'mesure trop ancienne',
+        ];
+        foreach ($wordsByKind as $kind => $words) {
             $contexts = array_keys(array_filter($waiting, static fn(string $k): bool => $k === $kind));
             if ($contexts !== []) {
                 $parts[] = $words . ' (' . implode(', ', array_map(

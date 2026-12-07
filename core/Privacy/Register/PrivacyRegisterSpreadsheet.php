@@ -55,7 +55,12 @@ final class PrivacyRegisterSpreadsheet
             self::controllerRows($register, $at),
             'Responsable'
         );
-        TabularSpreadsheet::addSheet($spreadsheet, self::PROCESSING_HEADERS, self::processingRows($register), 'Traitements');
+        TabularSpreadsheet::addSheet(
+            $spreadsheet,
+            self::PROCESSING_HEADERS,
+            self::processingRows($register),
+            'Traitements'
+        );
         TabularSpreadsheet::addSheet(
             $spreadsheet,
             ['Prestataire', 'Utilisation', 'Précisions', 'Transfert hors de l\'Espace économique européen'],

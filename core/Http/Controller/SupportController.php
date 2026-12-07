@@ -802,7 +802,8 @@ class SupportController extends AbstractController
     private function journalRegeneration(string $reference, string $staleReason, int $now): void
     {
         $why = match ($staleReason) {
-            SupportPackageFreshness::REASON_MEASUREMENT_WINDOW => 'la précédente précédait la dernière fenêtre de mesure',
+            SupportPackageFreshness::REASON_MEASUREMENT_WINDOW
+                => 'la précédente précédait la dernière fenêtre de mesure',
             SupportPackageFreshness::REASON_UNDATED => 'la date de la précédente est illisible',
             default => 'la précédente datait de plus d\'une heure',
         };

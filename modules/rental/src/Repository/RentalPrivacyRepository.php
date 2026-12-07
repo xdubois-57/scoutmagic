@@ -43,7 +43,8 @@ class RentalPrivacyRepository
         'SELECT COUNT(*) FROM rental_inventory_validations WHERE validated_by_member_id IN ({in})',
         'SELECT COUNT(*) FROM rental_incidents WHERE decided_by_member_id IN ({in}) OR created_by_member_id IN ({in})',
         'SELECT COUNT(*) FROM rental_incident_photos WHERE created_by_member_id IN ({in})',
-        'SELECT COUNT(*) FROM rental_settlements WHERE validated_by_member_id IN ({in}) OR created_by_member_id IN ({in})',
+        'SELECT COUNT(*) FROM rental_settlements'
+            . ' WHERE validated_by_member_id IN ({in}) OR created_by_member_id IN ({in})',
     ];
 
     private const CLEAR_MEMBER_ACTIONS = [
@@ -73,8 +74,10 @@ class RentalPrivacyRepository
     ];
 
     private const CLEAR_ACCOUNT_ACTIONS = [
-        'UPDATE rental_inventory_validations SET validated_by_account_id = NULL WHERE validated_by_account_id IN ({in})',
-        'UPDATE rental_conditions_versions SET created_by_user_account_id = NULL WHERE created_by_user_account_id IN ({in})',
+        'UPDATE rental_inventory_validations SET validated_by_account_id = NULL'
+            . ' WHERE validated_by_account_id IN ({in})',
+        'UPDATE rental_conditions_versions SET created_by_user_account_id = NULL'
+            . ' WHERE created_by_user_account_id IN ({in})',
         // Only a kept booking is still there to carry it: the others are deleted.
         'UPDATE rental_bookings SET requested_by_account_id = NULL WHERE requested_by_account_id IN ({in})',
     ];
@@ -133,7 +136,10 @@ class RentalPrivacyRepository
     public function bookingIdsOf(array $renterIndexes, array $accountIds): array
     {
         $ids = array_values(array_unique([
-            ...$this->rows->ids('SELECT id FROM rental_bookings WHERE renter_email_blind_index IN ({in})', $renterIndexes),
+            ...$this->rows->ids(
+                'SELECT id FROM rental_bookings WHERE renter_email_blind_index IN ({in})',
+                $renterIndexes
+            ),
             ...$this->rows->ids('SELECT id FROM rental_bookings WHERE requested_by_account_id IN ({in})', $accountIds),
         ]));
         sort($ids);
@@ -196,14 +202,26 @@ class RentalPrivacyRepository
             'name' => $this->rows->decrypt($row['renter_name_encrypted'], 'rental_bookings.renter_name'),
             'email' => $this->rows->decrypt($row['renter_email_encrypted'], 'rental_bookings.renter_email'),
             'phone' => $this->rows->decrypt($row['renter_phone_encrypted'], 'rental_bookings.renter_phone'),
-            'organisation' => $this->rows->decrypt($row['renter_organisation_encrypted'], 'rental_bookings.renter_organisation'),
+            'organisation' => $this->rows->decrypt(
+                $row['renter_organisation_encrypted'],
+                'rental_bookings.renter_organisation'
+            ),
             'purpose' => $this->rows->decrypt($row['purpose_encrypted'], 'rental_bookings.purpose'),
             'comment' => $this->rows->decrypt($row['renter_comment_encrypted'], 'rental_bookings.renter_comment'),
             'billing_name' => $this->rows->decrypt($row['billing_name_encrypted'], 'rental_bookings.billing_name'),
-            'billing_address' => $this->rows->decrypt($row['billing_address_encrypted'], 'rental_bookings.billing_address'),
+            'billing_address' => $this->rows->decrypt(
+                $row['billing_address_encrypted'],
+                'rental_bookings.billing_address'
+            ),
             'billing_email' => $this->rows->decrypt($row['billing_email_encrypted'], 'rental_bookings.billing_email'),
-            'on_site_name' => $this->rows->decrypt($row['on_site_contact_name_encrypted'], 'rental_bookings.on_site_contact_name'),
-            'on_site_phone' => $this->rows->decrypt($row['on_site_contact_phone_encrypted'], 'rental_bookings.on_site_contact_phone'),
+            'on_site_name' => $this->rows->decrypt(
+                $row['on_site_contact_name_encrypted'],
+                'rental_bookings.on_site_contact_name'
+            ),
+            'on_site_phone' => $this->rows->decrypt(
+                $row['on_site_contact_phone_encrypted'],
+                'rental_bookings.on_site_contact_phone'
+            ),
         ], $this->rows->fetchAll(
             'SELECT b.*, a.name AS asset_name FROM rental_bookings b JOIN rental_assets a ON a.id = b.asset_id
              WHERE b.id IN ({in}) ORDER BY b.arrival_date, b.id',
@@ -256,8 +274,10 @@ class RentalPrivacyRepository
                AND (f.owner_type IS NULL OR f.owner_type <> 'inbound_message')
                AND NOT EXISTS (SELECT 1 FROM rental_documents o
                                WHERE (o.file_id = f.id OR o.review_file_id = f.id) AND o.booking_id NOT IN ({in}))
-               AND NOT EXISTS (SELECT 1 FROM rental_incident_photos o WHERE o.file_id = f.id AND o.booking_id NOT IN ({in}))
-               AND NOT EXISTS (SELECT 1 FROM rental_meter_readings o WHERE o.file_id = f.id AND o.booking_id NOT IN ({in}))
+               AND NOT EXISTS (SELECT 1 FROM rental_incident_photos o
+                               WHERE o.file_id = f.id AND o.booking_id NOT IN ({in}))
+               AND NOT EXISTS (SELECT 1 FROM rental_meter_readings o
+                               WHERE o.file_id = f.id AND o.booking_id NOT IN ({in}))
              ORDER BY f.id",
             $bookingIds
         ));
@@ -390,13 +410,19 @@ class RentalPrivacyRepository
     /** @param list<int> $accountIds */
     public function countMailReadsOf(array $accountIds): int
     {
-        return $this->rows->count('SELECT COUNT(*) FROM rental_booking_mail_reads WHERE user_account_id IN ({in})', $accountIds);
+        return $this->rows->count(
+            'SELECT COUNT(*) FROM rental_booking_mail_reads WHERE user_account_id IN ({in})',
+            $accountIds
+        );
     }
 
     /** @param list<int> $accountIds */
     public function deleteMailReadsOf(array $accountIds): int
     {
-        return $this->rows->execute('DELETE FROM rental_booking_mail_reads WHERE user_account_id IN ({in})', $accountIds);
+        return $this->rows->execute(
+            'DELETE FROM rental_booking_mail_reads WHERE user_account_id IN ({in})',
+            $accountIds
+        );
     }
 
     /**

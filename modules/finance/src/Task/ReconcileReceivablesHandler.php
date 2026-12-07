@@ -167,7 +167,8 @@ class ReconcileReceivablesHandler implements TaskHandlerInterface
             );
         } catch (\Throwable $journalFailure) {
             error_log(sprintf(
-                'ScoutMagic finance: could not journal receivable_reconciliation_failed for account %d (%s; journal: %s)',
+                'ScoutMagic finance: could not journal receivable_reconciliation_failed'
+                    . ' for account %d (%s; journal: %s)',
                 $accountId,
                 $failure::class,
                 $journalFailure::class

@@ -263,8 +263,14 @@ class PrivacyRequestRepository
             try {
                 return [
                     'member_year_id' => (int) $row['id'],
-                    'first_name' => $this->encryption->decrypt((string) $row['first_name_encrypted'], 'member_years.first_name'),
-                    'last_name' => $this->encryption->decrypt((string) $row['last_name_encrypted'], 'member_years.last_name'),
+                    'first_name' => $this->encryption->decrypt(
+                        (string) $row['first_name_encrypted'],
+                        'member_years.first_name'
+                    ),
+                    'last_name' => $this->encryption->decrypt(
+                        (string) $row['last_name_encrypted'],
+                        'member_years.last_name'
+                    ),
                 ];
             } catch (DecryptionException) {
                 continue;
@@ -304,7 +310,8 @@ class PrivacyRequestRepository
 
     private static function date(string $value, string $column): \DateTimeImmutable
     {
-        return DateInput::iso($value) ?? throw new \RuntimeException('Not a stored date: ' . self::TABLE . '.' . $column . '.');
+        return DateInput::iso($value)
+            ?? throw new \RuntimeException('Not a stored date: ' . self::TABLE . '.' . $column . '.');
     }
 
     /** @param array<string, mixed> $row */

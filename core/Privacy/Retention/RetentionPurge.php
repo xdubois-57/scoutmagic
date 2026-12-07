@@ -137,7 +137,8 @@ class RetentionPurge
         if ($confirmed) {
             $cutoff = $this->retention->cutoff($now, $years);
             $members = FormerMemberRetention::fromCursor(
-                fn(int $limit, int $after, int $upTo): array => $this->retention->formerMembers($cutoff, $limit, $after, $upTo),
+                fn(int $limit, int $after, int $upTo): array
+                    => $this->retention->formerMembers($cutoff, $limit, $after, $upTo),
                 $batch,
                 $memberCursor
             );
@@ -147,13 +148,16 @@ class RetentionPurge
                 $memberCursor = $memberId;
             }
             $accounts = FormerMemberRetention::fromCursor(
-                fn(int $limit, int $after, int $upTo): array => $this->retention->unusedAccounts($cutoff, $limit, $after, $upTo),
+                fn(int $limit, int $after, int $upTo): array
+                    => $this->retention->unusedAccounts($cutoff, $limit, $after, $upTo),
                 $batch,
                 $accountCursor
             );
             foreach ($accounts as $accountId) {
                 $stillEligible = fn(): bool => $this->retention->isUnusedAccount($accountId, $cutoff);
-                $this->eraseOne($this->resolver->forUserAccount($accountId), $now, $stillEligible) ? $erased++ : $skipped++;
+                $this->eraseOne($this->resolver->forUserAccount($accountId), $now, $stillEligible)
+                    ? $erased++
+                    : $skipped++;
                 $accountCursor = $accountId;
             }
             // More than a batch, or a refusal that the next pass may not
@@ -214,7 +218,13 @@ class RetentionPurge
         $cutoff = $this->retention->cutoff($now, $years);
         $counts = $this->retention->counts($cutoff);
         $context = new ErasureContext(ErasureOrigin::Retention, $now);
-        $totals = ['sampled' => 0, 'rows_to_delete' => 0, 'rows_to_anonymise' => 0, 'rows_kept' => 0, 'to_check_by_hand' => 0];
+        $totals = [
+            'sampled' => 0,
+            'rows_to_delete' => 0,
+            'rows_to_anonymise' => 0,
+            'rows_kept' => 0,
+            'to_check_by_hand' => 0,
+        ];
         $incomplete = false;
         $subjects = [];
         foreach ($this->retention->formerMembers($cutoff, self::BATCH) as $memberId) {
@@ -284,7 +294,10 @@ class RetentionPurge
         return array_diff($subject->memberIds(), $erased) === [];
     }
 
-    /** @param (\Closure(): bool)|null $stillEligible null for a replayed account: it was erased once, whatever the duration */
+    /**
+     * @param (\Closure(): bool)|null $stillEligible null for a replayed account: it was erased once,
+     *                                               whatever the duration
+     */
     private function eraseOne(?PrivacySubject $subject, \DateTimeImmutable $now, ?\Closure $stillEligible = null): bool
     {
         if ($subject === null) {
@@ -344,7 +357,11 @@ class RetentionPurge
                 'core',
                 'privacy_requests_purged',
                 'info',
-                sprintf('Demandes RGPD clôturées depuis plus de %d ans effacées : %d.', PrivacyRequest::RETENTION_YEARS, $purged),
+                sprintf(
+                    'Demandes RGPD clôturées depuis plus de %d ans effacées : %d.',
+                    PrivacyRequest::RETENTION_YEARS,
+                    $purged
+                ),
                 ['purged' => $purged]
             );
         }

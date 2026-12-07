@@ -228,8 +228,10 @@ class GroupRecipientResolver
             return $years;
         }
 
-        $years[] = $this->scoutYearResolver->getEffectiveYear(null, Role::PUBLIC, static fn(int $id): bool => false)->id;
-        $years[] = $this->scoutYearResolver->getEffectiveYear(null, Role::PUBLIC, static fn(int $id): bool => true)->id;
+        $years[] = $this->scoutYearResolver
+            ->getEffectiveYear(null, Role::PUBLIC, static fn(int $id): bool => false)->id;
+        $years[] = $this->scoutYearResolver
+            ->getEffectiveYear(null, Role::PUBLIC, static fn(int $id): bool => true)->id;
 
         return array_values(array_unique($years));
     }

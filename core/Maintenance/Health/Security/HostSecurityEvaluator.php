@@ -68,13 +68,19 @@ final class HostSecurityEvaluator
      * @param array<string, BranchLookup> $branches
      * @param array<string, AdvisoryLookup> $advisories
      */
-    private function assess(ObservedComponent $component, array $branches, array $advisories, ?int $now): ComponentAssessment
-    {
+    private function assess(
+        ObservedComponent $component,
+        array $branches,
+        array $advisories,
+        ?int $now
+    ): ComponentAssessment {
         $family = ComponentFamily::get($component->family);
         $familyLabel = $family !== null ? $family->label : $component->family;
         $notes = $component->note !== '' ? [$component->note] : [];
 
-        $version = $family !== null && $component->presence === ObservedComponent::PRESENT && $component->version !== null
+        $version = $family !== null
+            && $component->presence === ObservedComponent::PRESENT
+            && $component->version !== null
             ? VersionNumber::parse($component->version, $family)
             : null;
 
@@ -196,7 +202,10 @@ final class HostSecurityEvaluator
 
         $references = [];
         if ($family->versionReferenceUrl() !== null) {
-            $references[] = ['label' => 'Versions maintenues (' . $family->versionSource . ')', 'url' => $family->versionReferenceUrl()];
+            $references[] = [
+                'label' => 'Versions maintenues (' . $family->versionSource . ')',
+                'url' => $family->versionReferenceUrl(),
+            ];
         }
         if ($branch?->link !== null && $branch->link !== $family->versionReferenceUrl()) {
             $references[] = ['label' => 'Notes de version ' . $branch->latest, 'url' => $branch->link];
@@ -268,7 +277,8 @@ final class HostSecurityEvaluator
             // it is true depends on when the next check runs, which only the
             // page knows (HostSecurityScreen, issue #1632).
             action: $component->action ?? ($component->presence === ObservedComponent::PRESENT
-                ? 'Demander à l\'hébergeur la version exacte de ' . $familyLabel . ' et la provenance de ses correctifs.'
+                ? 'Demander à l\'hébergeur la version exacte de ' . $familyLabel
+                    . ' et la provenance de ses correctifs.'
                 : 'Le prochain contrôle reprendra cette ligne dès qu\'une mesure existe.'),
             references: [],
             versionsCheckedAt: null,

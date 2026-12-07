@@ -49,7 +49,8 @@ class FinancePrivacyRepository
                 : $this->rows->decrypt($row['merge_data'], 'finance_campaign_rows.merge_data'),
             'has_note' => (bool) $row['has_note'],
         ], $this->rows->fetchAll(
-            'SELECT c.label AS campaign, y.label AS year_label, r.amount_cents, r.merge_data, r.note IS NOT NULL AS has_note
+            'SELECT c.label AS campaign, y.label AS year_label, r.amount_cents, r.merge_data,
+                    r.note IS NOT NULL AS has_note
              FROM finance_campaign_rows r
              JOIN finance_campaigns c ON c.id = r.campaign_id
              JOIN scout_years y ON y.id = c.scout_year_id
@@ -102,7 +103,10 @@ class FinancePrivacyRepository
     /** @param list<int> $memberIds */
     public function countReceivablesOf(array $memberIds): int
     {
-        return $this->rows->count('SELECT COUNT(*) FROM finance_expected_receivables WHERE member_id IN ({in})', $memberIds);
+        return $this->rows->count(
+            'SELECT COUNT(*) FROM finance_expected_receivables WHERE member_id IN ({in})',
+            $memberIds
+        );
     }
 
     /**
@@ -114,7 +118,8 @@ class FinancePrivacyRepository
     public function anonymiseReceivablesOf(array $memberIds): int
     {
         return $this->rows->execute(
-            'UPDATE finance_expected_receivables SET member_id = NULL, label_encrypted = NULL WHERE member_id IN ({in})',
+            'UPDATE finance_expected_receivables SET member_id = NULL, label_encrypted = NULL'
+                . ' WHERE member_id IN ({in})',
             $memberIds
         );
     }

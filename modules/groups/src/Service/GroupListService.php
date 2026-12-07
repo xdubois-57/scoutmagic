@@ -270,7 +270,8 @@ class GroupListService
         }
 
         $latest = $this->postRepository->findLatestCreatedAtByGroups($groupIds, $context->linkedMemberIds);
-        foreach ($this->replyRepository->findLatestCreatedAtByGroups($groupIds, $context->linkedMemberIds) as $groupId => $at) {
+        $latestReplies = $this->replyRepository->findLatestCreatedAtByGroups($groupIds, $context->linkedMemberIds);
+        foreach ($latestReplies as $groupId => $at) {
             if (!isset($latest[$groupId]) || $at > $latest[$groupId]) {
                 $latest[$groupId] = $at;
             }

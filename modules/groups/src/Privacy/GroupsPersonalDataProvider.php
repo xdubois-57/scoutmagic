@@ -73,7 +73,10 @@ final class GroupsPersonalDataProvider implements PersonalDataProvider
                 'Groupe' => (string) $row['group_name'],
                 'Depuis le' => (string) $row['created_at'],
             ], $this->repository->membershipsOf($members))),
-            new PersonalDataBlock('Messages dans les groupes', array_map($message, $this->repository->postsByIds($postIds))),
+            new PersonalDataBlock(
+                'Messages dans les groupes',
+                array_map($message, $this->repository->postsByIds($postIds))
+            ),
             new PersonalDataBlock('Réponses dans les groupes', array_map(
                 $message,
                 // Every reply the person wrote, under their own posts too: the

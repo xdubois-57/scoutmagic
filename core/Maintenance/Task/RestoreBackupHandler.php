@@ -1205,8 +1205,9 @@ class RestoreBackupHandler implements TaskHandlerInterface
                 'core',
                 'restore_erasures_not_carried',
                 'warning',
-                'Restauration d\'une autre installation : la liste des effacements RGPD de ce site n\'est pas appliquée '
-                    . 'aux données restaurées, qui ne sont pas les mêmes personnes. Les fichiers de personnes effacées '
+                'Restauration d\'une autre installation : la liste des effacements RGPD de ce site '
+                    . 'n\'est pas appliquée aux données restaurées, qui ne sont pas les mêmes personnes. '
+                    . 'Les fichiers de personnes effacées '
                     . 'que ce site n\'avait pas encore pu supprimer ont été réessayés avant la restauration ; ceux qui '
                     . 'restaient peuvent encore se trouver sur le disque.',
                 [

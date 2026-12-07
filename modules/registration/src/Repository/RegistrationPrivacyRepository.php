@@ -64,7 +64,10 @@ class RegistrationPrivacyRepository
         return array_values(array_unique([
             ...$this->rows->ids('SELECT id FROM registration_requests WHERE linked_member_id IN ({in})', $memberIds),
             ...$this->requestIdsByAddress($emailIndexes, true),
-            ...$this->rows->ids('SELECT id FROM registration_requests WHERE name_dob_blind_index IN ({in})', $nameDobIndexes),
+            ...$this->rows->ids(
+                'SELECT id FROM registration_requests WHERE name_dob_blind_index IN ({in})',
+                $nameDobIndexes
+            ),
         ]));
     }
 
@@ -166,7 +169,8 @@ class RegistrationPrivacyRepository
     public function friendNamesOf(array $reenrollmentIds): array
     {
         return array_map(
-            fn(array $row): string => (string) $this->rows->decrypt($row['raw_name_encrypted'], self::FRIEND_NAME_CONTEXT),
+            fn(array $row): string
+                => (string) $this->rows->decrypt($row['raw_name_encrypted'], self::FRIEND_NAME_CONTEXT),
             $this->rows->fetchAll(
                 'SELECT raw_name_encrypted FROM registration_friend_wishes WHERE reenrollment_id IN ({in}) ORDER BY id',
                 $reenrollmentIds
@@ -198,9 +202,18 @@ class RegistrationPrivacyRepository
     public function countMemberRowsOf(array $memberIds): array
     {
         return [
-            'reenrollments' => $this->rows->count('SELECT COUNT(*) FROM registration_reenrollments WHERE member_id IN ({in})', $memberIds),
-            'passage_notes' => $this->rows->count('SELECT COUNT(*) FROM registration_passage_notes WHERE member_id IN ({in})', $memberIds),
-            'section_transfers' => $this->rows->count('SELECT COUNT(*) FROM registration_section_transfers WHERE member_id IN ({in})', $memberIds),
+            'reenrollments' => $this->rows->count(
+                'SELECT COUNT(*) FROM registration_reenrollments WHERE member_id IN ({in})',
+                $memberIds
+            ),
+            'passage_notes' => $this->rows->count(
+                'SELECT COUNT(*) FROM registration_passage_notes WHERE member_id IN ({in})',
+                $memberIds
+            ),
+            'section_transfers' => $this->rows->count(
+                'SELECT COUNT(*) FROM registration_section_transfers WHERE member_id IN ({in})',
+                $memberIds
+            ),
         ];
     }
 
@@ -248,12 +261,14 @@ class RegistrationPrivacyRepository
         $marker = $this->encryption->encrypt(self::ANONYMISED_MARKER, self::FRIEND_NAME_CONTEXT);
 
         return $this->rows->execute(
-            "UPDATE registration_friend_wishes SET matched_member_id = NULL, match_state = 'none', raw_name_encrypted = ?
+            "UPDATE registration_friend_wishes
+             SET matched_member_id = NULL, match_state = 'none', raw_name_encrypted = ?
              WHERE id IN ({in})",
             $wishIds['reenrollment'],
             [$marker]
         ) + $this->rows->execute(
-            "UPDATE registration_request_friend_wishes SET matched_member_id = NULL, match_state = 'none', raw_name_encrypted = ?
+            "UPDATE registration_request_friend_wishes
+             SET matched_member_id = NULL, match_state = 'none', raw_name_encrypted = ?
              WHERE id IN ({in})",
             $wishIds['request'],
             [$marker]

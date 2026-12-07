@@ -34,5 +34,10 @@ interface GalleryAlbumProvider
      * @param Role $viewerRole the role of whoever will be shown the list
      * @return array<int, array{id: int, title: string, album_date: string, cover_url: ?string, url: string}>
      */
-    public function getAlbumsForMember(array $sectionCodes, string $scoutYearLabel, int $limit, Role $viewerRole): array;
+    public function getAlbumsForMember(
+        array $sectionCodes,
+        string $scoutYearLabel,
+        int $limit,
+        Role $viewerRole
+    ): array;
 }

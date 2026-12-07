@@ -56,8 +56,10 @@ final class PrivacyRequestDeadline
      * The deadline in force: the first one, or two months after it once
      * the person was told of the extension.
      */
-    public static function due(\DateTimeImmutable $receivedOn, ?\DateTimeImmutable $extensionNotifiedOn): \DateTimeImmutable
-    {
+    public static function due(
+        \DateTimeImmutable $receivedOn,
+        ?\DateTimeImmutable $extensionNotifiedOn
+    ): \DateTimeImmutable {
         $initial = self::initial($receivedOn);
 
         return $extensionNotifiedOn === null ? $initial : self::addMonths($initial, self::EXTENSION_MONTHS);

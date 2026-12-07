@@ -115,7 +115,8 @@ class ErasedMemberStatisticsRepository
     public function settle(): int
     {
         $pairs = $this->pdo->query(
-            'SELECT DISTINCT scout_year_id, measure FROM privacy_statistics WHERE settled = 0 ORDER BY scout_year_id, measure'
+            'SELECT DISTINCT scout_year_id, measure FROM privacy_statistics'
+                . ' WHERE settled = 0 ORDER BY scout_year_id, measure'
         );
         $pairs = $pairs !== false ? $pairs->fetchAll(\PDO::FETCH_ASSOC) : [];
         if ($pairs === []) {
@@ -290,7 +291,11 @@ class ErasedMemberStatisticsRepository
             $cells[] = [
                 'scout_year_id' => $year['scout_year_id'],
                 'measure' => self::MEASURE_PYRAMID,
-                'dims' => [(string) $age->branchKey, MemberYearService::genderBucket($year['gender']), (string) $age->yearInBranch],
+                'dims' => [
+                    (string) $age->branchKey,
+                    MemberYearService::genderBucket($year['gender']),
+                    (string) $age->yearInBranch,
+                ],
             ];
         }
 

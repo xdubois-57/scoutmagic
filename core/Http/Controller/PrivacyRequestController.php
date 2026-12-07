@@ -131,7 +131,10 @@ class PrivacyRequestController extends AbstractController
             $change->journalContext(),
             AuthSession::getUserAccountId()
         );
-        FlashMessage::set('success', 'Demande enregistrée. Son échéance est calculée à partir de la date de réception.');
+        FlashMessage::set(
+            'success',
+            'Demande enregistrée. Son échéance est calculée à partir de la date de réception.'
+        );
 
         return $this->redirect(self::PATH . '/' . $change->requestId);
     }
@@ -263,7 +266,9 @@ class PrivacyRequestController extends AbstractController
     }
 
     /**
-     * @param array{form: string, stale: bool, values: array<string, string>, revision: int, error: string}|null $refused
+     * @param array{
+     *     form: string, stale: bool, values: array<string, string>, revision: int, error: string
+     * }|null $refused
      */
     private function renderShow(PrivacyRequest $privacyRequest, ?array $refused): Response
     {

@@ -53,8 +53,8 @@ final class SosStaffProcessingDeclarations implements ProcessingDeclarationProvi
                 RetentionRule::fixed(
                     1,
                     RetentionUnit::Years,
-                    'Une garde est supprimée {duration} après sa date, par une tâche quotidienne ; au plus tard avec la fiche '
-                        . 'du membre.'
+                    'Une garde est supprimée {duration} après sa date, par une tâche quotidienne ; '
+                        . 'au plus tard avec la fiche du membre.'
                 )
             ),
         ];

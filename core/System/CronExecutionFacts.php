@@ -177,7 +177,8 @@ final class CronExecutionFacts
             'text',
             'Capacités d\'exécution du cron',
             'Ce que le PHP du cron sait exécuter (fonction, erreur exacte, ffmpeg, ffprobe, proc_open et outil '
-                . 'de compression PDF) et ses versions de PHP, d\'OpenSSL et de cURL, en JSON, avec l\'heure de la mesure. Écrit par public/cron.php, lu par la '
+                . 'de compression PDF) et ses versions de PHP, d\'OpenSSL et de cURL, en JSON, '
+                . 'avec l\'heure de la mesure. Écrit par public/cron.php, lu par la '
                 . 'page Santé de l\'hébergement et par la galerie. Lecture seule.',
             null,
             null,
