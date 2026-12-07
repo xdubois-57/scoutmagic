@@ -1681,7 +1681,11 @@ class NotificationService
         // reached a device into a « refused widely » one). A removal is
         // counted only once the row is confirmed gone.
         if ($report->isSubscriptionExpired()) {
-            $this->passTally?->gone($subscriptionId, $this->pushSubscriptionRepository->delete($subscriptionId));
+            // The deletion is its own statement: inside the null-safe call
+            // below it would not run at all outside a pass (notify()), where
+            // there is no tally, and an expired subscription would stay.
+            $removed = $this->pushSubscriptionRepository->delete($subscriptionId);
+            $this->passTally?->gone($subscriptionId, $removed);
         } elseif ($report->isSuccess()) {
             $this->passTally?->delivered($subscriptionId);
             $this->pushSubscriptionRepository->recordSuccess($subscriptionId);

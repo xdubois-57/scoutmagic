@@ -89,6 +89,23 @@ class PushPassJournalTest extends TestCase
         $this->assertSame([], $this->journalContexts('push_refused_widely'), 'one refusal is a device, not the site');
     }
 
+    /**
+     * Outside a pass — notify() — there is no tally, and an expired
+     * subscription must still be removed (review of #1729: the deletion once
+     * sat inside a null-safe call and never ran there).
+     */
+    public function testAnExpiredSubscriptionIsRemovedEvenOutsideAPass(): void
+    {
+        $userId = $this->createUserAccount();
+        $gone = $this->device($userId, 'gone');
+        $this->libraryAnswers(['gone' => [false, true, 410]]);
+
+        $this->service->notify($userId, 'Titre', 'Corps');
+
+        $this->assertNull($this->subscriptions->findById($gone));
+        $this->assertSame([], $this->journalContexts('push_pass_summary'), 'notify() is not a pass');
+    }
+
     public function testAPassOfSeveralNotificationsWritesOneLine(): void
     {
         $userId = $this->createUserAccount();
