@@ -24,7 +24,7 @@ import { expect, test } from '@playwright/test';
 
 import { answerCookieBanner } from '../support/cookie-banner.js';
 import { loginAsAdmin } from '../support/admin-login.js';
-import { runScheduler } from '../support/scheduler.js';
+import { deferAutoBackup, runScheduler } from '../support/scheduler.js';
 import { scaled } from '../support/timeouts.js';
 
 const STAMP = Date.now();
@@ -106,7 +106,10 @@ function watchErrors(page) {
 }
 
 test('an access request is answered by an encrypted copy, downloaded once', async ({ page }) => {
-    test.setTimeout(scaled(480_000));
+    // A ceiling, not the expected time (a few seconds here): a scheduler
+    // pass also migrates the schema and drains whatever earlier scenarios
+    // left overdue, which has taken close to a minute on CI.
+    test.setTimeout(scaled(180_000));
     const errors = watchErrors(page);
     await loginAsAdmin(page);
     await answerCookieBanner(page);
@@ -131,21 +134,21 @@ test('an access request is answered by an encrypted copy, downloaded once', asyn
         expect(password.length).toBeGreaterThanOrEqual(30);
         await expect(page.locator('#rgpd-copy-status')).toHaveAttribute('data-under-way', '1');
 
-        // The instance's real scheduler builds the archive. A pass can find
-        // the queue held by another one, so a pass per attempt, as the
-        // gallery scenarios do. The page's own script notices the copy is
-        // ready and opens the page again by its address — never a reload,
-        // which would post the preparation again.
+        // The instance's real scheduler builds the archive. The automatic
+        // backup a fresh instance has due is moved a day ahead first: it
+        // would hold the queue for minutes, and it is tested where it is
+        // the subject. Then one pass per attempt, as the gallery scenarios
+        // do; the page's own script notices the copy is ready and opens
+        // the page again by its address — never a reload, which would post
+        // the preparation again.
+        await deferAutoBackup();
         await expect.poll(async () => {
-            // A pass that outlives the helper's own limit (a first automatic
-            // backup can) keeps running and holds the queue; the next one
-            // after it does the work.
-            await runScheduler().catch(() => '');
+            await runScheduler();
             return (await page.locator('#rgpd-copy-status-label').textContent())?.trim();
         }, {
             message: 'the copy must be built by a scheduler pass',
-            timeout: scaled(360_000),
-            intervals: [3_000],
+            timeout: scaled(120_000),
+            intervals: [1_000],
         }).toMatch(/^(Prête à télécharger|Échec de la préparation)$/);
         await expect(page.locator('#rgpd-copy-status-label'), 'the build task must not refuse the reviewed copy').toHaveText('Prête à télécharger');
         await expect(page.locator('#rgpd-copy-download')).toBeVisible({ timeout: scaled(15_000) });

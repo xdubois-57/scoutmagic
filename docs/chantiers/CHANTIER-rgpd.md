@@ -1483,9 +1483,12 @@ fond, téléchargement unique ; effacement sur la seule confirmation qui cite le
 - La confirmation renforcée : la case qui cite les comptes et « EFFACER N » tapé.
 - Seul le compte qui a préparé la copie peut la télécharger.
 
-**Reste** : les règles de conduite et la clôture du chantier (IT-12) ; le docblock
-`STAFF_TEXT_WITHHELD` de `RegistrationPersonalDataProvider` renvoie encore à « l'IT-11 » pour décider
-des textes libres du Staff du module : la décision prise ici ne vaut que pour les notes du cœur.
+**Le scénario** recule d'un jour la sauvegarde automatique qu'une instance neuve a d'échéance
+(`scripts/e2e-support.php defer-auto-backup`) avant de lancer le planificateur : sans cela, le premier
+passage archive toute l'instance et tient la file plusieurs minutes. La sauvegarde reste testée là où
+elle est le sujet.
+
+**Reste** : les règles de conduite et la clôture du chantier (IT-12).
 
 ### À faire
 
