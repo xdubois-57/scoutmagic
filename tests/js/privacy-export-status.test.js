@@ -9,7 +9,10 @@
 // is no longer under way, opens the page again by its address (a reload
 // would post the preparation again) — except on the page that shows the
 // archive's password, which it never leaves: it only reveals the link the
-// person follows once they have noted it. It does nothing at all otherwise.
+// person follows once they have noted it. After an hour of asking it stops,
+// says the preparation is taking longer than expected and shows the way on
+// the server rendered hidden — never navigating. It does nothing at all
+// otherwise.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** core/View/templates/config/rgpd/request_copy.html.twig, reduced to what the script reads. */
@@ -21,10 +24,17 @@ function page(underWay, requestId = '7', passwordShown = '0') {
            </div>`
         : '';
 
+    const slow = passwordShown === '1'
+        ? 'La préparation prend plus de temps que prévu. Une fois le mot de passe noté, cliquez sur « J\'ai noté le mot de passe — voir la copie » et revenez voir la copie plus tard.'
+        : 'La préparation prend plus de temps que prévu. <a href="/config/rgpd/demandes/7/copie">Rouvrez cette page</a> plus tard.';
+
     return `${password}
         <p id="rgpd-copy-status" data-request-id="${requestId}" data-under-way="${underWay}" data-password-shown="${passwordShown}">
             État : <strong id="rgpd-copy-status-label">En attente de préparation</strong>
-        </p>`;
+            <span id="rgpd-copy-spinner"></span>
+            <span id="rgpd-copy-waiting">La copie est préparée en arrière-plan.</span>
+        </p>
+        <p id="rgpd-copy-slow" hidden>${slow}</p>`;
 }
 
 function answer(body, ok = true) {
@@ -150,6 +160,43 @@ describe('privacy-export-status.js', () => {
         await tick();
         expect(assign).toHaveBeenCalledTimes(1);
         expect(assign).toHaveBeenCalledWith('/config/rgpd/demandes/7/copie');
+        expect(window.location.reload).not.toHaveBeenCalled();
+    });
+
+    // 900 answers « still under way », an hour of asking: then it stops.
+    const anHourOfAsking = async () => {
+        await vi.advanceTimersByTimeAsync(4000 * 905);
+    };
+
+    it('says when it stops asking and offers the page again by a plain link, without navigating', async () => {
+        document.body.innerHTML = page('1');
+        await boot();
+        await anHourOfAsking();
+
+        expect(global.fetch).toHaveBeenCalledTimes(900);
+        expect(document.getElementById('rgpd-copy-status-label').textContent).toBe('Préparation plus longue que prévu');
+        const slow = document.getElementById('rgpd-copy-slow');
+        expect(slow.hidden).toBe(false);
+        expect(slow.querySelector('a').getAttribute('href')).toBe('/config/rgpd/demandes/7/copie');
+        expect(document.getElementById('rgpd-copy-spinner').hidden).toBe(true);
+        expect(document.getElementById('rgpd-copy-waiting').hidden).toBe(true);
+        expect(assign).not.toHaveBeenCalled();
+        expect(window.location.reload).not.toHaveBeenCalled();
+
+        await tick();
+        expect(global.fetch).toHaveBeenCalledTimes(900);
+    });
+
+    it('on the password page, says when it stops asking and reveals the link, never leaving', async () => {
+        document.body.innerHTML = page('1', '7', '1');
+        await boot();
+        await anHourOfAsking();
+
+        expect(document.getElementById('rgpd-copy-status-label').textContent).toBe('Préparation plus longue que prévu');
+        expect(document.getElementById('rgpd-copy-slow').hidden).toBe(false);
+        expect(document.getElementById('rgpd-copy-continue').hidden).toBe(false);
+        expect(document.getElementById('rgpd-copy-password-value').textContent).toBe('mot-de-passe-de-test');
+        expect(assign).not.toHaveBeenCalled();
         expect(window.location.reload).not.toHaveBeenCalled();
     });
 

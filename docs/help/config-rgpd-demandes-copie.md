@@ -42,7 +42,8 @@ part par e-mail.
 
 La copie est préparée en arrière-plan. La page du mot de passe reste
 affichée : quand la copie est prête, cliquez sur « J'ai noté le mot de
-passe — voir la copie ». « Télécharger l'archive chiffrée » ne fonctionne qu'une fois, et
+passe — voir la copie ». Si la préparation dure plus d'une heure, la
+page cesse d'attendre et le dit : revenez voir la copie plus tard. « Télécharger l'archive chiffrée » ne fonctionne qu'une fois, et
 seulement pour le compte qui l'a préparée. L'archive contient un document
 lisible dans un navigateur, les mêmes données dans un fichier JSON et les
 fichiers gardés.

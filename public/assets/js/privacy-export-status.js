@@ -20,6 +20,13 @@
 //   address, never reloaded: reloading the POST's answer would post the
 //   form again.
 //
+// After an hour of asking (MAX_ATTEMPTS) it stops, and never navigates:
+// the label says the preparation is taking longer than expected, and the
+// sentence the server rendered hidden (#rgpd-copy-slow) appears — with a
+// plain link to the page when no password is shown; on the password page,
+// #rgpd-copy-continue is revealed too. A copy nobody writes any more reads
+// as failed once it is six hours old (PrivacyExport::isAbandoned()).
+//
 // The page's address is built here from the request's number
 // (data-request-id, read as an integer): nothing the page holds is ever
 // followed as a URL.
@@ -39,9 +46,10 @@
     var url = pageUrl + '/etat';
     var label = document.getElementById('rgpd-copy-status-label');
     var INTERVAL_MS = 4000;
-    // An hour of asking at most: a task that never ran is the scheduler's
-    // problem, and the page says to reload by hand.
+    // An hour of asking at most. Then giveUp(): the page says the
+    // preparation is taking longer than expected and how to go on.
     var MAX_ATTEMPTS = 900;
+    var SLOW_LABEL = 'Préparation plus longue que prévu';
     var attempts = 0;
 
     /**
@@ -66,10 +74,42 @@
         }
     }
 
+    /**
+     * No more asking: says so, and shows the way on that the server
+     * rendered hidden (#rgpd-copy-slow, with a plain link to the page when
+     * no password is shown). Never navigates: not on the password page, and
+     * not elsewhere either — opening the page again would only start
+     * another hour of asking.
+     *
+     * @returns {void}
+     */
+    function giveUp() {
+        if (label) {
+            label.textContent = SLOW_LABEL;
+        }
+        ['rgpd-copy-spinner', 'rgpd-copy-waiting'].forEach(function (id) {
+            var element = document.getElementById(id);
+            if (element) {
+                element.hidden = true;
+            }
+        });
+        var slow = document.getElementById('rgpd-copy-slow');
+        if (slow) {
+            slow.hidden = false;
+        }
+        if (passwordShown) {
+            var link = document.getElementById('rgpd-copy-continue');
+            if (link) {
+                link.hidden = false;
+            }
+        }
+    }
+
     /** @returns {void} */
     function ask() {
         attempts++;
         if (attempts > MAX_ATTEMPTS) {
+            giveUp();
             return;
         }
         void fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }, cache: 'no-store' })

@@ -15,7 +15,9 @@
   own: once the copy is ready the status script only reveals
   #rgpd-copy-continue, which the person clicks when they have noted the
   password. Without a password on screen, the script opens this page by
-  its address (built from data-request-id), never by reloading.
+  its address (built from data-request-id), never by reloading. After an
+  hour of asking it stops and reveals #rgpd-copy-slow (and, on the
+  password page, #rgpd-copy-continue), never navigating.
 #}
 
 {% block title %}Copie des données — {{ site_name }}{% endblock %}
@@ -78,8 +80,8 @@
            data-password-shown="{{ password ? '1' : '0' }}">
             État : <strong id="rgpd-copy-status-label">{{ export_status.label }}</strong>
             {% if export_status.under_way %}
-                <span class="spinner-border spinner-border-sm ms-2" aria-hidden="true"></span>
-                <span class="d-block small text-body-secondary mt-1">
+                <span class="spinner-border spinner-border-sm ms-2" aria-hidden="true" id="rgpd-copy-spinner"></span>
+                <span class="d-block small text-body-secondary mt-1" id="rgpd-copy-waiting">
                     {% if password %}
                         La copie est préparée en arrière-plan. Cette page reste affichée tant que vous n'avez pas
                         cliqué sur « J'ai noté le mot de passe — voir la copie », qui apparaît quand elle est prête.
@@ -90,6 +92,19 @@
                 </span>
             {% endif %}
         </p>
+        {% if export_status.under_way %}
+            {# Shown by the status script when it stops asking (after an
+               hour): it never leaves the page on its own then. #}
+            <p class="small mb-2" id="rgpd-copy-slow" hidden>
+                {% if password %}
+                    La préparation prend plus de temps que prévu. Une fois le mot de passe noté, cliquez sur
+                    « J'ai noté le mot de passe — voir la copie » et revenez voir la copie plus tard.
+                {% else %}
+                    La préparation prend plus de temps que prévu.
+                    <a href="/config/rgpd/demandes/{{ privacy_request.id }}/copie">Rouvrez cette page</a> plus tard.
+                {% endif %}
+            </p>
+        {% endif %}
         {% if export_status.failure %}
             <div class="alert alert-danger" role="alert" id="rgpd-copy-failure">{{ export_status.failure }}</div>
         {% endif %}
