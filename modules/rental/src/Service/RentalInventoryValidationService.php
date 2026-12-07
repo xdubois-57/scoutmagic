@@ -308,7 +308,7 @@ class RentalInventoryValidationService
                     // PDF — in this transaction, so a failure files nothing.
                     $sheetDocumentId = null;
                     $sheetPhoto = null;
-                    if ($sheet !== null && $sheetImage !== null) {
+                    if ($sheet !== null) {
                         $sheetDocumentId = $this->documents->attachUploaded(
                             $booking,
                             $sheet->fileId,

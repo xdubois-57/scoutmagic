@@ -47,7 +47,7 @@ final class CurrentZoneNameFinder implements TimezoneFinder
         return self::RENAMED[$name] ?? $name;
     }
 
-    public function find(string $tzid, bool $failIfUncertain = false): ?\DateTimeZone
+    public function find(string $tzid, ?bool $failIfUncertain = false): ?\DateTimeZone
     {
         return $this->vobject->find(self::current($tzid), $failIfUncertain);
     }

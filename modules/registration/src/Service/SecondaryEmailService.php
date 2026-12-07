@@ -97,46 +97,9 @@ class SecondaryEmailService
         // under a lock on the request's own row, so two concurrent additions
         // cannot both read « one left » and both pass (issue #1126). The
         // e-mail leaves only after the commit: a rolled-back row never mails.
-        /** @var array{RegistrationSecondaryEmail, ?string, bool} $outcome */
-        $outcome = $this->repository->transactional(function () use ($requestId, $normalized): array {
-            $this->repository->lockRequest($requestId);
-
-            $existing = $this->repository->findByRequestAndEmail($requestId, $normalized);
-            if ($existing !== null) {
-                if (
-                    $existing->isPending()
-                    && $this->isCooldownElapsed($existing)
-                    && $this->confirmationSendLimiter->tryAcquire($requestId)
-                ) {
-                    return [$existing, $this->issueToken($existing->id), false];
-                }
-
-                return [$existing, null, false];
-            }
-
-            // Only a genuinely new address reaches here. Every row counts, a
-            // pending or an inactive one too: a pending address is one more
-            // stranger who received a confirmation e-mail.
-            if (count($this->repository->findByRequest($requestId)) >= self::MAX_SECONDARY_EMAILS) {
-                throw new RegistrationException(
-                    'Vous avez atteint le nombre maximum d\'adresses email secondaires pour cette demande.'
-                );
-            }
-            if (!$this->confirmationSendLimiter->tryAcquire($requestId)) {
-                throw new RegistrationException(
-                    'Trop d\'emails de confirmation envoyés pour cette demande — réessayez dans une heure.'
-                );
-            }
-
-            $rawToken = CapabilityToken::generate();
-            $expiresAt = new \DateTimeImmutable('+' . self::CONFIRMATION_EXPIRY_HOURS . ' hours');
-            $id = $this->repository->create($requestId, $normalized, CapabilityToken::hash($rawToken), $expiresAt);
-            $created = $this->repository->findById($id);
-            \assert($created !== null);
-
-            return [$created, $rawToken, true];
-        });
-        [$row, $rawToken, $isNew] = $outcome;
+        [$row, $rawToken, $isNew] = $this->repository->transactional(
+            fn (): array => $this->decideAddition($requestId, $normalized)
+        );
 
         $confirmationSent = $rawToken !== null
             ? $this->sendConfirmationEmail($row, $rawToken)
@@ -152,6 +115,53 @@ class SecondaryEmailService
         }
 
         return new SecondaryEmailAddition($row, $confirmationSent);
+    }
+
+    /**
+     * What addEmailReporting() decides under its lock: the row, the raw
+     * token to mail (null when no e-mail leaves), and whether the row is new.
+     *
+     * @return array{RegistrationSecondaryEmail, ?string, bool}
+     * @throws RegistrationException as addEmail() does
+     */
+    private function decideAddition(int $requestId, string $normalized): array
+    {
+        $this->repository->lockRequest($requestId);
+
+        $existing = $this->repository->findByRequestAndEmail($requestId, $normalized);
+        if ($existing !== null) {
+            if (
+                $existing->isPending()
+                && $this->isCooldownElapsed($existing)
+                && $this->confirmationSendLimiter->tryAcquire($requestId)
+            ) {
+                return [$existing, $this->issueToken($existing->id), false];
+            }
+
+            return [$existing, null, false];
+        }
+
+        // Only a genuinely new address reaches here. Every row counts, a
+        // pending or an inactive one too: a pending address is one more
+        // stranger who received a confirmation e-mail.
+        if (count($this->repository->findByRequest($requestId)) >= self::MAX_SECONDARY_EMAILS) {
+            throw new RegistrationException(
+                'Vous avez atteint le nombre maximum d\'adresses email secondaires pour cette demande.'
+            );
+        }
+        if (!$this->confirmationSendLimiter->tryAcquire($requestId)) {
+            throw new RegistrationException(
+                'Trop d\'emails de confirmation envoyés pour cette demande — réessayez dans une heure.'
+            );
+        }
+
+        $rawToken = CapabilityToken::generate();
+        $expiresAt = new \DateTimeImmutable('+' . self::CONFIRMATION_EXPIRY_HOURS . ' hours');
+        $id = $this->repository->create($requestId, $normalized, CapabilityToken::hash($rawToken), $expiresAt);
+        $created = $this->repository->findById($id);
+        \assert($created !== null);
+
+        return [$created, $rawToken, true];
     }
 
     /**
