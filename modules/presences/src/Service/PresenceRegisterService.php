@@ -386,7 +386,8 @@ class PresenceRegisterService
     /**
      * The evening the « Pointer » shortcut opens: the first one still to
      * come, and failing that the most recent past one that still has
-     * animés nobody answered for.
+     * animés the staff has not pointed — a family's excuse fills in a
+     * count, not the staff's pointing (#1713).
      *
      * An animateur opening this page on a Saturday at 14:00 wants to
      * point, not to read yearly averages — and the day after, what they
@@ -405,7 +406,7 @@ class PresenceRegisterService
         }
 
         foreach (array_reverse($events) as $event) {
-            if ($event->notRecorded > 0) {
+            if ($event->staffPending > 0) {
                 return $event;
             }
         }

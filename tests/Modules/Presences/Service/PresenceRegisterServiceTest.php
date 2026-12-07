@@ -394,6 +394,19 @@ class PresenceRegisterServiceTest extends TestCase
         $this->assertSame(1, $register->nextEventPending);
     }
 
+    public function testAPastEveningOnlyFamiliesAnsweredForIsStillOfferedToTheStaff(): void
+    {
+        $this->anime('Basile', 'Hargot');
+        $unpointed = $this->eventOn($this->sectionId, (new \DateTimeImmutable('-7 days'))->format('Y-m-d'));
+        PresencesTestHelper::familyNotes($this->pdo, $this->encryption)
+            ->saveExcused($unpointed, $this->animes['Hargot'], true, null);
+
+        $register = $this->service->buildRegister($this->sectionId, $this->scoutYearId);
+
+        $this->assertSame($unpointed, $register->nextEvent?->eventId);
+        $this->assertSame(1, $register->nextEventPending);
+    }
+
     private function event(int $sectionId, string $monthDay, string $title = 'Réunion'): int
     {
         return $this->eventOn($sectionId, $this->year . '-' . $monthDay, $title);
