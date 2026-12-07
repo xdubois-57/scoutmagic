@@ -26,6 +26,7 @@ use Core\Privacy\ModulePrivacySource;
 use Core\Privacy\Register\PrivacyRegisterService;
 use Core\Privacy\Register\RegisterComplementRepository;
 use Core\Privacy\Register\UnitProcessingRepository;
+use Core\Privacy\Review\PrivacyReviewService;
 use Core\Scheduler\TaskContext;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
@@ -70,6 +71,7 @@ final class PrivacyRegisterControllerOnMysqlTest extends TestCase
 
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $settings = new SettingService(new SettingRepository($this->pdo));
+        PrivacyReviewService::registerSettings($settings);
         $journal = new JournalService(new JournalRepository($this->pdo));
         $context = new TaskContext(
             Connection::withPdo($this->pdo),
@@ -99,7 +101,8 @@ final class PrivacyRegisterControllerOnMysqlTest extends TestCase
                 $context->privacy(),
                 new RgpdContentService($this->createStub(ModuleManager::class), $settings, $context->privacy()),
                 new RegisterComplementRepository($this->pdo, $encryption),
-                new UnitProcessingRepository($this->pdo, $encryption)
+                new UnitProcessingRepository($this->pdo, $encryption),
+                new PrivacyReviewService($settings)
             ),
             $journal,
             new DocumentPdfService()

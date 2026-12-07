@@ -212,14 +212,16 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                 )
             ),
             // docs/privacy/core.md section 2.16: the register itself, whose
-            // texts describe processings but may name somebody.
+            // texts describe processings but may name somebody, and its
+            // annual review (IT-09), kept with its date and its author.
             new ProcessingDeclaration(
                 'processing_register',
                 'Registre des activités de traitement',
                 'Tenir le registre que l\'article 30 du RGPD demande à l\'unité : ce que le site traite, complété '
                     . 'par l\'unité, et ce qu\'elle traite en dehors du site.',
                 [DataSubjectCategory::Staff],
-                ['Textes rédigés par l\'unité pour décrire ses traitements, qui peuvent nommer quelqu\'un'],
+                ['Textes rédigés par l\'unité pour décrire ses traitements, qui peuvent nommer quelqu\'un',
+                    'Date de la dernière revue annuelle et compte qui l\'a confirmée'],
                 'Les superadministrateurs du site',
                 ['Les superadministrateurs du site'],
                 [LegalBasis::LegalObligation],

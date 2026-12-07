@@ -70,6 +70,7 @@ use Core\Http\Controller\ConfigModulesController;
 use Core\Http\Controller\BadgeConfigurationController;
 use Core\Http\Controller\BadgeHoldersController;
 use Core\Http\Controller\PrivacyRegisterController;
+use Core\Http\Controller\PrivacyReviewController;
 use Core\Http\Controller\RgpdConfigController;
 use Core\Http\Controller\FunctionsController;
 use Core\Http\Controller\CookieController;
@@ -1389,6 +1390,10 @@ $settingService->register(
     false,
     247
 );
+// The annual review of the register and of the policy, and the register's
+// changes the policy may have to follow (chantier RGPD, IT-09): the month
+// is an ordinary setting of this page, the rest is kept by the site.
+\Core\Privacy\Review\PrivacyReviewService::registerSettings($settingService);
 // The data protection officer, if the unit designated one: shown by the
 // privacy notice (Core\Privacy\Notice\PrivacyNotice), which says nothing
 // about one while this is empty. Edited on the RGPD configuration page,
@@ -6544,6 +6549,18 @@ $router->addRoute('POST', '/config/rgpd/registre/traitement', PrivacyRegisterCon
 $router->addRoute('POST', '/config/rgpd/registre/traitement/supprimer', PrivacyRegisterController::class, 'deleteProcessing', 'superadmin');
 $router->addRoute('GET', '/config/rgpd/registre/excel', PrivacyRegisterController::class, 'exportExcel', 'superadmin');
 $router->addRoute('GET', '/config/rgpd/registre/pdf', PrivacyRegisterController::class, 'exportPdf', 'superadmin');
+// The annual review of the register and of the policy (RGPD chantier,
+// IT-09): its date, the register's changes since, the confirmation.
+$router->addRoute(
+    'GET',
+    '/config/rgpd/revue',
+    PrivacyReviewController::class,
+    'index',
+    'superadmin',
+    ['label' => 'Revue du registre et de la politique RGPD', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
+        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd']]]
+);
+$router->addRoute('POST', '/config/rgpd/revue/confirmer', PrivacyReviewController::class, 'confirm', 'superadmin');
 
 // Staffs
 $router->addRoute(
@@ -7204,6 +7221,13 @@ $privacyPolicyService = new \Core\Privacy\PrivacyPolicyService(
 // The unit's own text no longer follows the facts once it exists (IT-07):
 // when they change under it, the attention page asks for a rereading.
 $attentionProviders[] = new \Core\Privacy\PolicyReviewAttentionProvider($privacyPolicyService);
+// The annual review, and the register's changes the policy may have to
+// follow (IT-09): told on the attention page, never applied.
+$privacyReviewService = new \Core\Privacy\Review\PrivacyReviewService($settingService, $userAccountRepo);
+$attentionProviders[] = new \Core\Privacy\Review\PrivacyReviewAttentionProvider(
+    $privacyReviewService,
+    $schedulerTaskContext->privacy()
+);
 
 // Core-hook implementations (the sections page's responsable, the home
 // page's banner/news/activity/payment bands, the member pages' payment,
@@ -14780,18 +14804,33 @@ $frontController->registerController(
 // own selection, core and enabled modules —, the controller and the
 // sub-processors through the notice's service, and the unit's own entries,
 // encrypted, in two core tables.
+$privacyRegisterService = new \Core\Privacy\Register\PrivacyRegisterService(
+    $schedulerTaskContext->privacy(),
+    $rgpdContentService,
+    new \Core\Privacy\Register\RegisterComplementRepository($pdo, $encryptionService),
+    new \Core\Privacy\Register\UnitProcessingRepository($pdo, $encryptionService),
+    // A change the policy may have to follow is noted for the review in
+    // the register's own transaction (IT-09).
+    $privacyReviewService
+);
 $frontController->registerController(
     PrivacyRegisterController::class,
     new PrivacyRegisterController(
         $twig,
-        new \Core\Privacy\Register\PrivacyRegisterService(
-            $schedulerTaskContext->privacy(),
-            $rgpdContentService,
-            new \Core\Privacy\Register\RegisterComplementRepository($pdo, $encryptionService),
-            new \Core\Privacy\Register\UnitProcessingRepository($pdo, $encryptionService)
-        ),
+        $privacyRegisterService,
         $journalService,
         new \Core\Pdf\DocumentPdfService()
+    )
+);
+// The annual review of the register and of the policy (RGPD chantier, IT-09).
+$frontController->registerController(
+    PrivacyReviewController::class,
+    new PrivacyReviewController(
+        $twig,
+        $privacyReviewService,
+        $privacyRegisterService,
+        $privacyPolicyService,
+        $journalService
     )
 );
 $frontController->registerController(

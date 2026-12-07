@@ -279,7 +279,9 @@ Le détail de chaque module est dans son propre fichier, `modules/<id>/PRIVACY.m
 
 **Données traitées** : Les textes que l'unité y écrit. Ils décrivent des traitements, pas des personnes, mais peuvent nommer quelqu'un (« le classeur tenu par la responsable des camps ») : chacun est donc **chiffré au repos**, n'est jamais recopié dans le journal ni dans un message d'erreur, et n'en sort que par les exports Excel et PDF qu'un superadministrateur télécharge. Le journal note qui a modifié quelle entrée et quels champs, jamais leur contenu.
 
-**Durée** : Tant que l'unité garde l'entrée ; elle la supprime ou la vide elle-même. Le registre est la mémoire de l'unité sur ses traitements : rien ne l'efface automatiquement.
+**Revue annuelle** : Chaque année, à partir du mois réglé dans les paramètres (janvier par défaut), un point d'attention demande de revoir le registre et la politique de protection des données, jusqu'à ce qu'un superadministrateur confirme la revue sur Configuration › RGPD › Revue. La confirmation garde sa date et le **compte** qui l'a faite, remplacés par ceux de la revue suivante ; une fois ce compte effacé, la page dit « un compte supprimé ». Quand une modification du registre touche une finalité, des données, des destinataires, un transfert, une durée ou une base légale, le site le note — la référence du traitement et le nom des champs, jamais leur contenu — et invite à revoir la politique, jusqu'à la confirmation suivante. Il ne modifie ni ne publie jamais la politique lui-même, et n'envoie aucun e-mail.
+
+**Durée** : Tant que l'unité garde l'entrée ; elle la supprime ou la vide elle-même. Le registre est la mémoire de l'unité sur ses traitements : rien ne l'efface automatiquement. La date et l'auteur d'une revue sont remplacés par ceux de la suivante.
 
 **Base légale** : Obligation légale (article 30 du RGPD).
 

@@ -1178,6 +1178,55 @@ lui-même est l'obligation légale.
 
 ## IT-09 — Revue annuelle et lien registre → politique
 
+### Résultat (livré)
+
+**La sous-page** : Configuration › RGPD › **Revue**, à l'adresse `/config/rgpd/revue`
+(`Core\Http\Controller\PrivacyReviewController`, gabarit `config/rgpd/review.html.twig`), troisième onglet
+du rail ; ses deux routes sont `superadmin`. Elle montre la dernière revue (année, date, auteur), si celle
+de l'année est à faire, le mois réglé, les changements du registre depuis, et la confirmation explicite :
+une case « Le registre des activités de traitement et la politique RGPD ont été revus et, si nécessaire,
+mis à jour. » (obligatoire, vérifiée aussi par le serveur) et « Confirmer la revue ».
+
+**La revue annuelle** (`Core\Privacy\Review\PrivacyReviewService`) : le réglage ordinaire
+`privacy_review_month` (Paramètres, « Mois de la revue RGPD annuelle », 1 à 12, janvier par défaut ; une
+autre valeur se lit janvier). À partir de ce mois, la revue de l'année est due jusqu'à sa confirmation ;
+une revue manquée l'an dernier reste due. La confirmation garde son année, sa date et le compte qui l'a
+faite (`privacy_review_confirmed_year`, `_at`, `_by`, écrits ensemble) ; une fois ce compte effacé, la page
+dit « un compte supprimé ».
+
+**Le lien registre → politique** : `RegisterChange::policyFields()` garde, des champs modifiés, ceux que
+la politique peut devoir suivre ; `PrivacyRegisterService` les note avec la référence du traitement
+(`declared:<module>/<clé>` ou `unit:<id>`), et la suppression d'un traitement de l'unité, dans le réglage
+`privacy_register_policy_changes` (`RegisterPolicyChanges`, du JSON sans aucun texte de l'unité, borné à
+cent entrées), **dans la transaction de l'écriture du registre**, derrière une lecture verrouillante de
+cette seule ligne ; la confirmation verrouille la même ligne, est refusée si les changements ont bougé
+depuis l'affichage de la page (jeton), et les vide.
+
+**Les points d'attention** (`Core\Privacy\Review\PrivacyReviewAttentionProvider`) : « Revoir le
+registre et la politique RGPD » tant que la revue est due ; « Le registre a changé : la politique RGPD est
+peut-être à revoir » tant qu'un changement attend, en citant les champs et les traitements déclarés par
+leur nom — un traitement de l'unité seulement comme tel, la page des points d'attention étant ouverte au
+chef d'unité. Les deux mènent à la page Revue.
+
+**L'aide** : `docs/help/config-rgpd-revue.md`. **Le registre du cœur** : la déclaration
+`processing_register` et `docs/privacy/core.md` section 2.16 disent la date et le compte de la revue.
+
+**Les tests** : `RegisterPolicyChangesTest`, `PrivacyReviewScheduleTest` (mois, année due, revue
+manquée), `PrivacyReviewOnMysqlTest` (note dans la transaction du registre, remarque ignorée, note
+impossible = écriture annulée, verrou d'une seule ligne prouvé par une seconde connexion, confirmation et
+jeton, points d'attention sans texte de l'unité, sur MariaDB), `PrivacyReviewControllerOnMysqlTest`
+(page, texte échappé, journal avec l'année seule, case obligatoire, jeton CSRF, chef d'unité refusé par le
+vrai routeur), `PrivacyReviewControllerRbacTest`, scénario `tests/e2e/specs/rgpd-review.spec.js`.
+
+**Lectures retenues** : une sous-page plutôt qu'un encadré, parce que la revue porte sur le registre et
+la politique à la fois ; la **base légale** compte parmi les changements à suivre, en plus des cinq de la
+liste (la notice dit la base de chaque finalité), et la suppression d'un traitement de l'unité aussi ; les
+personnes concernées, le nom, le support, les mesures de sécurité et les remarques ne comptent pas ;
+l'année d'une revue court de son mois à celui de l'année suivante ; la confirmation annuelle vide aussi
+les changements du registre (une seule confirmation, aux mots de la feuille de route) ; la relecture face
+aux faits de l'IT-07 (« Confirmer la relecture ») reste distincte ; une installation neuve voit la revue
+due tout de suite.
+
 ### À faire
 
 - Point d'attention annuel « Revoir le registre et la politique RGPD », par

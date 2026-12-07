@@ -52,6 +52,37 @@ class SettingRepository
         return $row ?: null;
     }
 
+    /**
+     * A core setting's value read by a LOCKING read: inside a transaction,
+     * a second session's locking read or write of the same row waits for
+     * this one to commit — the read-modify-write of a list two writers
+     * append to (Core\Privacy\Review\PrivacyReviewService). Null when
+     * the row does not exist. Nothing to lock on SQLite, which has no such
+     * clause and one writer at a time anyway.
+     */
+    public function findValueForUpdate(string $key): ?string
+    {
+        $find = $this->pdo->prepare(
+            'SELECT id FROM settings WHERE module_id IS NULL AND setting_key = ? ORDER BY id LIMIT 1'
+        );
+        $find->execute([$key]);
+        $id = $find->fetchColumn();
+        if ($id === false) {
+            return null;
+        }
+
+        // Locked by its primary key, not by (module_id, setting_key): a NULL
+        // module_id makes that unique index a non-unique search for InnoDB,
+        // which then also locks the neighbouring key — on MariaDB, the next
+        // setting's row (Tests\Core\Privacy\Review\PrivacyReviewOnMysqlTest).
+        $lock = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+        $stmt = $this->pdo->prepare('SELECT setting_value FROM settings WHERE id = ?' . $lock);
+        $stmt->execute([(int) $id]);
+        $value = $stmt->fetchColumn();
+
+        return $value === false || $value === null ? null : (string) $value;
+    }
+
     public function insert(
         ?string $moduleId,
         string $key,
