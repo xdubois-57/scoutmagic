@@ -21,7 +21,7 @@
  */
 export function settledState(requested, res) {
     const data = res.data ?? null;
-    if (data && data.success === true) {
+    if (data?.success === true) {
         return {
             checked: data.enabled === true,
             ok: true,
@@ -30,11 +30,26 @@ export function settledState(requested, res) {
     }
 
     const stored = data && typeof data.enabled === 'boolean' ? data.enabled : !requested;
-    const message = res.status === 0
-        ? 'Erreur réseau.'
-        : (data && typeof data.error === 'string' ? data.error : "Erreur lors de l'enregistrement.");
 
-    return { checked: stored, ok: false, message };
+    return { checked: stored, ok: false, message: failureMessage(res.status, data) };
+}
+
+/**
+ * What the toast says when the state was not saved: the network, the
+ * server's own words, or a generic refusal when it gave none.
+ *
+ * @param {number} status the HTTP status, 0 when nothing answered
+ * @param {any} data the decoded answer, null when there was none
+ * @returns {string}
+ */
+function failureMessage(status, data) {
+    if (status === 0) {
+        return 'Erreur réseau.';
+    }
+    if (data && typeof data.error === 'string') {
+        return data.error;
+    }
+    return "Erreur lors de l'enregistrement.";
 }
 
 /**

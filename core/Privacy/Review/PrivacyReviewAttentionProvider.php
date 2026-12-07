@@ -109,7 +109,9 @@ final class PrivacyReviewAttentionProvider implements AttentionPointProvider
             $target = RegisterPolicyChanges::parse($reference);
             if (is_array($target)) {
                 $parts[] = RegisterPolicyChanges::cite($keys)
-                    . (isset($names[$reference]) ? ' de ' . $names[$reference] : ' d\'un traitement que le site ne déclare plus');
+                    . (isset($names[$reference])
+                        ? ' de ' . $names[$reference]
+                        : ' d\'un traitement que le site ne déclare plus');
             } else {
                 $unitCount++;
                 $unitKeys = [...$unitKeys, ...$keys];

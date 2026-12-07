@@ -34,7 +34,10 @@ class CampsPrivacyRepository
 
     /**
      * @param list<int> $memberIds
-     * @return list<array{camp_id: int, place: string, start_date: ?string, end_date: ?string, year_only: ?int, status: string, booked_by_name: ?string}>
+     * @return list<array{
+     *     camp_id: int, place: string, start_date: ?string, end_date: ?string, year_only: ?int,
+     *     status: string, booked_by_name: ?string
+     * }>
      */
     public function bookingsOf(array $memberIds): array
     {
@@ -107,7 +110,10 @@ class CampsPrivacyRepository
 
     /**
      * @param list<string> $blindIndexes
-     * @return list<array{id: int, camp_id: int, place: string, role: ?string, name: ?string, email: ?string, phone: ?string, other_details: ?string}>
+     * @return list<array{
+     *     id: int, camp_id: int, place: string, role: ?string, name: ?string, email: ?string,
+     *     phone: ?string, other_details: ?string
+     * }>
      */
     public function contactsOf(array $blindIndexes): array
     {
@@ -131,7 +137,10 @@ class CampsPrivacyRepository
     /** @param list<string> $blindIndexes */
     public function countContactsOf(array $blindIndexes): int
     {
-        return $this->rows->count('SELECT COUNT(*) FROM camp_contacts WHERE email_blind_index IN ({in})', $blindIndexes);
+        return $this->rows->count(
+            'SELECT COUNT(*) FROM camp_contacts WHERE email_blind_index IN ({in})',
+            $blindIndexes
+        );
     }
 
     private function nullableDecrypt(mixed $value): ?string

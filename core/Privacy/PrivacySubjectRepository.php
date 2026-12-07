@@ -112,7 +112,10 @@ class PrivacySubjectRepository
         $complete = true;
         foreach ($statement->fetchAll(\PDO::FETCH_ASSOC) as $row) {
             try {
-                $birthDate = $this->encryption->decrypt((string) $row['birth_date_encrypted'], 'member_years.birth_date');
+                $birthDate = $this->encryption->decrypt(
+                    (string) $row['birth_date_encrypted'],
+                    'member_years.birth_date'
+                );
                 if (trim($birthDate) === '') {
                     continue;
                 }

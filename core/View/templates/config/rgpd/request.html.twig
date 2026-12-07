@@ -68,13 +68,13 @@
 </div>
 
 {% if privacy_request.isRectification %}
-<div class="alert alert-info" role="status" id="rgpd-request-rectification">
+<output class="alert alert-info d-block" id="rgpd-request-rectification">
     <i class="bi bi-info-circle-fill me-2" aria-hidden="true"></i>
     Une rectification se fait dans les écrans habituels du site
     {%- if member_page %} (par exemple la <a href="{{ member_page }}">fiche du membre</a>){% endif %},
     et dans Desk pour ce qui vient de la fédération : le site reprend ensuite la donnée corrigée.
     Notez ici ce qui a été corrigé, puis passez la demande à « Traitée ».
-</div>
+</output>
 {% endif %}
 
 {% set follow_up_refused = refused and refused.form == 'follow_up' %}

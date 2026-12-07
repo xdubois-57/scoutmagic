@@ -150,7 +150,16 @@ class PrivacyRequestService
         $receivedOn = self::receivedOn($input['received_on'] ?? null, $at);
         $extension = self::extension($input['extension_notified_on'] ?? null, $receivedOn, $at);
 
-        return $this->requests->atomically(function () use ($id, $revision, $type, $status, $texts, $receivedOn, $extension, $at): PrivacyRequestChange {
+        return $this->requests->atomically(function () use (
+            $id,
+            $revision,
+            $type,
+            $status,
+            $texts,
+            $receivedOn,
+            $extension,
+            $at
+        ): PrivacyRequestChange {
             $previous = $this->requests->findForUpdate($id)
                 ?? throw new PrivacyRequestInputException('Cette demande n\'existe plus : rien n\'a été enregistré.');
             if ($previous->revision !== $revision) {
@@ -215,7 +224,9 @@ class PrivacyRequestService
             // Locked, so that the request cannot go (the retention purge)
             // between the check and the note.
             $request = $this->requests->findForUpdate($id)
-                ?? throw new PrivacyRequestInputException('Cette demande n\'existe plus : la note n\'a pas été ajoutée.');
+                ?? throw new PrivacyRequestInputException(
+                    'Cette demande n\'existe plus : la note n\'a pas été ajoutée.'
+                );
             $this->requests->addNote($id, $note, $at);
 
             return new PrivacyRequestChange($id, $request->type, $request->status, ['note']);
@@ -270,7 +281,9 @@ class PrivacyRequestService
 
         return [
             'id' => $persistent,
-            'label' => $year !== null ? trim($year['first_name'] . ' ' . $year['last_name']) : 'Fiche de membre n° ' . $persistent,
+            'label' => $year !== null
+                ? trim($year['first_name'] . ' ' . $year['last_name'])
+                : 'Fiche de membre n° ' . $persistent,
         ];
     }
 
@@ -304,8 +317,11 @@ class PrivacyRequestService
      */
     private function subject(array $input): array
     {
-        $kind = PrivacyRequestSubjectKind::tryFrom(is_string($input['subject_kind'] ?? null) ? $input['subject_kind'] : '')
-            ?? throw new PrivacyRequestInputException('Dites qui la demande concerne : un membre, un compte ou une adresse e-mail.');
+        $kind = PrivacyRequestSubjectKind::tryFrom(
+            is_string($input['subject_kind'] ?? null) ? $input['subject_kind'] : ''
+        ) ?? throw new PrivacyRequestInputException(
+            'Dites qui la demande concerne : un membre, un compte ou une adresse e-mail.'
+        );
 
         if ($kind === PrivacyRequestSubjectKind::Member) {
             $memberId = IntegerInput::id($input['subject_member_id'] ?? null);
@@ -366,8 +382,16 @@ class PrivacyRequestService
     private static function texts(array $input): array
     {
         return [
-            'requester' => self::text($input['requester'] ?? '', self::REQUESTER_MAX_LENGTH, PrivacyRequest::TEXT_FIELDS['requester']),
-            'details' => self::text($input['details'] ?? '', self::TEXT_MAX_LENGTH, PrivacyRequest::TEXT_FIELDS['details']),
+            'requester' => self::text(
+                $input['requester'] ?? '',
+                self::REQUESTER_MAX_LENGTH,
+                PrivacyRequest::TEXT_FIELDS['requester']
+            ),
+            'details' => self::text(
+                $input['details'] ?? '',
+                self::TEXT_MAX_LENGTH,
+                PrivacyRequest::TEXT_FIELDS['details']
+            ),
         ];
     }
 
@@ -398,8 +422,11 @@ class PrivacyRequestService
      * the first month (article 12.3), and not in the future. Told later, the
      * extension does not hold, and the site will not pretend it does.
      */
-    private static function extension(mixed $value, \DateTimeImmutable $receivedOn, \DateTimeImmutable $today): ?\DateTimeImmutable
-    {
+    private static function extension(
+        mixed $value,
+        \DateTimeImmutable $receivedOn,
+        \DateTimeImmutable $today
+    ): ?\DateTimeImmutable {
         $raw = is_string($value) ? trim($value) : '';
         if ($raw === '') {
             return null;
@@ -417,7 +444,9 @@ class PrivacyRequestService
             ));
         }
         if ($day > $today->format('Y-m-d')) {
-            throw new PrivacyRequestInputException('La date d\'information de la prolongation ne peut pas être dans le futur.');
+            throw new PrivacyRequestInputException(
+                'La date d\'information de la prolongation ne peut pas être dans le futur.'
+            );
         }
 
         return $date;
@@ -434,11 +463,15 @@ class PrivacyRequestService
         $cleaned = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $text);
         if ($cleaned === null) {
             // Not UTF-8: refused, never stored as an empty field in silence.
-            throw new PrivacyRequestInputException(sprintf('Le champ « %s » contient des caractères illisibles.', $label));
+            throw new PrivacyRequestInputException(
+                sprintf('Le champ « %s » contient des caractères illisibles.', $label)
+            );
         }
         $text = trim($cleaned);
         if (mb_strlen($text) > $max) {
-            throw new PrivacyRequestInputException(sprintf('Le champ « %s » ne peut dépasser %d caractères.', $label, $max));
+            throw new PrivacyRequestInputException(
+                sprintf('Le champ « %s » ne peut dépasser %d caractères.', $label, $max)
+            );
         }
 
         return $text;

@@ -263,7 +263,13 @@ final class RestoreStateSnapshot
                             break;
                         }
                         $createdAt = $row['subject_created_at'] ?? null;
-                        $knownErasure->execute([$row['subject_kind'], $row['subject_id'], $row['erased_at'], $createdAt, $createdAt]);
+                        $knownErasure->execute([
+                            $row['subject_kind'],
+                            $row['subject_id'],
+                            $row['erased_at'],
+                            $createdAt,
+                            $createdAt,
+                        ]);
                         if ((int) $knownErasure->fetchColumn() === 0) {
                             unset($row['id']);
                             self::insert($pdo, 'privacy_erasures', $row);

@@ -57,10 +57,13 @@ final class CalendarPersonalDataProvider implements PersonalDataProvider
                 static fn(string $createdAt): array => ['Créé le' => $createdAt],
                 $this->repository->personalTokensOf($accounts)
             ), 'Le lien d\'abonnement lui-même n\'est pas recopié : il donne accès à votre agenda.'),
-            new PersonalDataBlock('Évènements que vous avez ajoutés à l\'agenda', array_map(static fn(array $row): array => [
-                'Évènement' => $row['title'],
-                'Date' => $row['start_date'],
-            ], $this->repository->eventsOf($accounts))),
+            new PersonalDataBlock(
+                'Évènements que vous avez ajoutés à l\'agenda',
+                array_map(static fn(array $row): array => [
+                    'Évènement' => $row['title'],
+                    'Date' => $row['start_date'],
+                ], $this->repository->eventsOf($accounts))
+            ),
         ]);
     }
 

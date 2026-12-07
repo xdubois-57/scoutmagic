@@ -133,7 +133,8 @@ class RgpdConfigController extends AbstractController
         } catch (\InvalidArgumentException) {
             return $this->json([
                 'success' => false,
-                'error' => 'Le texte est vide. Pour revenir à la notice remplie par le site, utilisez « Réinitialiser ».',
+                'error' => 'Le texte est vide. Pour revenir à la notice remplie par le site, '
+                    . 'utilisez « Réinitialiser ».',
             ], 400);
         }
 
@@ -177,7 +178,10 @@ class RgpdConfigController extends AbstractController
                 [],
                 $userId
             );
-            FlashMessage::set('success', 'Le texte de l\'unité est supprimé : la notice remplie par le site est publiée.');
+            FlashMessage::set(
+                'success',
+                'Le texte de l\'unité est supprimé : la notice remplie par le site est publiée.'
+            );
         } else {
             FlashMessage::set('warning', 'La notice remplie par le site est déjà publiée.');
         }
@@ -215,10 +219,14 @@ class RgpdConfigController extends AbstractController
             FlashMessage::set(
                 'warning',
                 'La relecture n\'est pas enregistrée : le site ne parvient pas à lire tous les faits déclarés '
-                    . 'pour l\'instant (un module ne répond pas). Le texte de l\'unité reste publié. Réessayez plus tard.'
+                    . 'pour l\'instant (un module ne répond pas). Le texte de l\'unité reste publié. '
+                    . 'Réessayez plus tard.'
             );
         } else {
-            FlashMessage::set('warning', 'Il n\'y a rien à relire : la notice remplie par le site suit les faits d\'elle-même.');
+            FlashMessage::set(
+                'warning',
+                'Il n\'y a rien à relire : la notice remplie par le site suit les faits d\'elle-même.'
+            );
         }
 
         return $this->redirect(self::PAGE);
@@ -243,7 +251,10 @@ class RgpdConfigController extends AbstractController
         $draft = $runner?->draft();
         $token = (string) $request->getBody('draft_token', '');
         if ($userId === null || $runner === null || $draft === null || !hash_equals($draft['token'], $token)) {
-            FlashMessage::set('error', 'Ce brouillon n\'est plus celui proposé : rien n\'a été publié. Relisez le brouillon affiché.');
+            FlashMessage::set(
+                'error',
+                'Ce brouillon n\'est plus celui proposé : rien n\'a été publié. Relisez le brouillon affiché.'
+            );
 
             return $this->redirect(self::PAGE);
         }
@@ -262,7 +273,11 @@ class RgpdConfigController extends AbstractController
         } catch (\InvalidArgumentException | RgpdDraftChangedException) {
             // Only these two: the draft is gone or empty. A database
             // failure is no « changed meanwhile » and surfaces as in save().
-            FlashMessage::set('error', 'Ce brouillon n\'a pas pu être publié : il a changé entre-temps, ou il est vide. Rien n\'a été modifié.');
+            FlashMessage::set(
+                'error',
+                'Ce brouillon n\'a pas pu être publié : il a changé entre-temps, ou il est vide. '
+                    . 'Rien n\'a été modifié.'
+            );
 
             return $this->redirect(self::PAGE);
         }
@@ -275,7 +290,10 @@ class RgpdConfigController extends AbstractController
             ['origin' => PrivacyPolicyVersion::ORIGIN_AI],
             $userId
         );
-        FlashMessage::set('success', 'Brouillon enregistré : il est désormais la politique publiée, et le texte de l\'unité.');
+        FlashMessage::set(
+            'success',
+            'Brouillon enregistré : il est désormais la politique publiée, et le texte de l\'unité.'
+        );
 
         return $this->redirect(self::PAGE);
     }

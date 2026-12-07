@@ -565,7 +565,11 @@ class GalleryChiefController extends AbstractController
         // Each id once: [7, 7] is one photo.
         $count = count(array_filter(array_unique($ids), static fn (int $id): bool => isset($own[$id])));
         if ($count > 0) {
-            $this->recordGesture('media_uploaded', 'Médias ajoutés à un album', ['album_id' => $album->id, 'count' => $count]);
+            $this->recordGesture(
+                'media_uploaded',
+                'Médias ajoutés à un album',
+                ['album_id' => $album->id, 'count' => $count]
+            );
         }
 
         return $this->json(['success' => true, 'count' => $count]);

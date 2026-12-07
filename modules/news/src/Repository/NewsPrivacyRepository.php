@@ -53,7 +53,8 @@ class NewsPrivacyRepository
             // holder's only when it is for no member: one sent for a member
             // of the family is that member's ({@see addressOnlyResponseIdsOf()}).
             ...$this->rows->ids(
-                'SELECT id FROM news_form_responses WHERE member_year_id IS NULL AND contact_email_blind_index IN ({in})',
+                'SELECT id FROM news_form_responses'
+                    . ' WHERE member_year_id IS NULL AND contact_email_blind_index IN ({in})',
                 $contactIndexes
             ),
         ];
@@ -77,7 +78,8 @@ class NewsPrivacyRepository
     {
         $ids = array_values(array_diff(
             $this->rows->ids(
-                'SELECT id FROM news_form_responses WHERE member_year_id IS NOT NULL AND contact_email_blind_index IN ({in})',
+                'SELECT id FROM news_form_responses'
+                    . ' WHERE member_year_id IS NOT NULL AND contact_email_blind_index IN ({in})',
                 $contactIndexes
             ),
             $ownResponseIds
@@ -179,7 +181,10 @@ class NewsPrivacyRepository
     /** @param list<int> $accountIds */
     public function unlinkArticlesOf(array $accountIds): int
     {
-        return $this->rows->execute('UPDATE news_articles SET created_by = NULL WHERE created_by IN ({in})', $accountIds);
+        return $this->rows->execute(
+            'UPDATE news_articles SET created_by = NULL WHERE created_by IN ({in})',
+            $accountIds
+        );
     }
 
     /**

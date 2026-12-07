@@ -86,7 +86,8 @@ class InboundMailPrivacyRepository
     {
         $links = [];
         foreach ($this->rows->fetchAll(
-            'SELECT message_id, consumer_id, business_reference FROM inbound_message_links WHERE message_id IN ({in}) ORDER BY id',
+            'SELECT message_id, consumer_id, business_reference FROM inbound_message_links'
+                . ' WHERE message_id IN ({in}) ORDER BY id',
             $messageIds
         ) as $row) {
             $links[(int) $row['message_id']][] = [
@@ -151,7 +152,9 @@ class InboundMailPrivacyRepository
     public function forgetReferences(array $references): int
     {
         $removed = 0;
-        $links = $this->pdo->prepare('DELETE FROM inbound_message_links WHERE consumer_id = ? AND business_reference = ?');
+        $links = $this->pdo->prepare(
+            'DELETE FROM inbound_message_links WHERE consumer_id = ? AND business_reference = ?'
+        );
         $candidates = $this->pdo->prepare(
             'DELETE FROM inbound_message_candidates WHERE consumer_id = ? AND business_reference = ?'
         );
@@ -211,7 +214,8 @@ class InboundMailPrivacyRepository
     public function deleteMessages(array $messageIds, array $releasedFileIds): int
     {
         $held = $this->rows->ids(
-            'SELECT DISTINCT file_id FROM inbound_message_attachments WHERE message_id IN ({in}) AND file_id IS NOT NULL',
+            'SELECT DISTINCT file_id FROM inbound_message_attachments'
+                . ' WHERE message_id IN ({in}) AND file_id IS NOT NULL',
             $messageIds
         );
         $this->rows->execute('DELETE FROM inbound_message_links WHERE message_id IN ({in})', $messageIds);
@@ -219,8 +223,12 @@ class InboundMailPrivacyRepository
         $this->rows->execute('DELETE FROM inbound_message_attachments WHERE message_id IN ({in})', $messageIds);
         $deleted = $this->rows->execute('DELETE FROM inbound_messages WHERE id IN ({in})', $messageIds);
 
-        $holder = $this->pdo->prepare('SELECT message_id FROM inbound_message_attachments WHERE file_id = ? ORDER BY id LIMIT 1');
-        $handOver = $this->pdo->prepare("UPDATE files SET owner_id = ? WHERE id = ? AND owner_type = 'inbound_message'");
+        $holder = $this->pdo->prepare(
+            'SELECT message_id FROM inbound_message_attachments WHERE file_id = ? ORDER BY id LIMIT 1'
+        );
+        $handOver = $this->pdo->prepare(
+            "UPDATE files SET owner_id = ? WHERE id = ? AND owner_type = 'inbound_message'"
+        );
         foreach (array_diff($held, $releasedFileIds) as $fileId) {
             $holder->execute([$fileId]);
             $survivor = $holder->fetchColumn();
@@ -274,13 +282,16 @@ class InboundMailPrivacyRepository
     public function unlinkSortingActionsOf(array $accountIds): int
     {
         return $this->rows->execute(
-            'UPDATE inbound_message_links SET created_by_user_account_id = NULL WHERE created_by_user_account_id IN ({in})',
+            'UPDATE inbound_message_links SET created_by_user_account_id = NULL'
+                . ' WHERE created_by_user_account_id IN ({in})',
             $accountIds
         ) + $this->rows->execute(
-            'UPDATE inbound_message_dismissals SET dismissed_by_user_account_id = NULL WHERE dismissed_by_user_account_id IN ({in})',
+            'UPDATE inbound_message_dismissals SET dismissed_by_user_account_id = NULL'
+                . ' WHERE dismissed_by_user_account_id IN ({in})',
             $accountIds
         ) + $this->rows->execute(
-            'UPDATE inbound_message_exclusions SET excluded_by_user_account_id = NULL WHERE excluded_by_user_account_id IN ({in})',
+            'UPDATE inbound_message_exclusions SET excluded_by_user_account_id = NULL'
+                . ' WHERE excluded_by_user_account_id IN ({in})',
             $accountIds
         );
     }

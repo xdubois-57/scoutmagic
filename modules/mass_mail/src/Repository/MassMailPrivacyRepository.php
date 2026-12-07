@@ -169,13 +169,19 @@ class MassMailPrivacyRepository
     /** @param list<int> $accountIds */
     public function countNotifiedAccountsOf(array $accountIds): int
     {
-        return $this->rows->count('SELECT COUNT(*) FROM mass_mail_notified_accounts WHERE user_account_id IN ({in})', $accountIds);
+        return $this->rows->count(
+            'SELECT COUNT(*) FROM mass_mail_notified_accounts WHERE user_account_id IN ({in})',
+            $accountIds
+        );
     }
 
     /** @param list<int> $accountIds */
     public function deleteNotifiedAccountsOf(array $accountIds): int
     {
-        return $this->rows->execute('DELETE FROM mass_mail_notified_accounts WHERE user_account_id IN ({in})', $accountIds);
+        return $this->rows->execute(
+            'DELETE FROM mass_mail_notified_accounts WHERE user_account_id IN ({in})',
+            $accountIds
+        );
     }
 
     /**
@@ -202,13 +208,19 @@ class MassMailPrivacyRepository
     /** @param list<string> $blindIndexes */
     public function countContactsOf(array $blindIndexes): int
     {
-        return $this->rows->count('SELECT COUNT(*) FROM mass_mail_block_contacts WHERE email_blind_index IN ({in})', $blindIndexes);
+        return $this->rows->count(
+            'SELECT COUNT(*) FROM mass_mail_block_contacts WHERE email_blind_index IN ({in})',
+            $blindIndexes
+        );
     }
 
     /** @param list<string> $blindIndexes */
     public function deleteContactsOf(array $blindIndexes): int
     {
-        return $this->rows->execute('DELETE FROM mass_mail_block_contacts WHERE email_blind_index IN ({in})', $blindIndexes);
+        return $this->rows->execute(
+            'DELETE FROM mass_mail_block_contacts WHERE email_blind_index IN ({in})',
+            $blindIndexes
+        );
     }
 
     /**

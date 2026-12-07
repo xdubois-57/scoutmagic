@@ -28,7 +28,9 @@ class SocialPrivacyRepository
 
     /**
      * @param list<int> $accountIds
-     * @return list<array{title: ?string, destination: ?string, status: string, published_at: ?string, caption: ?string}>
+     * @return list<array{
+     *     title: ?string, destination: ?string, status: string, published_at: ?string, caption: ?string
+     * }>
      */
     public function publicationsOf(array $accountIds): array
     {
@@ -65,7 +67,8 @@ class SocialPrivacyRepository
             'body' => (string) $row['body'],
             'created_at' => (string) $row['created_at'],
         ], $this->rows->fetchAll(
-            'SELECT title, body, created_at FROM social_communications WHERE created_by IN ({in}) ORDER BY created_at, id',
+            'SELECT title, body, created_at FROM social_communications'
+                . ' WHERE created_by IN ({in}) ORDER BY created_at, id',
             $accountIds
         ));
     }
@@ -73,8 +76,13 @@ class SocialPrivacyRepository
     /** @param list<int> $accountIds */
     public function countAuthoredOf(array $accountIds): int
     {
-        return $this->rows->count('SELECT COUNT(*) FROM social_publications WHERE user_account_id IN ({in})', $accountIds)
-            + $this->rows->count('SELECT COUNT(*) FROM social_communications WHERE created_by IN ({in})', $accountIds);
+        return $this->rows->count(
+            'SELECT COUNT(*) FROM social_publications WHERE user_account_id IN ({in})',
+            $accountIds
+        ) + $this->rows->count(
+            'SELECT COUNT(*) FROM social_communications WHERE created_by IN ({in})',
+            $accountIds
+        );
     }
 
     /** @param list<int> $accountIds */
@@ -83,6 +91,9 @@ class SocialPrivacyRepository
         return $this->rows->execute(
             'UPDATE social_publications SET user_account_id = NULL WHERE user_account_id IN ({in})',
             $accountIds
-        ) + $this->rows->execute('UPDATE social_communications SET created_by = NULL WHERE created_by IN ({in})', $accountIds);
+        ) + $this->rows->execute(
+            'UPDATE social_communications SET created_by = NULL WHERE created_by IN ({in})',
+            $accountIds
+        );
     }
 }

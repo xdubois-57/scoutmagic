@@ -37,7 +37,9 @@ class CovoituragePrivacyRepository
     public function offersOf(array $accountIds): array
     {
         return array_map(fn(array $row): array => [
-            'date' => (string) ($row['direction'] === 'return' ? ($row['return_date'] ?? $row['outbound_date']) : $row['outbound_date']),
+            'date' => (string) ($row['direction'] === 'return'
+                ? ($row['return_date'] ?? $row['outbound_date'])
+                : $row['outbound_date']),
             'direction' => (string) $row['direction'],
             'departure_time' => (string) $row['departure_time'],
             'endpoint' => (string) $row['endpoint'],
@@ -76,8 +78,13 @@ class CovoituragePrivacyRepository
     /** @param list<int> $accountIds */
     public function countOwnRowsOf(array $accountIds): int
     {
-        return $this->rows->count('SELECT COUNT(*) FROM carpool_offers WHERE driver_user_account_id IN ({in})', $accountIds)
-            + $this->rows->count('SELECT COUNT(*) FROM carpool_requests WHERE requester_user_account_id IN ({in})', $accountIds);
+        return $this->rows->count(
+            'SELECT COUNT(*) FROM carpool_offers WHERE driver_user_account_id IN ({in})',
+            $accountIds
+        ) + $this->rows->count(
+            'SELECT COUNT(*) FROM carpool_requests WHERE requester_user_account_id IN ({in})',
+            $accountIds
+        );
     }
 
     /**
@@ -102,20 +109,30 @@ class CovoituragePrivacyRepository
      */
     public function deleteOwnRowsOf(array $accountIds): int
     {
-        $deleted = $this->rows->execute('DELETE FROM carpool_requests WHERE requester_user_account_id IN ({in})', $accountIds);
+        $deleted = $this->rows->execute(
+            'DELETE FROM carpool_requests WHERE requester_user_account_id IN ({in})',
+            $accountIds
+        );
         $deleted += $this->countOthersRequestsOn($accountIds);
         $this->rows->execute(
-            'DELETE r FROM carpool_requests r JOIN carpool_offers o ON o.id = r.offer_id WHERE o.driver_user_account_id IN ({in})',
+            'DELETE r FROM carpool_requests r JOIN carpool_offers o ON o.id = r.offer_id'
+                . ' WHERE o.driver_user_account_id IN ({in})',
             $accountIds
         );
 
-        return $deleted + $this->rows->execute('DELETE FROM carpool_offers WHERE driver_user_account_id IN ({in})', $accountIds);
+        return $deleted + $this->rows->execute(
+            'DELETE FROM carpool_offers WHERE driver_user_account_id IN ({in})',
+            $accountIds
+        );
     }
 
     /** @param list<int> $accountIds */
     public function countCarpoolsOpenedBy(array $accountIds): int
     {
-        return $this->rows->count('SELECT COUNT(*) FROM carpools WHERE created_by_user_account_id IN ({in})', $accountIds);
+        return $this->rows->count(
+            'SELECT COUNT(*) FROM carpools WHERE created_by_user_account_id IN ({in})',
+            $accountIds
+        );
     }
 
     /** @param list<int> $accountIds */

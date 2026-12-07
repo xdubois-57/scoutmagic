@@ -279,8 +279,10 @@ final class PrivacyProviderRegistry
      * @param \Closure(): (ProcessingDeclarationProvider|PersonalDataProvider) $build
      * @param list<ProviderFailure> $failures
      */
-    private function checkedCore(\Closure $build, array &$failures): ProcessingDeclarationProvider|PersonalDataProvider|null
-    {
+    private function checkedCore(
+        \Closure $build,
+        array &$failures
+    ): ProcessingDeclarationProvider|PersonalDataProvider|null {
         try {
             $provider = $build();
             $moduleId = $provider->moduleId();
@@ -295,7 +297,11 @@ final class PrivacyProviderRegistry
             return null;
         }
         if ($moduleId !== self::CORE_MODULE_ID) {
-            $failures[] = new ProviderFailure(self::CORE_MODULE_ID, self::CORE_MODULE_NAME, ProviderFailure::MODULE_MISMATCH);
+            $failures[] = new ProviderFailure(
+                self::CORE_MODULE_ID,
+                self::CORE_MODULE_NAME,
+                ProviderFailure::MODULE_MISMATCH
+            );
 
             return null;
         }

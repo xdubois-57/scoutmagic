@@ -113,7 +113,11 @@ final class GenerationModeRetirement
                 // Named as the version in force, as a save on the new page
                 // names its own: a later pass knows this row by it
                 // (isTheVersionInForce()).
-                $this->settings->updateValue(null, PrivacyPolicyService::IN_FORCE_SETTING, $archived['version']->version);
+                $this->settings->updateValue(
+                    null,
+                    PrivacyPolicyService::IN_FORCE_SETTING,
+                    $archived['version']->version
+                );
             }
         }
 

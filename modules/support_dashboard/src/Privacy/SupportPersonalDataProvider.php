@@ -54,16 +54,20 @@ final class SupportPersonalDataProvider implements PersonalDataProvider
         $tickets = $this->ticketIds($subject);
 
         return new PersonalDataExport([
-            new PersonalDataBlock('Demandes de support que vous avez envoyées', array_map(static fn(array $row): array => [
-                'Référence' => $row['reference'],
-                'Catégorie' => $row['category'],
-                'État' => $row['status'] === 'closed' ? 'clôturée' : 'ouverte',
-                'Envoyée le' => $row['created_at'],
-                'Description' => $row['description'],
-                'Note de résolution du mainteneur' => $row['has_resolution'] ? 'oui' : 'non',
-            ], $this->repository->tickets($tickets)), 'La note de résolution est écrite par le mainteneur pour son '
-                . 'propre suivi : son contenu n\'est pas joint à cette copie, sa communication se décide lors de la '
-                . 'demande d\'accès.'),
+            new PersonalDataBlock(
+                'Demandes de support que vous avez envoyées',
+                array_map(static fn(array $row): array => [
+                    'Référence' => $row['reference'],
+                    'Catégorie' => $row['category'],
+                    'État' => $row['status'] === 'closed' ? 'clôturée' : 'ouverte',
+                    'Envoyée le' => $row['created_at'],
+                    'Description' => $row['description'],
+                    'Note de résolution du mainteneur' => $row['has_resolution'] ? 'oui' : 'non',
+                ], $this->repository->tickets($tickets)),
+                'La note de résolution est écrite par le mainteneur pour son '
+                    . 'propre suivi : son contenu n\'est pas joint à cette copie, '
+                    . 'sa communication se décide lors de la demande d\'accès.'
+            ),
         ], $this->personalFiles($this->repository->archivesOf($tickets)));
     }
 

@@ -92,7 +92,8 @@ final class RequestTimelinePathScrub
             '0',
             'boolean',
             'Chemins des chronologies de requêtes effacés',
-            'Indique si les adresses complètes enregistrées par les chronologies de requêtes ont été retirées du journal.',
+            'Indique si les adresses complètes enregistrées par les chronologies de requêtes '
+                . 'ont été retirées du journal.',
             null,
             null,
             null,

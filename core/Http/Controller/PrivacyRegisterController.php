@@ -65,14 +65,19 @@ class PrivacyRegisterController extends AbstractController
      * The page, with the form a refused save came from — when there is
      * one — open again on what was typed and the reason it was refused.
      *
-     * @param array{form: string, reference: string, id: ?int, values: array<string, string>, error: string}|null $refused
+     * @param array{
+     *     form: string, reference: string, id: ?int, values: array<string, string>, error: string
+     * }|null $refused
      *        `in_form` is added: whether a form on the page shows the refusal
      */
     private function renderPage(?array $refused): Response
     {
         $register = $this->register->register();
         if ($refused !== null && $refused['id'] !== null) {
-            $ids = array_map(static fn (UnitProcessing $processing): int => $processing->id, $register->unitProcessings);
+            $ids = array_map(
+                static fn (UnitProcessing $processing): int => $processing->id,
+                $register->unitProcessings
+            );
             if (!in_array($refused['id'], $ids, true)) {
                 // Deleted meanwhile: what was typed goes back into the
                 // form that adds a processing, rather than nowhere.

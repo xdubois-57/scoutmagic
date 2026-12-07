@@ -158,13 +158,21 @@ final class HostInventory
                 . ' : trop ancienne pour conclure.';
         }
 
-        foreach (['web' => [$webVersions, $web?->measuredAt, $webNote], 'cron' => [$cronVersions, $cron?->probedAt, $cronNote]] as $context => [$versions, $at, $note]) {
+        $contexts = [
+            'web' => [$webVersions, $web?->measuredAt, $webNote],
+            'cron' => [$cronVersions, $cron?->probedAt, $cronNote],
+        ];
+        foreach ($contexts as $context => [$versions, $at, $note]) {
             if ($versions === null) {
                 $isOverdue = in_array($context, $overdue, true);
                 foreach (self::MEASURED_BASES as $base) {
                     $components[$base . '_' . $context] = new ObservedComponent(
                         $base . '_' . $context,
-                        $base === 'php' ? ComponentFamily::PHP : ($base === 'openssl' ? ComponentFamily::OPENSSL : ComponentFamily::CURL),
+                        match ($base) {
+                            'php' => ComponentFamily::PHP,
+                            'openssl' => ComponentFamily::OPENSSL,
+                            default => ComponentFamily::CURL,
+                        },
                         ObservedComponent::UNKNOWN,
                         null,
                         null,

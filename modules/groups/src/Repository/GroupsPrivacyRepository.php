@@ -62,7 +62,10 @@ class GroupsPrivacyRepository
     {
         return array_values(array_unique([
             ...$this->rows->ids('SELECT id FROM discussion_group_posts WHERE author_member_id IN ({in})', $memberIds),
-            ...$this->rows->ids('SELECT id FROM discussion_group_posts WHERE author_user_account_id IN ({in})', $accountIds),
+            ...$this->rows->ids(
+                'SELECT id FROM discussion_group_posts WHERE author_user_account_id IN ({in})',
+                $accountIds
+            ),
         ]));
     }
 
@@ -79,11 +82,13 @@ class GroupsPrivacyRepository
     {
         return array_values(array_unique([
             ...$this->rows->ids(
-                'SELECT id FROM discussion_group_replies WHERE author_member_id IN ({in})' . self::notIn('post_id', $ownPostIds),
+                'SELECT id FROM discussion_group_replies WHERE author_member_id IN ({in})'
+                    . self::notIn('post_id', $ownPostIds),
                 $memberIds
             ),
             ...$this->rows->ids(
-                'SELECT id FROM discussion_group_replies WHERE author_user_account_id IN ({in})' . self::notIn('post_id', $ownPostIds),
+                'SELECT id FROM discussion_group_replies WHERE author_user_account_id IN ({in})'
+                    . self::notIn('post_id', $ownPostIds),
                 $accountIds
             ),
         ]));
@@ -232,8 +237,13 @@ class GroupsPrivacyRepository
      */
     public function countAttributionsOf(array $memberIds): int
     {
-        return $this->rows->count('SELECT COUNT(*) FROM discussion_groups WHERE created_by_member_id IN ({in})', $memberIds)
-            + $this->rows->count('SELECT COUNT(*) FROM discussion_group_members WHERE invited_by_member_id IN ({in})', $memberIds);
+        return $this->rows->count(
+            'SELECT COUNT(*) FROM discussion_groups WHERE created_by_member_id IN ({in})',
+            $memberIds
+        ) + $this->rows->count(
+            'SELECT COUNT(*) FROM discussion_group_members WHERE invited_by_member_id IN ({in})',
+            $memberIds
+        );
     }
 
     /** @param list<int> $memberIds */
@@ -269,8 +279,14 @@ class GroupsPrivacyRepository
     private function ballotIdsOf(array $memberIds, array $accountIds): array
     {
         return array_values(array_unique([
-            ...$this->rows->ids('SELECT id FROM discussion_group_poll_ballots WHERE voter_member_id IN ({in})', $memberIds),
-            ...$this->rows->ids('SELECT id FROM discussion_group_poll_ballots WHERE user_account_id IN ({in})', $accountIds),
+            ...$this->rows->ids(
+                'SELECT id FROM discussion_group_poll_ballots WHERE voter_member_id IN ({in})',
+                $memberIds
+            ),
+            ...$this->rows->ids(
+                'SELECT id FROM discussion_group_poll_ballots WHERE user_account_id IN ({in})',
+                $accountIds
+            ),
         ]));
     }
 

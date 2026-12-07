@@ -87,7 +87,7 @@
         try {
             var raw = window.sessionStorage.getItem(key);
             return raw ? JSON.parse(raw) : null;
-        } catch (e) {
+        } catch {
             // Storage blocked or value not valid JSON: treated as no saved state.
             return null;
         }
@@ -104,13 +104,17 @@
             } else {
                 window.sessionStorage.setItem(key, JSON.stringify(value));
             }
-        } catch (e) {
+        } catch {
             // A private window may refuse storage; the deposit still works,
             // it just cannot resume after a reload.
         }
     }
 
     /**
+     * Draws the share on a bar. Every bar here is decoration beside a text
+     * that already says the figure, so none carries a value for assistive
+     * technology.
+     *
      * @param {HTMLElement|null} bar the .progress element
      * @param {number} percent
      */
@@ -118,7 +122,6 @@
         if (!bar) {
             return;
         }
-        bar.setAttribute('aria-valuenow', String(percent));
         var fill = /** @type {HTMLElement|null} */ (bar.querySelector('.progress-bar'));
         if (fill) {
             fill.style.width = percent + '%';
@@ -262,12 +265,19 @@
         var bar = document.getElementById('data-migration-progress');
         if (typeof data.percent === 'number') {
             setBar(bar, data.percent);
+        } else if (data.state === 'uploaded' && data.phase !== 'verify') {
+            // The analysis has no share to draw — only a count, said in the
+            // label. The bar goes back to full, as the server renders it,
+            // rather than keep the verification's last figure.
+            setBar(bar, 100);
         }
         var label = document.getElementById('data-migration-analyse-label');
         if (label) {
-            label.textContent = data.phase === 'verify'
+            // The bar is decoration: the figure it draws is said here.
+            label.textContent = (data.phase === 'verify'
                 ? 'Vérification du contenu de l\'archive…'
-                : 'Analyse des éléments : ' + Number(data.analysed || 0) + ' lus.';
+                : 'Analyse des éléments : ' + Number(data.analysed || 0) + ' lus.')
+                + (typeof data.percent === 'number' ? ' — ' + data.percent + ' %' : '');
         }
         ['imported', 'present', 'ignored', 'errors'].forEach(function (key) {
             var node = document.getElementById('data-migration-count-' + key);

@@ -55,11 +55,15 @@ final class GalleryPersonalDataProvider implements PersonalDataProvider
     public function export(PrivacySubject $subject): PersonalDataExport
     {
         return new PersonalDataExport([
-            new PersonalDataBlock('Albums que vous avez créés', array_map(static fn(array $row): array => [
-                'Album' => $row['title'],
-                'Date de l\'album' => $row['album_date'],
-                'Créé le' => $row['created_at'],
-            ], $this->repository->albumsOf($subject->userAccountIds())), 'Les albums et leurs photos sont ceux de l\'unité.'),
+            new PersonalDataBlock(
+                'Albums que vous avez créés',
+                array_map(static fn(array $row): array => [
+                    'Album' => $row['title'],
+                    'Date de l\'album' => $row['album_date'],
+                    'Créé le' => $row['created_at'],
+                ], $this->repository->albumsOf($subject->userAccountIds())),
+                'Les albums et leurs photos sont ceux de l\'unité.'
+            ),
         ]);
     }
 

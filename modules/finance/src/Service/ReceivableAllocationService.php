@@ -1814,7 +1814,8 @@ class ReceivableAllocationService
     {
         $locked = array_flip($lockedReceivableIds);
         $shares = [];
-        foreach ($this->allocationRepository->sharesOnFiscalYear($accountId, $fiscalYearId) as $receivableId => $share) {
+        $sharesOnYear = $this->allocationRepository->sharesOnFiscalYear($accountId, $fiscalYearId);
+        foreach ($sharesOnYear as $receivableId => $share) {
             $shares[$receivableId] = [
                 'allocated' => $share['allocated'],
                 'surplus' => 0,

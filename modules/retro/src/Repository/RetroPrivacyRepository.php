@@ -49,7 +49,10 @@ class RetroPrivacyRepository
     /** @param list<int> $accountIds */
     public function unlinkBoardsOf(array $accountIds): int
     {
-        return $this->rows->execute('UPDATE retro_boards SET created_by = NULL WHERE created_by IN ({in})', $accountIds);
+        return $this->rows->execute(
+            'UPDATE retro_boards SET created_by = NULL WHERE created_by IN ({in})',
+            $accountIds
+        );
     }
 
     /**

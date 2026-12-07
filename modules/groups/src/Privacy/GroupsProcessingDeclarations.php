@@ -72,7 +72,8 @@ final class GroupsProcessingDeclarations implements ProcessingDeclarationProvide
                     GroupLifecycleService::SETTING_ARCHIVED_PURGE_MONTHS,
                     12,
                     RetentionUnit::Months,
-                    'Un groupe inactif est archivé, puis supprimé {duration} après son archivage, avec tout son contenu. '
+                    'Un groupe inactif est archivé, puis supprimé {duration} après son archivage, '
+                        . 'avec tout son contenu. '
                         . 'Un groupe de l\'année en cours ou suivante n\'est jamais supprimé.'
                 )
             ),

@@ -9,10 +9,10 @@
        the one that is (chantier RGPD, IT-06). The version in force is
        archived too — a member's page links to it — and says nothing. #}
     {% if superseded|default(false) %}
-        <div class="alert alert-warning" role="status" data-policy-superseded>
+        <output class="alert alert-warning d-block" data-policy-superseded>
             Cette version n'est plus celle en vigueur.
             <a href="/rgpd">Consulter la version actuelle</a>
-        </div>
+        </output>
     {% endif %}
 
     {# The page's whole body is one rich-text block (Core\Privacy\

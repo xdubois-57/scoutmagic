@@ -56,7 +56,10 @@ final class LatestCreatedAtByGroup
         };
 
         $stmt = $pdo->prepare($sql);
-        $stmt->execute([...$groupIds, ...($excludeMemberIds === [] ? [0] : array_map('intval', array_values($excludeMemberIds)))]);
+        $stmt->execute([
+            ...$groupIds,
+            ...($excludeMemberIds === [] ? [0] : array_map('intval', array_values($excludeMemberIds))),
+        ]);
 
         $latest = [];
         foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {

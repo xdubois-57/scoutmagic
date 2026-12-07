@@ -102,4 +102,46 @@ describe('data-migration.js on a page', () => {
         expect(window.ScoutMagicApi.postJson).toHaveBeenCalledWith('/config/migration-donnees/photos/avancer', {});
         expect(counter.textContent).toBe('7');
     });
+
+    // Both bars are decoration: the import's beside « N sur M », the
+    // analysis one beside a label that says the percentage itself.
+    it('draws the share on the bar and says the analysis percentage in its label', async () => {
+        const island = {
+            importer: 'photos', step: 'run', state: 'running', max_bytes: 100,
+            urls: { upload: '/config/migration-donnees/photos/depot', advance: '/config/migration-donnees/photos/avancer' },
+        };
+        await boot(island);
+        document.body.insertAdjacentHTML('beforeend',
+            '<div class="progress" aria-hidden="true" id="data-migration-progress"><div class="progress-bar"></div></div>');
+        window.ScoutMagicApi.postJson.mockResolvedValue({ ok: true, status: 200, data: { success: true, state: 'running', percent: 42 } });
+
+        await window.ScoutMagicApi.poll.mock.calls[0][0]();
+        const decorative = document.getElementById('data-migration-progress');
+        expect(decorative.querySelector('.progress-bar').style.width).toBe('42%');
+        expect(decorative.hasAttribute('aria-valuenow')).toBe(false);
+
+        await boot({ ...island, step: 'analyse', state: 'uploaded' });
+        document.body.insertAdjacentHTML('beforeend',
+            '<p id="data-migration-analyse-label"></p>'
+            + '<div class="progress" aria-hidden="true" id="data-migration-progress"><div class="progress-bar"></div></div>');
+        window.ScoutMagicApi.postJson.mockResolvedValue({
+            ok: true, status: 200, data: { success: true, state: 'uploaded', phase: 'verify', analysed: 0, percent: 17 },
+        });
+
+        await window.ScoutMagicApi.poll.mock.calls[0][0]();
+        const analysis = document.getElementById('data-migration-progress');
+        expect(analysis.querySelector('.progress-bar').style.width).toBe('17%');
+        expect(analysis.hasAttribute('aria-valuenow')).toBe(false);
+        const label = document.getElementById('data-migration-analyse-label');
+        expect(label.textContent).toBe('Vérification du contenu de l\'archive… — 17 %');
+
+        // Once the archive is verified the server sends no percentage: the
+        // label gives the count alone, and the bar does not keep 17 %.
+        window.ScoutMagicApi.postJson.mockResolvedValue({
+            ok: true, status: 200, data: { success: true, state: 'uploaded', phase: 'analyse', analysed: 12, percent: null },
+        });
+        await window.ScoutMagicApi.poll.mock.calls[0][0]();
+        expect(label.textContent).toBe('Analyse des éléments : 12 lus.');
+        expect(analysis.querySelector('.progress-bar').style.width).toBe('100%');
+    });
 });

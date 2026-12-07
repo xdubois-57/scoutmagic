@@ -88,7 +88,8 @@ final class JournalTextRedaction
      * an underscore (`DB_PASSWORD=`, `MAILGUN_API_KEY=`) — which `\b` would
      * refuse — but not a letter or a digit (`mypassword=`).
      */
-    private const SECRET_NAME = '(["\']?(?<![A-Za-z0-9])(?:api[_\-]?key|apikey|x-api-key|access[_\-]?token|refresh[_\-]?token|'
+    private const SECRET_NAME = '(["\']?(?<![A-Za-z0-9])'
+        . '(?:api[_\-]?key|apikey|x-api-key|access[_\-]?token|refresh[_\-]?token|'
         . 'id[_\-]?token|auth[_\-]?token|token|secret|client[_\-]?secret|password|passwd|pwd|passphrase|'
         . 'signature|private[_\-]?key|credentials?)["\']?\s*[:=]\s*)';
 

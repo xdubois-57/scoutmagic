@@ -6550,12 +6550,33 @@ $router->addRoute(
     PrivacyRegisterController::class,
     'index',
     'superadmin',
-    ['label' => 'Registre des activités de traitement', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
-        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd']]]
+    [
+        'label' => 'Registre des activités de traitement',
+        'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
+        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd']],
+    ]
 );
-$router->addRoute('POST', '/config/rgpd/registre/complement', PrivacyRegisterController::class, 'saveComplement', 'superadmin');
-$router->addRoute('POST', '/config/rgpd/registre/traitement', PrivacyRegisterController::class, 'saveProcessing', 'superadmin');
-$router->addRoute('POST', '/config/rgpd/registre/traitement/supprimer', PrivacyRegisterController::class, 'deleteProcessing', 'superadmin');
+$router->addRoute(
+    'POST',
+    '/config/rgpd/registre/complement',
+    PrivacyRegisterController::class,
+    'saveComplement',
+    'superadmin'
+);
+$router->addRoute(
+    'POST',
+    '/config/rgpd/registre/traitement',
+    PrivacyRegisterController::class,
+    'saveProcessing',
+    'superadmin'
+);
+$router->addRoute(
+    'POST',
+    '/config/rgpd/registre/traitement/supprimer',
+    PrivacyRegisterController::class,
+    'deleteProcessing',
+    'superadmin'
+);
 $router->addRoute('GET', '/config/rgpd/registre/excel', PrivacyRegisterController::class, 'exportExcel', 'superadmin');
 $router->addRoute('GET', '/config/rgpd/registre/pdf', PrivacyRegisterController::class, 'exportPdf', 'superadmin');
 // The annual review of the register and of the policy (RGPD chantier,
@@ -6566,8 +6587,11 @@ $router->addRoute(
     PrivacyReviewController::class,
     'index',
     'superadmin',
-    ['label' => 'Revue du registre et de la politique RGPD', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
-        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd']]]
+    [
+        'label' => 'Revue du registre et de la politique RGPD',
+        'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
+        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd']],
+    ]
 );
 $router->addRoute('POST', '/config/rgpd/revue/confirmer', PrivacyReviewController::class, 'confirm', 'superadmin');
 // The data-subject requests received by another channel (RGPD chantier,
@@ -6582,7 +6606,13 @@ $router->addRoute(
     ['label' => 'Demandes RGPD', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
         'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd']]]
 );
-$router->addRoute('GET', '/config/rgpd/demandes/membres', PrivacyRequestController::class, 'searchMembers', 'superadmin');
+$router->addRoute(
+    'GET',
+    '/config/rgpd/demandes/membres',
+    PrivacyRequestController::class,
+    'searchMembers',
+    'superadmin'
+);
 $router->addRoute('POST', '/config/rgpd/demandes/nouvelle', PrivacyRequestController::class, 'create', 'superadmin');
 $router->addRoute('POST', '/config/rgpd/demandes/suivi', PrivacyRequestController::class, 'update', 'superadmin');
 $router->addRoute('POST', '/config/rgpd/demandes/note', PrivacyRequestController::class, 'addNote', 'superadmin');
@@ -6592,8 +6622,14 @@ $router->addRoute(
     PrivacyRequestController::class,
     'show',
     'superadmin',
-    ['label' => 'Demande RGPD', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
-        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd'], ['label' => 'Demandes', 'path' => '/config/rgpd/demandes']]]
+    [
+        'label' => 'Demande RGPD',
+        'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
+        'ancestors' => [
+            ['label' => 'RGPD', 'path' => '/config/rgpd'],
+            ['label' => 'Demandes', 'path' => '/config/rgpd/demandes'],
+        ],
+    ]
 );
 
 // Staffs

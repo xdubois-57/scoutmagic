@@ -88,7 +88,11 @@ final class HostSecurityVersionWatch
             }
 
             $reason = implode(' ; ', $changes);
-            CheckHostSecurityHandler::journalEarlyRerun($journal, $reason, ['reason' => 'version_changed', 'changes' => $changes]);
+            CheckHostSecurityHandler::journalEarlyRerun(
+                $journal,
+                $reason,
+                ['reason' => 'version_changed', 'changes' => $changes]
+            );
 
             return $reason;
         } catch (\Throwable) {

@@ -42,7 +42,12 @@ final class CovoituragePersonalDataProvider implements PersonalDataProvider
 
     private const DIRECTIONS = ['outbound' => 'aller', 'return' => 'retour'];
 
-    private const STATUSES = ['pending' => 'en attente', 'accepted' => 'acceptée', 'refused' => 'refusée', 'revoked' => 'place retirée'];
+    private const STATUSES = [
+        'pending' => 'en attente',
+        'accepted' => 'acceptée',
+        'refused' => 'refusée',
+        'revoked' => 'place retirée',
+    ];
 
     private CovoituragePrivacyRepository $repository;
 

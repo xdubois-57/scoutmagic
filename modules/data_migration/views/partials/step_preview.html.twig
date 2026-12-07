@@ -7,7 +7,7 @@
   The missing past years (D5) are checkboxes of the confirmation form, so
   the dialog posts what the administrator ticked.
 #}
-<div class="alert alert-info" role="status">
+<output class="alert alert-info d-block">
     <p class="fw-semibold mb-1">{{ run.file_name ?: 'La source' }} est valable.</p>
     {% if run.format_version %}
         <p class="small mb-0">
@@ -16,7 +16,7 @@
             {%- if run.installation_id %} depuis « {{ run.installation_id }} »{% endif %} · contenu vérifié.
         </p>
     {% endif %}
-</div>
+</output>
 
 {% set _tiles = [
     { label: 'À importer', value: preview.to_import, icon: 'bi-box-arrow-in-down', tone: 'success' },

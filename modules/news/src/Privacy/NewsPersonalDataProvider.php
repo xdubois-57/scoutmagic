@@ -86,10 +86,14 @@ final class NewsPersonalDataProvider implements PersonalDataProvider
                 'Réponses' => $row['answers'],
                 'Billet' => $row['ticket'],
             ], $this->repository->responses($this->responseIds($subject)))),
-            new PersonalDataBlock('Actualités que vous avez écrites', array_map(static fn(array $row): array => [
-                'Titre' => $row['title'],
-                'Créée le' => $row['created_at'],
-            ], $this->repository->articlesOf($accounts)), 'Le texte des actualités est celui de l\'unité ; il reste en ligne.'),
+            new PersonalDataBlock(
+                'Actualités que vous avez écrites',
+                array_map(static fn(array $row): array => [
+                    'Titre' => $row['title'],
+                    'Créée le' => $row['created_at'],
+                ], $this->repository->articlesOf($accounts)),
+                'Le texte des actualités est celui de l\'unité ; il reste en ligne.'
+            ),
             new PersonalDataBlock('Formulaires dont le résumé quotidien vous est envoyé', array_map(
                 static fn(string $title): array => ['Actualité' => $title],
                 $this->repository->formArticleTitles($this->repository->digestFormIdsOf($subject->emailAddresses()))
@@ -125,7 +129,10 @@ final class NewsPersonalDataProvider implements PersonalDataProvider
             ErasurePreviewLine::toCheckByHand(
                 self::SHARED_ADDRESS_RESPONSES,
                 'Réponses aux formulaires envoyées depuis la même adresse e-mail pour un autre membre',
-                count($this->repository->addressOnlyResponseIdsOf($this->responseIds($subject), $this->contactIndexes($subject)))
+                count($this->repository->addressOnlyResponseIdsOf(
+                    $this->responseIds($subject),
+                    $this->contactIndexes($subject)
+                ))
             ),
         ]);
     }

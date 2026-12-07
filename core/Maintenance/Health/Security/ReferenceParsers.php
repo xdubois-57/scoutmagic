@@ -87,7 +87,9 @@ final class ReferenceParsers
                 is_string($latest['name'] ?? null) && $latest['name'] !== '' ? $latest['name'] : null,
                 is_bool($release['isEol'] ?? null) ? !$release['isEol'] : null,
                 self::date($release['eolFrom'] ?? null),
-                is_string($latest['link'] ?? null) && str_starts_with($latest['link'], 'https://') ? $latest['link'] : null
+                is_string($latest['link'] ?? null) && str_starts_with($latest['link'], 'https://')
+                    ? $latest['link']
+                    : null
             );
         }
 

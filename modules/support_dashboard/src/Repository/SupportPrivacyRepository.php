@@ -49,7 +49,10 @@ class SupportPrivacyRepository
      * it is not even read here.
      *
      * @param list<int> $ticketIds
-     * @return list<array{reference: string, category: string, status: string, created_at: string, description: ?string, has_resolution: bool}>
+     * @return list<array{
+     *     reference: string, category: string, status: string, created_at: string, description: ?string,
+     *     has_resolution: bool
+     * }>
      */
     public function tickets(array $ticketIds): array
     {

@@ -200,7 +200,8 @@ final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPol
                 $this->repository->countMailReadsOf($accounts)
             ),
         ], array_map(
-            static fn(string $reference): BusinessReference => new BusinessReference(RentalMessageConsumer::CONSUMER_ID, $reference),
+            static fn(string $reference): BusinessReference
+                => new BusinessReference(RentalMessageConsumer::CONSUMER_ID, $reference),
             $this->repository->referencesOf($deletable)
         ), $this->personalFiles($files));
     }
@@ -270,7 +271,8 @@ final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPol
             : RentalRetentionService::DEFAULT_RETENTION_YEARS;
         $latest = max(array_map(static fn(array $row): string => $row['year_end'] ?? $row['departure_date'], $kept));
 
-        return DateInput::requireFromStorage($latest, 'rental_bookings.departure_date')->modify('+' . $years . ' years');
+        return DateInput::requireFromStorage($latest, 'rental_bookings.departure_date')
+            ->modify('+' . $years . ' years');
     }
 
     /**
@@ -283,7 +285,12 @@ final class RentalPersonalDataProvider implements PersonalDataProvider, CitesPol
     {
         $files = [];
         foreach ($rows as $row) {
-            $files[] = new PersonalFile('Pièce d\'une réservation', $row['relative_path'], $row['encrypted'], $row['mime_type']);
+            $files[] = new PersonalFile(
+                'Pièce d\'une réservation',
+                $row['relative_path'],
+                $row['encrypted'],
+                $row['mime_type']
+            );
             foreach (ImageVariantService::derivativeRelativePaths($row['relative_path']) as $derivative) {
                 if (is_file($this->storagePath . '/' . $derivative)) {
                     $files[] = new PersonalFile('Miniature d\'une photo d\'une réservation', $derivative, false);

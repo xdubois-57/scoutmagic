@@ -8,8 +8,9 @@
         <h2 class="h6 mb-2">Analyse du fichier</h2>
         <p class="mb-2" id="data-migration-analyse-label">
             {% if progress.phase == 'verify' %}Vérification du contenu de l'archive…{% else %}Analyse des éléments : {{ progress.analysed }} lus.{% endif %}
+            {%- if progress.percent is not null %} — {{ progress.percent }} %{% endif %}
         </p>
-        <div class="progress mb-3" role="progressbar" aria-label="Analyse" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ progress.percent ?? 0 }}" id="data-migration-progress">
+        <div class="progress mb-3" aria-hidden="true" id="data-migration-progress">
             <div class="progress-bar progress-bar-striped progress-bar-animated" style="width: {{ progress.percent ?? 100 }}%"></div>
         </div>
         <p class="small text-body-secondary mb-0">

@@ -177,7 +177,10 @@ final class CampsPersonalDataProvider implements PersonalDataProvider
     }
 
     /**
-     * @return list<array{id: int, camp_id: int, place: string, role: ?string, name: ?string, email: ?string, phone: ?string, other_details: ?string}>
+     * @return list<array{
+     *     id: int, camp_id: int, place: string, role: ?string, name: ?string, email: ?string,
+     *     phone: ?string, other_details: ?string
+     * }>
      */
     private function contactsOf(PrivacySubject $subject): array
     {
@@ -190,7 +193,10 @@ final class CampsPersonalDataProvider implements PersonalDataProvider
      * The module's own anonymisation, targeted on these rows' values so the
      * other contacts of the same stays keep their history.
      *
-     * @param list<array{id: int, camp_id: int, place: string, role: ?string, name: ?string, email: ?string, phone: ?string, other_details: ?string}> $contacts
+     * @param list<array{
+     *     id: int, camp_id: int, place: string, role: ?string, name: ?string, email: ?string,
+     *     phone: ?string, other_details: ?string
+     * }> $contacts
      */
     private function anonymiseContacts(array $contacts): int
     {

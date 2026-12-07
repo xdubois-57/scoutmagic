@@ -46,7 +46,10 @@ final class LlmConnectorProcessingDeclarations implements ProcessingDeclarationP
                 [DataSubjectCategory::Member, DataSubjectCategory::Staff, DataSubjectCategory::ThirdParty],
                 ['Le texte ou le document soumis, qui peut contenir des noms, des adresses ou des montants'],
                 'Les modules qui font appel à l\'assistance',
-                ['Le fournisseur d\'intelligence artificielle configuré, qui peut être situé hors de l\'Union européenne'],
+                [
+                    'Le fournisseur d\'intelligence artificielle configuré, '
+                        . 'qui peut être situé hors de l\'Union européenne',
+                ],
                 [LegalBasis::LegitimateInterest],
                 RetentionRule::described(
                     'Le site ne garde rien de ce qu\'il transmet ; la conservation chez le fournisseur dépend de son '

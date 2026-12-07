@@ -275,7 +275,12 @@ final class PrivacyOrchestrator
             if (!$report->isComplete()) {
                 $pdo->rollBack();
                 foreach ($report->failures as $failure) {
-                    $this->journalFailure($services, $subjectIds, $failure->moduleId, $failure->errorClass ?? $failure->reason);
+                    $this->journalFailure(
+                        $services,
+                        $subjectIds,
+                        $failure->moduleId,
+                        $failure->errorClass ?? $failure->reason
+                    );
                 }
                 throw ErasureRefusedException::incomplete();
             }
@@ -286,7 +291,12 @@ final class PrivacyOrchestrator
             }
 
             try {
-                $services->log->record($subject->memberIds(), $subject->userAccountIds(), $context->origin, $context->now);
+                $services->log->record(
+                    $subject->memberIds(),
+                    $subject->userAccountIds(),
+                    $context->origin,
+                    $context->now
+                );
             } catch (ErasureRefusedException $e) {
                 $pdo->rollBack();
                 $this->journalFailure($services, $subjectIds, PrivacyProviderRegistry::CORE_MODULE_ID, $e->reason);
@@ -344,7 +354,12 @@ final class PrivacyOrchestrator
                 'privacy_erasure_done',
                 'security',
                 'Données personnelles effacées.',
-                [...$subjectIds, 'origin' => $context->origin->value, 'modules' => $modules, 'files_pending' => $pending],
+                [
+                    ...$subjectIds,
+                    'origin' => $context->origin->value,
+                    'modules' => $modules,
+                    'files_pending' => $pending,
+                ],
                 $actorUserId
             );
             if ($pending > 0) {
@@ -352,7 +367,10 @@ final class PrivacyOrchestrator
                     'core',
                     'privacy_erasure_files_pending',
                     'warning',
-                    sprintf('%d fichier(s) d\'une personne effacée n\'ont pas pu être supprimés : ils seront réessayés.', $pending),
+                    sprintf(
+                        '%d fichier(s) d\'une personne effacée n\'ont pas pu être supprimés : ils seront réessayés.',
+                        $pending
+                    ),
                     [...$subjectIds, 'files_pending' => $pending]
                 );
             }
@@ -447,8 +465,12 @@ final class PrivacyOrchestrator
     }
 
     /** @param array<string, int|list<int>> $subjectIds */
-    private function journalFailure(ErasureServices $services, array $subjectIds, string $moduleId, string $errorClass): void
-    {
+    private function journalFailure(
+        ErasureServices $services,
+        array $subjectIds,
+        string $moduleId,
+        string $errorClass
+    ): void {
         try {
             $services->journal->log(
                 'core',

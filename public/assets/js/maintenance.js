@@ -806,7 +806,6 @@
         }
         if (bar) {
             bar.classList.toggle('d-none', !measured);
-            bar.setAttribute('aria-valuenow', String(rounded));
             var fill = /** @type {HTMLElement|null} */ (bar.querySelector('.progress-bar'));
             if (fill) fill.style.width = rounded + '%';
         }

@@ -1115,7 +1115,8 @@ class BackupService implements BackupServiceInterface
         // of a backup whose process died can be found and removed.
         $tag = $this->backupId !== null ? rtrim(self::stagingTag($this->backupId), '_') : '';
 
-        return $dir . '/' . $prefix . $tag . '_' . date('Y-m-d_His') . '_' . bin2hex(random_bytes(8)) . '.' . $extension;
+        return $dir . '/' . $prefix . $tag . '_' . date('Y-m-d_His') . '_' . bin2hex(random_bytes(8))
+            . '.' . $extension;
     }
 
     /**

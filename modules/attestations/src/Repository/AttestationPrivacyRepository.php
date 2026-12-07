@@ -27,7 +27,10 @@ class AttestationPrivacyRepository
 
     /**
      * @param list<int> $memberIds
-     * @return list<array{batch: string, category: string, year: string, read_name: ?string, pages: string, delivery_state: string, sent_at: ?string}>
+     * @return list<array{
+     *     batch: string, category: string, year: string, read_name: ?string, pages: string,
+     *     delivery_state: string, sent_at: ?string
+     * }>
      */
     public function linesOf(array $memberIds): array
     {

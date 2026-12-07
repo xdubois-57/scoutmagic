@@ -72,13 +72,19 @@ final class HostSecurityScreen
     ): self {
         $measured = [];
         foreach (HostInventory::collect($web, $cron, null, null, $now) as $component) {
-            if ($component->presence === ObservedComponent::PRESENT && $component->version !== null && $component->measuredAt !== null) {
+            if (
+                $component->presence === ObservedComponent::PRESENT
+                && $component->version !== null
+                && $component->measuredAt !== null
+            ) {
                 $measured[$component->subject] = $component;
             }
         }
 
         $status = is_array($chainRow) ? ($chainRow['status'] ?? null) : null;
-        $runAt = $status === 'pending' && is_string($chainRow['run_at'] ?? null) ? strtotime($chainRow['run_at']) : false;
+        $runAt = $status === 'pending' && is_string($chainRow['run_at'] ?? null)
+            ? strtotime($chainRow['run_at'])
+            : false;
 
         return new self(
             $snapshot,
@@ -143,8 +149,10 @@ final class HostSecurityScreen
 
         return 'Mesure disponible depuis le ' . self::moment((int) $component->measuredAt)
             . ' (' . ($family !== null ? $family->label : $line->familyLabel) . ' ' . $component->version . ') : '
-            . ($this->checkRunning ? 'prise en compte par le contrôle en cours.' : 'prise en compte au prochain contrôle'
-                . ($this->nextCheckAt !== null ? ', ' . $this->nextCheckLabel() : '') . '.');
+            . ($this->checkRunning
+                ? 'prise en compte par le contrôle en cours.'
+                : 'prise en compte au prochain contrôle'
+                    . ($this->nextCheckAt !== null ? ', ' . $this->nextCheckLabel() : '') . '.');
     }
 
     /**

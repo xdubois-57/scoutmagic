@@ -1649,7 +1649,7 @@ describe('maintenance.js: restore form — sending, checking, then restoring (#7
                 </fieldset>
                 <output class="d-none" id="restore-backup-progress">
                     <span id="restore-backup-progress-label">Restauration en cours…</span>
-                    <div class="progress d-none" id="restore-backup-upload-bar" role="progressbar" aria-valuenow="0">
+                    <div class="progress d-none" id="restore-backup-upload-bar" aria-hidden="true">
                         <div class="progress-bar" style="width: 0%;"></div>
                     </div>
                 </output>
@@ -1667,7 +1667,7 @@ describe('maintenance.js: restore form — sending, checking, then restoring (#7
             uploadInChunks: vi.fn((file, url, options) => {
                 for (const sent of [0, 13, 20]) {
                     options.onProgress(sent, 20);
-                    seen.push([label(), bar().getAttribute('aria-valuenow'), fill().style.width]);
+                    seen.push([label(), fill().style.width]);
                 }
                 return outcome;
             }),
@@ -1698,11 +1698,14 @@ describe('maintenance.js: restore form — sending, checking, then restoring (#7
         await vi.waitFor(() => expect(window.ScoutMagicChunkedUpload.uploadInChunks).toHaveBeenCalled());
         expect(window.ScoutMagicChunkedUpload.uploadInChunks.mock.calls[0][1]).toBe('/config/maintenance/restore-upload-chunk');
         expect(seen).toEqual([
-            ['Envoi de la sauvegarde… 0 %', '0', '0%'],
-            ['Envoi de la sauvegarde… 65 %', '65', '65%'],
-            ['Envoi de la sauvegarde… 100 %', '100', '100%'],
+            ['Envoi de la sauvegarde… 0 %', '0%'],
+            ['Envoi de la sauvegarde… 65 %', '65%'],
+            ['Envoi de la sauvegarde… 100 %', '100%'],
         ]);
         expect(bar().classList.contains('d-none')).toBe(false);
+        // The label says the share; the bar only draws it, and gives
+        // assistive technology no second value to announce.
+        expect(bar().hasAttribute('aria-valuenow')).toBe(false);
     });
 
     it('checks the archive once it is sent, then follows the restore the server queued', async () => {
@@ -1785,7 +1788,7 @@ describe('maintenance.js: « Télécharger » asks whether the archive is still 
                     <span data-backup-download="7"><a href="/files/42" download>dl</a></span>
                     ${withPassword ? '<button type="button" data-backup-password="7">clé</button>' : ''}
                     ${withPassword ? '<output class="d-none" id="backup-password-7"></output>' : ''}
-                    <div class="d-none" id="backup-vanished-7" role="status"></div>
+                    <output class="d-none" id="backup-vanished-7"></output>
                 </li>
             </ul>`));
     }
@@ -1898,7 +1901,7 @@ describe('maintenance.js + file-viewer.js: the same check in the installed app (
             <ul><li data-backup-row="7">
                 <div data-backup-badges><span class="badge">Planifiée</span></div>
                 <span data-backup-download="7"><a href="/files/42" download>dl</a></span>
-                <div class="d-none" id="backup-vanished-7" role="status"></div>
+                <output class="d-none" id="backup-vanished-7"></output>
             </li></ul>`));
     }
 

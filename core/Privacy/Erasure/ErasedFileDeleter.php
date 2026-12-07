@@ -155,7 +155,8 @@ class ErasedFileDeleter
         }
         $stamp = $now->format('Y-m-d H:i:s');
         $this->pdo->prepare(
-            'INSERT INTO privacy_pending_file_deletions (relative_path, attempts, noted_at, last_attempt_at) VALUES (?, 0, ?, ?)'
+            'INSERT INTO privacy_pending_file_deletions (relative_path, attempts, noted_at, last_attempt_at)'
+                . ' VALUES (?, 0, ?, ?)'
         )->execute([$relativePath, $stamp, $stamp]);
 
         return (int) $this->pdo->lastInsertId();
