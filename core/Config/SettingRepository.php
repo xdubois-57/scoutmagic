@@ -253,10 +253,26 @@ class SettingRepository
      * every module), not filtered by editable — internal bookkeeping
      * settings (e.g. cron_last_run) tolerate their default value fine, and
      * the spec doesn't carve out an exception for them.
+     *
+     * Except the core settings the caller names in $keepCoreKeys: a record
+     * of something that happened (a review confirmed, its author) is not a
+     * configuration, and its default is « it never happened ». Which keys
+     * those are is the caller's knowledge, not this repository's.
+     *
+     * @param list<string> $keepCoreKeys
      */
-    public function resetAllToDefaults(): void
+    public function resetAllToDefaults(array $keepCoreKeys = []): void
     {
-        $this->pdo->exec('UPDATE settings SET setting_value = default_value');
+        if ($keepCoreKeys === []) {
+            $this->pdo->exec('UPDATE settings SET setting_value = default_value');
+
+            return;
+        }
+        $placeholders = implode(', ', array_fill(0, count($keepCoreKeys), '?'));
+        $this->pdo->prepare(
+            'UPDATE settings SET setting_value = default_value '
+                . "WHERE NOT (module_id IS NULL AND setting_key IN ({$placeholders}))"
+        )->execute($keepCoreKeys);
     }
 
     /**

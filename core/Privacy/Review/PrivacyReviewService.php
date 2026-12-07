@@ -57,6 +57,19 @@ class PrivacyReviewService
     /** The register's changes since then ({@see RegisterPolicyChanges}). */
     public const CHANGES_SETTING = 'privacy_register_policy_changes';
 
+    /**
+     * The settings that record what happened — the confirmed review and the
+     * changes waiting for the next one —, as opposed to the month, which is
+     * configuration. A reset of the settings to their defaults leaves them
+     * alone (Core\Maintenance\Task\ResetSettingsHandler::KEPT_ON_RESET).
+     */
+    public const RECORD_SETTINGS = [
+        self::CONFIRMED_YEAR_SETTING,
+        self::CONFIRMED_AT_SETTING,
+        self::CONFIRMED_BY_SETTING,
+        self::CHANGES_SETTING,
+    ];
+
     public const MONTHS = [
         1 => 'janvier', 2 => 'février', 3 => 'mars', 4 => 'avril', 5 => 'mai', 6 => 'juin',
         7 => 'juillet', 8 => 'août', 9 => 'septembre', 10 => 'octobre', 11 => 'novembre', 12 => 'décembre',
@@ -235,7 +248,9 @@ class PrivacyReviewService
      * $accountId, and forgets the register's changes it covered — in one
      * transaction. The year is the review's, not the calendar's: with the
      * review in June, a confirmation in March closes last year's review,
-     * and this year's is still due in June.
+     * and this year's is still due in June. A year already confirmed that
+     * is later than that is kept: the date and the author move to this
+     * confirmation, the year never goes down.
      *
      * @param string $changesToken the token of the changes the page showed ({@see changesToken()})
      * @return PrivacyReview|null the review recorded, or null when the
@@ -251,7 +266,14 @@ class PrivacyReviewService
             if (!hash_equals(RegisterPolicyChanges::token($stored), $changesToken)) {
                 return null;
             }
-            $review = new PrivacyReview($this->dueYear($at), $at, $accountId);
+            // Never lowers a later year already confirmed: with the month
+            // moved from January to June in February, a confirmation of a
+            // register change made then must not turn this year's review
+            // back into last year's. Its date and author are still the
+            // latest confirmation's — what the page says it is.
+            $confirmed = $this->lastReview()?->year;
+            $year = max($this->dueYear($at), $confirmed ?? 0);
+            $review = new PrivacyReview($year, $at, $accountId);
             $this->settings->setManyInternal([
                 self::CONFIRMED_YEAR_SETTING => (string) $review->year,
                 self::CONFIRMED_AT_SETTING => $at->format('Y-m-d H:i:s'),

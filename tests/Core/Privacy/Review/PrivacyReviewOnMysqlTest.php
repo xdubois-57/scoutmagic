@@ -15,6 +15,7 @@ use Core\Database\Connection;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
+use Core\Maintenance\Task\ResetSettingsHandler;
 use Core\Module\ModuleManager;
 use Core\Privacy\ModulePrivacyEntry;
 use Core\Privacy\ModulePrivacySource;
@@ -267,6 +268,72 @@ final class PrivacyReviewOnMysqlTest extends TestCase
         $this->assertNull($this->review()->confirm(1, $this->today, $shown));
         $this->assertNull($this->review()->lastReview(), 'Nothing recorded.');
         $this->assertFalse($this->review()->pendingChanges()->isEmpty(), 'The change waits for the next review.');
+    }
+
+    public function testAPageShownBetweenTwoChangesOfTheSameFieldIsRefused(): void
+    {
+        $this->register()->saveComplement('owner/bookings', ['recipients' => 'Le comité'], $this->today);
+        $shown = $this->review()->changesToken();
+        $listed = $this->review()->pendingChanges()->entries();
+
+        // The same field again: nothing new to list, a change all the same.
+        $this->register()->saveComplement('owner/bookings', ['recipients' => 'Le comité et le trésorier'], $this->today);
+        $this->assertSame($listed, $this->review()->pendingChanges()->entries());
+
+        $this->assertNull($this->review()->confirm(1, $this->today, $shown), 'The page shown before it is stale.');
+        $this->assertNull($this->review()->lastReview());
+        $this->assertNotNull($this->review()->confirm(1, $this->today, $this->review()->changesToken()));
+    }
+
+    public function testAConfirmationNeverLowersALaterYearAndStillRecordsItsDateAndAuthor(): void
+    {
+        $january = new \DateTimeImmutable('2026-01-15 09:00:00');
+        $this->assertSame(2026, $this->review()->confirm(1, $january, $this->review()->changesToken())?->year);
+
+        // The month moved to June: in February, the review due is last
+        // year's (2025) — already behind the one confirmed in January.
+        $this->settings->set(PrivacyReviewService::REVIEW_MONTH_SETTING, '6');
+        $february = new \DateTimeImmutable('2026-02-20 14:30:00');
+        $this->register()->saveComplement('owner/bookings', ['recipients' => 'Le comité'], $february);
+
+        $review = $this->review()->confirm(7, $february, $this->review()->changesToken());
+
+        $this->assertSame(2026, $review?->year, 'The year never goes down.');
+        $last = $this->review()->lastReview();
+        $this->assertSame(2026, $last?->year);
+        $this->assertSame('2026-02-20 14:30:00', $last?->confirmedAt?->format('Y-m-d H:i:s'), 'The latest confirmation\'s date…');
+        $this->assertSame(7, $last?->confirmedBy, '…and author.');
+        $this->assertTrue($this->review()->pendingChanges()->isEmpty(), 'The changes it covered are forgotten.');
+        $this->assertFalse($this->review()->isDue(new \DateTimeImmutable('2026-06-15 12:00:00')), 'Not due again in June 2026…');
+        $this->assertTrue($this->review()->isDue(new \DateTimeImmutable('2027-06-01 12:00:00')), '…but in June 2027.');
+    }
+
+    // ── The reset of the settings ──────────────────────────────────────
+
+    public function testAResetOfTheSettingsKeepsTheReviewsRecordsAndResetsItsMonth(): void
+    {
+        $this->settings->set(PrivacyReviewService::REVIEW_MONTH_SETTING, '6');
+        $this->register()->saveComplement('owner/bookings', ['recipients' => 'Le comité'], $this->today);
+        $this->review()->confirm(42, $this->today, $this->review()->changesToken());
+        $this->register()->saveComplement('owner/bookings', ['transfers' => 'Aucun'], $this->today);
+        $changes = $this->settings->get(PrivacyReviewService::CHANGES_SETTING);
+        $this->assertNotSame('', $changes);
+
+        $this->settings->resetAllToDefaults(ResetSettingsHandler::KEPT_ON_RESET);
+
+        $this->assertSame(1, $this->review()->reviewMonth(), 'The month is configuration: reset.');
+        $last = $this->review()->lastReview();
+        $this->assertSame(2026, $last?->year, 'The confirmed review is a record: kept…');
+        $this->assertSame('2026-12-07 10:00:00', $last?->confirmedAt?->format('Y-m-d H:i:s'));
+        $this->assertSame(42, $last?->confirmedBy);
+        $this->assertSame($changes, $this->settings->get(PrivacyReviewService::CHANGES_SETTING), '…and so are the changes waiting.');
+        $this->assertSame(
+            ['privacy_review_confirmed_year', 'privacy_review_confirmed_at', 'privacy_review_confirmed_by', 'privacy_register_policy_changes'],
+            ResetSettingsHandler::KEPT_ON_RESET
+        );
+
+        $this->settings->resetAllToDefaults();
+        $this->assertNull($this->review()->lastReview(), 'Without the list, a reset takes everything — as before.');
     }
 
     // ── The attention points ───────────────────────────────────────────

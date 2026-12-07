@@ -14,7 +14,7 @@ use Core\Privacy\Register\RegisterChange;
  * The changes of the register the privacy policy may have to follow,
  * gathered since the last review was confirmed (chantier RGPD, IT-09).
  *
- * Only references and field KEYS, never a text: an entry is
+ * Only references, field KEYS and a random mark, never a text: an entry is
  * `declared:<module>/<key>` (the unit's complement to a declared
  * processing) or `unit:<id>` (a processing of the unit's own), with the
  * keys of RegisterChange::POLICY_FIELDS that changed, and REMOVED for a
@@ -55,11 +55,15 @@ final class RegisterPolicyChanges
      * @param int $more entries not kept by name, past MAX_ENTRIES
      * @param bool $unreadable a stored value that is not ours to read: something changed, nobody can say
      *        what — counted in $more too, so that it survives the next write
+     * @param string $mark drawn afresh by every change noted, so that the stored value — and the token
+     *        a review page posts back — differs after each one, a change to a field already listed
+     *        included; random, so that it never repeats after a confirmation empties the list
      */
     private function __construct(
         private readonly array $entries,
         public readonly int $more = 0,
-        public readonly bool $unreadable = false
+        public readonly bool $unreadable = false,
+        private readonly string $mark = ''
     ) {
     }
 
@@ -96,8 +100,14 @@ final class RegisterPolicyChanges
             }
         }
         $more = $data['more'] ?? 0;
+        $mark = $data['mark'] ?? '';
 
-        return new self($entries, is_int($more) && $more > 0 ? $more : 0);
+        return new self(
+            $entries,
+            is_int($more) && $more > 0 ? $more : 0,
+            false,
+            is_string($mark) && preg_match('/^[0-9a-f]{1,64}$/', $mark) === 1 ? $mark : ''
+        );
     }
 
     public static function declaredReference(string $moduleId, string $processingKey): string
@@ -158,7 +168,7 @@ final class RegisterPolicyChanges
         }
         $entries = $this->entries;
         if (!isset($entries[$reference]) && count($entries) >= self::MAX_ENTRIES) {
-            return new self($entries, $this->more + 1, $this->unreadable);
+            return new self($entries, $this->more + 1, $this->unreadable, self::newMark());
         }
         $merged = array_unique([...($entries[$reference] ?? []), ...$keys]);
         $entries[$reference] = array_values(array_filter(
@@ -166,7 +176,13 @@ final class RegisterPolicyChanges
             static fn (string $key): bool => in_array($key, $merged, true)
         ));
 
-        return new self($entries, $this->more, $this->unreadable);
+        return new self($entries, $this->more, $this->unreadable, self::newMark());
+    }
+
+    /** Sixteen random hexadecimal digits: no text, nothing that can repeat. */
+    private static function newMark(): string
+    {
+        return bin2hex(random_bytes(8));
     }
 
     public function isEmpty(): bool
@@ -225,7 +241,7 @@ final class RegisterPolicyChanges
         }
 
         return (string) json_encode(
-            ['entries' => $this->entries, 'more' => $this->more],
+            ['entries' => $this->entries, 'more' => $this->more, 'mark' => $this->mark],
             JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
         );
     }

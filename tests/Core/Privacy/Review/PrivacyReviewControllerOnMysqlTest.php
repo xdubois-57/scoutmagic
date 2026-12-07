@@ -207,6 +207,19 @@ final class PrivacyReviewControllerOnMysqlTest extends TestCase
         $this->assertSame(0, $this->journalLines());
     }
 
+    public function testAPageShownBeforeTheSameFieldChangedAgainIsRefused(): void
+    {
+        $this->register->saveComplement('core/member_records', ['retention' => 'Dix ans'], new \DateTimeImmutable());
+        $this->assertSame(1, preg_match('/name="changes_token" value="([0-9a-f]{64})"/', $this->page(), $match));
+
+        $this->register->saveComplement('core/member_records', ['retention' => 'Douze ans'], new \DateTimeImmutable());
+        $this->controller->confirm($this->form(['reviewed' => '1', 'changes_token' => $match[1]]), []);
+
+        $this->assertSame('warning', FlashMessage::get()['type'] ?? null, 'Same field, same list — a change all the same.');
+        $this->assertNull((new PrivacyReviewService($this->settings))->lastReview());
+        $this->assertSame(0, $this->journalLines());
+    }
+
     public function testAFormWithoutAValidTokenRecordsNothing(): void
     {
         $this->controller->confirm(

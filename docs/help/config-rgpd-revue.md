@@ -19,7 +19,7 @@ superadministrateurs.
 
 ## Une fois par an
 
-Chaque année, à partir de janvier, le point d'attention « Revoir le
+Chaque année, à partir du mois réglé (janvier par défaut), le point d'attention « Revoir le
 registre et la politique RGPD » apparaît. Relisez alors le registre et la
 politique : les traitements sont-ils toujours ceux de l'unité, les
 destinataires et les durées toujours exacts ? Corrigez ce qui doit l'être,
@@ -28,8 +28,9 @@ traitement et la politique RGPD ont été revus et, si nécessaire, mis à
 jour. » et cliquez sur « Confirmer la revue ».
 
 La page affiche ensuite la date de la dernière revue et qui l'a confirmée,
-et le point d'attention disparaît jusqu'à l'année suivante. Il reste
-affiché tant que la revue de l'année n'est pas confirmée.
+et le point d'attention disparaît jusqu'au début du prochain cycle de
+revue. Il reste affiché tant que la revue du cycle en cours n'est pas
+confirmée.
 
 Le mois se change dans Paramètres, au réglage « Mois de la revue RGPD
 annuelle » (1 pour janvier, 12 pour décembre).

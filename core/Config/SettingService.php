@@ -543,11 +543,14 @@ class SettingService
 
     /**
      * Resets every setting (core + every module) back to its declared
-     * default — see SettingRepository::resetAllToDefaults().
+     * default, but the core settings named in $keepCoreKeys — see
+     * SettingRepository::resetAllToDefaults().
+     *
+     * @param list<string> $keepCoreKeys
      */
-    public function resetAllToDefaults(): void
+    public function resetAllToDefaults(array $keepCoreKeys = []): void
     {
-        $this->repository->resetAllToDefaults();
+        $this->repository->resetAllToDefaults($keepCoreKeys);
         $this->clearCache();
     }
 

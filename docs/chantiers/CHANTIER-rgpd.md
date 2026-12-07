@@ -1192,13 +1192,18 @@ mis à jour. » (obligatoire, vérifiée aussi par le serveur) et « Confirmer l
 autre valeur se lit janvier). À partir de ce mois, la revue de l'année est due jusqu'à sa confirmation ;
 une revue manquée l'an dernier reste due. La confirmation garde son année, sa date et le compte qui l'a
 faite (`privacy_review_confirmed_year`, `_at`, `_by`, écrits ensemble) ; une fois ce compte effacé, la page
-dit « un compte supprimé ».
+dit « un compte supprimé ». L'année ne recule jamais : une confirmation dont la revue est antérieure à
+l'année déjà confirmée (mois passé de janvier à juin, puis changement confirmé en février) garde cette
+année, mais enregistre sa date et son auteur — ceux de la dernière confirmation, comme la page le dit.
+Ces quatre réglages sont des traces, pas de la configuration : la réinitialisation « Paramètres par
+défaut » les laisse (`ResetSettingsHandler::KEPT_ON_RESET`) et remet le mois à janvier.
 
 **Le lien registre → politique** : `RegisterChange::policyFields()` garde, des champs modifiés, ceux que
 la politique peut devoir suivre ; `PrivacyRegisterService` les note avec la référence du traitement
 (`declared:<module>/<clé>` ou `unit:<id>`), et la suppression d'un traitement de l'unité, dans le réglage
 `privacy_register_policy_changes` (`RegisterPolicyChanges`, du JSON sans aucun texte de l'unité, borné à
-cent entrées), **dans la transaction de l'écriture du registre**, derrière une lecture verrouillante de
+cent entrées, avec une marque aléatoire tirée à chaque note pour qu'un même champ modifié deux fois
+change quand même le jeton), **dans la transaction de l'écriture du registre**, derrière une lecture verrouillante de
 cette seule ligne ; la confirmation verrouille la même ligne, est refusée si les changements ont bougé
 depuis l'affichage de la page (jeton), et les vide.
 
@@ -1214,7 +1219,7 @@ chef d'unité. Les deux mènent à la page Revue.
 **Les tests** : `RegisterPolicyChangesTest`, `PrivacyReviewScheduleTest` (mois, année due, revue
 manquée), `PrivacyReviewOnMysqlTest` (note dans la transaction du registre, remarque ignorée, note
 impossible = écriture annulée, verrou d'une seule ligne prouvé par une seconde connexion, confirmation et
-jeton, points d'attention sans texte de l'unité, sur MariaDB), `PrivacyReviewControllerOnMysqlTest`
+jeton, même champ modifié deux fois, année jamais abaissée, réinitialisation des paramètres, points d'attention sans texte de l'unité, sur MariaDB), `PrivacyReviewControllerOnMysqlTest`
 (page, texte échappé, journal avec l'année seule, case obligatoire, jeton CSRF, chef d'unité refusé par le
 vrai routeur), `PrivacyReviewControllerRbacTest`, scénario `tests/e2e/specs/rgpd-review.spec.js`.
 

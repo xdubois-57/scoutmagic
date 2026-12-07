@@ -68,11 +68,33 @@ final class RegisterPolicyChangesTest extends TestCase
 
         $stored = $changes->toStored();
         $this->assertSame($changes->entries(), RegisterPolicyChanges::fromStored($stored)->entries());
-        $this->assertSame(
-            '{"entries":{"declared:owner/bookings":["transfers"],"unit:7":["purpose","legal_basis"]},"more":0}',
+        $this->assertMatchesRegularExpression(
+            '/^\{"entries":\{"declared:owner\/bookings":\["transfers"\],"unit:7":\["purpose","legal_basis"\]\},'
+                . '"more":0,"mark":"[0-9a-f]{16}"\}$/',
             $stored,
-            'References and keys only: no text of the unit is ever stored here.'
+            'References, keys and a random mark only: no text of the unit is ever stored here.'
         );
+        $this->assertSame($stored, RegisterPolicyChanges::fromStored($stored)->toStored(), 'The mark reads back too.');
+    }
+
+    public function testTheSameFieldChangedAgainStillChangesTheStoredValue(): void
+    {
+        $once = RegisterPolicyChanges::none()->with('unit:7', new RegisterChange(['purpose']));
+        $twice = RegisterPolicyChanges::fromStored($once->toStored())->with('unit:7', new RegisterChange(['purpose']));
+
+        $this->assertSame($once->entries(), $twice->entries(), 'Nothing new to list…');
+        $this->assertNotSame(
+            RegisterPolicyChanges::token($once->toStored()),
+            RegisterPolicyChanges::token($twice->toStored()),
+            '…but a page shown before the second change no longer matches.'
+        );
+    }
+
+    public function testAMarkThatIsNotOursIsDropped(): void
+    {
+        $changes = RegisterPolicyChanges::fromStored('{"entries":{"unit:3":["purpose"]},"more":0,"mark":"Jeanne Dupont"}');
+
+        $this->assertStringNotContainsString('Jeanne', $changes->toStored());
     }
 
     public function testAValueNobodyCanReadIsAChangeNeverNoChange(): void

@@ -227,7 +227,8 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                 [LegalBasis::LegalObligation],
                 RetentionRule::described(
                     'Tant que l\'unité garde l\'entrée : elle la supprime ou la vide elle-même ; rien ne l\'efface '
-                        . 'automatiquement.',
+                        . 'automatiquement. La date de la revue annuelle et le compte qui l\'a confirmée sont '
+                        . 'remplacés par ceux de la revue suivante.',
                     false
                 )
             ),
