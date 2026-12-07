@@ -1,0 +1,15 @@
+<?php
+
+namespace Sabre\VObject;
+
+/**
+ * sabre/vobject 5 declares Node as a bare \IteratorAggregate. What it
+ * iterates is an ElementList — an \ArrayIterator over the nodes of the
+ * same name — so the element type is stated here once, for PHPStan,
+ * rather than at every signature that takes a VCalendar or a VEvent.
+ *
+ * @implements \IteratorAggregate<int, Node>
+ */
+abstract class Node implements \IteratorAggregate
+{
+}

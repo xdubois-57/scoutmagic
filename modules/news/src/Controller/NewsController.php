@@ -1127,12 +1127,12 @@ class NewsController extends AbstractController
             'state' => $state,
             'is_live' => $isLive,
             'article_actions' => $isLive ? $actions : [],
-            'article_notes' => $isLive && $article !== null ? ($this->articleActions?->notes($article->id) ?? []) : [],
+            'article_notes' => $isLive ? ($this->articleActions?->notes($article->id) ?? []) : [],
             'share_pending_note' => !$isLive && $actions !== []
                 ? 'Le partage sur les médias sociaux sera disponible une fois l\'actualité '
                     . ($state === Article::STATE_SCHEDULED ? 'en ligne.' : 'publiée.')
                 : '',
-            'published_on' => $isLive && $article?->publishedAt !== null
+            'published_on' => $isLive && $article->publishedAt !== null
                 ? PublicationWording::dayMonthYear($article->publishedAt)
                 : '',
             'audience' => PublicationWording::audience($article->visibility ?? Article::VISIBILITY_PUBLIC),

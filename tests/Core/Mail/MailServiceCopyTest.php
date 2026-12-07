@@ -401,6 +401,24 @@ class MailServiceCopyTest extends TestCase
     }
 
     /**
+     * PHPMailer 7.5 hands `MAIL FROM` the message's DSN parameters. The
+     * guarded session only adds a rule about recipients: what PHPMailer
+     * asks for the transaction itself goes through untouched.
+     */
+    public function testTheGuardedSessionPassesTheDsnParametersOfATransactionOn(): void
+    {
+        $relay = $this->fakeRelay([]);
+
+        $this->assertTrue($relay->mail('unite@exemple.test', 'HDRS', 'envoi-42'));
+        $this->assertTrue($relay->mail('unite@exemple.test'));
+
+        $this->assertSame(
+            [['unite@exemple.test', 'HDRS', 'envoi-42'], ['unite@exemple.test', '', '']],
+            $relay->transactions
+        );
+    }
+
+    /**
      * An SMTP relay that accepts everything except the addresses given,
      * and opens no socket — behind the real {@see RecipientFirstSmtp}
      * session, which only its two wire calls are replaced in.
@@ -414,6 +432,8 @@ class MailServiceCopyTest extends TestCase
             public int $dataSent = 0;
             /** @var list<string> */
             public array $asked = [];
+            /** @var list<array{string, string, string}> */
+            public array $transactions = [];
             private string $lastRefused = '';
 
             /**
@@ -430,8 +450,10 @@ class MailServiceCopyTest extends TestCase
                 return true;
             }
 
-            protected function openTransaction(string $from): bool
+            protected function openTransaction(string $from, string $ret = '', string $envid = ''): bool
             {
+                $this->transactions[] = [$from, $ret, $envid];
+
                 return true;
             }
 

@@ -56,7 +56,7 @@ final class ProviderCatalogRefresher
         $this->retryNeeded = $evaluation['retry_needed'] ?? false;
         // Network calls and classification never hold a database transaction.
         $tiers = $this->selector->selectTiers($driver, $catalog);
-        if ($driver instanceof ScalewayProvider && $evaluation !== null) {
+        if ($driver instanceof ScalewayProvider) {
             $cache = new ModelProbeCache($evaluation['cache'], $driver->probeScope());
             foreach ($driver->rejectedChatModels() as $id) {
                 $cache->record($id, ModelProbeStatus::CHAT_UNSUPPORTED);

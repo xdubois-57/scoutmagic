@@ -338,7 +338,7 @@ final class IcsEventReaderTest extends TestCase
     {
         $default = date_default_timezone_get();
         $throwing = new class implements \Sabre\VObject\TimezoneGuesser\TimezoneGuesser {
-            public function guess(\Sabre\VObject\Component\VTimeZone $vtimezone, bool $failIfUncertain = false): ?\DateTimeZone
+            public function guess(\Sabre\VObject\Component\VTimeZone $vtimezone, ?bool $failIfUncertain = false): ?\DateTimeZone
             {
                 throw new \RuntimeException('Unknown or bad timezone');
             }

@@ -47,7 +47,7 @@ final class ExchangeZoneGuesser implements TimezoneGuesser
         TimeZoneUtil::addTimezoneFinder(CurrentZoneNameFinder::FINDER_KEY, new CurrentZoneNameFinder());
     }
 
-    public function guess(VTimeZone $vtimezone, bool $throwIfUnsure = false): ?\DateTimeZone
+    public function guess(VTimeZone $vtimezone, ?bool $throwIfUnsure = false): ?\DateTimeZone
     {
         if (isset($vtimezone->{'X-MICROSOFT-CDO-TZID'})) {
             $number = (int) $vtimezone->{'X-MICROSOFT-CDO-TZID'}->getValue();

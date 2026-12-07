@@ -28,5 +28,7 @@ parameters:
     # argument.type. Adding the path cost two fixes, both real.
     - scripts/e2e-support.php
   tmpDir: storage/temp/phpstan
+  stubFiles:
+    - tests/phpstan/sabre-vobject.stub
   excludePaths:
     - modules/*/vendor/*

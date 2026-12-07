@@ -267,7 +267,7 @@ class DnsVerifier
         // field; independent records must never be combined or picked from.
         $exists = count($records) === 1
             && $expectedPublicKey !== ''
-            && self::dkimPublicKey($actual ?? '') === $expectedPublicKey;
+            && self::dkimPublicKey($actual) === $expectedPublicKey;
 
         return ['exists' => $exists, 'expected' => $expected, 'actual' => $actual];
     }
