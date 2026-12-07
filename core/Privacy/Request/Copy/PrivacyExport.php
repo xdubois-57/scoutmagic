@@ -25,6 +25,14 @@ final class PrivacyExport
      */
     public const LIFETIME_HOURS = 24;
 
+    /**
+     * A copy still under way this long after it was asked for was
+     * abandoned ({@see isAbandoned()}) — the delay after which the
+     * scheduler gives up on a task stuck in processing, too
+     * (SchedulerRepository::RECLAIM_AFTER_HOURS).
+     */
+    public const ABANDONED_AFTER_HOURS = 6;
+
     /** The failures the build records, by code: a fixed French sentence each, never an exception's message. */
     public const FAILURES = [
         'subject_gone' => 'La fiche ou le compte de cette personne n\'existe plus : la copie n\'a pas pu être préparée.',
@@ -62,6 +70,18 @@ final class PrivacyExport
         return $this->status !== null && $this->status->isUnderWay();
     }
 
+    /**
+     * Still waiting or being written {@see ABANDONED_AFTER_HOURS} after it
+     * was asked for: a build takes seconds, so nobody is writing it any
+     * more — its run died, or its task failed before it claimed the copy.
+     * Read as failed, and replaced by the next preparation.
+     */
+    public function isAbandoned(\DateTimeImmutable $now): bool
+    {
+        return $this->isUnderWay()
+            && $this->createdAt <= $now->sub(new \DateInterval('PT' . self::ABANDONED_AFTER_HOURS . 'H'));
+    }
+
     /** Ready, not expired, and asked for by $userAccountId — the only one who may download it. */
     public function isDownloadableBy(?int $userAccountId, \DateTimeImmutable $now): bool
     {
@@ -72,8 +92,11 @@ final class PrivacyExport
             && !$this->isExpired($now);
     }
 
-    public function failureMessage(): ?string
+    public function failureMessage(?\DateTimeImmutable $now = null): ?string
     {
+        if ($now !== null && $this->isAbandoned($now)) {
+            return self::FAILURES['error'];
+        }
         if ($this->status !== PrivacyExportStatus::Failed && $this->status !== null) {
             return null;
         }

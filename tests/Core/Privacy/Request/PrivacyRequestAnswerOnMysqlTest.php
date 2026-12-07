@@ -321,23 +321,20 @@ final class PrivacyRequestAnswerOnMysqlTest extends ModulePrivacyTestCase
         $this->assertFalse($this->exports->status($request->id, $this->superadmin, self::now())['under_way']);
     }
 
-    public function testAnAbandonedBuildThatCannotBeRecordedFailedHandsTheTaskBack(): void
+    public function testAnAbandonedCopyThatCouldNotBeRecordedFailedNeitherWaitsNorBlocks(): void
     {
         $request = $this->filed('access', $this->member('DESK-1'));
         $this->prepare($request);
         $exportId = (int) $this->exportRow($request->id)['id'];
         $this->pdo->prepare("UPDATE privacy_exports SET status = 'building', created_at = ? WHERE id = ?")
             ->execute([self::now()->modify('-7 hours')->format('Y-m-d H:i:s'), $exportId]);
-        // Its first UPDATE is refused, as by a database that just went away.
+        // Every UPDATE recording the failure is refused: the task the
+        // scheduler handed back returns, and is marked done or failed by
+        // it — never run again.
         $exports = new class ($this->pdo, $this->encryption) extends PrivacyExportRepository {
-            private int $refusals = 1;
-
             public function markFailed(int $id, string $failure, \DateTimeImmutable $at): void
             {
-                if ($this->refusals-- > 0) {
-                    throw new \RuntimeException('database down');
-                }
-                parent::markFailed($id, $failure, $at);
+                throw new \RuntimeException('database down');
             }
         };
         $context = $this->answerContext;
@@ -353,17 +350,33 @@ final class PrivacyRequestAnswerOnMysqlTest extends ModulePrivacyTestCase
             'Unité'
         );
 
-        try {
-            $service->build($exportId, self::now());
-            self::fail('The task returned with the copy still being written.');
-        } catch (\RuntimeException $e) {
-            $this->assertSame('database down', $e->getMessage());
-        }
+        $service->build($exportId, self::now());
         $this->assertSame('building', $this->exportRow($request->id)['status']);
 
-        // The scheduler runs it again.
-        $service->build($exportId, self::now());
-        $this->assertSame('failed', $this->exportRow($request->id)['status']);
+        // The page reads it as failed and stops waiting for it…
+        $status = $this->exports->status($request->id, $this->superadmin, self::now());
+        $this->assertSame('failed', $status['status']);
+        $this->assertFalse($status['under_way']);
+        $this->assertNotNull($status['failure']);
+
+        // …and a new preparation replaces it.
+        $this->prepare($request);
+        $row = $this->exportRow($request->id);
+        $this->assertNotSame($exportId, (int) $row['id']);
+        $this->assertSame('pending', $row['status']);
+    }
+
+    public function testARecentCopyBeingWrittenStillBlocksANewPreparation(): void
+    {
+        $request = $this->filed('access', $this->member('DESK-1'));
+        $this->prepare($request);
+        $this->pdo->prepare("UPDATE privacy_exports SET status = 'building', created_at = ? WHERE request_id = ?")
+            ->execute([self::now()->modify('-5 hours')->format('Y-m-d H:i:s'), $request->id]);
+
+        $this->assertTrue($this->exports->status($request->id, $this->superadmin, self::now())['under_way']);
+        $this->expectException(PrivacyExportException::class);
+        $this->expectExceptionMessage('déjà en préparation');
+        $this->prepare($request);
     }
 
     public function testAReviewCutShortIsRefusedAndNothingIsQueued(): void

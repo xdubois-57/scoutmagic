@@ -59,13 +59,6 @@ class PrivacyExportService
     /** The build runs at the scheduler's next pass. */
     private const BUILD_DELAY_SECONDS = 0;
 
-    /**
-     * A copy still being written this long after it was asked for was
-     * abandoned by its run: the scheduler requeues a task stuck in
-     * processing after the same delay (SchedulerRepository::RECLAIM_AFTER_HOURS).
-     */
-    private const ABANDONED_AFTER_HOURS = 6;
-
     public function __construct(
         private readonly \PDO $pdo,
         private readonly PrivacyOrchestrator $privacy,
@@ -178,7 +171,9 @@ class PrivacyExportService
                     );
                 }
                 $previous = $this->exports->findByRequest($requestId, true);
-                if ($previous !== null && $previous->isUnderWay()) {
+                // An abandoned one is replaced like any other: nobody is
+                // writing it (PrivacyExport::isAbandoned()).
+                if ($previous !== null && $previous->isUnderWay() && !$previous->isAbandoned($now)) {
                     throw new PrivacyExportException(
                         'Une copie de cette demande est déjà en préparation : attendez qu\'elle soit prête, ou '
                             . 'supprimez-la, avant d\'en préparer une autre.'
@@ -210,9 +205,7 @@ class PrivacyExportService
     /**
      * Writes the archive of copy $exportId — the build task. A copy that
      * cannot be written is recorded as failed, with a code its page
-     * explains, and nothing of it is kept on the disk. Throws only when an
-     * abandoned build cannot be recorded as failed: the scheduler then
-     * runs the task again.
+     * explains, and nothing of it is kept on the disk. Never throws.
      */
     public function build(int $exportId, \DateTimeImmutable $now): void
     {
@@ -224,18 +217,12 @@ class PrivacyExportService
         if (!$this->exports->claimForBuild($exportId)) {
             // Claimed by another run — or by one that died writing it, whose
             // task the scheduler hands back after
-            // SchedulerRepository::RECLAIM_AFTER_HOURS: a build takes
-            // seconds, so a copy still being written that long after it was
-            // asked for is one nobody is writing. It fails, with the code
-            // its page explains, rather than wait for its expiry.
-            if ($export->status === PrivacyExportStatus::Building
-                && $export->createdAt <= $now->sub(new \DateInterval('PT' . self::ABANDONED_AFTER_HOURS . 'H'))
-            ) {
-                // Recorded first, and not swallowed: a task that returned
-                // with the row still `building` would be marked done, and
-                // the copy would block every new preparation until it
-                // expires. Throwing hands the task back to the scheduler.
-                $this->exports->markFailed($export->id, 'error', $now);
+            // SchedulerRepository::RECLAIM_AFTER_HOURS: that copy is
+            // recorded as failed here, at best. Nothing depends on it: an
+            // abandoned copy already reads as failed and is replaced by the
+            // next preparation (PrivacyExport::isAbandoned()), and the purge
+            // deletes it at its expiry.
+            if ($export->status === PrivacyExportStatus::Building && $export->isAbandoned($now)) {
                 $this->fail($export, null, 'error', null, $now);
             }
 
@@ -427,14 +414,17 @@ class PrivacyExportService
         if ($export === null || $export->isExpired($now)) {
             return ['status' => 'none', 'label' => 'Aucune copie', 'ready' => false, 'under_way' => false, 'failure' => null];
         }
-        $status = $export->status ?? PrivacyExportStatus::Failed;
+        // An abandoned copy reads as failed: the page stops waiting for it
+        // and offers a new preparation, which replaces it.
+        $abandoned = $export->isAbandoned($now);
+        $status = $abandoned ? PrivacyExportStatus::Failed : ($export->status ?? PrivacyExportStatus::Failed);
 
         return [
             'status' => $status->value,
             'label' => $status->label(),
             'ready' => $export->isDownloadableBy($actorUserId, $now),
-            'under_way' => $export->isUnderWay(),
-            'failure' => $export->failureMessage(),
+            'under_way' => $export->isUnderWay() && !$abandoned,
+            'failure' => $export->failureMessage($now),
         ];
     }
 
