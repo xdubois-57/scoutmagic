@@ -7,13 +7,22 @@
 // What is under test: while a copy of a person's data is being prepared in
 // the background, the page asks the status route and, once the copy
 // is no longer under way, opens the page again by its address (a reload
-// would post the preparation again) — and does nothing at all otherwise.
+// would post the preparation again) — except on the page that shows the
+// archive's password, which it never leaves: it only reveals the link the
+// person follows once they have noted it. It does nothing at all otherwise.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** core/View/templates/config/rgpd/request_copy.html.twig, reduced to what the script reads. */
-function page(underWay, requestId = '7') {
-    return `
-        <p id="rgpd-copy-status" data-request-id="${requestId}" data-under-way="${underWay}">
+function page(underWay, requestId = '7', passwordShown = '0') {
+    const password = passwordShown === '1'
+        ? `<div id="rgpd-copy-password">
+               <code id="rgpd-copy-password-value">mot-de-passe-de-test</code>
+               <a href="/config/rgpd/demandes/7/copie" id="rgpd-copy-continue" hidden>J'ai noté le mot de passe — voir la copie</a>
+           </div>`
+        : '';
+
+    return `${password}
+        <p id="rgpd-copy-status" data-request-id="${requestId}" data-under-way="${underWay}" data-password-shown="${passwordShown}">
             État : <strong id="rgpd-copy-status-label">En attente de préparation</strong>
         </p>`;
 }
@@ -84,6 +93,44 @@ describe('privacy-export-status.js', () => {
 
         expect(assign).toHaveBeenCalledTimes(1);
         expect(assign).toHaveBeenCalledWith('/config/rgpd/demandes/7/copie');
+        expect(window.location.reload).not.toHaveBeenCalled();
+    });
+
+    it('never leaves the page that shows the password: it reveals the link the person follows', async () => {
+        document.body.innerHTML = page('1', '7', '1');
+        global.fetch = vi.fn()
+            .mockImplementationOnce(() => answer({ under_way: true, label: 'En préparation' }))
+            .mockImplementation(() => answer({ under_way: false, label: 'Prête à télécharger' }));
+        await boot();
+        await tick();
+
+        const link = document.getElementById('rgpd-copy-continue');
+        expect(link.hidden).toBe(true);
+        expect(document.getElementById('rgpd-copy-status-label').textContent).toBe('En préparation');
+
+        await tick();
+        expect(document.getElementById('rgpd-copy-status-label').textContent).toBe('Prête à télécharger');
+        expect(link.hidden).toBe(false);
+        expect(document.getElementById('rgpd-copy-password-value').textContent).toBe('mot-de-passe-de-test');
+
+        // Whatever time passes, the page stays: no navigation of any kind.
+        await tick();
+        await tick();
+        expect(assign).not.toHaveBeenCalled();
+        expect(window.location.reload).not.toHaveBeenCalled();
+        expect(global.fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('stays on the password page even when it renders no link to reveal', async () => {
+        document.body.innerHTML = page('1', '7', '1');
+        document.getElementById('rgpd-copy-continue').remove();
+        global.fetch = vi.fn(() => answer({ under_way: false, label: 'Échec de la préparation' }));
+        await boot();
+        await tick();
+        await tick();
+
+        expect(document.getElementById('rgpd-copy-status-label').textContent).toBe('Échec de la préparation');
+        expect(assign).not.toHaveBeenCalled();
         expect(window.location.reload).not.toHaveBeenCalled();
     });
 

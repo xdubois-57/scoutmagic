@@ -10,8 +10,9 @@
 // request page's link to its answer, the review form as the page posts it
 // (checkboxes, the masks textarea, the fingerprint), the password shown in
 // the preparation's own answer, the instance's real scheduler building the
-// archive, public/assets/js/privacy-export-status.js reloading the page
-// once the copy is ready, the download as the browser receives it, and the
+// archive, public/assets/js/privacy-export-status.js keeping the password
+// on screen once the copy is ready and revealing the link the person
+// follows, the download as the browser receives it, and the
 // erasure form's typed confirmation.
 //
 // WHAT IT TOUCHES
@@ -133,14 +134,17 @@ test('an access request is answered by an encrypted copy, downloaded once', asyn
         const password = (await page.locator('#rgpd-copy-password-value').textContent())?.trim() ?? '';
         expect(password.length).toBeGreaterThanOrEqual(30);
         await expect(page.locator('#rgpd-copy-status')).toHaveAttribute('data-under-way', '1');
+        await expect(page.locator('#rgpd-copy-status')).toHaveAttribute('data-password-shown', '1');
+        const proceed = page.getByRole('link', { name: 'J\'ai noté le mot de passe — voir la copie' });
+        await expect(proceed).toBeHidden();
 
         // The instance's real scheduler builds the archive. The automatic
         // backup a fresh instance has due is moved a day ahead first: it
         // would hold the queue for minutes, and it is tested where it is
         // the subject. Then one pass per attempt, as the gallery scenarios
-        // do; the page's own script notices the copy is ready and opens
-        // the page again by its address — never a reload, which would post
-        // the preparation again.
+        // do; the page's own script notices the copy is ready and, since
+        // this page shows the password, stays: it reveals the link, and the
+        // password is still on screen.
         await deferAutoBackup();
         await expect.poll(async () => {
             await runScheduler();
@@ -151,7 +155,14 @@ test('an access request is answered by an encrypted copy, downloaded once', asyn
             intervals: [1_000],
         }).toMatch(/^(Prête à télécharger|Échec de la préparation)$/);
         await expect(page.locator('#rgpd-copy-status-label'), 'the build task must not refuse the reviewed copy').toHaveText('Prête à télécharger');
-        await expect(page.locator('#rgpd-copy-download')).toBeVisible({ timeout: scaled(15_000) });
+        await expect(proceed).toBeVisible();
+        await expect(page.locator('#rgpd-copy-password-value'), 'the page that shows the password is never left on its own').toHaveText(password);
+        await expect(page).toHaveURL(/\/copie$/);
+
+        // The person goes on once they have noted the password.
+        await proceed.click();
+        await page.waitForLoadState('load');
+        await expect(page.locator('#rgpd-copy-download')).toBeVisible();
         await expect(page.locator('#rgpd-copy-password')).toHaveCount(0);
         await expect(page.getByText(password)).toHaveCount(0);
 

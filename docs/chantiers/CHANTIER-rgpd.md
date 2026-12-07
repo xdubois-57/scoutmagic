@@ -1408,8 +1408,12 @@ nombres) s'ajoute à la demande, dans une transaction ; un échec est noté par 
 (`PrivacyExport::FAILURES`, une phrase française chacun), sans rien garder.
 
 **Le téléchargement** : la page interroge `GET …/copie/etat` (un état et un libellé, rien d'autre,
-`public/assets/js/privacy-export-status.js`) et, la copie prête, rouvre la page par son adresse — jamais
-un rechargement, qui renverrait la préparation. `POST …/copie/telecharger` (CSRF) ne sert la copie
+`public/assets/js/privacy-export-status.js`) et met à jour le libellé. La page qui montre le mot de passe
+n'est **jamais quittée d'elle-même** (`data-password-shown="1"`) : le site oublie le mot de passe dès
+l'archive écrite, la quitter le perdrait. La copie prête, le script fait seulement apparaître le lien
+« J'ai noté le mot de passe — voir la copie », rendu masqué par le serveur, que la personne suit
+elle-même. Sans mot de passe à l'écran, la page se rouvre par son adresse, construite à partir du
+numéro de la demande — jamais un rechargement, qui renverrait la préparation. `POST …/copie/telecharger` (CSRF) ne sert la copie
 qu'une fois, au seul compte qui l'a préparée, tant que la demande est ouverte et avant son expiration
 (une réservation atomique) ; le fichier est mis de côté sous un nouveau nom, envoyé par PHP puis
 supprimé, et une note s'ajoute. `POST …/copie/supprimer` supprime la copie dans tout état. La copie et

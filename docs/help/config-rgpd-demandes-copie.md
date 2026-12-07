@@ -40,8 +40,9 @@ s'affiche alors, une seule fois : notez-le. Transmettez-le à la personne
 par un autre canal que l'archive, par exemple par téléphone si l'archive
 part par e-mail.
 
-La copie est préparée en arrière-plan ; la page se met à jour quand elle
-est prête. « Télécharger l'archive chiffrée » ne fonctionne qu'une fois, et
+La copie est préparée en arrière-plan. La page du mot de passe reste
+affichée : quand la copie est prête, cliquez sur « J'ai noté le mot de
+passe — voir la copie ». « Télécharger l'archive chiffrée » ne fonctionne qu'une fois, et
 seulement pour le compte qui l'a préparée. L'archive contient un document
 lisible dans un navigateur, les mêmes données dans un fichier JSON et les
 fichiers gardés.

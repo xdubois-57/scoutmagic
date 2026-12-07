@@ -11,8 +11,11 @@
   showed: the review is applied only to the same data, so a position never
   lands on another line, and the copy it makes is what the archive holds.
   The password is rendered only in the answer to the POST that prepared
-  the copy; the status script then opens this page by its address
-  (built from data-request-id), never by reloading that answer.
+  the copy (data-password-shown="1"), and that answer is never left on its
+  own: once the copy is ready the status script only reveals
+  #rgpd-copy-continue, which the person clicks when they have noted the
+  password. Without a password on screen, the script opens this page by
+  its address (built from data-request-id), never by reloading.
 #}
 
 {% block title %}Copie des données — {{ site_name }}{% endblock %}
@@ -38,6 +41,14 @@
         Transmettez-le à la personne par un autre canal que l'archive (par exemple par téléphone ou par SMS si
         l'archive part par e-mail).
     </p>
+    {# Never left on its own: this page is the only one that shows the
+       password. The link appears once the copy is ready (the status
+       script reveals it) and the person follows it when they have noted
+       the password. #}
+    <a href="/config/rgpd/demandes/{{ privacy_request.id }}/copie" class="btn btn-primary mt-3"
+       id="rgpd-copy-continue"{% if export and export_status.under_way %} hidden{% endif %}>
+        J'ai noté le mot de passe — voir la copie
+    </a>
 </div>
 {% endif %}
 
@@ -63,13 +74,19 @@
         <h3 class="h6 mb-3">Copie préparée</h3>
         <p class="mb-2" id="rgpd-copy-status"
            data-request-id="{{ privacy_request.id }}"
-           data-under-way="{{ export_status.under_way ? '1' : '0' }}">
+           data-under-way="{{ export_status.under_way ? '1' : '0' }}"
+           data-password-shown="{{ password ? '1' : '0' }}">
             État : <strong id="rgpd-copy-status-label">{{ export_status.label }}</strong>
             {% if export_status.under_way %}
                 <span class="spinner-border spinner-border-sm ms-2" aria-hidden="true"></span>
                 <span class="d-block small text-body-secondary mt-1">
-                    La copie est préparée en arrière-plan : cette page se met à jour toute seule. Si rien ne change
-                    après quelques minutes, rechargez-la.
+                    {% if password %}
+                        La copie est préparée en arrière-plan. Cette page reste affichée tant que vous n'avez pas
+                        cliqué sur « J'ai noté le mot de passe — voir la copie », qui apparaît quand elle est prête.
+                    {% else %}
+                        La copie est préparée en arrière-plan : cette page se met à jour toute seule. Si rien ne
+                        change après quelques minutes, rechargez-la.
+                    {% endif %}
                 </span>
             {% endif %}
         </p>
