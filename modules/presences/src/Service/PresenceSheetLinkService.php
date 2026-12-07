@@ -36,16 +36,20 @@ use Modules\Presences\Repository\PresenceEventLinkRepository;
  *
  * **The code is minted once per event and reused.** An agenda refreshes
  * every few hours; a code per read would fill the table and change the
- * link in somebody's calendar on every sync.
+ * link in somebody's calendar on every sync. It is the `sheet` code only:
+ * the families' code for the same evening (#1713) leads elsewhere.
  */
 class PresenceSheetLinkService implements PresenceSheetLinkLookupInterface
 {
+    private EventLinkCodes $codes;
+
     public function __construct(
         private PresenceSheetService $sheetService,
-        private PresenceEventLinkRepository $linkRepository,
-        private ShortUrlService $shortUrlService,
+        PresenceEventLinkRepository $linkRepository,
+        ShortUrlService $shortUrlService,
         private string $baseUrl
     ) {
+        $this->codes = new EventLinkCodes($linkRepository, $shortUrlService);
     }
 
     public function findSheetLink(
@@ -74,16 +78,9 @@ class PresenceSheetLinkService implements PresenceSheetLinkLookupInterface
 
     private function codeFor(int $eventId): string
     {
-        $existing = $this->linkRepository->findCode($eventId);
-        if ($existing !== null) {
-            return $existing;
-        }
-
-        // createShortUrl() writes the short_urls row; rememberCode() is
-        // what ties it to this event, and settles the race when two
-        // agendas refresh at the same second.
-        $code = $this->shortUrlService->createShortUrl('/chefs/presences/feuille/' . $eventId, null);
-
-        return $this->linkRepository->rememberCode($eventId, $code);
+        return $this->codes->codesFor(
+            [$eventId => '/chefs/presences/feuille/' . $eventId],
+            PresenceEventLinkRepository::KIND_SHEET
+        )[$eventId];
     }
 }

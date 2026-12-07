@@ -412,20 +412,25 @@ class SqlParser
      * and only when the column still exists).
      *
      * `ALTER TABLE <table> DROP COLUMN <column>;`,
-     * `ALTER TABLE <table> DROP FOREIGN KEY <constraint>;` and
+     * `ALTER TABLE <table> DROP FOREIGN KEY <constraint>;`,
+     * `ALTER TABLE <table> DROP INDEX <index>;` and
      * `DROP TABLE <table>;` statements are recognized; anything else in
      * the file is ignored. The FK form exists for the one case
      * SchemaComparator can't self-heal: retargeting an FK to a different
      * table requires renaming the constraint (matched by name only), which
      * leaves the old, now-undeclared constraint in place forever — an
-     * explicit drop is the only way to remove it. The table form exists
-     * because the comparator likewise never removes a table a module
-     * stopped declaring.
+     * explicit drop is the only way to remove it. The index form exists
+     * for the same reason: an index is matched by name only too, so a
+     * redefined index is declared under a new name, and a superseded
+     * UNIQUE index left in place would go on refusing rows the new one
+     * allows. The table form exists because the comparator likewise never
+     * removes a table a module stopped declaring.
      *
      * @return array<array{
      *     table: string,
      *     column: string
-     * }|array{table: string, constraint: string}|array{table: string, drop_table: true}>
+     * }|array{table: string, constraint: string}|array{table: string, index: string}
+     *  |array{table: string, drop_table: true}>
      */
     public function parseDropsFile(string $filePath): array
     {
@@ -445,7 +450,8 @@ class SqlParser
      * @return array<array{
      *     table: string,
      *     column: string
-     * }|array{table: string, constraint: string}|array{table: string, drop_table: true}>
+     * }|array{table: string, constraint: string}|array{table: string, index: string}
+     *  |array{table: string, drop_table: true}>
      */
     public function parseDrops(string $sql): array
     {
@@ -453,19 +459,21 @@ class SqlParser
 
         $drops = [];
         $pattern = '/ALTER\s+TABLE\s+[`]?(\w+)[`]?\s+DROP\s+'
-            . '(?:COLUMN\s+[`]?(\w+)[`]?|FOREIGN\s+KEY\s+[`]?(\w+)[`]?)/si';
+            . '(?:COLUMN\s+[`]?(\w+)[`]?|FOREIGN\s+KEY\s+[`]?(\w+)[`]?|INDEX\s+[`]?(\w+)[`]?)/si';
         if (preg_match_all($pattern, $sql, $matches, PREG_SET_ORDER)) {
             foreach ($matches as $m) {
                 if (($m[2] ?? '') !== '') {
                     $drops[] = ['table' => $m[1], 'column' => $m[2]];
-                } else {
+                } elseif (($m[3] ?? '') !== '') {
                     $drops[] = ['table' => $m[1], 'constraint' => $m[3]];
+                } else {
+                    $drops[] = ['table' => $m[1], 'index' => $m[4]];
                 }
             }
         }
 
         // Whole-table drops. The pattern cannot collide with the ALTER
-        // form above: an `ALTER TABLE … DROP COLUMN/FOREIGN KEY` statement
+        // form above: an `ALTER TABLE … DROP COLUMN/FOREIGN KEY/INDEX` statement
         // never contains the token sequence `DROP TABLE`.
         $tablePattern = '/DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?[`]?(\w+)[`]?/si';
         if (preg_match_all($tablePattern, $sql, $matches, PREG_SET_ORDER)) {
