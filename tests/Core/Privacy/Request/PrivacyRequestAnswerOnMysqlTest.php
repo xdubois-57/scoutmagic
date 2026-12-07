@@ -326,7 +326,10 @@ final class PrivacyRequestAnswerOnMysqlTest extends ModulePrivacyTestCase
 
         $this->assertSame(0, $this->countWhere('privacy_exports', '1 = 1'));
         $this->assertSame([], $this->filesLeft());
-        $this->assertSame(['deleted' => 1, 'files' => 1], $this->journal('privacy_exports_purged')['context']);
+        // by key: MySQL 8 hands a JSON column back in its own key order
+        $context = $this->journal('privacy_exports_purged')['context'];
+        ksort($context);
+        $this->assertSame(['deleted' => 1, 'files' => 1], $context);
         $this->assertSame(1, $this->countWhere('scheduled_actions', "task_key = 'privacy_export_purge' AND status = 'pending'"), 'Re-armed.');
     }
 

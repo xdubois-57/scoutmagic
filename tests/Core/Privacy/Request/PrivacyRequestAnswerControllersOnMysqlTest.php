@@ -140,7 +140,10 @@ final class PrivacyRequestAnswerControllersOnMysqlTest extends TestCase
         $this->assertMatchesRegularExpression('/name="fingerprint" value="[a-f0-9]{64}"/', $body);
         $this->assertStringContainsString('Préparer la copie chiffrée', $body);
         $line = $this->journal('privacy_export_reviewed');
-        $this->assertSame(['request_id' => $id, 'modules' => 1, 'failures' => 0], $line['context']);
+        // by key: MySQL 8 hands a JSON column back in its own key order
+        $context = $line['context'];
+        ksort($context);
+        $this->assertSame(['failures' => 0, 'modules' => 1, 'request_id' => $id], $context);
         $this->assertStringNotContainsString('Dupont', (string) json_encode($line));
     }
 
