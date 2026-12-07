@@ -89,6 +89,28 @@ class SectionEventLookupTest extends TestCase
         $this->assertSame('14:00', $events[0]->startTime);
     }
 
+    public function testTheEventsEndTimeIsCarriedOver(): void
+    {
+        // `presences` computes the family-side deadlines (« jusqu'à la fin
+        // de la réunion ») from this field: a mapping that dropped it would
+        // fall back to the end of the day without any other test noticing.
+        $timed = $this->createEvent($this->calendarA, 'Réunion', '2026-09-13', '17:30');
+        $open = $this->createEvent($this->calendarA, 'Réunion', '2026-09-20');
+
+        $events = $this->service->findSectionEventsInWindow(
+            $this->sectionA,
+            new \DateTimeImmutable('2026-09-01'),
+            new \DateTimeImmutable('2026-09-30')
+        );
+
+        $byId = [];
+        foreach ($events as $event) {
+            $byId[$event->id] = $event;
+        }
+        $this->assertSame('17:30', $byId[$timed]->endTime);
+        $this->assertNull($byId[$open]->endTime);
+    }
+
     public function testTheWindowIsClosedAtBothEnds(): void
     {
         // The events that must be KEPT sit exactly on the two bounds, and
@@ -187,12 +209,12 @@ class SectionEventLookupTest extends TestCase
         return (int) $this->pdo->lastInsertId();
     }
 
-    private function createEvent(int $calendarId, string $title, string $startDate): int
+    private function createEvent(int $calendarId, string $title, string $startDate, ?string $endTime = null): int
     {
         $stmt = $this->pdo->prepare(
-            'INSERT INTO calendar_events (calendar_id, title, start_date, start_time) VALUES (?, ?, ?, ?)'
+            'INSERT INTO calendar_events (calendar_id, title, start_date, start_time, end_time) VALUES (?, ?, ?, ?, ?)'
         );
-        $stmt->execute([$calendarId, $title, $startDate, '14:00']);
+        $stmt->execute([$calendarId, $title, $startDate, '14:00', $endTime]);
 
         return (int) $this->pdo->lastInsertId();
     }
