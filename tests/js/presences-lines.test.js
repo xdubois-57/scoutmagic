@@ -30,17 +30,33 @@ function tile([status, tone]) {
 
 // The shared row, exactly as @presences/partials/_presence_line.html.twig
 // renders it: its own endpoint, its own row id, and the animé it writes.
-function line({ rowId, memberId, endpoint, status, comment = null }) {
+// `familyExcused` is a row the family excused (#1713): it COUNTS as
+// « Excusé » while the staff leaves it unset, with a dashed button.
+const GHOST = 'btn-outline-warning border border-warning border-dashed presence-family-ghost';
+
+function line({ rowId, memberId, endpoint, status, comment = null, familyExcused = false }) {
+    const familyCounts = familyExcused && status === 'unset';
+    const buttonClass = (value, tone) => {
+        if (value === status) {
+            return 'btn-' + tone;
+        }
+        return familyCounts && value === 'excused' ? GHOST : 'btn-outline-secondary';
+    };
     const buttons = STATUSES.map(([value, tone]) => `
         <button type="button" data-status="${value}" data-tone="${tone}"
-                class="btn presence-state ${value === status ? 'btn-' + tone : 'btn-outline-secondary'}"
+                class="btn presence-state ${buttonClass(value, tone)}"
                 aria-pressed="${value === status}"></button>`).join('');
+    const family = familyExcused ? `
+                <p class="presence-family-counted${familyCounts ? '' : ' d-none'}"></p>
+                <p class="presence-family-overridden${['present', 'absent'].includes(status) ? '' : ' d-none'}"></p>`
+        : '';
 
     return `
         <article class="card presence-line" data-row-id="${rowId}" data-member-id="${memberId}"
-                 data-endpoint="${endpoint}" data-status="${status}">
+                 data-endpoint="${endpoint}" data-staff-status="${status}"
+                 data-status="${familyCounts ? 'excused' : status}"${familyExcused ? ' data-family-excused="1"' : ''}>
             <div class="card-body">
-                ${buttons}
+                ${buttons}${family}
                 <div class="presence-comment-panel${comment ? '' : ' d-none'}">
                     <textarea class="presence-comment">${comment ?? ''}</textarea>
                 </div>
@@ -103,6 +119,91 @@ describe('presences-lines.js', () => {
         return { url, body: JSON.parse(opts.body) };
     };
     const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    describe('the family excuse (#1713)', () => {
+        const FAMILY_SHEET = `
+            <div id="presences-counters">${STATUSES.map(tile).join('')}</div>
+            <div id="presences-lines">
+                ${line({ rowId: '21', memberId: '21', endpoint: SHEET_ENDPOINT, status: 'unset', familyExcused: true })}
+                ${line({ rowId: '22', memberId: '22', endpoint: SHEET_ENDPOINT, status: 'unset' })}
+            </div>`;
+        const ghostOf = (id) => stateButton(id, 'excused').classList.contains('presence-family-ghost');
+        const shown = (id, selector) => !row(id).querySelector(selector).classList.contains('d-none');
+
+        beforeEach(() => {
+            document.body.innerHTML = FAMILY_SHEET;
+        });
+
+        it('counts an excused animé nobody pointed as « Excusé », not « Non renseigné »', async () => {
+            await boot();
+
+            expect(countOf('excused')).toBe('1');
+            expect(countOf('unset')).toBe('1');
+            expect(ghostOf('21')).toBe(true);
+            expect(stateButton('21', 'excused').getAttribute('aria-pressed')).toBe('false');
+        });
+
+        it('lets the staff pointing win, and says so, without losing the excuse', async () => {
+            await boot();
+
+            stateButton('21', 'present').click();
+            await flush();
+
+            expect(lastRequest().body).toMatchObject({ member_id: 21, status: 'present' });
+            expect(countOf('present')).toBe('1');
+            expect(countOf('excused')).toBe('0');
+            expect(ghostOf('21')).toBe(false);
+            expect(stateButton('21', 'excused').classList.contains('btn-outline-secondary')).toBe(true);
+            expect(shown('21', '.presence-family-overridden')).toBe(true);
+            expect(shown('21', '.presence-family-counted')).toBe(false);
+
+            // Back to « non renseigné »: the family's excuse counts again.
+            stateButton('21', 'unset').click();
+            await flush();
+
+            expect(lastRequest().body).toMatchObject({ member_id: 21, status: 'unset' });
+            expect(countOf('excused')).toBe('1');
+            expect(ghostOf('21')).toBe(true);
+            expect(shown('21', '.presence-family-overridden')).toBe(false);
+            expect(shown('21', '.presence-family-counted')).toBe(true);
+        });
+
+        it('treats a tap on the dashed « Excusé » as the staff confirming it', async () => {
+            await boot();
+
+            stateButton('21', 'excused').click();
+            await flush();
+
+            expect(fetch).toHaveBeenCalledTimes(1);
+            expect(lastRequest().body).toMatchObject({ member_id: 21, status: 'excused' });
+            expect(ghostOf('21')).toBe(false);
+            expect(stateButton('21', 'excused').classList.contains('btn-warning')).toBe(true);
+            expect(countOf('excused')).toBe('1');
+        });
+
+        it('puts the dashed button back when the server refuses the tap', async () => {
+            fetch.mockImplementationOnce(() => jsonResponse({ success: false, error: 'Non.' }, 403));
+            await boot();
+
+            stateButton('21', 'absent').click();
+            await flush();
+            await flush();
+
+            expect(row('21').dataset.staffStatus).toBe('unset');
+            expect(row('21').dataset.status).toBe('excused');
+            expect(ghostOf('21')).toBe(true);
+            expect(countOf('absent')).toBe('0');
+        });
+
+        it('filters on the state the row counts as', async () => {
+            await boot();
+
+            tileFor('excused').click();
+
+            expect(row('21').classList.contains('d-none')).toBe(false);
+            expect(row('22').classList.contains('d-none')).toBe(true);
+        });
+    });
 
     describe('entry guard', () => {
         it('does nothing at all on a page with no presence rows', async () => {

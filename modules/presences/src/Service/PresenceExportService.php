@@ -12,6 +12,8 @@ use Core\Export\TabularSpreadsheet;
 use Core\Member\SectionService;
 use Core\Service\DateInput;
 use Modules\Calendar\Api\SectionEvent;
+use Modules\Presences\Family\EffectivePresence;
+use Modules\Presences\Repository\FamilyNoteRepository;
 use Modules\Presences\Repository\PresenceRepository;
 use Modules\Presences\Value\PresenceStatus;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -37,13 +39,20 @@ use PhpOffice\PhpSpreadsheet\Spreadsheet;
  * (SECURITY.md §23) — is exactly what TabularSpreadsheet guarantees, by
  * writing every cell with an explicit string type. A comment is free
  * text somebody typed, so this is not a theoretical concern here.
+ *
+ * **The state column is the effective state (#1713, D4)**: « Excusé » for
+ * an animé the family excused and nobody pointed, as on the screens. The
+ * family's word is NOT in the file: it is read by the section's staff on
+ * the site (D15), and a spreadsheet leaves every protection of the site
+ * behind.
  */
 class PresenceExportService
 {
     public function __construct(
         private PresenceRegisterService $registerService,
         private SectionService $sectionService,
-        private PresenceRepository $repository
+        private PresenceRepository $repository,
+        private FamilyNoteRepository $familyNotes
     ) {
     }
 
@@ -59,16 +68,19 @@ class PresenceExportService
         $events = $this->registerService->sectionEvents($sectionId, $scoutYearId);
         $animes = $this->sectionService->getSectionAnimes($sectionId, $scoutYearId);
 
-        $records = $this->repository->findByEvents(
-            array_map(static fn(SectionEvent $event): int => $event->id, $events)
-        );
+        $eventIds = array_map(static fn(SectionEvent $event): int => $event->id, $events);
+        $records = $this->repository->findByEvents($eventIds);
+        $familyNotes = $this->familyNotes->findByEvents($eventIds);
 
         $rows = [];
         $comments = 0;
         foreach ($animes as $anime) {
             foreach ($events as $event) {
                 $record = $records[$event->id][$anime->memberId] ?? null;
-                $status = $record !== null ? $record->status : PresenceStatus::UNSET;
+                $status = EffectivePresence::of(
+                    $record !== null ? $record->status : PresenceStatus::UNSET,
+                    $familyNotes[$event->id][$anime->memberId] ?? null
+                );
                 if ($record?->comment !== null) {
                     $comments++;
                 }

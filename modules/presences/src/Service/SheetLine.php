@@ -11,8 +11,14 @@ namespace Modules\Presences\Service;
 use Modules\Presences\Value\PresenceStatus;
 
 /**
- * One animé's line on a sheet: who they are, where they stand, and what
- * the staff wrote beside them.
+ * One animé's line on a sheet: who they are, where they stand, what the
+ * staff wrote beside them, and what the family said (#1713).
+ *
+ * `$status` is what the staff pointed — the button drawn pressed.
+ * `$effectiveStatus` is what the animé is COUNTED as (D4,
+ * Family\EffectivePresence): the staff's state when there is one, else
+ * « Excusé » when the family excused them. Two fields, because the sheet
+ * shows both: an excuse nobody has confirmed is not a tap somebody made.
  *
  * The name is carried as its three parts rather than pre-composed, because
  * a roll call is read « Nom, Prénom » (the section roster's own shape) and
@@ -27,7 +33,9 @@ final class SheetLine
         public readonly string $firstName,
         public readonly ?string $totem,
         public readonly PresenceStatus $status,
-        public readonly ?string $comment
+        public readonly ?string $comment,
+        public readonly PresenceStatus $effectiveStatus,
+        public readonly ?FamilySide $family
     ) {
     }
 }

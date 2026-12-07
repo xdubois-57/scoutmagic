@@ -288,6 +288,13 @@ class PresenceRepository
      * count « non renseigné » correctly anyway (it is a subtraction, not
      * a stored value).
      *
+     * **Counted in the effective state (#1713, D4)**, the rule
+     * `Family\EffectivePresence` states once for the services: a row the
+     * staff left « non renseigné » counts as « Excusé » when the family
+     * excused the animé, and an excuse with no staff row at all counts as
+     * « Excusé » too. Read-only on `presences_family_notes`: the two tables
+     * stay apart (D3), only the count joins them.
+     *
      * @param list<int> $eventIds
      * @return array<int, array<string, int>> [eventId][status] => count
      */
@@ -300,12 +307,23 @@ class PresenceRepository
 
         $placeholders = implode(',', array_fill(0, count($eventIds), '?'));
         $stmt = $this->pdo->prepare(
-            "SELECT calendar_event_id, status, COUNT(*) AS total
-             FROM presences_records
-             WHERE calendar_event_id IN ({$placeholders})
+            "SELECT calendar_event_id, status, COUNT(*) AS total FROM (
+                SELECT r.calendar_event_id,
+                       CASE WHEN r.status = 'unset' AND f.excused = 1 THEN 'excused' ELSE r.status END AS status
+                  FROM presences_records r
+                  LEFT JOIN presences_family_notes f
+                    ON f.calendar_event_id = r.calendar_event_id AND f.member_id = r.member_id
+                 WHERE r.calendar_event_id IN ({$placeholders})
+                UNION ALL
+                SELECT f.calendar_event_id, 'excused' AS status
+                  FROM presences_family_notes f
+                  LEFT JOIN presences_records r
+                    ON r.calendar_event_id = f.calendar_event_id AND r.member_id = f.member_id
+                 WHERE f.calendar_event_id IN ({$placeholders}) AND f.excused = 1 AND r.id IS NULL
+             ) effective
              GROUP BY calendar_event_id, status"
         );
-        $stmt->execute($eventIds);
+        $stmt->execute([...$eventIds, ...$eventIds]);
 
         $counts = array_fill_keys($eventIds, []);
         foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {

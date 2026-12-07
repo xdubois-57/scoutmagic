@@ -15,6 +15,10 @@ use Modules\Presences\Value\PresenceStatus;
  * it — this is what somebody re-reads before phoning a family, and it is
  * the reason the page exists rather than a fold-out panel on the
  * register.
+ *
+ * `$status` is the staff's pointing, `$effectiveStatus` what the evening
+ * counts as once the family's excuse is taken into account (#1713, D4) —
+ * see SheetLine, which this row is drawn the same way as.
  */
 final class AnimeHistoryEntry
 {
@@ -23,7 +27,9 @@ final class AnimeHistoryEntry
         public readonly string $title,
         public readonly string $startDate,
         public readonly PresenceStatus $status,
-        public readonly ?string $comment
+        public readonly ?string $comment,
+        public readonly PresenceStatus $effectiveStatus,
+        public readonly ?FamilySide $family
     ) {
     }
 }

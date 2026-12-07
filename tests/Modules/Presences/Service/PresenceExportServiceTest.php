@@ -61,10 +61,12 @@ class PresenceExportServiceTest extends TestCase
                 $calendar,
                 new ScoutYearService($this->pdo),
                 $sectionService,
-                $this->repository
+                $this->repository,
+                PresencesTestHelper::familyNotes($this->pdo, $this->encryption)
             ),
             $sectionService,
-            $this->repository
+            $this->repository,
+            PresencesTestHelper::familyNotes($this->pdo, $this->encryption)
         );
     }
 
@@ -166,6 +168,31 @@ class PresenceExportServiceTest extends TestCase
     /**
      * @return list<list<string|null>>
      */
+    /**
+     * #1713: the state column is the effective state, and the family's word
+     * never leaves the site in the file (D15).
+     */
+    public function testTheStateIsTheEffectiveOneAndTheFamilysWordStaysOut(): void
+    {
+        $first = $this->event('09-13');
+        $second = $this->event('09-20');
+        $this->anime('Basile', 'Hargot');
+        $memberId = $this->animes['Hargot'];
+        $notes = PresencesTestHelper::familyNotes($this->pdo, $this->encryption);
+        $notes->saveExcused($first, $memberId, true, null);
+        $notes->saveComment($first, $memberId, 'Mot de la famille, privé.', null);
+        $notes->saveExcused($second, $memberId, true, null);
+        $this->repository->saveStatus($second, $memberId, PresenceStatus::ABSENT, null);
+
+        [$spreadsheet, , $counters] = $this->service->build($this->sectionId, $this->scoutYearId, '2026-2027');
+        $rows = $this->rowsOf($spreadsheet);
+
+        $this->assertSame('Excusé', $rows[1][5]);
+        $this->assertSame('Absent', $rows[2][5], 'the staff pointing wins');
+        $this->assertStringNotContainsString('privé', (string) json_encode($rows));
+        $this->assertSame(0, $counters['comments']);
+    }
+
     private function rowsOf(\PhpOffice\PhpSpreadsheet\Spreadsheet $spreadsheet): array
     {
         return array_values(array_map(

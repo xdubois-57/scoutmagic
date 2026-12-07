@@ -12,6 +12,7 @@ use Core\Member\SectionService;
 use Core\Service\TextNormalizerService;
 use Modules\Calendar\Api\SectionEvent;
 use Modules\Calendar\Api\SectionEventLookupInterface;
+use Modules\Presences\Family\EffectivePresence;
 use Modules\Presences\Repository\PresenceRepository;
 use Modules\Presences\Value\PresenceStatus;
 
@@ -34,7 +35,8 @@ class PresenceSheetService
         private SectionEventLookupInterface $sectionEventLookup,
         private PresenceAuthorizationService $authorization,
         private SectionService $sectionService,
-        private PresenceRepository $repository
+        private PresenceRepository $repository,
+        private FamilySideReader $familySides
     ) {
     }
 
@@ -91,19 +93,26 @@ class PresenceSheetService
 
         $section = $this->sectionService->getSection($event->sectionId);
         $records = $this->repository->findByEvent($eventId);
+        // What the families said (#1713) — read only now, once the viewer
+        // is known to staff this section (D15).
+        $familySides = $this->familySides->forEvent($eventId);
 
         $lines = [];
         foreach ($this->sectionService->getSectionAnimes($event->sectionId, $scoutYearId) as $profile) {
             $record = $records[$profile->memberId] ?? null;
+            $family = $familySides[$profile->memberId] ?? null;
+            // No row is « non renseigné » — the fourth state is the
+            // absence of a decision, not a value somebody stored.
+            $status = $record !== null ? $record->status : PresenceStatus::UNSET;
             $lines[] = new SheetLine(
                 memberId: $profile->memberId,
                 lastName: $profile->lastName,
                 firstName: $profile->firstName,
                 totem: $profile->totem,
-                // No row is « non renseigné » — the fourth state is the
-                // absence of a decision, not a value somebody stored.
-                status: $record !== null ? $record->status : PresenceStatus::UNSET,
-                comment: $record?->comment
+                status: $status,
+                comment: $record?->comment,
+                effectiveStatus: EffectivePresence::of($status, $family?->note),
+                family: $family
             );
         }
 

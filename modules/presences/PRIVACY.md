@@ -35,7 +35,7 @@ Le texte ci-dessous vient de l'ancienne page « Protection des données » par d
 
 **Qui peut les écrire** : un compte lié à l'animé (adresse principale ou secondaire de sa fiche de l'année), pour une réunion du calendrier de la section de cet animé. Ce lien est recalculé à chaque requête : rien n'est à révoquer quand un enfant change de section ou qu'une adresse cesse d'être liée. Les délais (excuser jusqu'à X heures avant la réunion, retirer l'excuse jusqu'à son début, écrire le mot jusqu'à sa fin) sont appliqués par le serveur.
 
-**Qui peut les voir** : la famille de l'animé, et les animateurs de la section et chefs d'unité qui voient déjà la feuille de présence. Le pointage du staff l'emporte toujours sur l'excuse de la famille, sans l'effacer ; la remarque du staff, elle, reste invisible pour la famille.
+**Qui peut les voir** : la famille de l'animé, et les animateurs de la section et chefs d'unité qui voient déjà la feuille de présence. Le pointage du staff l'emporte toujours sur l'excuse de la famille, sans l'effacer ; la remarque du staff, elle, reste invisible pour la famille. Le staff lit le mot sur la feuille de la réunion et sur la page de l'animé ; l'export Excel de la section n'en reprend que l'état (« Excusé »), jamais le mot, qui ne quitte donc pas le site.
 
 **Base légale** : intérêt légitime (organisation de la réunion et sécurité de l'encadrement).
 

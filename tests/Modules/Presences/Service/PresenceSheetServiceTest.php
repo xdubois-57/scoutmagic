@@ -257,6 +257,55 @@ class PresenceSheetServiceTest extends TestCase
     }
 
     /**
+     * #1713, D4 on the sheet: the button pressed is the staff's, the state
+     * counted is the effective one, and the family's side comes with its
+     * authors' names (D8).
+     */
+    public function testTheSheetCountsTheFamilysExcuseWhereNobodyPointed(): void
+    {
+        $excused = $this->seedAnime('Basile', 'Hargot', $this->louveteaux1)['memberId'];
+        $pointed = $this->seedAnime('Dounia', 'Ayoute', $this->louveteaux1)['memberId'];
+        $withdrawn = $this->seedAnime('Lou', 'Peeters', $this->louveteaux1)['memberId'];
+        $account = PresencesTestHelper::createAccount($this->pdo, $this->encryption, 'Marie', 'Dupont');
+        $notes = PresencesTestHelper::familyNotes($this->pdo, $this->encryption);
+        $notes->saveExcused($this->eventLou1, $excused, true, $account);
+        $notes->saveComment($this->eventLou1, $excused, 'Fièvre.', $account);
+        $notes->saveExcused($this->eventLou1, $pointed, true, $account);
+        $notes->saveExcused($this->eventLou1, $withdrawn, true, $account);
+        $notes->saveExcused($this->eventLou1, $withdrawn, false, $account);
+        (new PresenceRepository($this->pdo, $this->encryption))
+            ->saveStatus($this->eventLou1, $pointed, PresenceStatus::PRESENT, null);
+
+        $sheet = $this->service->buildSheet($this->eventLou1, 'akela@test.be', 'chief', $this->scoutYearId);
+        $this->assertNotNull($sheet);
+        [$ayoute, $hargot, $peeters] = $sheet->lines;
+
+        $this->assertSame(PresenceStatus::UNSET, $hargot->status);
+        $this->assertSame(PresenceStatus::EXCUSED, $hargot->effectiveStatus);
+        $this->assertSame('Fièvre.', $hargot->family?->note->comment);
+        $this->assertSame('Marie Dupont', $hargot->family->excusedByName);
+        $this->assertSame('Marie Dupont', $hargot->family->commentByName);
+        $this->assertSame(PresenceStatus::PRESENT, $ayoute->effectiveStatus, 'the staff pointing wins');
+        $this->assertTrue($ayoute->family?->note->excused, 'without erasing the excuse');
+        $this->assertSame(PresenceStatus::UNSET, $peeters->effectiveStatus);
+        $this->assertNull($peeters->family, 'a withdrawn excuse leaves nothing behind');
+        $this->assertSame(['present' => 1, 'excused' => 1, 'absent' => 0, 'unset' => 1], $sheet->counts());
+    }
+
+    public function testAnAuthorWhoseAccountIsGoneIsNamedByNobody(): void
+    {
+        $anime = $this->seedAnime('Basile', 'Hargot', $this->louveteaux1)['memberId'];
+        PresencesTestHelper::familyNotes($this->pdo, $this->encryption)
+            ->saveExcused($this->eventLou1, $anime, true, null);
+
+        $sheet = $this->service->buildSheet($this->eventLou1, 'akela@test.be', 'chief', $this->scoutYearId);
+
+        $this->assertNotNull($sheet);
+        $this->assertNull($sheet->lines[0]->family?->excusedByName);
+        $this->assertSame(PresenceStatus::EXCUSED, $sheet->lines[0]->effectiveStatus);
+    }
+
+    /**
      * @return array{memberId: int, memberYearId: int}
      */
     private function seedAnime(string $firstName, string $lastName, int $sectionId): array

@@ -68,7 +68,8 @@ class PresenceRegisterServiceTest extends TestCase
             PresencesTestHelper::calendarService($this->pdo, $this->encryption),
             new ScoutYearService($this->pdo),
             PresencesTestHelper::sectionService($this->pdo, $this->encryption),
-            $this->repository
+            $this->repository,
+            PresencesTestHelper::familyNotes($this->pdo, $this->encryption)
         );
     }
 
@@ -315,6 +316,56 @@ class PresenceRegisterServiceTest extends TestCase
 
         $this->assertSame([], $results['events']);
         $this->assertSame([], $results['animes']);
+    }
+
+    /**
+     * #1713, D4: an animé the family excused and nobody pointed counts as
+     * « Excusé » in the evening's figures; the staff's pointing wins over
+     * the excuse; a withdrawn excuse counts nowhere.
+     */
+    public function testTheEveningsCountsAreOfTheEffectiveState(): void
+    {
+        $event = $this->event($this->sectionId, '09-13');
+        $this->anime('Basile', 'Hargot');
+        $this->anime('Dounia', 'Ayoute');
+        $this->anime('Lou', 'Peeters');
+        $notes = PresencesTestHelper::familyNotes($this->pdo, $this->encryption);
+        $this->repository->saveStatus($event, $this->animes['Hargot'], PresenceStatus::PRESENT, null);
+        $notes->saveExcused($event, $this->animes['Hargot'], true, null);
+        $notes->saveExcused($event, $this->animes['Ayoute'], true, null);
+        $notes->saveExcused($event, $this->animes['Peeters'], true, null);
+        $notes->saveExcused($event, $this->animes['Peeters'], false, null);
+
+        $evening = $this->service->buildRegister($this->sectionId, $this->scoutYearId)->events[0];
+
+        $this->assertTrue($evening->pointed);
+        $this->assertSame(1, $evening->present);
+        $this->assertSame(1, $evening->excused);
+        $this->assertSame(0, $evening->absent);
+        $this->assertSame(1, $evening->notRecorded);
+        $this->assertSame(33, $evening->rate);
+    }
+
+    /**
+     * An evening nobody opened, but that families excused animés from, is
+     * still not « pointed »: counting it would put a 0 % evening into the
+     * average out of a Saturday the staff never recorded.
+     */
+    public function testAFamilyExcuseAloneDoesNotMakeAnEveningPointed(): void
+    {
+        $event = $this->event($this->sectionId, '09-13');
+        $this->anime('Basile', 'Hargot');
+        $this->anime('Dounia', 'Ayoute');
+        PresencesTestHelper::familyNotes($this->pdo, $this->encryption)
+            ->saveExcused($event, $this->animes['Hargot'], true, null);
+
+        $register = $this->service->buildRegister($this->sectionId, $this->scoutYearId);
+
+        $this->assertFalse($register->events[0]->pointed);
+        $this->assertSame(1, $register->events[0]->excused);
+        $this->assertSame(1, $register->events[0]->notRecorded);
+        $this->assertSame(0, $register->pointedEventCount);
+        $this->assertNull($register->best);
     }
 
     private function event(int $sectionId, string $monthDay, string $title = 'Réunion'): int

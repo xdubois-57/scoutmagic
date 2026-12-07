@@ -52,6 +52,7 @@ class PresencesControllerTest extends TestCase
     private int $eventB;
     private int $animeA;
     private int $animeB;
+    private ?int $familyAccount = null;
 
     protected function setUp(): void
     {
@@ -613,6 +614,135 @@ class PresencesControllerTest extends TestCase
     }
 
     /**
+     * #1713, lot C — the family excused the animé and nobody pointed them:
+     * the sheet counts them « Excusé » (data-status), draws the dashed
+     * button rather than a pressed one, and shows the family's word apart
+     * from the staff's comment, signed with its author and date (D8).
+     */
+    public function testTheSheetShowsTheFamilysExcuseAndWordToTheSectionsStaff(): void
+    {
+        $this->signIn('akela@test.be', 'chief');
+        $this->familySays($this->eventA, $this->animeA, true, 'Fièvre depuis ce matin.');
+        (new PresenceRepository($this->pdo, $this->encryption))
+            ->saveComment($this->eventA, $this->animeA, 'Note interne du staff.', null);
+
+        $body = $this->handle(new Request('GET', '/chefs/presences/feuille/' . $this->eventA, [], [], [], []))
+            ->getBody();
+
+        $this->assertStringContainsString('data-staff-status="unset"', $body);
+        $this->assertStringContainsString('data-status="excused"', $body);
+        $this->assertStringContainsString('data-family-excused="1"', $body);
+        $this->assertStringContainsString('Excusé par la famille', $body);
+        $this->assertStringContainsString('presence-family-ghost', $body);
+        $this->assertStringContainsString('Mot de la famille', $body);
+        $this->assertStringContainsString('Fièvre depuis ce matin.', $body);
+        $this->assertStringContainsString('Écrit par Marie Dupont le', $body);
+        // The staff's own comment is still its own field.
+        $this->assertStringContainsString('Note interne du staff.</textarea>', $body);
+        $this->assertStringContainsString('Le mot de la famille et le commentaire du staff', $body);
+    }
+
+    public function testOnTheSheetTheStaffsPointingWinsAndSaysWhoHadExcused(): void
+    {
+        $this->signIn('akela@test.be', 'chief');
+        $this->familySays($this->eventA, $this->animeA, true, null);
+        (new PresenceRepository($this->pdo, $this->encryption))
+            ->saveStatus($this->eventA, $this->animeA, PresenceStatus::PRESENT, null);
+
+        $body = $this->handle(new Request('GET', '/chefs/presences/feuille/' . $this->eventA, [], [], [], []))
+            ->getBody();
+
+        $this->assertStringContainsString('data-status="present"', $body);
+        $this->assertStringNotContainsString('presence-family-ghost"', $body);
+        $this->assertSame(1, preg_match(
+            '/<p class="[^"]*presence-family-overridden"[^>]*>\s*La famille l\'avait excusé \(Marie Dupont, '
+                . '\d{2}\/\d{2}\/\d{4} à \d{2}:\d{2}\) ;\s+le pointage du staff l\'emporte\./u',
+            $body
+        ), 'the line is shown, not hidden, and names who excused and when');
+    }
+
+    public function testAWithdrawnExcuseLeavesTheSheetAsTheStaffLeftIt(): void
+    {
+        $this->signIn('akela@test.be', 'chief');
+        $this->familySays($this->eventA, $this->animeA, true, null);
+        $this->familySays($this->eventA, $this->animeA, false, null);
+
+        $body = $this->handle(new Request('GET', '/chefs/presences/feuille/' . $this->eventA, [], [], [], []))
+            ->getBody();
+
+        $this->assertStringContainsString('data-status="unset"', $body);
+        $this->assertStringNotContainsString('Excusé par la famille', $body);
+        $this->assertStringNotContainsString('data-family-excused', $body);
+    }
+
+    public function testAnAnimesPageShowsTheFamilysExcuseAndWord(): void
+    {
+        $this->signIn('akela@test.be', 'chief');
+        $this->familySays($this->eventA, $this->animeA, true, 'Rendez-vous chez le dentiste.');
+
+        $body = $this->handle(new Request('GET', '/chefs/presences/anime/' . $this->animeA, [], [], [], []))
+            ->getBody();
+
+        $this->assertStringContainsString('data-status="excused"', $body);
+        $this->assertStringContainsString('Excusé par la famille', $body);
+        $this->assertStringContainsString('Rendez-vous chez le dentiste.', $body);
+        $this->assertStringContainsString('Écrit par Marie Dupont le', $body);
+    }
+
+    /**
+     * D15: the word reaches the section's staff and nobody else — not the
+     * chief of another section through any of the module's screens, and
+     * not the journal.
+     */
+    public function testTheFamilysWordNeverReachesAnotherSectionsChiefNorTheJournal(): void
+    {
+        $this->familySays($this->eventA, $this->animeA, true, 'Mot très privé.');
+        PresencesTestHelper::createMember(
+            $this->pdo, $this->encryption, $this->scoutYearId,
+            'Raksha', 'Martin', 'chief', $this->sectionB, 'raksha@test.be'
+        );
+        $this->signIn('raksha@test.be', 'chief');
+
+        foreach (
+            [
+                ['/chefs/presences/feuille/' . $this->eventA, []],
+                ['/chefs/presences/anime/' . $this->animeA, []],
+                ['/chefs/presences/export', ['section' => (string) $this->sectionA]],
+            ] as [$path, $query]
+        ) {
+            $response = $this->handle(new Request('GET', $path, $query, [], [], []));
+            $this->assertSame(404, $response->getStatusCode(), $path);
+            $this->assertStringNotContainsString('Mot très privé.', $response->getBody(), $path);
+        }
+        $ownSheet = $this->handle(new Request('GET', '/chefs/presences/feuille/' . $this->eventB, [], [], [], []));
+        $this->assertSame(200, $ownSheet->getStatusCode());
+        $this->assertStringNotContainsString('Mot très privé.', $ownSheet->getBody());
+
+        $this->signIn('akela@test.be', 'chief');
+        $this->handle(new Request('GET', '/chefs/presences/feuille/' . $this->eventA, [], [], [], []));
+        $this->handle(new Request(
+            'GET', '/chefs/presences/export', ['section' => (string) $this->sectionA], [], [], []
+        ));
+        $journal = $this->pdo->query('SELECT description, context FROM event_log')->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertStringNotContainsString('Mot très privé.', (string) json_encode($journal));
+    }
+
+    /**
+     * What a parent writes on their own page, stored through the lot A
+     * repository, by an account named « Marie Dupont ».
+     */
+    private function familySays(int $eventId, int $memberId, bool $excused, ?string $word): void
+    {
+        $this->familyAccount ??= PresencesTestHelper::createAccount($this->pdo, $this->encryption, 'Marie', 'Dupont');
+        $account = $this->familyAccount;
+        $notes = new \Modules\Presences\Repository\FamilyNoteRepository($this->pdo, $this->encryption);
+        $notes->saveExcused($eventId, $memberId, $excused, $account);
+        if ($word !== null) {
+            $notes->saveComment($eventId, $memberId, $word, $account);
+        }
+    }
+
+    /**
      * @param array<string, mixed> $payload
      */
     private function jsonPost(int $eventId, array $payload): Request
@@ -664,7 +794,8 @@ class PresencesControllerTest extends TestCase
             $calendar,
             new \Core\Config\ScoutYearService($this->pdo),
             $sectionService,
-            $repository
+            $repository,
+            PresencesTestHelper::familyNotes($this->pdo, $this->encryption)
         );
         $controller = new PresencesController(
             $this->twig,
@@ -672,10 +803,17 @@ class PresencesControllerTest extends TestCase
             $sheetService,
             $registerService,
             new \Modules\Presences\Service\PresenceAnimeService(
-                $authorization, $sheetService, $registerService, $repository
+                $authorization,
+                $sheetService,
+                $registerService,
+                $repository,
+                PresencesTestHelper::familySides($this->pdo, $this->encryption)
             ),
             new \Modules\Presences\Service\PresenceExportService(
-                $registerService, $sectionService, $repository
+                $registerService,
+                $sectionService,
+                $repository,
+                PresencesTestHelper::familyNotes($this->pdo, $this->encryption)
             ),
             new \Core\Member\MemberService(
     new \Core\Import\MemberYearRepository($this->pdo, $this->encryption),
