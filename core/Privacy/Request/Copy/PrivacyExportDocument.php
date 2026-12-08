@@ -25,7 +25,12 @@ namespace Core\Privacy\Request\Copy;
 final class PrivacyExportDocument
 {
     /**
-     * @param array{unit: string, subject: string, received_on: \DateTimeImmutable, prepared_at: \DateTimeImmutable} $meta
+     * @param array{
+     *     unit: string,
+     *     subject: string,
+     *     received_on: \DateTimeImmutable,
+     *     prepared_at: \DateTimeImmutable
+     * } $meta
      * @param list<list<string|null>> $entries per module of the copy, per
      *        file: its name in the archive, or null when it could not be read
      */
@@ -99,7 +104,12 @@ final class PrivacyExportDocument
     }
 
     /**
-     * @param array{unit: string, subject: string, received_on: \DateTimeImmutable, prepared_at: \DateTimeImmutable} $meta
+     * @param array{
+     *     unit: string,
+     *     subject: string,
+     *     received_on: \DateTimeImmutable,
+     *     prepared_at: \DateTimeImmutable
+     * } $meta
      * @param list<list<string|null>> $entries as for {@see html()}
      */
     public static function json(ReviewedCopy $copy, array $meta, array $entries): string
@@ -108,7 +118,11 @@ final class PrivacyExportDocument
         foreach ($copy->modules as $m => $module) {
             $blocks = [];
             foreach ($module['blocks'] as $block) {
-                $blocks[] = ['titre' => $block['title'], 'note' => $block['note'], 'enregistrements' => $block['records']];
+                $blocks[] = [
+                    'titre' => $block['title'],
+                    'note' => $block['note'],
+                    'enregistrements' => $block['records'],
+                ];
             }
             $files = [];
             foreach ($module['files'] as $f => $file) {

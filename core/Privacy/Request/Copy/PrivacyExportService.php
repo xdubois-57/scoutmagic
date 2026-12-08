@@ -87,7 +87,9 @@ class PrivacyExportService
             new PrivacyRequestRepository($pdo, $context->encryption),
             new PrivacyExportRepository($pdo, $context->encryption),
             new PrivacyExportArchive($context->storagePath, $context->encryption),
-            new PrivacyRequestSubjects(new PrivacySubjectResolver(new PrivacySubjectRepository($pdo, $context->encryption))),
+            new PrivacyRequestSubjects(
+                new PrivacySubjectResolver(new PrivacySubjectRepository($pdo, $context->encryption))
+            ),
             $context->journal,
             SchedulerService::forPdo($pdo),
             is_string($siteName) && trim($siteName) !== '' ? trim($siteName) : 'Unité scoute'
@@ -130,7 +132,13 @@ class PrivacyExportService
      * @param array<string, mixed> $form the review form
      * @throws PrivacyExportException
      */
-    public function prepare(int $requestId, string $fingerprint, array $form, ?int $actorUserId, \DateTimeImmutable $now): string
+    public function prepare(
+        int $requestId,
+        string $fingerprint,
+        array $form,
+        ?int $actorUserId,
+        \DateTimeImmutable $now
+    ): string
     {
         if (!$this->archive->encryptionSupported()) {
             throw PrivacyExportException::encryptionUnavailable();
@@ -146,7 +154,8 @@ class PrivacyExportService
             $request = $this->openCopyRequest($requestId);
             $subject = $this->subjects->subjectOf($request)
                 ?? throw new PrivacyExportException(
-                    'La fiche ou le compte que cette demande désigne n\'existe plus : aucune copie ne peut être préparée.'
+                    'La fiche ou le compte que cette demande désigne n\'existe plus : '
+                        . 'aucune copie ne peut être préparée.'
                 );
             $report = $this->privacy->export($subject);
             if (!hash_equals(PersonalDataFingerprint::of($requestId, $report), $fingerprint)) {
@@ -163,7 +172,14 @@ class PrivacyExportService
             $copy = PrivacyExportReview::fromForm($form, $report)->apply($report);
             $password = BackupPasswords::generate();
 
-            $replaced = $this->exports->atomically(function () use ($requestId, $fingerprint, $copy, $password, $actorUserId, $now): ?string {
+            $replaced = $this->exports->atomically(function () use (
+                $requestId,
+                $fingerprint,
+                $copy,
+                $password,
+                $actorUserId,
+                $now
+            ): ?string {
                 $locked = $this->requests->findForUpdate($requestId);
                 if ($locked === null || !$locked->isOpen() || !PrivacyRequestSubjects::allowsCopy($locked)) {
                     throw new PrivacyExportException(
@@ -180,7 +196,14 @@ class PrivacyExportService
                     );
                 }
                 $replaced = $previous !== null ? $this->exports->deleteForRequest($requestId) : null;
-                $exportId = $this->exports->create($requestId, $actorUserId, $fingerprint, $copy->toJson(), $password, $now);
+                $exportId = $this->exports->create(
+                    $requestId,
+                    $actorUserId,
+                    $fingerprint,
+                    $copy->toJson(),
+                    $password,
+                    $now
+                );
                 $this->scheduler->schedule(
                     'core',
                     BuildPrivacyExportHandler::TASK_KEY,
@@ -249,7 +272,14 @@ class PrivacyExportService
             ], $secrets['password']);
             unset($secrets);
 
-            $ready = $this->requests->atomically(function () use ($exportId, $export, $request, $name, $copy, $now): bool {
+            $ready = $this->requests->atomically(function () use (
+                $exportId,
+                $export,
+                $request,
+                $name,
+                $copy,
+                $now
+            ): bool {
                 if (!$this->exports->markReady($exportId, $name, $now)) {
                     return false;
                 }
@@ -340,7 +370,11 @@ class PrivacyExportService
             if (!$this->exports->claimDownload($export->id, $name, $actorUserId, $now)) {
                 return false;
             }
-            $this->requests->addNote($request->id, 'Copie des données téléchargée. Le fichier a été supprimé du serveur.', $now);
+            $this->requests->addNote(
+                $request->id,
+                'Copie des données téléchargée. Le fichier a été supprimé du serveur.',
+                $now
+            );
             // In the claim's transaction: a line that cannot be written
             // leaves the copy to download, rather than spent and unsent.
             $this->journal->log(
@@ -412,7 +446,13 @@ class PrivacyExportService
     public static function statusOf(?PrivacyExport $export, ?int $actorUserId, \DateTimeImmutable $now): array
     {
         if ($export === null || $export->isExpired($now)) {
-            return ['status' => 'none', 'label' => 'Aucune copie', 'ready' => false, 'under_way' => false, 'failure' => null];
+            return [
+                'status' => 'none',
+                'label' => 'Aucune copie',
+                'ready' => false,
+                'under_way' => false,
+                'failure' => null,
+            ];
         }
         // An abandoned copy reads as failed: the page stops waiting for it
         // and offers a new preparation, which replaces it.
@@ -463,7 +503,10 @@ class PrivacyExportService
             return PurgePrivacyExportsHandler::INTERVAL_SECONDS;
         }
 
-        return max(60, min(PurgePrivacyExportsHandler::INTERVAL_SECONDS, $next->getTimestamp() - $now->getTimestamp() + 60));
+        return max(
+            60,
+            min(PurgePrivacyExportsHandler::INTERVAL_SECONDS, $next->getTimestamp() - $now->getTimestamp() + 60)
+        );
     }
 
     /** @throws PrivacyExportException */
@@ -472,7 +515,9 @@ class PrivacyExportService
         $request = $this->requests->find($requestId)
             ?? throw new PrivacyExportException('Cette demande n\'existe plus.');
         if (!$request->isOpen()) {
-            throw new PrivacyExportException('Cette demande est clôturée : sa copie des données n\'est plus disponible.');
+            throw new PrivacyExportException(
+                'Cette demande est clôturée : sa copie des données n\'est plus disponible.'
+            );
         }
         if (!PrivacyRequestSubjects::allowsCopy($request)) {
             throw new PrivacyExportException(
@@ -483,7 +528,13 @@ class PrivacyExportService
         return $request;
     }
 
-    private function fail(PrivacyExport $export, ?string $name, string $failure, ?string $errorClass, \DateTimeImmutable $now): void
+    private function fail(
+        PrivacyExport $export,
+        ?string $name,
+        string $failure,
+        ?string $errorClass,
+        \DateTimeImmutable $now
+    ): void
     {
         $this->archive->delete($name);
         try {
@@ -508,7 +559,12 @@ class PrivacyExportService
     private function armPurge(\DateTimeImmutable $now): void
     {
         try {
-            $this->scheduler->expedite('core', PurgePrivacyExportsHandler::TASK_KEY, self::PURGE_REFERENCE, $this->nextPurgeDelay($now));
+            $this->scheduler->expedite(
+                'core',
+                PurgePrivacyExportsHandler::TASK_KEY,
+                self::PURGE_REFERENCE,
+                $this->nextPurgeDelay($now)
+            );
         } catch (\Throwable) {
             // The daily chain seeded at bootstrap runs it anyway.
         }

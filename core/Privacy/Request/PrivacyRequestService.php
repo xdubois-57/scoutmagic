@@ -222,7 +222,8 @@ class PrivacyRequestService
                 'closed_at' => $closedAt,
             ], $at);
             if ($this->exports !== null
-                && ($status->isClosed() || ($type !== PrivacyRequestType::Access && $type !== PrivacyRequestType::Portability))
+                && ($status->isClosed()
+                    || ($type !== PrivacyRequestType::Access && $type !== PrivacyRequestType::Portability))
             ) {
                 $discardedArchive = $this->exports->deleteForRequest($id);
             }

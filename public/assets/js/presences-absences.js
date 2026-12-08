@@ -119,6 +119,9 @@
         if (toggle) {
             toggle.checked = Boolean(state.excused);
             toggle.disabled = Boolean(state.excuse_locked);
+            // Written without a change event: the page-wide listener of
+            // nav.js never sees it, so the announced state is ours to sync.
+            window.ScoutMagicNav?.syncSwitchAriaChecked?.(toggle);
         }
         paintText(row, 'excuse-meta', state.excuse_meta);
         paintText(row, 'hint', state.hint);
@@ -237,7 +240,7 @@
 
     list.addEventListener('change', function (event) {
         var toggle = /** @type {HTMLInputElement} */ (event.target);
-        if (!toggle.classList || !toggle.classList.contains('absence-excuse')) {
+        if (!toggle.classList?.contains('absence-excuse')) {
             return;
         }
         var row = /** @type {HTMLElement|null} */ (toggle.closest('.absence-row'));
@@ -253,6 +256,7 @@
                 // server holds, so the switch goes back to where it was.
                 if (!recorded && toggle.checked === wanted && !toggle.disabled) {
                     toggle.checked = !wanted;
+                    window.ScoutMagicNav?.syncSwitchAriaChecked?.(toggle);
                 }
             });
         });
@@ -309,7 +313,7 @@
      */
     function commentField(event) {
         var target = /** @type {HTMLElement} */ (event.target);
-        return target.classList && target.classList.contains('absence-comment')
+        return target.classList?.contains('absence-comment')
             ? /** @type {HTMLTextAreaElement} */ (target)
             : null;
     }

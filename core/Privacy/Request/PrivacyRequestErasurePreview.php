@@ -67,7 +67,11 @@ final class PrivacyRequestErasurePreview
         $this->hasUnknownCount = $unknown;
     }
 
-    public static function tokenOf(PrivacyRequest $request, ErasurePreviewReport $report, PrivacySubject $subject): string
+    public static function tokenOf(
+        PrivacyRequest $request,
+        ErasurePreviewReport $report,
+        PrivacySubject $subject
+    ): string
     {
         return hash('sha256', json_encode(
             [$request->id, $request->revision, $report->fingerprint(), self::identityOf($subject)],

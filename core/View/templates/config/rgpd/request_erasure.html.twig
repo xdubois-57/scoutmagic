@@ -24,17 +24,17 @@
 {% endif %}
 
 {% if not allowed %}
-    <div class="alert alert-info" role="status" id="rgpd-erasure-not-allowed">
+    <output class="alert alert-info d-block" id="rgpd-erasure-not-allowed">
         {% if not privacy_request.isOpen %}
             Cette demande est clôturée : rien ne peut plus être effacé pour elle.
         {% else %}
             Un effacement ne s'exécute que pour une demande d'effacement.
         {% endif %}
-    </div>
+    </output>
 {% elseif preview is null %}
-    <div class="alert alert-warning" role="status" id="rgpd-erasure-subject-gone">
+    <output class="alert alert-warning d-block" id="rgpd-erasure-subject-gone">
         La fiche ou le compte que cette demande désigne n'existe plus : il n'y a plus rien à effacer pour elle.
-    </div>
+    </output>
 {% else %}
     {% if preview.activeMember %}
         <div class="alert alert-warning" role="alert" id="rgpd-erasure-active">

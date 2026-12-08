@@ -72,7 +72,8 @@ class CampsPrivacyRepository
                 ? null
                 : $this->rows->decrypt($row['booked_by_name'], self::BOOKED_BY_CONTEXT),
         ], $this->rows->fetchAll(
-            'SELECT c.id, p.name_encrypted AS place_encrypted, p.name AS place, c.start_date, c.end_date, c.year_only, c.status, c.booked_by_name
+            'SELECT c.id, p.name_encrypted AS place_encrypted, p.name AS place, c.start_date, c.end_date, c.year_only, '
+                . 'c.status, c.booked_by_name
              FROM camp_camps c JOIN camp_places p ON p.id = c.place_id
              WHERE c.booked_by_member_id IN ({in}) ORDER BY c.id',
             $memberIds
@@ -152,7 +153,8 @@ class CampsPrivacyRepository
             'phone' => $this->nullableDecrypt($row['phone']),
             'other_details' => $this->nullableDecrypt($row['other_details']),
         ], $this->rows->fetchAll(
-            'SELECT k.id, k.camp_id, p.name_encrypted AS place_encrypted, p.name AS place, k.role_label, k.name, k.email, k.phone, k.other_details
+            'SELECT k.id, k.camp_id, p.name_encrypted AS place_encrypted, p.name AS place, k.role_label, k.name, '
+                . 'k.email, k.phone, k.other_details
              FROM camp_contacts k JOIN camp_camps c ON c.id = k.camp_id JOIN camp_places p ON p.id = c.place_id
              WHERE k.email_blind_index IN ({in}) ORDER BY k.id',
             $blindIndexes

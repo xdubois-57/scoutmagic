@@ -125,7 +125,11 @@ class PrivacyExportRepository
         $statement = $this->pdo->prepare('SELECT copy_encrypted, password_encrypted FROM privacy_exports WHERE id = ?');
         $statement->execute([$id]);
         $row = $statement->fetch(\PDO::FETCH_ASSOC);
-        if (!is_array($row) || !is_string($row['copy_encrypted'] ?? null) || !is_string($row['password_encrypted'] ?? null)) {
+        if (
+            !is_array($row)
+            || !is_string($row['copy_encrypted'] ?? null)
+            || !is_string($row['password_encrypted'] ?? null)
+        ) {
             return null;
         }
 

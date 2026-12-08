@@ -170,6 +170,46 @@ class SwitchAriaCheckedTest extends TestCase
         $this->assertSwitchAriaChecked($html, 'id="notify-enabled"', true);
     }
 
+    public function testPresencesAbsencesExcuseSwitchAriaCheckedTracksExcused(): void
+    {
+        $twig = $this->createTwig(['presences' => dirname(__DIR__, 3) . '/modules/presences/views']);
+        $row = static fn (int $memberId, bool $excused): array => [
+            'eventId' => 101,
+            'memberId' => $memberId,
+            'childName' => 'Enfant ' . $memberId,
+            'excused' => $excused,
+            'excuseLocked' => false,
+            'excuseMeta' => null,
+            'hint' => null,
+            'warning' => null,
+            'comment' => '',
+            'commentLocked' => false,
+            'commentMeta' => null,
+        ];
+        $html = $twig->render('@presences/absences.html.twig', [
+            'is_authenticated' => true,
+            'config_mode' => false,
+            'cookie_consent_given' => true,
+            'comment_max_length' => 500,
+            'page' => [
+                'hasChildren' => true,
+                'filterLabel' => null,
+                'cards' => [[
+                    'eventId' => 101,
+                    'title' => 'Réunion',
+                    'branchLabel' => 'Louveteaux',
+                    'over' => false,
+                    'when' => 'samedi 12 décembre',
+                    'sectionLabel' => 'Meute',
+                    'rows' => [$row(7, true), $row(8, false)],
+                ]],
+            ],
+        ]);
+
+        $this->assertSwitchAriaChecked($html, 'id="absence-101-7-excuse"', true);
+        $this->assertSwitchAriaChecked($html, 'id="absence-101-8-excuse"', false);
+    }
+
     public function testNewsEditorIsIndexedSwitchAriaCheckedTracksValue(): void
     {
         $twig = $this->createTwig(['news' => dirname(__DIR__, 3) . '/modules/news/views']);

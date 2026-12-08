@@ -132,7 +132,8 @@ class MemberNoteRepository
         }
         $placeholders = implode(',', array_fill(0, count($memberIds), '?'));
         $stmt = $this->pdo->prepare(
-            'SELECT body, created_at, updated_at FROM member_notes WHERE member_id IN (' . $placeholders . ') ORDER BY created_at, id'
+            'SELECT body, created_at, updated_at FROM member_notes WHERE member_id IN ('
+                . $placeholders . ') ORDER BY created_at, id'
         );
         $stmt->execute($memberIds);
 
