@@ -1248,9 +1248,9 @@ meeting for what makes that safe:
 | Gate | What it checks |
 |---|---|
 | **Deployment** | production is on the previous release and answers `GET /api/version` |
-| **Continuous integration** | `All checks` is green on the commit being released, and the working tree is clean |
+| **Continuous integration** | `All checks` is green on the commit being released — or on its first parent when the commit differs from it by `VERSION` alone — and the working tree is clean |
 | **Security** | `composer audit`, `npm audit`, open CodeQL findings, open Dependabot alerts |
-| **Dependency freshness** | `composer outdated --direct`, and every vendored front-end library against its upstream release |
+| **Dependency freshness** | `composer outdated --direct`, and every vendored front-end library against its upstream release; a newer version released less than 24 hours ago (`DEPENDENCY_GRACE_HOURS`) does not refuse and is named in the notes |
 | **Dependency age** | `scripts/check-dependency-age.php` — the date of each dependency's most recent release, written into the notes; a warning for any that has published nothing for more than a year. Never refuses |
 | **Deprecated browser API** | `scripts/check-deprecated-api.php` — whether any engine has removed `document.execCommand`, generic entry and per-command entries alike. Does not fail closed (with Dependency age, which only warns) |
 | **SonarQube Cloud** | `scripts/check-sonar-release.sh` — see below |
@@ -1285,6 +1285,26 @@ working tree (the artifact is zipped from it while the verdict is about
 for the commit at all (never pushed, or the workflow never started — and
 "no verdict" is not a pass), or a run that is red, cancelled, or still
 going after a bounded wait.
+
+**One verdict is borrowed, and only one.** When the commit being released
+differs from its first parent by the file `VERSION` and nothing else — what a
+version bump is, and what `release-cut.yml` needs because a runner cannot
+push to `main` — the gate reads the parent's `All checks` and says so in the
+notes, naming both commits. The tree is the parent's plus one line, the
+bump's own pull request ran the pipeline with that line before merging
+(`All checks` is required), and the tag's Release workflow runs every gate
+again. It exists because that commit's own pipeline took over an hour on
+`main` and was twice refused by a runner incident unrelated to its content.
+A second file, a merge, a root commit, a red or missing parent: judged on
+`HEAD`, or refused, as before. `scripts/release.test.sh` pins each case.
+
+**The dependency freshness gate has a window.** A newer version released
+less than `DEPENDENCY_GRACE_HOURS` (24) ago does not refuse and is written
+into the notes as not yet installed; an older one, one whose release date is
+missing or unreadable, and any known advisory do. The preparation installs
+only versions released more than six hours ago (AGENTS.md § Leaving the
+release gates green), so a version published after the preparation cannot
+turn a green rehearsal red.
 
 Gates fail closed on a missing tool or service rather than silently doing
 less.

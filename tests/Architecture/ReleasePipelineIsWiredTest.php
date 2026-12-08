@@ -851,6 +851,50 @@ final class ReleasePipelineIsWiredTest extends TestCase
         );
     }
 
+    /**
+     * The two things a release no longer waits for (2026-12-08): a newer
+     * dependency released less than a day ago, and the pipeline of a commit
+     * that only bumps VERSION. Each is a refusal removed, so each is pinned
+     * where the next person editing the gate will read it: that the window
+     * is a named constant defaulting to 24, that an unreadable date counts
+     * as old, that the borrowed verdict is the first parent's and only for
+     * VERSION alone — and that the rule is written in AGENTS.md with both
+     * numbers, which is what an agent preparing a release reads.
+     * `scripts/release.test.sh` runs the behaviour; this keeps the wiring.
+     */
+    public function testTheGateToleratesAYoungVersionAndReadsTheParentOfAVersionBump(): void
+    {
+        $script = self::read(self::RELEASE_SCRIPT);
+
+        $this->assertStringContainsString('DEPENDENCY_GRACE_HOURS="${DEPENDENCY_GRACE_HOURS:-24}"', $script);
+        $this->assertStringContainsString('latest-release-date', $script, 'the Composer release date is no longer read');
+        $this->assertStringContainsString('published_at', $script, 'a vendored library\'s release date is no longer read');
+        $this->assertStringContainsString(
+            '$young = $t !== false && max(0, time() - $t) < $grace;',
+            $script,
+            'an unreadable or missing date is no longer counted as old'
+        );
+
+        $ci = self::sliceFrom(self::RELEASE_SCRIPT, 'check_ci_gate() {');
+        $this->assertStringContainsString('git rev-parse --verify --quiet "${sha}^"', $ci, 'the verdict is no longer the first parent\'s');
+        $this->assertStringContainsString(
+            'git diff --name-only "${parent}" "${sha}")" == "VERSION" ]]',
+            $ci,
+            'the borrowed verdict is no longer limited to a commit that changes VERSION and nothing else'
+        );
+
+        $agents = self::read('AGENTS.md');
+        $this->assertStringContainsString('**more than 6 hours ago**', $agents, 'the preparation\'s window is no longer written down');
+        $this->assertStringContainsString('**less than 24 hours ago**', $agents, 'the gate\'s window is no longer written down');
+        $this->assertStringContainsString('`DEPENDENCY_GRACE_HOURS`', $agents);
+        $this->assertStringContainsString('### The CI gate and a VERSION-only commit', $agents);
+        $this->assertStringContainsString(
+            'DEPENDENCY_GRACE_HOURS',
+            self::read('docs/quality-pipeline.md'),
+            'the map does not say the freshness gate has a window'
+        );
+    }
+
     public function testTheScriptWaitsForTheWorkflowAndPublishesTheDraft(): void
     {
         $script = self::read(self::RELEASE_SCRIPT);
