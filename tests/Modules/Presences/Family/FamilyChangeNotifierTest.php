@@ -221,6 +221,25 @@ final class FamilyChangeNotifierTest extends TestCase
         self::assertSame([], $this->sent);
     }
 
+    /**
+     * A deactivated account is no recipient: dispatch() would drop it
+     * silently, and the page would claim the staff was told.
+     */
+    public function testADeactivatedStaffAccountIsNotCountedAsTold(): void
+    {
+        $this->pdo->prepare('UPDATE user_accounts SET is_active = 0 WHERE id = ?')->execute([$this->akelaAccount]);
+
+        self::assertSame([], $this->notifier()->recipients($this->louveteaux, $this->year));
+        $result = $this->service(48)->setExcused(
+            self::PARENT, $this->year, $this->parentAccount, $this->meeting, $this->lea, true,
+            $this->at('2026-03-13 10:00')
+        );
+
+        self::assertTrue($result->changed);
+        self::assertFalse($result->staffNotified);
+        self::assertSame([], $this->sent);
+    }
+
     /** An animateur who has left the section is no longer told. */
     public function testTheRosterIsReadAtTheYearOfTheChange(): void
     {

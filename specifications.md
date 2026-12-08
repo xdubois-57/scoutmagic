@@ -3018,8 +3018,11 @@ que la feuille propose (animés d'une section à l'année effective), recalculé
 
 **Les délais sont ceux du serveur**, réglés dans Configuration › Paramètres : excuser jusqu'à X heures
 avant le début (limite activée par défaut, 24 h) ; retirer une excuse jusqu'au début, toujours ; le
-mot jusqu'à la fin de la réunion ; ensuite, lecture seule. Passé le délai, la page donne l'adresse
-e-mail de la section — jamais le téléphone d'un animateur.
+mot jusqu'à la fin de la réunion ; ensuite, lecture seule. Passé le délai pour excuser, avant le
+début, la page d'une famille qui n'a pas excusé donne l'adresse e-mail de la section si elle est
+configurée, sinon demande de prévenir le staff de la section ; une famille qui a déjà excusé lit
+qu'elle peut encore retirer l'excuse. Une fois la réunion commencée, plus d'adresse : la page dit que
+l'excuse ne peut plus changer. Jamais le téléphone d'un animateur.
 
 **Deux données, jamais mêlées.** L'excuse et le mot de la famille sont stockés à part de l'état et du
 commentaire du staff, chacun avec son auteur et sa date. Le mot est chiffré, comme le commentaire du
@@ -3039,10 +3042,13 @@ d'une section où il a un enfant et tant qu'elle n'est pas finie, une ligne « P
 lignes. Comme celui de la feuille (§43.7), le lien court ne protège rien : la page vérifie la
 connexion et les droits.
 
-**Un changement tardif prévient le staff.** Une excuse, un retrait ou un mot fait moins de
-`family_late_change_notify_hours` heures avant le début (24 h par défaut, 0 : jamais) envoie
-« Absence signalée par une famille » aux animateurs de la section — jamais le texte du mot. La page
-le dit à la famille par un toast : « Changement tardif : le staff de la section est notifié. »
+**Un changement tardif prévient le staff.** Une excuse, un retrait ou un mot fait
+`family_late_change_notify_hours` heures ou moins avant le début, ou pendant la réunion (24 h par
+défaut, 0 : jamais), envoie « Absence signalée par une famille » aux animateurs de la section qui ont
+un compte actif — jamais le texte du mot. Le changement est enregistré dans tous les cas ; la page ne
+le dit à la famille par un toast, « Changement tardif : le staff de la section est notifié. », que si
+quelqu'un a effectivement été prévenu (pas quand aucun animateur n'a de compte actif, ni quand l'envoi
+a échoué).
 
 ## 44. Documents officiels — autorisation parentale et fiche santé (module official_documents)
 

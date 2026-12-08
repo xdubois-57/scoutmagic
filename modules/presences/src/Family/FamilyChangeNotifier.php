@@ -78,7 +78,7 @@ class FamilyChangeNotifier
      *
      * @param self::EXCUSE|self::WITHDRAW_EXCUSE|self::NEW_COMMENT|self::CHANGED_COMMENT|self::DELETED_COMMENT $action
      * @return bool whether anybody was told: false when the section has no
-     *         animateur with an account
+     *         animateur with an active account
      */
     public function notify(
         FamilyMeeting $meeting,
@@ -115,7 +115,10 @@ class FamilyChangeNotifier
 
     /**
      * The accounts of the section's animateurs at that year. An animateur
-     * with no account is no recipient: there is nobody to deliver to.
+     * with no account, or a deactivated one, is no recipient: there is
+     * nobody to deliver to, and NotificationService::dispatch() would drop
+     * a deactivated account silently — the page would then tell the family
+     * the staff was notified when nobody was.
      *
      * @return list<array{userAccountId: int, memberId: ?int}>
      */
@@ -140,7 +143,10 @@ class FamilyChangeNotifier
 
         $recipients = [];
         foreach ($this->accounts->findIdsByBlindIndexes(array_keys($byIndex)) as $index => $accountId) {
-            $recipients[$accountId] ??= ['userAccountId' => $accountId, 'memberId' => $byIndex[$index] ?? null];
+            if (isset($recipients[$accountId]) || $this->accounts->findById($accountId)?->isActive !== true) {
+                continue;
+            }
+            $recipients[$accountId] = ['userAccountId' => $accountId, 'memberId' => $byIndex[$index] ?? null];
         }
 
         return array_values($recipients);
