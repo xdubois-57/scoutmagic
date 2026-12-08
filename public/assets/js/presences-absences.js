@@ -119,6 +119,9 @@
         if (toggle) {
             toggle.checked = Boolean(state.excused);
             toggle.disabled = Boolean(state.excuse_locked);
+            // Written without a change event: the page-wide listener of
+            // nav.js never sees it, so the announced state is ours to sync.
+            window.ScoutMagicNav?.syncSwitchAriaChecked?.(toggle);
         }
         paintText(row, 'excuse-meta', state.excuse_meta);
         paintText(row, 'hint', state.hint);
@@ -246,7 +249,6 @@
         }
         var wanted = toggle.checked;
         var target = row;
-        toggle.setAttribute('aria-checked', String(wanted));
 
         enqueue(target, function () {
             return save('/presences/absences/excuse', target, { excused: wanted }, false).then(function (recorded) {
@@ -254,7 +256,7 @@
                 // server holds, so the switch goes back to where it was.
                 if (!recorded && toggle.checked === wanted && !toggle.disabled) {
                     toggle.checked = !wanted;
-                    toggle.setAttribute('aria-checked', String(!wanted));
+                    window.ScoutMagicNav?.syncSwitchAriaChecked?.(toggle);
                 }
             });
         });

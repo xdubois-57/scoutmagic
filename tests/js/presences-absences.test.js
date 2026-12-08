@@ -113,19 +113,27 @@ describe('presences-absences.js', () => {
             expect(lastBody()).toMatchObject({ event_id: 101, member_id: 7, excused: true, _csrf_token: 'tok-123' });
         });
 
-        it('keeps aria-checked in step with the switch, and puts it back when the network fails', async () => {
+        it('announces the state the server painted, and the one a network failure restored', async () => {
+            // nav.js is not loaded here: stand in for its helper, which is
+            // what the page calls after writing .checked without an event.
+            window.ScoutMagicNav = {
+                syncSwitchAriaChecked: (input) => input.setAttribute('aria-checked', input.checked ? 'true' : 'false'),
+            };
+            global.fetch = vi.fn(() => jsonResponse({ success: false, error: 'Refusé.', row: LATE_ROW }, 409));
             await boot();
+            toggle().setAttribute('aria-checked', 'true');
 
             flip(true);
-            expect(toggle().getAttribute('aria-checked')).toBe('true');
             await flush();
-
-            global.fetch = vi.fn(() => Promise.reject(new Error('offline')));
-            flip(false);
+            expect(toggle().checked).toBe(false);
             expect(toggle().getAttribute('aria-checked')).toBe('false');
+
+            toggle().disabled = false;
+            global.fetch = vi.fn(() => Promise.reject(new Error('offline')));
+            flip(true);
             await flush();
-            expect(toggle().checked).toBe(true);
-            expect(toggle().getAttribute('aria-checked')).toBe('true');
+            expect(toggle().checked).toBe(false);
+            expect(toggle().getAttribute('aria-checked')).toBe('false');
         });
 
         it('says what was done and paints who did it', async () => {
