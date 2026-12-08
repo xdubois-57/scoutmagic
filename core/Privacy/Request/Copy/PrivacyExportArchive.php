@@ -93,7 +93,12 @@ final class PrivacyExportArchive
      * Writes the archive of $copy, every entry encrypted with $password,
      * and answers its name.
      *
-     * @param array{unit: string, subject: string, received_on: \DateTimeImmutable, prepared_at: \DateTimeImmutable} $meta
+     * @param array{
+     *     unit: string,
+     *     subject: string,
+     *     received_on: \DateTimeImmutable,
+     *     prepared_at: \DateTimeImmutable
+     * } $meta
      * @throws PrivacyExportBuildException nothing was kept on the disk
      */
     public function write(ReviewedCopy $copy, array $meta, string $password): string
@@ -120,7 +125,11 @@ final class PrivacyExportArchive
                     continue;
                 }
                 $number++;
-                $entry = sprintf('pieces/%03d.%s', $number, self::extensionOf($file['file']->mimeType, $file['file']->relativePath));
+                $entry = sprintf(
+                    'pieces/%03d.%s',
+                    $number,
+                    self::extensionOf($file['file']->mimeType, $file['file']->relativePath)
+                );
                 $entries[$m][$f] = $entry;
                 $contents[$entry] = $content;
             }

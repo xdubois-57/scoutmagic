@@ -6660,12 +6660,39 @@ $router->addRoute(
     'show',
     'superadmin',
     ['label' => 'Copie des données', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
-        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd'], ['label' => 'Demandes', 'path' => '/config/rgpd/demandes']]]
+        'ancestors' => [
+            ['label' => 'RGPD', 'path' => '/config/rgpd'],
+            ['label' => 'Demandes', 'path' => '/config/rgpd/demandes']
+        ]]
 );
-$router->addRoute('POST', '/config/rgpd/demandes/{id}/copie', \Core\Http\Controller\PrivacyRequestCopyController::class, 'prepare', 'superadmin');
-$router->addRoute('GET', '/config/rgpd/demandes/{id}/copie/etat', \Core\Http\Controller\PrivacyRequestCopyController::class, 'status', 'superadmin');
-$router->addRoute('POST', '/config/rgpd/demandes/{id}/copie/telecharger', \Core\Http\Controller\PrivacyRequestCopyController::class, 'download', 'superadmin');
-$router->addRoute('POST', '/config/rgpd/demandes/{id}/copie/supprimer', \Core\Http\Controller\PrivacyRequestCopyController::class, 'discard', 'superadmin');
+$router->addRoute(
+    'POST',
+    '/config/rgpd/demandes/{id}/copie',
+    \Core\Http\Controller\PrivacyRequestCopyController::class,
+    'prepare',
+    'superadmin'
+);
+$router->addRoute(
+    'GET',
+    '/config/rgpd/demandes/{id}/copie/etat',
+    \Core\Http\Controller\PrivacyRequestCopyController::class,
+    'status',
+    'superadmin'
+);
+$router->addRoute(
+    'POST',
+    '/config/rgpd/demandes/{id}/copie/telecharger',
+    \Core\Http\Controller\PrivacyRequestCopyController::class,
+    'download',
+    'superadmin'
+);
+$router->addRoute(
+    'POST',
+    '/config/rgpd/demandes/{id}/copie/supprimer',
+    \Core\Http\Controller\PrivacyRequestCopyController::class,
+    'discard',
+    'superadmin'
+);
 $router->addRoute(
     'GET',
     '/config/rgpd/demandes/{id}/effacement',
@@ -6673,9 +6700,18 @@ $router->addRoute(
     'show',
     'superadmin',
     ['label' => 'Effacement', 'parents' => [MenuBuilder::labelFor(MenuBuilder::MENU_CONFIGURATION)],
-        'ancestors' => [['label' => 'RGPD', 'path' => '/config/rgpd'], ['label' => 'Demandes', 'path' => '/config/rgpd/demandes']]]
+        'ancestors' => [
+            ['label' => 'RGPD', 'path' => '/config/rgpd'],
+            ['label' => 'Demandes', 'path' => '/config/rgpd/demandes']
+        ]]
 );
-$router->addRoute('POST', '/config/rgpd/demandes/{id}/effacement', \Core\Http\Controller\PrivacyRequestErasureController::class, 'execute', 'superadmin');
+$router->addRoute(
+    'POST',
+    '/config/rgpd/demandes/{id}/effacement',
+    \Core\Http\Controller\PrivacyRequestErasureController::class,
+    'execute',
+    'superadmin'
+);
 
 // Staffs
 $router->addRoute(

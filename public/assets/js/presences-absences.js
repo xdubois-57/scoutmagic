@@ -237,7 +237,7 @@
 
     list.addEventListener('change', function (event) {
         var toggle = /** @type {HTMLInputElement} */ (event.target);
-        if (!toggle.classList || !toggle.classList.contains('absence-excuse')) {
+        if (!toggle.classList?.contains('absence-excuse')) {
             return;
         }
         var row = /** @type {HTMLElement|null} */ (toggle.closest('.absence-row'));
@@ -246,6 +246,7 @@
         }
         var wanted = toggle.checked;
         var target = row;
+        toggle.setAttribute('aria-checked', String(wanted));
 
         enqueue(target, function () {
             return save('/presences/absences/excuse', target, { excused: wanted }, false).then(function (recorded) {
@@ -253,6 +254,7 @@
                 // server holds, so the switch goes back to where it was.
                 if (!recorded && toggle.checked === wanted && !toggle.disabled) {
                     toggle.checked = !wanted;
+                    toggle.setAttribute('aria-checked', String(!wanted));
                 }
             });
         });
@@ -309,7 +311,7 @@
      */
     function commentField(event) {
         var target = /** @type {HTMLElement} */ (event.target);
-        return target.classList && target.classList.contains('absence-comment')
+        return target.classList?.contains('absence-comment')
             ? /** @type {HTMLTextAreaElement} */ (target)
             : null;
     }

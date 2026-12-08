@@ -37,11 +37,11 @@
 // written by the server.
 (function () {
     var box = document.getElementById('rgpd-copy-status');
-    var requestId = box ? parseInt(box.getAttribute('data-request-id') || '', 10) : NaN;
-    if (!box || !(requestId > 0) || box.getAttribute('data-under-way') !== '1') {
+    var requestId = box ? Number.parseInt(box.dataset.requestId || '', 10) : Number.NaN;
+    if (!box || requestId <= 0 || Number.isNaN(requestId) || box.dataset.underWay !== '1') {
         return;
     }
-    var passwordShown = box.getAttribute('data-password-shown') === '1';
+    var passwordShown = box.dataset.passwordShown === '1';
     var pageUrl = '/config/rgpd/demandes/' + requestId + '/copie';
     var url = pageUrl + '/etat';
     var label = document.getElementById('rgpd-copy-status-label');

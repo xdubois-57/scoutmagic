@@ -113,6 +113,21 @@ describe('presences-absences.js', () => {
             expect(lastBody()).toMatchObject({ event_id: 101, member_id: 7, excused: true, _csrf_token: 'tok-123' });
         });
 
+        it('keeps aria-checked in step with the switch, and puts it back when the network fails', async () => {
+            await boot();
+
+            flip(true);
+            expect(toggle().getAttribute('aria-checked')).toBe('true');
+            await flush();
+
+            global.fetch = vi.fn(() => Promise.reject(new Error('offline')));
+            flip(false);
+            expect(toggle().getAttribute('aria-checked')).toBe('false');
+            await flush();
+            expect(toggle().checked).toBe(true);
+            expect(toggle().getAttribute('aria-checked')).toBe('true');
+        });
+
         it('says what was done and paints who did it', async () => {
             await boot();
 

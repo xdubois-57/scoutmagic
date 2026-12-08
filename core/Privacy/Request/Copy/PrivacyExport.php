@@ -35,7 +35,8 @@ final class PrivacyExport
 
     /** The failures the build records, by code: a fixed French sentence each, never an exception's message. */
     public const FAILURES = [
-        'subject_gone' => 'La fiche ou le compte de cette personne n\'existe plus : la copie n\'a pas pu être préparée.',
+        'subject_gone' => 'La fiche ou le compte de cette personne n\'existe plus : '
+            . 'la copie n\'a pas pu être préparée.',
         'request_closed' => 'La demande a été clôturée ou modifiée entre-temps : la copie n\'a pas été préparée.',
         'encryption_unavailable' => 'Ce serveur ne sait pas chiffrer une archive ZIP : la copie n\'a pas été préparée, '
             . 'et elle n\'est jamais produite sans chiffrement.',

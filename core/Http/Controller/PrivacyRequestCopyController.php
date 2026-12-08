@@ -99,7 +99,13 @@ class PrivacyRequestCopyController extends AbstractController
                 AppClock::now()
             );
         } catch (PrivacyExportException $e) {
-            return $this->renderPage($privacyRequest, $e->getMessage(), null, false, ['fingerprint' => $fingerprint] + $form)
+            return $this->renderPage(
+                $privacyRequest,
+                $e->getMessage(),
+                null,
+                false,
+                ['fingerprint' => $fingerprint] + $form
+            )
                 ->setStatusCode(422);
         }
 
@@ -119,7 +125,9 @@ class PrivacyRequestCopyController extends AbstractController
             return $this->notFound();
         }
 
-        return $this->json($this->exports->status($privacyRequest->id, AuthSession::getUserAccountId(), AppClock::now()))
+        return $this->json(
+            $this->exports->status($privacyRequest->id, AuthSession::getUserAccountId(), AppClock::now())
+        )
             ->setHeader('Cache-Control', 'no-store');
     }
 
@@ -156,7 +164,10 @@ class PrivacyRequestCopyController extends AbstractController
         $response = (new Response())
             ->setBodyFile($file, true)
             ->setHeader('Content-Type', 'application/zip')
-            ->setHeader('Content-Disposition', 'attachment; filename="copie-donnees-demande-' . $privacyRequest->id . '.zip"')
+            ->setHeader(
+                'Content-Disposition',
+                'attachment; filename="copie-donnees-demande-' . $privacyRequest->id . '.zip"'
+            )
             ->setHeader('Cache-Control', 'no-store')
             ->setHeader('X-Content-Type-Options', 'nosniff');
         if ($size !== false) {
@@ -228,7 +239,11 @@ class PrivacyRequestCopyController extends AbstractController
                 'privacy_export_reviewed',
                 'info',
                 'Relecture de la copie des données d\'une demande RGPD affichée',
-                ['request_id' => $privacyRequest->id, 'modules' => count($report->modules), 'failures' => count($report->failures)],
+                [
+                    'request_id' => $privacyRequest->id,
+                    'modules' => count($report->modules),
+                    'failures' => count($report->failures),
+                ],
                 AuthSession::getUserAccountId()
             );
         }
@@ -308,7 +323,12 @@ class PrivacyRequestCopyController extends AbstractController
                     }
                     $records[] = ['position' => $m . '.' . $b . '.' . $r, 'values' => $values];
                 }
-                $blocks[] = ['position' => $m . '.' . $b, 'title' => $block->title, 'note' => $block->note, 'records' => $records];
+                $blocks[] = [
+                    'position' => $m . '.' . $b,
+                    'title' => $block->title,
+                    'note' => $block->note,
+                    'records' => $records,
+                ];
             }
             $files = [];
             foreach ($module->export->files as $f => $file) {

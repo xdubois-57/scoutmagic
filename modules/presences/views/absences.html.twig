@@ -79,6 +79,7 @@
                                     <span class="fw-semibold">{{ row.childName }}</span>
                                     <div class="form-check form-switch mb-0">
                                         <input class="form-check-input absence-excuse" type="checkbox" role="switch"
+                                               aria-checked="{{ row.excused ? 'true' : 'false' }}"
                                                id="{{ row_id }}-excuse"
                                                {{ row.excused ? 'checked' : '' }}
                                                {{ row.excuseLocked ? 'disabled' : '' }}>

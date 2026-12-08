@@ -68,7 +68,9 @@ class PrivacyRequestErasureService
             $pdo,
             $context->privacy(),
             new PrivacyRequestRepository($pdo, $context->encryption),
-            new PrivacyRequestSubjects(new PrivacySubjectResolver(new PrivacySubjectRepository($pdo, $context->encryption)))
+            new PrivacyRequestSubjects(
+                new PrivacySubjectResolver(new PrivacySubjectRepository($pdo, $context->encryption))
+            )
         );
     }
 
@@ -92,11 +94,20 @@ class PrivacyRequestErasureService
         return $subject === null ? null : $this->previewOf($request, $subject, $now);
     }
 
-    private function previewOf(PrivacyRequest $request, PrivacySubject $subject, \DateTimeImmutable $now): PrivacyRequestErasurePreview
+    private function previewOf(
+        PrivacyRequest $request,
+        PrivacySubject $subject,
+        \DateTimeImmutable $now
+    ): PrivacyRequestErasurePreview
     {
         $report = $this->privacy->erasurePreview($subject, self::context($request, $now));
 
-        return new PrivacyRequestErasurePreview($request, $report, $this->hasCurrentYear($subject->memberIds(), $now), $subject);
+        return new PrivacyRequestErasurePreview(
+            $request,
+            $report,
+            $this->hasCurrentYear($subject->memberIds(), $now),
+            $subject
+        );
     }
 
     /**
@@ -119,7 +130,8 @@ class PrivacyRequestErasureService
         $lock = 'privacy_request_erasure:' . $requestId;
         if (!AdvisoryLock::acquire($this->pdo, $lock)) {
             throw new PrivacyRequestErasureException(
-                'Un effacement de cette demande est déjà en cours : rien n\'a été fait. Rechargez la page dans un instant.'
+                'Un effacement de cette demande est déjà en cours : rien n\'a été fait. '
+                    . 'Rechargez la page dans un instant.'
             );
         }
         try {
@@ -172,7 +184,8 @@ class PrivacyRequestErasureService
                             // not show.
                             $current = $this->subjects->subjectOf($locked);
                             $changed = $current === null
-                                || PrivacyRequestErasurePreview::identityOf($current) !== PrivacyRequestErasurePreview::identityOf($subject);
+                                || PrivacyRequestErasurePreview::identityOf($current)
+                                    !== PrivacyRequestErasurePreview::identityOf($subject);
                         }
 
                         return !$changed;
@@ -210,7 +223,9 @@ class PrivacyRequestErasureService
     private static function assertErasable(PrivacyRequest $request): void
     {
         if (!$request->isOpen()) {
-            throw new PrivacyRequestErasureException('Cette demande est clôturée : rien ne peut plus être effacé pour elle.');
+            throw new PrivacyRequestErasureException(
+                'Cette demande est clôturée : rien ne peut plus être effacé pour elle.'
+            );
         }
         if (!PrivacyRequestSubjects::allowsErasure($request)) {
             throw new PrivacyRequestErasureException('Un effacement ne s\'exécute que pour une demande d\'effacement.');

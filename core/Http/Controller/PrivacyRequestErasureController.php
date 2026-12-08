@@ -106,7 +106,8 @@ class PrivacyRequestErasureController extends AbstractController
             $outcome->deleted(),
             $outcome->anonymised(),
             $outcome->filesPending > 0
-                ? ' ' . $outcome->filesPending . ' fichier(s) seront supprimés lors du prochain passage de la tâche de rétention.'
+                ? ' ' . $outcome->filesPending
+                    . ' fichier(s) seront supprimés lors du prochain passage de la tâche de rétention.'
                 : ''
         ));
 
@@ -155,7 +156,9 @@ class PrivacyRequestErasureController extends AbstractController
             'allowed' => PrivacyRequestSubjects::allowsErasure($privacyRequest) && $privacyRequest->isOpen(),
             'preview' => $preview,
             'modules' => $preview !== null ? self::modulesOf($preview) : [],
-            'expected_confirmation' => $preview !== null ? PrivacyRequestErasureService::expectedConfirmation($preview) : null,
+            'expected_confirmation' => $preview !== null
+                ? PrivacyRequestErasureService::expectedConfirmation($preview)
+                : null,
             'error' => $error ?? $refusal,
         ])->setHeader('Cache-Control', 'no-store');
     }

@@ -448,7 +448,11 @@ class CorePersonalDataRepository
      */
     public function memberNotes(array $memberIds): array
     {
-        return (new MemberNoteRepository($this->pdo, $this->encryption, new UserAccountRepository($this->pdo, $this->encryption)))
+        return (new MemberNoteRepository(
+            $this->pdo,
+            $this->encryption,
+            new UserAccountRepository($this->pdo, $this->encryption)
+        ))
             ->forPrivacyCopy($memberIds, self::UNREADABLE);
     }
 
