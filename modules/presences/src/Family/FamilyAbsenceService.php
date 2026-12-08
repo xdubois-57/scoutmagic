@@ -266,7 +266,7 @@ class FamilyAbsenceService
             $action,
             $excused ? 'Absence excusée par la famille' : 'Excuse retirée par la famille'
         );
-        $this->tellStaffIfLate(
+        $notified = $this->tellStaffIfLate(
             $meeting,
             $scoutYearId,
             $accountId,
@@ -274,7 +274,13 @@ class FamilyAbsenceService
             $now
         );
 
-        return new FamilyChangeResult(FamilyChangeResult::ACCEPTED, $meeting, $this->noteOf($meeting), true);
+        return new FamilyChangeResult(
+            FamilyChangeResult::ACCEPTED,
+            $meeting,
+            $this->noteOf($meeting),
+            true,
+            $notified
+        );
     }
 
     /**
@@ -320,9 +326,15 @@ class FamilyAbsenceService
             $before?->comment === null => FamilyChangeNotifier::NEW_COMMENT,
             default => FamilyChangeNotifier::CHANGED_COMMENT,
         };
-        $this->tellStaffIfLate($meeting, $scoutYearId, $accountId, $change, $now);
+        $notified = $this->tellStaffIfLate($meeting, $scoutYearId, $accountId, $change, $now);
 
-        return new FamilyChangeResult(FamilyChangeResult::ACCEPTED, $meeting, $this->noteOf($meeting), true);
+        return new FamilyChangeResult(
+            FamilyChangeResult::ACCEPTED,
+            $meeting,
+            $this->noteOf($meeting),
+            true,
+            $notified
+        );
     }
 
     private function noteOf(FamilyMeeting $meeting): ?FamilyNote
@@ -351,21 +363,29 @@ class FamilyAbsenceService
         return $this->rules->mayWithdrawExcuse($window, $now) ? null : FamilyChangeResult::STARTED;
     }
 
-    /** $action is one of FamilyChangeNotifier's action constants. */
+    /**
+     * $action is one of FamilyChangeNotifier's action constants. Whether
+     * the staff was told: false when the change was not late, when there
+     * is no notifier, when the section has nobody to tell, and when
+     * sending failed — the page never claims a notification that did not
+     * leave.
+     */
     private function tellStaffIfLate(
         FamilyMeeting $meeting,
         int $scoutYearId,
         ?int $accountId,
         string $action,
         \DateTimeImmutable $now
-    ): void {
+    ): bool {
         if ($this->lateChanges === null || !$this->rules->isLateChange($meeting->window, $now)) {
-            return;
+            return false;
         }
         try {
-            $this->lateChanges->notify($meeting, $scoutYearId, $action, $accountId, $now);
+            return $this->lateChanges->notify($meeting, $scoutYearId, $action, $accountId, $now);
         } catch (\Throwable $e) {
             $this->journalFailedNotification($meeting, $accountId, $action, $e);
+
+            return false;
         }
     }
 

@@ -112,6 +112,7 @@ final class FamilyChangeNotifierTest extends TestCase
         );
 
         self::assertTrue($result->accepted());
+        self::assertTrue($result->staffNotified, 'the page says the staff was told');
         self::assertCount(1, $this->sent);
         self::assertSame(FamilyChangeNotifier::TYPE_ID, $this->sent[0]['type']);
         self::assertSame(
@@ -134,6 +135,7 @@ final class FamilyChangeNotifierTest extends TestCase
         );
 
         self::assertTrue($result->changed);
+        self::assertFalse($result->staffNotified);
         self::assertSame([], $this->sent);
     }
 
@@ -204,6 +206,21 @@ final class FamilyChangeNotifierTest extends TestCase
         );
     }
 
+    /** A late change nobody could be told of: the page must not say the staff was. */
+    public function testALateChangeWithNobodyToTellIsNotAnnouncedAsNotified(): void
+    {
+        $this->pdo->prepare('DELETE FROM user_accounts WHERE id = ?')->execute([$this->akelaAccount]);
+
+        $result = $this->service(48)->setExcused(
+            self::PARENT, $this->year, $this->parentAccount, $this->meeting, $this->lea, true,
+            $this->at('2026-03-13 10:00')
+        );
+
+        self::assertTrue($result->changed);
+        self::assertFalse($result->staffNotified);
+        self::assertSame([], $this->sent);
+    }
+
     /** An animateur who has left the section is no longer told. */
     public function testTheRosterIsReadAtTheYearOfTheChange(): void
     {
@@ -238,6 +255,7 @@ final class FamilyChangeNotifierTest extends TestCase
         $result = $this->comment($service, self::WORD, '2026-03-14 10:00');
 
         self::assertTrue($result->accepted());
+        self::assertFalse($result->staffNotified, 'the page never claims a notification that failed');
         self::assertSame(self::WORD, $result->note?->comment);
         self::assertSame(
             self::WORD,

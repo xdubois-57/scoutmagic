@@ -32,7 +32,13 @@ final class FamilyChangeResult
         public readonly string $outcome,
         public readonly ?FamilyMeeting $meeting = null,
         public readonly ?FamilyNote $note = null,
-        public readonly bool $changed = false
+        public readonly bool $changed = false,
+        /**
+         * The change was late (D14) and the section's staff was told — the
+         * page says so (« Changement tardif : … »), so the family knows the
+         * staff will see it before the meeting rather than on the sheet.
+         */
+        public readonly bool $staffNotified = false
     ) {
     }
 

@@ -125,6 +125,32 @@ describe('presences-absences.js', () => {
             expect(role('excuse-meta').classList.contains('d-none')).toBe(false);
         });
 
+        it('says a beat later that the staff was told of a late change, and only then', async () => {
+            global.fetch = vi.fn(() => jsonResponse({
+                success: true,
+                message: 'Léa Dupont : absence signalée.',
+                notice: 'Changement tardif : le staff de la section est notifié.',
+                row: EXCUSED_ROW,
+            }));
+            await boot();
+            vi.useFakeTimers();
+
+            flip(true);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(window.ScoutMagicToast.show).toHaveBeenCalledTimes(1);
+
+            await vi.advanceTimersByTimeAsync(400);
+            expect(window.ScoutMagicToast.show).toHaveBeenLastCalledWith(
+                'Changement tardif : le staff de la section est notifié.', { variant: 'info' }
+            );
+
+            global.fetch = vi.fn(() => jsonResponse({ success: true, message: 'Léa Dupont : excuse retirée.', notice: null, row: EXCUSED_ROW }));
+            flip(false);
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(window.ScoutMagicToast.show).toHaveBeenCalledTimes(3);
+            expect(window.ScoutMagicToast.show).toHaveBeenLastCalledWith('Léa Dupont : excuse retirée.', { variant: 'success' });
+        });
+
         it('puts the screen back in the real state when the server refuses', async () => {
             global.fetch = vi.fn(() => jsonResponse({
                 success: false,

@@ -77,6 +77,8 @@ class FamilyChangeNotifier
      * and keeps the change).
      *
      * @param self::EXCUSE|self::WITHDRAW_EXCUSE|self::NEW_COMMENT|self::CHANGED_COMMENT|self::DELETED_COMMENT $action
+     * @return bool whether anybody was told: false when the section has no
+     *         animateur with an account
      */
     public function notify(
         FamilyMeeting $meeting,
@@ -84,10 +86,10 @@ class FamilyChangeNotifier
         string $action,
         ?int $authorAccountId,
         \DateTimeImmutable $at
-    ): void {
+    ): bool {
         $recipients = $this->recipients($meeting->child->sectionId, $scoutYearId);
         if ($recipients === []) {
-            return;
+            return false;
         }
 
         // A notification's member is the person it is ABOUT (the child),
@@ -107,6 +109,8 @@ class FamilyChangeNotifier
             $this->payload($meeting, $action, $authorAccountId, $at),
             $authorAccountId
         );
+
+        return true;
     }
 
     /**

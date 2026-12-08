@@ -46,6 +46,9 @@ class FamilyAbsencesController extends AbstractController
 
     private const INVALID = 'Requête invalide.';
 
+    /** D14: said after the change's own toast, only when the staff was told. */
+    private const LATE_CHANGE_NOTICE = 'Changement tardif : le staff de la section est notifié.';
+
     /** D5, refused on the server: what the toast says. */
     private const REFUSALS = [
         FamilyChangeResult::TOO_LATE_TO_EXCUSE => 'Trop tard pour excuser en ligne : le délai est passé.',
@@ -230,6 +233,9 @@ class FamilyAbsencesController extends AbstractController
         return $this->json([
             'success' => true,
             'message' => $result->changed ? $message : null,
+            // A second toast after the first, as the mockup has it: the
+            // change was late and the section's staff was told (D14).
+            'notice' => $result->staffNotified ? self::LATE_CHANGE_NOTICE : null,
             'row' => $row->toArray(),
         ]);
     }
