@@ -43,6 +43,9 @@ final class Sheet
      * « Non renseigné » is a subtraction rather than a stored value: it is
      * every animé the sheet offers minus those somebody decided about.
      *
+     * Each animé is counted in their EFFECTIVE state (#1713, D4): an animé
+     * the family excused and nobody pointed counts as « Excusé ».
+     *
      * @return array<string, int>
      */
     public function counts(): array
@@ -52,7 +55,7 @@ final class Sheet
             $counts[$status->value] = 0;
         }
         foreach ($this->lines as $line) {
-            $counts[$line->status->value]++;
+            $counts[$line->effectiveStatus->value]++;
         }
 
         return $counts;

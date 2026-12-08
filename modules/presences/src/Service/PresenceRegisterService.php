@@ -16,6 +16,8 @@ use Core\Service\DateInput;
 use Core\Service\TextNormalizerService;
 use Modules\Calendar\Api\SectionEvent;
 use Modules\Calendar\Api\SectionEventLookupInterface;
+use Modules\Presences\Family\EffectivePresence;
+use Modules\Presences\Repository\FamilyNoteRepository;
 use Modules\Presences\Repository\PresenceRepository;
 use Modules\Presences\Value\PresenceStatus;
 
@@ -28,10 +30,15 @@ use Modules\Presences\Value\PresenceStatus;
  * asking the calendar is the only way for the answer to stay right when
  * an evening is added, moved or deleted after somebody has pointed it.
  *
- * **Two queries for a whole year, whatever it holds.** One call to the
- * calendar for the window, one to the repository for every row of every
- * one of those events — never one per date, which is the shape a register
- * page falls into by accident and only notices in June.
+ * **Three queries for a whole year, whatever it holds.** One call to the
+ * calendar for the window, one to each repository — the staff's rows and
+ * the families' notes — for every one of those events: never one per
+ * date, which is the shape a register page falls into by accident and
+ * only notices in June.
+ *
+ * **Counts are of the effective state (#1713, D4)**: an animé the family
+ * excused and nobody pointed counts as « Excusé ». Whether an evening was
+ * POINTED stays the staff's alone — see buildRegister().
  */
 class PresenceRegisterService
 {
@@ -39,7 +46,8 @@ class PresenceRegisterService
         private SectionEventLookupInterface $sectionEventLookup,
         private ScoutYearService $scoutYearService,
         private SectionService $sectionService,
-        private PresenceRepository $repository
+        private PresenceRepository $repository,
+        private FamilyNoteRepository $familyNotes
     ) {
     }
 
@@ -76,9 +84,9 @@ class PresenceRegisterService
         $animes = $this->sectionService->getSectionAnimes($sectionId, $scoutYearId);
         $animeCount = count($animes);
 
-        $records = $this->repository->findByEvents(
-            array_map(static fn(SectionEvent $event): int => $event->id, $events)
-        );
+        $eventIds = array_map(static fn(SectionEvent $event): int => $event->id, $events);
+        $records = $this->repository->findByEvents($eventIds);
+        $familyNotes = $this->familyNotes->findByEvents($eventIds);
 
         $registerEvents = [];
         $presentByMember = [];
@@ -86,28 +94,22 @@ class PresenceRegisterService
         $rateTotal = 0;
 
         foreach ($events as $event) {
-            $rows = $records[$event->id] ?? [];
-            $counts = [
-                PresenceStatus::PRESENT->value => 0,
-                PresenceStatus::EXCUSED->value => 0,
-                PresenceStatus::ABSENT->value => 0,
-            ];
-            foreach ($rows as $record) {
-                if (array_key_exists($record->status->value, $counts)) {
-                    $counts[$record->status->value]++;
-                }
+            $counts = self::effectiveCounts($records[$event->id] ?? [], $familyNotes[$event->id] ?? []);
+            foreach ($records[$event->id] ?? [] as $record) {
                 if ($record->status->countsAsAttending()) {
                     $presentByMember[$record->memberId] = ($presentByMember[$record->memberId] ?? 0) + 1;
                 }
             }
 
-            // « Pointed » is about a decision having been taken, not
-            // about a row existing: a row carrying only a comment is not
-            // somebody having pointed the evening.
             $decided = $counts[PresenceStatus::PRESENT->value]
                 + $counts[PresenceStatus::EXCUSED->value]
                 + $counts[PresenceStatus::ABSENT->value];
-            $pointed = $decided > 0;
+            // « Pointed » is about the STAFF having taken a decision, not
+            // about a row existing: a row carrying only a comment is not
+            // somebody having pointed the evening, and neither is a
+            // family's excuse (#1713) — an evening nobody opened but two
+            // families excused would otherwise read as a 0 % evening.
+            $pointed = self::staffDecided($records[$event->id] ?? []);
 
             // The denominator is the roll this evening actually concerned,
             // never « who is in the section today ». getSectionAnimes()
@@ -121,10 +123,10 @@ class PresenceRegisterService
             // exceed 100 %: it is the section's size while nobody has
             // left, and the evening's own roll once somebody has.
             $roll = max($animeCount, $decided);
-            // No `$roll > 0` guard beside `$pointed`: being pointed means
-            // `$decided >= 1`, so the max is at least one and the guard
-            // could never be false — phpstan 2.2.14 says so outright. The
-            // division is safe for that reason, not by inspection.
+            // No `$roll > 0` guard beside `$pointed`: being pointed means a
+            // staff state other than « non renseigné », which the effective
+            // state always keeps, so `$decided >= 1` and the max is at
+            // least one. The division is safe for that reason.
             $rate = $pointed
                 ? (int) round($counts[PresenceStatus::PRESENT->value] * 100 / $roll)
                 : 0;
@@ -146,7 +148,8 @@ class PresenceRegisterService
                 // max(0, …) that hid the surplus the wrong denominator
                 // produced.
                 notRecorded: $roll - $decided,
-                rate: $rate
+                rate: $rate,
+                staffPending: self::staffPendingCount($animes, $records[$event->id] ?? [])
             );
         }
 
@@ -167,7 +170,10 @@ class PresenceRegisterService
             best: $best,
             worst: $worst,
             nextEvent: $nextEvent,
-            nextEventPending: $nextEvent !== null ? $nextEvent->notRecorded : 0
+            // The shortcut says « Tout le monde est pointé » at zero, so it
+            // counts what the staff still has to point, not the effective
+            // states: two families' excuses do not point an evening.
+            nextEventPending: $nextEvent !== null ? $nextEvent->staffPending : 0
         );
     }
 
@@ -244,6 +250,82 @@ class PresenceRegisterService
         }
 
         return [$start, $end];
+    }
+
+    /**
+     * One evening's effective counts (#1713, D4), from the staff's rows and
+     * the families' notes: every animé either carries is counted once, in
+     * the state Family\EffectivePresence gives them. « Non renseigné » has
+     * no key — it is a subtraction, done by the caller.
+     *
+     * @param array<int, \Modules\Presences\Repository\PresenceRecord> $records keyed by member id
+     * @param array<int, \Modules\Presences\Repository\FamilyNote> $notes keyed by member id
+     * @return array<string, int>
+     */
+    private static function effectiveCounts(array $records, array $notes): array
+    {
+        $counts = [
+            PresenceStatus::PRESENT->value => 0,
+            PresenceStatus::EXCUSED->value => 0,
+            PresenceStatus::ABSENT->value => 0,
+        ];
+        foreach (array_keys($records + $notes) as $memberId) {
+            $status = EffectivePresence::of(
+                isset($records[$memberId]) ? $records[$memberId]->status : PresenceStatus::UNSET,
+                $notes[$memberId] ?? null
+            );
+            if (array_key_exists($status->value, $counts)) {
+                $counts[$status->value]++;
+            }
+        }
+
+        return $counts;
+    }
+
+    /**
+     * @param array<int, \Modules\Presences\Repository\PresenceRecord> $records
+     */
+    private static function staffDecided(array $records): bool
+    {
+        return self::staffDecidedCount($records) > 0;
+    }
+
+    /**
+     * @param array<int, \Modules\Presences\Repository\PresenceRecord> $records
+     */
+    private static function staffDecidedCount(array $records): int
+    {
+        $count = 0;
+        foreach ($records as $record) {
+            if ($record->status !== PresenceStatus::UNSET) {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * The animés on today's roll the staff has not pointed at this evening
+     * (#1713). Counted from the roll itself rather than subtracted from
+     * `$roll`: a family's excuse for somebody who has since left the
+     * section widens the roll, and nobody on the staff could ever point
+     * them back to zero.
+     *
+     * @param MemberProfile[] $animes
+     * @param array<int, \Modules\Presences\Repository\PresenceRecord> $records keyed by member id
+     */
+    private static function staffPendingCount(array $animes, array $records): int
+    {
+        $pending = 0;
+        foreach ($animes as $anime) {
+            $record = $records[$anime->memberId] ?? null;
+            if ($record === null || $record->status === PresenceStatus::UNSET) {
+                $pending++;
+            }
+        }
+
+        return $pending;
     }
 
     /**
@@ -327,7 +409,8 @@ class PresenceRegisterService
     /**
      * The evening the « Pointer » shortcut opens: the first one still to
      * come, and failing that the most recent past one that still has
-     * animés nobody answered for.
+     * animés the staff has not pointed — a family's excuse fills in a
+     * count, not the staff's pointing (#1713).
      *
      * An animateur opening this page on a Saturday at 14:00 wants to
      * point, not to read yearly averages — and the day after, what they
@@ -346,7 +429,7 @@ class PresenceRegisterService
         }
 
         foreach (array_reverse($events) as $event) {
-            if ($event->notRecorded > 0) {
+            if ($event->staffPending > 0) {
                 return $event;
             }
         }

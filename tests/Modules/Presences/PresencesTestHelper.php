@@ -10,7 +10,9 @@ use Core\Member\MemberEmailRepository;
 use Core\Member\SectionService;
 use Core\Member\SectionStaffAuthorizationService;
 use Core\Security\EncryptionService;
+use Modules\Presences\Repository\FamilyNoteRepository;
 use Modules\Presences\Repository\PresenceRepository;
+use Modules\Presences\Service\FamilySideReader;
 use Modules\Presences\Service\PresenceAuthorizationService;
 use Modules\Presences\Service\PresenceSheetService;
 use Tests\Modules\Calendar\CalendarTestHelper;
@@ -128,7 +130,22 @@ class PresencesTestHelper
             $lookup,
             self::authorization($pdo, $encryption),
             self::sectionService($pdo, $encryption),
-            new PresenceRepository($pdo, $encryption)
+            new PresenceRepository($pdo, $encryption),
+            self::familySides($pdo, $encryption)
+        );
+    }
+
+    public static function familyNotes(\PDO $pdo, EncryptionService $encryption): FamilyNoteRepository
+    {
+        return new FamilyNoteRepository($pdo, $encryption);
+    }
+
+    /** What the staff's screens read of the families' notes (#1713, lot C). */
+    public static function familySides(\PDO $pdo, EncryptionService $encryption): FamilySideReader
+    {
+        return new FamilySideReader(
+            self::familyNotes($pdo, $encryption),
+            new \Core\Security\UserAccountRepository($pdo, $encryption)
         );
     }
 
@@ -255,6 +272,30 @@ class PresencesTestHelper
         $stmt->execute([$memberYearId, $functionId, $sectionId]);
 
         return ['memberId' => $memberId, 'memberYearId' => $memberYearId];
+    }
+
+    /**
+     * A site account with a name — the parent who excused a child or wrote
+     * the family's word (#1713, D8 names them on the staff's screens).
+     */
+    public static function createAccount(
+        \PDO $pdo,
+        EncryptionService $encryption,
+        string $firstName,
+        string $lastName
+    ): int {
+        $email = strtolower($firstName . '.' . $lastName) . '@test.be';
+        $pdo->prepare(
+            'INSERT INTO user_accounts (email_encrypted, email_blind_index, first_name_encrypted, last_name_encrypted)
+             VALUES (?, ?, ?, ?)'
+        )->execute([
+            $encryption->encrypt($email, 'user_accounts.email'),
+            $encryption->blindIndex($email, 'email'),
+            $encryption->encrypt($firstName, 'user_accounts.first_name'),
+            $encryption->encrypt($lastName, 'user_accounts.last_name'),
+        ]);
+
+        return (int) $pdo->lastInsertId();
     }
 
     /**

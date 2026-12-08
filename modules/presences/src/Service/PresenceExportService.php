@@ -12,6 +12,8 @@ use Core\Export\TabularSpreadsheet;
 use Core\Member\SectionService;
 use Core\Service\DateInput;
 use Modules\Calendar\Api\SectionEvent;
+use Modules\Presences\Family\EffectivePresence;
+use Modules\Presences\Repository\FamilyNoteRepository;
 use Modules\Presences\Repository\PresenceRepository;
 use Modules\Presences\Value\PresenceStatus;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -37,18 +39,32 @@ use PhpOffice\PhpSpreadsheet\Spreadsheet;
  * (SECURITY.md §23) — is exactly what TabularSpreadsheet guarantees, by
  * writing every cell with an explicit string type. A comment is free
  * text somebody typed, so this is not a theoretical concern here.
+ *
+ * **The state column is the effective state (#1713, D4)**: « Excusé » for
+ * an animé the family excused and nobody pointed, as on the screens.
+ *
+ * **The family's word has its own column, « Mot de la famille »**, next
+ * to the staff's comment and never merged with it: the maintainer chose
+ * to put it in the file the section's staff download. It concerns a
+ * minor (D15), so the journal records how many there are — never one of
+ * them — and the formula guard above covers it like any typed text.
  */
 class PresenceExportService
 {
     public function __construct(
         private PresenceRegisterService $registerService,
         private SectionService $sectionService,
-        private PresenceRepository $repository
+        private PresenceRepository $repository,
+        private FamilyNoteRepository $familyNotes
     ) {
     }
 
     /**
-     * @return array{0: Spreadsheet, 1: string, 2: array{animes: int, events: int, rows: int, comments: int}}
+     * @return array{
+     *     0: Spreadsheet,
+     *     1: string,
+     *     2: array{animes: int, events: int, rows: int, comments: int, family_notes: int}
+     * }
      *         the workbook, the file name, and the counters the journal
      *         records — counters only, never a name (see the controller)
      */
@@ -59,18 +75,27 @@ class PresenceExportService
         $events = $this->registerService->sectionEvents($sectionId, $scoutYearId);
         $animes = $this->sectionService->getSectionAnimes($sectionId, $scoutYearId);
 
-        $records = $this->repository->findByEvents(
-            array_map(static fn(SectionEvent $event): int => $event->id, $events)
-        );
+        $eventIds = array_map(static fn(SectionEvent $event): int => $event->id, $events);
+        $records = $this->repository->findByEvents($eventIds);
+        $familyNotes = $this->familyNotes->findByEvents($eventIds);
 
         $rows = [];
         $comments = 0;
+        $familyWords = 0;
         foreach ($animes as $anime) {
             foreach ($events as $event) {
                 $record = $records[$event->id][$anime->memberId] ?? null;
-                $status = $record !== null ? $record->status : PresenceStatus::UNSET;
+                $family = $familyNotes[$event->id][$anime->memberId] ?? null;
+                $status = EffectivePresence::of(
+                    $record !== null ? $record->status : PresenceStatus::UNSET,
+                    $family
+                );
                 if ($record?->comment !== null) {
                     $comments++;
+                }
+                $familyWord = $family->comment ?? '';
+                if ($familyWord !== '') {
+                    $familyWords++;
                 }
 
                 $rows[] = [
@@ -81,6 +106,7 @@ class PresenceExportService
                     $event->title,
                     $status->label(),
                     $record !== null ? ($record->comment ?? '') : '',
+                    $familyWord,
                 ];
             }
         }
@@ -99,6 +125,7 @@ class PresenceExportService
                 'events' => count($events),
                 'rows' => count($rows),
                 'comments' => $comments,
+                'family_notes' => $familyWords,
             ],
         ];
     }
@@ -108,7 +135,16 @@ class PresenceExportService
      * not by a program (AGENTS.md § Language: the interface is French,
      * and a spreadsheet somebody reads is interface).
      */
-    private const HEADERS = ['Nom', 'Prénom', 'Totem', 'Date', 'Évènement', 'État', 'Commentaire'];
+    private const HEADERS = [
+        'Nom',
+        'Prénom',
+        'Totem',
+        'Date',
+        'Évènement',
+        'État',
+        'Commentaire',
+        'Mot de la famille',
+    ];
 
     private static function displayDate(string $storedDate): string
     {

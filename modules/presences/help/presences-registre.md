@@ -70,9 +70,10 @@ section perd l'accès à l'ancienne dès l'import suivant.
 
 Le bouton « Exporter en Excel », sur la page de la section, produit un
 fichier qui reprend **toute** la section et **l'année entière** : chaque
-animé, chaque évènement, l'état et le commentaire, une ligne par
-croisement. C'est là qu'on va chercher le détail que les écrans résument.
+animé, chaque évènement, l'état, le commentaire du staff et le mot de
+la famille, une ligne par croisement. C'est là qu'on va chercher le détail que les écrans résument.
 
 Une fois téléchargé, le fichier n'est plus protégé par le site : il
-contient des noms et des commentaires sur des mineurs. Rangez-le comme
+contient des noms, des commentaires et des mots des familles sur des
+mineurs. Rangez-le comme
 tel, et ne le faites pas circuler hors du staff.

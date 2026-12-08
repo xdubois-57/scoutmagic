@@ -61,10 +61,12 @@ class PresenceExportServiceTest extends TestCase
                 $calendar,
                 new ScoutYearService($this->pdo),
                 $sectionService,
-                $this->repository
+                $this->repository,
+                PresencesTestHelper::familyNotes($this->pdo, $this->encryption)
             ),
             $sectionService,
-            $this->repository
+            $this->repository,
+            PresencesTestHelper::familyNotes($this->pdo, $this->encryption)
         );
     }
 
@@ -92,7 +94,7 @@ class PresenceExportServiceTest extends TestCase
         $rows = $this->rowsOf($this->service->build($this->sectionId, $this->scoutYearId, '2026-2027')[0]);
 
         $this->assertSame(
-            ['Nom', 'Prénom', 'Totem', 'Date', 'Évènement', 'État', 'Commentaire'],
+            ['Nom', 'Prénom', 'Totem', 'Date', 'Évènement', 'État', 'Commentaire', 'Mot de la famille'],
             $rows[0]
         );
         $this->assertSame('Hargot', $rows[1][0]);
@@ -110,6 +112,7 @@ class PresenceExportServiceTest extends TestCase
 
         $this->assertSame('Non renseigné', $rows[1][5]);
         $this->assertSame('', $rows[1][6]);
+        $this->assertSame('', $rows[1][7]);
     }
 
     /**
@@ -141,7 +144,7 @@ class PresenceExportServiceTest extends TestCase
 
         [, , $counters] = $this->service->build($this->sectionId, $this->scoutYearId, '2026-2027');
 
-        $this->assertSame(['animes', 'events', 'rows', 'comments'], array_keys($counters));
+        $this->assertSame(['animes', 'events', 'rows', 'comments', 'family_notes'], array_keys($counters));
         $this->assertSame(1, $counters['comments']);
         foreach ($counters as $value) {
             $this->assertIsInt($value);
@@ -161,6 +164,52 @@ class PresenceExportServiceTest extends TestCase
         [, $fileName] = $this->service->build($sectionId, $this->scoutYearId, '2026-2027');
 
         $this->assertSame('presences-Louveteaux-1-Meute-2026-2027.xlsx', $fileName);
+    }
+
+    /**
+     * #1713: the state column is the effective state, and the family's word
+     * has its own column, apart from the staff's comment.
+     */
+    public function testTheStateIsTheEffectiveOneAndTheFamilysWordHasItsOwnColumn(): void
+    {
+        $first = $this->event('09-13');
+        $second = $this->event('09-20');
+        $this->anime('Basile', 'Hargot');
+        $memberId = $this->animes['Hargot'];
+        $notes = PresencesTestHelper::familyNotes($this->pdo, $this->encryption);
+        $notes->saveExcused($first, $memberId, true, null);
+        $notes->saveComment($first, $memberId, 'Il a un tournoi de foot.', null);
+        $notes->saveExcused($second, $memberId, true, null);
+        $this->repository->saveStatus($second, $memberId, PresenceStatus::ABSENT, null);
+
+        [$spreadsheet, , $counters] = $this->service->build($this->sectionId, $this->scoutYearId, '2026-2027');
+        $rows = $this->rowsOf($spreadsheet);
+
+        $this->assertSame('Excusé', $rows[1][5]);
+        $this->assertSame('', $rows[1][6], 'the family\'s word is not the staff\'s comment');
+        $this->assertSame('Il a un tournoi de foot.', $rows[1][7]);
+        $this->assertSame('Absent', $rows[2][5], 'the staff pointing wins');
+        $this->assertSame('', $rows[2][7]);
+        $this->assertSame(0, $counters['comments']);
+        $this->assertSame(1, $counters['family_notes']);
+    }
+
+    /**
+     * SECURITY.md §23 — the family typed the word, so it is guarded like
+     * the staff's comment.
+     */
+    public function testAFamilysWordThatLooksLikeAFormulaStaysText(): void
+    {
+        $event = $this->event('09-13');
+        $this->anime('Basile', 'Hargot');
+        PresencesTestHelper::familyNotes($this->pdo, $this->encryption)
+            ->saveComment($event, $this->animes['Hargot'], '+32 475 00 00 00', null);
+
+        $cell = $this->service->build($this->sectionId, $this->scoutYearId, '2026-2027')[0]
+            ->getActiveSheet()->getCell([8, 2]);
+
+        $this->assertSame(\PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING, $cell->getDataType());
+        $this->assertSame('+32 475 00 00 00', $cell->getValue());
     }
 
     /**

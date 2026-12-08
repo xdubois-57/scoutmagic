@@ -65,6 +65,8 @@
                     member_id: line.memberId,
                     endpoint: '/chefs/presences/feuille/' ~ sheet.eventId ~ '/enregistrer',
                     status: line.status,
+                    effective: line.effectiveStatus,
+                    family: line.family,
                     statuses: statuses,
                     comment: line.comment,
                     subject: line_name,
@@ -83,8 +85,13 @@
         <p class="text-body-secondary small mt-3 mb-0">
             L'enregistrement est automatique — il n'y a pas de bouton « Enregistrer ». Un animé qui change d'état
             alors qu'un filtre est actif <strong>sort de la liste</strong> — c'est voulu : la liste
-            « Non renseigné » se vide à mesure qu'on la traite. Les commentaires ne sont visibles que
+            « Non renseigné » se vide à mesure qu'on la traite. Les commentaires du staff ne sont visibles que
             du staff de la section, jamais de la famille.
+        </p>
+        <p class="text-body-secondary small mt-2 mb-0">
+            Une excuse de la famille ne remplace jamais le pointage : elle le pré-remplit, et le pointage
+            du staff l'emporte. Le mot de la famille et le commentaire du staff sont deux champs distincts :
+            le mot est écrit par la famille et lu par le staff de la section, rien d'autre.
         </p>
     {% endif %}
 {% endblock %}

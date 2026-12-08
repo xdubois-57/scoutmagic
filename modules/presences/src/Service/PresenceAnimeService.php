@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Presences\Service;
 
+use Modules\Presences\Family\EffectivePresence;
 use Modules\Presences\Repository\PresenceRepository;
 use Modules\Presences\Value\PresenceStatus;
 
@@ -37,7 +38,8 @@ class PresenceAnimeService
         private PresenceAuthorizationService $authorization,
         private PresenceSheetService $sheetService,
         private PresenceRegisterService $registerService,
-        private PresenceRepository $repository
+        private PresenceRepository $repository,
+        private FamilySideReader $familySides
     ) {
     }
 
@@ -76,6 +78,10 @@ class PresenceAnimeService
             $events
         );
         $records = $this->repository->findByMemberAndEvents($memberId, $eventIds);
+        // The staff's rows and the family's stay two reads of two tables
+        // (#1713, D3): merged here, into the effective state of D4, and
+        // nowhere earlier.
+        $familySides = $this->familySides->forMember($memberId, $eventIds);
 
         // Only POINTED evenings feed the months, for the same reason they
         // are the only ones in the register's graph: a Saturday nobody
@@ -100,7 +106,7 @@ class PresenceAnimeService
             present: $line->present,
             pointedEvents: $line->consideredEvents,
             months: self::months($pointedByEvent, $records),
-            history: self::history($events, $records),
+            history: self::history($events, $records, $familySides),
             historyTruncated: count($events) > self::HISTORY_LIMIT
         );
     }
@@ -170,21 +176,30 @@ class PresenceAnimeService
      * a gap in the history is a fact about the section, and hiding it
      * would make a run of missing Saturdays look like a run of absences.
      *
+     * Each evening carries its effective state (#1713, D4) beside the
+     * staff's own: an evening the family excused and nobody pointed reads
+     * « Excusé », drawn as the sheet draws it.
+     *
      * @param list<\Modules\Calendar\Api\SectionEvent> $events oldest first
      * @param array<int, \Modules\Presences\Repository\PresenceRecord> $records keyed by event id
+     * @param array<int, FamilySide> $familySides keyed by event id
      * @return list<AnimeHistoryEntry>
      */
-    private static function history(array $events, array $records): array
+    private static function history(array $events, array $records, array $familySides): array
     {
         $entries = [];
         foreach (array_reverse($events) as $event) {
             $record = $records[$event->id] ?? null;
+            $family = $familySides[$event->id] ?? null;
+            $status = $record !== null ? $record->status : PresenceStatus::UNSET;
             $entries[] = new AnimeHistoryEntry(
                 eventId: $event->id,
                 title: $event->title,
                 startDate: $event->startDate,
-                status: $record !== null ? $record->status : PresenceStatus::UNSET,
-                comment: $record?->comment
+                status: $status,
+                comment: $record?->comment,
+                effectiveStatus: EffectivePresence::of($status, $family?->note),
+                family: $family
             );
 
             if (count($entries) >= self::HISTORY_LIMIT) {

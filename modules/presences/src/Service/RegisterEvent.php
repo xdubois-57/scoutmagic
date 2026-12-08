@@ -30,7 +30,14 @@ final class RegisterEvent
         public readonly int $absent,
         public readonly int $notRecorded,
         /** Present animés over the section's whole roster, 0–100. */
-        public readonly int $rate
+        public readonly int $rate,
+        /**
+         * Animés on today's roll the STAFF has not pointed yet (#1713). Not the same as
+         * $notRecorded: a family's excuse fills a line for the counts, but
+         * nobody on the staff has looked at it — so « everyone is pointed »
+         * reads this one.
+         */
+        public readonly int $staffPending
     ) {
     }
 }

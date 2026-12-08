@@ -66,14 +66,16 @@ class PresenceAnimeServiceTest extends TestCase
             $calendar,
             new ScoutYearService($this->pdo),
             $sectionService,
-            $this->repository
+            $this->repository,
+            PresencesTestHelper::familyNotes($this->pdo, $this->encryption)
         );
 
         $this->service = new PresenceAnimeService(
             $authorization,
             PresencesTestHelper::sheetService($this->pdo, $this->encryption, $calendar),
             $registerService,
-            $this->repository
+            $this->repository,
+            PresencesTestHelper::familySides($this->pdo, $this->encryption)
         );
 
         PresencesTestHelper::createMember(
@@ -254,6 +256,35 @@ class PresenceAnimeServiceTest extends TestCase
         $this->assertNotNull($this->service->buildProfile(
             $jeanne, 'akela@test.be', 'chief', $pastYearId, $pastYearId
         ));
+    }
+
+    /**
+     * #1713, D4 on the animé's page: an evening the family excused counts
+     * as « Excusé » until the staff points it, and the family's word comes
+     * with it; the rate (present over pointed evenings) does not move.
+     */
+    public function testTheHistoryCarriesTheFamilysExcuseAndWord(): void
+    {
+        $first = $this->event($this->sectionA, '09-13');
+        $second = $this->event($this->sectionA, '09-20');
+        $this->anime('Basile', 'Hargot', $this->sectionA);
+        $memberId = $this->animes['Hargot'];
+        $notes = PresencesTestHelper::familyNotes($this->pdo, $this->encryption);
+        $this->repository->saveStatus($first, $memberId, PresenceStatus::PRESENT, null);
+        $notes->saveExcused($first, $memberId, true, null);
+        $notes->saveExcused($second, $memberId, true, null);
+        $notes->saveComment($second, $memberId, 'Rentrée tardive du camp.', null);
+
+        $profile = $this->service->buildProfile($memberId, 'akela@test.be', 'chief', $this->scoutYearId);
+
+        $this->assertNotNull($profile);
+        [$latest, $earliest] = $profile->history;
+        $this->assertSame(PresenceStatus::UNSET, $latest->status);
+        $this->assertSame(PresenceStatus::EXCUSED, $latest->effectiveStatus);
+        $this->assertSame('Rentrée tardive du camp.', $latest->family?->note->comment);
+        $this->assertSame(PresenceStatus::PRESENT, $earliest->effectiveStatus, 'the staff pointing wins');
+        $this->assertSame(100, $profile->rate);
+        $this->assertSame(1, $profile->pointedEvents);
     }
 
     private function event(int $sectionId, string $monthDay, string $title = 'Réunion'): int

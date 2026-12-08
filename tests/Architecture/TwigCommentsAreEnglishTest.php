@@ -127,7 +127,6 @@ final class TwigCommentsAreEnglishTest extends TestCase
         'modules/leadership/views/training.html.twig' => 1,
         'modules/presences/views/anime.html.twig' => 4,
         'modules/presences/views/index.html.twig' => 7,
-        'modules/presences/views/partials/_presence_line.html.twig' => 1,
         'modules/presences/views/sheet.html.twig' => 4,
         'modules/registration/views/_passage_statistics.html.twig' => 1,
         'modules/registration/views/forecast.html.twig' => 3,

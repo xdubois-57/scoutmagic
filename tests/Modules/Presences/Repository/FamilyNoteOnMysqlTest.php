@@ -73,6 +73,30 @@ final class FamilyNoteOnMysqlTest extends TestCase
         $this->assertSame(0, $notes->countForMember($merged));
     }
 
+    public function testTheStaffCountsJoinTheFamilysExcuseOnTheProductionEngine(): void
+    {
+        // The UNION of an ENUM column and a string literal is where the two
+        // engines could disagree (collation, types): proven here (#1713, D4).
+        $pdo = $this->productionEngine();
+        $notes = $this->notes($pdo);
+        $records = new \Modules\Presences\Repository\PresenceRepository($pdo, $this->encryption());
+        $pointed = $this->member($pdo, 'FN-COUNT-POINTED');
+        $excused = $this->member($pdo, 'FN-COUNT-EXCUSED');
+        $commented = $this->member($pdo, 'FN-COUNT-COMMENTED');
+
+        $records->saveStatus(40, $pointed, \Modules\Presences\Value\PresenceStatus::ABSENT, null);
+        $notes->saveExcused(40, $pointed, true, null);
+        $notes->saveExcused(40, $excused, true, null);
+        $records->saveComment(40, $commented, 'Prévenu.', null);
+        $notes->saveExcused(40, $commented, true, null);
+
+        $counts = $records->countByStatusForEvents([40, 41]);
+        ksort($counts[40]);
+
+        $this->assertSame(['absent' => 1, 'excused' => 2], $counts[40]);
+        $this->assertSame([], $counts[41]);
+    }
+
     private function notes(\PDO $pdo): FamilyNoteRepository
     {
         return new FamilyNoteRepository($pdo, $this->encryption());

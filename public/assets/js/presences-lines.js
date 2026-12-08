@@ -26,6 +26,13 @@
 // date's own sheet writes to, so there is one write path and one
 // authorization check for both screens.
 //
+// **A row has two states** (#1713, D4): the one the staff pointed
+// (`data-staff-status`, the button drawn pressed) and the one it COUNTS as
+// (`data-status`, what the counters and the filter read). They differ only
+// when the family excused the animé (`data-family-excused`) and nobody has
+// pointed them: the row then counts as « Excusé », and that button is drawn
+// dashed rather than pressed — nobody on the staff tapped it.
+//
 // A save that fails is never silent and never leaves the screen claiming
 // something the server does not have: the button goes back to the state
 // the server still holds and a toast says so (design.md §7.5 — never an
@@ -67,27 +74,71 @@
         return Array.prototype.slice.call(container.querySelectorAll('.presence-line'));
     }
 
+    // The classes of the dashed « Excusé » — the family's excuse standing
+    // in for a pointing nobody made. The same list the partial writes.
+    var GHOST_CLASSES = ['btn-outline-warning', 'border', 'border-warning', 'border-dashed', 'presence-family-ghost'];
+
     /**
-     * Paint one row's four buttons for the state it is now in. The chosen
-     * one is filled with its own colour; the other three are outlines — a
-     * fill is what can be read on a phone held at arm's length, where a
-     * border cannot.
+     * The state a row counts as, from the state the staff pointed: the
+     * family's excuse fills in only where the staff left « non renseigné »
+     * (Family\EffectivePresence on the server says the same).
      *
      * @param {HTMLElement} line
-     * @param {string} status
+     * @param {string} staffStatus
+     * @returns {string}
      */
-    function paintLine(line, status) {
-        line.dataset.status = status;
+    function effectiveStatus(line, staffStatus) {
+        return staffStatus === 'unset' && line.dataset.familyExcused === '1' ? 'excused' : staffStatus;
+    }
+
+    /**
+     * Show `element` when `visible`, hide it otherwise. A no-op when the
+     * row does not carry it.
+     *
+     * @param {HTMLElement} line
+     * @param {string} selector
+     * @param {boolean} visible
+     */
+    function showIn(line, selector, visible) {
+        var element = line.querySelector(selector);
+        if (element) {
+            element.classList.toggle('d-none', !visible);
+        }
+    }
+
+    /**
+     * Paint one row's four buttons for the state the staff pointed. The
+     * chosen one is filled with its own colour; the other three are
+     * outlines — a fill is what can be read on a phone held at arm's
+     * length, where a border cannot. An excuse of the family nobody has
+     * pointed over is the dashed « Excusé ».
+     *
+     * @param {HTMLElement} line
+     * @param {string} staffStatus
+     */
+    function paintLine(line, staffStatus) {
+        var familyExcused = line.dataset.familyExcused === '1';
+        var familyCounts = staffStatus === 'unset' && familyExcused;
+        line.dataset.staffStatus = staffStatus;
+        line.dataset.status = effectiveStatus(line, staffStatus);
 
         line.querySelectorAll('.presence-state').forEach(function (element) {
             var button = /** @type {HTMLButtonElement} */ (element);
             var tone = button.dataset.tone || 'secondary';
-            var chosen = button.dataset.status === status;
+            var chosen = button.dataset.status === staffStatus;
+            var ghost = !chosen && familyCounts && button.dataset.status === 'excused';
 
+            GHOST_CLASSES.forEach(function (name) {
+                button.classList.toggle(name, ghost);
+            });
             button.classList.toggle('btn-' + tone, chosen);
-            button.classList.toggle('btn-outline-secondary', !chosen);
+            button.classList.toggle('btn-outline-secondary', !chosen && !ghost);
             button.setAttribute('aria-pressed', chosen ? 'true' : 'false');
         });
+
+        showIn(line, '.presence-family-badge', familyExcused);
+        showIn(line, '.presence-family-counted', familyCounts);
+        showIn(line, '.presence-family-overridden', familyExcused && (staffStatus === 'present' || staffStatus === 'absent'));
     }
 
     /**
@@ -216,6 +267,16 @@
         return api.postJson(endpoint, { member_id: Number(line.dataset.memberId || 0), ...payload })
             .then(function (res) {
                 if (res.data?.success) {
+                    // The family may have excused or withdrawn while the
+                    // page stayed open (#1713): the answer carries the
+                    // excuse as the server holds it, and the row is
+                    // repainted from it so it never counts what the server
+                    // does not have.
+                    if (payload.status !== undefined && typeof res.data.family_excused === 'boolean') {
+                        line.dataset.familyExcused = res.data.family_excused ? '1' : '0';
+                        paintLine(line, line.dataset.staffStatus || 'unset');
+                        applyFilter();
+                    }
                     // Only a STATE can move the figures the page drew: the
                     // rate and the monthly graph are computed from statuses
                     // alone (PresenceAnimeService::months(), and
@@ -250,7 +311,7 @@
                 return;
             }
 
-            var previous = line.dataset.status || 'unset';
+            var previous = line.dataset.staffStatus || 'unset';
             var chosen = button.dataset.status || 'unset';
             if (previous === chosen) {
                 return;

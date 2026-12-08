@@ -8469,6 +8469,12 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
     $presenceAuthorization = new \Modules\Presences\Service\PresenceAuthorizationService(
         $sectionStaffAuthorizationService
     );
+    // What the families said (#1713), as the staff's screens read it:
+    // the note and the names of its authors.
+    $presenceFamilySides = new \Modules\Presences\Service\FamilySideReader(
+        $presenceFamilyNoteRepository,
+        $userAccountRepo
+    );
     // The family side (#1713). The notifier tells the section's staff of
     // a late change (D14); the service is the one every family-side
     // caller (page, endpoints) is handed, so it carries the notifier.
@@ -8492,20 +8498,23 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
         $calendarSectionEventLookupForOthers,
         $presenceAuthorization,
         $sectionService,
-        $presenceRepository
+        $presenceRepository,
+        $presenceFamilySides
     );
     $presenceRegisterService = new \Modules\Presences\Service\PresenceRegisterService(
         $calendarSectionEventLookupForOthers,
         $scoutYearService,
         $sectionService,
-        $presenceRepository
+        $presenceRepository,
+        $presenceFamilyNoteRepository
     );
 
     $presenceAnimeService = new \Modules\Presences\Service\PresenceAnimeService(
         $presenceAuthorization,
         $presenceSheetService,
         $presenceRegisterService,
-        $presenceRepository
+        $presenceRepository,
+        $presenceFamilySides
     );
     // The other half of the calendar ↔ presences pair (§7.6): the personal
     // feed renders a link to the sheet through the registry it was built
@@ -8540,7 +8549,8 @@ if ($isEnabled('presences') && $calendarSectionEventLookupForOthers !== null) {
     $presenceExportService = new \Modules\Presences\Service\PresenceExportService(
         $presenceRegisterService,
         $sectionService,
-        $presenceRepository
+        $presenceRepository,
+        $presenceFamilyNoteRepository
     );
 
     $frontController->registerController(

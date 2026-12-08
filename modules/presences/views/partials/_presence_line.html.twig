@@ -28,28 +28,49 @@
                  screen reader (« Hargot, Basile », « 13 septembre —
                  Réunion »): a page of identically-named « Présent »
                  buttons is unusable without it.
+    effective -- the Value\PresenceStatus the row COUNTS as (#1713, D4):
+                 `status` unless the staff left it unset and the family
+                 excused the animé. What the counters and the filter read.
+    family    -- Service\FamilySide|null, what the family said: the excuse
+                 (badge, dashed « Excusé » while nobody has pointed, the
+                 « le pointage du staff l'emporte » line once somebody has)
+                 and the family's word, drawn apart from the staff's
+                 comment. Only ever passed by a staff screen (D15).
 
   Block `heading` -- the row's left-hand side, the one thing the two
   screens do not share (a name and a totem there, a date and an evening
   here).
 #}
+{% set family_excused = family is not null and family.note.excused %}
+{% set family_counts = family_excused and status.value == 'unset' %}
+{% set ghost_classes = 'btn-outline-warning border border-warning border-dashed presence-family-ghost' %}
 <article class="card presence-line"
          data-row-id="{{ row_id }}"
          data-member-id="{{ member_id }}"
          data-endpoint="{{ endpoint }}"
-         data-status="{{ status.value }}">
+         data-staff-status="{{ status.value }}"
+         data-status="{{ effective.value }}"
+         {%- if family_excused %} data-family-excused="1"{% endif %}>
     <div class="card-body p-2">
         <div class="d-flex flex-column flex-sm-row align-items-sm-center gap-2">
             <div class="flex-grow-1 text-truncate">
                 {% block heading %}{% endblock %}
+                {# Drawn on every row, hidden unless the family's excuse
+                   stands: a save answers with the excuse as the server
+                   holds it NOW, and presences-lines.js shows or hides
+                   this from that answer. #}
+                <span class="badge rounded-pill bg-info-subtle text-info-emphasis presence-family-badge{{ family_excused ? '' : ' d-none' }}">Excusé par la famille</span>
             </div>
-            {# Quatre cibles larges, toujours visibles : un menu déroulant
-               demanderait deux gestes par ligne, debout, pour vingt-cinq
-               noms. #}
+            {# Four wide targets, always visible: a drop-down would take two
+               gestures per line, standing, for twenty-five names. #}
             <div class="btn-group flex-shrink-0">
                 {% for state in statuses %}
+                    {# A dashed « Excusé »: the family excused the animé and nobody
+                       has pointed them yet — counted as excused, though no one
+                       on the staff pressed it (#1713 mockup). #}
+                    {% set unchosen = family_counts and state.value == 'excused' ? ghost_classes : 'btn-outline-secondary' %}
                     <button type="button"
-                            class="btn tap-target presence-state {{ status.value == state.value ? 'btn-' ~ state.tone : 'btn-outline-secondary' }}"
+                            class="btn tap-target presence-state {{ status.value == state.value ? 'btn-' ~ state.tone : unchosen }}"
                             data-status="{{ state.value }}" data-tone="{{ state.tone }}"
                             aria-pressed="{{ status.value == state.value ? 'true' : 'false' }}"
                             title="{{ state.label }}"
@@ -59,6 +80,34 @@
                 {% endfor %}
             </div>
         </div>
+
+        {# Both lines exist on every row, for the same reason as the badge:
+           the script shows them from what the server answers. #}
+        {% set excuse_by = family_excused ? [family.excusedByName, family.note.excusedAt|datetime_fr]|filter(v => v) : [] %}
+        <p class="small text-body-secondary mb-0 mt-2 presence-family-counted{{ family_counts ? '' : ' d-none' }}">
+            Compté « Excusé » tant que personne ne le pointe.
+        </p>
+        <p class="small text-body-secondary mb-0 mt-2 presence-family-overridden
+            {{- family_excused and status.value in ['present', 'absent'] ? '' : ' d-none' }}">
+            La famille l'avait excusé{% if excuse_by is not empty %} ({{ excuse_by|join(', ') }}){% endif %} ;
+            le pointage du staff l'emporte.
+        </p>
+
+        {% if family is not null and family.note.comment is not null %}
+            {# The family's word: written by the family, read by the
+               section's staff. Kept apart from the staff's comment, which
+               the family never sees (#1713, D3). #}
+            <div class="mt-2 p-2 rounded bg-info-subtle small presence-family-word">
+                <span class="d-block fw-semibold text-info-emphasis">Mot de la famille</span>
+                <span class="d-block text-break presence-family-word-text">{{ family.note.comment|nl2br }}</span>
+                {% if family.commentByName or family.note.commentAt %}
+                    <span class="d-block text-body-secondary">
+                        Écrit{% if family.commentByName %} par {{ family.commentByName }}{% endif %}
+                        {%- if family.note.commentAt %} le {{ family.note.commentAt|datetime_fr }}{% endif %}.
+                    </span>
+                {% endif %}
+            </div>
+        {% endif %}
 
         <div class="mt-2 presence-comment-panel{{ comment ? '' : ' d-none' }}">
             {% include 'partials/form_field.html.twig' with {

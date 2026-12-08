@@ -8,6 +8,7 @@ discovery: 1
 question: Comment pointer les animés au début d'une réunion ?
 question: Comment retrouver ceux que je n'ai pas encore pointés ?
 question: Est-ce que les parents voient ce que j'écris sur un animé ?
+question: Que veut dire « Excusé par la famille » sur une ligne ?
 paths: /chefs/presences/feuille/*
 related: presences-registre
 ---
@@ -19,53 +20,59 @@ chacun ce jour-là. Elle se remplit debout, au début de la réunion.
 
 « Présent » pour qui est là. « Excusé » pour une absence annoncée.
 « Absent » pour une absence sans nouvelles. « Non renseigné » tant que
-personne n'a tranché : c'est l'état de départ de tout le monde, et c'est
-aussi celui qu'on remet pour annuler une erreur.
+personne n'a tranché, ou pour annuler une erreur.
 
 **L'enregistrement est automatique** : chaque appui part vers le serveur
-tout de suite, il n'y a rien à valider en fin de liste. La contrepartie
-est écrite en tête de page : sans réseau, rien n'est conservé. Vérifiez
-votre connexion avant de commencer plutôt qu'après vingt-cinq noms.
+tout de suite. La contrepartie est écrite en tête de page : sans réseau,
+rien n'est conservé. Vérifiez votre connexion avant de commencer.
 
-Un animé « Excusé » compte comme absent dans les statistiques. C'est le
-commentaire à côté qui dit que l'absence était annoncée.
+Un animé « Excusé » compte comme absent dans les statistiques.
 
 ## Les compteurs servent à filtrer
 
 Les quatre cases du haut se mettent à jour à chaque appui, et un appui
-dessus n'affiche plus que les animés dans cet état. C'est la manière de
-finir un appel : touchez « Non renseigné » et il ne reste que ceux dont
-personne ne s'est occupé.
+dessus n'affiche plus que les animés dans cet état : touchez « Non
+renseigné » et il ne reste que ceux dont personne ne s'est occupé.
 
 Un animé qui change d'état pendant qu'un filtre est actif **sort de la
-liste**. C'est voulu — la liste se vide à mesure qu'on la traite — et la
-barre sous les compteurs ramène tout le monde d'un clic.
+liste** : c'est voulu, et la barre sous les compteurs ramène tout le monde.
+
+## Ce que la famille a signalé
+
+Depuis sa page Absences, une famille peut excuser son enfant et
+laisser un mot au staff. L'animé porte alors le badge
+« Excusé par la famille », et le bouton « Excusé » est dessiné en
+pointillé : il compte comme excusé tant que personne ne le pointe.
+
+**Votre pointage l'emporte toujours**, sans effacer l'excuse : si l'animé
+vient quand même, touchez « Présent », et la ligne rappelle qui l'avait
+excusé et quand. Si la famille retire son excuse, une ligne que vous
+n'avez pas pointée redevient « Non renseigné » ; votre pointage reste.
+
+Le mot de la famille s'affiche dans un cadre à part, avec son auteur et
+sa date. Seul le staff de la section le lit.
 
 ## Ce qu'on écrit à côté d'un nom
 
-Le commentaire sert à ce qu'on veut retenir jusqu'au coup de téléphone
-suivant : *prévenu jeudi*, *rendez-vous médical*. Il est chiffré dans la
-base, visible du staff de la section et du Staff d'Unité, et de personne
-d'autre. Il s'enregistre tout seul lui aussi.
+Le commentaire du staff sert à ce qu'on veut retenir : *prévenu jeudi*,
+*rendez-vous médical*. Il est chiffré, visible du staff de la section et
+du Staff d'Unité, et de personne d'autre. Il s'enregistre tout seul.
 
-> Une famille ne voit jamais ces commentaires, ni sur la page de l'animé,
-> ni ailleurs. Écrivez ce qui aide l'équipe, pas ce que vous ne diriez pas
-> à voix haute.
+> Une famille ne voit jamais ces commentaires, ni ailleurs sur le site.
+> Écrivez ce qui aide l'équipe, pas ce que vous ne diriez pas à voix haute.
 
 ## Le lien dans votre agenda
 
 Si vous êtes abonné à votre agenda personnel du site, chaque évènement de
 votre section y porte une ligne « Prendre les présences » avec un lien
-court vers la feuille du jour. Vous n'avez donc rien à chercher le samedi
-après-midi.
+court vers la feuille du jour.
 
-Ce lien n'apparaît que dans **votre** agenda, et il est recalculé à chaque
-synchronisation : si vous quittez la section, il disparaît tout seul. Il
-ne protège rien par lui-même — c'est la page qui refuse quelqu'un qui
-n'anime pas la section — mais ne le faites pas circuler pour autant.
+Ce lien n'apparaît que dans **votre** agenda, et disparaît si vous quittez
+la section. Il ne protège rien par lui-même — c'est la page qui refuse
+quelqu'un qui n'anime pas la section — mais ne le faites pas circuler.
 
 ## L'année scoute affichée
 
 La feuille propose les animés de la section pour l'année scoute que vous
-voyez ailleurs sur le site. Ce qui a déjà été pointé ne bouge pas : une
-présence reste attachée à l'animé et survit au passage de septembre.
+voyez ailleurs sur le site. Une présence déjà pointée reste attachée à
+l'animé et survit au passage de septembre.

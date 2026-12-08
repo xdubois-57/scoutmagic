@@ -79,6 +79,8 @@
                         member_id: profile.memberId,
                         endpoint: '/chefs/presences/feuille/' ~ entry.eventId ~ '/enregistrer',
                         status: entry.status,
+                        effective: entry.effectiveStatus,
+                        family: entry.family,
                         statuses: statuses,
                         comment: entry.comment,
                         subject: entry.startDate|date_fr ~ ' — ' ~ entry.title,
@@ -110,8 +112,9 @@
        de retour du site (design.md §7.3), et la route déclare « Présences »
        comme ancêtre. #}
     <p class="small text-body-secondary">
-        Cette page n'est jamais visible par la famille — pas plus que les commentaires qu'elle porte.
-        Elle sert à préparer une conversation, pas à la remplacer.
+        Cette page n'est jamais visible par la famille — pas plus que les commentaires du staff qu'elle porte.
+        Le mot de la famille y est repris tel qu'elle l'a écrit. La page sert à préparer une conversation,
+        pas à la remplacer.
     </p>
 {% endblock %}
 

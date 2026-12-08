@@ -196,6 +196,39 @@ class PresenceRepositoryTest extends TestCase
         $this->assertSame([], $counts[12]);
     }
 
+    public function testTheCountsTakeTheFamilysExcuseIntoAccount(): void
+    {
+        // #1713, D4: the staff's pointing wins; a family excuse fills in
+        // only where the staff left « non renseigné », with or without a
+        // staff row (a comment-only row stays 'unset' in the table).
+        $notes = new \Modules\Presences\Repository\FamilyNoteRepository($this->pdo, $this->encryption);
+        $this->repository->saveStatus(10, $this->memberA, PresenceStatus::PRESENT, null);
+        $notes->saveExcused(10, $this->memberA, true, null);
+        $notes->saveExcused(10, $this->memberB, true, null);
+        $this->repository->saveComment(11, $this->memberA, 'Prévenu jeudi.', null);
+        $notes->saveExcused(11, $this->memberA, true, null);
+        $notes->saveExcused(12, $this->memberB, true, null);
+        $notes->saveExcused(12, $this->memberB, false, null);
+        $notes->saveComment(12, $this->memberA, 'Arrivera tard.', null);
+
+        $counts = $this->repository->countByStatusForEvents([10, 11, 12]);
+
+        $this->assertSame(['excused' => 1, 'present' => 1], self::sorted($counts[10]));
+        $this->assertSame(['excused' => 1], $counts[11]);
+        $this->assertSame([], $counts[12], 'a withdrawn excuse and a word alone count nowhere');
+    }
+
+    /**
+     * @param array<string, int> $counts
+     * @return array<string, int>
+     */
+    private static function sorted(array $counts): array
+    {
+        ksort($counts);
+
+        return $counts;
+    }
+
     public function testAnEmptyIdListAsksTheDatabaseNothing(): void
     {
         $this->assertSame([], $this->repository->findByEvents([]));
