@@ -14,16 +14,36 @@
 -- whole value of the module is that a staff in 2035 can read what a staff
 -- in 2026 thought of a field in Vielsalm. Archiving hides it instead.
 --
--- Every column here is in CLEAR but the street address. A place is not a
--- natural person: its name, postal code and city identify a plot of land
--- and are what the search runs on in SQL. The street address is another
--- matter — a camp site is often a farm or a family's garden, and then it
--- is somebody's home — so it is a BLOB (address_encrypted below). The
--- people attached to a place — its owner, its caretaker — are
--- camp_contacts, and every one of their fields is a BLOB.
+-- Every column here is in CLEAR but the name and the street address. A
+-- place is not a natural person: its postal code and city identify a plot
+-- of land and are what the search runs on in SQL. The street address and
+-- the name are another matter — a camp site is often a farm or a family's
+-- garden, its address is then somebody's home and its name, as often as
+-- not, that family's name (« Ferme Dupont ») — so both are BLOBs
+-- (name_encrypted, address_encrypted below). The people attached to a
+-- place — its owner, its caretaker — are camp_contacts, and every one of
+-- their fields is a BLOB.
 CREATE TABLE IF NOT EXISTS camp_places (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    name VARCHAR(150) NOT NULL,
+
+    -- The place's name, encrypted under the context `camp_places.name` and
+    -- decrypted only in Repository\PlaceRepository, which matches it for
+    -- the search and sorts the lists by it once decrypted (a unit has tens
+    -- of places). No blind index: nothing looks a place up by its exact
+    -- name — the duplicate detection compares names in PHP. Nullable for
+    -- the carry-over below; every write sets it.
+    name_encrypted BLOB NULL,
+
+    -- LEGACY, and nullable on purpose: the clear name, as it was stored
+    -- before name_encrypted existed. Nothing writes it but NULL, and
+    -- PlaceRepository encrypts and empties what an upgraded installation
+    -- still holds there. It stays DECLARED, unlike the retired `address`,
+    -- because it was NOT NULL without a default: left undeclared, an
+    -- upgraded database would keep that constraint and refuse every new
+    -- place. Declared nullable, the migration relaxes it. Its drop, with
+    -- this declaration and the index below, comes in a later release, once
+    -- every installation has carried its values over.
+    name VARCHAR(150) NULL,
 
     -- All nullable: many camp sites are a field on a farm with no usable
     -- address at all, only a point on a map. A module that demanded an
@@ -84,6 +104,10 @@ CREATE TABLE IF NOT EXISTS camp_places (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
+    -- Still names the retired `name`, which is NULL everywhere once
+    -- carried over: an index is matched by its name and never altered by
+    -- the migration, so changing its columns here would only make a fresh
+    -- install differ from an upgraded one. It goes with the column.
     INDEX idx_camp_places_archived (is_archived, name),
     INDEX idx_camp_places_geocoding (coordinates_are_manual, geocoded_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

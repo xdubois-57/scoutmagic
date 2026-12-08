@@ -400,7 +400,7 @@ Répertoire des lieux de camp. IL. Source : le staff, le courrier reçu (`camp_f
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
 | `camp_contacts` | **T** · nom, rôle, e-mail, téléphone d'un propriétaire, chiffrés + index | non appliquée | anonymisée par l'index de l'adresse, comme le bouton « Anonymiser » du module (IT-03 ; le rôle reste) |
-| `camp_places` | adresse d'un lieu — peut être le domicile d'un particulier | non appliquée | non recherchable par personne |
+| `camp_places` | nom et adresse d'un lieu, chiffrés — l'adresse peut être le domicile d'un particulier, le nom porter celui de sa famille | non appliquée | non recherchable par personne |
 | `camp_camps` | M · réservé par (`booked_by_member_id`), nom chiffré | non appliquée | anonymisée (`ON DELETE SET NULL`, `modules/camps/schema.sql:135`) ; nom chiffré à effacer par le fournisseur |
 | `camp_reviews` | M · avis | non appliquée | anonymisée (`modules/camps/schema.sql:290`) |
 | `camp_field_proposals`, `camp_documents`, `camp_links`, `entity_changes` (`camp_place`, `camp_camp`) | valeurs proposées chiffrées ; documents | non appliquée | suivent le lieu |
@@ -566,8 +566,8 @@ Rétrospectives anonymes. IL. Source : les participants.
 
 | Tables | Qui · quoi | Conservation réelle | À l'effacement |
 |---|---|---|---|
-| `retro_boards` | A · auteur ; adresse de notification à la clôture (`close_notify_email`, `modules/retro/schema.sql:68`) | non appliquée | auteur → NULL ; adresse effacée si elle est celle du sujet |
-| `retro_comments`, `retro_votes` | anonymes (empreintes de votant) | non appliquée | — |
+| `retro_boards` | A · auteur ; adresse de notification à la clôture, chiffrée + index (`close_notify_email_encrypted`) ; synthèse IA chiffrée (`ai_summary_encrypted`) | non appliquée | auteur → NULL ; adresse effacée si elle est celle du sujet |
+| `retro_comments`, `retro_votes` | anonymes (empreintes de votant) ; texte des commentaires chiffré (`body_encrypted`), il peut nommer quelqu'un | non appliquée | — |
 | `retro_rate_limits` | empreinte | 6 h, 25 h (`modules/retro/src/Task/PurgeRateLimitHandler.php:28`, `:35`) | — |
 
 ### social

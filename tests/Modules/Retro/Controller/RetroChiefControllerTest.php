@@ -436,7 +436,7 @@ class RetroChiefControllerTest extends TestCase
     public function testTheAccessSettingIsGreyedOutWithItsReasonOnceAVoteExists(): void
     {
         $id = $this->makeBoard('Camp', 'tok-locked');
-        $commentId = (new CommentRepository($this->pdo))->create($id, 'good', 'Top');
+        $commentId = (new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))->create($id, 'good', 'Top');
         (new \Modules\Retro\Repository\VoteRepository($this->pdo))->create($commentId, $id, 'h', 'b', 1);
 
         $body = (string) $this->controllerWithRealBoardService()
@@ -454,7 +454,7 @@ class RetroChiefControllerTest extends TestCase
     public function testSavingALockedBoardKeepsItsAccessMode(): void
     {
         $id = $this->makeBoard('Camp', 'tok-locked-save');
-        $commentId = (new CommentRepository($this->pdo))->create($id, 'good', 'Top');
+        $commentId = (new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))->create($id, 'good', 'Top');
         (new \Modules\Retro\Repository\VoteRepository($this->pdo))->create($commentId, $id, 'h', 'b', 1);
         $request = new Request('POST', '/retro/' . $id, [], [
             '_csrf_token' => $this->csrfToken(), 'title' => 'Camp revu', 'board_date' => '2026-07-02',
@@ -473,7 +473,7 @@ class RetroChiefControllerTest extends TestCase
     {
         $boardService = new BoardService(
             $this->boardRepository,
-            new CommentRepository($this->pdo),
+            new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))),
             $this->createStub(MemberService::class),
             $this->createStub(SectionService::class),
             new SchedulerService(new SchedulerRepository($this->pdo)),

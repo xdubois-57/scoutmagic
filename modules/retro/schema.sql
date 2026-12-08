@@ -52,7 +52,17 @@ CREATE TABLE retro_boards (
     -- Cached once at close time (Service\SummaryService) — never
     -- regenerated automatically, so it survives even if llm_connector is
     -- later disabled.
-    ai_summary TEXT NULL,
+    --
+    -- Free text drawn from the participants' comments, which name people
+    -- as often as not, so a BLOB encrypted under the context
+    -- `retro_boards.ai_summary` and decrypted only in Repository\
+    -- BoardRepository. MEDIUMBLOB because the ciphertext is 28 bytes longer
+    -- than the TEXT it replaces. It used to be a clear `ai_summary TEXT`;
+    -- that column no longer appears here, so MigrationRunner leaves it on
+    -- an upgraded database, and Repository\FreeTextCarryOver encrypts and
+    -- empties it (see drops.sql for why it is not dropped in the same
+    -- release).
+    ai_summary_encrypted MEDIUMBLOB NULL,
     -- The chief who created the board — board metadata, not a participant
     -- action, so this is explicitly allowed (unlike retro_comments/
     -- retro_votes below).
@@ -90,10 +100,22 @@ CREATE TABLE retro_comments (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     board_id INT UNSIGNED NOT NULL,
     column_key ENUM('good', 'improve', 'suggestion') NOT NULL,
-    -- Ceiling above the settable 120-200 range — retro_boards.
-    -- max_comment_length is the actual enforced limit at write time, this
-    -- is just a hard storage cap that never changes.
-    body VARCHAR(200) NOT NULL,
+    -- What the participant wrote, encrypted under the context
+    -- `retro_comments.body` and decrypted only in Repository\
+    -- CommentRepository: anonymous, but free text that names people as
+    -- often as not. No blind index — nothing searches comments. The length
+    -- limit is retro_boards.max_comment_length, enforced at write time.
+    body_encrypted BLOB NULL,
+    -- LEGACY, and nullable on purpose: the clear text, as it was stored
+    -- before body_encrypted existed. Nothing writes it any more, and
+    -- Repository\FreeTextCarryOver encrypts and empties what an upgraded
+    -- installation still holds there. It stays DECLARED, unlike the other
+    -- retired columns of this module, because it was NOT NULL without a
+    -- default: left undeclared, an upgraded database would keep that
+    -- constraint and refuse every new comment. Declared nullable, the
+    -- migration relaxes it. drops.sql removes it once every installation
+    -- has carried its values over (not in this release).
+    body VARCHAR(200) NULL,
     -- Denormalized SUM(retro_votes.weight) for this comment, kept in sync
     -- transactionally by Service\VoteService — avoids a join/aggregate on
     -- every board render and poll.

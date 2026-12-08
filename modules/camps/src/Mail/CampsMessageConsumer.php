@@ -769,14 +769,11 @@ class CampsMessageConsumer implements
             return null;
         }
 
-        $stmt = $this->pdo->prepare('SELECT name FROM camp_places WHERE id = ?');
-        $stmt->execute([$camp->placeId]);
-        $placeName = $stmt->fetchColumn();
+        // The name is encrypted: read through the repository that owns it.
+        $place = (new \Modules\Camps\Repository\PlaceRepository($this->pdo, $this->encryption))
+            ->findById($camp->placeId);
 
-        return \Modules\Camps\Service\StaySearchService::labelFor(
-            $camp,
-            is_string($placeName) ? $placeName : ''
-        );
+        return \Modules\Camps\Service\StaySearchService::labelFor($camp, $place !== null ? $place->name : '');
     }
 
     /**

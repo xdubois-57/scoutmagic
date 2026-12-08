@@ -24,7 +24,7 @@ class CommentRepositoryTest extends TestCase
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         RetroTestHelper::createTables($this->pdo);
-        $this->repository = new CommentRepository($this->pdo);
+        $this->repository = new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
 
         $boardRepository = new BoardRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $this->boardId = $boardRepository->create(
@@ -73,5 +73,93 @@ class CommentRepositoryTest extends TestCase
         $this->repository->setVotes($id, 7);
 
         $this->assertSame(7, $this->repository->findById($id)->votes);
+    }
+
+    /**
+     * A comment is free text that names people as often as not: nothing in
+     * the row may read it back without the key.
+     */
+    public function testTheTextIsNeverStoredInClear(): void
+    {
+        $id = $this->repository->create($this->boardId, 'improve', 'Merci à Zéphyrine pour le feu');
+
+        $this->assertSame('Merci à Zéphyrine pour le feu', $this->repository->findById($id)?->body);
+        $row = $this->row($id);
+        $this->assertNull($row['body']);
+        foreach ($row as $column => $value) {
+            $this->assertStringNotContainsString('Zéphyrine', (string) $value, $column);
+        }
+    }
+
+    /**
+     * An upgraded installation's clear text is encrypted and emptied on the
+     * first read, and a pass rolled back with the caller's transaction is
+     * not counted as done: the text is still read from the old column, and
+     * the next read carries it over.
+     */
+    public function testAClearTextIsReadThenCarriedOverEvenAfterARollback(): void
+    {
+        $id = $this->legacyComment('Ancien mot en clair');
+        self::resetCarryOver();
+
+        try {
+            $this->pdo->beginTransaction();
+            $this->assertSame('Ancien mot en clair', $this->repository->findById($id)?->body);
+            $this->pdo->rollBack();
+            $this->assertSame('Ancien mot en clair', $this->row($id)['body'], 'the rollback did not restore it');
+
+            $this->assertSame('Ancien mot en clair', $this->repository->findByBoardId($this->boardId)[0]->body);
+            $row = $this->row($id);
+            $this->assertNull($row['body'], 'the rolled-back carry-over was never run again');
+            $this->assertNotNull($row['body_encrypted']);
+            $this->assertSame('Ancien mot en clair', $this->repository->findById($id)?->body);
+        } finally {
+            self::resetCarryOver();
+        }
+    }
+
+    /**
+     * A clear value beside one already encrypted is stale and goes, and the
+     * encrypted one is never overwritten by it.
+     */
+    public function testAStaleClearValueBesideAnEncryptedOneIsErasedNotCarried(): void
+    {
+        $id = $this->repository->create($this->boardId, 'good', 'Texte chiffré');
+        $this->pdo->prepare('UPDATE retro_comments SET body = ? WHERE id = ?')->execute(['Texte périmé', $id]);
+        self::resetCarryOver();
+
+        try {
+            $this->assertSame('Texte chiffré', $this->repository->findById($id)?->body);
+            $this->assertNull($this->row($id)['body']);
+        } finally {
+            self::resetCarryOver();
+        }
+    }
+
+    private function legacyComment(string $text): int
+    {
+        $this->pdo->prepare('INSERT INTO retro_comments (board_id, column_key, body) VALUES (?, ?, ?)')
+            ->execute([$this->boardId, 'good', $text]);
+
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function row(int $id): array
+    {
+        $row = $this->pdo->query('SELECT * FROM retro_comments WHERE id = ' . $id)->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+
+        return $row;
+    }
+
+    private static function resetCarryOver(): void
+    {
+        (new \ReflectionProperty(\Modules\Retro\Repository\FreeTextCarryOver::class, 'carriedOver'))
+            ->setValue(null, []);
+        (new \ReflectionProperty(\Modules\Retro\Repository\FreeTextCarryOver::class, 'legacyColumnPresent'))
+            ->setValue(null, []);
     }
 }

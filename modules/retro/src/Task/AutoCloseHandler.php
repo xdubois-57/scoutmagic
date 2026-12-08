@@ -47,7 +47,7 @@ class AutoCloseHandler implements TaskHandlerInterface
 
         $pdo = $context->connection->getPdo();
         $boardRepository = new BoardRepository($pdo, $context->encryption);
-        $commentRepository = new CommentRepository($pdo);
+        $commentRepository = new CommentRepository($pdo, $context->encryption);
 
         $board = $boardRepository->findById($boardId);
         if ($board === null || !$board->isOpen()) {

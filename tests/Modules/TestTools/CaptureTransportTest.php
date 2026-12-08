@@ -803,6 +803,44 @@ class CaptureTransportTest extends TestCase
         $this->assertStringContainsString('550 5.1.1', $stored);
     }
 
+    /**
+     * An address is not all a transport's message can quote: the same
+     * redaction as the journal's masks a relay's credentials in a URL and
+     * an authorisation header, and keeps the words that diagnose.
+     */
+    public function testAFailureReasonIsStoredWithCredentialsAndTokensTakenOut(): void
+    {
+        $refusing = new class implements MailTransportInterface {
+            public function deliver(PHPMailer $mail, MailPurpose $purpose): void
+            {
+                throw new \RuntimeException(
+                    'SMTP connect() failed via smtp://relais:Secret42Relais@smtp.example.be:587 '
+                    . '(Authorization: Bearer AbCdEf0123456789XyZ)'
+                );
+            }
+        };
+
+        try {
+            $this->service(transport: $this->exemptingTransport($refusing))->send(
+                to: 'destinataire@example.be',
+                subject: 'Votre lien de connexion',
+                bodyHtml: '<p>Connectez-vous</p>',
+                bodyText: 'Connectez-vous',
+                purpose: MailPurpose::MagicLink
+            );
+            $this->fail('a MailException was expected');
+        } catch (MailException) {
+            // Expected.
+        }
+
+        $stored = (string) $this->pdo->query('SELECT error_message FROM captured_emails')->fetchColumn();
+
+        $this->assertStringNotContainsString('Secret42Relais', $stored);
+        $this->assertStringNotContainsString('AbCdEf0123456789XyZ', $stored);
+        $this->assertStringContainsString('SMTP connect() failed', $stored);
+        $this->assertStringContainsString('Authorization: Bearer', $stored);
+    }
+
     private static function removeDir(string $dir): void
     {
         if (!is_dir($dir)) {

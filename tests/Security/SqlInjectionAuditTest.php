@@ -238,6 +238,17 @@ class SqlInjectionAuditTest extends TestCase
             '{$this->table}' => 'Sealed constructor: only forPosts()/forReplies() build this, each with literals.',
             '{$this->itemColumn}' => 'Same sealed constructor.',
         ],
+        // The retro carry-over of a clear free-text column: one class, two
+        // columns (a comment's text, a board's AI summary). PRIVATE
+        // constructor, and two named constructors that pass string literals
+        // (commentBody()/boardSummary()), so no caller can choose a name;
+        // every value — the ciphertext, the id, the clear text guarded — is
+        // bound.
+        'modules/retro/src/Repository/FreeTextCarryOver.php' => [
+            '{$table}' => 'Sealed constructor: only commentBody()/boardSummary() build this, each with literals.',
+            '{$legacy}' => 'Same sealed constructor: the retired clear column.',
+            '{$encrypted}' => 'Same sealed constructor: the encrypted column that replaces it.',
+        ],
         'modules/groups/src/Repository/ReportRepository.php' => [
             '{$this->table}' => 'Sealed constructor: only forPosts()/forReplies() build this, each with literals.',
             '{$this->itemColumn}' => 'Same sealed constructor.',

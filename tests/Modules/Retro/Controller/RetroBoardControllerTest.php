@@ -51,7 +51,7 @@ class RetroBoardControllerTest extends TestCase
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
 
         $this->boardRepository = new BoardRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
-        $this->commentRepository = new CommentRepository($this->pdo);
+        $this->commentRepository = new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $voteRepository = new VoteRepository($this->pdo);
         $this->rateLimitService = new RateLimitService(new RateLimitRepository($this->pdo), $encryption);
         $commentService = new CommentService($this->commentRepository, null, $this->rateLimitService);
@@ -872,9 +872,13 @@ class RetroBoardControllerTest extends TestCase
                 continue;
             }
             $rows = $this->pdo->query('SELECT * FROM ' . $table)->fetchAll(\PDO::FETCH_ASSOC);
-            $dump = json_encode($rows);
-            $this->assertStringNotContainsString('987654', (string) $dump, "$table carries the account id.");
-            $this->assertStringNotContainsString('parent987654', (string) $dump, "$table carries the account e-mail.");
+            // var_export(), not json_encode(): a comment's text is binary
+            // ciphertext now, which json_encode() refuses with a false that
+            // no assertion below would then look inside.
+            $dump = var_export($rows, true);
+            $this->assertNotSame([], $rows, "$table is empty: nothing was checked.");
+            $this->assertStringNotContainsString('987654', $dump, "$table carries the account id.");
+            $this->assertStringNotContainsString('parent987654', $dump, "$table carries the account e-mail.");
             foreach (array_keys($rows[0] ?? []) as $column) {
                 $this->assertDoesNotMatchRegularExpression(
                     '/user|account|member|email|session|ip/i',
