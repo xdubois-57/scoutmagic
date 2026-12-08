@@ -19,7 +19,10 @@ use Core\Security\EncryptionService;
  * The closing address is personal data and is encrypted too, through
  * NotifyAddressCarryOver, which also carries over the plaintext column an
  * upgraded installation still has: every method reading boards runs it
- * first.
+ * first. The AI summary of a closed board is free text drawn from the
+ * participants' comments, and it is encrypted the same way, through
+ * FreeTextCarryOver (`ai_summary_encrypted`, context
+ * `retro_boards.ai_summary`).
  */
 class BoardRepository
 {
@@ -28,11 +31,21 @@ class BoardRepository
 
     private NotifyAddressCarryOver $notifyAddress;
 
+    private FreeTextCarryOver $summary;
+
     public function __construct(
         private \PDO $pdo,
         private EncryptionService $encryption
     ) {
         $this->notifyAddress = new NotifyAddressCarryOver($pdo, $encryption);
+        $this->summary = FreeTextCarryOver::boardSummary($pdo, $encryption);
+    }
+
+    /** Both carry-overs a read of `retro_boards` relies on. */
+    private function carryOver(): void
+    {
+        $this->notifyAddress->carryOver();
+        $this->summary->carryOver();
     }
 
     public function create(
@@ -75,7 +88,7 @@ class BoardRepository
 
     public function findById(int $id): ?Board
     {
-        $this->notifyAddress->carryOver();
+        $this->carryOver();
         $stmt = $this->pdo->prepare('SELECT * FROM retro_boards WHERE id = ?');
         $stmt->execute([$id]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
@@ -85,7 +98,7 @@ class BoardRepository
 
     public function findByToken(string $token): ?Board
     {
-        $this->notifyAddress->carryOver();
+        $this->carryOver();
         $stmt = $this->pdo->prepare('SELECT * FROM retro_boards WHERE token_blind_index = ?');
         $stmt->execute([$this->encryption->blindIndex($token, self::TOKEN_BLIND_INDEX_PURPOSE)]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
@@ -106,7 +119,7 @@ class BoardRepository
      */
     public function findByCalendarEventId(int $calendarEventId): ?Board
     {
-        $this->notifyAddress->carryOver();
+        $this->carryOver();
         $stmt = $this->pdo->prepare('SELECT * FROM retro_boards WHERE calendar_event_id = ? ORDER BY id DESC LIMIT 1');
         $stmt->execute([$calendarEventId]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
@@ -119,7 +132,7 @@ class BoardRepository
      */
     public function findAllOrderedByCreated(): array
     {
-        $this->notifyAddress->carryOver();
+        $this->carryOver();
         $stmt = $this->pdo->query('SELECT * FROM retro_boards ORDER BY created_at DESC, id DESC');
 
         return array_map(fn(array $row) => $this->hydrate($row), $stmt->fetchAll(\PDO::FETCH_ASSOC));
@@ -135,7 +148,7 @@ class BoardRepository
      */
     public function findUnarchivedOrderedByCreated(): array
     {
-        $this->notifyAddress->carryOver();
+        $this->carryOver();
         $stmt = $this->pdo->prepare("SELECT * FROM retro_boards WHERE status <> 'archived' ORDER BY created_at DESC, "
             . "id DESC");
         $stmt->execute();
@@ -151,7 +164,7 @@ class BoardRepository
      */
     public function findRecentArchived(int $limit): array
     {
-        $this->notifyAddress->carryOver();
+        $this->carryOver();
         $stmt = $this->pdo->prepare("SELECT * FROM retro_boards WHERE status = 'archived' ORDER BY created_at DESC, "
             . "id DESC LIMIT ?");
         $stmt->bindValue(1, $limit, \PDO::PARAM_INT);
@@ -176,7 +189,7 @@ class BoardRepository
      */
     public function findOpen(): array
     {
-        $this->notifyAddress->carryOver();
+        $this->carryOver();
         $stmt = $this->pdo->query("SELECT * FROM retro_boards WHERE status = 'open' ORDER BY created_at DESC");
 
         return array_map(fn(array $row) => $this->hydrate($row), $stmt->fetchAll(\PDO::FETCH_ASSOC));
@@ -275,10 +288,20 @@ class BoardRepository
         ]);
     }
 
+    /**
+     * The retired plaintext `ai_summary` is emptied in the same statement
+     * while it exists (FreeTextCarryOver::write()).
+     */
     public function setAiSummary(int $id, string $summary): void
     {
-        $stmt = $this->pdo->prepare('UPDATE retro_boards SET ai_summary = ? WHERE id = ?');
-        $stmt->execute([$summary, $id]);
+        $values = [$this->summary->seal($summary), $id];
+        $this->summary->write(function (bool $emptyTheRetiredColumn) use ($values): void {
+            $this->pdo->prepare(
+                'UPDATE retro_boards SET ai_summary_encrypted = ?'
+                . ($emptyTheRetiredColumn ? ', ai_summary = NULL' : '')
+                . ' WHERE id = ?'
+            )->execute($values);
+        });
     }
 
     /**
@@ -301,7 +324,7 @@ class BoardRepository
             maxCommentLength: (int) $row['max_comment_length'],
             autoCloseDelay: (string) $row['auto_close_delay'],
             autoCloseAt: $row['auto_close_at'] !== null ? (string) $row['auto_close_at'] : null,
-            aiSummary: $row['ai_summary'] !== null ? (string) $row['ai_summary'] : null,
+            aiSummary: $this->summary->valueOf($row),
             createdBy: $row['created_by'] !== null ? (int) $row['created_by'] : null,
             closeNotifyEnabled: (bool) $row['close_notify_enabled'],
             closeNotifyEmail: $this->notifyAddress->addressOf($row),

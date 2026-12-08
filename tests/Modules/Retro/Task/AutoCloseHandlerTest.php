@@ -194,7 +194,7 @@ class AutoCloseHandlerTest extends TestCase
     public function testAProviderThatRefusesTheSummaryStillClosesTheBoard(): void
     {
         $boardId = $this->createOpenBoard(false);
-        (new CommentRepository($this->pdo))->create($boardId, 'good', 'Super ambiance !');
+        (new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))->create($boardId, 'good', 'Super ambiance !');
         $modules = $this->createStub(\Core\Module\ModuleManager::class);
         $modules->method('getEnabledModuleIds')->willReturn(['llm_connector']);
         $capabilities = new \Core\Scheduler\TaskCapabilities($modules);

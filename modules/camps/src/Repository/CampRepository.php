@@ -92,7 +92,7 @@ class CampRepository
     public function findAllWithPlaceName(): array
     {
         $stmt = $this->pdo->query(
-            'SELECT c.*, p.name AS place_name
+            'SELECT c.*, p.name_encrypted AS place_name_encrypted, p.name AS place_name
                FROM camp_camps c
                JOIN camp_places p ON p.id = c.place_id
               WHERE p.is_archived = 0
@@ -106,7 +106,13 @@ class CampRepository
         foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
             $rows[] = [
                 'camp' => $this->hydrate($row, []),
-                'place_name' => (string) $row['place_name'],
+                // Encrypted (PlaceRepository::nameFrom() reads it, or what
+                // the retired clear column still holds).
+                'place_name' => PlaceRepository::nameFrom(
+                    $this->encryption,
+                    $row['place_name_encrypted'] ?? null,
+                    $row['place_name'] ?? null
+                ),
             ];
         }
 

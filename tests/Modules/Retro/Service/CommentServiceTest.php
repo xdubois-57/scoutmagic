@@ -41,7 +41,7 @@ class CommentServiceTest extends TestCase
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
 
         $this->boardRepository = new BoardRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
-        $commentRepository = new CommentRepository($this->pdo);
+        $commentRepository = new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $this->rateLimitService = new RateLimitService(new RateLimitRepository($this->pdo), $encryption);
         $this->service = new CommentService($commentRepository, null, $this->rateLimitService);
     }
@@ -171,7 +171,7 @@ class CommentServiceTest extends TestCase
     {
         $moderationService = $this->flaggedModerationService();
         $moderationService->expects($this->never())->method('moderate');
-        $commentRepository = new CommentRepository($this->pdo);
+        $commentRepository = new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $service = new CommentService($commentRepository, $moderationService, $this->rateLimitService);
         $board = $this->createBoard();
         $hash = $this->rateLimitService->identifierHash(null, 'cookie', 'session2');
@@ -184,7 +184,7 @@ class CommentServiceTest extends TestCase
     public function testWarningModeWithoutAcceptanceThrowsAndCarriesTheSuggestion(): void
     {
         $moderationService = $this->flaggedModerationService();
-        $commentRepository = new CommentRepository($this->pdo);
+        $commentRepository = new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $service = new CommentService($commentRepository, $moderationService, $this->rateLimitService);
         $board = $this->createBoard();
         $hash = $this->rateLimitService->identifierHash(null, 'cookie', 'session2');
@@ -202,7 +202,7 @@ class CommentServiceTest extends TestCase
     {
         $moderationService = $this->flaggedModerationService();
         $moderationService->expects($this->never())->method('moderate');
-        $commentRepository = new CommentRepository($this->pdo);
+        $commentRepository = new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $service = new CommentService($commentRepository, $moderationService, $this->rateLimitService);
         $board = $this->createBoard();
         $hash = $this->rateLimitService->identifierHash(null, 'cookie', 'session2');
@@ -215,7 +215,7 @@ class CommentServiceTest extends TestCase
     public function testEnforcedModeAlwaysThrowsRegardlessOfAcceptedWarning(): void
     {
         $moderationService = $this->flaggedModerationService();
-        $commentRepository = new CommentRepository($this->pdo);
+        $commentRepository = new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $service = new CommentService($commentRepository, $moderationService, $this->rateLimitService);
         $board = $this->createBoard();
         $hash = $this->rateLimitService->identifierHash(null, 'cookie', 'session2');
@@ -246,7 +246,7 @@ class CommentServiceTest extends TestCase
         $moderationService = $this->createMock(ModerationService::class);
         $moderationService->method('isAvailable')->willReturn(true);
         $moderationService->expects($this->never())->method('moderate');
-        $service = new CommentService(new CommentRepository($this->pdo), $moderationService, $this->rateLimitService);
+        $service = new CommentService(new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))), $moderationService, $this->rateLimitService);
         $board = $this->createBoard();
         $this->spendBoardAiBudget($board);
         // A visitor the per-address limit has never seen.
@@ -266,7 +266,7 @@ class CommentServiceTest extends TestCase
         $moderationService = $this->createMock(ModerationService::class);
         $moderationService->method('isAvailable')->willReturn(true);
         $moderationService->method('moderate')->willReturn(['flagged' => false, 'reason' => null, 'suggestion' => null]);
-        $service = new CommentService(new CommentRepository($this->pdo), $moderationService, $this->rateLimitService);
+        $service = new CommentService(new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))), $moderationService, $this->rateLimitService);
         $board = $this->createBoard();
 
         $service->postComment($board, 'good', 'Some text', $this->rateLimitService->identifierHash('192.0.2.1', null, 's'), 'enforced');
@@ -287,7 +287,7 @@ class CommentServiceTest extends TestCase
         $moderationService->method('isAvailable')->willReturn(true);
         $moderationService->expects($this->once())->method('moderate')
             ->willReturn(['flagged' => false, 'reason' => null, 'suggestion' => null]);
-        $service = new CommentService(new CommentRepository($this->pdo), $moderationService, $this->rateLimitService);
+        $service = new CommentService(new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))), $moderationService, $this->rateLimitService);
         $board = $this->createBoard();
         $this->spendBoardAiBudget($board, RateLimitService::BOARD_AI_SHORTEN);
 
@@ -308,7 +308,7 @@ class CommentServiceTest extends TestCase
         $moderationService->method('isAvailable')->willReturn(true);
         $moderationService->expects($this->once())->method('moderate')
             ->willReturn(['flagged' => false, 'reason' => null, 'suggestion' => null]);
-        $service = new CommentService(new CommentRepository($this->pdo), $moderationService, $this->rateLimitService);
+        $service = new CommentService(new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))), $moderationService, $this->rateLimitService);
         $board = $this->createBoard(['accessMode' => 'identified']);
         $this->spendBoardAiBudget($board);
 
@@ -353,7 +353,7 @@ class CommentServiceTest extends TestCase
     {
         $board = $this->createBoard();
         $hash = $this->rateLimitService->identifierHash(null, 'cookie', 'session');
-        $commentRepository = new CommentRepository($this->pdo);
+        $commentRepository = new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $low = $this->service->postComment($board, 'good', 'Low', $hash);
         $high = $this->service->postComment($board, 'good', 'High', $hash);
         $commentRepository->setVotes($low->id, 1);

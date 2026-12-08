@@ -32,7 +32,7 @@ class VoteRepositoryTest extends TestCase
         $this->boardId = $boardRepository->create(
             'Board', '2026-07-01', null, 'tok', null, 'public', 'budget', 5, true, 140, '7d', null, null
         );
-        $commentRepository = new CommentRepository($this->pdo);
+        $commentRepository = new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $this->commentId = $commentRepository->create($this->boardId, 'good', 'Text');
     }
 
@@ -82,7 +82,7 @@ class VoteRepositoryTest extends TestCase
 
     public function testSumWeightForVoterOnBoardSumsAcrossDifferentComments(): void
     {
-        $commentRepository = new CommentRepository($this->pdo);
+        $commentRepository = new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $otherCommentId = $commentRepository->create($this->boardId, 'improve', 'Other');
 
         // Same voter_board_hash (same voter, same board) but two DIFFERENT

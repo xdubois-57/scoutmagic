@@ -9,9 +9,11 @@ declare(strict_types=1);
 namespace Modules\Camps\Repository;
 
 /**
- * A camp site (schema.sql: camp_places). Every field is in clear — a
- * place is a plot of land, not a natural person; the people attached to
- * it are camp_contacts, and those are encrypted.
+ * A camp site (schema.sql: camp_places). A place is a plot of land, not a
+ * natural person, but its name and its street address can be a family's
+ * and its home: those two are encrypted at rest (PlaceRepository), the
+ * rest is in clear. The people attached to it are camp_contacts, and those
+ * are encrypted.
  */
 class Place
 {

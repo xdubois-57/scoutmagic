@@ -26,3 +26,12 @@ ALTER TABLE retro_boards DROP COLUMN link_visibility;
 -- Dropping the column in the same release would race that carry-over and
 -- lose every address a unit had set; once every installation has carried
 -- its values over, the drop can come here.
+
+-- NOT here either, for the same reason: `retro_boards.ai_summary` and
+-- `retro_comments.body`, the AI summary and a comment's text in clear.
+-- They are now `ai_summary_encrypted` and `body_encrypted`, and
+-- Repository\FreeTextCarryOver carries each value over on the first read
+-- and empties it. `body` is even still declared, nullable, in schema.sql:
+-- it was NOT NULL, and an undeclared NOT NULL column would refuse every new
+-- comment. Its drop and the removal of its declaration go together, in a
+-- later release.

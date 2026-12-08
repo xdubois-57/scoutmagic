@@ -42,7 +42,7 @@ final class CampsProcessingDeclarations implements ProcessingDeclarationProvider
                 [DataSubjectCategory::ThirdParty, DataSubjectCategory::Staff],
                 [
                     'Nom, rôle, adresse e-mail et téléphone des contacts d\'un lieu (propriétaire, gestionnaire)',
-                    'Adresse d\'un lieu, qui peut être le domicile d\'un particulier',
+                    'Nom et adresse d\'un lieu, qui peuvent désigner le domicile et la famille d\'un particulier',
                     'Animateur qui a réservé un séjour',
                     'Avis laissé sur un séjour et son auteur',
                     'Historique des changements d\'un séjour',

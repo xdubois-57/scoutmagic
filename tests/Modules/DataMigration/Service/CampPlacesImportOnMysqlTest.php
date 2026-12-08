@@ -185,7 +185,12 @@ final class CampPlacesImportOnMysqlTest extends TestCase
     public function testAnImportedPlaceThatWasEditedSinceIsStillNotRecreated(): void
     {
         $run = $this->imported('endroits-de-camp.zip');
-        $this->pdo->exec("UPDATE camp_places SET name = 'Ferme du Bois-Haut (Hamois)' WHERE name = 'Ferme du Bois-Haut'");
+        $farm = $this->places->findById((int) $this->placesByName()['Ferme du Bois-Haut']['id']);
+        $this->assertNotNull($farm);
+        $this->places->update(
+            $farm->id, 'Ferme du Bois-Haut (Hamois)', $farm->address, $farm->postalCode, $farm->city, $farm->country,
+            $farm->websiteUrl
+        );
 
         $again = $this->drive($this->service->restart($this->importer, $run, null) ?? $this->fail('No restart.'));
         $again = $this->drive($this->service->confirm($again, []) ?? $this->fail('Not confirmed.'));
@@ -294,14 +299,18 @@ final class CampPlacesImportOnMysqlTest extends TestCase
     }
 
     /**
+     * The rows of camp_places keyed by their name, decrypted (the name is
+     * encrypted at rest), in name order.
+     *
      * @return array<string, array<string, mixed>>
      */
     private function placesByName(): array
     {
         $rows = [];
-        foreach ($this->pdo->query('SELECT * FROM camp_places ORDER BY name')->fetchAll(\PDO::FETCH_ASSOC) as $row) {
-            $rows[(string) $row['name']] = $row;
+        foreach ($this->pdo->query('SELECT * FROM camp_places')->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $rows[(string) $this->places->findById((int) $row['id'])?->name] = $row;
         }
+        ksort($rows);
 
         return $rows;
     }

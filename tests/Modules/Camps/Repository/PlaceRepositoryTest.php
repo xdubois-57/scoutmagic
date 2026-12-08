@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Camps\Repository;
 
+use Core\Privacy\PrivacyRows;
+use Core\Security\DecryptionException;
 use Core\Security\EncryptionService;
 use Modules\Camps\Repository\Camp;
 use Modules\Camps\Repository\CampRepository;
+use Modules\Camps\Repository\CampsPrivacyRepository;
 use Modules\Camps\Repository\Place;
 use Modules\Camps\Repository\PlaceRepository;
 use PHPUnit\Framework\TestCase;
@@ -73,8 +76,7 @@ class PlaceRepositoryTest extends TestCase
     public function testArchivedPlacesAreASeparateList(): void
     {
         $live = $this->places->create('Actif', null, null, null, null, null);
-        $this->places->create('Archivé', null, null, null, null, null);
-        $this->pdo->exec("UPDATE camp_places SET is_archived = 1 WHERE name = 'Archivé'");
+        $this->places->archive($this->places->create('Archivé', null, null, null, null, null), true);
 
         $this->assertSame(['Actif'], array_map(static fn(Place $p): string => $p->name, $this->places->findAllVisible()));
         $this->assertSame(['Archivé'], array_map(static fn(Place $p): string => $p->name, $this->places->findAllVisible(true)));
@@ -260,6 +262,145 @@ class PlaceRepositoryTest extends TestCase
     {
         (new \ReflectionProperty(PlaceRepository::class, 'clearAddressesCarriedOver'))->setValue(null, false);
         (new \ReflectionProperty(PlaceRepository::class, 'legacyAddressColumnPresent'))->setValue(null, null);
+        (new \ReflectionProperty(PlaceRepository::class, 'clearNamesCarriedOver'))->setValue(null, false);
+    }
+
+    /**
+     * A place's name is as often as not a family's (« Ferme Zéphyrin »):
+     * nothing in the row reads it back, on creation as after a save.
+     */
+    public function testTheNameIsStoredEncrypted(): void
+    {
+        $id = $this->places->create('Ferme Zéphyrin', null, '5360', 'Hamois', null, null);
+        $this->places->update($id, 'Chez les Quillevère', null, '5360', 'Hamois', null, null);
+
+        $this->assertSame('Chez les Quillevère', $this->places->findById($id)?->name);
+        $row = $this->pdo->query('SELECT * FROM camp_places WHERE id = ' . $id)->fetch(\PDO::FETCH_ASSOC);
+        $this->assertNull($row['name']);
+        foreach ($row as $column => $value) {
+            $this->assertStringNotContainsString('Zéphyrin', (string) $value, $column);
+            $this->assertStringNotContainsString('Quillevère', (string) $value, $column);
+        }
+    }
+
+    /**
+     * SQL can no longer sort by the name: the lists sort it once
+     * decrypted, case and accents folded as the collation did, after the
+     * most recent stay.
+     */
+    public function testTiedPlacesAndTheMapAreSortedByNameIgnoringCaseAndAccents(): void
+    {
+        $zebre = $this->places->create('Zèbre', null, null, null, null, null);
+        $ete = $this->places->create('Été', null, null, null, null, null);
+        $abri = $this->places->create('abri', null, null, null, null, null);
+        $visited = $this->places->create('Visité', null, null, null, null, null);
+        $this->stay($visited, '2025-07-19');
+        foreach ([$zebre, $ete, $abri] as $id) {
+            $this->places->setManualCoordinates($id, 50.4, 5.0);
+        }
+
+        $names = static fn(array $places): array => array_map(static fn(Place $p): string => $p->name, $places);
+
+        $this->assertSame(['Visité', 'abri', 'Été', 'Zèbre'], $names($this->places->findAllVisible()));
+        $this->assertSame(['Visité', 'Été', 'Zèbre'], $names($this->places->search('e')), 'the search sorts the same way');
+        $this->assertSame(['abri', 'Été', 'Zèbre'], $names($this->places->findMappable()));
+    }
+
+    /**
+     * Two names made of digits are compared as text, as `ORDER BY name`
+     * compared them: « 10 » before « 2 ». PHP's <=> would compare them as
+     * numbers.
+     */
+    public function testNamesMadeOfDigitsSortAsText(): void
+    {
+        foreach (['2', '10'] as $name) {
+            $id = $this->places->create($name, null, null, null, null, null);
+            $this->places->setManualCoordinates($id, 50.4, 5.0);
+            $this->stay($id, '2025-07-19');
+        }
+
+        $names = static fn(array $places): array => array_map(static fn(Place $p): string => $p->name, $places);
+
+        $this->assertSame(['10', '2'], $names($this->places->findAllVisible()));
+        $this->assertSame(['10', '2'], $names($this->places->findMappable()));
+    }
+
+    /**
+     * A name that no longer decrypts (a key rotated without it, a damaged
+     * row) reads « (illisible) » in the RGPD copy, as every other encrypted
+     * field of the copy does, rather than failing the person's whole answer;
+     * the place's own record still refuses it, so that no placeholder is
+     * ever saved over the real name.
+     */
+    public function testAnUnreadableNameDoesNotFailTheRgpdCopy(): void
+    {
+        $id = $this->places->create('Ferme Zéphyrin', null, null, null, null, null);
+        $this->stay($id, '2025-07-19');
+        $this->pdo->exec('UPDATE camp_camps SET booked_by_member_id = 7');
+        $this->pdo->prepare('UPDATE camp_places SET name_encrypted = ? WHERE id = ?')
+            ->execute(['abîmé', $id]);
+
+        $privacy = new CampsPrivacyRepository(
+            $this->pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
+        $this->assertSame([PrivacyRows::UNREADABLE], array_column($privacy->bookingsOf([7]), 'place'));
+
+        $this->expectException(DecryptionException::class);
+        $this->places->findById($id);
+    }
+
+    public function testTheNameIsFoundOnceDecryptedIgnoringCaseAndAccents(): void
+    {
+        $this->places->create('Ferme de l\'Été', null, null, null, null, null);
+
+        $this->assertCount(1, $this->places->search('FERME DE L\'ETE'));
+        $this->assertSame([], $this->places->search('_erme'), 'a LIKE wildcard is a literal in the name too');
+    }
+
+    /**
+     * An upgraded database holds the name in clear: it is read (and
+     * found) as long as it is there, a pass rolled back with the caller's
+     * transaction is not counted as done, and the next read encrypts and
+     * empties it, `updated_at` left alone.
+     */
+    public function testAClearNameOfAnUpgradedDatabaseIsReadThenCarriedOver(): void
+    {
+        $this->pdo->prepare('INSERT INTO camp_places (name, created_at, updated_at) VALUES (?, ?, ?)')
+            ->execute(['Ferme Ancienne', '2020-01-01 00:00:00', '2020-01-01 00:00:00']);
+        $id = (int) $this->pdo->lastInsertId();
+        self::resetCarryOver();
+
+        $this->pdo->beginTransaction();
+        $this->assertSame('Ferme Ancienne', $this->places->findById($id)?->name);
+        $this->pdo->rollBack();
+
+        $this->assertCount(1, $this->places->search('ancienne'));
+        $row = $this->pdo->query('SELECT name, name_encrypted, updated_at FROM camp_places WHERE id = ' . $id)
+            ->fetch(\PDO::FETCH_ASSOC);
+        $this->assertNull($row['name'], 'the rolled-back carry-over was never run again');
+        $this->assertNotNull($row['name_encrypted']);
+        $this->assertSame('2020-01-01 00:00:00', $row['updated_at']);
+        $this->assertSame('Ferme Ancienne', $this->places->findById($id)?->name);
+
+        // A stale clear name beside an encrypted one is emptied, never
+        // carried over it.
+        $this->pdo->prepare('UPDATE camp_places SET name = ? WHERE id = ?')->execute(['Ferme Périmée', $id]);
+        self::resetCarryOver();
+        $this->assertSame('Ferme Ancienne', $this->places->findById($id)?->name);
+        $this->assertNull($this->pdo->query('SELECT name FROM camp_places WHERE id = ' . $id)->fetchColumn());
+    }
+
+    /**
+     * The stays listed by place, the RGPD copy: every query that joins a
+     * place to name it decrypts the name the same way.
+     */
+    public function testAStayIsListedWithItsDecryptedPlaceName(): void
+    {
+        $id = $this->places->create('Ferme Zéphyrin', null, null, null, null, null);
+        $this->stay($id, '2025-07-19');
+
+        $this->assertSame(['Ferme Zéphyrin'], array_column($this->camps->findAllWithPlaceName(), 'place_name'));
     }
 
     public function testSearchDoesNotReachArchivedPlaces(): void

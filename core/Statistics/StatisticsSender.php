@@ -10,6 +10,7 @@ namespace Core\Statistics;
 
 use Core\Config\SettingService;
 use Core\Journal\JournalService;
+use Core\Journal\JournalTextRedaction;
 use Core\Service\DateInput;
 
 /**
@@ -506,6 +507,16 @@ class StatisticsSender
         if (!mb_check_encoding($reason, 'UTF-8')) {
             $reason = (string) mb_convert_encoding($reason, 'UTF-8', 'UTF-8');
         }
+
+        // Then through the journal's own redaction, before the cap so that
+        // a secret is never cut into an unrecognisable half. The reason is
+        // kept in `statistics_last_failure_reason`, a setting the Support
+        // page renders and the support package carries, and the journal
+        // masks the very same text under its `reason` key: a receiver's
+        // body or a transport error can quote an address, a token in a
+        // URL or a credential that is not our own secret. The HTTP status
+        // and the transport's own words stay readable.
+        $reason = JournalTextRedaction::redact($reason, 0);
 
         if (mb_strlen($reason) > self::MAX_REASON_LENGTH) {
             $reason = mb_substr($reason, 0, self::MAX_REASON_LENGTH);

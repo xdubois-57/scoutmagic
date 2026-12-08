@@ -12663,7 +12663,7 @@ if ($isEnabled('social')) {
 if ($isEnabled('retro')) {
     \Core\Debug\RequestTimeline::mark('module_retro');
     $retroBoardRepo = new \Modules\Retro\Repository\BoardRepository($pdo, $encryptionService);
-    $retroCommentRepo = new \Modules\Retro\Repository\CommentRepository($pdo);
+    $retroCommentRepo = new \Modules\Retro\Repository\CommentRepository($pdo, $encryptionService);
     $retroVoteRepo = new \Modules\Retro\Repository\VoteRepository($pdo);
     $retroRateLimitRepo = new \Modules\Retro\Repository\RateLimitRepository($pdo);
 

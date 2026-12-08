@@ -222,6 +222,60 @@ class BoardRepositoryTest extends TestCase
         $this->assertSame('- Theme one\n- Theme two', $board->aiSummary);
     }
 
+    /**
+     * The summary is drawn from the participants' comments: encrypted, and
+     * nothing in the row reads it back.
+     */
+    public function testTheAiSummaryIsNeverStoredInClear(): void
+    {
+        $id = $this->createBoard();
+
+        $this->repository->setAiSummary($id, '- Remercier Zéphyrine');
+
+        $this->assertSame('- Remercier Zéphyrine', $this->repository->findById($id)?->aiSummary);
+        $row = $this->pdo->query('SELECT * FROM retro_boards WHERE id = ' . $id)->fetch(\PDO::FETCH_ASSOC);
+        foreach ($row as $column => $value) {
+            $this->assertStringNotContainsString('Zéphyrine', (string) $value, $column);
+        }
+    }
+
+    /**
+     * An upgraded installation still has the clear `ai_summary`: it is read
+     * as long as it holds the summary, carried over on the first read, and
+     * a later summary empties it in the same statement.
+     */
+    public function testAClearSummaryIsCarriedOverAndASaveEmptiesTheRetiredColumn(): void
+    {
+        $this->pdo->exec('ALTER TABLE retro_boards ADD COLUMN ai_summary TEXT NULL');
+        $carried = $this->createBoard();
+        $saved = $this->createBoard();
+        $this->pdo->prepare('UPDATE retro_boards SET ai_summary = ? WHERE id = ?')->execute(['- Ancien', $carried]);
+        self::resetFreeTextCarryOver();
+
+        try {
+            $this->assertSame('- Ancien', $this->repository->findById($carried)?->aiSummary);
+            $row = $this->pdo->query('SELECT * FROM retro_boards WHERE id = ' . $carried)->fetch(\PDO::FETCH_ASSOC);
+            $this->assertNull($row['ai_summary']);
+            $this->assertNotNull($row['ai_summary_encrypted']);
+
+            $this->pdo->prepare('UPDATE retro_boards SET ai_summary = ? WHERE id = ?')->execute(['- Périmé', $saved]);
+            $this->repository->setAiSummary($saved, '- Nouveau');
+            $row = $this->pdo->query('SELECT * FROM retro_boards WHERE id = ' . $saved)->fetch(\PDO::FETCH_ASSOC);
+            $this->assertNull($row['ai_summary'], 'the save left the clear column behind');
+            $this->assertSame('- Nouveau', $this->repository->findById($saved)?->aiSummary);
+        } finally {
+            self::resetFreeTextCarryOver();
+        }
+    }
+
+    private static function resetFreeTextCarryOver(): void
+    {
+        (new \ReflectionProperty(\Modules\Retro\Repository\FreeTextCarryOver::class, 'carriedOver'))
+            ->setValue(null, []);
+        (new \ReflectionProperty(\Modules\Retro\Repository\FreeTextCarryOver::class, 'legacyColumnPresent'))
+            ->setValue(null, []);
+    }
+
     public function testResultsRevealedWhenVotesVisible(): void
     {
         $id = $this->createBoard(['votesVisible' => true]);

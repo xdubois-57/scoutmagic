@@ -68,7 +68,7 @@ class BoardServiceTest extends TestCase
         ?MailService $mailService = null
     ): BoardService {
         return new BoardService(
-            $this->boardRepository, new CommentRepository($this->pdo), $this->memberService, $this->sectionService,
+            $this->boardRepository, new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))), $this->memberService, $this->sectionService,
             $this->schedulerService, $this->journalService, $mailService ?? $this->createStub(MailService::class),
             EmailTemplateRendererFactory::shippedOnlyForModule($this->twig, 'retro'), 'Test Unit', 'https://example.test',
             $shortUrlService, $calendarEventLookup, $summaryService
@@ -314,7 +314,7 @@ class BoardServiceTest extends TestCase
 
     public function testCloseSendsTheNotificationEmailWhenEnabledAndAddressPresent(): void
     {
-        $commentRepository = new CommentRepository($this->pdo);
+        $commentRepository = new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));
         $mailService = $this->createMock(MailService::class);
         $mailService->expects($this->once())->method('send')->with(
             'chief@example.com',
@@ -720,7 +720,7 @@ class BoardServiceTest extends TestCase
         $board = $service->create('Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3);
         $this->assertFalse($service->isAccessModeLocked($board));
 
-        $commentId = (new \Modules\Retro\Repository\CommentRepository($this->pdo))->create($board->id, 'good', 'Top');
+        $commentId = (new \Modules\Retro\Repository\CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32))))->create($board->id, 'good', 'Top');
         (new \Modules\Retro\Repository\VoteRepository($this->pdo))->create($commentId, $board->id, 'h1', 'b1', 1);
         $this->assertTrue($service->isAccessModeLocked($board));
 
