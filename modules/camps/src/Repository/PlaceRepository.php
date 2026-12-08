@@ -134,7 +134,11 @@ class PlaceRepository
                 return $a['last_stay'] === null ? 1 : -1;
             }
 
-            return [$b['last_stay'], $a['name'], $a['place']->id] <=> [$a['last_stay'], $b['name'], $b['place']->id];
+            // strcmp(), not <=>: PHP compares two numeric strings as
+            // numbers, and « 10 » must sort before « 2 » as it did in SQL.
+            return strcmp((string) $b['last_stay'], (string) $a['last_stay'])
+                ?: strcmp($a['name'], $b['name'])
+                ?: $a['place']->id <=> $b['place']->id;
         });
 
         return array_column($entries, 'place');
@@ -146,8 +150,10 @@ class PlaceRepository
      */
     private static function byName(array $places): array
     {
-        usort($places, static fn(Place $a, Place $b): int => [self::foldForSearch($a->name), $a->id]
-            <=> [self::foldForSearch($b->name), $b->id]);
+        usort($places, static fn(Place $a, Place $b): int => strcmp(
+            self::foldForSearch($a->name),
+            self::foldForSearch($b->name)
+        ) ?: $a->id <=> $b->id);
 
         return $places;
     }
@@ -389,7 +395,8 @@ class PlaceRepository
 
         try {
             $rows = $this->pdo->query(
-                'SELECT id, name FROM camp_places WHERE name IS NOT NULL AND name <> \'\''
+                'SELECT id, name, name_encrypted IS NOT NULL AS stale
+                   FROM camp_places WHERE name IS NOT NULL AND name <> \'\''
             );
             if ($rows === false) {
                 return;
@@ -410,17 +417,26 @@ class PlaceRepository
                   WHERE id = ? AND name = ? AND name_encrypted IS NULL'
             );
 
+            // A clear name beside one a save already encrypted is stale:
+            // it goes too, so that no name stays in clear on disk — by id,
+            // as the SELECT found it, so that a pass with nothing left to do
+            // is that one SELECT and writes, and locks, nothing — the flag
+            // lives in the process, so every request makes that pass, and an
+            // UPDATE over the whole table would lock every place each time.
+            $erase = $this->pdo->prepare(
+                'UPDATE camp_places SET name = NULL, updated_at = updated_at
+                  WHERE id = ? AND name_encrypted IS NOT NULL'
+            );
+
             foreach ($legacy as $row) {
+                if ((bool) $row['stale']) {
+                    $erase->execute([(int) $row['id']]);
+
+                    continue;
+                }
                 $clear = (string) $row['name'];
                 $write->execute([$this->encryptName($clear), (int) $row['id'], $clear]);
             }
-
-            // A clear name beside one a save already encrypted is stale:
-            // it goes too, so that no name stays in clear on disk.
-            $this->pdo->exec(
-                'UPDATE camp_places SET name = NULL, updated_at = updated_at
-                  WHERE name IS NOT NULL AND name_encrypted IS NOT NULL'
-            );
         } catch (\PDOException) {
             return;
         }

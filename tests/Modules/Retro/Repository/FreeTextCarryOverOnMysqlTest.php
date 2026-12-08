@@ -180,6 +180,38 @@ final class FreeTextCarryOverOnMysqlTest extends TestCase
         $this->assertSame('- Encore', $this->boards->findById($board)?->aiSummary);
     }
 
+    /**
+     * The flag lives in the process, so every request makes a pass: once
+     * the comments are done it is one SELECT, and no UPDATE — an UPDATE
+     * over the whole table would lock every comment on every request,
+     * beside the participants posting theirs. A stale clear text still
+     * goes, by its id.
+     */
+    public function testAPassWithNothingLeftToDoWritesNothing(): void
+    {
+        $board = $this->createBoard();
+        $comment = $this->comments->create($board, 'good', 'Bravo');
+        $this->comments->findByBoardId($board);
+        self::resetCarryOver();
+
+        $before = $this->updatesRun();
+        $this->comments->findByBoardId($board);
+        $this->assertSame(0, $this->updatesRun() - $before, 'a pass with nothing to do ran an UPDATE');
+
+        $this->pdo->prepare('UPDATE retro_comments SET body = ? WHERE id = ?')->execute(['Périmé', $comment]);
+        self::resetCarryOver();
+        $this->assertSame('Bravo', $this->comments->findById($comment)?->body);
+        $this->assertNull($this->row('retro_comments', $comment)['body'], 'a stale clear text stayed on disk');
+    }
+
+    /** UPDATE statements this session has run (MySQL and MariaDB alike). */
+    private function updatesRun(): int
+    {
+        $row = $this->pdo->query("SHOW SESSION STATUS LIKE 'Com_update'")->fetch(\PDO::FETCH_NUM);
+
+        return (int) ($row[1] ?? 0);
+    }
+
     private function createBoard(): int
     {
         return $this->boards->create(

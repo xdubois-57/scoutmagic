@@ -138,6 +138,36 @@ final class PlaceNameCarryOverOnMysqlTest extends TestCase
         $this->assertNull($this->row($id)['name']);
     }
 
+    /**
+     * The flag lives in the process, so every request makes a pass: once
+     * the names are done it is one SELECT, and no UPDATE — an UPDATE over
+     * the whole table would lock every place on every request. A stale
+     * clear name still goes, by its id.
+     */
+    public function testAPassWithNothingLeftToDoWritesNothing(): void
+    {
+        $id = $this->places->create('Le pré', null, null, null, null, null);
+        $this->places->findAllVisible();
+        self::resetCarryOver();
+
+        $before = $this->updatesRun();
+        $this->places->findAllVisible();
+        $this->assertSame(0, $this->updatesRun() - $before, 'a pass with nothing to do ran an UPDATE');
+
+        $this->pdo->prepare('UPDATE camp_places SET name = ? WHERE id = ?')->execute(['Ancien nom', $id]);
+        self::resetCarryOver();
+        $this->assertSame('Le pré', $this->places->findById($id)?->name);
+        $this->assertNull($this->row($id)['name'], 'a stale clear name stayed on disk');
+    }
+
+    /** UPDATE statements this session has run (MySQL and MariaDB alike). */
+    private function updatesRun(): int
+    {
+        $row = $this->pdo->query("SHOW SESSION STATUS LIKE 'Com_update'")->fetch(\PDO::FETCH_NUM);
+
+        return (int) ($row[1] ?? 0);
+    }
+
     private function migrate(): \Core\Database\MigrationResult
     {
         $connection = $this->productionEngineSchemaConnection();

@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Modules\Camps\Repository;
 
+use Core\Privacy\PrivacyRows;
+use Core\Security\DecryptionException;
 use Core\Security\EncryptionService;
 use Modules\Camps\Repository\Camp;
 use Modules\Camps\Repository\CampRepository;
+use Modules\Camps\Repository\CampsPrivacyRepository;
 use Modules\Camps\Repository\Place;
 use Modules\Camps\Repository\PlaceRepository;
 use PHPUnit\Framework\TestCase;
@@ -301,6 +304,50 @@ class PlaceRepositoryTest extends TestCase
         $this->assertSame(['Visité', 'abri', 'Été', 'Zèbre'], $names($this->places->findAllVisible()));
         $this->assertSame(['Visité', 'Été', 'Zèbre'], $names($this->places->search('e')), 'the search sorts the same way');
         $this->assertSame(['abri', 'Été', 'Zèbre'], $names($this->places->findMappable()));
+    }
+
+    /**
+     * Two names made of digits are compared as text, as `ORDER BY name`
+     * compared them: « 10 » before « 2 ». PHP's <=> would compare them as
+     * numbers.
+     */
+    public function testNamesMadeOfDigitsSortAsText(): void
+    {
+        foreach (['2', '10'] as $name) {
+            $id = $this->places->create($name, null, null, null, null, null);
+            $this->places->setManualCoordinates($id, 50.4, 5.0);
+            $this->stay($id, '2025-07-19');
+        }
+
+        $names = static fn(array $places): array => array_map(static fn(Place $p): string => $p->name, $places);
+
+        $this->assertSame(['10', '2'], $names($this->places->findAllVisible()));
+        $this->assertSame(['10', '2'], $names($this->places->findMappable()));
+    }
+
+    /**
+     * A name that no longer decrypts (a key rotated without it, a damaged
+     * row) reads « (illisible) » in the RGPD copy, as every other encrypted
+     * field of the copy does, rather than failing the person's whole answer;
+     * the place's own record still refuses it, so that no placeholder is
+     * ever saved over the real name.
+     */
+    public function testAnUnreadableNameDoesNotFailTheRgpdCopy(): void
+    {
+        $id = $this->places->create('Ferme Zéphyrin', null, null, null, null, null);
+        $this->stay($id, '2025-07-19');
+        $this->pdo->exec('UPDATE camp_camps SET booked_by_member_id = 7');
+        $this->pdo->prepare('UPDATE camp_places SET name_encrypted = ? WHERE id = ?')
+            ->execute(['abîmé', $id]);
+
+        $privacy = new CampsPrivacyRepository(
+            $this->pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        );
+        $this->assertSame([PrivacyRows::UNREADABLE], array_column($privacy->bookingsOf([7]), 'place'));
+
+        $this->expectException(DecryptionException::class);
+        $this->places->findById($id);
     }
 
     public function testTheNameIsFoundOnceDecryptedIgnoringCaseAndAccents(): void

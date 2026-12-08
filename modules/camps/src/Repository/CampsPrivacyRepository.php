@@ -35,13 +35,21 @@ class CampsPrivacyRepository
     /**
      * The place's name of a row selected with `p.name_encrypted AS
      * place_encrypted, p.name AS place`: encrypted, or still in the
-     * retired clear column (PlaceRepository::nameFrom()).
+     * retired clear column — PlaceRepository::nameFrom(), except that a
+     * name that no longer decrypts reads {@see PrivacyRows::UNREADABLE}, as
+     * every other encrypted field of the copy does, instead of failing the
+     * whole RGPD answer.
      *
      * @param array<string, mixed> $row
      */
     private function placeOf(array $row): string
     {
-        return PlaceRepository::nameFrom($this->encryption, $row['place_encrypted'] ?? null, $row['place'] ?? null);
+        $encrypted = $row['place_encrypted'] ?? null;
+        if ($encrypted !== null && $encrypted !== '') {
+            return (string) $this->rows->decrypt($encrypted, PlaceRepository::NAME_CONTEXT);
+        }
+
+        return PlaceRepository::nameFrom($this->encryption, null, $row['place'] ?? null);
     }
 
     /**

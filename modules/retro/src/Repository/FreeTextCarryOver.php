@@ -168,8 +168,16 @@ final class FreeTextCarryOver
      * and the next request starts over; it never throws — carrying the
      * column over is incidental to what the caller asked for. Inside the
      * caller's transaction the flag stays down too: a rollback undoes these
-     * writes, and the next read repeats them, which costs one SELECT once
-     * the rows are done.
+     * writes, and the next read repeats them.
+     *
+     * The flag lives in the process, so every request pays one pass. Once
+     * the rows are done that pass is ONE SELECT that finds nothing, a
+     * consistent read that locks no row: the stale values are found by that
+     * same SELECT and emptied by id, never by an UPDATE over the whole
+     * table, which InnoDB would run as a lock on every comment — on every
+     * request, beside the participants posting theirs. No durable marker:
+     * one would have to be trusted against a restored backup, and the scan
+     * of a few thousand short rows costs less than that question.
      */
     public function carryOver(): void
     {
@@ -184,7 +192,8 @@ final class FreeTextCarryOver
 
         try {
             $rows = $this->pdo->query(
-                "SELECT id, {$legacy} FROM {$table} WHERE {$legacy} IS NOT NULL AND {$legacy} <> ''"
+                "SELECT id, {$legacy}, {$encrypted} IS NOT NULL AS stale
+                   FROM {$table} WHERE {$legacy} IS NOT NULL AND {$legacy} <> ''"
             );
             if ($rows === false) {
                 return;
@@ -213,18 +222,23 @@ final class FreeTextCarryOver
                   WHERE id = ? AND {$legacy} = ? AND {$encrypted} IS NULL"
             );
 
-            foreach ($clearRows as $row) {
-                $clear = (string) $row[$legacy];
-                $write->execute([$this->seal($clear), (int) $row['id'], $clear]);
-            }
-
             // A clear value beside a text a write already encrypted is stale
             // by definition — the guard above leaves it alone so as not to
             // revert the write — and nothing reads it: it goes too, so that
             // no text stays in clear on disk.
-            $this->pdo->exec(
-                "UPDATE {$table} SET {$legacy} = NULL WHERE {$legacy} IS NOT NULL AND {$encrypted} IS NOT NULL"
+            $erase = $this->pdo->prepare(
+                "UPDATE {$table} SET {$legacy} = NULL WHERE id = ? AND {$encrypted} IS NOT NULL"
             );
+
+            foreach ($clearRows as $row) {
+                if ((bool) $row['stale']) {
+                    $erase->execute([(int) $row['id']]);
+
+                    continue;
+                }
+                $clear = (string) $row[$legacy];
+                $write->execute([$this->seal($clear), (int) $row['id'], $clear]);
+            }
         } catch (\PDOException) {
             // An error naming the NEW column (a half-applied schema) says
             // nothing about the old one: record nothing, retry next time.
