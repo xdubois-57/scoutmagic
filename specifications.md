@@ -176,6 +176,7 @@ The sheet never shows a number the page itself would not: who sees which number 
 | Réinscription {année cible} (module registration) | One card per animé the account is linked to — animés only, so a parent who is also an animateur gets no card for themselves — asking whether the child comes back next scout year. **No member id in the URL**: the children come from the signed-in address, and a save re-derives that same list, so a forged request naming somebody else's child is refused. A card asks only what there is to choose: a child who stays in their section, or who moves into a branch with a single visible section, gets a sentence and a free comment; a child moving into a branch with several gets the preferred section (« Peu importe » included), the « avec qui » fields, then the comment. A departure asks only for an optional reason. The « avec qui » fields are plain text with **no autocompletion, no validation and no feedback of any kind** — the form behaves identically whether or not a name matches somebody, which is what keeps one family from learning who the other families' children are. A family may change their answer as often as they like while the campaign is open. See §18.5 |
 | Les animateurs (module trombinoscope) | Every section's chief/chief-d'unité staff, grouped by section, with the section's designated "responsable" highlighted, each animateur's own contact details (behind the module's single setting) and each section's own address. Accepts `?section={id}` to preselect a section (also used by the member page's own link above). Carries a « Télécharger le PDF » action producing the printable version (§34). |
 | Photos (module gallery) | Photo/video albums (identified: view; chief: manage — see §4.3). Opening a media fills the screen; **one control** offers to save it at the best quality the site keeps of it. Each file is named after the photo's own name plus its media id — so two photos two phones both called `IMG_1234` are saved as two files rather than one overwriting the other — and the whole album's ZIP names its entries exactly the same way. |
+| Absences (module presences) | Shown only to an account linked to at least one animé. For each child, the next two meetings of their section, grouped by meeting: excuse the child (« Absent (excusé) ») and leave a word for the staff, both saved as they are touched, within the deadlines the unit set. A search finds later meetings by meeting, child or section. The staff's own pointing and comment are never shown here — see §43.8 |
 | Covoiturage (module covoiturage) | The carpools the staff organised for upcoming outings, and on each one the cars offered for the way there and back: offer seats, ask for seats for the members linked to the account, accept or refuse the requests on one's own car. Personal phone numbers only reach the other party of a request: the requester's from the moment it is made, the driver's once it is accepted — see §45 |
 | Discussions (module groups) | Private discussion groups the caller belongs to, most recently active first, plus an Archives tab for past-year ones. A group page is a feed: pinned posts, then posts newest-activity-first, each with up to four photos/videos, an optional link preview, one level of replies, and six fixed reactions. Members report; moderators restore or delete. See §20. |
 | Notifications | Notification centre: list of received notifications (read/unread state, mark read individually or all at once), notification preferences (channel selection per type, quiet hours for push), push subscription management. Unread count shown in header badge. |
@@ -197,7 +198,7 @@ The sheet never shows a number the page itself would not: who sees which number 
 | Gérer les photos (module gallery) | chief | Manage photo/video albums |
 | Départs de l'unité (module registration) | chief | Mark which of this year's animés won't be back next scout year, per section — see §18.1 |
 | Prévisions d'effectifs (module registration) | chief | Read-only projected headcount for next scout year, per section and unit-wide — see §19.1 |
-| Présences (module) | chief | Qui était là, réunion par réunion : une feuille par évènement de calendrier de section, quatre états par animé, un commentaire chiffré, et le registre annuel de la section. **Une seule entrée de menu** — tout le reste du module s'atteint depuis cette page. Voir §43 |
+| Présences (module) | chief | Qui était là, réunion par réunion : une feuille par évènement de calendrier de section, quatre états par animé, un commentaire chiffré, et le registre annuel de la section. **Une seule entrée de menu** côté staff — tout le reste du module s'atteint depuis cette page ; la page « Absences » des familles est dans l'Espace membres (§4.2). Voir §43 |
 | Organiser les covoiturages (module covoiturage) | chief | Create a carpool for an outing — one or several calendar events, or a section — its place and dates, then follow who rides in which car; editing and deleting stay open to the creator, the staffs of the sections concerned and the Staff d'U — see §45 |
 
 ### 4.4 Espace chefs d'U
@@ -2817,9 +2818,10 @@ ne se sert de rien.
 
 ## 43. Présences (module presences)
 
-Qui était là, réunion par réunion. Une seule entrée de menu — « Présences », dans l'Espace
-animateurs — et tout le reste s'atteint depuis cette page : c'est une contrainte du module, pas une
-conséquence de ce qu'il contient aujourd'hui.
+Qui était là, réunion par réunion. Une seule entrée de menu pour le staff — « Présences », dans
+l'Espace animateurs — et tout le reste s'atteint depuis cette page : c'est une contrainte du module,
+pas une conséquence de ce qu'il contient aujourd'hui. Les familles ont la leur, « Absences », dans
+l'Espace membres (§43.8).
 
 ### 43.1 Le périmètre est décidé par le calendrier, sans drapeau à cocher
 
@@ -2863,8 +2865,9 @@ que personne ait à révoquer quoi que ce soit. Un évènement d'une autre secti
 n'existe pas répondent **la même chose** — la page 404 du site — pour qu'aucun visiteur ne puisse
 cartographier les identifiants qui existent.
 
-**La famille ne voit rien**, jamais : ni sur la page de l'animé, ni ailleurs. C'est un jugement du
-staff, il reste au staff — même régime que les notes de membre (§4.2).
+**La famille ne voit rien** de ce que le staff pointe ou écrit, jamais : ni sur la page de l'animé,
+ni ailleurs. C'est un jugement du staff, il reste au staff — même régime que les notes de membre
+(§4.2). Ce que la famille signale elle-même est une autre donnée, rangée à part (§43.8).
 
 ### 43.4 Le commentaire est une donnée personnelle sur un mineur
 
@@ -2992,13 +2995,60 @@ rend **le code, pas l'URL** — son commentaire précise qu'il n'a « aucune not
 d'adresse à composer et le lien n'est pas proposé, plutôt qu'émis relatif dans un fichier ICS où il
 ne résoudrait rien. Le code est mémorisé dans `presences_event_links` et réutilisé : un agenda se
 rafraîchit toutes les quelques heures, et un code par lecture remplirait la table tout en changeant
-le lien à chaque synchronisation. L'index unique sur l'évènement arbitre la course entre deux
-agendas rafraîchis à la même seconde.
+le lien à chaque synchronisation. L'index unique sur (évènement, sorte de lien) arbitre la course
+entre deux agendas rafraîchis à la même seconde : la feuille du staff et la page des familles ont
+chacune leur code (§43.8).
 
 **Le lien court n'est pas une protection.** `/s/{code}` est une route publique : elle abrège, elle ne
 défend rien. C'est la page de présences qui refuse un visiteur qui n'anime pas la section — un
 contrôle nécessaire de toute façon, un lien pouvant être transféré. Deux barrières indépendantes,
 dont aucune ne repose sur le secret du code.
+
+### 43.8 Ce que la famille signale (#1713)
+
+Une famille prévient d'une absence de son enfant à une réunion de sa section, et peut laisser un mot
+au staff. La feuille de route et ses décisions D1–D16 sont dans
+`docs/chantiers/CHANTIER-presences-absences-familles.md` ; l'architecture, dans ARCHITECTURE.md §8.130.
+
+**La page « Absences »** (`/presences/absences`, Espace membres › Activités) n'apparaît que pour un
+compte lié à au moins un animé. Elle montre les deux prochaines réunions de chaque enfant, regroupées
+par réunion ; une recherche trouve les suivantes par réunion, par enfant ou par section. L'interrupteur
+« Absent (excusé) » et le mot s'enregistrent seuls, comme la feuille du staff. Les enfants sont ceux
+que la feuille propose (animés d'une section à l'année effective), recalculés à chaque requête.
+
+**Les délais sont ceux du serveur**, réglés dans Configuration › Paramètres : excuser jusqu'à X heures
+avant le début (limite activée par défaut, 24 h) ; retirer une excuse jusqu'au début, toujours ; le
+mot jusqu'à la fin de la réunion ; ensuite, lecture seule. Passé le délai pour excuser, avant le
+début, la page d'une famille qui n'a pas excusé donne l'adresse e-mail de la section si elle est
+configurée, sinon demande de prévenir le staff de la section ; une famille qui a déjà excusé lit
+qu'elle peut encore retirer l'excuse. Une fois la réunion commencée, plus d'adresse : la page dit que
+l'excuse ne peut plus changer. Jamais le téléphone d'un animateur.
+
+**Deux données, jamais mêlées.** L'excuse et le mot de la famille sont stockés à part de l'état et du
+commentaire du staff, chacun avec son auteur et sa date. Le mot est chiffré, comme le commentaire du
+staff. La famille ne voit jamais ce que pointe le staff ; le staff de la section et le Staff d'unité
+voient ce que dit la famille, sur la feuille, la page de l'animé et l'export (colonne « Mot de la
+famille », distincte du commentaire).
+
+**L'état compté.** Un animé que le staff n'a pas pointé mais que sa famille a excusé compte comme
+« Excusé » partout — compteurs, page de l'animé, registre, export — avec le badge « Excusé par la
+famille » et le bouton « Excusé » en pointillé. Le pointage du staff l'emporte toujours, sans effacer
+l'excuse : la ligne rappelle qui l'avait excusé et quand. Une soirée que seules les familles ont
+renseignée n'est pas une soirée pointée : le raccourci « Pointer » la propose encore.
+
+**Le lien dans l'agenda d'un parent.** Le flux ICS personnel d'un parent porte, sous chaque réunion
+d'une section où il a un enfant et tant qu'elle n'est pas finie, une ligne « Prévenir d'une absence :
+… » qui ouvre la page déjà filtrée sur cette réunion. Un parent qui anime aussi la section a les deux
+lignes. Comme celui de la feuille (§43.7), le lien court ne protège rien : la page vérifie la
+connexion et les droits.
+
+**Un changement tardif prévient le staff.** Une excuse, un retrait ou un mot fait
+`family_late_change_notify_hours` heures ou moins avant le début, ou pendant la réunion (24 h par
+défaut, 0 : jamais), envoie « Absence signalée par une famille » aux animateurs de la section qui ont
+un compte actif — jamais le texte du mot. Le changement est enregistré dans tous les cas ; la page ne
+le dit à la famille par un toast, « Changement tardif : le staff de la section est notifié. », que si
+quelqu'un a effectivement été prévenu (pas quand aucun animateur n'a de compte actif, ni quand l'envoi
+a échoué).
 
 ## 44. Documents officiels — autorisation parentale et fiche santé (module official_documents)
 

@@ -81,7 +81,7 @@
 
     /**
      * @param {string} message
-     * @param {'success'|'error'} variant
+     * @param {'success'|'error'|'info'} variant
      */
     function toast(message, variant) {
         window.ScoutMagicToast?.show(message, { variant: variant });
@@ -219,6 +219,14 @@
             if (data.success) {
                 if (data.message) {
                     toast(data.message, 'success');
+                }
+                // A late change: the section's staff was told (D14). A
+                // second toast, a beat after the first, as on the mockup.
+                if (data.notice) {
+                    var notice = String(data.notice);
+                    window.setTimeout(function () {
+                        toast(notice, 'info');
+                    }, 400);
                 }
                 return true;
             }

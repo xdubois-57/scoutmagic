@@ -15,6 +15,7 @@ use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
 use Core\Security\Role;
 use Modules\Presences\Controller\FamilyAbsencesController;
+use Modules\Presences\Family\FamilyChangeNotifier;
 use Modules\Presences\Repository\FamilyNoteRepository;
 use PHPUnit\Framework\TestCase;
 use Tests\Modules\Presences\Family\FamilyAbsenceFixture;
@@ -37,6 +38,7 @@ final class FamilyAbsencesControllerTest extends TestCase
     private Environment $twig;
     private string $configFile = '';
     private string $now = '2026-12-08 10:00';
+    private ?FamilyChangeNotifier $lateChanges = null;
 
     protected function setUp(): void
     {
@@ -213,6 +215,37 @@ final class FamilyAbsencesControllerTest extends TestCase
 
         self::assertSame('Léa Dupont : excuse retirée.', $data['message']);
         self::assertNull($this->stored());
+    }
+
+    /** D14: a second toast, only when the section's staff was actually told. */
+    public function testALateChangeTheStaffWasToldOfSaysSo(): void
+    {
+        $this->signIn(FamilyAbsenceFixture::PARENT);
+        $notifier = $this->createStub(FamilyChangeNotifier::class);
+        $notifier->method('notify')->willReturn(true);
+        $this->lateChanges = $notifier;
+        // Within the 24 h notice threshold, still before the start.
+        $this->now = '2026-12-12 10:00';
+
+        $data = $this->json($this->postLea('mot', ['comment' => 'Je viens à 16 h']));
+
+        self::assertSame('Mot enregistré.', $data['message']);
+        self::assertSame('Changement tardif : le staff de la section est notifié.', $data['notice']);
+    }
+
+    public function testAChangeNobodyWasToldOfHasNoNotice(): void
+    {
+        $this->signIn(FamilyAbsenceFixture::PARENT);
+        $notifier = $this->createStub(FamilyChangeNotifier::class);
+        $notifier->method('notify')->willReturn(false);
+        $this->lateChanges = $notifier;
+        $this->now = '2026-12-12 10:00';
+
+        self::assertNull($this->json($this->postLea('mot', ['comment' => 'Je viens à 16 h']))['notice']);
+
+        $this->lateChanges = null;
+        $this->now = '2026-12-08 10:00';
+        self::assertNull($this->json($this->postLea('excuse', ['excused' => true]))['notice']);
     }
 
     public function testExcusingPastTheDeadlineIsRefusedAndTheRowPutBack(): void
@@ -421,7 +454,7 @@ final class FamilyAbsencesControllerTest extends TestCase
         }
         self::assertSame(count(self::familyRoutes()), $declared, 'every route of the page is tested');
 
-        $absences = $this->unit->absences();
+        $absences = $this->unit->absences($this->lateChanges);
         $now = FamilyAbsenceFixture::at($this->now);
         $front = new FrontController($router, $this->twig, new AppConfig($this->configFile));
         $front->registerController($controller, new FamilyAbsencesController(

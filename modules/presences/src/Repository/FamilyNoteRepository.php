@@ -12,9 +12,11 @@ use Core\Config\AppClock;
 use Core\Security\EncryptionService;
 
 /**
- * Every read and write of `presences_family_notes` (issue #1713), and the
- * only place a family's word is ever encrypted or decrypted (SECURITY.md
- * §5).
+ * Every read and write of `presences_family_notes` (issue #1713) for the
+ * module's own pages, and the only place a family's word is encrypted. It
+ * is decrypted here and in Repository\PresencePrivacyRepository (the RGPD
+ * export and the account's own copy), both under COMMENT_CONTEXT and both
+ * in the Repository layer (SECURITY.md §5).
  *
  * Same shapes and the same two write rules as Repository\PresenceRepository,
  * on purpose: the excuse and the word are written separately, by one

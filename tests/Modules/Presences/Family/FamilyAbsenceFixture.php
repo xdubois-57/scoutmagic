@@ -16,6 +16,7 @@ use Core\Security\UserAccountRepository;
 use Modules\Presences\Family\FamilyAbsencePageService;
 use Modules\Presences\Family\FamilyAbsenceRules;
 use Modules\Presences\Family\FamilyAbsenceService;
+use Modules\Presences\Family\FamilyChangeNotifier;
 use Modules\Presences\Repository\FamilyNoteRepository;
 use Tests\DatabaseTestHelper;
 use Tests\Modules\Presences\PresencesTestHelper;
@@ -112,7 +113,8 @@ final class FamilyAbsenceFixture
         $this->lutinsMeeting = $this->event($lutCalendar, 'Goûter des Lutins', '2026-12-12');
     }
 
-    public function absences(): FamilyAbsenceService
+    /** @param FamilyChangeNotifier|null $lateChanges a test of the late-change notice passes a stub */
+    public function absences(?FamilyChangeNotifier $lateChanges = null): FamilyAbsenceService
     {
         return new FamilyAbsenceService(
             new MemberService(
@@ -123,7 +125,8 @@ final class FamilyAbsenceFixture
             PresencesTestHelper::calendarService($this->pdo, $this->encryption),
             new FamilyNoteRepository($this->pdo, $this->encryption),
             $this->rules,
-            new JournalService(new JournalRepository($this->pdo))
+            new JournalService(new JournalRepository($this->pdo)),
+            $lateChanges
         );
     }
 
