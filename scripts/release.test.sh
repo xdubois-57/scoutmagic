@@ -421,7 +421,7 @@ echo ""
 echo "Freshness grace window and the VERSION-only commit:"
 
 grace_scratch="$(mktemp -d)"
-trap 'rm -rf "${grace_scratch}"' EXIT
+trap 'rm -rf "${GATE_TMP_DIR}" "${grace_scratch}"' EXIT
 
 # The variables as the script declares them, not a copy: the default window
 # and the list the gate fills.
