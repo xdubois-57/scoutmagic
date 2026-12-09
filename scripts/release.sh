@@ -687,7 +687,8 @@ check_ci_gate() {
 # read. An unreadable date is never a reason to tolerate a version: the
 # callers treat "empty" as "outside the window", so the gate refuses.
 release_age_seconds() {
-    php -r '$t = strtotime((string) ($argv[1] ?? "")); echo $t === false ? "" : max(0, time() - $t);' "$1" 2>/dev/null
+    local instant="$1"
+    php -r '$t = strtotime((string) ($argv[1] ?? "")); echo $t === false ? "" : max(0, time() - $t);' "${instant}" 2>/dev/null
 }
 
 # 0 when the instant is younger than DEPENDENCY_GRACE_HOURS, 1 otherwise
@@ -716,22 +717,25 @@ release_age_label() {
 
 # "version<TAB>ISO date" for every release of a Composer package.
 packagist_versions() {
-    curl -fsS --max-time 30 "https://repo.packagist.org/p2/$1.json" | php -r '
+    local package="$1"
+    curl -fsS --max-time 30 "https://repo.packagist.org/p2/${package}.json" | php -r '
         $d = json_decode(stream_get_contents(STDIN), true);
         $rows = $d["packages"][$argv[1]] ?? null;
         if (!is_array($rows)) { exit(1); }
-        foreach ($rows as $r) { echo ($r["version"] ?? ""), "\t", ($r["time"] ?? ""), "\n"; }' "$1"
+        foreach ($rows as $r) { echo ($r["version"] ?? ""), "\t", ($r["time"] ?? ""), "\n"; }' "${package}"
 }
 
 # "tag<TAB>ISO date" for the published, non-draft, non-prerelease releases of a repository.
 github_release_versions() {
-    gh api "repos/$1/releases?per_page=100" \
+    local repo="$1"
+    gh api "repos/${repo}/releases?per_page=100" \
         --jq '.[] | select(.draft == false and .prerelease == false) | [.tag_name, .published_at] | @tsv'
 }
 
 # How many published advisories affect one npm package at one version.
 vendored_advisory_count() {
-    gh api -X GET advisories -f ecosystem=npm -f "affects=$1@$2" --jq 'length'
+    local package="$1" version="$2"
+    gh api -X GET advisories -f ecosystem=npm -f "affects=${package}@${version}" --jq 'length'
 }
 
 # Reads "version<TAB>date" lines on stdin. Succeeds only when every stable
@@ -740,6 +744,7 @@ vendored_advisory_count() {
 # not "one release behind", whatever the newest date says. No line above the
 # installed version, or an unreadable list, does not succeed.
 only_young_versions_above() {
+    local installed="$1"
     php -r '
         $installed = ltrim($argv[1], "v");
         $grace = (int) $argv[2] * 3600;
@@ -753,7 +758,7 @@ only_young_versions_above() {
             $t = $date === "" ? false : strtotime($date);
             if ($t === false || max(0, time() - $t) >= $grace) { exit(1); }
         }
-        exit($newer > 0 ? 0 : 1);' "$1" "${DEPENDENCY_GRACE_HOURS}"
+        exit($newer > 0 ? 0 : 1);' "${installed}" "${DEPENDENCY_GRACE_HOURS}"
 }
 
 # Checks one vendored front-end library's committed file against its
