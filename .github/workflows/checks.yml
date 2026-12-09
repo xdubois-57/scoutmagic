@@ -390,9 +390,15 @@ jobs:
     # minutes in all — and was cancelled at 45 while collecting its evidence,
     # which cancelled the Release workflow and left the tag pointing at
     # nothing. The same job took 24 to 27 minutes on a push to main: the
-    # evidence run records coverage and traces, and runs a third slower. The
-    # pull-request bound stays at 40.
-    timeout-minutes: ${{ inputs.evidence && 60 || 40 }}
+    # evidence run records coverage and traces, and runs a third slower.
+    #
+    # 50 for the pull-request bound, raised from 40, on 2026-12-09: the same
+    # commit's job took 31 minutes once and was cancelled at 40 twice
+    # running. The 115 tests took 24.2 minutes the first time and 34.9 and
+    # 36.1 the others — every test about 1.5 times slower, none in particular
+    # — and the cancellation fell in the coverage merge that follows them
+    # (5.8 minutes on the quiet run, so about 9 on a slow one): 36 + 9 is 45.
+    timeout-minutes: ${{ inputs.evidence && 60 || 50 }}
     services:
       mysql:
         image: mysql:8.0
