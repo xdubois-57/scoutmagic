@@ -407,6 +407,314 @@ fi
 unset SCOUTMAGIC_RELEASE_AWAKE GH_CALLS
 rm -rf "${runner_scratch}"
 
+# ---------------------------------------------------------------
+# 5. The two things a release no longer waits for
+# ---------------------------------------------------------------
+# (a) A newer dependency published less than DEPENDENCY_GRACE_HOURS ago does
+#     not refuse the freshness gate; an older one, one with no readable date,
+#     and a smaller window all do.
+# (b) The CI gate reads the PARENT's verdict when the commit being released
+#     changes VERSION and nothing else, and HEAD's own otherwise.
+# Both are the real functions lifted out of the script; composer, gh and the
+# network are replaced.
+echo ""
+echo "Freshness grace window and the VERSION-only commit:"
+
+grace_scratch="$(mktemp -d)"
+trap 'rm -rf "${GATE_TMP_DIR}" "${grace_scratch}"' EXIT
+
+# The variables as the script declares them, not a copy: the default window
+# and the list the gate fills.
+eval "$(grep -E '^(DEPENDENCY_GRACE_HOURS=|TOLERATED_UPDATES=)' "${RELEASE_SH}")"
+eval "$(sed -n '/^release_age_seconds() {/,/^}/p' "${RELEASE_SH}")"
+eval "$(sed -n '/^release_is_within_grace() {/,/^}/p' "${RELEASE_SH}")"
+eval "$(sed -n '/^release_age_label() {/,/^}/p' "${RELEASE_SH}")"
+eval "$(sed -n '/^only_young_versions_above() {/,/^}/p' "${RELEASE_SH}")"
+eval "$(sed -n '/^check_vendored_asset_freshness() {/,/^}/p' "${RELEASE_SH}")"
+eval "$(sed -n '/^check_dependency_freshness_gate() {/,/^}/p' "${RELEASE_SH}")"
+eval "$(sed -n '/^check_ci_gate() {/,/^}/p' "${RELEASE_SH}")"
+
+if [[ "$(sed -n 's/^DEPENDENCY_GRACE_HOURS="\${DEPENDENCY_GRACE_HOURS:-\([0-9]*\)}"$/\1/p' "${RELEASE_SH}")" == "24" ]]; then
+    ok "the window is 24 hours by default"
+else
+    fail "release.sh does not default DEPENDENCY_GRACE_HOURS to 24"
+fi
+
+iso_hours_ago() { php -r 'echo gmdate("c", time() - (int) round((float) $argv[1] * 3600));' "$1"; }
+
+# Vendored libraries: five files with a banner, so the gate reads real ones.
+vendor_dir="${grace_scratch}/vendor-tree"
+mkdir -p "${vendor_dir}/public/assets/vendor"/{bootstrap/js,bootstrap-icons,chartjs,leaflet,html5-qrcode}
+echo "/*! Bootstrap v5.3.0 */"      > "${vendor_dir}/public/assets/vendor/bootstrap/js/bootstrap.bundle.min.js"
+echo "/*! Bootstrap Icons v1.0.0 */" > "${vendor_dir}/public/assets/vendor/bootstrap-icons/bootstrap-icons.min.css"
+echo "/*! Chart.js v4.0.0 */"        > "${vendor_dir}/public/assets/vendor/chartjs/chart.umd.min.js"
+echo "/*! Leaflet 1.0.0 */"          > "${vendor_dir}/public/assets/vendor/leaflet/leaflet.js"
+echo "/*! html5-qrcode v2.0.0 */"    > "${vendor_dir}/public/assets/vendor/html5-qrcode/html5-qrcode.min.js"
+
+COMPOSER_ANSWER='{"installed":[]}'
+VENDOR_LATEST_BOOTSTRAP="v5.3.0"
+VENDOR_PUBLISHED_BOOTSTRAP="2020-01-01T00:00:00Z"
+# The three network reads the gate makes beyond `composer outdated` and the
+# latest release: the full release lists and the advisory count. Replaced here,
+# the real only_young_versions_above judges what they return.
+PACKAGIST_ANSWER=""
+GH_RELEASES_BOOTSTRAP=""
+ADVISORIES_BOOTSTRAP="0"
+composer() { printf '%s\n' "${COMPOSER_ANSWER}"; }
+packagist_versions() { printf '%b' "${PACKAGIST_ANSWER}"; }
+github_release_versions() { if [[ "$1" == "twbs/bootstrap" ]]; then printf '%b' "${GH_RELEASES_BOOTSTRAP}"; fi; }
+vendored_advisory_count() { if [[ "$1" == "bootstrap" ]]; then echo "${ADVISORIES_BOOTSTRAP}"; else echo 0; fi; }
+gh() {
+    case "$2" in
+        repos/twbs/bootstrap/releases/latest) printf '%s\t%s\n' "${VENDOR_LATEST_BOOTSTRAP}" "${VENDOR_PUBLISHED_BOOTSTRAP}" ;;
+        repos/twbs/icons/releases/latest) printf 'v1.0.0\t2020-01-01T00:00:00Z\n' ;;
+        repos/chartjs/Chart.js/releases/latest) printf 'v4.0.0\t2020-01-01T00:00:00Z\n' ;;
+        repos/Leaflet/Leaflet/releases/latest) printf 'v1.0.0\t2020-01-01T00:00:00Z\n' ;;
+        repos/mebjas/html5-qrcode/releases/latest) printf 'v2.0.0\t2020-01-01T00:00:00Z\n' ;;
+        *) return 1 ;;
+    esac
+}
+
+freshness() {
+    # Runs the gate the way run_gate does: its own subshell, errexit off.
+    ( cd "${vendor_dir}" && export GATE_REPORT_FILE="${grace_scratch}/fresh.report" && : > "${GATE_REPORT_FILE}" \
+        && set +e && check_dependency_freshness_gate ) 2>&1
+    return $?
+}
+composer_with() {
+    # $1 = hours ago, $2 = date key present? (1/0)
+    local when
+    when="$(iso_hours_ago "$1")"
+    PACKAGIST_ANSWER="3.413.0\t${when}\n3.412.1\t2020-01-01T00:00:00Z\n"
+    if [[ "${2:-1}" == "1" ]]; then
+        COMPOSER_ANSWER="{\"installed\":[{\"name\":\"aws/aws-sdk-php\",\"version\":\"3.412.1\",\"latest\":\"3.413.0\",\"latest-release-date\":\"${when}\"}]}"
+    else
+        COMPOSER_ANSWER='{"installed":[{"name":"aws/aws-sdk-php","version":"3.412.1","latest":"3.413.0"}]}'
+    fi
+}
+
+COMPOSER_ANSWER='{"installed":[]}'
+output="$(freshness)"; status=$?
+if [[ "${status}" -eq 0 ]] && ! grep -q "sauf des versions" "${grace_scratch}/fresh.report"; then
+    ok "nothing outdated passes, and the notes carry no mention of a tolerated version"
+else
+    fail "an up-to-date tree was not a plain pass (exit ${status}): ${output}"
+fi
+
+composer_with 5
+output="$(freshness)"; status=$?
+if [[ "${status}" -eq 0 ]] && grep -q "aws/aws-sdk-php 3.412.1 → 3.413.0" "${grace_scratch}/fresh.report" \
+    && grep -q "moins de 24 h" "${grace_scratch}/fresh.report" && grep -q "il y a 5 h" "${grace_scratch}/fresh.report"; then
+    ok "a newer Composer version published 5 hours ago does not refuse, and the notes name it with its age"
+else
+    fail "a 5-hour-old version was not tolerated and reported (exit ${status}): ${output} / $(cat "${grace_scratch}/fresh.report")"
+fi
+
+composer_with 30
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "Outdated direct Composer dependencies" <<< "${output}" && grep -q "aws/aws-sdk-php" <<< "${output}"; then
+    ok "one published 30 hours ago refuses"
+else
+    fail "a 30-hour-old version did not refuse (exit ${status}): ${output}"
+fi
+
+composer_with 5 0
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]]; then
+    ok "one with no release date refuses — unknown is not recent"
+else
+    fail "a version with no date was tolerated: ${output}"
+fi
+
+COMPOSER_ANSWER='{"installed":[{"name":"aws/aws-sdk-php","version":"3.412.1","latest":"3.413.0","latest-release-date":"not a date"}]}'
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]]; then
+    ok "and so does one whose date cannot be read"
+else
+    fail "an unreadable date was tolerated: ${output}"
+fi
+
+composer_with 5
+output="$(DEPENDENCY_GRACE_HOURS=1 freshness)"; status=$?
+if [[ "${status}" -ne 0 ]]; then
+    ok "the window is the variable's value, not a constant buried in the gate"
+else
+    fail "DEPENDENCY_GRACE_HOURS=1 still tolerated a 5-hour-old version: ${output}"
+fi
+
+# A young latest version does not excuse a package that also missed an older
+# release: 3.412.2 is 40 hours old and was skipped.
+composer_with 5
+PACKAGIST_ANSWER="3.413.0\t$(iso_hours_ago 5)\n3.412.2\t$(iso_hours_ago 40)\n3.412.1\t2020-01-01T00:00:00Z\n"
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "aws/aws-sdk-php" <<< "${output}"; then
+    ok "a young release does not excuse a package that also missed an older one"
+else
+    fail "a package two releases behind, one of them old, was tolerated (exit ${status}): ${output}"
+fi
+PACKAGIST_ANSWER=""
+composer_with 5
+PACKAGIST_ANSWER=""
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]]; then
+    ok "an unreadable release list refuses the tolerance — unknown is not recent"
+else
+    fail "an empty release list was tolerated: ${output}"
+fi
+
+# One tolerated package must not excuse another that is not.
+PACKAGIST_ANSWER="1.0.1\t$(iso_hours_ago 2)\n1.0.0\t2020-01-01T00:00:00Z\n"
+COMPOSER_ANSWER="{\"installed\":[{\"name\":\"a/young\",\"version\":\"1.0.0\",\"latest\":\"1.0.1\",\"latest-release-date\":\"$(iso_hours_ago 2)\"},{\"name\":\"b/old\",\"version\":\"1.0.0\",\"latest\":\"1.0.1\",\"latest-release-date\":\"$(iso_hours_ago 90)\"}]}"
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "b/old" <<< "${output}" && grep -q "a/young" <<< "${output}"; then
+    ok "a young version does not excuse an old one beside it, and both are said"
+else
+    fail "a young version excused an old one (exit ${status}): ${output}"
+fi
+
+COMPOSER_ANSWER='{"installed":[]}'
+VENDOR_LATEST_BOOTSTRAP="v5.3.9"; VENDOR_PUBLISHED_BOOTSTRAP="$(iso_hours_ago 2)"
+GH_RELEASES_BOOTSTRAP="v5.3.9\t$(iso_hours_ago 2)\nv5.3.0\t2020-01-01T00:00:00Z\n"
+output="$(freshness)"; status=$?
+if [[ "${status}" -eq 0 ]] && grep -q "Bootstrap 5.3.0 → 5.3.9" "${grace_scratch}/fresh.report"; then
+    ok "a vendored library's newer release from 2 hours ago is tolerated the same way, and named"
+else
+    fail "a young vendored release was not tolerated (exit ${status}): ${output}"
+fi
+# Bootstrap 5.3.0 → 5.3.9 with 5.3.1 to 5.3.8 old: the missed ones count.
+GH_RELEASES_BOOTSTRAP="v5.3.9\t$(iso_hours_ago 2)\nv5.3.8\t$(iso_hours_ago 90)\nv5.3.0\t2020-01-01T00:00:00Z\n"
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "Outdated vendored dependency: Bootstrap" <<< "${output}"; then
+    ok "a vendored library that also missed an older release is refused"
+else
+    fail "a vendored library several releases behind was tolerated (exit ${status}): ${output}"
+fi
+# A published advisory against the vendored version: no manifest audit sees it.
+GH_RELEASES_BOOTSTRAP="v5.3.9\t$(iso_hours_ago 2)\nv5.3.0\t2020-01-01T00:00:00Z\n"
+ADVISORIES_BOOTSTRAP="1"
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "Outdated vendored dependency: Bootstrap" <<< "${output}"; then
+    ok "a vendored version with a published advisory is refused inside the window"
+else
+    fail "a vendored version with an advisory was tolerated (exit ${status}): ${output}"
+fi
+ADVISORIES_BOOTSTRAP="0"
+VENDOR_PUBLISHED_BOOTSTRAP="$(iso_hours_ago 40)"
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "Outdated vendored dependency: Bootstrap" <<< "${output}"; then
+    ok "and refuses once that release is 40 hours old"
+else
+    fail "a 40-hour-old vendored release did not refuse (exit ${status}): ${output}"
+fi
+VENDOR_PUBLISHED_BOOTSTRAP=""
+output="$(freshness)"; status=$?
+if [[ "${status}" -ne 0 ]]; then
+    ok "and refuses when GitHub gives no publication date"
+else
+    fail "a vendored release with no date was tolerated: ${output}"
+fi
+unset -f composer gh packagist_versions github_release_versions vendored_advisory_count
+
+# (b) CI gate on a scratch repository: commit A changes code, B changes
+# VERSION alone, C changes VERSION and a file, plus a root commit.
+ci_repo="${grace_scratch}/ci-repo"
+mkdir -p "${ci_repo}"
+(
+    cd "${ci_repo}" || exit 1
+    git init -q .
+    git config user.email t@test.invalid
+    git config user.name T
+    echo "1.0.0" > VERSION; echo a > code.txt
+    git add . && git commit -q -m root
+    echo b >> code.txt && git commit -q -am code
+    echo "1.0.1" > VERSION && git commit -q -am bump
+) > /dev/null 2>&1
+bump_sha="$(git -C "${ci_repo}" rev-parse HEAD)"
+parent_sha="$(git -C "${ci_repo}" rev-parse HEAD^)"
+
+# One "sha<TAB>answer" line per commit in a file, not an associative array:
+# declare -A is Bash 4, and the releaser's macOS ships 3.2.
+CI_ANSWERS="${grace_scratch}/ci-answers"
+CI_CALLS="${grace_scratch}/ci-calls"
+gh() {
+    local sha answer
+    # Only the verdict reads count: the refusal message also asks `gh repo view`.
+    [[ "$1" == "api" ]] || return 1
+    sha="$(sed -E 's#^repos/\{owner\}/\{repo\}/commits/([0-9a-f]+)/.*#\1#' <<< "$2")"
+    echo "${sha}" >> "${CI_CALLS}"
+    answer="$(awk -F '\t' -v k="${sha}" '$1 == k { print substr($0, length(k) + 2) }' "${CI_ANSWERS}" 2>/dev/null | head -1)"
+    printf '%b\n' "${answer:-\t\t}"
+}
+ci_answers() {
+    # ci_answers sha answer [sha answer ...]; no argument empties the table.
+    : > "${CI_ANSWERS}"
+    while [[ $# -ge 2 ]]; do printf '%s\t%s\n' "$1" "$2" >> "${CI_ANSWERS}"; shift 2; done
+}
+ci_gate() {
+    : > "${CI_CALLS}"
+    ( cd "${ci_repo}" && export GATE_REPORT_FILE="${grace_scratch}/ci.report" && : > "${GATE_REPORT_FILE}" \
+        && CI_WAIT_ATTEMPTS=1 CI_WAIT_SECONDS=1 check_ci_gate ) 2>&1
+    return $?
+}
+
+ci_answers "${parent_sha}" "completed\tsuccess\thttps://example.test/parent"
+output="$(ci_gate)"; status=$?
+if [[ "${status}" -eq 0 ]] && [[ "$(sort -u "${CI_CALLS}")" == "${parent_sha}" ]]; then
+    ok "a commit that changes VERSION alone is judged on its parent's verdict, and only that one is read"
+else
+    fail "the VERSION-only commit was not judged on its parent (exit ${status}, asked: $(sort -u "${CI_CALLS}" | tr '\n' ' ')): ${output}"
+fi
+if grep -q "ne diffère de son parent que par VERSION" "${grace_scratch}/ci.report" && grep -q "${parent_sha:0:7}" "${grace_scratch}/ci.report" && grep -q "${bump_sha:0:7}" "${grace_scratch}/ci.report"; then
+    ok "and the notes say whose verdict it was, with both commits named"
+else
+    fail "the report does not say the verdict was the parent's: $(cat "${grace_scratch}/ci.report")"
+fi
+
+ci_answers "${parent_sha}" "completed\tfailure\thttps://example.test/parent" "${bump_sha}" "completed\tsuccess\thttps://example.test/head"
+output="$(ci_gate)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "concluded 'failure'" <<< "${output}"; then
+    ok "a red parent refuses, even though HEAD's own run is green"
+else
+    fail "a red parent did not refuse (exit ${status}): ${output}"
+fi
+
+ci_answers
+output="$(ci_gate)"; status=$?
+if [[ "${status}" -ne 0 ]] && grep -q "absent" <<< "${output}"; then
+    ok "a parent with no verdict refuses — it waits, then says so, like any commit"
+else
+    fail "a parent with no verdict did not refuse (exit ${status}): ${output}"
+fi
+
+# VERSION plus another file: judged on HEAD, as before.
+(
+    cd "${ci_repo}" || exit 1
+    echo "1.0.2" > VERSION; echo c >> code.txt && git commit -q -am "bump and code"
+) > /dev/null 2>&1
+mixed_sha="$(git -C "${ci_repo}" rev-parse HEAD)"
+ci_answers "$(git -C "${ci_repo}" rev-parse HEAD^)" "completed\tsuccess\thttps://example.test/parent"
+output="$(ci_gate)"; status=$?
+if [[ "${status}" -ne 0 ]] && [[ "$(sort -u "${CI_CALLS}")" == "${mixed_sha}" ]]; then
+    ok "VERSION plus another file is judged on HEAD itself, whatever the parent's verdict"
+else
+    fail "a commit touching VERSION and a second file borrowed its parent's verdict (exit ${status}): ${output}"
+fi
+
+# A root commit has no parent: judged on itself, without an error from git.
+root_repo="${grace_scratch}/root-repo"
+mkdir -p "${root_repo}"
+( cd "${root_repo}" && git init -q . && git config user.email t@test.invalid && git config user.name T && echo 1.0.0 > VERSION && git add VERSION && git commit -q -m root ) > /dev/null 2>&1
+root_sha="$(git -C "${root_repo}" rev-parse HEAD)"
+ci_answers "${root_sha}" "completed\tsuccess\thttps://example.test/root"
+: > "${CI_CALLS}"
+output="$( ( cd "${root_repo}" && export GATE_REPORT_FILE="${grace_scratch}/root.report" && : > "${GATE_REPORT_FILE}" && CI_WAIT_ATTEMPTS=1 CI_WAIT_SECONDS=1 check_ci_gate ) 2>&1 )"; status=$?
+if [[ "${status}" -eq 0 ]] && [[ "$(sort -u "${CI_CALLS}")" == "${root_sha}" ]]; then
+    ok "a root commit is judged on itself"
+else
+    fail "a root commit was not judged on itself (exit ${status}): ${output}"
+fi
+unset -f gh
+
 echo ""
 if [[ "${FAILURES}" -eq 0 ]]; then
     echo "release.sh self-tests: all passed."

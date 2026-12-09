@@ -213,6 +213,19 @@ SKIP_SONAR_GATE=0
 SKIP_DEPRECATED_API_GATE=0
 SKIP_SOURCES_GATE=0
 GATES_ONLY=0
+# A version published less than this many hours ago does not refuse the
+# dependency freshness gate when it is not installed yet: upstream publishes
+# faster than a release can be prepared (aws/aws-sdk-php did three times in
+# five days, each one refusing a release that had just gone green), and a
+# version that young has not had the time to be found faulty. The window is
+# the gate's, not the preparation's — « prepare the release » only installs a
+# version older than six hours (AGENTS.md § Leaving the release gates
+# green). Security is not part of this: composer audit, npm audit and the
+# Dependabot alerts refuse whatever the age of the version they concern.
+# Overridable from the environment for the self-test, like CI_WAIT_ATTEMPTS.
+DEPENDENCY_GRACE_HOURS="${DEPENDENCY_GRACE_HOURS:-24}"
+# What the freshness gate let through, for the release notes.
+TOLERATED_UPDATES=()
 ON_RUNNER=0
 
 while [[ $# -gt 0 ]]; do
@@ -543,6 +556,22 @@ check_security_gate() {
 #     verdict to read, and "no verdict" is not a pass.
 #   - the run is red, cancelled, or still going after the wait below.
 #
+# One exception to "the verdict is about HEAD", and it is narrow: when HEAD
+# differs from its first parent by the file VERSION and by nothing else —
+# the commit a pull request makes to bump the version, which a runner
+# cannot push itself — the verdict read is the parent's. The tree being
+# released is the parent's, byte for byte, plus one line; the bump's own
+# pull request ran the whole pipeline with that line before it could merge
+# (`All checks` is a required check), and the tag's Release workflow runs
+# every gate again with the evidence pack. Waiting an hour for the same
+# suite to say the same thing about a one-line commit bought nothing, and
+# twice in a day a runner incident on that commit (a job past its limit, a
+# report SonarQube Cloud did not accept in time) refused a release whose
+# content had been green all along. Anything else — a second file, a
+# root commit — is judged on HEAD as before. A merge is no special case: if
+# its tree differs from its first parent by VERSION alone, it carries no code
+# the parent's run did not test, and borrows that verdict like any other.
+#
 # The wait is bounded and usually instant: production must already be on
 # the previous release (the deployment gate above), so CI has had time.
 # It exists for the case of releasing minutes after a merge — the same
@@ -555,7 +584,7 @@ check_ci_gate() {
 
     local attempts="${CI_WAIT_ATTEMPTS:-90}" seconds="${CI_WAIT_SECONDS:-30}"
     local check_name="${CI_VERDICT_CHECK:-All checks}"
-    local sha short_sha check_query answer status conclusion url attempt err budget
+    local sha short_sha released_short_sha verdict_note parent check_query answer status conclusion url attempt err budget
 
     # Rendered rather than divided inline: integer minutes print "0
     # minutes" for any wait under sixty seconds, which is what a
@@ -577,6 +606,18 @@ check_ci_gate() {
 
     sha="$(git rev-parse HEAD)"
     short_sha="${sha:0:7}"
+    released_short_sha="${short_sha}"
+    verdict_note=""
+    # `^` is the first parent; a root commit has none and stays on HEAD.
+    # `--name-only` lists every path the commit touches, a rename included,
+    # so "exactly VERSION" cannot hide a second file.
+    if parent="$(git rev-parse --verify --quiet "${sha}^" 2>/dev/null)" \
+        && [[ "$(git diff --name-only "${parent}" "${sha}")" == "VERSION" ]]; then
+        sha="${parent}"
+        short_sha="${sha:0:7}"
+        verdict_note="${released_short_sha} ne diffère de son parent que par VERSION : le verdict est celui du parent"
+        echo "  ${released_short_sha} differs from its parent ${short_sha} by VERSION alone — reading the verdict of ${short_sha}."
+    fi
     check_query="$(php -r 'echo rawurlencode($argv[1]);' "${check_name}")"
 
     for (( attempt = 1; attempt <= attempts; attempt++ )); do
@@ -634,8 +675,85 @@ check_ci_gate() {
         exit 1
     fi
 
-    echo "vérifié — CI verte sur le commit livré (\`${check_name}\`, \`${short_sha}\`) : PHPStan, PHPUnit sur MySQL 8 et MariaDB 10.11, analyse statique et tests JavaScript, suite navigateur, matrice d'autorisation, analyse dynamique passive et \`composer audit\`." > "${GATE_REPORT_FILE}"
+    if [[ -n "${verdict_note}" ]]; then
+        echo "vérifié — CI verte (\`${check_name}\`, \`${short_sha}\`) : ${verdict_note} (\`${released_short_sha}\`). PHPStan, PHPUnit sur MySQL 8 et MariaDB 10.11, analyse statique et tests JavaScript, suite navigateur, matrice d'autorisation, analyse dynamique passive et \`composer audit\`." > "${GATE_REPORT_FILE}"
+    else
+        echo "vérifié — CI verte sur le commit livré (\`${check_name}\`, \`${short_sha}\`) : PHPStan, PHPUnit sur MySQL 8 et MariaDB 10.11, analyse statique et tests JavaScript, suite navigateur, matrice d'autorisation, analyse dynamique passive et \`composer audit\`." > "${GATE_REPORT_FILE}"
+    fi
     echo "CI gate OK: ${check_name} is green on ${short_sha}."
+}
+
+# Age of an ISO 8601 instant, in whole seconds — empty when it cannot be
+# read. An unreadable date is never a reason to tolerate a version: the
+# callers treat "empty" as "outside the window", so the gate refuses.
+release_age_seconds() {
+    php -r '$t = strtotime((string) ($argv[1] ?? "")); echo $t === false ? "" : max(0, time() - $t);' "$1" 2>/dev/null
+}
+
+# 0 when the instant is younger than DEPENDENCY_GRACE_HOURS, 1 otherwise
+# (older, empty or unreadable).
+release_is_within_grace() {
+    local age
+    age="$(release_age_seconds "$1")"
+    [[ -n "${age}" ]] && [[ "${age}" -lt $(( DEPENDENCY_GRACE_HOURS * 3600 )) ]]
+}
+
+# « il y a 5 h » — for the notes, which are in French.
+release_age_label() {
+    local age hours
+    age="$(release_age_seconds "$1")"
+    hours=$(( ${age:-0} / 3600 ))
+    if [[ "${hours}" -lt 1 ]]; then
+        echo "il y a moins d'une heure"
+    else
+        echo "il y a ${hours} h"
+    fi
+}
+
+# The network reads of the freshness gate, each one a function so that
+# scripts/release.test.sh can replace them. All three fail closed: an answer
+# that cannot be read refuses the tolerance, it never grants it.
+
+# "version<TAB>ISO date" for every release of a Composer package.
+packagist_versions() {
+    curl -fsS --max-time 30 "https://repo.packagist.org/p2/$1.json" | php -r '
+        $d = json_decode(stream_get_contents(STDIN), true);
+        $rows = $d["packages"][$argv[1]] ?? null;
+        if (!is_array($rows)) { exit(1); }
+        foreach ($rows as $r) { echo ($r["version"] ?? ""), "\t", ($r["time"] ?? ""), "\n"; }' "$1"
+}
+
+# "tag<TAB>ISO date" for the published, non-draft, non-prerelease releases of a repository.
+github_release_versions() {
+    gh api "repos/$1/releases?per_page=100" \
+        --jq '.[] | select(.draft == false and .prerelease == false) | [.tag_name, .published_at] | @tsv'
+}
+
+# How many published advisories affect one npm package at one version.
+vendored_advisory_count() {
+    gh api -X GET advisories -f ecosystem=npm -f "affects=$1@$2" --jq 'length'
+}
+
+# Reads "version<TAB>date" lines on stdin. Succeeds only when every stable
+# version above $1 (the installed one) was published less than
+# DEPENDENCY_GRACE_HOURS ago: a dependency that missed an older release is
+# not "one release behind", whatever the newest date says. No line above the
+# installed version, or an unreadable list, does not succeed.
+only_young_versions_above() {
+    php -r '
+        $installed = ltrim($argv[1], "v");
+        $grace = (int) $argv[2] * 3600;
+        $newer = 0;
+        foreach (explode("\n", stream_get_contents(STDIN)) as $line) {
+            if (trim($line) === "") { continue; }
+            [$v, $date] = array_pad(explode("\t", $line), 2, "");
+            $v = ltrim($v, "v");
+            if (!preg_match("/^[0-9]+(\\.[0-9]+)*$/", $v) || version_compare($v, $installed, "<=")) { continue; }
+            $newer++;
+            $t = $date === "" ? false : strtotime($date);
+            if ($t === false || max(0, time() - $t) >= $grace) { exit(1); }
+        }
+        exit($newer > 0 ? 0 : 1);' "$1" "${DEPENDENCY_GRACE_HOURS}"
 }
 
 # Checks one vendored front-end library's committed file against its
@@ -651,19 +769,34 @@ check_ci_gate() {
 # outdated ones" finding to aggregate — they mean the check itself
 # couldn't run.
 check_vendored_asset_freshness() {
-    local label="$1" file="$2" version_regex="$3" repo="$4"
-    local current latest err
+    local label="$1" file="$2" version_regex="$3" repo="$4" npm_package="$5"
+    local current latest published answer err age advisories
 
     [[ -f "${file}" ]] || { echo "ERROR: vendored ${label} not found at ${file}." >&2; exit 1; }
     current="$(grep -oE "${version_regex}" "${file}" | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
     [[ -n "${current}" ]] || { echo "ERROR: cannot determine vendored ${label} version from ${file}." >&2; exit 1; }
 
     err="$(mktemp)"
-    latest="$(gh api "repos/${repo}/releases/latest" --jq '.tag_name' 2>"${err}" | sed 's/^v//')" \
+    answer="$(gh api "repos/${repo}/releases/latest" --jq '[.tag_name, .published_at] | @tsv' 2>"${err}")" \
         || { echo "ERROR: cannot query latest ${repo} release:" >&2; cat "${err}" >&2; rm -f "${err}"; exit 1; }
     rm -f "${err}"
+    latest="$(cut -f1 <<< "${answer}" | sed 's/^v//')"
+    published="$(cut -f2 <<< "${answer}")"
 
     if [[ "${current}" != "${latest}" ]]; then
+        # Young AND nothing missed in between AND no advisory against what is
+        # vendored: nothing here is a bare "recent" — a vendored file has no
+        # manifest, so no audit sees it, and the list and the advisories are
+        # read here or the tolerance is refused.
+        if release_is_within_grace "${published}" \
+            && github_release_versions "${repo}" 2>/dev/null | only_young_versions_above "${current}" \
+            && advisories="$(vendored_advisory_count "${npm_package}" "${current}" 2>/dev/null)" \
+            && [[ "${advisories}" == "0" ]]; then
+            age="$(release_age_label "${published}")"
+            echo "Newer vendored dependency tolerated: ${label} ${current} → ${latest} (published ${age}, under ${DEPENDENCY_GRACE_HOURS} h)." >&2
+            TOLERATED_UPDATES+=("${label} ${current} → ${latest} (publiée ${age})")
+            return 0
+        fi
         echo "Outdated vendored dependency: ${label} ${current} → ${latest} available (https://github.com/${repo}/releases/tag/v${latest})." >&2
         return 1
     fi
@@ -683,35 +816,77 @@ check_vendored_asset_freshness() {
 # reported against the exact versions currently installed). Runs BEFORE
 # any git commit/tag, same reasoning as the other gates. Fails closed:
 # any query error also aborts the release.
+#
+# One tolerance, and it is narrow: a newer version published less than
+# DEPENDENCY_GRACE_HOURS ago (24) does not refuse, and is written into the
+# notes as « pas encore installée ». It is judged on the date upstream gives
+# for that version (composer's latest-release-date, a GitHub release's
+# published_at); a date that is missing or unreadable counts as old. It holds
+# only when EVERY release above the installed one is that young (the list is
+# read from Packagist or the GitHub releases), so a package several releases
+# behind is refused. A vendored file is also refused when a published
+# advisory affects its version, since no manifest audit sees it. The security
+# gate refuses a vulnerable Composer version whatever its age.
 # ---------------------------------------------------------------
 check_dependency_freshness_gate() {
     command -v composer &> /dev/null || { echo "ERROR: composer is required for the dependency freshness gate." >&2; exit 1; }
     command -v gh &> /dev/null || { echo "ERROR: GitHub CLI (gh) is required for the dependency freshness gate — install it and run gh auth login." >&2; exit 1; }
     command -v php &> /dev/null || { echo "ERROR: php is required for the dependency freshness gate." >&2; exit 1; }
 
-    local composer_outdated_json composer_outdated_count found_outdated
+    local composer_outdated_json classified kind name installed latest age_label found_outdated blocking_count
     found_outdated=0
+    blocking_count=0
+    TOLERATED_UPDATES=()
 
     composer_outdated_json="$(composer outdated --direct --format=json 2>/dev/null)" \
         || { echo "ERROR: cannot query composer outdated." >&2; exit 1; }
-    composer_outdated_count="$(php -r '$d=json_decode(file_get_contents("php://stdin"), true); echo count($d["installed"] ?? []);' <<< "${composer_outdated_json}")"
 
-    if [[ "${composer_outdated_count}" -gt 0 ]]; then
-        found_outdated=1
-        echo "Outdated direct Composer dependencies:" >&2
-        composer outdated --direct >&2
-    fi
+    # One line per outdated package: tolerated or blocking, name, installed,
+    # latest, and the ISO date of that latest version. A package whose date
+    # is absent or unreadable is blocking — "unknown" is not "recent".
+    classified="$(php -r '
+        $d = json_decode(stream_get_contents(STDIN), true);
+        $grace = (int) $argv[1] * 3600;
+        foreach (($d["installed"] ?? []) as $p) {
+            $date = (string) ($p["latest-release-date"] ?? "");
+            $t = $date === "" ? false : strtotime($date);
+            $young = $t !== false && max(0, time() - $t) < $grace;
+            echo implode("\t", [$young ? "tolerated" : "blocking", $p["name"] ?? "?", $p["version"] ?? "?", $p["latest"] ?? "?", $date]), "\n";
+        }' "${DEPENDENCY_GRACE_HOURS}" <<< "${composer_outdated_json}")" \
+        || { echo "ERROR: cannot read the composer outdated answer." >&2; exit 1; }
 
-    check_vendored_asset_freshness "Bootstrap" "public/assets/vendor/bootstrap/js/bootstrap.bundle.min.js" 'Bootstrap v[0-9]+\.[0-9]+\.[0-9]+' "twbs/bootstrap" \
+    while IFS=$'\t' read -r kind name installed latest published; do
+        [[ -n "${kind}" ]] || continue
+        # A young latest version excuses a package only if it is the sole
+        # release missed: every release above the installed one must be young.
+        if [[ "${kind}" == "tolerated" ]] \
+            && ! packagist_versions "${name}" 2>/dev/null | only_young_versions_above "${installed}"; then
+            kind="blocking"
+        fi
+        if [[ "${kind}" == "tolerated" ]]; then
+            age_label="$(release_age_label "${published}")"
+            echo "Newer Composer dependency tolerated: ${name} ${installed} → ${latest} (published ${age_label}, under ${DEPENDENCY_GRACE_HOURS} h)." >&2
+            TOLERATED_UPDATES+=("${name} ${installed} → ${latest} (publiée ${age_label})")
+        else
+            if [[ "${blocking_count}" -eq 0 ]]; then
+                echo "Outdated direct Composer dependencies:" >&2
+            fi
+            blocking_count=$((blocking_count + 1))
+            echo "  ${name} ${installed} → ${latest}${published:+ (published ${published})}" >&2
+            found_outdated=1
+        fi
+    done <<< "${classified}"
+
+    check_vendored_asset_freshness "Bootstrap" "public/assets/vendor/bootstrap/js/bootstrap.bundle.min.js" 'Bootstrap v[0-9]+\.[0-9]+\.[0-9]+' "twbs/bootstrap" "bootstrap" \
         || found_outdated=1
-    check_vendored_asset_freshness "Bootstrap Icons" "public/assets/vendor/bootstrap-icons/bootstrap-icons.min.css" 'Bootstrap Icons v[0-9]+\.[0-9]+\.[0-9]+' "twbs/icons" \
+    check_vendored_asset_freshness "Bootstrap Icons" "public/assets/vendor/bootstrap-icons/bootstrap-icons.min.css" 'Bootstrap Icons v[0-9]+\.[0-9]+\.[0-9]+' "twbs/icons" "bootstrap-icons" \
         || found_outdated=1
-    check_vendored_asset_freshness "Chart.js" "public/assets/vendor/chartjs/chart.umd.min.js" 'Chart\.js v[0-9]+\.[0-9]+\.[0-9]+' "chartjs/Chart.js" \
+    check_vendored_asset_freshness "Chart.js" "public/assets/vendor/chartjs/chart.umd.min.js" 'Chart\.js v[0-9]+\.[0-9]+\.[0-9]+' "chartjs/Chart.js" "chart.js" \
         || found_outdated=1
     # Leaflet was vendored for the camps map without being added here, which
     # AGENTS.md § CSS / frontend requires in the same change. Its banner reads
     # "Leaflet 1.9.4" with no `v`, unlike the three above.
-    check_vendored_asset_freshness "Leaflet" "public/assets/vendor/leaflet/leaflet.js" 'Leaflet [0-9]+\.[0-9]+\.[0-9]+' "Leaflet/Leaflet" \
+    check_vendored_asset_freshness "Leaflet" "public/assets/vendor/leaflet/leaflet.js" 'Leaflet [0-9]+\.[0-9]+\.[0-9]+' "Leaflet/Leaflet" "leaflet" \
         || found_outdated=1
     # The QR reader of the news module's door screen. Its upstream bundle
     # carries NO version banner of its own, so the vendored copy has one
@@ -719,13 +894,21 @@ check_dependency_freshness_gate() {
     # bytes that differ from the npm tarball. Whoever updates the library
     # updates that banner in the same move, or this gate goes on reporting
     # the old version as current.
-    check_vendored_asset_freshness "html5-qrcode" "public/assets/vendor/html5-qrcode/html5-qrcode.min.js" 'html5-qrcode v[0-9]+\.[0-9]+\.[0-9]+' "mebjas/html5-qrcode" \
+    check_vendored_asset_freshness "html5-qrcode" "public/assets/vendor/html5-qrcode/html5-qrcode.min.js" 'html5-qrcode v[0-9]+\.[0-9]+\.[0-9]+' "mebjas/html5-qrcode" "html5-qrcode" \
         || found_outdated=1
 
     if [[ "${found_outdated}" -eq 1 ]]; then
         echo "ERROR: release blocked by the dependency freshness gate — outdated dependencies found (see above)." >&2
         echo "Update them first, then re-run — or re-run with --skip-dependency-check to bypass (emergency use only)." >&2
         exit 1
+    fi
+
+    if [[ "${#TOLERATED_UPDATES[@]}" -gt 0 ]]; then
+        local tolerated_list
+        tolerated_list="$(printf '%s ; ' "${TOLERATED_UPDATES[@]}")"
+        echo "vérifié — dépendances Composer directes, Bootstrap, Bootstrap Icons et Chart.js vendorisés à jour, sauf des versions parues depuis moins de ${DEPENDENCY_GRACE_HOURS} h et pas encore installées : ${tolerated_list% ; }." > "${GATE_REPORT_FILE}"
+        echo "Dependency freshness gate OK: everything is up to date except ${#TOLERATED_UPDATES[@]} version(s) published less than ${DEPENDENCY_GRACE_HOURS} h ago (listed above and in the notes)."
+        return 0
     fi
 
     echo "vérifié — dépendances Composer directes, Bootstrap, Bootstrap Icons et Chart.js vendorisés à jour." > "${GATE_REPORT_FILE}"
