@@ -962,7 +962,10 @@ request.**
   had just gone green). Read the date from the same place the gate does:
   `latest-release-date` in `composer outdated --direct --format=json`, and
   `published_at` in `gh api repos/<repo>/releases/latest` for a vendored
-  library. A version released between 6 and 24 hours ago is installed by the
+  library. The tolerance holds only if **every** release above the installed
+  one is that young (a package several releases behind is refused), and a
+  vendored file with a published advisory against its version is refused too.
+  A version released between 6 and 24 hours ago is installed by the
   preparation and tolerated by the gate if it is not — the overlap is
   deliberate. **A known advisory is outside both windows**: `composer audit`,
   `npm audit` and the Dependabot alerts refuse a vulnerable version whatever

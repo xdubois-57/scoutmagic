@@ -568,7 +568,9 @@ check_security_gate() {
 # twice in a day a runner incident on that commit (a job past its limit, a
 # report SonarQube Cloud did not accept in time) refused a release whose
 # content had been green all along. Anything else — a second file, a
-# merge, a root commit — is judged on HEAD as before.
+# root commit — is judged on HEAD as before. A merge is no special case: if
+# its tree differs from its first parent by VERSION alone, it carries no code
+# the parent's run did not test, and borrows that verdict like any other.
 #
 # The wait is bounded and usually instant: production must already be on
 # the previous release (the deployment gate above), so CI has had time.
@@ -708,6 +710,52 @@ release_age_label() {
     fi
 }
 
+# The network reads of the freshness gate, each one a function so that
+# scripts/release.test.sh can replace them. All three fail closed: an answer
+# that cannot be read refuses the tolerance, it never grants it.
+
+# "version<TAB>ISO date" for every release of a Composer package.
+packagist_versions() {
+    curl -fsS --max-time 30 "https://repo.packagist.org/p2/$1.json" | php -r '
+        $d = json_decode(stream_get_contents(STDIN), true);
+        $rows = $d["packages"][$argv[1]] ?? null;
+        if (!is_array($rows)) { exit(1); }
+        foreach ($rows as $r) { echo ($r["version"] ?? ""), "\t", ($r["time"] ?? ""), "\n"; }' "$1"
+}
+
+# "tag<TAB>ISO date" for the published, non-draft, non-prerelease releases of a repository.
+github_release_versions() {
+    gh api "repos/$1/releases?per_page=100" \
+        --jq '.[] | select(.draft == false and .prerelease == false) | [.tag_name, .published_at] | @tsv'
+}
+
+# How many published advisories affect one npm package at one version.
+vendored_advisory_count() {
+    gh api -X GET advisories -f ecosystem=npm -f "affects=$1@$2" --jq 'length'
+}
+
+# Reads "version<TAB>date" lines on stdin. Succeeds only when every stable
+# version above $1 (the installed one) was published less than
+# DEPENDENCY_GRACE_HOURS ago: a dependency that missed an older release is
+# not "one release behind", whatever the newest date says. No line above the
+# installed version, or an unreadable list, does not succeed.
+only_young_versions_above() {
+    php -r '
+        $installed = ltrim($argv[1], "v");
+        $grace = (int) $argv[2] * 3600;
+        $newer = 0;
+        foreach (explode("\n", stream_get_contents(STDIN)) as $line) {
+            if (trim($line) === "") { continue; }
+            [$v, $date] = array_pad(explode("\t", $line), 2, "");
+            $v = ltrim($v, "v");
+            if (!preg_match("/^[0-9]+(\\.[0-9]+)*$/", $v) || version_compare($v, $installed, "<=")) { continue; }
+            $newer++;
+            $t = $date === "" ? false : strtotime($date);
+            if ($t === false || max(0, time() - $t) >= $grace) { exit(1); }
+        }
+        exit($newer > 0 ? 0 : 1);' "$1" "${DEPENDENCY_GRACE_HOURS}"
+}
+
 # Checks one vendored front-end library's committed file against its
 # latest upstream GitHub release. There's no npm/package manager for any
 # of these (AGENTS.md's frontend rules — CSS/JS build tools are banned),
@@ -721,8 +769,8 @@ release_age_label() {
 # outdated ones" finding to aggregate — they mean the check itself
 # couldn't run.
 check_vendored_asset_freshness() {
-    local label="$1" file="$2" version_regex="$3" repo="$4"
-    local current latest published answer err age
+    local label="$1" file="$2" version_regex="$3" repo="$4" npm_package="$5"
+    local current latest published answer err age advisories
 
     [[ -f "${file}" ]] || { echo "ERROR: vendored ${label} not found at ${file}." >&2; exit 1; }
     current="$(grep -oE "${version_regex}" "${file}" | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
@@ -736,7 +784,14 @@ check_vendored_asset_freshness() {
     published="$(cut -f2 <<< "${answer}")"
 
     if [[ "${current}" != "${latest}" ]]; then
-        if release_is_within_grace "${published}"; then
+        # Young AND nothing missed in between AND no advisory against what is
+        # vendored: nothing here is a bare "recent" — a vendored file has no
+        # manifest, so no audit sees it, and the list and the advisories are
+        # read here or the tolerance is refused.
+        if release_is_within_grace "${published}" \
+            && github_release_versions "${repo}" 2>/dev/null | only_young_versions_above "${current}" \
+            && advisories="$(vendored_advisory_count "${npm_package}" "${current}" 2>/dev/null)" \
+            && [[ "${advisories}" == "0" ]]; then
             age="$(release_age_label "${published}")"
             echo "Newer vendored dependency tolerated: ${label} ${current} → ${latest} (published ${age}, under ${DEPENDENCY_GRACE_HOURS} h)." >&2
             TOLERATED_UPDATES+=("${label} ${current} → ${latest} (publiée ${age})")
@@ -766,9 +821,12 @@ check_vendored_asset_freshness() {
 # DEPENDENCY_GRACE_HOURS ago (24) does not refuse, and is written into the
 # notes as « pas encore installée ». It is judged on the date upstream gives
 # for that version (composer's latest-release-date, a GitHub release's
-# published_at); a date that is missing or unreadable counts as old.
-# Advisories are not part of it — the security gate refuses a vulnerable
-# version whatever its age.
+# published_at); a date that is missing or unreadable counts as old. It holds
+# only when EVERY release above the installed one is that young (the list is
+# read from Packagist or the GitHub releases), so a package several releases
+# behind is refused. A vendored file is also refused when a published
+# advisory affects its version, since no manifest audit sees it. The security
+# gate refuses a vulnerable Composer version whatever its age.
 # ---------------------------------------------------------------
 check_dependency_freshness_gate() {
     command -v composer &> /dev/null || { echo "ERROR: composer is required for the dependency freshness gate." >&2; exit 1; }
@@ -799,6 +857,12 @@ check_dependency_freshness_gate() {
 
     while IFS=$'\t' read -r kind name installed latest published; do
         [[ -n "${kind}" ]] || continue
+        # A young latest version excuses a package only if it is the sole
+        # release missed: every release above the installed one must be young.
+        if [[ "${kind}" == "tolerated" ]] \
+            && ! packagist_versions "${name}" 2>/dev/null | only_young_versions_above "${installed}"; then
+            kind="blocking"
+        fi
         if [[ "${kind}" == "tolerated" ]]; then
             age_label="$(release_age_label "${published}")"
             echo "Newer Composer dependency tolerated: ${name} ${installed} → ${latest} (published ${age_label}, under ${DEPENDENCY_GRACE_HOURS} h)." >&2
@@ -813,16 +877,16 @@ check_dependency_freshness_gate() {
         fi
     done <<< "${classified}"
 
-    check_vendored_asset_freshness "Bootstrap" "public/assets/vendor/bootstrap/js/bootstrap.bundle.min.js" 'Bootstrap v[0-9]+\.[0-9]+\.[0-9]+' "twbs/bootstrap" \
+    check_vendored_asset_freshness "Bootstrap" "public/assets/vendor/bootstrap/js/bootstrap.bundle.min.js" 'Bootstrap v[0-9]+\.[0-9]+\.[0-9]+' "twbs/bootstrap" "bootstrap" \
         || found_outdated=1
-    check_vendored_asset_freshness "Bootstrap Icons" "public/assets/vendor/bootstrap-icons/bootstrap-icons.min.css" 'Bootstrap Icons v[0-9]+\.[0-9]+\.[0-9]+' "twbs/icons" \
+    check_vendored_asset_freshness "Bootstrap Icons" "public/assets/vendor/bootstrap-icons/bootstrap-icons.min.css" 'Bootstrap Icons v[0-9]+\.[0-9]+\.[0-9]+' "twbs/icons" "bootstrap-icons" \
         || found_outdated=1
-    check_vendored_asset_freshness "Chart.js" "public/assets/vendor/chartjs/chart.umd.min.js" 'Chart\.js v[0-9]+\.[0-9]+\.[0-9]+' "chartjs/Chart.js" \
+    check_vendored_asset_freshness "Chart.js" "public/assets/vendor/chartjs/chart.umd.min.js" 'Chart\.js v[0-9]+\.[0-9]+\.[0-9]+' "chartjs/Chart.js" "chart.js" \
         || found_outdated=1
     # Leaflet was vendored for the camps map without being added here, which
     # AGENTS.md § CSS / frontend requires in the same change. Its banner reads
     # "Leaflet 1.9.4" with no `v`, unlike the three above.
-    check_vendored_asset_freshness "Leaflet" "public/assets/vendor/leaflet/leaflet.js" 'Leaflet [0-9]+\.[0-9]+\.[0-9]+' "Leaflet/Leaflet" \
+    check_vendored_asset_freshness "Leaflet" "public/assets/vendor/leaflet/leaflet.js" 'Leaflet [0-9]+\.[0-9]+\.[0-9]+' "Leaflet/Leaflet" "leaflet" \
         || found_outdated=1
     # The QR reader of the news module's door screen. Its upstream bundle
     # carries NO version banner of its own, so the vendored copy has one
@@ -830,7 +894,7 @@ check_dependency_freshness_gate() {
     # bytes that differ from the npm tarball. Whoever updates the library
     # updates that banner in the same move, or this gate goes on reporting
     # the old version as current.
-    check_vendored_asset_freshness "html5-qrcode" "public/assets/vendor/html5-qrcode/html5-qrcode.min.js" 'html5-qrcode v[0-9]+\.[0-9]+\.[0-9]+' "mebjas/html5-qrcode" \
+    check_vendored_asset_freshness "html5-qrcode" "public/assets/vendor/html5-qrcode/html5-qrcode.min.js" 'html5-qrcode v[0-9]+\.[0-9]+\.[0-9]+' "mebjas/html5-qrcode" "html5-qrcode" \
         || found_outdated=1
 
     if [[ "${found_outdated}" -eq 1 ]]; then

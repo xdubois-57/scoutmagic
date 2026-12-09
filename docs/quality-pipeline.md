@@ -1295,16 +1295,24 @@ bump's own pull request ran the pipeline with that line before merging
 (`All checks` is required), and the tag's Release workflow runs every gate
 again. It exists because that commit's own pipeline took over an hour on
 `main` and was twice refused by a runner incident unrelated to its content.
-A second file, a merge, a root commit, a red or missing parent: judged on
-`HEAD`, or refused, as before. `scripts/release.test.sh` pins each case.
+A second file or a root commit is judged on `HEAD`, as before, and a red or
+missing parent refuses. A merge is no special case: its tree is compared with
+its first parent like any other commit's. `scripts/release.test.sh` pins each
+of those cases but the merge.
 
 **The dependency freshness gate has a window.** A newer version released
 less than `DEPENDENCY_GRACE_HOURS` (24) ago does not refuse and is written
 into the notes as not yet installed; an older one, one whose release date is
-missing or unreadable, and any known advisory do. The preparation installs
-only versions released more than six hours ago (AGENTS.md § Leaving the
-release gates green), so a version published after the preparation cannot
-turn a green rehearsal red.
+missing or unreadable, and any known advisory do. It holds only when every
+release above the installed one is that young (read from Packagist or the
+GitHub releases), so a package several releases behind is refused; a vendored
+file, which no manifest audit sees, is also refused when a published
+advisory affects its version. The preparation installs only versions
+released more than six hours ago (AGENTS.md § Leaving the release gates
+green), so a version published after the preparation cannot turn a green
+rehearsal red. The window is a clock, though: a rehearsal that passes with
+a version 23 hours old can be refused two hours later, once that version
+has passed 24 hours — a release cut late needs the dependency updated.
 
 Gates fail closed on a missing tool or service rather than silently doing
 less.
