@@ -440,7 +440,7 @@ else
     fail "release.sh does not default DEPENDENCY_GRACE_HOURS to 24"
 fi
 
-iso_hours_ago() { php -r 'echo gmdate("c", time() - (int) round((float) $argv[1] * 3600));' "$1"; }
+iso_hours_ago() { local hours="$1"; php -r 'echo gmdate("c", time() - (int) round((float) $argv[1] * 3600));' "${hours}"; }
 
 # Vendored libraries: five files with a banner, so the gate reads real ones.
 vendor_dir="${grace_scratch}/vendor-tree"
@@ -462,10 +462,11 @@ GH_RELEASES_BOOTSTRAP=""
 ADVISORIES_BOOTSTRAP="0"
 composer() { printf '%s\n' "${COMPOSER_ANSWER}"; }
 packagist_versions() { printf '%b' "${PACKAGIST_ANSWER}"; }
-github_release_versions() { if [[ "$1" == "twbs/bootstrap" ]]; then printf '%b' "${GH_RELEASES_BOOTSTRAP}"; fi; }
-vendored_advisory_count() { if [[ "$1" == "bootstrap" ]]; then echo "${ADVISORIES_BOOTSTRAP}"; else echo 0; fi; }
+github_release_versions() { local repo="$1"; if [[ "${repo}" == "twbs/bootstrap" ]]; then printf '%b' "${GH_RELEASES_BOOTSTRAP}"; fi; }
+vendored_advisory_count() { local package="$1"; if [[ "${package}" == "bootstrap" ]]; then echo "${ADVISORIES_BOOTSTRAP}"; else echo 0; fi; }
 gh() {
-    case "$2" in
+    local endpoint="$2"
+    case "${endpoint}" in
         repos/twbs/bootstrap/releases/latest) printf '%s\t%s\n' "${VENDOR_LATEST_BOOTSTRAP}" "${VENDOR_PUBLISHED_BOOTSTRAP}" ;;
         repos/twbs/icons/releases/latest) printf 'v1.0.0\t2020-01-01T00:00:00Z\n' ;;
         repos/chartjs/Chart.js/releases/latest) printf 'v4.0.0\t2020-01-01T00:00:00Z\n' ;;
@@ -483,10 +484,10 @@ freshness() {
 }
 composer_with() {
     # $1 = hours ago, $2 = date key present? (1/0)
-    local when
-    when="$(iso_hours_ago "$1")"
+    local hours_ago="$1" with_date="${2:-1}" when
+    when="$(iso_hours_ago "${hours_ago}")"
     PACKAGIST_ANSWER="3.413.0\t${when}\n3.412.1\t2020-01-01T00:00:00Z\n"
-    if [[ "${2:-1}" == "1" ]]; then
+    if [[ "${with_date}" == "1" ]]; then
         COMPOSER_ANSWER="{\"installed\":[{\"name\":\"aws/aws-sdk-php\",\"version\":\"3.412.1\",\"latest\":\"3.413.0\",\"latest-release-date\":\"${when}\"}]}"
     else
         COMPOSER_ANSWER='{"installed":[{"name":"aws/aws-sdk-php","version":"3.412.1","latest":"3.413.0"}]}'
@@ -637,10 +638,10 @@ parent_sha="$(git -C "${ci_repo}" rev-parse HEAD^)"
 CI_ANSWERS="${grace_scratch}/ci-answers"
 CI_CALLS="${grace_scratch}/ci-calls"
 gh() {
-    local sha answer
+    local sha answer command="$1" endpoint="$2"
     # Only the verdict reads count: the refusal message also asks `gh repo view`.
-    [[ "$1" == "api" ]] || return 1
-    sha="$(sed -E 's#^repos/\{owner\}/\{repo\}/commits/([0-9a-f]+)/.*#\1#' <<< "$2")"
+    [[ "${command}" == "api" ]] || return 1
+    sha="$(sed -E 's#^repos/\{owner\}/\{repo\}/commits/([0-9a-f]+)/.*#\1#' <<< "${endpoint}")"
     echo "${sha}" >> "${CI_CALLS}"
     answer="$(awk -F '\t' -v k="${sha}" '$1 == k { print substr($0, length(k) + 2) }' "${CI_ANSWERS}" 2>/dev/null | head -1)"
     printf '%b\n' "${answer:-\t\t}"
