@@ -398,7 +398,15 @@ jobs:
     # 36.1 the others — every test about 1.5 times slower, none in particular
     # — and the cancellation fell in the coverage merge that follows them
     # (5.8 minutes on the quiet run, so about 9 on a slow one): 36 + 9 is 45.
-    timeout-minutes: ${{ inputs.evidence && 60 || 50 }}
+    #
+    # 80 for the evidence run, raised from 60, on 2026-12-09: the v1.2.1 tag
+    # run started its 144 tests at 18:25 and was cancelled at 19:22, the 60th
+    # minute, with 137 of them done and nothing red — about 24 seconds a test,
+    # so 61 minutes of tests, then the coverage merge (6 to 9 minutes) and the
+    # evidence upload. The release was cut and its tag deleted again. The runner
+    # was one and a half times slower that day, as it had been on the
+    # pull-request runs (24 minutes of tests on a quiet runner, 35 on the others).
+    timeout-minutes: ${{ inputs.evidence && 80 || 50 }}
     services:
       mysql:
         image: mysql:8.0
@@ -620,7 +628,13 @@ jobs:
     # The Playwright suite replayed through OWASP ZAP, with the passive
     # rules reading the traffic (SECURITY.md § 9, scripts/dast.sh). The
     # bound covers a cold 1.2 GB image pull plus the full browser suite.
-    timeout-minutes: 40
+    #
+    # 60, raised from 40, on 2026-12-09: the v1.2.1 tag run spent 12 minutes
+    # getting ZAP up, then ran 87 to 96 of its 112 tests in the 28 minutes
+    # left before the cancellation. At that pace the suite needs about 32
+    # minutes after a 12-minute start: 44 in all, and 40 left no room for a slow
+    # runner.
+    timeout-minutes: 60
     services:
       mysql:
         image: mysql:8.0
