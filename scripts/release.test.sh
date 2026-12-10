@@ -716,6 +716,52 @@ else
 fi
 unset -f gh
 
+# ---------------------------------------------------------------
+# 6. The verdict of the Release workflow survives a GitHub 504
+# ---------------------------------------------------------------
+echo ""
+echo "Release workflow verdict:"
+
+eval "$(sed -n '/^release_run_conclusion() {/,/^}/p' "${RELEASE_SH}")"
+VERDICT_CALLS="${grace_scratch}/verdict-calls"
+VERDICT_ANSWERS="${grace_scratch}/verdict-answers"
+gh() {
+    # Each call pops the next line of VERDICT_ANSWERS; "ERR" is a failed call (HTTP 504).
+    local n answer
+    n=$(($(wc -l < "${VERDICT_CALLS}") + 1))
+    echo x >> "${VERDICT_CALLS}"
+    answer="$(sed -n "${n}p" "${VERDICT_ANSWERS}")"
+    [[ "${answer}" == "ERR" ]] && return 1
+    printf '%b\n' "${answer}"
+}
+verdict() {
+    : > "${VERDICT_CALLS}"
+    printf '%b' "$1" > "${VERDICT_ANSWERS}"
+    RELEASE_VERDICT_ATTEMPTS=4 RELEASE_VERDICT_SECONDS=0 release_run_conclusion run
+}
+
+result="$(verdict 'ERR\nin_progress\t\ncompleted\tsuccess\n')"
+if [[ "${result}" == "success" ]] && [[ "$(wc -l < "${VERDICT_CALLS}")" -eq 3 ]]; then
+    ok "a failed call and an unfinished run are asked again, never read as a verdict"
+else
+    fail "the verdict was not retried through a 504 (got '${result}' after $(wc -l < "${VERDICT_CALLS}") calls)"
+fi
+
+result="$(verdict 'completed\tfailure\n')"
+if [[ "${result}" == "failure" ]]; then
+    ok "a run that really failed reports failure"
+else
+    fail "a red run was not reported as failure (got '${result}')"
+fi
+
+result="$(verdict 'ERR\nERR\nERR\nERR\n')"
+if [[ -z "${result}" ]] && [[ "$(wc -l < "${VERDICT_CALLS}")" -eq 4 ]]; then
+    ok "a run that stays unreadable gives no verdict after the whole budget, so nothing is published"
+else
+    fail "an unreadable run gave '${result}' after $(wc -l < "${VERDICT_CALLS}") calls"
+fi
+unset -f gh
+
 echo ""
 if [[ "${FAILURES}" -eq 0 ]]; then
     echo "release.sh self-tests: all passed."

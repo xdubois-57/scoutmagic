@@ -350,6 +350,32 @@ PRODUCTION_URL="https://www.scoutmagic.be"
 # (a subshell's variable assignments never reach this parent shell).
 
 # ---------------------------------------------------------------
+# The verdict of the Release workflow, read until GitHub answers.
+#
+# `gh run view` is one HTTP call. When GitHub answers 504 the old code
+# read an EMPTY conclusion, called it a red gate and stopped — after the
+# Release workflow had in fact gone green, leaving a tag and a draft
+# Release that only a maintainer can remove (v1.2.2). An empty answer is
+# therefore never a verdict: this asks again until the run reports
+# "completed", and prints that run's conclusion. Only a run that stays
+# unreadable for the whole budget prints nothing, and the caller then
+# refuses to publish, as before. Budget: RELEASE_VERDICT_ATTEMPTS asks,
+# RELEASE_VERDICT_SECONDS apart (default 240 x 30 s = 2 h).
+# ---------------------------------------------------------------
+release_run_conclusion() {
+    local run_id="$1" answer attempt
+    for ((attempt = 1; attempt <= ${RELEASE_VERDICT_ATTEMPTS:-240}; attempt++)); do
+        answer="$(gh run view "${run_id}" --json status,conclusion -q '[.status, .conclusion] | @tsv' 2>/dev/null || true)"
+        if [[ "${answer%%$'\t'*}" == "completed" ]]; then
+            printf '%s\n' "${answer#*$'\t'}"
+            return 0
+        fi
+        sleep "${RELEASE_VERDICT_SECONDS:-30}"
+    done
+    return 0
+}
+
+# ---------------------------------------------------------------
 # Deployment gate — verifies the PREVIOUS release actually reached
 # production before a new one is created, and that production isn't
 # currently broken. Exposed via GET /api/version (Core\Http\Controller\
@@ -1384,11 +1410,11 @@ fi
 # finish before the poll above even finds it. The conclusion is read
 # separately afterwards, so the decision is the same whether the run was
 # watched or was already over.
-if [[ "$(gh run view "${RELEASE_RUN_ID}" --json status -q .status)" != "completed" ]]; then
+if [[ "$(gh run view "${RELEASE_RUN_ID}" --json status -q .status 2>/dev/null || true)" != "completed" ]]; then
     gh run watch "${RELEASE_RUN_ID}" --interval 15 || true
 fi
 
-RELEASE_RUN_CONCLUSION="$(gh run view "${RELEASE_RUN_ID}" --json conclusion -q .conclusion)"
+RELEASE_RUN_CONCLUSION="$(release_run_conclusion "${RELEASE_RUN_ID}")"
 if [[ "${RELEASE_RUN_CONCLUSION}" != "success" ]]; then
     echo "" >&2
     echo "ERROR: the Release workflow concluded '${RELEASE_RUN_CONCLUSION}' — a gate is red on the runner." >&2
