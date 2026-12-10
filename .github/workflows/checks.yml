@@ -866,3 +866,23 @@ jobs:
             -Dsonar.qualitygate.wait=true
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+      # The same questions the release's SonarQube gate asks, put to this
+      # pull request's own analysis (issue #1768). The Quality Gate above looks
+      # only at new code and lets through a finding the release then refuses:
+      # #1760 put eleven shell:S7679 on main with a green gate and the
+      # rehearsal found them two days later. The pull request's analysis lists
+      # what the pull request adds, so the debt main already carries is not
+      # charged to it. `workflow_call` runs and pushes are not pull requests.
+      - name: PHP, for the script below
+        if: github.event_name == 'pull_request'
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2.37.2
+        with:
+          php-version: '8.4'
+
+      - name: Same findings as the release gate, on this pull request
+        if: github.event_name == 'pull_request'
+        run: scripts/check-sonar-release.sh
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_PULL_REQUEST: ${{ github.event.pull_request.number }}

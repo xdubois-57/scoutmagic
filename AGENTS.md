@@ -857,9 +857,10 @@ Everything § Leaving the release gates green asks for, carried to its end:
 when you stop, a release would pass every gate on the first try.
 
 1. **Find what blocks.** Dispatch `release-cut.yml` on `main` with
-   `gates_only=true` and read its log: it stops at the first gate that
-   refuses, so it names one blocker at a time. Read the rest directly rather
-   than waiting for the next run to reach it:
+   `gates_only=true` and read its log: a rehearsal runs every gate even when
+   one refuses, and ends by listing every refusal together (a real release
+   still stops at the first one, before anything is committed). What a gate
+   says about its own findings is capped, so read the rest directly:
    - SonarQube Cloud, complete: `php scripts/sonar-evidence.php <directory>`
      writes every open finding of `main` with its file, line and rule, sorted
      into blocking and exempt by the release rule, and every hotspot. It
@@ -1182,6 +1183,8 @@ Three things about the exemption are easy to get wrong, and the gate is written 
 - **All three conditions, never two.** A `LOW` `convention` finding whose impact is `RELIABILITY` blocks. A `MAINTAINABILITY` `LOW` with no `convention` tag blocks. A `MAINTAINABILITY` `convention` finding at `MEDIUM` blocks.
 - **An issue carries a LIST of impacts, not one.** The same finding can be `MAINTAINABILITY`/`LOW` *and* `RELIABILITY`/`MEDIUM`. It is exempt only when **every** impact it carries is `MAINTAINABILITY`/`LOW`; one impact outside that and it blocks. This is why `check-sonar-release.sh` filters the issue list and counts what remains, rather than subtracting a count of exempt issues from a total — subtraction would silently excuse exactly those mixed-impact findings.
 - **An issue with no impacts at all is not exempt.** Absence of evidence is not an exemption; it blocks and gets looked at.
+
+**A pull request is asked the same questions.** The `SonarQube Cloud` job of `checks.yml` ends, on a `pull_request` run, with `scripts/check-sonar-release.sh` in pull request mode (`SONAR_PULL_REQUEST=<number>`): the Quality Gate, unresolved security findings, unreviewed hotspots and every unresolved issue outside the exemption, read from **that pull request's own analysis**, so a finding the pull request adds is refused before it merges rather than at the next release, and the debt `main` already carries is not charged to it (issue #1768; #1760 put eleven `shell:S7679` on `main` under a green Quality Gate). The one check it skips is that the analysis is for the commit in hand: a pull request is analysed at its head and the runner holds a merge commit.
 
 An exempt finding is still a finding. The exemption exists so that formatting and naming preferences do not hold a release hostage, not to make them acceptable — fix them in the normal flow when touching the file.
 
