@@ -48,7 +48,10 @@ final class EmptyPhotoPlaceholderContrastTest extends TestCase
             '.bg-body-secondary{--bs-bg-opacity:1;background-color:rgba(var(--bs-secondary-bg-rgb)',
             $this->css
         );
-        $this->assertStringContainsString('.text-body-secondary{--bs-text-opacity:1;color:var(--bs-secondary-color)', $this->css);
+        $this->assertStringContainsString(
+            '.text-body-secondary{--bs-text-opacity:1;color:var(--bs-secondary-color)',
+            $this->css
+        );
     }
 
     private function ratioFor(string $selector): float

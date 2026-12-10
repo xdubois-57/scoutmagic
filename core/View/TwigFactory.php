@@ -194,7 +194,8 @@ class TwigFactory
                     ) . '" class="' . htmlspecialchars($cssClass, ENT_QUOTES) . '">'
                     : '<div class="d-flex align-items-center justify-content-center bg-body-secondary rounded" '
                         . 'style="min-height:200px;">'
-                        . '<span class="text-body-secondary"><i class="bi bi-image"></i> Cliquer pour ajouter une image</span>'
+                        . '<span class="text-body-secondary"><i class="bi bi-image"></i> '
+                        . 'Cliquer pour ajouter une image</span>'
                         . '</div>';
                 $buttonLabel = $hasImage ? 'Changer' : 'Ajouter';
 
@@ -386,8 +387,8 @@ class TwigFactory
                             $cssClass,
                             ENT_QUOTES
                         ) . '" style="' . $imgStyle . '">'
-                        . '<span class="text-body-secondary"><i class="bi bi-image"></i> Cliquer pour ajouter la photo du '
-                        . 'staff</span></div>';
+                        . '<span class="text-body-secondary"><i class="bi bi-image"></i> '
+                        . 'Cliquer pour ajouter la photo du staff</span></div>';
                 }
                 return '<div class="editable-image" data-key="' . htmlspecialchars(
                     $key,
