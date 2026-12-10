@@ -385,7 +385,7 @@ cannot drift apart. Because they are called, a pull request shows them as
 | `Checks / Authorization matrix` | `./scripts/dast.sh --profile=standard` | MySQL 8 |
 | `Checks / Dynamic scan (passive)` | `./scripts/dast.sh --profile=passive` | MySQL 8 |
 | `Checks / security` | `composer install`, then `composer audit` | — |
-| `Checks / SonarQube Cloud` | scanner + Quality Gate, consuming the coverage artifacts | — |
+| `Checks / SonarQube Cloud` | scanner + Quality Gate, consuming the coverage artifacts; on a pull request, then `scripts/check-sonar-release.sh` with `SONAR_PULL_REQUEST` (the release gate's questions, asked of the pull request's analysis) | — |
 | `All checks` | nothing of its own: needs every job above, runs whatever they concluded, red unless all succeeded | — |
 | `Analyze (…)` | CodeQL, GitHub-managed default setup | — |
 
@@ -1539,13 +1539,9 @@ one boolean per bypass flag (`skip_ci_gate` passes `--skip-ci-gate`, and so
 on). It refuses to run on any ref but `main`. **`gates_only`** passes
 `--gates-only`: the eight gates, the « Vérifications effectuées » block they
 would write, and a stop before any commit, tag, artifact or publication.
-A rehearsal does not stop at the first gate that refuses: it runs all eight,
-prints each refusal where it happens, and ends by naming every gate that
-refused (issue #1768). A real release keeps the first-refusal stop, since a
-refusal there must end the run before a commit or a tag exists. The gates
-only read, and the SonarQube gate comes near the end, so stopping at the
-first refusal hid the later ones until a fix, a pull request, a CI run and
-a second rehearsal had gone by.
+A rehearsal runs all eight gates and names every refusal at the end; a real
+release still stops at the first one (issue #1768; AGENTS.md § Preparing and
+cutting a release has the rule).
 **`discard_tag`** is the recovery from a Release workflow that went red
 after the tag: in a job of its own it deletes that `vX.Y.Z` tag and does
 nothing else, and refuses a name that is not a release tag or a tag that has
