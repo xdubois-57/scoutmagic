@@ -192,9 +192,9 @@ class TwigFactory
                         $alt,
                         ENT_QUOTES
                     ) . '" class="' . htmlspecialchars($cssClass, ENT_QUOTES) . '">'
-                    : '<div class="d-flex align-items-center justify-content-center bg-light rounded" '
+                    : '<div class="d-flex align-items-center justify-content-center bg-body-secondary rounded" '
                         . 'style="min-height:200px;">'
-                        . '<span class="text-muted"><i class="bi bi-image"></i> Cliquer pour ajouter une image</span>'
+                        . '<span class="text-body-secondary"><i class="bi bi-image"></i> Cliquer pour ajouter une image</span>'
                         . '</div>';
                 $buttonLabel = $hasImage ? 'Changer' : 'Ajouter';
 
@@ -353,6 +353,11 @@ class TwigFactory
         // landscape rendition by Core\Photo\SectionPhotoProcessor before
         // it's ever stored — the inline aspect-ratio/object-fit here is
         // just a display-time safety net, not the actual crop.
+        // The empty placeholder (config mode, no photo yet) takes its fill and
+        // its text from the theme — `bg-body-secondary` + `text-body-secondary`
+        // — never from `bg-light`, which is a fixed pale colour: with the
+        // theme's own `text-muted` going pale in dark mode the instruction
+        // was unreadable (#1767). editable_image() follows the same rule.
         $environment->addFunction(new TwigFunction('section_photo', function (
             int $sectionId,
             string $alt = '',
@@ -376,12 +381,12 @@ class TwigFactory
                         ENT_QUOTES
                     ) . '" class="' . htmlspecialchars($cssClass, ENT_QUOTES) . '" style="' . $imgStyle . '">';
                 } else {
-                    $img = '<div class="d-flex align-items-center justify-content-center bg-light rounded '
+                    $img = '<div class="d-flex align-items-center justify-content-center bg-body-secondary rounded '
                         . htmlspecialchars(
                             $cssClass,
                             ENT_QUOTES
                         ) . '" style="' . $imgStyle . '">'
-                        . '<span class="text-muted"><i class="bi bi-image"></i> Cliquer pour ajouter la photo du '
+                        . '<span class="text-body-secondary"><i class="bi bi-image"></i> Cliquer pour ajouter la photo du '
                         . 'staff</span></div>';
                 }
                 return '<div class="editable-image" data-key="' . htmlspecialchars(
