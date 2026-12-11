@@ -2574,7 +2574,7 @@ function e2eSeedIncompleteProfileAccount(string $instanceDir, string $stamp): ar
 {
     [$encryption, $pdo] = e2eEncryptionAndDatabase($instanceDir);
 
-    $email = 'profil-incomplet-' . $stamp . '@example.be';
+    $email = 'profil-incomplet-' . $stamp . '@example.invalid';
     $password = 'E2e-' . bin2hex(random_bytes(16));
     $scoutYear = (new Core\Config\ScoutYearService($pdo))->getCurrentYear();
 
