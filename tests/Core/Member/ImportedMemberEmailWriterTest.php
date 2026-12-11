@@ -148,8 +148,15 @@ final class ImportedMemberEmailWriterTest extends TestCase
         $this->assertSame(ImportedMemberEmailWriter::REASON_PRIMARY, $this->writer->rejectionReason($this->memberId, 'desk@example.org'));
 
         $this->expectException(MemberEmailException::class);
-        $this->expectExceptionMessage(ImportedMemberEmailWriter::REASON_PRIMARY);
+        $this->expectExceptionMessage("Cette adresse est déjà l'adresse principale du membre.");
         $this->writer->write($this->memberId, 'DESK@example.org', null, null);
+    }
+
+    public function testAnInvalidAddressIsRefusedWithAFullFrenchSentence(): void
+    {
+        $this->expectException(MemberEmailException::class);
+        $this->expectExceptionMessage('Cette adresse e-mail est invalide.');
+        $this->writer->write($this->memberId, 'pas-une-adresse', null, null);
     }
 
     public function testAtMostFiveSecondaryAddressesWhateverTheirStatus(): void
@@ -163,6 +170,7 @@ final class ImportedMemberEmailWriterTest extends TestCase
         $this->assertSame(ImportedMemberEmailWriter::REASON_TOO_MANY, $this->writer->rejectionReason($this->memberId, 'sixieme@example.org'));
 
         $this->expectException(MemberEmailException::class);
+        $this->expectExceptionMessage("Ce membre a atteint le nombre maximum d'adresses e-mail secondaires.");
         $this->writer->write($this->memberId, 'sixieme@example.org', null, null);
     }
 

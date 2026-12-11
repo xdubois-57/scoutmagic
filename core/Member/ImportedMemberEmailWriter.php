@@ -47,6 +47,16 @@ class ImportedMemberEmailWriter
     public const REASON_PRIMARY = 'Déjà l\'adresse principale du membre (Desk)';
     public const REASON_TOO_MANY = 'Plus de 5 adresses secondaires pour ce membre';
 
+    /**
+     * The labels above are short report lines; {@see MemberEmailException}
+     * is user-facing, so what it carries is a full French sentence.
+     */
+    private const SENTENCES = [
+        self::REASON_INVALID => 'Cette adresse e-mail est invalide.',
+        self::REASON_PRIMARY => "Cette adresse est déjà l'adresse principale du membre.",
+        self::REASON_TOO_MANY => "Ce membre a atteint le nombre maximum d'adresses e-mail secondaires.",
+    ];
+
     public function __construct(
         private MemberEmailRepository $emails,
         private JournalService $journal
@@ -132,13 +142,13 @@ class ImportedMemberEmailWriter
         ?\DateTimeImmutable $now = null
     ): ?int {
         $normalized = $this->normalize($address)
-            ?? throw new MemberEmailException(self::REASON_INVALID);
+            ?? throw new MemberEmailException(self::SENTENCES[self::REASON_INVALID]);
         if ($this->hasAddress($memberId, $normalized)) {
             return null;
         }
         $reason = $this->rejectionReason($memberId, $normalized);
         if ($reason !== null) {
-            throw new MemberEmailException($reason);
+            throw new MemberEmailException(self::SENTENCES[$reason]);
         }
 
         $now ??= new \DateTimeImmutable();
