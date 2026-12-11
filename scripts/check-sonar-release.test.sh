@@ -291,6 +291,70 @@ echo "10. No analysis found for this exact commit -> BLOCK"
 write_default_fake_curl "0000000000000000000000000000000000dead" "OK" 0 0 0 0
 run_case "analysis commit mismatch" 1
 
+# ---------------------------------------------------------------
+# Pull request mode (issue #1768): the same questions, asked of a pull
+# request's own analysis. The point is that a pull request is refused for what
+# a release would refuse it for, not only for the Quality Gate.
+# ---------------------------------------------------------------
+export SONAR_PULL_REQUEST=1760
+
+echo "11. Pull request mode, nothing found, analysis is for another commit -> PASS"
+# A pull request is analysed at its head and CI checks out a merge commit, so
+# the revision cannot be compared with HEAD.
+write_default_fake_curl "0000000000000000000000000000000000dead" "OK" 0 0 0 0
+run_case "pull request: no revision check" 0
+
+echo "11b. Pull request mode, a blocking finding -> BLOCK"
+write_default_fake_curl "${HEAD_SHA}" "OK" 0 0 1 "$(issue_json '[]' "${MAINT_LOW}")"
+run_case "pull request: blocking issue" 1
+
+echo "11c. Pull request mode, the exempt finding -> PASS"
+write_default_fake_curl "${HEAD_SHA}" "OK" 0 0 1 "$(issue_json "${CONVENTION}" "${MAINT_LOW}")"
+run_case "pull request: exempt issue" 0
+
+echo "11d. Pull request mode, an unreviewed hotspot -> BLOCK"
+write_default_fake_curl "${HEAD_SHA}" "OK" 0 1 0 0
+run_case "pull request: unreviewed hotspot" 1
+
+echo "11e. Pull request mode, a failing Quality Gate -> BLOCK"
+write_default_fake_curl "${HEAD_SHA}" "ERROR" 0 0 0 0
+run_case "pull request: quality gate" 1
+
+echo "11f. Pull request mode asks about the pull request, never the branch"
+URL_LOG="${FAKE_BIN_DIR}/urls.log"
+: > "${URL_LOG}"
+write_fake_curl_body '
+out_file=""
+args=("$@")
+for ((i=0; i<${#args[@]}; i++)); do [[ "${args[i]}" == "-o" ]] && out_file="${args[i+1]}"; done
+echo "${args[${#args[@]}-1]}" >> "'"${URL_LOG}"'"
+case "${args[${#args[@]}-1]}" in
+    */qualitygates/project_status*) printf "{\"projectStatus\":{\"status\":\"OK\"}}" > "${out_file}" ;;
+    */hotspots/search*) printf "{\"paging\":{\"total\":0},\"hotspots\":[]}" > "${out_file}" ;;
+    *) printf "{\"paging\":{\"total\":0},\"issues\":[]}" > "${out_file}" ;;
+esac
+echo -n "200"
+'
+run_case "pull request: queries recorded" 0
+if [[ "$(wc -l < "${URL_LOG}")" -ge 4 ]] && ! grep -q "branch=" "${URL_LOG}" && [[ "$(grep -c "pullRequest=1760" "${URL_LOG}")" -eq "$(wc -l < "${URL_LOG}")" ]]; then
+    echo "PASS: every query names pullRequest=1760 and none names a branch"
+    PASS_COUNT=$((PASS_COUNT + 1))
+else
+    echo "FAIL: a query was not scoped to the pull request:"
+    cat "${URL_LOG}"
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+
+echo "11g. A pull request number that is not a number -> BLOCK"
+write_default_fake_curl "${HEAD_SHA}" "OK" 0 0 0 0
+SONAR_PULL_REQUEST="1760;rm" run_case "pull request: not a number" 1
+
+unset SONAR_PULL_REQUEST
+
+echo "12. Back on a branch, the pull request variable gone -> the commit is checked again"
+write_default_fake_curl "0000000000000000000000000000000000dead" "OK" 0 0 0 0
+run_case "branch mode still compares the commit" 1
+
 echo
 echo "Results: ${PASS_COUNT} passed, ${FAIL_COUNT} failed."
 [[ "${FAIL_COUNT}" -eq 0 ]]

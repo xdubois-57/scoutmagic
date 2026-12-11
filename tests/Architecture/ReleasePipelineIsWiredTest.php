@@ -935,6 +935,36 @@ final class ReleasePipelineIsWiredTest extends TestCase
         );
     }
 
+    /**
+     * Issue #1768. A rehearsal lists every refusal instead of stopping at the
+     * first, and a pull request is asked the SonarQube questions a release
+     * asks. Both were found missing the hard way: a gate near the end of the
+     * order hid its refusals behind the earlier ones, and a pull request
+     * passed findings the release then refused.
+     */
+    public function testARehearsalListsEveryRefusalAndAPullRequestFacesTheReleaseSonarGate(): void
+    {
+        $script = self::read(self::RELEASE_SCRIPT);
+        $this->assertStringContainsString('GATE_REFUSALS+=("${label}")', $script, 'a rehearsal no longer remembers the gates that refused');
+        $this->assertStringContainsString('if [[ "${GATES_ONLY}" -eq 1 ]]; then', $script);
+        $this->assertStringContainsString('gate(s) refused:', $script, 'the end of the gates no longer names every refusal');
+        $this->assertStringContainsString('release blocked by the ${label} gate (above)', $script, 'a real release no longer stops at the first refusal');
+
+        $gate = self::read('scripts/check-sonar-release.sh');
+        $this->assertStringContainsString('SONAR_PULL_REQUEST', $gate);
+        $this->assertStringContainsString('SCOPE_Q="pullRequest=${SONAR_PULL_REQUEST}"', $gate, 'pull request mode no longer queries the pull request');
+
+        $sonar = self::sliceFrom(self::CHECKS, "\n  sonarqube:\n");
+        $this->assertStringContainsString('scripts/check-sonar-release.sh', $sonar, 'the sonarqube job no longer runs the release gate on a pull request');
+        $this->assertStringContainsString('SONAR_PULL_REQUEST: ${{ github.event.pull_request.number }}', $sonar);
+        $this->assertStringContainsString("github.event_name == 'pull_request'", $sonar, 'the release gate step would run on a push, where there is no pull request');
+
+        $agents = self::read('AGENTS.md');
+        $this->assertStringContainsString('**A pull request is asked the same questions.**', $agents, 'AGENTS.md no longer says a pull request faces the release SonarQube gate');
+        $this->assertStringContainsString('ends by listing every refusal together', $agents);
+        $this->assertStringContainsString('(issue #1768)', self::read('docs/quality-pipeline.md'));
+    }
+
     public function testARerunAfterARedWorkflowDoesNotDieOnAnUnchangedVersionFile(): void
     {
         $script = self::read(self::RELEASE_SCRIPT);

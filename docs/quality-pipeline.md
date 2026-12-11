@@ -385,7 +385,7 @@ cannot drift apart. Because they are called, a pull request shows them as
 | `Checks / Authorization matrix` | `./scripts/dast.sh --profile=standard` | MySQL 8 |
 | `Checks / Dynamic scan (passive)` | `./scripts/dast.sh --profile=passive` | MySQL 8 |
 | `Checks / security` | `composer install`, then `composer audit` | — |
-| `Checks / SonarQube Cloud` | scanner + Quality Gate, consuming the coverage artifacts | — |
+| `Checks / SonarQube Cloud` | scanner + Quality Gate, consuming the coverage artifacts; on a pull request, then `scripts/check-sonar-release.sh` with `SONAR_PULL_REQUEST` (the release gate's questions, asked of the pull request's analysis) | — |
 | `All checks` | nothing of its own: needs every job above, runs whatever they concluded, red unless all succeeded | — |
 | `Analyze (…)` | CodeQL, GitHub-managed default setup | — |
 
@@ -1253,7 +1253,7 @@ meeting for what makes that safe:
 | **Dependency freshness** | `composer outdated --direct`, and every vendored front-end library against its upstream release; a newer version released less than 24 hours ago (`DEPENDENCY_GRACE_HOURS`) does not refuse and is named in the notes |
 | **Dependency age** | `scripts/check-dependency-age.php` — the date of each dependency's most recent release, written into the notes; a warning for any that has published nothing for more than a year. Never refuses |
 | **Deprecated browser API** | `scripts/check-deprecated-api.php` — whether any engine has removed `document.execCommand`, generic entry and per-command entries alike. Does not fail closed (with Dependency age, which only warns) |
-| **SonarQube Cloud** | `scripts/check-sonar-release.sh` — see below |
+| **SonarQube Cloud** | `scripts/check-sonar-release.sh` — see below; in pull request mode it also ends the `sonarqube` job of every pull request |
 | **External sources** | `scripts/check-external-sources.php`: every page in `Core\ExternalSource\ExternalSources` — federation pages answer 200 with their expected content and the fees page's three amounts readable and equal to the scale shipped in `modules/fees/data/federal-scale.json`; provider console and legal links alive (2xx, 3xx, 401, 403) |
 
 **The External sources gate is the one that looks outside the
@@ -1539,6 +1539,9 @@ one boolean per bypass flag (`skip_ci_gate` passes `--skip-ci-gate`, and so
 on). It refuses to run on any ref but `main`. **`gates_only`** passes
 `--gates-only`: the eight gates, the « Vérifications effectuées » block they
 would write, and a stop before any commit, tag, artifact or publication.
+A rehearsal runs all eight gates and names every refusal at the end; a real
+release still stops at the first one (issue #1768). AGENTS.md § Preparing and
+cutting a release has the rule.
 **`discard_tag`** is the recovery from a Release workflow that went red
 after the tag: in a job of its own it deletes that `vX.Y.Z` tag and does
 nothing else, and refuses a name that is not a release tag or a tag that has
@@ -1576,7 +1579,7 @@ change to either.
 
 | Secret | Used by | Without it |
 |---|---|---|
-| `SONAR_TOKEN` | the `sonarqube` job in `checks.yml`, `check-sonar-release.sh` (locally, and through `release-cut.yml`, which passes it in the environment), `release.yml`'s SonarCloud evidence job | no Quality Gate on pull requests; the release gate fails closed, on a runner as on a laptop; a tag's Release workflow refuses for want of the analysis |
+| `SONAR_TOKEN` | the `sonarqube` job in `checks.yml` (the scan, then `check-sonar-release.sh` in pull request mode), `check-sonar-release.sh` (locally, and through `release-cut.yml`, which passes it in the environment), `release.yml`'s SonarCloud evidence job | no Quality Gate on pull requests; the release gate fails closed, on a runner as on a laptop; a tag's Release workflow refuses for want of the analysis |
 | `CLAUDE_CODE_OAUTH_TOKEN` | `claude-review.yml`, `issue-triage.yml`, `issue-backlog-scan.yml`, `external-sources-check.yml` | the review job fails at authentication, and no issue is ever triaged — neither on arrival nor overnight; a divergent external source still gets its issue, with the script's report and no analysis |
 | `SUPPORT_TRIAGE_TOKEN` | the `extract` step of `issue-triage.yml` and `issue-backlog-scan.yml` | no support ticket extract is ever fetched: a cited reference is reported in the step's log and the triage runs on the issue alone, green |
 | `PROJECTS_TOKEN` | one step each of `issue-triage.yml`, `issue-backlog-scan.yml`, `project-canceled-sync.yml`, `backlog-project.yml` and `project-backfill.yml` — the only places `ProjectWorkflowsTest` lets name it | `Effort` is never filled (the step goes red **after** the verdict is posted, which stays intact); Canceled issues are not closed (the hourly run goes red); `backlog-project.yml` fails, so a session without `gh` cannot read the queue or record a claim. Nothing is silent |

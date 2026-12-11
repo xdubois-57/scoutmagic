@@ -120,6 +120,9 @@ echo "Gate execution:"
 GATE_TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${GATE_TMP_DIR}"' EXIT
 GATE_KEYS=(); GATE_LABELS=()
+# run_gate reads these two; a real run declares them near the top of the script.
+GATES_ONLY=0
+GATE_REFUSALS=()
 
 # The real function, lifted out of the script under test rather than
 # copied into it — a reimplementation here would pin nothing.
@@ -166,6 +169,48 @@ if grep -q "blocked by the Refuse gate" <<< "${output}" && grep -q "nobody shoul
     ok "and it prints the gate's own reason, not just a status"
 else
     fail "the refusal did not surface the gate's own output"
+fi
+
+# A rehearsal (--gates-only) goes on after a refusal and remembers it, so every
+# refusal can be listed together (issue #1768). Not in a subshell: the point is
+# what run_gate leaves behind in the shell that called it.
+GATES_ONLY=1; GATE_REFUSALS=()
+run_gate f1 "First refuser" refusing_gate > /dev/null 2>&1; first_status=$?
+run_gate p2 "Passer" passing_gate > /dev/null 2>&1
+run_gate f2 "Second refuser" refusing_gate > /dev/null 2>&1; second_status=$?
+if [[ "${first_status}" -eq 0 && "${second_status}" -eq 0 && "${#GATE_REFUSALS[@]}" -eq 2 \
+    && "${GATE_REFUSALS[0]}" == "First refuser" && "${GATE_REFUSALS[1]}" == "Second refuser" ]]; then
+    ok "in a rehearsal a refusing gate does not end the run, and both refusals are remembered by name"
+else
+    fail "a rehearsal did not collect its refusals (statuses ${first_status}/${second_status}, refusals: ${GATE_REFUSALS[*]:-none})"
+fi
+output="$( { run_gate f3 "Third refuser" refusing_gate; } 2>&1 )"
+if grep -q "nobody should have to guess" <<< "${output}" && grep -q "goes on, and lists every refusal at the end" <<< "${output}"; then
+    ok "and the refusing gate's own reason is still printed in the rehearsal"
+else
+    fail "a rehearsal swallowed the refusing gate's reason: ${output}"
+fi
+GATES_ONLY=0; GATE_REFUSALS=()
+
+# The end of the gates, lifted out of the script: refusals listed together, exit 1.
+end_of_gates="$(sed -n '/^if \[\[ "\${#GATE_REFUSALS\[@\]}" -gt 0 \]\]; then$/,/^fi$/p' "${RELEASE_SH}")"
+if [[ -n "${end_of_gates}" ]]; then
+    GATE_REFUSALS=("Security" "SonarQube Cloud")
+    output="$( ( eval "${end_of_gates}" ) 2>&1 )"; status=$?
+    if [[ "${status}" -eq 1 ]] && grep -q "2 gate(s) refused: Security, SonarQube Cloud" <<< "${output}" && grep -q "Nothing was committed" <<< "${output}"; then
+        ok "after the last gate, every refusal is listed together and the rehearsal exits 1"
+    else
+        fail "the closing check did not list both refusals and exit 1 (exit ${status}): ${output}"
+    fi
+    GATE_REFUSALS=()
+    output="$( ( eval "${end_of_gates}"; echo CONTINUED ) 2>&1 )"
+    if grep -q "CONTINUED" <<< "${output}"; then
+        ok "and with no refusal it lets the run go on"
+    else
+        fail "the closing check stopped a run with no refusal: ${output}"
+    fi
+else
+    fail "the closing check of the gates was not found in release.sh"
 fi
 
 if ( run_gate e "Errexit" errexit_gate ) > /dev/null 2>&1; then

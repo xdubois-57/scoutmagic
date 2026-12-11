@@ -45,6 +45,21 @@ set -euo pipefail
 #   SONAR_HOST_URL      Default: https://sonarcloud.io
 #   SONAR_PROJECT_KEY   Default: xdubois-57_scoutmagic
 #   SONAR_BRANCH        Default: main
+#   SONAR_PULL_REQUEST  Default: empty. A pull request number: the same four
+#                       questions, asked of that pull request's analysis
+#                       instead of a branch's (issue #1768). See below.
+#
+# PULL REQUEST MODE. A pull request used to be judged by the Quality Gate
+# alone, which looks only at new code, and so passed findings that a release
+# then refused (#1760 put eleven shell:S7679 on main with a green gate). With
+# SONAR_PULL_REQUEST set, this script asks the pull request's own analysis the
+# same questions: the Quality Gate, unresolved security findings, unreviewed
+# hotspots, and every unresolved issue that is not an exempt convention nit.
+# What a pull request's analysis lists is what that pull request adds, so the
+# debt `main` already carries is not charged to it. The one question that is
+# skipped is "is this analysis for the commit in hand": CI's scan step has just
+# produced it, waiting for the Quality Gate, and a pull request is analysed at
+# its head while the runner checks out a merge commit.
 #
 # Local token storage: if SONAR_TOKEN isn't set in the environment, this
 # script falls back to <repo root>/.sonar-token (one line, no quoting) so a
@@ -60,18 +75,32 @@ set -euo pipefail
 SONAR_HOST_URL="${SONAR_HOST_URL:-https://sonarcloud.io}"
 SONAR_PROJECT_KEY="${SONAR_PROJECT_KEY:-xdubois-57_scoutmagic}"
 SONAR_BRANCH="${SONAR_BRANCH:-main}"
+SONAR_PULL_REQUEST="${SONAR_PULL_REQUEST:-}"
 
 # Percent-encoded once, here, rather than by a `php -r` subshell at each of
 # the six query sites: both are constants for the whole run, and spawning
 # twelve interpreters to encode the same two strings is twelve interpreters.
 PROJECT_Q="$(php -r 'echo rawurlencode($argv[1]);' "${SONAR_PROJECT_KEY}")"
 BRANCH_Q="$(php -r 'echo rawurlencode($argv[1]);' "${SONAR_BRANCH}")"
+# What every query below is scoped to: a branch, or one pull request.
+if [[ -n "${SONAR_PULL_REQUEST}" ]]; then
+    if [[ ! "${SONAR_PULL_REQUEST}" =~ ^[0-9]+$ ]]; then
+        echo "ERROR: SONAR_PULL_REQUEST must be a pull request number, got '${SONAR_PULL_REQUEST}'." >&2
+        echo "SonarQube release gate: FAIL" >&2
+        exit 1
+    fi
+    SCOPE_Q="pullRequest=${SONAR_PULL_REQUEST}"
+    SCOPE_LABEL="pull request #${SONAR_PULL_REQUEST}"
+else
+    SCOPE_Q="branch=${BRANCH_Q}"
+    SCOPE_LABEL="branch '${SONAR_BRANCH}'"
+fi
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Overridable so check-sonar-release.test.sh can point this at a throwaway
 # path instead of ever touching a real developer's ${REPO_ROOT}/.sonar-token.
 SONAR_TOKEN_FILE="${SONAR_TOKEN_FILE:-${REPO_ROOT}/.sonar-token}"
 
-echo "Checking SonarQube Cloud..."
+echo "Checking SonarQube Cloud (${SCOPE_LABEL})..."
 
 fail() {
     echo "SonarQube release gate: FAIL" >&2
@@ -172,31 +201,37 @@ KEY_LINE='  %s\n'
 # Fail closed if the branch has no analysis yet, or its most recent analysis
 # does not correspond to the local HEAD commit — this is exactly the "l'état
 # Sonar ne peut pas être confirmé pour ce commit" case that must block.
-LOCAL_HEAD="$(git rev-parse HEAD)"
+confirm_analysis_is_for_head() {
+    LOCAL_HEAD="$(git rev-parse HEAD)"
 
-ANALYSES_FILE="$(mktemp)"
-if ! sonar_get "/api/project_analyses/search?project=${PROJECT_Q}&branch=${BRANCH_Q}&ps=1" > "${ANALYSES_FILE}"; then
+    ANALYSES_FILE="$(mktemp)"
+    if ! sonar_get "/api/project_analyses/search?project=${PROJECT_Q}&branch=${BRANCH_Q}&ps=1" > "${ANALYSES_FILE}"; then
+        rm -f "${ANALYSES_FILE}"
+        fail
+    fi
+
+    ANALYSIS_REVISION="$(php_get "${ANALYSES_FILE}" '$d["analyses"][0]["revision"] ?? ""')"
     rm -f "${ANALYSES_FILE}"
-    fail
-fi
 
-ANALYSIS_REVISION="$(php_get "${ANALYSES_FILE}" '$d["analyses"][0]["revision"] ?? ""')"
-rm -f "${ANALYSES_FILE}"
+    if [[ -z "${ANALYSIS_REVISION}" ]]; then
+        echo "ERROR: no SonarQube Cloud analysis found for branch '${SONAR_BRANCH}' of project '${SONAR_PROJECT_KEY}'." >&2
+        fail
+    fi
 
-if [[ -z "${ANALYSIS_REVISION}" ]]; then
-    echo "ERROR: no SonarQube Cloud analysis found for branch '${SONAR_BRANCH}' of project '${SONAR_PROJECT_KEY}'." >&2
-    fail
-fi
+    if [[ "${ANALYSIS_REVISION}" != "${LOCAL_HEAD}" ]]; then
+        echo "ERROR: the latest SonarQube Cloud analysis on '${SONAR_BRANCH}' is for commit ${ANALYSIS_REVISION}, not the commit being released (${LOCAL_HEAD})." >&2
+        echo "Wait for CI to finish analyzing this exact commit, then re-run." >&2
+        fail
+    fi
+}
 
-if [[ "${ANALYSIS_REVISION}" != "${LOCAL_HEAD}" ]]; then
-    echo "ERROR: the latest SonarQube Cloud analysis on '${SONAR_BRANCH}' is for commit ${ANALYSIS_REVISION}, not the commit being released (${LOCAL_HEAD})." >&2
-    echo "Wait for CI to finish analyzing this exact commit, then re-run." >&2
-    fail
+if [[ -z "${SONAR_PULL_REQUEST}" ]]; then
+    confirm_analysis_is_for_head
 fi
 
 # --- 2. Quality Gate ---
 QG_FILE="$(mktemp)"
-if ! sonar_get "/api/qualitygates/project_status?projectKey=${PROJECT_Q}&branch=${BRANCH_Q}" > "${QG_FILE}"; then
+if ! sonar_get "/api/qualitygates/project_status?projectKey=${PROJECT_Q}&${SCOPE_Q}" > "${QG_FILE}"; then
     rm -f "${QG_FILE}"
     fail
 fi
@@ -215,7 +250,7 @@ rm -f "${QG_FILE}"
 
 # --- 3. Unresolved SECURITY-impact issues (any severity) ---
 SECURITY_ISSUES_FILE="$(mktemp)"
-if ! sonar_get "/api/issues/search?componentKeys=${PROJECT_Q}&branch=${BRANCH_Q}&resolved=false&impactSoftwareQualities=SECURITY&ps=100" > "${SECURITY_ISSUES_FILE}"; then
+if ! sonar_get "/api/issues/search?componentKeys=${PROJECT_Q}&${SCOPE_Q}&resolved=false&impactSoftwareQualities=SECURITY&ps=100" > "${SECURITY_ISSUES_FILE}"; then
     rm -f "${SECURITY_ISSUES_FILE}"
     fail
 fi
@@ -225,7 +260,7 @@ rm -f "${SECURITY_ISSUES_FILE}"
 
 # --- 4. Unreviewed Security Hotspots ---
 HOTSPOTS_FILE="$(mktemp)"
-if ! sonar_get "/api/hotspots/search?projectKey=${PROJECT_Q}&branch=${BRANCH_Q}&status=TO_REVIEW&ps=100" > "${HOTSPOTS_FILE}"; then
+if ! sonar_get "/api/hotspots/search?projectKey=${PROJECT_Q}&${SCOPE_Q}&status=TO_REVIEW&ps=100" > "${HOTSPOTS_FILE}"; then
     rm -f "${HOTSPOTS_FILE}"
     fail
 fi
@@ -256,7 +291,7 @@ ISSUES_TOTAL=0
 PAGE=1
 while :; do
     PAGE_FILE="$(mktemp)"
-    if ! sonar_get "/api/issues/search?componentKeys=${PROJECT_Q}&branch=${BRANCH_Q}&resolved=false&ps=500&p=${PAGE}" > "${PAGE_FILE}"; then
+    if ! sonar_get "/api/issues/search?componentKeys=${PROJECT_Q}&${SCOPE_Q}&resolved=false&ps=500&p=${PAGE}" > "${PAGE_FILE}"; then
         rm -f "${PAGE_FILE}" "${BLOCKING_KEYS_FILE}"
         fail
     fi
@@ -312,7 +347,7 @@ if [[ "${BLOCKED}" -eq 1 ]]; then
         [[ -n "${SECURITY_ISSUES_KEYS}" ]] && { echo "Blocking security issues:"; printf "${KEY_LINE}" ${SECURITY_ISSUES_KEYS}; }
         [[ -n "${HOTSPOTS_KEYS}" ]] && { echo "Unreviewed security hotspots:"; printf "${KEY_LINE}" ${HOTSPOTS_KEYS}; }
         [[ -n "${BLOCKING_KEYS}" ]] && { echo "Blocking issues (first 10 of ${BLOCKING_COUNT}):"; printf "${KEY_LINE}" ${BLOCKING_KEYS}; }
-        echo "See: ${SONAR_HOST_URL}/project/issues?id=${PROJECT_Q}&branch=${BRANCH_Q}&resolved=false"
+        echo "See: ${SONAR_HOST_URL}/project/issues?id=${PROJECT_Q}&${SCOPE_Q}&resolved=false"
     } >&2
     fail
 fi

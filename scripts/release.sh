@@ -213,6 +213,10 @@ SKIP_SONAR_GATE=0
 SKIP_DEPRECATED_API_GATE=0
 SKIP_SOURCES_GATE=0
 GATES_ONLY=0
+# Filled by run_gate during a rehearsal (--gates-only): the label of each gate
+# that refused, so every refusal is listed together instead of the first one
+# ending the run (issue #1768).
+GATE_REFUSALS=()
 # A version published less than this many hours ago does not refuse the
 # dependency freshness gate when it is not installed yet: upstream publishes
 # faster than a release can be prepared (aws/aws-sdk-php did three times in
@@ -1061,6 +1065,12 @@ check_sources_gate() {
 # test — see the header for where the tests run and why that is
 # the more trustworthy answer.
 #
+# A rehearsal (--gates-only) does not stop at the first refusal: it runs
+# every gate and lists the refusals together at the end (issue #1768). The
+# gates are read-only, and the SonarQube gate runs near the end, so stopping
+# at the first refusal hid the rest until a full fix-and-CI cycle had passed.
+# A real release still stops at the first one, before anything is committed.
+#
 # This used to be a parallel scheduler: seven gates in background
 # subshells, a sentinel-file dependency chain between the three that
 # fought over the same local MySQL server, and a collection loop that
@@ -1105,6 +1115,12 @@ run_gate() {
     unset GATE_REPORT_FILE
 
     if [[ "${status}" -ne 0 ]]; then
+        if [[ "${GATES_ONLY}" -eq 1 ]]; then
+            echo "" >&2
+            echo "❌ The ${label} gate refused (above). A rehearsal goes on, and lists every refusal at the end." >&2
+            GATE_REFUSALS+=("${label}")
+            return 0
+        fi
         echo "" >&2
         echo "❌ ERROR: release blocked by the ${label} gate (above). Nothing was committed, tagged or published." >&2
         exit 1
@@ -1167,6 +1183,13 @@ if [[ "${SKIP_SOURCES_GATE}" -eq 1 ]]; then
     SOURCES_GATE_REPORT_LINE="ignoré (\`--skip-sources-gate\`) — à vérifier manuellement."
 else
     run_gate sources "External sources" check_sources_gate
+fi
+
+if [[ "${#GATE_REFUSALS[@]}" -gt 0 ]]; then
+    refused_list="$(printf '%s, ' "${GATE_REFUSALS[@]}")"
+    echo "" >&2
+    echo "❌ ERROR: ${#GATE_REFUSALS[@]} gate(s) refused: ${refused_list%, }. Every refusal is above. Nothing was committed, tagged or published." >&2
+    exit 1
 fi
 
 echo ""
