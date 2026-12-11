@@ -222,69 +222,87 @@ test('no tip over the profile completion — and the choice is recorded once it 
     // Tips armed for the instance, as the scenario above does.
     await loginAsAdmin(page);
     await page.goto('/config/settings', { waitUntil: 'domcontentloaded' });
-    await setDiscoveryEnabled(page, true);
-
-    const account = await seedIncompleteProfileAccount(`p${Date.now().toString(36)}`);
-    const visitor = await browser.newContext({ baseURL });
     try {
-        const reader = await visitor.newPage();
+        await setDiscoveryEnabled(page, true);
 
-        // The home page is public, so the gate lets the sign-in land there;
-        // it is every other page that sends the account to the form.
-        await loginWithCredentials(reader, account.email, account.password);
-        await answerCookieBanner(reader, { accept: true });
+        const account = await seedIncompleteProfileAccount(`p${Date.now().toString(36)}`);
+        const visitor = await browser.newContext({ baseURL });
+        try {
+            const reader = await visitor.newPage();
+            /** @type {string[]} */
+            const pageErrors = [];
+            reader.on('pageerror', (error) => pageErrors.push(error.message));
+            /** @type {string[]} */
+            const serverErrors = [];
+            reader.on('response', (response) => {
+                if (response.status() >= 500) {
+                    serverErrors.push(`HTTP ${response.status()} on ${response.url()}`);
+                }
+            });
 
-        // ---- Nothing is offered while the profile is incomplete --------
-        // On the form itself, then on the public pages the gate lets through,
-        // the home page first among them (a tip there would meet the same
-        // redirect on its first click).
-        // Reloaded after the banner is answered: the banner is the other
-        // reason a tip is withheld, and it has to be out of the way for
-        // this assertion to mean anything.
-        for (const path of ['/', '/account/complete-profile', '/rgpd']) {
-            await reader.goto(path, { waitUntil: 'load' });
-            await expect(reader.locator('#help-discovery-modal'), `no tip on ${path}`).toHaveCount(0);
-            await expect(reader.locator('#push-invitation-modal'), `no invitation on ${path}`).toHaveCount(0);
+            // The home page is public, so the gate lets the sign-in land there;
+            // it is every other page that sends the account to the form.
+            await loginWithCredentials(reader, account.email, account.password);
+            await answerCookieBanner(reader, { accept: true });
+
+            // ---- Nothing is offered while the profile is incomplete --------
+            // On the form itself, then on the public pages the gate lets through,
+            // the home page first among them (a tip there would meet the same
+            // redirect on its first click).
+            // Reloaded after the banner is answered: the banner is the other
+            // reason a tip is withheld, and it has to be out of the way for
+            // this assertion to mean anything.
+            for (const path of ['/', '/account/complete-profile', '/rgpd']) {
+                await reader.goto(path, { waitUntil: 'load' });
+                await expect(reader.locator('#help-discovery-modal'), `no tip on ${path}`).toHaveCount(0);
+                await expect(reader.locator('#push-invitation-modal'), `no invitation on ${path}`).toHaveCount(0);
+            }
+
+            // ---- Completing the profile stays mandatory ---------------------
+            await reader.goto('/notifications', { waitUntil: 'load' });
+            await expect(reader).toHaveURL(/\/account\/complete-profile$/);
+
+            await reader.getByLabel(/^Prénom \*$/).fill('Camille');
+            await reader.getByLabel(/^Nom \*$/).fill('Renard');
+            await reader.getByRole('button', { name: 'Enregistrer et continuer' }).click();
+            await reader.waitForURL('**/', { waitUntil: 'load' });
+
+            // ---- Withheld, not consumed: the tips are still there -----------
+            const dialog = await openModal(reader, DIALOG_ID, () => reader.goto('/', { waitUntil: 'load' }));
+            await expect(dialog.getByText('Le saviez-vous ?')).toBeVisible();
+
+            // ---- And the refusal is really recorded -------------------------
+            // The real endpoint's JSON, not only the modal going away.
+            const recorded = reader.waitForResponse(
+                (response) => response.url().includes('/api/aide/decouverte') && response.request().method() === 'POST',
+            );
+            await closeModal(reader, DIALOG_ID, () =>
+                dialog.getByRole('button', { name: 'Ne plus me proposer' }).click());
+            const answer = await recorded;
+            expect(answer.status(), 'the refusal reached the endpoint').toBe(200);
+            expect(await answer.json()).toEqual({ success: true });
+            await expect(reader.getByText('Votre choix n\'a pas pu être enregistré')).toHaveCount(0);
+
+            // Gone on the next page, and still gone after signing out and in.
+            await reader.goto('/notifications', { waitUntil: 'load' });
+            await expect(reader.locator('#help-discovery-modal')).toHaveCount(0);
+
+            await logoutControl(reader).click();
+            await expect(reader.getByText('Vous avez été déconnecté.')).toBeVisible();
+            await loginWithCredentials(reader, account.email, account.password);
+            await expect(reader.locator('#help-discovery-modal')).toHaveCount(0);
+
+            // A broken public page has no modal either: say the pages were fine.
+            expect(serverErrors, 'the application returned a server error').toEqual([]);
+            expect(pageErrors, 'uncaught JavaScript error in the browser').toEqual([]);
+        } finally {
+            await visitor.close();
         }
-
-        // ---- Completing the profile stays mandatory ---------------------
-        await reader.goto('/notifications', { waitUntil: 'load' });
-        await expect(reader).toHaveURL(/\/account\/complete-profile$/);
-
-        await reader.getByLabel(/^Prénom \*$/).fill('Camille');
-        await reader.getByLabel(/^Nom \*$/).fill('Renard');
-        await reader.getByRole('button', { name: 'Enregistrer et continuer' }).click();
-        await reader.waitForURL('**/', { waitUntil: 'load' });
-
-        // ---- Withheld, not consumed: the tips are still there -----------
-        const dialog = await openModal(reader, DIALOG_ID, () => reader.goto('/', { waitUntil: 'load' }));
-        await expect(dialog.getByText('Le saviez-vous ?')).toBeVisible();
-
-        // ---- And the refusal is really recorded -------------------------
-        // The real endpoint's JSON, not only the modal going away.
-        const recorded = reader.waitForResponse(
-            (response) => response.url().includes('/api/aide/decouverte') && response.request().method() === 'POST',
-        );
-        await closeModal(reader, DIALOG_ID, () =>
-            dialog.getByRole('button', { name: 'Ne plus me proposer' }).click());
-        const answer = await recorded;
-        expect(answer.status(), 'the refusal reached the endpoint').toBe(200);
-        expect(await answer.json()).toEqual({ success: true });
-        await expect(reader.getByText('Votre choix n\'a pas pu être enregistré')).toHaveCount(0);
-
-        // Gone on the next page, and still gone after signing out and in.
-        await reader.goto('/notifications', { waitUntil: 'load' });
-        await expect(reader.locator('#help-discovery-modal')).toHaveCount(0);
-
-        await logoutControl(reader).click();
-        await expect(reader.getByText('Vous avez été déconnecté.')).toBeVisible();
-        await loginWithCredentials(reader, account.email, account.password);
-        await expect(reader.locator('#help-discovery-modal')).toHaveCount(0);
     } finally {
-        await visitor.close();
+        // Leave the instance as the fixture provisioned it — even when an
+        // assertion above failed, so a red scenario cannot leave a modal armed
+        // for the ones that follow.
+        await page.goto('/config/settings', { waitUntil: 'domcontentloaded' });
+        await setDiscoveryEnabled(page, false);
     }
-
-    // Leave the instance as the fixture provisioned it.
-    await page.goto('/config/settings', { waitUntil: 'domcontentloaded' });
-    await setDiscoveryEnabled(page, false);
 });
