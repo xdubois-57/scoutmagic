@@ -59,6 +59,12 @@ declare(strict_types=1);
  *                              confirmed secondary address produces — and
  *                              print its address and password as JSON;
  *                              see e2eSeedIncompleteProfileAccount().
+ *   seed-ticketed-event <instance> <stamp>
+ *                              Seed a published article whose form
+ *                              delivers a ticket — what the door screen
+ *                              /news/scan/{form_id} needs to open — and
+ *                              print its form id as JSON; see
+ *                              e2eSeedTicketedEvent().
  *   defer-auto-backup          Move the pending automatic backup a day
  *                              ahead, so the next scheduler pass does not
  *                              spend minutes archiving the instance; see
@@ -253,6 +259,25 @@ function e2eSupportMain(array $argv): void
             e2eApplyApplicationClock();
             echo json_encode(
                 e2eSeedIncompleteProfileAccount($instanceDir, $stamp),
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE
+            ), "\n";
+            exit(0);
+
+        case 'seed-ticketed-event':
+            $instanceDir = $argv[2] ?? '';
+            $stamp = $argv[3] ?? '';
+            if ($instanceDir === '' || !is_file($instanceDir . '/storage/config/secrets.enc')
+                || preg_match('/^[0-9a-z]{1,16}$/', $stamp) !== 1) {
+                fwrite(
+                    STDERR,
+                    "Usage: e2e-support.php seed-ticketed-event <instance-dir> <stamp: [0-9a-z]{1,16}>\n"
+                );
+                exit(1);
+            }
+            require_once $repoRoot . '/vendor/autoload.php';
+            e2eApplyApplicationClock();
+            echo json_encode(
+                e2eSeedTicketedEvent($instanceDir, $stamp),
                 JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE
             ), "\n";
             exit(0);
@@ -2558,6 +2583,43 @@ function e2eSeedSharedAddressSiblings(string $instanceDir, string $stamp): array
         'family_password' => $password,
         'siblings' => $seeded,
     ];
+}
+
+/**
+ * A published article carrying a form that delivers a ticket — the minimum
+ * `/news/scan/{form_id}` needs to open (issue #1774). Building one through the
+ * editor takes a cover image, a form with fields and a publication; none of
+ * that is what the door screen's own scenario is about, so the harness writes
+ * the two rows (`news_articles`, `news_forms`) and hands back the form id.
+ *
+ * @return array{form_id: int, article_id: int, title: string}
+ */
+function e2eSeedTicketedEvent(string $instanceDir, string $stamp): array
+{
+    [, $pdo] = e2eEncryptionAndDatabase($instanceDir);
+    $title = 'Souper de porte ' . $stamp;
+
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare(
+            "INSERT INTO news_articles (title, summary, visibility, has_form, status)
+             VALUES (:title, 'Soirée dont la porte est tenue par le scanner.', 'identified', 1, 'published')"
+        )->execute(['title' => $title]);
+        $articleId = (int) $pdo->lastInsertId();
+
+        $pdo->prepare(
+            "INSERT INTO news_forms (news_article_id, access, response_role_min, issues_ticket, event_date, event_location)
+             VALUES (:article, 'identified', 'chief', 1, :event_date, 'Local des scouts')"
+        )->execute(['article' => $articleId, 'event_date' => date('Y-m-d', strtotime('+14 days'))]);
+        $formId = (int) $pdo->lastInsertId();
+
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+
+    return ['form_id' => $formId, 'article_id' => $articleId, 'title' => $title];
 }
 
 /**

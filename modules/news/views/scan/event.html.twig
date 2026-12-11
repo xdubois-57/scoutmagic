@@ -106,6 +106,13 @@
           The frame starts hidden and the reader is only asked for on a
           click: nobody wants a camera turning itself on because they
           opened a tab.
+
+          The error box is hidden the same way and shown only by
+          news-scan-reader.js, with a message in it (issue #1774). It must
+          not carry `d-block`: that utility is `display: block !important`
+          and beats the browser's `[hidden]` rule, which left an empty
+          yellow box under the button before any click. app.css makes it
+          a block only while it is not hidden.
         #}
         <div class="mb-3">
             <button type="button" class="btn btn-primary btn-lg w-100" id="news-scan-open-camera">
@@ -121,7 +128,7 @@
                     Cadrez le QR du billet
                 </p>
             </div>
-            <output class="alert alert-warning mt-2 mb-0 d-block" id="news-scan-camera-error" hidden></output>
+            <output class="alert alert-warning mt-2 mb-0 scan-camera-error" id="news-scan-camera-error" hidden></output>
         </div>
 
         {# The manual entry: one field, and never folded behind an « autres
