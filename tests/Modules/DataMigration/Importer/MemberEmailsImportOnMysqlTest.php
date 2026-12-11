@@ -169,7 +169,9 @@ final class MemberEmailsImportOnMysqlTest extends TestCase
         }
         $mapped = $this->pdo->query('SELECT source_kind, source_id FROM data_migration_items ORDER BY id')->fetchAll(\PDO::FETCH_ASSOC);
         $this->assertSame('email', $mapped[0]['source_kind']);
-        $this->assertSame('E2E-ADMIN/' . hash('sha256', 'parent2.exemple@example.org'), $mapped[0]['source_id']);
+        $this->assertSame('E2E-ADMIN/' . $this->emails->addressKey('parent2.exemple@example.org'), $mapped[0]['source_id']);
+        // Keyed: the unkeyed hash of a guessable address is not what is kept.
+        $this->assertStringNotContainsString(hash('sha256', 'parent2.exemple@example.org'), $mapped[0]['source_id']);
     }
 
     public function testARerunOfTheSameFileImportsNothing(): void

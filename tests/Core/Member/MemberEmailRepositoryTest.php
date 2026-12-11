@@ -123,6 +123,14 @@ class MemberEmailRepositoryTest extends TestCase
      * ...while a confirmed secondary address of the same member, and the
      * same address confirmed by hand on another member, still resolve.
      */
+    public function testTheAddressKeyIsTheKeyedBlindIndexNeverAnUnkeyedHash(): void
+    {
+        $key = $this->repository->addressKey('alias@test.com');
+
+        $this->assertSame($this->blindIndex('alias@test.com'), $key);
+        $this->assertNotSame(hash('sha256', 'alias@test.com'), $key);
+    }
+
     public function testTheLoginLookupsStillResolveAConfirmedManualAddress(): void
     {
         $this->insertDesk(4, 'shared@test.com', MemberEmail::STATUS_VALID);

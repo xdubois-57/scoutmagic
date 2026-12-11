@@ -34,8 +34,10 @@ use Modules\DataMigration\Repository\ItemMappingRepository;
  * in the preview. Never an overwrite: an address the member already has, in
  * any status, is « déjà présente » and left exactly as it is.
  *
- * What the mapping table keeps is the SHA-256 of the normalised address,
- * never the address (SECURITY.md §11): `<desk_id>/<sha256>`.
+ * What the mapping table keeps — for good, it is never deleted — is the
+ * site's keyed blind index of the normalised address, never the address
+ * and never an unkeyed hash of it (which anybody holding the table could
+ * test guessed addresses against): `<desk_id>/<blind index>`.
  *
  * Two lines of the file giving the same member the same address: the
  * first is imported, the later ones are ignored. That is decided in
@@ -186,7 +188,7 @@ final class MemberEmailsImporter implements Importer
                 ? SourceItem::unreadable(self::KIND, $reference, $parsed)
                 : new SourceItem(
                     self::KIND,
-                    self::sourceIdOf($parsed['desk_id'], $parsed['email']),
+                    $this->sourceIdOf($parsed['desk_id'], $parsed['email']),
                     $parsed,
                     $reference
                 );
@@ -291,13 +293,15 @@ final class MemberEmailsImporter implements Importer
         foreach (self::data($item)['earlier'] as $address) {
             // What the engine skips before inspecting: an address a former
             // run imported, which the member may have removed since.
+            $sourceId = $this->sourceIdOf($deskId, $address);
             if (
                 $this->emails->hasAddress($memberId, $address)
-                || $this->mappings->exists($context->installationId, $context->format, self::KIND, self::sourceIdOf($deskId, $address))
+                || $this->mappings->exists($context->installationId, $context->format, self::KIND, $sourceId)
             ) {
                 continue;
             }
-            if ($this->emails->rejectionReason($memberId, $address, $added) === null && ++$added >= MemberEmailService::MAX_MANUAL_EMAILS) {
+            $refused = $this->emails->rejectionReason($memberId, $address, $added) !== null;
+            if (!$refused && ++$added >= MemberEmailService::MAX_MANUAL_EMAILS) {
                 break;
             }
         }
@@ -341,10 +345,10 @@ final class MemberEmailsImporter implements Importer
         ];
     }
 
-    /** The identifier the mapping table keeps: the Desk id and the hash of the address, never the address. */
-    private static function sourceIdOf(string $deskId, string $normalizedAddress): string
+    /** What the mapping table keeps: the Desk id and the keyed blind index of the address, never the address. */
+    private function sourceIdOf(string $deskId, string $normalizedAddress): string
     {
-        return $deskId . '/' . hash('sha256', $normalizedAddress);
+        return $deskId . '/' . $this->emails->addressKey($normalizedAddress);
     }
 
     /**

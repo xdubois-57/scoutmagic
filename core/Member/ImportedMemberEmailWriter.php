@@ -84,6 +84,12 @@ class ImportedMemberEmailWriter
         return $this->emails->isCurrentDeskAddress($memberId, $normalized);
     }
 
+    /** The keyed fingerprint an importer may keep of a normalised address, never the address. */
+    public function addressKey(string $normalized): string
+    {
+        return $this->emails->addressKey($normalized);
+    }
+
     /** Whether the member already has this address, in any status and from any source. */
     public function hasAddress(int $memberId, string $normalized): bool
     {

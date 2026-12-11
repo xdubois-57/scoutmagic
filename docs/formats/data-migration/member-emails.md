@@ -106,9 +106,11 @@ de se connecter, et le membre peut la retirer comme les autres.
 
 Une adresse n'a pas d'identifiant propre dans ce format. ScoutMagic retient
 chaque adresse importée sous le type d'objet **`email`** et l'identifiant
-**`<desk_id>/<sha256>`**, où `<sha256>` est l'empreinte SHA-256 de
-l'adresse **normalisée** (espaces retirés, minuscules), qu'il calcule
-lui-même. L'adresse elle-même n'est jamais conservée dans la table de
+**`<desk_id>/<empreinte>`**, où `<empreinte>` est l'empreinte **à clé
+propre au site** (index aveugle, HMAC) de l'adresse **normalisée**
+(espaces retirés, minuscules), qu'il calcule lui-même : sans la clé du
+site, l'empreinte ne permet pas de tester une adresse supposée. Ce n'est
+donc pas une valeur que l'exportateur peut ou doit calculer. L'adresse elle-même n'est jamais conservée dans la table de
 correspondance de la migration. Avec `source.installation_id` et le format,
 c'est la clé de dédoublonnage de [`conventions.md`](conventions.md) § 5 :
 réimporter la même archive, ou une archive plus récente du même site, ne

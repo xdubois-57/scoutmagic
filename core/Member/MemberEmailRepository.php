@@ -101,6 +101,17 @@ class MemberEmailRepository
     }
 
     /**
+     * The keyed blind index of an already normalised address — what
+     * `member_emails.email_blind_index` holds, and the only form in which a
+     * caller outside this repository may keep a trace of an address (an
+     * unkeyed hash of a guessable value is a confirmation oracle).
+     */
+    public function addressKey(string $normalized): string
+    {
+        return $this->encryption->blindIndex($normalized, 'email');
+    }
+
+    /**
      * Whether `$email` is the Desk address on the member's LATEST record —
      * the one a member has by right and never as a secondary address. The
      * latest record is the one of the latest scout year, read even when it
