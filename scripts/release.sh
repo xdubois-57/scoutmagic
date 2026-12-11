@@ -376,7 +376,9 @@ release_run_conclusion() {
             fi
             answer=""
         fi
-        if [[ "${answer%%$'\t'*}" == "completed" ]]; then
+        # « completed » with no conclusion yet is a window GitHub leaves open
+        # for a moment: not a verdict, asked again like the rest.
+        if [[ "${answer%%$'\t'*}" == "completed" && -n "${answer#*$'\t'}" ]]; then
             rm -f "${err}"
             printf '%s\n' "${answer#*$'\t'}"
             return 0

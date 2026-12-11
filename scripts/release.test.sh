@@ -740,11 +740,11 @@ verdict() {
     RELEASE_VERDICT_ATTEMPTS=4 RELEASE_VERDICT_SECONDS=0 release_run_conclusion run
 }
 
-result="$(verdict 'ERR\nin_progress\t\ncompleted\tsuccess\n')"
-if [[ "${result}" == "success" ]] && [[ "$(wc -l < "${VERDICT_CALLS}")" -eq 3 ]]; then
-    ok "a failed call and an unfinished run are asked again, never read as a verdict"
+result="$(verdict 'ERR\nin_progress\t\ncompleted\t\ncompleted\tsuccess\n')"
+if [[ "${result}" == "success" ]] && [[ "$(wc -l < "${VERDICT_CALLS}")" -eq 4 ]]; then
+    ok "a failed call, an unfinished run and a completed one with no conclusion yet are asked again, never read as a verdict"
 else
-    fail "the verdict was not retried through a 504 (got '${result}' after $(wc -l < "${VERDICT_CALLS}") calls)"
+    fail "the verdict was not retried through a 504 or an empty conclusion (got '${result}' after $(wc -l < "${VERDICT_CALLS}") calls)"
 fi
 
 result="$(verdict 'completed\tfailure\n')"
