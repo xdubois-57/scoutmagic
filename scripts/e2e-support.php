@@ -2583,7 +2583,15 @@ function e2eSeedIncompleteProfileAccount(string $instanceDir, string $stamp): ar
         // Signing in needs an active member carrying the address
         // (AuthController::admit()); the member's own name is not the
         // account's, which is the thing left empty.
-        e2eInsertActiveMember($pdo, $encryption, "E2E-INC-{$stamp}", (int) $scoutYear['id'], 'Profil', 'Incomplet', $email);
+        e2eInsertActiveMember(
+            $pdo,
+            $encryption,
+            "E2E-INC-{$stamp}",
+            (int) $scoutYear['id'],
+            'Profil',
+            'Incomplet',
+            $email
+        );
 
         $accounts = new Core\Security\UserAccountRepository($pdo, $encryption);
         $account = $accounts->create($email, false);
