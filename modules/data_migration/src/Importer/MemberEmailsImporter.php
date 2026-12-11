@@ -14,6 +14,7 @@ use Core\Import\MemberRepository;
 use Core\Member\ImportedMemberEmailWriter;
 use Core\Member\MemberEmailException;
 use Core\Member\MemberEmailService;
+use Core\Service\DateInput;
 use Modules\DataMigration\Repository\ItemMappingRepository;
 
 /**
@@ -232,7 +233,7 @@ final class MemberEmailsImporter implements Importer
             $id = $this->emails->write(
                 $member['id'],
                 $data['email'],
-                $data['added_at'] === null ? null : new \DateTimeImmutable($data['added_at']),
+                DateInput::fromStorage($data['added_at']),
                 $context->userAccountId
             );
         } catch (MemberEmailException $e) {
@@ -365,13 +366,8 @@ final class MemberEmailsImporter implements Importer
         ) {
             return null;
         }
-        try {
-            new \DateTimeImmutable($value);
-        } catch (\Exception) {
-            return null;
-        }
 
-        return $value;
+        return DateInput::fromStorage($value) === null ? null : $value;
     }
 
     /**
