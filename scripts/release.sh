@@ -1415,6 +1415,15 @@ if [[ "$(gh run view "${RELEASE_RUN_ID}" --json status -q .status 2>/dev/null ||
 fi
 
 RELEASE_RUN_CONCLUSION="$(release_run_conclusion "${RELEASE_RUN_ID}")"
+if [[ -z "${RELEASE_RUN_CONCLUSION}" ]]; then
+    # Not a red gate: nobody knows. The workflow may have gone green and
+    # already created its draft, and a draft makes « delete the tag » the
+    # wrong remedy (discard_tag refuses a tag that has any Release).
+    echo "" >&2
+    echo "ERROR: the verdict of Release run ${RELEASE_RUN_ID} is unreadable after the retry budget." >&2
+    echo "Nothing was published. Read that run, and look for a draft Release for ${TAG}, before retrying. Do NOT delete the tag yet." >&2
+    exit 1
+fi
 if [[ "${RELEASE_RUN_CONCLUSION}" != "success" ]]; then
     echo "" >&2
     echo "ERROR: the Release workflow concluded '${RELEASE_RUN_CONCLUSION}' — a gate is red on the runner." >&2

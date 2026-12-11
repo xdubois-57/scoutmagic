@@ -940,6 +940,7 @@ final class ReleasePipelineIsWiredTest extends TestCase
         $script = self::read(self::RELEASE_SCRIPT);
 
         $this->assertStringContainsString('if git diff --quiet -- VERSION; then', $script);
+        $this->assertStringContainsString('is unreadable after the retry budget', $script, 'an unreadable Release verdict is reported as a red gate, whose remedy (delete the tag) is wrong when a draft exists');
         $this->assertStringContainsString('git push --delete origin ${TAG} && git tag -d ${TAG}', $script, 'the recovery from a red workflow is no longer written where the failure is printed');
     }
 
