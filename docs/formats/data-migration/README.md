@@ -11,7 +11,7 @@ versions, les empreintes SHA-256, les identifiants stables et le
 dédoublonnage, les limites, les années scoutes passées). Le document de
 chaque format en précise le contenu.
 
-## Les sept imports
+## Les huit imports
 
 Un import n'est proposé que si son module est actif sur le site qui
 importe, en plus du module « Migration de données » lui-même. ScoutMagic
@@ -24,6 +24,7 @@ majeure.
 | Historique des courriels | `scoutmagic.email-history` | `1.0.0` | Envoi de mails (`mass_mail`) | [`email-history.md`](email-history.md) |
 | Actualités et formulaires | `scoutmagic-news-history` | `1.0.0` | Actualités (`news`) | [`news-history.md`](news-history.md) |
 | Photos des membres | `scoutmagic-member-photos` | `1.0.0` | aucun (fonction du cœur) | [`member-photos.md`](member-photos.md) |
+| Adresses e-mail secondaires | `scoutmagic-member-emails` | `1.0.0` | aucun (fonction du cœur) | [`member-emails.md`](member-emails.md) |
 | Galeries photo | `scoutmagic-gallery-links` | `1.0.0` | Photos et vidéos (`gallery`) | [`gallery-links.md`](gallery-links.md) |
 | Endroits de camp | `scoutmagic-camp-places` | `1.0.0` | Camps (`camps`) | [`camp-places.md`](camp-places.md) |
 | Inscriptions de l'année suivante | `scoutmagic-next-year-registrations` | `1.0.0` | Inscriptions (`registration`) | [`next-year-registrations.md`](next-year-registrations.md) |
@@ -45,6 +46,7 @@ fichiers du dossier sont les cas invalides :
 | Historique des courriels | `email-history/` | `exemple.zip` |
 | Actualités et formulaires | `scoutmagic-news-history/` | `exemple.zip` |
 | Photos des membres | `scoutmagic-member-photos/` | `exemple.zip` |
+| Adresses e-mail secondaires | `scoutmagic-member-emails/` | `exemple.zip` |
 | Galeries photo | `gallery-links/` | `galeries-exemple.zip` |
 | Endroits de camp | `scoutmagic-camp-places/` | `endroits-de-camp.zip` |
 | Inscriptions de l'année suivante | `scoutmagic-next-year-registrations/` | `exemple-valide.zip` |

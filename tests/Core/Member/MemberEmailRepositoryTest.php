@@ -275,6 +275,50 @@ class MemberEmailRepositoryTest extends TestCase
         $this->assertNull($this->repository->findByMemberAndEmail(4, 'former@test.com'));
     }
 
+    /**
+     * Issue #1766: the data migration brings addresses over already
+     * confirmed. Nothing is left to click, so no token and no expiry, and
+     * both instants are the caller's, never the engine's clock.
+     */
+    public function testCreateConfirmedStoresAValidManualAddressWithNothingToConfirm(): void
+    {
+        $id = $this->repository->createConfirmed(
+            1,
+            ' Parent@Test.com ',
+            new \DateTimeImmutable('2023-09-14 20:15:00'),
+            new \DateTimeImmutable('2026-12-11 10:00:00')
+        );
+
+        $row = $this->repository->findById($id);
+        $this->assertNotNull($row);
+        $this->assertSame('parent@test.com', $row->email);
+        $this->assertSame(MemberEmail::SOURCE_MANUAL, $row->source);
+        $this->assertSame(MemberEmail::STATUS_VALID, $row->status);
+        $this->assertNull($row->confirmationTokenHash);
+        $this->assertNull($row->confirmationExpiresAt);
+        $this->assertNull($row->lastConfirmationSentAt);
+        $this->assertSame('2026-12-11 10:00:00', $row->confirmedAt?->format('Y-m-d H:i:s'));
+        $this->assertSame('2023-09-14 20:15:00', $row->createdAt->format('Y-m-d H:i:s'));
+        // It signs in: the login lookup finds it.
+        $this->assertSame([1], $this->repository->findMemberIdsByValidBlindIndex($this->blindIndex('parent@test.com')));
+    }
+
+    public function testTheCurrentDeskAddressIsTheOneOfTheLatestRecordEvenWhenEmpty(): void
+    {
+        $older = $this->scoutYear('2024-09-01', '2025-08-31');
+        $latest = $this->scoutYear('2025-09-01', '2026-08-31');
+        $this->memberYear(1, $older, 'ancien@test.com');
+        $this->memberYear(1, $latest, 'actuel@test.com');
+
+        $this->assertTrue($this->repository->isCurrentDeskAddress(1, 'Actuel@Test.com'));
+        $this->assertFalse($this->repository->isCurrentDeskAddress(1, 'ancien@test.com'));
+        $this->assertFalse($this->repository->isCurrentDeskAddress(2, 'actuel@test.com'));
+
+        $this->pdo->exec("UPDATE member_years SET email_blind_index = NULL, email_encrypted = NULL WHERE scout_year_id = {$latest}");
+        $this->assertFalse($this->repository->isCurrentDeskAddress(1, 'actuel@test.com'));
+        $this->assertFalse($this->repository->isCurrentDeskAddress(1, 'ancien@test.com'));
+    }
+
     private function insertDesk(int $memberId, string $email, string $status): void
     {
         $this->pdo->prepare(

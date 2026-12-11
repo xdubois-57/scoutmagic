@@ -62,6 +62,73 @@ class MemberEmailRepository
         return (int) $this->pdo->lastInsertId();
     }
 
+    /**
+     * Creates a secondary address that is confirmed from the start — one
+     * brought over from another site by the data migration (issue #1766):
+     * `manual`, `valid`, with no confirmation token and no expiry, so
+     * nothing can ever be sent or clicked for it.
+     *
+     * `$createdAt` is when the old site recorded the address (shown as the
+     * date it was added); `$confirmedAt` is the moment of the import. Both
+     * are bound from PHP, never the engine's clock, like every timestamp
+     * here.
+     */
+    public function createConfirmed(
+        int $memberId,
+        string $email,
+        \DateTimeImmutable $createdAt,
+        \DateTimeImmutable $confirmedAt
+    ): int {
+        $normalized = strtolower(trim($email));
+        $stmt = $this->pdo->prepare(
+            'INSERT INTO member_emails
+                (member_id, email_encrypted, email_blind_index, source, status,
+                 confirmation_token_hash, confirmation_expires_at, last_confirmation_sent_at, confirmed_at,
+                 created_at)
+             VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)'
+        );
+        $stmt->execute([
+            $memberId,
+            $this->encryption->encrypt($normalized, 'member_emails.email'),
+            $this->encryption->blindIndex($normalized, 'email'),
+            MemberEmail::SOURCE_MANUAL,
+            MemberEmail::STATUS_VALID,
+            $confirmedAt->format('Y-m-d H:i:s'),
+            $createdAt->format('Y-m-d H:i:s'),
+        ]);
+
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    /**
+     * Whether `$email` is the Desk address on the member's LATEST record —
+     * the one a member has by right and never as a secondary address. The
+     * latest record is the one of the latest scout year, read even when it
+     * carries no address, so an address Desk removed is not « current »
+     * (the rule of {@see \Core\Member\MemberService}, issue #1101).
+     */
+    public function isCurrentDeskAddress(int $memberId, string $email): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT my.email_blind_index
+             FROM member_years my
+             JOIN scout_years sy ON sy.id = my.scout_year_id
+             WHERE my.member_id = ?
+             ORDER BY sy.start_date DESC
+             LIMIT 1'
+        );
+        $stmt->execute([$memberId]);
+        $latest = $stmt->fetchColumn();
+        if (!is_string($latest) || $latest === '') {
+            return false;
+        }
+
+        return hash_equals(
+            $latest,
+            $this->encryption->blindIndex(strtolower(trim($email)), 'email')
+        );
+    }
+
     public function findById(int $id): ?MemberEmail
     {
         $stmt = $this->pdo->prepare('SELECT * FROM member_emails WHERE id = ?');
