@@ -354,6 +354,51 @@ PRODUCTION_URL="https://www.scoutmagic.be"
 # (a subshell's variable assignments never reach this parent shell).
 
 # ---------------------------------------------------------------
+# The verdict of the Release workflow, read until GitHub answers.
+#
+# `gh run view` is one HTTP call. When GitHub answers 504 the old code
+# read an EMPTY conclusion, called it a red gate and stopped — after the
+# Release workflow had in fact gone green, leaving a tag and a draft
+# Release that only a maintainer can remove (v1.2.2). An empty answer is
+# therefore never a verdict: this asks again until the run reports
+# "completed", and prints that run's conclusion. Only a run that stays
+# unreadable for the whole budget prints nothing, and the caller then
+# refuses to publish, as before. Budget: RELEASE_VERDICT_ATTEMPTS asks,
+# RELEASE_VERDICT_SECONDS apart (default 60 x 30 s = 30 min). Sized to the
+# cut job's headroom, not to the worst outage imaginable: the job is capped
+# at 180 minutes by release-cut.yml, the gates and the wait for release.yml
+# take up to ~100 of them, and a budget that outlasts the cap would see the
+# job killed mid-loop, before the refusal below could say anything.
+# ---------------------------------------------------------------
+release_run_conclusion() {
+    local run_id="$1" answer attempt err attempts="${RELEASE_VERDICT_ATTEMPTS:-60}"
+    err="$(mktemp)"
+    for ((attempt = 1; attempt <= attempts; attempt++)); do
+        answer=""
+        if ! answer="$(gh run view "${run_id}" --json status,conclusion -q '[.status, .conclusion] | @tsv' 2>"${err}")"; then
+            # Said on the first and the last attempt only: a 504 is retried
+            # quietly, but a permanent failure (expired token, wrong run id)
+            # must not look like a two-hour hang with nothing on screen.
+            if [[ "${attempt}" -eq 1 || "${attempt}" -eq "${attempts}" ]]; then
+                echo "WARNING: gh run view ${run_id} failed (attempt ${attempt}/${attempts}): $(tr '\n' ' ' < "${err}")" >&2
+            fi
+            answer=""
+        fi
+        # « completed » with no conclusion yet is a window GitHub leaves open
+        # for a moment: not a verdict, asked again like the rest.
+        if [[ "${answer%%$'\t'*}" == "completed" && -n "${answer#*$'\t'}" ]]; then
+            rm -f "${err}"
+            printf '%s\n' "${answer#*$'\t'}"
+            return 0
+        fi
+        # No pause after the last ask: nothing is left to wait for.
+        [[ "${attempt}" -lt "${attempts}" ]] && sleep "${RELEASE_VERDICT_SECONDS:-30}"
+    done
+    rm -f "${err}"
+    return 0
+}
+
+# ---------------------------------------------------------------
 # Deployment gate — verifies the PREVIOUS release actually reached
 # production before a new one is created, and that production isn't
 # currently broken. Exposed via GET /api/version (Core\Http\Controller\
@@ -1407,11 +1452,20 @@ fi
 # finish before the poll above even finds it. The conclusion is read
 # separately afterwards, so the decision is the same whether the run was
 # watched or was already over.
-if [[ "$(gh run view "${RELEASE_RUN_ID}" --json status -q .status)" != "completed" ]]; then
+if [[ "$(gh run view "${RELEASE_RUN_ID}" --json status -q .status 2>/dev/null || true)" != "completed" ]]; then
     gh run watch "${RELEASE_RUN_ID}" --interval 15 || true
 fi
 
-RELEASE_RUN_CONCLUSION="$(gh run view "${RELEASE_RUN_ID}" --json conclusion -q .conclusion)"
+RELEASE_RUN_CONCLUSION="$(release_run_conclusion "${RELEASE_RUN_ID}")"
+if [[ -z "${RELEASE_RUN_CONCLUSION}" ]]; then
+    # Not a red gate: nobody knows. The workflow may have gone green and
+    # already created its draft, and a draft makes « delete the tag » the
+    # wrong remedy (discard_tag refuses a tag that has any Release).
+    echo "" >&2
+    echo "ERROR: the verdict of Release run ${RELEASE_RUN_ID} is unreadable after the retry budget." >&2
+    echo "Nothing was published. Read that run, and look for a draft Release for ${TAG}, before retrying. Do NOT delete the tag yet." >&2
+    exit 1
+fi
 if [[ "${RELEASE_RUN_CONCLUSION}" != "success" ]]; then
     echo "" >&2
     echo "ERROR: the Release workflow concluded '${RELEASE_RUN_CONCLUSION}' — a gate is red on the runner." >&2

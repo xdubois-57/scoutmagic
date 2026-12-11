@@ -1482,11 +1482,17 @@ extension, and `release.sh` counts the zips before publishing.
 same tag, the workflow lands last, and it would quietly turn a published
 Release back into a draft. While the runners work it builds the
 installable artifact through `scripts/build-artifact.sh`; then it waits
-for the run, **refuses on anything but `success`** (the tag then exists
-and points at nothing: fix the cause on `main`, delete the tag — by hand,
-or with `release-cut.yml`'s `discard_tag` — re-run —
-the script recomputes the same version and leaves an already-bumped
-`VERSION` alone), attaches `release-vX.Y.Z.zip` and `bootstrap/bootstrap.php`
+for the run — reading its verdict again (for up to thirty minutes) until GitHub
+answers, because an empty answer (an HTTP 504) is not a verdict and once stopped
+a green run (v1.2.2) — **refuses on anything but `success`**. Two refusals, with
+opposite remedies. A run that **concluded red** leaves a tag that points at
+nothing: fix the cause on `main`, delete the tag — by hand, or with
+`release-cut.yml`'s `discard_tag` — and re-run; the script recomputes the same
+version and leaves an already-bumped `VERSION` alone. A verdict that stays
+**unreadable** after the budget says so and tells the operator **not** to delete
+the tag yet: the run may have gone green and created its draft, which
+`discard_tag` refuses to leave orphaned — read the run and look for a draft
+Release first. On success the script attaches `release-vX.Y.Z.zip` and `bootstrap/bootstrap.php`
 to the draft, checks that exactly one `.zip` and the evidence pack are on
 it, writes the notes, and publishes with `--latest`. A release is one
 command, and it takes about an hour: the local gates, then the runner's.

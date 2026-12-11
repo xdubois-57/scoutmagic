@@ -210,8 +210,11 @@ jobs:
     environment: ${{ !inputs.gates_only && 'release' || '' }}
     runs-on: ubuntu-26.04
     # The gates take a minute; the wait for release.yml is the rest. Its
-    # slowest job is bounded at sixty minutes (checks.yml, evidence run) and
-    # the whole pass has taken about forty-five.
+    # slowest job is bounded at eighty minutes (checks.yml, evidence run) and
+    # the whole pass has taken about eighty. The verdict read that follows is
+    # budgeted at thirty more (release_run_conclusion in release.sh): well
+    # inside this cap, so the script can say why it refused instead of being
+    # killed.
     timeout-minutes: 180
     permissions:
       # The tag, the assets on the draft, the notes, the publication.
