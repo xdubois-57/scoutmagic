@@ -63,7 +63,9 @@ declare(strict_types=1);
  * public/assets/vendor/ and reports one missing from this map as "à
  * déclarer" instead of omitting it.
  *
- * @var array<string, array{name: string, file: string, pattern: string, licence: string, upstream: string, npm: string}>
+ * @var array<string, array{
+ *     name: string, file: string, pattern: string, licence: string, upstream: string, npm: string
+ * }>
  */
 const INVENTORY_VENDORED_LIBRARIES = [
     'bootstrap' => [
@@ -180,13 +182,17 @@ const INVENTORY_STALE_ASSESSMENT = [
     'psr/simple-cache' => 'Interface figée de quelques lignes : aucun risque, pas de remplacement.',
     'markbaker/complex' => 'Calcul pur, tiré par PhpSpreadsheet (actif) : risque faible, suivre PhpSpreadsheet.',
     'markbaker/matrix' => 'Calcul pur, tiré par PhpSpreadsheet (actif) : risque faible, suivre PhpSpreadsheet.',
-    'spomky-labs/base64url' => 'Petit utilitaire tiré par minishlink/web-push (actif) : risque faible, pas de remplacement.',
-    'php-http/httplug' => 'Abstraction stable tirée par minishlink/web-push (actif) : risque faible, pas de remplacement.',
-    'php-http/promise' => 'Abstraction stable tirée par minishlink/web-push (actif) : risque faible, pas de remplacement.',
+    'spomky-labs/base64url' => 'Petit utilitaire tiré par minishlink/web-push (actif) : risque faible, '
+        . 'pas de remplacement.',
+    'php-http/httplug' => 'Abstraction stable tirée par minishlink/web-push (actif) : risque faible, '
+        . 'pas de remplacement.',
+    'php-http/promise' => 'Abstraction stable tirée par minishlink/web-push (actif) : risque faible, '
+        . 'pas de remplacement.',
     'dasprid/enum' => 'Tiré par bacon/bacon-qr-code : risque faible, pas de remplacement.',
     'aws/aws-crt-php' => 'Tiré par aws/aws-sdk-php (publié très régulièrement) : risque faible, pas de remplacement.',
-    'webklex/php-imap' => 'Dépendance directe qui lit des courriels venus de l\'extérieur, sans publication depuis plus '
-        . 'd\'un an : une faille y resterait sans correctif ; envisager un remplacement dans une prochaine version.',
+    'webklex/php-imap' => 'Dépendance directe qui lit des courriels venus de l\'extérieur, sans publication '
+        . 'depuis plus d\'un an : une faille y resterait sans correctif ; envisager un remplacement dans une '
+        . 'prochaine version.',
     'phar-io/manifest' => 'Outil de développement, non livré : sans effet sur la production.',
     'phar-io/version' => 'Outil de développement, non livré : sans effet sur la production.',
     'staabm/side-effects-detector' => 'Outil de développement, non livré : sans effet sur la production.',
