@@ -363,15 +363,27 @@ PRODUCTION_URL="https://www.scoutmagic.be"
 # RELEASE_VERDICT_SECONDS apart (default 240 x 30 s = 2 h).
 # ---------------------------------------------------------------
 release_run_conclusion() {
-    local run_id="$1" answer attempt
-    for ((attempt = 1; attempt <= ${RELEASE_VERDICT_ATTEMPTS:-240}; attempt++)); do
-        answer="$(gh run view "${run_id}" --json status,conclusion -q '[.status, .conclusion] | @tsv' 2>/dev/null || true)"
+    local run_id="$1" answer attempt err attempts="${RELEASE_VERDICT_ATTEMPTS:-240}"
+    err="$(mktemp)"
+    for ((attempt = 1; attempt <= attempts; attempt++)); do
+        answer=""
+        if ! answer="$(gh run view "${run_id}" --json status,conclusion -q '[.status, .conclusion] | @tsv' 2>"${err}")"; then
+            # Said on the first and the last attempt only: a 504 is retried
+            # quietly, but a permanent failure (expired token, wrong run id)
+            # must not look like a two-hour hang with nothing on screen.
+            if [[ "${attempt}" -eq 1 || "${attempt}" -eq "${attempts}" ]]; then
+                echo "WARNING: gh run view ${run_id} failed (attempt ${attempt}/${attempts}): $(tr '\n' ' ' < "${err}")" >&2
+            fi
+            answer=""
+        fi
         if [[ "${answer%%$'\t'*}" == "completed" ]]; then
+            rm -f "${err}"
             printf '%s\n' "${answer#*$'\t'}"
             return 0
         fi
         sleep "${RELEASE_VERDICT_SECONDS:-30}"
     done
+    rm -f "${err}"
     return 0
 }
 
