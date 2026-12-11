@@ -360,10 +360,14 @@ PRODUCTION_URL="https://www.scoutmagic.be"
 # "completed", and prints that run's conclusion. Only a run that stays
 # unreadable for the whole budget prints nothing, and the caller then
 # refuses to publish, as before. Budget: RELEASE_VERDICT_ATTEMPTS asks,
-# RELEASE_VERDICT_SECONDS apart (default 240 x 30 s = 2 h).
+# RELEASE_VERDICT_SECONDS apart (default 60 x 30 s = 30 min). Sized to the
+# cut job's headroom, not to the worst outage imaginable: the job is capped
+# at 180 minutes by release-cut.yml, the gates and the wait for release.yml
+# take up to ~100 of them, and a budget that outlasts the cap would see the
+# job killed mid-loop, before the refusal below could say anything.
 # ---------------------------------------------------------------
 release_run_conclusion() {
-    local run_id="$1" answer attempt err attempts="${RELEASE_VERDICT_ATTEMPTS:-240}"
+    local run_id="$1" answer attempt err attempts="${RELEASE_VERDICT_ATTEMPTS:-60}"
     err="$(mktemp)"
     for ((attempt = 1; attempt <= attempts; attempt++)); do
         answer=""
@@ -383,7 +387,8 @@ release_run_conclusion() {
             printf '%s\n' "${answer#*$'\t'}"
             return 0
         fi
-        sleep "${RELEASE_VERDICT_SECONDS:-30}"
+        # No pause after the last ask: nothing is left to wait for.
+        [[ "${attempt}" -lt "${attempts}" ]] && sleep "${RELEASE_VERDICT_SECONDS:-30}"
     done
     rm -f "${err}"
     return 0
