@@ -75,7 +75,7 @@ L'ordre des lignes compte (§ 6) : ScoutMagic les lit de haut en bas.
 |---|---|---|---|
 | `desk_id` | chaîne | oui | L'identifiant Desk du membre (le numéro de Tiers), **toujours en chaîne** : `"004518"`, jamais `4518`. 1 à 100 octets. Jamais un identifiant interne de l'ancien site. |
 | `email` | chaîne | oui | L'adresse, au plus 254 caractères. ScoutMagic retire les espaces autour et la met en minuscules avant tout contrôle et toute comparaison. Elle doit être une adresse valide au sens habituel (`nom@domaine.tld`). |
-| `added_at` | chaîne | non | Le moment où l'adresse a été ajoutée sur l'ancien site, ISO 8601 avec fuseau (`2023-09-14T20:15:00+02:00`). Repris comme date d'ajout ; absent ou invalide, la date de l'import. |
+| `added_at` | chaîne | non | Le moment où l'adresse a été ajoutée sur l'ancien site, ISO 8601 avec fuseau (`2023-09-14T20:15:00+02:00`). Repris comme date d'ajout ; absent, invalide ou **dans le futur**, la date de l'import. |
 
 Tout autre champ est ignoré, notamment un état de confirmation de l'ancien
 site : l'import ne le lit pas.
@@ -122,6 +122,13 @@ réactive pas une adresse désactivée.
 
 `Famille.Essai@Example.org` et `famille.essai@example.org` sont donc la même
 adresse.
+
+L'identifiant retenu est celui que **la ligne** porte : si une archive plus
+récente donne la même adresse sous un **autre** identifiant Desk du même
+membre (ancien identifiant d'une fiche fusionnée, par exemple), la clé est
+différente. Une adresse que le membre a déjà est alors « déjà présente »,
+mais une adresse que le membre avait **retirée** entre-temps serait
+importée de nouveau. Gardez le même identifiant d'une archive à l'autre.
 
 ## 6. Membres et contrôles
 
@@ -187,13 +194,13 @@ suffit.
     {
       "path": "emails.jsonl",
       "sha256": "<empreinte SHA-256 de emails.jsonl>",
-      "size": 236
+      "size": 271
     }
   ]
 }
 ```
 
-`emails.jsonl` : les trois lignes du § 3.
+`emails.jsonl` : les trois lignes du § 3, chacune terminée par un saut de ligne (271 octets).
 
 Sur un site qui connaît les membres Desk `004518` et `007731`, sans
 adresse secondaire, et dont l'adresse Desk de `007731` est

@@ -51,7 +51,7 @@ final class MemberEmailsImportOnMysqlTest extends TestCase
     private const FIXTURES = __DIR__ . '/../../../fixtures/data-migration/scoutmagic-member-emails/';
 
     private \PDO $pdo;
-    private string $storage;
+    private string $storage = '';
     private EncryptionService $encryption;
     private MemberEmailRepository $emails;
     private MemberEmailsImporter $importer;
@@ -78,7 +78,7 @@ final class MemberEmailsImportOnMysqlTest extends TestCase
         $this->emails = new MemberEmailRepository($this->pdo, $this->encryption);
         $journal = new JournalService(new JournalRepository($this->pdo));
         $this->writer = new ImportedMemberEmailWriter($this->emails, $journal);
-        $this->importer = new MemberEmailsImporter(new MemberRepository($this->pdo), $this->writer);
+        $this->importer = new MemberEmailsImporter(new MemberRepository($this->pdo), $this->writer, new ItemMappingRepository($this->pdo));
 
         $runs = new RunRepository($this->pdo, $this->encryption);
         $uploads = new UploadStorage($this->storage);
@@ -106,7 +106,9 @@ final class MemberEmailsImportOnMysqlTest extends TestCase
 
     protected function tearDown(): void
     {
-        self::removeTree($this->storage);
+        if ($this->storage !== '') {
+            self::removeTree($this->storage);
+        }
     }
 
     public function testTheExampleArchiveIsAnalysedWithoutWritingAnything(): void
@@ -325,6 +327,46 @@ final class MemberEmailsImportOnMysqlTest extends TestCase
         $this->assertNotNull($this->emails->findByMemberAndEmail($this->adminId, 'six@example.org'));
     }
 
+    public function testTheReportNeverShowsAnAddressThatWasPutInTheDeskIdField(): void
+    {
+        $zip = TestArchive::build(
+            ['emails.jsonl' => json_encode(['desk_id' => 'parent@example.org', 'email' => 'bonne@example.org']) . "\n"
+                . json_encode(['desk_id' => 'autre@example.org']) . "\n"
+                . json_encode(['desk_id' => '004518', 'email' => 'inconnue@example.org']) . "\n"],
+            ['format' => MemberEmailsImporter::FORMAT, 'format_version' => '1.0.0']
+        );
+
+        $run = $this->analysedArchive($zip);
+
+        $references = array_column($run->analysis['samples'], 'reference');
+        $this->assertSame(['ligne 1', 'ligne 2', 'desk 004518 · ligne 3'], $references);
+        $this->assertStringNotContainsString('@', (string) json_encode($run->analysis));
+    }
+
+    public function testAnAddressTheMemberRemovedSinceAFormerRunIsNotCountedAgainstTheCap(): void
+    {
+        $first = $this->imported(self::archive([['E2E-MEMBER', 'retiree@example.org']]));
+        $this->assertSame(1, $first->report['imported']);
+        // The member removes it, then adds four others.
+        $this->pdo->prepare('DELETE FROM member_emails WHERE member_id = ?')->execute([$this->memberId]);
+        foreach (['a', 'b', 'c', 'd'] as $letter) {
+            $this->emails->create($this->memberId, $letter . '@example.org', MemberEmail::SOURCE_MANUAL, MemberEmail::STATUS_VALID, null, null);
+        }
+
+        $run = $this->analysedArchive(self::archive([['E2E-MEMBER', 'retiree@example.org'], ['E2E-MEMBER', 'nouvelle@example.org']]));
+
+        // The first line is « déjà présente » by its mapping and not
+        // brought back; it does not take the fifth place.
+        $this->assertSame(1, $run->analysis['present']);
+        $this->assertSame(1, $run->analysis['to_import']);
+        $this->assertSame([], $run->analysis['ignored']);
+
+        $run = $this->drive($this->service->confirm($run, []) ?? $this->fail('Not confirmed.'));
+        $this->assertSame(1, $run->report['imported']);
+        $this->assertNull($this->emails->findByMemberAndEmail($this->memberId, 'retiree@example.org'));
+        $this->assertNotNull($this->emails->findByMemberAndEmail($this->memberId, 'nouvelle@example.org'));
+    }
+
     public function testTheSameAddressMayBelongToSeveralMembers(): void
     {
         $zip = self::archive([['E2E-ADMIN', 'parents@example.org'], ['E2E-MEMBER', 'Parents@Example.org']]);
@@ -362,7 +404,7 @@ final class MemberEmailsImportOnMysqlTest extends TestCase
     {
         // The ceiling is 50 000 lines (MemberEmailsImporter::MAX_LINES); a
         // smaller one keeps the test quick, the rule is the same.
-        $this->importer = new MemberEmailsImporter(new MemberRepository($this->pdo), $this->writer, 3);
+        $this->importer = new MemberEmailsImporter(new MemberRepository($this->pdo), $this->writer, new ItemMappingRepository($this->pdo), 3);
         $zip = self::archive(array_fill(0, 4, ['E2E-ADMIN', 'a@example.org']));
 
         $run = $this->drive($this->deposit($zip));
@@ -371,7 +413,7 @@ final class MemberEmailsImportOnMysqlTest extends TestCase
         $this->assertStringContainsString('plus de 3 lignes', (string) $run->rejectionReason);
         $this->assertSame(0, $this->rowsIn('member_emails'));
 
-        $this->importer = new MemberEmailsImporter(new MemberRepository($this->pdo), $this->writer, 4);
+        $this->importer = new MemberEmailsImporter(new MemberRepository($this->pdo), $this->writer, new ItemMappingRepository($this->pdo), 4);
         $this->assertSame(Run::ANALYSED, $this->drive($this->deposit(self::archive(array_fill(0, 4, ['E2E-ADMIN', 'a@example.org']))))->state);
     }
 

@@ -14,6 +14,7 @@ use Core\Import\MemberRepository;
 use Core\Member\ImportedMemberEmailWriter;
 use Core\Member\MemberEmailException;
 use Core\Member\MemberEmailService;
+use Modules\DataMigration\Repository\ItemMappingRepository;
 
 /**
  * « Adresses e-mail secondaires » — format `scoutmagic-member-emails` 1.x,
@@ -84,6 +85,7 @@ final class MemberEmailsImporter implements Importer
     public function __construct(
         private MemberRepository $members,
         private ImportedMemberEmailWriter $emails,
+        private ItemMappingRepository $mappings,
         private int $maxLines = self::MAX_LINES
     ) {
     }
@@ -159,7 +161,7 @@ final class MemberEmailsImporter implements Importer
 
             if (is_array($parsed)) {
                 $couple = $parsed['desk_id'] . "\n" . $parsed['email'];
-                $reference = 'desk ' . $parsed['desk_id'] . ' · ' . $reference;
+                $reference = self::referenceOf($parsed['desk_id'], $reference);
                 if (isset($seen[$couple])) {
                     $parsed = self::REASON_DUPLICATE;
                 } else {
@@ -172,7 +174,7 @@ final class MemberEmailsImporter implements Importer
             } elseif (is_string($named = $row['desk_id'] ?? null) && $named !== '') {
                 // The line names its member: the report says which one,
                 // never the address.
-                $reference = 'desk ' . mb_strimwidth($named, 0, 60, '…') . ' · ' . $reference;
+                $reference = self::referenceOf($named, $reference);
             }
 
             if ($position < $from) {
@@ -183,7 +185,7 @@ final class MemberEmailsImporter implements Importer
                 ? SourceItem::unreadable(self::KIND, $reference, $parsed)
                 : new SourceItem(
                     self::KIND,
-                    $parsed['desk_id'] . '/' . hash('sha256', $parsed['email']),
+                    self::sourceIdOf($parsed['desk_id'], $parsed['email']),
                     $parsed,
                     $reference
                 );
@@ -214,7 +216,7 @@ final class MemberEmailsImporter implements Importer
         $reason = $this->emails->rejectionReason(
             $member['id'],
             $data['email'],
-            $context->executing ? 0 : $this->plannedBefore($item, $member['id'])
+            $context->executing ? 0 : $this->plannedBefore($item, $context, $member['id'])
         );
 
         return $reason === null ? ItemVerdict::import() : ItemVerdict::ignored($reason);
@@ -281,11 +283,17 @@ final class MemberEmailsImporter implements Importer
      * analysis writes nothing, so it counts them itself, with the same
      * rules; at the execution they are in the database.
      */
-    private function plannedBefore(SourceItem $item, int $memberId): int
+    private function plannedBefore(SourceItem $item, ImportContext $context, int $memberId): int
     {
+        $deskId = self::data($item)['desk_id'];
         $added = 0;
         foreach (self::data($item)['earlier'] as $address) {
-            if ($this->emails->hasAddress($memberId, $address)) {
+            // What the engine skips before inspecting: an address a former
+            // run imported, which the member may have removed since.
+            if (
+                $this->emails->hasAddress($memberId, $address)
+                || $this->mappings->exists($context->installationId, $context->format, self::KIND, self::sourceIdOf($deskId, $address))
+            ) {
                 continue;
             }
             if ($this->emails->rejectionReason($memberId, $address, $added) === null && ++$added >= MemberEmailService::MAX_MANUAL_EMAILS) {
@@ -330,6 +338,22 @@ final class MemberEmailsImporter implements Importer
             'added_at' => self::addedAt($row['added_at'] ?? null),
             'earlier' => [],
         ];
+    }
+
+    /** The identifier the mapping table keeps: the Desk id and the hash of the address, never the address. */
+    private static function sourceIdOf(string $deskId, string $normalizedAddress): string
+    {
+        return $deskId . '/' . hash('sha256', $normalizedAddress);
+    }
+
+    /**
+     * What the report shows of a line: its member's Desk id and its number.
+     * A Desk id that looks like an address (a malformed export) is left
+     * out, so that the report never holds one.
+     */
+    private static function referenceOf(string $deskId, string $line): string
+    {
+        return str_contains($deskId, '@') ? $line : 'desk ' . mb_strimwidth($deskId, 0, 60, '…') . ' · ' . $line;
     }
 
     /** The old site's date if it is a well-formed ISO 8601 instant with a zone, else null. */

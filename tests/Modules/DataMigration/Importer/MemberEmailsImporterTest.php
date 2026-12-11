@@ -18,6 +18,7 @@ use Modules\DataMigration\Importer\AnalysisSummary;
 use Modules\DataMigration\Importer\ImporterRegistry;
 use Modules\DataMigration\Importer\MemberEmailsImporter;
 use Modules\DataMigration\Importer\PreviewNote;
+use Modules\DataMigration\Repository\ItemMappingRepository;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
@@ -43,7 +44,8 @@ final class MemberEmailsImporterTest extends TestCase
             new ImportedMemberEmailWriter(
                 new MemberEmailRepository($pdo, $encryption),
                 new JournalService(new JournalRepository($pdo))
-            )
+            ),
+            new ItemMappingRepository($pdo)
         );
     }
 
