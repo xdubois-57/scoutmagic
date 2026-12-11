@@ -63,7 +63,9 @@ declare(strict_types=1);
  * public/assets/vendor/ and reports one missing from this map as "à
  * déclarer" instead of omitting it.
  *
- * @var array<string, array{name: string, file: string, pattern: string, licence: string, upstream: string}>
+ * @var array<string, array{
+ *     name: string, file: string, pattern: string, licence: string, upstream: string, npm: string
+ * }>
  */
 const INVENTORY_VENDORED_LIBRARIES = [
     'bootstrap' => [
@@ -72,6 +74,7 @@ const INVENTORY_VENDORED_LIBRARIES = [
         'pattern' => '/Bootstrap v([0-9]+\.[0-9]+\.[0-9]+)/',
         'licence' => 'MIT',
         'upstream' => 'twbs/bootstrap',
+        'npm' => 'bootstrap',
     ],
     'bootstrap-icons' => [
         'name' => 'Bootstrap Icons',
@@ -79,6 +82,7 @@ const INVENTORY_VENDORED_LIBRARIES = [
         'pattern' => '/Bootstrap Icons v([0-9]+\.[0-9]+\.[0-9]+)/',
         'licence' => 'MIT',
         'upstream' => 'twbs/icons',
+        'npm' => 'bootstrap-icons',
     ],
     'chartjs' => [
         'name' => 'Chart.js',
@@ -86,6 +90,7 @@ const INVENTORY_VENDORED_LIBRARIES = [
         'pattern' => '/Chart\.js v([0-9]+\.[0-9]+\.[0-9]+)/',
         'licence' => 'MIT',
         'upstream' => 'chartjs/Chart.js',
+        'npm' => 'chart.js',
     ],
     'leaflet' => [
         'name' => 'Leaflet',
@@ -93,6 +98,7 @@ const INVENTORY_VENDORED_LIBRARIES = [
         'pattern' => '/Leaflet ([0-9]+\.[0-9]+\.[0-9]+)/',
         'licence' => 'BSD-2-Clause',
         'upstream' => 'Leaflet/Leaflet',
+        'npm' => 'leaflet',
     ],
     'html5-qrcode' => [
         'name' => 'html5-qrcode',
@@ -100,6 +106,7 @@ const INVENTORY_VENDORED_LIBRARIES = [
         'pattern' => '/html5-qrcode v([0-9]+\.[0-9]+\.[0-9]+)/',
         'licence' => 'Apache-2.0',
         'upstream' => 'mebjas/html5-qrcode',
+        'npm' => 'html5-qrcode',
     ],
 ];
 
@@ -148,6 +155,53 @@ const INVENTORY_LICENCE_COMPATIBILITY = [
 const INVENTORY_LICENCE_UNKNOWN = '**À examiner** — licence absente de la table de compatibilité de '
     . '`scripts/dependency-inventory.php`.';
 
+/** A dependency that has published nothing for longer than this is reported, and assessed. */
+const INVENTORY_STALE_DAYS = 365;
+
+/**
+ * Why a dependency that has published nothing for a year is, or is not, a
+ * problem — one sentence each, and whether to consider replacing it in a
+ * later version. Written by a person, like the licence verdicts above, and
+ * for the same reason: « silent for a year » is a signal, and what it means
+ * depends on what the code does and who still maintains the package that
+ * pulls it in.
+ *
+ * A stale package with no entry here is printed as « à examiner » rather
+ * than left blank, so a new dependency going quiet is a decision somebody
+ * has to write down. Keyed by the name the tables print.
+ *
+ * @var array<string, string>
+ */
+const INVENTORY_STALE_ASSESSMENT = [
+    'psr/log' => 'Interface figée de quelques lignes : aucun risque, pas de remplacement.',
+    'psr/container' => 'Interface figée de quelques lignes : aucun risque, pas de remplacement.',
+    'psr/http-message' => 'Interface figée de quelques lignes : aucun risque, pas de remplacement.',
+    'psr/http-client' => 'Interface figée de quelques lignes : aucun risque, pas de remplacement.',
+    'psr/http-factory' => 'Interface figée de quelques lignes : aucun risque, pas de remplacement.',
+    'psr/clock' => 'Interface figée de quelques lignes : aucun risque, pas de remplacement.',
+    'psr/simple-cache' => 'Interface figée de quelques lignes : aucun risque, pas de remplacement.',
+    'markbaker/complex' => 'Calcul pur, tiré par PhpSpreadsheet (actif) : risque faible, suivre PhpSpreadsheet.',
+    'markbaker/matrix' => 'Calcul pur, tiré par PhpSpreadsheet (actif) : risque faible, suivre PhpSpreadsheet.',
+    'spomky-labs/base64url' => 'Petit utilitaire tiré par minishlink/web-push (actif) : risque faible, '
+        . 'pas de remplacement.',
+    'php-http/httplug' => 'Abstraction stable tirée par minishlink/web-push (actif) : risque faible, '
+        . 'pas de remplacement.',
+    'php-http/promise' => 'Abstraction stable tirée par minishlink/web-push (actif) : risque faible, '
+        . 'pas de remplacement.',
+    'dasprid/enum' => 'Tiré par bacon/bacon-qr-code : risque faible, pas de remplacement.',
+    'aws/aws-crt-php' => 'Tiré par aws/aws-sdk-php (publié très régulièrement) : risque faible, pas de remplacement.',
+    'webklex/php-imap' => 'Dépendance directe qui lit des courriels venus de l\'extérieur, sans publication '
+        . 'depuis plus d\'un an : une faille y resterait sans correctif ; envisager un remplacement dans une '
+        . 'prochaine version.',
+    'phar-io/manifest' => 'Outil de développement, non livré : sans effet sur la production.',
+    'phar-io/version' => 'Outil de développement, non livré : sans effet sur la production.',
+    'staabm/side-effects-detector' => 'Outil de développement, non livré : sans effet sur la production.',
+];
+
+/** What the assessment column says about a stale package nobody has written a verdict for. */
+const INVENTORY_STALE_UNASSESSED = '**À examiner** — sans publication depuis plus d\'un an et absente de '
+    . '`INVENTORY_STALE_ASSESSMENT` dans `scripts/dependency-inventory.php`.';
+
 // Guarded the same way scripts/authz-support.php is: the test suite defines
 // DEPENDENCY_INVENTORY_TEST and includes this file for its functions, and
 // the command must not run when it does. scripts/check-dependency-age.php
@@ -184,10 +238,18 @@ function inventoryMain(array $argv): void
 /**
  * The whole document, for one repository root.
  *
+ * One table per surface, each row carrying the version shipped, the licence,
+ * the date of the package's most recent publication and — only for a package
+ * silent for more than a year — a sentence saying whether that matters. The
+ * dates come from scripts/check-dependency-age.php, which passes them in;
+ * run on its own this prints « non vérifiée » rather than leave them out.
+ *
+ * @param array<string, ?DateTimeImmutable>|null $released the most recent publication of each package by the name
+ *        the tables print, null where its source did not answer; null when nothing was dated at all
  * @throws RuntimeException when a lock file is missing or unreadable — an
  *         inventory that silently skips a surface is worse than none.
  */
-function inventoryRender(string $root): string
+function inventoryRender(string $root, ?array $released = null, ?DateTimeImmutable $now = null): string
 {
     $composerLock = inventoryReadJson($root . '/composer.lock');
     $packageJson = inventoryReadJson($root . '/package.json');
@@ -200,26 +262,32 @@ function inventoryRender(string $root): string
 
     $phpRequirement = (string) ($composerLock['platform']['php'] ?? 'voir composer.json');
     $nodeRequirement = (string) ($packageJson['engines']['node'] ?? 'voir package.json');
+    $now ??= new DateTimeImmutable();
 
     $out = "## Dépendances livrées\n\n";
     $out .= "Versions lues dans les fichiers de verrouillage (`composer.lock`, `package-lock.json`) et dans les "
         . "bannières des bibliothèques vendorisées — ce qui a été livré, pas ce qu'une contrainte autorisait. "
-        . "Généré par `scripts/dependency-inventory.php`.\n\n";
+        . "« Dernière publication » est la plus récente de toutes les versions, lue chez Packagist, sur le "
+        . "registre npm ou, pour les bibliothèques vendorisées, sur le registre npm de leur projet. Une "
+        . "dépendance qui n'a rien publié depuis plus d'un an est marquée ⚠️ et évaluée : sans vulnérabilité "
+        . "connue, elle est peut-être abandonnée, et une faille qu'on y trouverait demain n'aurait personne pour "
+        . "la corriger. Généré par `scripts/dependency-inventory.php` et `scripts/check-dependency-age.php`.\n\n";
     $out .= '**PHP requis :** `' . $phpRequirement . '` — **Node requis (développement seulement) :** `'
         . $nodeRequirement . "`\n\n";
+    $out .= inventoryAgeSummary(array_merge($php, $phpDev, $node, $vendored), $released, $now);
 
     $out .= '### PHP — production (' . count($php) . ")\n\n";
     $out .= "Présentes dans `vendor/` de l'archive installable : c'est ce qui tourne sur l'hébergement.\n\n";
-    $out .= inventoryTable($php, '_Aucune._');
+    $out .= inventoryTable($php, '_Aucune._', $released, $now);
 
     $out .= "\n### PHP — développement (" . count($phpDev) . ")\n\n";
     $out .= "Non livrées. Ce sont les outils dont le verdict fonde cette release.\n\n";
-    $out .= inventoryTable($phpDev, '_Aucune._');
+    $out .= inventoryTable($phpDev, '_Aucune._', $released, $now);
 
     $out .= "\n### JavaScript — développement (" . count($node) . ")\n\n";
     $out .= "Outillage de test et d'analyse uniquement. Le JavaScript de production est du code navigateur "
         . "simple, sans bundler ni Node : rien d'ici n'atteint un visiteur.\n\n";
-    $out .= inventoryTable($node, '_Aucune._');
+    $out .= inventoryTable($node, '_Aucune._', $released, $now);
 
     $out .= "\n### Bibliothèques front-end vendorisées (" . count($vendored) . ")\n\n";
     $out .= "Dans aucun fichier de verrouillage : des fichiers minifiés commités sous `public/assets/vendor/`, "
@@ -228,12 +296,82 @@ function inventoryRender(string $root): string
     $out .= inventoryTable(
         $vendored,
         '_Aucune trouvée — vérifier le balayage dans `scripts/dependency-inventory.php`._',
+        $released,
+        $now,
     );
 
     $out .= "\n### Compatibilité avec la licence du projet\n\n";
     $out .= "ScoutMagic est publié sous **AGPL-3.0-or-later**. Pour chaque licence rencontrée ci-dessus, "
         . "pourquoi elle peut être combinée avec celle-ci :\n\n";
     $out .= inventoryCompatibilityTable(array_merge($php, $phpDev, $node, $vendored));
+
+    return $out;
+}
+
+/** Whole days between a release and now — never negative. */
+function inventoryDaysSince(DateTimeImmutable $released, DateTimeImmutable $now): int
+{
+    return max(0, (int) floor(($now->getTimestamp() - $released->getTimestamp()) / 86400));
+}
+
+/**
+ * The names with nothing published for longer than the threshold, and the
+ * ones nobody could date, in table order.
+ *
+ * @param array<string, mixed> $rows every row of every surface, by name
+ * @param array<string, ?DateTimeImmutable> $released
+ * @return array{stale: list<string>, unverified: list<string>}
+ */
+function inventoryAgeFindings(array $rows, array $released, DateTimeImmutable $now): array
+{
+    $stale = [];
+    $unverified = [];
+    foreach (array_keys($rows) as $name) {
+        $date = $released[$name] ?? null;
+        if ($date === null) {
+            $unverified[] = (string) $name;
+        } elseif (inventoryDaysSince($date, $now) > INVENTORY_STALE_DAYS) {
+            $stale[] = (string) $name;
+        }
+    }
+
+    return ['stale' => $stale, 'unverified' => $unverified];
+}
+
+/**
+ * The paragraph above the tables: what the dating found, in a sentence, so
+ * a reader does not have to scan four tables for the ⚠️.
+ *
+ * @param array<string, mixed> $rows
+ * @param array<string, ?DateTimeImmutable>|null $released
+ */
+function inventoryAgeSummary(array $rows, ?array $released, DateTimeImmutable $now): string
+{
+    if ($released === null) {
+        return "**Les dates de publication n'ont pas été vérifiées pour cette release** — la colonne reste « non "
+            . "vérifiée ».\n\n";
+    }
+
+    $findings = inventoryAgeFindings($rows, $released, $now);
+    $datedCount = count($rows) - count($findings['unverified']);
+    $out = '';
+    if ($datedCount === 0) {
+        // Nothing dated is nothing verified: « aucune dépendance ancienne »
+        // over a run where every registry failed would be a claim about
+        // packages nobody looked at.
+        $out .= "**Aucune dépendance n'a pu être datée** — rien n'est vérifié ici, à refaire à la main.\n\n";
+    } elseif ($findings['stale'] === []) {
+        $out .= '**Parmi les ' . $datedCount . " dépendances datées, aucune n'est restée plus d'un an sans "
+            . "publication.**\n\n";
+    } else {
+        $out .= '**Sans publication depuis plus d\'un an (' . count($findings['stale']) . ') :** `'
+            . implode('`, `', $findings['stale']) . "`\n\n";
+    }
+    if ($findings['unverified'] !== []) {
+        $out .= '**Non datées (' . count($findings['unverified']) . ') :** `'
+            . implode('`, `', $findings['unverified'])
+            . "` — la source n'a pas répondu ou ne donnait pas de date.\n\n";
+    }
 
     return $out;
 }
@@ -388,19 +526,35 @@ function inventoryBannerVersion(string $file, string $pattern): string
 }
 
 /**
- * One Markdown table of name/version/licence rows.
+ * One Markdown table: name, version, licence, last publication and — for a
+ * package silent for more than a year — what that means.
  *
  * @param array<string, array{version: string, licence: string}> $rows
+ * @param array<string, ?DateTimeImmutable>|null $released
  */
-function inventoryTable(array $rows, string $emptyNote): string
+function inventoryTable(array $rows, string $emptyNote, ?array $released, DateTimeImmutable $now): string
 {
     if ($rows === []) {
         return $emptyNote . "\n";
     }
 
-    $out = "| Paquet | Version | Licence |\n|---|---|---|\n";
+    $out = "| Paquet | Version | Licence | Dernière publication | Évaluation (sans publication depuis plus "
+        . "d'un an) |\n|---|---|---|---|---|\n";
     foreach ($rows as $name => $row) {
-        $out .= '| `' . $name . '` | ' . $row['version'] . ' | ' . $row['licence'] . " |\n";
+        $name = (string) $name;
+        $date = $released === null ? null : ($released[$name] ?? null);
+        $stale = $date !== null && inventoryDaysSince($date, $now) > INVENTORY_STALE_DAYS;
+
+        if ($date === null) {
+            $published = $released === null ? 'non vérifiée' : '**non datée**';
+        } else {
+            $days = inventoryDaysSince($date, $now);
+            $published = $date->format('Y-m-d') . ' (' . ($stale ? '⚠️ ' : '') . $days . ' j)';
+        }
+        $assessment = $stale ? (INVENTORY_STALE_ASSESSMENT[$name] ?? INVENTORY_STALE_UNASSESSED) : '';
+
+        $out .= '| `' . $name . '` | ' . $row['version'] . ' | ' . $row['licence'] . ' | ' . $published . ' | '
+            . $assessment . " |\n";
     }
 
     return $out;

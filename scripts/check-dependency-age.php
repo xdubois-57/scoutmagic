@@ -30,8 +30,9 @@ declare(strict_types=1);
  *    by Packagist (`repo.packagist.org/p2/<name>.json`, stable releases);
  *  - every JavaScript package package.json names, dated by the npm
  *    registry (`registry.npmjs.org/<name>`);
- *  - every vendored front-end library, dated by its upstream's latest
- *    GitHub release (`api.github.com/repos/<upstream>/releases/latest`).
+ *  - every vendored front-end library, dated by its project's npm package
+ *    (`registry.npmjs.org/<name>`) — not by GitHub's latest release, which
+ *    the unauthenticated API of a shared runner answers too rarely to rely on.
  *
  * « Last release » is the most recent publication of ANY version, not of
  * the version shipped: a project that still ships fixes to an older branch
@@ -49,8 +50,9 @@ declare(strict_types=1);
  *
  * Written for scripts/release.sh, which runs it as a gate, reads the line it
  * leaves in GATE_REPORT_FILE for « Vérifications effectuées », and appends
- * the Markdown written to --markdown to the release notes, beside the
- * inventory. Tested by tests/Core/System/DependencyAgeCheckTest.php, which
+ * the Markdown written to --markdown to the release notes IN PLACE of the
+ * bare inventory: that Markdown is the inventory, each row carrying its
+ * date. Tested by tests/Core/System/DependencyAgeCheckTest.php, which
  * defines DEPENDENCY_AGE_CHECK_TEST and includes this file for its functions.
  */
 
@@ -60,9 +62,9 @@ if (!defined('DEPENDENCY_INVENTORY_LIBRARY')) {
 require_once __DIR__ . '/dependency-inventory.php';
 
 /** A dependency that has published nothing for longer than this is reported. */
-const DEPENDENCY_AGE_STALE_DAYS = 365;
+const DEPENDENCY_AGE_STALE_DAYS = INVENTORY_STALE_DAYS;
 
-/** Per request. A registry slower than this is « non vérifié », not a hung release. */
+/** Per request. A registry slower than this leaves the package « non datée », not a hung release. */
 const DEPENDENCY_AGE_TIMEOUT = 20;
 
 /**
@@ -103,7 +105,7 @@ function dependencyAgeCollect(string $root): array
     // Driven by the DIRECTORIES present, as inventoryVendoredLibraries() is,
     // not by the map alone: a library vendored without an entry in
     // INVENTORY_VENDORED_LIBRARIES has no upstream to ask, so it is listed
-    // as undated — « non vérifiée » in the notes and named in the report —
+    // as undated — « non datée » in the notes and named in the report —
     // rather than left out of a table that would then read as complete.
     // A mapped library whose directory is gone shipped nothing, so it is
     // not dated either (the inventory's rule).
@@ -128,8 +130,8 @@ function dependencyAgeCollect(string $root): array
             'surface' => 'Front-end vendorisé',
             'name' => $library['name'],
             'version' => inventoryBannerVersion($vendorDir . '/' . $library['file'], $library['pattern']),
-            'source' => 'github',
-            'key' => $library['upstream'],
+            'source' => 'npm',
+            'key' => $library['npm'],
         ];
     }
 
@@ -231,7 +233,7 @@ function dependencyAgeDate(array $rows, callable $fetch): array
 /** Whole days between a release and now — never negative. */
 function dependencyAgeDays(DateTimeImmutable $released, DateTimeImmutable $now): int
 {
-    return max(0, (int) floor(($now->getTimestamp() - $released->getTimestamp()) / 86400));
+    return inventoryDaysSince($released, $now);
 }
 
 /**
@@ -257,58 +259,24 @@ function dependencyAgeFindings(array $dated, DateTimeImmutable $now): array
 }
 
 /**
- * The section appended to the release notes, in French.
+ * The section appended to the release notes, in French: the whole
+ * dependency inventory, each row carrying its last publication date and,
+ * when it has been silent for more than a year, what that means. One
+ * document rather than a dated table beside an inventory of the same
+ * packages — the inventory renders it (scripts/dependency-inventory.php),
+ * this script supplies the dates.
  *
- * @param list<array{surface: string, name: string, version: string, released: ?DateTimeImmutable}> $dated
+ * @param list<array{name: string, released: ?DateTimeImmutable}> $dated
+ * @throws RuntimeException when a lock file is missing or unreadable
  */
-function dependencyAgeMarkdown(array $dated, DateTimeImmutable $now): string
+function dependencyAgeMarkdown(array $dated, DateTimeImmutable $now, string $root): string
 {
-    $findings = dependencyAgeFindings($dated, $now);
-
-    $out = "## Dernières publications des dépendances\n\n";
-    $out .= 'Pour chaque dépendance, la date de sa publication la plus récente — toutes versions confondues — '
-        . "lue chez Packagist, sur le registre npm ou dans les releases GitHub de la bibliothèque. Une dépendance "
-        . "qui n'a rien publié depuis plus d'un an est marquée ⚠️ : sans vulnérabilité connue, elle est peut-être "
-        . "abandonnée, et une faille qu'on y trouverait demain n'aurait personne pour la corriger. Généré par "
-        . "`scripts/check-dependency-age.php`.\n\n";
-
-    $datedCount = count($dated) - count($findings['unverified']);
-    if ($datedCount === 0) {
-        // Nothing dated is nothing verified: « aucune dépendance ancienne »
-        // over a run where every registry failed would be a claim about
-        // packages nobody looked at.
-        $out .= "**Aucune dépendance n'a pu être datée** — rien n'est vérifié ici, à refaire à la main.\n\n";
-    } elseif ($findings['stale'] === []) {
-        $out .= '**Parmi les ' . $datedCount . " dépendances datées, aucune n'est restée plus d'un an sans "
-            . "publication.**\n\n";
-    } else {
-        $out .= '**Sans publication depuis plus d\'un an (' . count($findings['stale']) . ') :** `'
-            . implode('`, `', $findings['stale']) . "`\n\n";
-    }
-    if ($findings['unverified'] !== []) {
-        $out .= '**Non datées (' . count($findings['unverified']) . ') :** `'
-            . implode('`, `', $findings['unverified'])
-            . "` — la source n'a pas répondu ou ne donnait pas de date.\n\n";
-    }
-
-    $surface = null;
+    $released = [];
     foreach ($dated as $row) {
-        if ($row['surface'] !== $surface) {
-            $out .= $surface === null ? '' : "\n";
-            $surface = $row['surface'];
-            $out .= '### ' . $surface . "\n\n"
-                . "| Paquet | Version livrée | Dernière publication | Il y a |\n|---|---|---|---|\n";
-        }
-        if ($row['released'] === null) {
-            $out .= '| `' . $row['name'] . '` | ' . $row['version'] . " | **non vérifiée** | — |\n";
-            continue;
-        }
-        $days = dependencyAgeDays($row['released'], $now);
-        $out .= '| `' . $row['name'] . '` | ' . $row['version'] . ' | ' . $row['released']->format('Y-m-d') . ' | '
-            . ($days > DEPENDENCY_AGE_STALE_DAYS ? '⚠️ ' : '') . $days . " j |\n";
+        $released[$row['name']] = $row['released'];
     }
 
-    return $out;
+    return inventoryRender($root, $released, $now);
 }
 
 /**
@@ -336,7 +304,7 @@ function dependencyAgeReport(int $count, array $findings): string
             . implode('`, `', $findings['unverified']) . '`';
     }
 
-    return $line . ' (détail dans « Dernières publications des dépendances »).';
+    return $line . ' (détail dans « Dépendances livrées »).';
 }
 
 /**
@@ -431,7 +399,7 @@ function dependencyAgeRun(
     $dated = dependencyAgeDate(dependencyAgeCollect($root), $fetch);
 
     if ($markdownFile !== null) {
-        file_put_contents($markdownFile, dependencyAgeMarkdown($dated, $now));
+        file_put_contents($markdownFile, dependencyAgeMarkdown($dated, $now, $root));
     }
     if ($reportFile !== false && $reportFile !== '') {
         file_put_contents($reportFile, dependencyAgeReport(count($dated), dependencyAgeFindings($dated, $now)));
