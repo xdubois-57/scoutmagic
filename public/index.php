@@ -6917,6 +6917,13 @@ $helpDiscoveryService = new \Core\Help\Discovery\DiscoveryService(
     $seenHelpTopicRepository,
     $settingService
 );
+// An account that has not given its name yet (ProfileCompletionGate) is
+// sent to the completion form from every non-public page, and a dialog
+// whose answer is a request to /api/... would get that form back instead
+// of JSON — so neither optional dialog below is offered until it has
+// (#1777). One verdict for both, from the account already loaded above.
+$profileGate = \Core\Security\ProfileCompletionGate::forAccount($currentAccountForAvatar);
+$profileComplete = !$profileGate->isProfileIncomplete();
 $helpDiscovery = $helpDiscoveryService->dialogForRequest(
     Role::fromString($currentRole),
     AuthSession::getUserAccountId(),
@@ -6925,7 +6932,8 @@ $helpDiscovery = $helpDiscoveryService->dialogForRequest(
     // Whether the cookie banner has been ANSWERED, either way — not
     // whether it was accepted. A tip must never stack on top of a
     // decision the site is asking for: see dialogForRequest().
-    $cookieConsentService->hasConsented()
+    $cookieConsentService->hasConsented(),
+    $profileComplete
 );
 if ($helpDiscovery !== null) {
     $twig->addGlobal('help_discovery', $helpDiscovery);
@@ -6955,7 +6963,8 @@ if ($pushInvitationService->offerForRequest(
     // Answered, either way — never accepted. Same reading and the same
     // reason as the tips dialog above: a modal backdrop over the consent
     // banner swallows the very decision the site is asking for.
-    $cookieConsentService->hasConsented()
+    $cookieConsentService->hasConsented(),
+    $profileComplete
 )) {
     $twig->addGlobal('push_invitation', true);
 }
@@ -7093,7 +7102,7 @@ $frontController = new FrontController(
     $helpPageLinkResolver,
     // Built from the account this request is signed in as — the same row
     // the avatar's initials already read, so this costs no extra query.
-    \Core\Security\ProfileCompletionGate::forAccount($currentAccountForAvatar)
+    $profileGate
 );
 
 // Entity change history pages (Core\Audit) — registered here rather than

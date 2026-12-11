@@ -71,14 +71,23 @@ class PushInvitationService
      *        good. §8.95 already makes this call for the tips dialog; this
      *        one has more to lose by getting it wrong, since its refusal is
      *        permanent.
+     * @param bool $profileComplete whether the account has given its first
+     *        and last name (`ProfileCompletionGate::isComplete()`). Until it
+     *        has, every non-public page is a redirect to the completion
+     *        form, so the dialog's answer — a request to `/api/...` — would
+     *        come back as HTML and its permanent « Plus tard » could not be
+     *        recorded. `/account` is already excluded, but the public pages
+     *        the gate lets through are not, so the rule is stated here too
+     *        (#1777).
      */
     public function offerForRequest(
         ?int $accountId,
         string $method,
         string $path,
-        bool $cookieBannerAnswered
+        bool $cookieBannerAnswered,
+        bool $profileComplete
     ): bool {
-        if ($accountId === null || !$cookieBannerAnswered || $this->vapidPublicKey === '') {
+        if ($accountId === null || !$cookieBannerAnswered || !$profileComplete || $this->vapidPublicKey === '') {
             return false;
         }
         if (strtoupper($method) !== 'GET' || !$this->isOfferablePath($path)) {

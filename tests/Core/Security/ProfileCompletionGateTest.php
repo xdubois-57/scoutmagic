@@ -42,6 +42,20 @@ final class ProfileCompletionGateTest extends TestCase
         $this->assertFalse($gate->blocks(self::get('/members/12'), Role::IDENTIFIED->value));
     }
 
+    /**
+     * #1777. The verdict the optional dialogs read — the tips and the push
+     * invitation are not offered while it is true — is the one `blocks()`
+     * acts on, and never true for somebody who is not signed in.
+     */
+    public function testTheGateSaysWhetherTheProfileIsIncompleteForTheDialogsToRead(): void
+    {
+        $this->assertFalse(ProfileCompletionGate::forAccount(self::account('Camille', 'Renard'))->isProfileIncomplete());
+        $this->assertFalse(ProfileCompletionGate::forAccount(null)->isProfileIncomplete());
+        foreach ([[null, 'Renard'], ['Camille', null], [null, null], ['  ', 'Renard']] as [$firstName, $lastName]) {
+            $this->assertTrue(ProfileCompletionGate::forAccount(self::account($firstName, $lastName))->isProfileIncomplete());
+        }
+    }
+
     public function testAnAnonymousVisitorHasNoProfileToComplete(): void
     {
         $gate = ProfileCompletionGate::forAccount(null);

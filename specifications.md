@@ -104,6 +104,15 @@ Three properties of the block, each of them a way it could be got wrong:
   unit's icons — which the screen itself loads — keep answering. The verdict is
   read from the route's own declared `role_min`, so a route added later is
   covered without anybody listing it.
+- **Nothing optional is offered on top of it.** « Le saviez-vous ? » (§8.95 of
+  ARCHITECTURE.md) and the installed application's « Activer les notifications ? »
+  invitation are not shown to an account that has not given its name, on the
+  screen or on any public page it can still reach: their answer is a request to
+  `/api/...`, which the block turns into a redirect to the form, so every
+  button — « Ne plus me proposer » included — would fail with « Votre choix n'a
+  pas pu être enregistré ». Withholding them records nothing on the person's
+  behalf (no tip marked seen, no delay, no decision on the invitation); both come
+  back, as usual, once the profile is complete.
 
 Why it matters beyond tidiness: the name is what the site proposes as the
 signatory of the official documents a parent prints (§44), so a blank one there

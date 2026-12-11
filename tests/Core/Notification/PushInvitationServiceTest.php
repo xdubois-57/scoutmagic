@@ -51,12 +51,12 @@ final class PushInvitationServiceTest extends TestCase
 
     public function testAnOrdinaryPageOfASignedInAccountCarriesTheInvitation(): void
     {
-        $this->assertTrue($this->service()->offerForRequest($this->accountId, 'GET', '/', true));
+        $this->assertTrue($this->service()->offerForRequest($this->accountId, 'GET', '/', true, true));
     }
 
     public function testAVisitorWithNoAccountIsNeverAsked(): void
     {
-        $this->assertFalse($this->service()->offerForRequest(null, 'GET', '/', true));
+        $this->assertFalse($this->service()->offerForRequest(null, 'GET', '/', true, true));
     }
 
     /**
@@ -66,7 +66,7 @@ final class PushInvitationServiceTest extends TestCase
      */
     public function testAnInstallationWithoutAVapidKeyPairNeverAsks(): void
     {
-        $this->assertFalse($this->service('')->offerForRequest($this->accountId, 'GET', '/', true));
+        $this->assertFalse($this->service('')->offerForRequest($this->accountId, 'GET', '/', true, true));
     }
 
     /**
@@ -77,14 +77,31 @@ final class PushInvitationServiceTest extends TestCase
      */
     public function testNothingIsOfferedWhileTheCookieBannerIsStillUnanswered(): void
     {
-        $this->assertFalse($this->service()->offerForRequest($this->accountId, 'GET', '/', false));
+        $this->assertFalse($this->service()->offerForRequest($this->accountId, 'GET', '/', false, true));
+    }
+
+    /**
+     * #1777. Until the account has given its name every non-public page is
+     * a redirect to the completion form, so the dialog's answer could not
+     * be recorded. `/account` is excluded already; the public pages the
+     * gate lets through are not, so the rule is its own. Nothing is
+     * recorded by withholding it, and it is offered again once the profile
+     * is complete.
+     */
+    public function testNothingIsOfferedWhileTheProfileIsIncompleteAndNothingIsRecorded(): void
+    {
+        foreach (['/', '/rgpd', '/members/12', '/account/complete-profile'] as $path) {
+            $this->assertFalse($this->service()->offerForRequest($this->accountId, 'GET', $path, true, false), $path);
+        }
+        $this->assertNull($this->invitations->dismissedAt($this->accountId));
+        $this->assertTrue($this->service()->offerForRequest($this->accountId, 'GET', '/', true, true));
     }
 
     public function testAnAccountThatAnsweredPlusTardIsNeverAskedAgain(): void
     {
         $this->invitations->dismiss($this->accountId);
 
-        $this->assertFalse($this->service()->offerForRequest($this->accountId, 'GET', '/', true));
+        $this->assertFalse($this->service()->offerForRequest($this->accountId, 'GET', '/', true, true));
     }
 
     /**
@@ -107,7 +124,7 @@ final class PushInvitationServiceTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('excludedPaths')]
     public function testTheInvitationNeverShipsOnAnExcludedPage(string $path): void
     {
-        $this->assertFalse($this->service()->offerForRequest($this->accountId, 'GET', $path, true));
+        $this->assertFalse($this->service()->offerForRequest($this->accountId, 'GET', $path, true, true));
     }
 
     /**
@@ -117,16 +134,16 @@ final class PushInvitationServiceTest extends TestCase
      */
     public function testAPageWhoseNameOnlyStartsLikeAnExcludedOneStillCarriesIt(): void
     {
-        $this->assertTrue($this->service()->offerForRequest($this->accountId, 'GET', '/accounts-a-nous', true));
+        $this->assertTrue($this->service()->offerForRequest($this->accountId, 'GET', '/accounts-a-nous', true, true));
     }
 
     public function testNothingIsOfferedOnAWrite(): void
     {
-        $this->assertFalse($this->service()->offerForRequest($this->accountId, 'POST', '/', true));
+        $this->assertFalse($this->service()->offerForRequest($this->accountId, 'POST', '/', true, true));
     }
 
     public function testTheMethodIsReadCaseInsensitively(): void
     {
-        $this->assertTrue($this->service()->offerForRequest($this->accountId, 'get', '/', true));
+        $this->assertTrue($this->service()->offerForRequest($this->accountId, 'get', '/', true, true));
     }
 }

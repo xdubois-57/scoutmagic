@@ -39,6 +39,10 @@ montre — dans le menu, en haut de l'écran, à côté de vos messages dans
 les groupes. Sans lui, il ne reste que vos initiales tirées de votre
 adresse e-mail.
 
+Tant que cet écran n'est pas passé, le site ne vous propose ni la fenêtre
+« Le saviez-vous ? » ni l'invitation à activer les notifications : elles
+reviennent normalement dès que votre prénom et votre nom sont enregistrés.
+
 ## Si vous ne voulez pas répondre maintenant
 
 « Se déconnecter », en bas de l'écran, reste disponible et fonctionne.

@@ -181,6 +181,18 @@ class DiscoveryService
      *        paid by somebody who was only trying to answer the banner.
      *        Every account meets this on its first page after signing in.
      *
+     * @param bool $profileComplete whether the account has given its first
+     *        and last name (`ProfileCompletionGate::isComplete()`). While it
+     *        has not, every non-public request is redirected to the
+     *        completion form, so the dialog's own call to
+     *        `/api/aide/decouverte` would come back as that HTML page
+     *        instead of JSON and every button — « Ne plus me proposer »
+     *        included — would answer « Votre choix n'a pas pu être
+     *        enregistré ». An optional dialog never stands between the
+     *        reader and a step the site makes mandatory; and because
+     *        nothing is offered, nothing is marked seen, snoozed or
+     *        consumed on the reader's behalf either (#1777).
+     *
      * @return array{cards: array<int, array{id: string, title: string, summary: string,
      *     question: ?string, url: string}>, more: bool}|null
      */
@@ -189,12 +201,13 @@ class DiscoveryService
         ?int $accountId,
         string $method,
         string $path,
-        bool $cookieBannerAnswered
+        bool $cookieBannerAnswered,
+        bool $profileComplete
     ): ?array {
         // Cheapest first, and deliberately: this runs on every request of
-        // the site, and the four tests below answer "no dialog here"
-        // without touching the database at all.
-        if ($accountId === null || !$cookieBannerAnswered) {
+        // the site, and the tests below answer "no dialog here" without
+        // touching the database at all.
+        if ($accountId === null || !$cookieBannerAnswered || !$profileComplete) {
             return null;
         }
         if (strtoupper($method) !== 'GET' || !$this->isOfferablePath($path)) {
