@@ -36,7 +36,7 @@ class MemberEmailService
     // Without a cap, each brand-new address bypasses the per-address cooldown
     // and fires one confirmation email, so a loop over unique addresses is a
     // mail-bomb primitive (audit M15).
-    private const MAX_MANUAL_EMAILS = 5;
+    public const MAX_MANUAL_EMAILS = 5;
 
     /**
      * Who hears about a secondary address added or confirmed (issue

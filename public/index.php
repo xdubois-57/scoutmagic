@@ -14645,6 +14645,11 @@ if ($isEnabled('data_migration')) {
             $attachedFileRemover
         )
     ));
+    $dataMigrationImporters->add(new \Modules\DataMigration\Importer\MemberEmailsImporter(
+        $memberRepo,
+        new \Core\Member\ImportedMemberEmailWriter($memberEmailRepository, $journalService),
+        new \Modules\DataMigration\Repository\ItemMappingRepository($pdo)
+    ));
     $dataMigrationImporters->add(new \Modules\DataMigration\Importer\GalleryLinksImporter(
         $galleryExternalAlbumWriterForOthers ?? null,
         $dataMigrationSections,

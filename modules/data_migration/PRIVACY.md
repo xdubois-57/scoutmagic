@@ -4,7 +4,7 @@ Le détail du traitement des données personnelles par le module `data_migration
 
 ## Ce que le module traite
 
-**Finalité** : Reprendre une seule fois, lors de l'adoption du site, des données que l'unité tenait sur son ancien site (courriels envoyés, actualités, photos des membres, galeries, endroits de camp, demandes d'inscription, événements de calendrier). Chaque import ne fonctionne que si le module qui accueille ces données est actif.
+**Finalité** : Reprendre une seule fois, lors de l'adoption du site, des données que l'unité tenait sur son ancien site (courriels envoyés, actualités, photos des membres, adresses e-mail secondaires des membres, galeries, endroits de camp, demandes d'inscription, événements de calendrier). Chaque import ne fonctionne que si le module qui accueille ces données est actif.
 
 **Données traitées** : Le fichier déposé par l'administrateur du site — une archive préparée sur l'ancien site — peut contenir des données personnelles des membres et de leurs familles, selon l'import. Il n'est lu que le temps de l'analyse et de l'import ; ce qui est importé rejoint ensuite le module concerné et suit **ses** règles (droits d'accès, chiffrement au repos, durées de conservation) exactement comme s'il avait été saisi sur ce site.
 
@@ -23,3 +23,5 @@ Le détail du traitement des données personnelles par le module `data_migration
 ## Durées de conservation
 
 - **Fichiers déposés pour la migration de données** : Effacés automatiquement au plus tard **24 heures** après la fin de l'import, son abandon ou son dernier mouvement, même si le module a été désactivé entre-temps (voir la sous-section « Module Migration de données » en section 2.4). La correspondance entre les références de l'ancien site et les éléments importés est conservée tant que le site existe, sans donnée personnelle.
+
+**Adresses e-mail secondaires** : l'import « Adresses e-mail secondaires » ajoute à la fiche d'un membre des adresses que l'ancien site lui connaissait. Chacune est **confirmée aussitôt, sans courriel**, et permet dès lors de se connecter au nom du membre et de recevoir ses messages : l'import fait confiance à l'ancien site, et seul l'administrateur du site en décide. L'adresse rejoint la fiche comme une adresse ajoutée à la main (chiffrée, avec les mêmes durées de conservation, que le membre peut retirer). Pour reconnaître une adresse déjà importée, le site ne garde de l'adresse que **son empreinte à clé** (celle que le site utilise déjà pour retrouver une adresse sans la lire, jointe à l'identifiant Desk), jamais l'adresse elle-même ni une empreinte que n'importe qui pourrait recalculer ; ni le journal ni le bilan ne la citent.
