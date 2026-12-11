@@ -61,6 +61,33 @@ class SectionPhotoFunctionTest extends TestCase
         $this->assertStringContainsString('Cliquer pour ajouter la photo du staff', $html);
     }
 
+    /**
+     * #1767 — a fixed pale fill (`bg-light`) under the theme's own muted
+     * text left the instruction unreadable in dark mode. The placeholder
+     * must take both its fill and its text from the active theme, and keep
+     * its 4:3 box, its overlay button and its rounded border.
+     */
+    public function testEmptyPlaceholderFollowsTheTheme(): void
+    {
+        $html = $this->buildEnvironment(null, true)->render('test.twig');
+
+        $this->assertStringContainsString('bg-body-secondary', $html);
+        $this->assertStringContainsString('text-body-secondary', $html);
+        $this->assertStringNotContainsString('bg-light', $html);
+        $this->assertStringNotContainsString('text-muted', $html);
+        $this->assertStringContainsString('aspect-ratio:4/3', $html);
+        $this->assertStringContainsString('editable-edit-btn', $html);
+        $this->assertStringContainsString('Changer', $html);
+    }
+
+    public function testAPhotoThatExistsIsNotGivenThePlaceholderColours(): void
+    {
+        $html = $this->buildEnvironment(42, true)->render('test.twig');
+
+        $this->assertStringNotContainsString('bg-body-secondary', $html);
+        $this->assertStringNotContainsString('text-body-secondary', $html);
+    }
+
     public function testConfigModeAddsEditableOverlay(): void
     {
         $twig = $this->buildEnvironment(42, true);

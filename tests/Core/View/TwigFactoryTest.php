@@ -387,6 +387,12 @@ class TwigFactoryTest extends TestCase
         $this->assertStringNotContainsString('<img', $configHtml);
         $this->assertStringContainsString('Cliquer pour ajouter une image', $configHtml);
         $this->assertStringContainsString('Ajouter', $configHtml);
+        // #1767: the empty placeholder takes its colours from the theme, not
+        // from a fixed pale fill that dark mode leaves unreadable.
+        $this->assertStringContainsString('bg-body-secondary', $configHtml);
+        $this->assertStringContainsString('text-body-secondary', $configHtml);
+        $this->assertStringNotContainsString('bg-light', $configHtml);
+        $this->assertStringNotContainsString('text-muted', $configHtml);
         $this->assertSame('', $publicHtml);
     }
 }
