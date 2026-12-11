@@ -1540,8 +1540,8 @@ on). It refuses to run on any ref but `main`. **`gates_only`** passes
 `--gates-only`: the eight gates, the « Vérifications effectuées » block they
 would write, and a stop before any commit, tag, artifact or publication.
 A rehearsal runs all eight gates and names every refusal at the end; a real
-release still stops at the first one (issue #1768; AGENTS.md § Preparing and
-cutting a release has the rule).
+release still stops at the first one (issue #1768). AGENTS.md § Preparing and
+cutting a release has the rule.
 **`discard_tag`** is the recovery from a Release workflow that went red
 after the tag: in a job of its own it deletes that `vX.Y.Z` tag and does
 nothing else, and refuses a name that is not a release tag or a tag that has
