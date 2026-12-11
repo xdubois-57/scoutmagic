@@ -87,9 +87,14 @@ class E2eOverlayGestureRatchetTest extends TestCase
         'tests/e2e/specs/fees-invoices.spec.js' => ['fees-conforming-lines toHaveCount' => 1],
         // Pages that must serve NO tip at all — behind the cookie banner,
         // once either the ordinary delay or a week-long snooze is running,
-        // on the help itself: a count of zero,
+        // on the help itself, and — #1777 — while the profile is incomplete
+        // and after it was answered: a count of zero, each read made on a
+        // page that has just loaded or a sign-in that has just landed,
         // not a dialog that opens or closes.
-        'tests/e2e/specs/help-discovery.spec.js' => ['help-discovery-modal toHaveCount' => 4],
+        'tests/e2e/specs/help-discovery.spec.js' => [
+            'help-discovery-modal toHaveCount' => 7,
+            'push-invitation-modal toHaveCount' => 1,
+        ],
     ];
 
     /**
