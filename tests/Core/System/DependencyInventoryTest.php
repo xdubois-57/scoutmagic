@@ -274,10 +274,11 @@ class DependencyInventoryTest extends TestCase
      */
     public function testAnEmptyTableSaysSoRatherThanRenderingAHeaderWithNoRows(): void
     {
-        $this->assertSame("_Aucune._\n", \inventoryTable([], '_Aucune._'));
+        $now = new \DateTimeImmutable('2026-11-15T12:00:00+00:00');
+        $this->assertSame("_Aucune._\n", \inventoryTable([], '_Aucune._', null, $now));
         $this->assertStringContainsString(
-            '| `a/b` | 1.0.0 | MIT |',
-            \inventoryTable(['a/b' => ['version' => '1.0.0', 'licence' => 'MIT']], '_Aucune._')
+            '| `a/b` | 1.0.0 | MIT | non vérifiée |  |',
+            \inventoryTable(['a/b' => ['version' => '1.0.0', 'licence' => 'MIT']], '_Aucune._', null, $now)
         );
     }
 
@@ -305,6 +306,59 @@ class DependencyInventoryTest extends TestCase
                 $release,
                 "{$library['name']}: upstream repository differs from the freshness gate's"
             );
+        }
+    }
+
+    /**
+     * A package silent for more than a year carries a sentence saying whether
+     * that matters; one with nothing written is flagged « à examiner » rather
+     * than left blank, so a new dependency going quiet is a decision.
+     */
+    public function testAStalePackageIsAssessedAndAnUnassessedOneIsFlagged(): void
+    {
+        $now = new \DateTimeImmutable('2026-11-15T12:00:00+00:00');
+        $rows = [
+            'psr/log' => ['version' => '3.0.2', 'licence' => 'MIT'],
+            'acme/new' => ['version' => '1.0.0', 'licence' => 'MIT'],
+            'acme/fresh' => ['version' => '2.0.0', 'licence' => 'MIT'],
+            'acme/silent' => ['version' => '3.0.0', 'licence' => 'MIT'],
+        ];
+        $released = [
+            'psr/log' => new \DateTimeImmutable('2024-09-11T00:00:00+00:00'),
+            'acme/new' => new \DateTimeImmutable('2023-01-01T00:00:00+00:00'),
+            'acme/fresh' => new \DateTimeImmutable('2026-11-01T00:00:00+00:00'),
+            'acme/silent' => null,
+        ];
+
+        $table = \inventoryTable($rows, '_Aucune._', $released, $now);
+
+        $this->assertStringContainsString(
+            '| `psr/log` | 3.0.2 | MIT | 2024-09-11 (⚠️ 795 j) | ' . \INVENTORY_STALE_ASSESSMENT['psr/log'] . ' |',
+            $table
+        );
+        $this->assertStringContainsString(
+            '| `acme/new` | 1.0.0 | MIT | 2023-01-01 (⚠️ 1414 j) | ' . \INVENTORY_STALE_UNASSESSED . ' |',
+            $table
+        );
+        $this->assertStringContainsString('| `acme/fresh` | 2.0.0 | MIT | 2026-11-01 (14 j) |  |', $table);
+        $this->assertStringContainsString('| `acme/silent` | 3.0.0 | MIT | **non datée** |  |', $table);
+    }
+
+    /** Run on its own, the inventory says the dates were not checked rather than omit the column. */
+    public function testWithoutDatesTheInventoryHasTheColumnAndSaysNothingWasChecked(): void
+    {
+        $output = \inventoryRender(self::repoRoot());
+
+        $this->assertStringContainsString('Dernière publication', $output);
+        $this->assertStringContainsString("n'ont pas été vérifiées", $output);
+        $this->assertStringContainsString('| non vérifiée |', $output);
+    }
+
+    /** Every vendored library names the npm package that dates it. */
+    public function testEveryVendoredLibraryNamesItsNpmPackage(): void
+    {
+        foreach (\INVENTORY_VENDORED_LIBRARIES as $directory => $library) {
+            $this->assertNotSame('', $library['npm'], $directory . ': no npm package to date it by');
         }
     }
 }

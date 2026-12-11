@@ -1251,7 +1251,7 @@ meeting for what makes that safe:
 | **Continuous integration** | `All checks` is green on the commit being released — or on its first parent when the commit differs from it by `VERSION` alone — and the working tree is clean |
 | **Security** | `composer audit`, `npm audit`, open CodeQL findings, open Dependabot alerts |
 | **Dependency freshness** | `composer outdated --direct`, and every vendored front-end library against its upstream release; a newer version released less than 24 hours ago (`DEPENDENCY_GRACE_HOURS`) does not refuse and is named in the notes |
-| **Dependency age** | `scripts/check-dependency-age.php` — the date of each dependency's most recent release, written into the notes; a warning for any that has published nothing for more than a year. Never refuses |
+| **Dependency age** | `scripts/check-dependency-age.php` — the date of each dependency's most recent release, a column of the notes' inventory with a one-sentence assessment for any silent over a year; a warning for any that has published nothing for more than a year. Never refuses |
 | **Deprecated browser API** | `scripts/check-deprecated-api.php` — whether any engine has removed `document.execCommand`, generic entry and per-command entries alike. Does not fail closed (with Dependency age, which only warns) |
 | **SonarQube Cloud** | `scripts/check-sonar-release.sh` — see below |
 | **External sources** | `scripts/check-external-sources.php`: every page in `Core\ExternalSource\ExternalSources` — federation pages answer 200 with their expected content and the fees page's three amounts readable and equal to the scale shipped in `modules/fees/data/federal-scale.json`; provider console and legal links alive (2xx, 3xx, 401, 403) |
@@ -1350,12 +1350,19 @@ nobody reads and « up to date » is trivially true of a package that
 publishes nothing. So this gate dates every dependency the notes'
 inventory lists — each PHP package in `composer.lock` through Packagist,
 each JavaScript package `package.json` names through the npm registry,
-each vendored library through its upstream's latest GitHub release — by
+each vendored library through the npm package of its project — by
 its most recent publication of *any* version (a project still shipping
-fixes to an older branch is maintained). The dates go into the notes as
-« Dernières publications des dépendances », just before the inventory,
-and a dependency silent for more than 365 days is marked ⚠️ there, named
-on « Vérifications effectuées », and warned about on the console.
+fixes to an older branch is maintained). The dates are not a table of
+their own: they are a column of the inventory (« Dépendances livrées »),
+which the gate renders in place of the bare inventory, so each package has
+one row with its version, licence and last publication. A dependency
+silent for more than 365 days is marked ⚠️ there and gets an
+**Évaluation** — one sentence saying whether that matters and whether to
+consider replacing it in a later version, written by a person in
+`INVENTORY_STALE_ASSESSMENT` (`scripts/dependency-inventory.php`); a stale
+package with no entry prints *À examiner*, so a dependency going quiet is
+a decision somebody has to write down. It is also named on « Vérifications
+effectuées » and warned about on the console.
 
 **It warns and never refuses**, by the issue's own wording: a stale
 dependency is a question for the maintainer — replace it, fork it, or
@@ -1365,7 +1372,8 @@ that package « non vérifiée » in the table and in the report line rather
 than stopping a release. Only the script's own failure, a lock file or
 `package.json` it cannot read, exits non-zero, since a table that silently dated half the
 dependencies would read as a complete one. `--skip-dependency-age-gate`
-leaves the notes without the table.
+leaves the dates out: the notes then carry the bare inventory, its
+« Dernière publication » column reading « non vérifiée ».
 
 **The deprecated browser API gate** (`scripts/check-deprecated-api.php`) is
 the other gate that does **not** fail closed — and, unlike the dependency
@@ -1498,8 +1506,10 @@ workflow's own description of the pack and how to verify it, and the
 **dependency inventory** — `scripts/dependency-inventory.php`, every PHP
 and JavaScript package at the version the lock files record, every
 vendored front-end library at the version its banner declares, each with
-its licence, and a table saying licence by licence why it may be
-combined with this project's AGPL-3.0. A licence that table has never
+its licence and the date of its last publication (with, for one silent
+over a year, a sentence on whether that matters — the dependency age gate
+renders it, this file supplies the sentences), and a table saying licence
+by licence why it may be combined with this project's AGPL-3.0. A licence that table has never
 seen is printed as *à examiner* rather than reassured about, and
 `tests/Core/System/DependencyInventoryTest` fails the build the day one
 appears without a written verdict. Nobody writes that list by hand.

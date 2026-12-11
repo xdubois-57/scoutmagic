@@ -924,7 +924,7 @@ check_dependency_freshness_gate() {
 # Dependency age gate (issue #841) — delegates to
 # scripts/check-dependency-age.php, which dates every dependency the
 # release notes' inventory lists by its most recent publication
-# (Packagist, the npm registry, the vendored libraries' GitHub releases)
+# (Packagist, the npm registry — the vendored libraries' npm packages too)
 # and flags the ones that have published nothing for more than a year.
 #
 # The freshness gate above asks whether a newer version exists; this one
@@ -936,8 +936,8 @@ check_dependency_freshness_gate() {
 # question for the maintainer, not a defect in this commit, and a registry
 # that does not answer leaves a package « non vérifié » rather than a
 # release refused. Only the script's own failure — a lock file or
-# package.json it cannot read — exits non-zero. The dated table goes to ${GATE_TMP_DIR}, from
-# where the notes pick it up beside the dependency inventory.
+# package.json it cannot read — exits non-zero. The dated inventory goes to
+# ${GATE_TMP_DIR}, from where the notes pick it up in place of the bare one.
 # ---------------------------------------------------------------
 check_dependency_age_gate() {
     command -v php &> /dev/null || { echo "ERROR: php is required for the dependency age gate." >&2; exit 1; }
@@ -1142,7 +1142,7 @@ else
 fi
 
 if [[ "${SKIP_DEPENDENCY_AGE_GATE}" -eq 1 ]]; then
-    echo "WARNING: --skip-dependency-age-gate used — nothing dated the dependencies' last releases for this release, and the notes carry no « Dernières publications des dépendances » section." >&2
+    echo "WARNING: --skip-dependency-age-gate used — nothing dated the dependencies' last releases for this release, and the inventory in the notes reads « non vérifiée » in its « Dernière publication » column." >&2
     DEPENDENCY_AGE_GATE_REPORT_LINE="ignoré (\`--skip-dependency-age-gate\`) — dates de dernière publication non relevées."
 else
     run_gate dependency_age "Dependency age" check_dependency_age_gate
@@ -1182,7 +1182,7 @@ SECURITY_GATE_REPORT_LINE="${SECURITY_GATE_REPORT_LINE:-$(cat "${GATE_TMP_DIR}/s
 DEPENDENCY_GATE_REPORT_LINE="${DEPENDENCY_GATE_REPORT_LINE:-$(cat "${GATE_TMP_DIR}/dependency.report" 2>/dev/null)}"
 DEPENDENCY_AGE_GATE_REPORT_LINE="${DEPENDENCY_AGE_GATE_REPORT_LINE:-$(cat "${GATE_TMP_DIR}/dependency_age.report" 2>/dev/null)}"
 DEPRECATED_API_GATE_REPORT_LINE="${DEPRECATED_API_GATE_REPORT_LINE:-$(cat "${GATE_TMP_DIR}/deprecated_api.report" 2>/dev/null)}"
-# The dated table itself, read now because ${GATE_TMP_DIR} goes below and
+# The dated inventory itself, read now because ${GATE_TMP_DIR} goes below and
 # the notes are composed much later. Empty when the gate was skipped.
 DEPENDENCY_AGE_SECTION="$(cat "${GATE_TMP_DIR}/dependency_age.md" 2>/dev/null || true)"
 SONAR_GATE_REPORT_LINE="${SONAR_GATE_REPORT_LINE:-$(cat "${GATE_TMP_DIR}/sonar.report" 2>/dev/null)}"
@@ -1454,8 +1454,10 @@ fi
 #   4. The dependency inventory — scripts/dependency-inventory.php, read
 #      from the lock files and the vendored banners so it says what
 #      shipped rather than what a constraint allowed. Last because it is
-#      the longest — preceded by the dependency age gate's dated table
-#      (issue #841), the same list with each one's last publication.
+#      the longest. When the dependency age gate ran (issue #841), its
+#      output replaces the bare inventory: the same document, each row
+#      carrying its last publication and, for one silent over a year, an
+#      assessment.
 # ---------------------------------------------------------------
 if [[ -n "${NOTES_FILE}" ]]; then
     cat "${NOTES_FILE}" > "${FINAL_NOTES_FILE}"
@@ -1476,9 +1478,12 @@ fi
     gh release view "${TAG}" --json body -q .body
     echo ""
     if [[ -n "${DEPENDENCY_AGE_SECTION}" ]]; then
-        printf '%s\n\n' "${DEPENDENCY_AGE_SECTION}"
+        # The age gate's output IS the inventory, each row dated.
+        printf '%s\n' "${DEPENDENCY_AGE_SECTION}"
+    else
+        # Gate skipped: the same inventory, its dates « non vérifiée ».
+        php "${ARTIFACT_SCRIPT_DIR}/dependency-inventory.php"
     fi
-    php "${ARTIFACT_SCRIPT_DIR}/dependency-inventory.php"
 } >> "${FINAL_NOTES_FILE}" \
     || { echo "ERROR: could not compose the release notes (evidence body or dependency inventory). Release ${TAG} is still a draft; nothing was published." >&2; exit 1; }
 

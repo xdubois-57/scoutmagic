@@ -91,10 +91,12 @@ class DependencyAgeCheckTest extends TestCase
                 '1.4.0' => '2026-08-03T09:00:00.000Z',
                 '1.3.0' => '2026-02-01T09:00:00.000Z',
             ]]),
-            'https://api.github.com/repos/chartjs/Chart.js/releases/latest' => (string) json_encode([
-                'tag_name' => 'v4.4.1',
-                'published_at' => '2025-12-03T15:00:00Z',
-            ]),
+            // A vendored library is dated by its project's npm package.
+            'https://registry.npmjs.org/chart.js' => (string) json_encode(['time' => [
+                'created' => '2014-01-01T00:00:00.000Z',
+                'modified' => '2026-11-14T00:00:00.000Z',
+                '4.4.1' => '2025-12-03T15:00:00.000Z',
+            ]]),
         ];
     }
 
@@ -197,8 +199,7 @@ class DependencyAgeCheckTest extends TestCase
         $bodies = self::registries();
         unset($bodies['https://repo.packagist.org/p2/acme/tooling.json']);
         $bodies['https://registry.npmjs.org/@scope%2Frunner'] = '<html>502 Bad Gateway</html>';
-        $bodies['https://api.github.com/repos/chartjs/Chart.js/releases/latest']
-            = (string) json_encode(['message' => 'Not Found']);
+        $bodies['https://registry.npmjs.org/chart.js'] = (string) json_encode(['message' => 'Not Found']);
 
         $findings = dependencyAgeFindings($this->dated($bodies), self::now());
 
@@ -208,17 +209,24 @@ class DependencyAgeCheckTest extends TestCase
 
     public function testTheNotesSectionDatesEveryPackageAndMarksTheStaleOne(): void
     {
-        $markdown = dependencyAgeMarkdown($this->dated(self::registries()), self::now());
+        $markdown = dependencyAgeMarkdown($this->dated(self::registries()), self::now(), $this->root);
 
-        $this->assertStringStartsWith("## Dernières publications des dépendances\n", $markdown);
+        // One document: the inventory, each row dated — no second table.
+        $this->assertStringStartsWith("## Dépendances livrées\n", $markdown);
+        $this->assertStringNotContainsString('Dernières publications des dépendances', $markdown);
         $this->assertStringContainsString("**Sans publication depuis plus d'un an (1) :** `acme/abandoned`", $markdown);
-        $this->assertStringContainsString('| `acme/abandoned` | 1.0.3 | 2023-02-10 | ⚠️ 1374 j |', $markdown);
-        $this->assertStringContainsString('| `acme/alive` | v2.1.0 | 2026-09-01 | 75 j |', $markdown);
-        $this->assertStringContainsString('| `Chart.js` | 4.4.1 | 2025-12-03 | 346 j |', $markdown);
-        $surfaces = ['PHP — production', 'PHP — développement', 'JavaScript — développement', 'Front-end vendorisé'];
-        foreach ($surfaces as $surface) {
-            $this->assertStringContainsString('### ' . $surface . "\n\n| Paquet |", $markdown);
-        }
+        // A stale package carries its date, ⚠️, and a verdict — or the flag that nobody wrote one.
+        $this->assertStringContainsString(
+            '| `acme/abandoned` | 1.0.3 | MIT | 2023-02-10 (⚠️ 1374 j) | **À examiner**',
+            $markdown
+        );
+        $this->assertStringContainsString('| `acme/alive` | v2.1.0 | MIT | 2026-09-01 (75 j) |  |', $markdown);
+        $this->assertStringContainsString('| `Chart.js` | 4.4.1 | MIT | 2025-12-03 (346 j) |  |', $markdown);
+        $this->assertStringContainsString('### PHP — production (2)', $markdown);
+        $this->assertStringContainsString('### PHP — développement (1)', $markdown);
+        $this->assertStringContainsString('### JavaScript — développement (1)', $markdown);
+        $this->assertStringContainsString('### Bibliothèques front-end vendorisées (1)', $markdown);
+        $this->assertStringContainsString('### Compatibilité avec la licence du projet', $markdown);
         $this->assertStringNotContainsString('Non datées', $markdown);
     }
 
@@ -227,27 +235,27 @@ class DependencyAgeCheckTest extends TestCase
         $bodies = self::registries();
         unset($bodies['https://repo.packagist.org/p2/acme/abandoned.json']);
 
-        $markdown = dependencyAgeMarkdown($this->dated($bodies), self::now());
+        $markdown = dependencyAgeMarkdown($this->dated($bodies), self::now(), $this->root);
 
         $this->assertStringContainsString(
             "**Parmi les 4 dépendances datées, aucune n'est restée plus d'un an sans publication.**",
             $markdown
         );
         $this->assertStringContainsString('**Non datées (1) :** `acme/abandoned`', $markdown);
-        $this->assertStringContainsString('| `acme/abandoned` | 1.0.3 | **non vérifiée** | — |', $markdown);
+        $this->assertStringContainsString('| `acme/abandoned` | 1.0.3 | MIT | **non datée** |  |', $markdown);
     }
 
     public function testTheReportLineWarnsAndNamesTheStaleAndTheUndated(): void
     {
         $this->assertSame(
             "vérifié — aucune des 5 dépendances datées n'est restée plus d'un an sans publication "
-                . '(détail dans « Dernières publications des dépendances »).',
+                . '(détail dans « Dépendances livrées »).',
             dependencyAgeReport(5, ['stale' => [], 'unverified' => []])
         );
         $this->assertSame(
             "avertissement — 1 dépendance(s) sur 4 datées sans publication depuis plus d'un an : `acme/abandoned` ; "
                 . '1 non datée(s), à vérifier à la main : `Chart.js` '
-                . '(détail dans « Dernières publications des dépendances »).',
+                . '(détail dans « Dépendances livrées »).',
             dependencyAgeReport(5, ['stale' => ['acme/abandoned'], 'unverified' => ['Chart.js']])
         );
     }
@@ -268,7 +276,7 @@ class DependencyAgeCheckTest extends TestCase
             $report
         );
 
-        $markdown = dependencyAgeMarkdown($dated, self::now());
+        $markdown = dependencyAgeMarkdown($dated, self::now(), $this->root);
         $this->assertStringContainsString("**Aucune dépendance n'a pu être datée**", $markdown);
         $this->assertStringNotContainsString('aucune n\'est restée', $markdown);
     }
@@ -297,7 +305,7 @@ class DependencyAgeCheckTest extends TestCase
             $console
         );
         $this->assertStringContainsString(
-            '## Dernières publications des dépendances',
+            '## Dépendances livrées',
             (string) file_get_contents($markdownFile)
         );
         $this->assertStringStartsWith('avertissement — 1 dépendance(s) sur 5', (string) file_get_contents($reportFile));
@@ -441,6 +449,8 @@ class DependencyAgeCheckTest extends TestCase
                 return $bodies[$url] ?? null;
             }
         );
+        // Rendered before the directory goes: the inventory reads the tree.
+        $markdown = dependencyAgeMarkdown($dated, self::now(), $this->root);
         rmdir($this->root . '/public/assets/vendor/mystery-lib');
 
         $findings = dependencyAgeFindings($dated, self::now());
@@ -450,8 +460,9 @@ class DependencyAgeCheckTest extends TestCase
             $this->assertStringNotContainsString('mystery-lib', $url);
         }
         $this->assertStringContainsString(
-            '| `mystery-lib` | à déclarer dans `scripts/dependency-inventory.php` | **non vérifiée** | — |',
-            dependencyAgeMarkdown($dated, self::now())
+            '| `mystery-lib` | **à déclarer dans `scripts/dependency-inventory.php`** | **à déclarer** '
+                . '| **non datée** |  |',
+            $markdown
         );
     }
 
@@ -462,7 +473,8 @@ class DependencyAgeCheckTest extends TestCase
         $sources = array_count_values(array_column($rows, 'source'));
 
         $this->assertGreaterThan(20, $sources['packagist'] ?? 0);
-        $this->assertGreaterThan(0, $sources['npm'] ?? 0);
-        $this->assertSame(count(INVENTORY_VENDORED_LIBRARIES), $sources['github'] ?? 0);
+        // The vendored libraries are dated by npm, beside the JavaScript packages.
+        $this->assertGreaterThanOrEqual(count(INVENTORY_VENDORED_LIBRARIES), $sources['npm']);
+        $this->assertArrayNotHasKey('github', $sources);
     }
 }
