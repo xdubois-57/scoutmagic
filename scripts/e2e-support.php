@@ -2608,7 +2608,8 @@ function e2eSeedTicketedEvent(string $instanceDir, string $stamp): array
         $articleId = (int) $pdo->lastInsertId();
 
         $pdo->prepare(
-            "INSERT INTO news_forms (news_article_id, access, response_role_min, issues_ticket, event_date, event_location)
+            "INSERT INTO news_forms
+                 (news_article_id, access, response_role_min, issues_ticket, event_date, event_location)
              VALUES (:article, 'identified', 'chief', 1, :event_date, 'Local des scouts')"
         )->execute(['article' => $articleId, 'event_date' => date('Y-m-d', strtotime('+14 days'))]);
         $formId = (int) $pdo->lastInsertId();
