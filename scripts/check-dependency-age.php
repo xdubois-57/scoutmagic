@@ -64,7 +64,7 @@ require_once __DIR__ . '/dependency-inventory.php';
 /** A dependency that has published nothing for longer than this is reported. */
 const DEPENDENCY_AGE_STALE_DAYS = INVENTORY_STALE_DAYS;
 
-/** Per request. A registry slower than this is « non vérifié », not a hung release. */
+/** Per request. A registry slower than this leaves the package « non datée », not a hung release. */
 const DEPENDENCY_AGE_TIMEOUT = 20;
 
 /**
@@ -105,7 +105,7 @@ function dependencyAgeCollect(string $root): array
     // Driven by the DIRECTORIES present, as inventoryVendoredLibraries() is,
     // not by the map alone: a library vendored without an entry in
     // INVENTORY_VENDORED_LIBRARIES has no upstream to ask, so it is listed
-    // as undated — « non vérifiée » in the notes and named in the report —
+    // as undated — « non datée » in the notes and named in the report —
     // rather than left out of a table that would then read as complete.
     // A mapped library whose directory is gone shipped nothing, so it is
     // not dated either (the inventory's rule).

@@ -934,7 +934,7 @@ check_dependency_freshness_gate() {
 #
 # A WARNING, NEVER A REFUSAL, as the issue asks: a stale dependency is a
 # question for the maintainer, not a defect in this commit, and a registry
-# that does not answer leaves a package « non vérifié » rather than a
+# that does not answer leaves a package « non datée » rather than a
 # release refused. Only the script's own failure — a lock file or
 # package.json it cannot read — exits non-zero. The dated inventory goes to
 # ${GATE_TMP_DIR}, from where the notes pick it up in place of the bare one.
