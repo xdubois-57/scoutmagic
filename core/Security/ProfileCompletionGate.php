@@ -81,6 +81,18 @@ final class ProfileCompletionGate
     }
 
     /**
+     * Whether the account this gate was built from still has to give its
+     * name — the same verdict {@see blocks()} acts on, for the callers that
+     * must not OFFER something the blocked session could not follow up on
+     * (an optional dialog whose answer is a request the gate would turn
+     * into a redirect to the form).
+     */
+    public function isProfileIncomplete(): bool
+    {
+        return $this->profileIncomplete;
+    }
+
+    /**
      * Whether this request must be answered with the interstitial screen
      * instead of the route it asked for.
      *

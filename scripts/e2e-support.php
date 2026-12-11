@@ -52,6 +52,13 @@ declare(strict_types=1);
  *                              an account's login, each with an address
  *                              of their own, and print them as JSON — see
  *                              e2eSeedSharedAddressSiblings().
+ *   seed-incomplete-profile-account <instance> <stamp>
+ *                              Seed one signed-in-by-password account
+ *                              that has not given its first and last
+ *                              name yet — what a first sign-in through a
+ *                              confirmed secondary address produces — and
+ *                              print its address and password as JSON;
+ *                              see e2eSeedIncompleteProfileAccount().
  *   defer-auto-backup          Move the pending automatic backup a day
  *                              ahead, so the next scheduler pass does not
  *                              spend minutes archiving the instance; see
@@ -227,6 +234,25 @@ function e2eSupportMain(array $argv): void
             e2eApplyApplicationClock();
             echo json_encode(
                 e2eSeedSharedAddressSiblings($instanceDir, $stamp),
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE
+            ), "\n";
+            exit(0);
+
+        case 'seed-incomplete-profile-account':
+            $instanceDir = $argv[2] ?? '';
+            $stamp = $argv[3] ?? '';
+            if ($instanceDir === '' || !is_file($instanceDir . '/storage/config/secrets.enc')
+                || preg_match('/^[0-9a-z]{1,16}$/', $stamp) !== 1) {
+                fwrite(
+                    STDERR,
+                    "Usage: e2e-support.php seed-incomplete-profile-account <instance-dir> <stamp: [0-9a-z]{1,16}>\n"
+                );
+                exit(1);
+            }
+            require_once $repoRoot . '/vendor/autoload.php';
+            e2eApplyApplicationClock();
+            echo json_encode(
+                e2eSeedIncompleteProfileAccount($instanceDir, $stamp),
                 JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE
             ), "\n";
             exit(0);
@@ -2333,6 +2359,78 @@ function e2eSeedBackupRows(string $instanceDir): array
 }
 
 /**
+ * The instance's encryption service, built from the keys its own secrets
+ * file holds — what the seeding commands need to write the encrypted columns
+ * the way the application reads them.
+ */
+function e2eEncryptionService(string $instanceDir): Core\Security\EncryptionService
+{
+    $secrets = (new Core\Security\SecretManager(
+        $instanceDir . '/storage/keys/master.key',
+        $instanceDir . '/storage/config/secrets.enc'
+    ))->readSecrets();
+
+    return Core\Security\EncryptionService::fromEncodedKeys(
+        (string) ($secrets['encryption_key'] ?? ''),
+        (string) ($secrets['blind_index_key'] ?? '')
+    );
+}
+
+/**
+ * The encryption service and a PDO connection to the instance's database,
+ * for the commands that insert members and accounts directly.
+ *
+ * @return array{0: Core\Security\EncryptionService, 1: PDO}
+ */
+function e2eEncryptionAndDatabase(string $instanceDir): array
+{
+    $config = e2eDatabaseConfig();
+    $pdo = new PDO(
+        sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $config['host'], $config['port'], $config['name']),
+        $config['user'],
+        $config['password'],
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+    );
+
+    return [e2eEncryptionService($instanceDir), $pdo];
+}
+
+/**
+ * One member with an active year carrying the given name and address, the way
+ * the application stores them (encrypted columns, blind index on the address).
+ *
+ * @return array{0: int, 1: int} the member id and the member-year id
+ */
+function e2eInsertActiveMember(
+    PDO $pdo,
+    Core\Security\EncryptionService $encryption,
+    string $deskId,
+    int $scoutYearId,
+    string $firstName,
+    string $lastName,
+    string $email
+): array {
+    $pdo->prepare('INSERT INTO members (desk_id) VALUES (?)')->execute([$deskId]);
+    $memberId = (int) $pdo->lastInsertId();
+
+    $pdo->prepare(
+        'INSERT INTO member_years'
+        . ' (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, email_encrypted,'
+        . ' email_blind_index, is_active)'
+        . ' VALUES (?, ?, ?, ?, ?, ?, 1)'
+    )->execute([
+        $memberId,
+        $scoutYearId,
+        $encryption->encrypt($firstName, 'member_years.first_name'),
+        $encryption->encrypt($lastName, 'member_years.last_name'),
+        $encryption->encrypt($email, 'member_years.email'),
+        $encryption->blindIndex($email, 'email'),
+    ]);
+
+    return [$memberId, (int) $pdo->lastInsertId()];
+}
+
+/**
  * Seed the household e2eSharedAddressSiblings() describes into the
  * running instance, and return what a scenario needs to find it again:
  * the section's name, each sibling's `member_years` id (the `{id}` of
@@ -2371,22 +2469,7 @@ function e2eSeedBackupRows(string $instanceDir): array
  */
 function e2eSeedSharedAddressSiblings(string $instanceDir, string $stamp): array
 {
-    $secrets = (new Core\Security\SecretManager(
-        $instanceDir . '/storage/keys/master.key',
-        $instanceDir . '/storage/config/secrets.enc'
-    ))->readSecrets();
-    $encryption = Core\Security\EncryptionService::fromEncodedKeys(
-        (string) ($secrets['encryption_key'] ?? ''),
-        (string) ($secrets['blind_index_key'] ?? '')
-    );
-
-    $config = e2eDatabaseConfig();
-    $pdo = new PDO(
-        sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $config['host'], $config['port'], $config['name']),
-        $config['user'],
-        $config['password'],
-        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-    );
+    [$encryption, $pdo] = e2eEncryptionAndDatabase($instanceDir);
 
     $fixture = e2eSharedAddressSiblings($stamp);
     $familyEmail = $fixture['family_email'];
@@ -2420,23 +2503,15 @@ function e2eSeedSharedAddressSiblings(string $instanceDir, string $stamp): array
         $emails = new Core\Member\MemberEmailRepository($pdo, $encryption);
         $seeded = [];
         foreach ($fixture['siblings'] as $sibling) {
-            $pdo->prepare('INSERT INTO members (desk_id) VALUES (?)')->execute([$sibling['desk_id']]);
-            $memberId = (int) $pdo->lastInsertId();
-
-            $pdo->prepare(
-                'INSERT INTO member_years'
-                . ' (member_id, scout_year_id, first_name_encrypted, last_name_encrypted, email_encrypted,'
-                . ' email_blind_index, is_active)'
-                . ' VALUES (?, ?, ?, ?, ?, ?, 1)'
-            )->execute([
-                $memberId,
+            [$memberId, $memberYearId] = e2eInsertActiveMember(
+                $pdo,
+                $encryption,
+                $sibling['desk_id'],
                 $scoutYearId,
-                $encryption->encrypt($sibling['first_name'], 'member_years.first_name'),
-                $encryption->encrypt($sibling['last_name'], 'member_years.last_name'),
-                $encryption->encrypt($familyEmail, 'member_years.email'),
-                $encryption->blindIndex($familyEmail, 'email'),
-            ]);
-            $memberYearId = (int) $pdo->lastInsertId();
+                $sibling['first_name'],
+                $sibling['last_name'],
+                $familyEmail
+            );
 
             $pdo->prepare(
                 'INSERT INTO member_section_periods (member_id, section_id, scout_year_id, start_date, end_date)'
@@ -2483,6 +2558,52 @@ function e2eSeedSharedAddressSiblings(string $instanceDir, string $stamp): array
         'family_password' => $password,
         'siblings' => $seeded,
     ];
+}
+
+/**
+ * One account that can sign in with a password and has no first or last name
+ * — the state `AuthService::resolveOrCreateAccountForBlindIndex()` leaves a
+ * first sign-in through a confirmed secondary address in (issue #1777).
+ * No page creates it without a mail round trip, so the harness writes the row
+ * the way the application does (`UserAccountRepository::create()`, which
+ * leaves both names null) and gives it a password.
+ *
+ * @return array{email: string, password: string}
+ */
+function e2eSeedIncompleteProfileAccount(string $instanceDir, string $stamp): array
+{
+    [$encryption, $pdo] = e2eEncryptionAndDatabase($instanceDir);
+
+    $email = 'profil-incomplet-' . $stamp . '@example.invalid';
+    $password = 'E2e-' . bin2hex(random_bytes(16));
+    $scoutYear = (new Core\Config\ScoutYearService($pdo))->getCurrentYear();
+
+    $pdo->beginTransaction();
+    try {
+        // Signing in needs an active member carrying the address
+        // (AuthController::admit()); the member's own name is not the
+        // account's, which is the thing left empty.
+        e2eInsertActiveMember(
+            $pdo,
+            $encryption,
+            "E2E-INC-{$stamp}",
+            (int) $scoutYear['id'],
+            'Profil',
+            'Incomplet',
+            $email
+        );
+
+        $accounts = new Core\Security\UserAccountRepository($pdo, $encryption);
+        $account = $accounts->create($email, false);
+        $accounts->updatePasswordHash($account->id, password_hash($password, PASSWORD_DEFAULT));
+
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+
+    return ['email' => $email, 'password' => $password];
 }
 
 /** @return array{id: int, label: string, start_date: string, end_date: string} */
@@ -2582,14 +2703,7 @@ function e2eFeesHouseholdFixture(string $instanceDir, string $stamp, bool $clear
         }
         return;
     }
-    $secrets = (new Core\Security\SecretManager(
-        $instanceDir . '/storage/keys/master.key',
-        $instanceDir . '/storage/config/secrets.enc'
-    ))->readSecrets();
-    $encryption = Core\Security\EncryptionService::fromEncodedKeys(
-        (string) ($secrets['encryption_key'] ?? ''),
-        (string) ($secrets['blind_index_key'] ?? '')
-    );
+    $encryption = e2eEncryptionService($instanceDir);
     $year = e2eFeesHouseholdYear($pdo);
     $categories = new Core\Import\FeeCategoryRepository($pdo);
     $ids = [];

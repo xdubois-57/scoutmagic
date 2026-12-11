@@ -373,7 +373,7 @@ class DiscoveryServiceTest extends TestCase
     {
         $service = $this->serviceOver(['publipostage' => ['question' => ['Comment fusionner un e-mail ?']]]);
 
-        $dialog = $service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/members/12', true);
+        $dialog = $service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/members/12', true, true);
 
         $this->assertNotNull($dialog);
         $this->assertSame([[
@@ -391,7 +391,7 @@ class DiscoveryServiceTest extends TestCase
         $service = $this->serviceOver($this->manyTopics(9));
         $this->set(DiscoveryService::SETTING_BATCH_SIZE, '5');
 
-        $dialog = $service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/', true);
+        $dialog = $service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/', true, true);
         $this->assertNotNull($dialog);
         $this->assertCount(5, $dialog['cards']);
         $this->assertTrue($dialog['more']);
@@ -401,7 +401,7 @@ class DiscoveryServiceTest extends TestCase
             $dialog['cards']
         ));
 
-        $next = $service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/', true);
+        $next = $service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/', true, true);
         $this->assertNotNull($next);
         $this->assertCount(4, $next['cards']);
         $this->assertFalse($next['more'], 'Nothing left after this batch — the link must not be offered.');
@@ -435,7 +435,7 @@ class DiscoveryServiceTest extends TestCase
     {
         $service = $this->serviceOver($this->manyTopics(10));
 
-        $this->assertNull($service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', $path, true));
+        $this->assertNull($service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', $path, true, true));
     }
 
     /**
@@ -446,7 +446,7 @@ class DiscoveryServiceTest extends TestCase
     {
         $service = $this->serviceOver($this->manyTopics(3));
 
-        $this->assertNotNull($service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/aidez-nous', true));
+        $this->assertNotNull($service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/aidez-nous', true, true));
     }
 
     /**
@@ -463,7 +463,7 @@ class DiscoveryServiceTest extends TestCase
         $service = $this->serviceOver($this->manyTopics(10));
 
         $this->assertNull(
-            $service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/', false),
+            $service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/', false, true),
             'A tip must never stack on top of a decision the site is asking for.'
         );
     }
@@ -478,14 +478,64 @@ class DiscoveryServiceTest extends TestCase
     {
         $service = $this->serviceOver($this->manyTopics(10));
 
-        $this->assertNotNull($service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/', true));
+        $this->assertNotNull($service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/', true, true));
+    }
+
+    /**
+     * #1777. An account that has not given its name is redirected to the
+     * completion form from every non-public page, so the dialog's call to
+     * the JSON endpoint would get HTML back and every button, « Ne plus me
+     * proposer » included, would fail. Nothing is offered — on the form
+     * itself or on any other page — and nothing is recorded on the
+     * reader's behalf: no topic seen, no delay set.
+     */
+    public function testNoDialogIsOfferedWhileTheProfileIsIncompleteAndNothingIsRecorded(): void
+    {
+        $service = $this->serviceOver($this->manyTopics(10));
+
+        foreach (['/account/complete-profile', '/', '/rgpd', '/members/12'] as $path) {
+            $this->assertNull(
+                $service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', $path, true, false),
+                $path
+            );
+        }
+        $this->assertSame([], $this->seenTopics->findSeenIds($this->accountId));
+        $this->assertNull($this->seenTopics->snoozedUntil($this->accountId));
+    }
+
+    /**
+     * The rule is about the profile, not the role: the chef d'unité and the
+     * administrator of the report meet the same form.
+     */
+    public function testTheIncompleteProfileRuleAppliesToEveryRole(): void
+    {
+        $service = $this->serviceOver($this->manyTopics(10));
+
+        foreach ([Role::IDENTIFIED, Role::ADMIN, Role::SUPERADMIN] as $role) {
+            $this->assertNull(
+                $service->dialogForRequest($role, $this->accountId, 'GET', '/', true, false),
+                $role->value
+            );
+        }
+    }
+
+    /**
+     * What was withheld is still there once the name is given: the same
+     * request, the same account, the dialog the profile had been hiding.
+     */
+    public function testTheDialogComesBackOnceTheProfileIsComplete(): void
+    {
+        $service = $this->serviceOver($this->manyTopics(10));
+
+        $this->assertNull($service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/', true, false));
+        $this->assertNotNull($service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/', true, true));
     }
 
     public function testNoDialogIsOfferedToAVisitorWithNoAccount(): void
     {
         $service = $this->serviceOver($this->manyTopics(10));
 
-        $this->assertNull($service->dialogForRequest(Role::PUBLIC, null, 'GET', '/', true));
+        $this->assertNull($service->dialogForRequest(Role::PUBLIC, null, 'GET', '/', true, true));
     }
 
     /**
@@ -497,7 +547,7 @@ class DiscoveryServiceTest extends TestCase
         $service = $this->serviceOver($this->manyTopics(10));
 
         foreach (['POST', 'DELETE', 'PUT'] as $method) {
-            $this->assertNull($service->dialogForRequest(Role::IDENTIFIED, $this->accountId, $method, '/', true));
+            $this->assertNull($service->dialogForRequest(Role::IDENTIFIED, $this->accountId, $method, '/', true, true));
         }
     }
 
@@ -506,14 +556,14 @@ class DiscoveryServiceTest extends TestCase
         $service = $this->serviceOver(['un' => [], 'deux' => []]);
         $this->seenTopics->markSeen($this->accountId, ['un', 'deux']);
 
-        $this->assertNull($service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/', true));
+        $this->assertNull($service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/', true, true));
     }
 
     public function testACardCarriesNoQuestionWhenItsTopicDeclaresNone(): void
     {
         $service = $this->serviceOver(['sans-question' => []]);
 
-        $dialog = $service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/', true);
+        $dialog = $service->dialogForRequest(Role::IDENTIFIED, $this->accountId, 'GET', '/', true, true);
         $this->assertNotNull($dialog);
         $this->assertNull($dialog['cards'][0]['question']);
     }

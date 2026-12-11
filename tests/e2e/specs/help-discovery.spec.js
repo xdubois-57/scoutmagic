@@ -26,10 +26,11 @@
 // through the application's own settings endpoint — the same call the
 // Réglages page makes — so nothing here bypasses the site to set up.
 import { test, expect } from '@playwright/test';
-import { loginAsAdmin } from '../support/admin-login.js';
+import { loginAsAdmin, loginWithCredentials, logoutControl } from '../support/admin-login.js';
 import { answerCookieBanner } from '../support/cookie-banner.js';
 import { answerConfirmation, waitForConfirmReady } from '../support/confirm-dialog.js';
 import { closeModal, openModal } from '../support/modal.js';
+import { seedIncompleteProfileAccount } from '../support/incomplete-profile.js';
 
 const DIALOG_ID = 'help-discovery-modal';
 
@@ -205,4 +206,103 @@ test('a tip is offered, walked and closed — and then leaves the reader alone',
         finalBatch.getByRole('button', { name: 'Ne plus me proposer' }).click());
     await page.goto('/config/settings', { waitUntil: 'domcontentloaded' });
     await setDiscoveryEnabled(page, false);
+});
+
+// ---------------------------------------------------------------------------
+// #1777 — nothing optional is offered over the mandatory profile completion.
+//
+// An account created by a first sign-in through a confirmed secondary address
+// has no first or last name. Every non-public page then redirects to
+// « Avant de continuer », so the dialog's call to /api/aide/decouverte got the
+// completion form back instead of JSON and « Ne plus me proposer » answered
+// « Votre choix n'a pas pu être enregistré ». The PHP tests decide that the
+// dialog is withheld; only a browser can show that the choice is then really
+// recorded, by the real endpoint, once the profile is complete.
+test('no tip over the profile completion — and the choice is recorded once it is complete', async ({ page, browser, baseURL }) => {
+    // Tips armed for the instance, as the scenario above does.
+    await loginAsAdmin(page);
+    await page.goto('/config/settings', { waitUntil: 'domcontentloaded' });
+    try {
+        await setDiscoveryEnabled(page, true);
+
+        const account = await seedIncompleteProfileAccount(`p${Date.now().toString(36)}`);
+        const visitor = await browser.newContext({ baseURL });
+        try {
+            const reader = await visitor.newPage();
+            /** @type {string[]} */
+            const pageErrors = [];
+            reader.on('pageerror', (error) => pageErrors.push(error.message));
+            /** @type {string[]} */
+            const serverErrors = [];
+            reader.on('response', (response) => {
+                if (response.status() >= 500) {
+                    serverErrors.push(`HTTP ${response.status()} on ${response.url()}`);
+                }
+            });
+
+            // The home page is public, so the gate lets the sign-in land there;
+            // it is every other page that sends the account to the form.
+            await loginWithCredentials(reader, account.email, account.password);
+            await answerCookieBanner(reader, { accept: true });
+
+            // ---- Nothing is offered while the profile is incomplete --------
+            // On the form itself, then on the public pages the gate lets through,
+            // the home page first among them (a tip there would meet the same
+            // redirect on its first click).
+            // Reloaded after the banner is answered: the banner is the other
+            // reason a tip is withheld, and it has to be out of the way for
+            // this assertion to mean anything.
+            for (const path of ['/', '/account/complete-profile', '/rgpd']) {
+                await reader.goto(path, { waitUntil: 'load' });
+                await expect(reader.locator('#help-discovery-modal'), `no tip on ${path}`).toHaveCount(0);
+                await expect(reader.locator('#push-invitation-modal'), `no invitation on ${path}`).toHaveCount(0);
+            }
+
+            // ---- Completing the profile stays mandatory ---------------------
+            await reader.goto('/notifications', { waitUntil: 'load' });
+            await expect(reader).toHaveURL(/\/account\/complete-profile$/);
+
+            await reader.getByLabel(/^Prénom \*$/).fill('Camille');
+            await reader.getByLabel(/^Nom \*$/).fill('Renard');
+            await reader.getByRole('button', { name: 'Enregistrer et continuer' }).click();
+            await reader.waitForURL('**/', { waitUntil: 'load' });
+
+            // ---- Withheld, not consumed: the tips are still there -----------
+            const dialog = await openModal(reader, DIALOG_ID, () => reader.goto('/', { waitUntil: 'load' }));
+            await expect(dialog.getByText('Le saviez-vous ?')).toBeVisible();
+
+            // ---- And the refusal is really recorded -------------------------
+            // The real endpoint's JSON, not only the modal going away.
+            const recorded = reader.waitForResponse(
+                (response) => response.url().includes('/api/aide/decouverte') && response.request().method() === 'POST',
+            );
+            await closeModal(reader, DIALOG_ID, () =>
+                dialog.getByRole('button', { name: 'Ne plus me proposer' }).click());
+            const answer = await recorded;
+            expect(answer.status(), 'the refusal reached the endpoint').toBe(200);
+            expect(await answer.json()).toEqual({ success: true });
+            await expect(reader.getByText('Votre choix n\'a pas pu être enregistré')).toHaveCount(0);
+
+            // Gone on the next page, and still gone after signing out and in.
+            await reader.goto('/notifications', { waitUntil: 'load' });
+            await expect(reader.locator('#help-discovery-modal')).toHaveCount(0);
+
+            await logoutControl(reader).click();
+            await expect(reader.getByText('Vous avez été déconnecté.')).toBeVisible();
+            await loginWithCredentials(reader, account.email, account.password);
+            await expect(reader.locator('#help-discovery-modal')).toHaveCount(0);
+
+            // A broken public page has no modal either: say the pages were fine.
+            expect(serverErrors, 'the application returned a server error').toEqual([]);
+            expect(pageErrors, 'uncaught JavaScript error in the browser').toEqual([]);
+        } finally {
+            await visitor.close();
+        }
+    } finally {
+        // Leave the instance as the fixture provisioned it — even when an
+        // assertion above failed, so a red scenario cannot leave a modal armed
+        // for the ones that follow.
+        await page.goto('/config/settings', { waitUntil: 'domcontentloaded' });
+        await setDiscoveryEnabled(page, false);
+    }
 });

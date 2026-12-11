@@ -127,8 +127,9 @@ avec IT-02, qui est ce qui le consomme.
   montrer** : `base.html.twig` inclut le partiel ou ne l'inclut pas, même
   forme que la bannière cookies.
 - `DiscoveryService::dialogForRequest()` — toute la décision en un point :
-  compte connecté, requête GET, page hors de `/aide`, `/api/`, `/login` et
-  de la page hors connexion, puis les barrières d'IT-01.
+  compte connecté dont le profil est complet (#1777), requête GET, page hors
+  de `/aide`, `/api/`, `/login` et de la page hors connexion, puis les
+  barrières d'IT-01.
 - **`partials/help_discovery_dialog.html.twig`** — modale Bootstrap 5
   bâtie sur `partials/modal.html.twig`, une carte à la fois, la question
   avant le titre, « En savoir plus » vers `/aide/{id}`. Pied :
