@@ -6,13 +6,7 @@
 // creates it with both names null) and the one the optional dialogs must
 // leave alone (issue #1777). No page builds it without a mail round trip, so
 // the harness writes the row and hands back the credentials.
-import { execFile } from 'node:child_process';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
-
-const execFileAsync = promisify(execFile);
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+import { runSeedCommand } from './support-command.js';
 
 /**
  * Seeds the account and resolves with its credentials.
@@ -22,25 +16,6 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
  *        (`--repeat-each`) seeds another account rather than colliding
  * @returns {Promise<{ email: string, password: string }>}
  */
-export async function seedIncompleteProfileAccount(stamp) {
-    const instanceDir = process.env.E2E_INSTANCE_DIR;
-    if (!instanceDir) {
-        throw new Error(
-            'E2E_INSTANCE_DIR is not set. Run the end-to-end tests via `npm run e2e` '
-            + '(scripts/e2e.sh), which provisions the instance and exports it.',
-        );
-    }
-
-    try {
-        const { stdout } = await execFileAsync(
-            'php',
-            [path.join(REPO_ROOT, 'scripts/e2e-support.php'), 'seed-incomplete-profile-account', instanceDir, stamp],
-            { timeout: 30_000 },
-        );
-
-        return JSON.parse(stdout);
-    } catch (error) {
-        const details = [error.stdout, error.stderr].filter(Boolean).join('\n').trim();
-        throw new Error(`seeding the incomplete-profile account failed:\n${details || error.message}`);
-    }
+export function seedIncompleteProfileAccount(stamp) {
+    return runSeedCommand('seed-incomplete-profile-account', stamp, 'the incomplete-profile account');
 }

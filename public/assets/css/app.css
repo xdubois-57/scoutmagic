@@ -909,6 +909,15 @@ body.cookie-banner-visible {
 .action-sheet-item[hidden] {
     display: none;
 }
+
+/* The door screen's camera error (issue #1774). An <output> is inline, so the
+   alert needs `display: block` to take a row of its own — but doing that with
+   Bootstrap's `d-block` (`!important`) overrides the `hidden` attribute and
+   keeps an empty box on screen before any camera error. Block only while shown;
+   the browser's own `[hidden] { display: none }` then applies. */
+.scan-camera-error:not([hidden]) {
+    display: block;
+}
 .phone-sheet-item .bi,
 .action-sheet-item .bi {
     font-size: 1.25rem;

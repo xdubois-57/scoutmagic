@@ -140,6 +140,17 @@ describe('the camera', () => {
         expect(document.getElementById('news-scan-camera').hidden).toBe(true);
     });
 
+    it('shows no camera error before anything went wrong (issue #1774)', async () => {
+        // The box is empty and hidden until a real failure fills it; the
+        // rendered side of that (a `d-block` that beat `hidden`) is the
+        // browser's, and tests/e2e/specs/news-scan-camera-error.spec.js owns it.
+        await load();
+
+        const error = document.getElementById('news-scan-camera-error');
+        expect(error.hidden).toBe(true);
+        expect(error.textContent).toBe('');
+    });
+
     it('starts on the back camera when the button is pressed', async () => {
         await load();
         document.getElementById('news-scan-open-camera').dispatchEvent(new Event('click'));
@@ -161,6 +172,25 @@ describe('the camera', () => {
         expect(document.getElementById('news-scan-camera-error').textContent).toContain('saisissez la référence');
         // Back to the button, not stuck on a black frame.
         expect(document.getElementById('news-scan-camera').hidden).toBe(true);
+    });
+
+    it('hides the previous error again when the camera is asked for once more (issue #1774)', async () => {
+        stubEnvironment({ startRejects: true });
+        await load();
+        const open = document.getElementById('news-scan-open-camera');
+        open.dispatchEvent(new Event('click'));
+        await vi.waitFor(() => {
+            expect(document.getElementById('news-scan-camera-error').hidden).toBe(false);
+        });
+
+        // The second try works: permission was granted in the meantime.
+        scannerInstance.start.mockResolvedValue(undefined);
+        open.dispatchEvent(new Event('click'));
+
+        await vi.waitFor(() => {
+            expect(document.getElementById('news-scan-camera-error').hidden).toBe(true);
+        });
+        expect(document.getElementById('news-scan-camera').hidden).toBe(false);
     });
 
     it('says so when the vendored library did not load', async () => {
