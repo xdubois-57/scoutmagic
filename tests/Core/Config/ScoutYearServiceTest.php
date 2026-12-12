@@ -35,9 +35,16 @@ class ScoutYearServiceTest extends TestCase
         $this->assertSame(1, (int) $stmt->fetchColumn());
     }
 
+    /** The fixture's table is hand-built: this is schema/core.sql's key, added where a test is about it. */
+    private function declareTheLabelKey(): void
+    {
+        $this->pdo->exec('CREATE UNIQUE INDEX uq_scout_years_label ON scout_years (label)');
+    }
+
     /** The key that makes the race impossible to lose: the same label cannot be stored twice (#1509). */
     public function testTheSameLabelCannotBeStoredTwice(): void
     {
+        $this->declareTheLabelKey();
         $this->service->ensureYear('2031-2032');
 
         $this->expectException(\PDOException::class);
@@ -53,6 +60,7 @@ class ScoutYearServiceTest extends TestCase
      */
     public function testALostRaceReturnsTheRowThatWon(): void
     {
+        $this->declareTheLabelKey();
         $winner = (new ScoutYearService($this->pdo))->ensureYear('2031-2032');
 
         $loser = new class ($this->pdo) extends ScoutYearService {
