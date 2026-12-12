@@ -88,10 +88,23 @@ test('the lines of a member\'s contact details are evenly spaced on a touch devi
         expect(gap, 'a line of contact details is not a 44px band').toBeLessThanOrEqual(20);
     }
 
-    // The numbers stay comfortable to tap (design.md §7.2: 24px is the AA
-    // floor, 44px the comfort goal).
+    // The numbers stay comfortable to tap (design.md §7.2: 24px is the AA floor,
+    // 44px a comfort goal) and the targets do not overlap: a tap anywhere in a
+    // number's box reaches THAT number, not its neighbour's.
+    const links = cell.locator('.phone-link');
+    expect(await links.count()).toBeGreaterThanOrEqual(2);
     for (const line of measured.lines.filter((l) => l.kind === 'phone')) {
         expect(line.touchHeight, 'a number keeps a touch target of at least 32px').toBeGreaterThanOrEqual(32);
+    }
+    for (let index = 0; index < (await links.count()); index++) {
+        const hit = await links.nth(index).evaluate((link) => {
+            const box = link.getBoundingClientRect();
+            const middle = box.left + Math.min(box.width / 2, 20);
+            const reached = (y) => document.elementFromPoint(middle, y)?.closest('.phone-link') === link;
+
+            return { top: reached(box.top + 1), bottom: reached(box.bottom - 1) };
+        });
+        expect(hit, `a tap on the top and on the bottom of number ${index + 1} reaches it`).toEqual({ top: true, bottom: true });
     }
 });
 
