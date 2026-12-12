@@ -430,7 +430,7 @@ class RegistrationServiceTest extends TestCase
             [
                 'error',
                 "Échec de l'envoi de l'accusé de réception",
-                ['error' => 'Transport refusé (envoi 1)'],
+                ['request_id' => $requestId, 'error' => 'Transport refusé (envoi 1)'],
             ],
             $logged['registration_receipt_email_failed'] ?? null
         );
@@ -595,9 +595,15 @@ class RegistrationServiceTest extends TestCase
             null
         );
         $events = [];
-        $this->journalService->method('log')->willReturnCallback(function (...$args) use (&$events): void {
-            $events[] = (string) $args[1];
-        });
+        $blockedContext = null;
+        $this->journalService->method('log')->willReturnCallback(
+            function (...$args) use (&$events, &$blockedContext): void {
+                $events[] = (string) $args[1];
+                if ($args[1] === 'registration_receipt_email_blocked') {
+                    $blockedContext = $args[4];
+                }
+            }
+        );
         $recipients = [];
         $this->mailService->method('send')->willReturnCallback(function (...$args) use (&$recipients): void {
             $recipients[] = $args[0];
@@ -616,6 +622,11 @@ class RegistrationServiceTest extends TestCase
         $this->assertNotNull($this->requestRepository->findById($requestId));
         $this->assertSame(['unite@example.com'], $recipients, 'nothing went to the family, the alert did');
         $this->assertContains('registration_receipt_email_blocked', $events);
+        $this->assertSame(
+            ['request_id' => $requestId],
+            $blockedContext,
+            'the blocked line names the request, so a family\'s « no e-mail » can be tied to it'
+        );
         $this->assertSame(
             1,
             (int) $this->pdo->query(

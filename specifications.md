@@ -465,6 +465,11 @@ suivante », `07-01` par défaut) et `scout_year_desk_encoding_date`
   s'appliquent.
 - Année refusée : message clair, rien n'est lu ni écrit, journal
   `desk_import_year_refused` (identifiants et raison seulement).
+- Fichier illisible (en-têtes manquants, vide, année inexistante) :
+  journal `desk_import_refused` (année et raison : `headers`, `format` ou
+  `other`). Erreur en cours d'import, tout annulé : journal
+  `desk_import_rolled_back` (année et classe de l'erreur). Ni nom de
+  fichier, ni cellule, ni message brut ; le compte agissant est noté.
 - La page montre toujours les trois périodes avec leurs dates, celle du
   jour mise en évidence (aucune en mode configuration), et ne propose
   que les années permises.
