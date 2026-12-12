@@ -179,9 +179,9 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         return $this->allocations->refreshAndSettle([$receivable])[$receivable->id]->toApiArray();
     }
 
-    public function deleteReceivablesForSource(string $sourceModule, int $sourceReferenceId): void
+    public function deleteReceivablesForSource(string $sourceModule, int $sourceReferenceId): int
     {
-        $this->repository->deleteBySource($sourceModule, $sourceReferenceId);
+        return $this->repository->deleteBySource($sourceModule, $sourceReferenceId);
     }
 
     public function getReceivableStanding(string $sourceModule, int $receivableId): ?ReceivableStanding

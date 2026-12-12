@@ -101,8 +101,11 @@ interface ExpectedReceivableInterface
      * Removes every receivable registered for this source instance — a
      * consuming module calls this when the source itself is deleted (e.g.
      * the news module deleting an article's form and all its responses).
+     *
+     * @return int How many receivables were removed — what the caller's
+     *             journal line says disappeared with its own object.
      */
-    public function deleteReceivablesForSource(string $sourceModule, int $sourceReferenceId): void;
+    public function deleteReceivablesForSource(string $sourceModule, int $sourceReferenceId): int;
 
     // ── the refund side (chantier #927, §2.6) ───────────────────────────
 

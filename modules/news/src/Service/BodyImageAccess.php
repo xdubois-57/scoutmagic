@@ -101,6 +101,74 @@ final class BodyImageAccess
     }
 
     /**
+     * The stored files nothing but article $articleId keeps alive (issue
+     * #1505): its cover and the text images only it names. What the article
+     * deletion must take off the disk with it — and nothing else: a cover
+     * another article also uses, an image another text names, a file
+     * outside `news/images/` stay.
+     *
+     * Read BEFORE the article's text is deleted: the text is where its
+     * images are named.
+     *
+     * @return list<int> file ids, each once
+     */
+    public function reclaimableWithArticle(int $articleId): array
+    {
+        $article = $this->articles->findById($articleId);
+        $candidates = [];
+        if ($article !== null && $article->imageFileId !== null) {
+            $candidates[$article->imageFileId] = $this->files->findById($article->imageFileId);
+        }
+        foreach ($this->publicIdsIn($this->textOf($articleId)) as $publicId) {
+            $file = $this->files->findByPublicId($publicId);
+            if ($file !== null) {
+                $candidates[$file->id] = $file;
+            }
+        }
+
+        $reclaimable = [];
+        foreach ($candidates as $fileId => $file) {
+            if ($file !== null && $this->isOnlyKeptBy($file, $articleId)) {
+                $reclaimable[] = $fileId;
+            }
+        }
+
+        return $reclaimable;
+    }
+
+    /**
+     * Whether $fileId, an article's former cover, is free to go now that
+     * article $articleId no longer shows it: no other article has it as its
+     * cover or names it in its text. Called once the replacement is saved.
+     */
+    public function isReclaimableCover(int $fileId, int $articleId): bool
+    {
+        $file = $this->files->findById($fileId);
+
+        return $file !== null && $this->isOnlyKeptBy($file, $articleId);
+    }
+
+    /**
+     * A file of this module's own directory that no article other than
+     * $articleId keeps — as its cover or in its text.
+     */
+    private function isOnlyKeptBy(FileRecord $file, int $articleId): bool
+    {
+        if (!str_starts_with($file->relativePath, self::IMAGE_DIRECTORY)) {
+            return false;
+        }
+
+        $stmt = $this->pdo->prepare('SELECT 1 FROM news_articles WHERE image_file_id = ? AND id <> ? LIMIT 1');
+        $stmt->execute([$file->id, $articleId]);
+        if ($stmt->fetchColumn() !== false) {
+            return false;
+        }
+
+        return $file->publicId === null
+            || array_diff($this->articleIdsNaming($file->publicId), [$articleId]) === [];
+    }
+
+    /**
      * Close the text images no saved article ever claimed: uploaded
      * `public` before issue #1110, then never saved into an article (an
      * abandoned draft, an image removed before saving). They go to the

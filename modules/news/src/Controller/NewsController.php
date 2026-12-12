@@ -635,7 +635,7 @@ class NewsController extends AbstractController
         }
 
         try {
-            $this->articleService->delete($article->id);
+            $deletion = $this->articleService->delete($article->id);
         } catch (NewsException $e) {
             // Not a draft (issue #845) — refused here whoever asks, the
             // editor not offering the button being only a convenience.
@@ -647,7 +647,12 @@ class NewsController extends AbstractController
             'article_deleted',
             'info',
             "Article « {$article->title} » supprimé",
-            ['article_id' => $article->id],
+            [
+                'article_id' => $article->id,
+                'responses_deleted' => $deletion->responsesDeleted,
+                'receivables_deleted' => $deletion->receivablesDeleted,
+                'files_deleted' => $deletion->filesDeleted,
+            ],
             $accountId
         );
 

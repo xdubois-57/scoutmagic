@@ -181,7 +181,9 @@ class ExpectedReceivableServiceTest extends TestCase
         $this->service->createReceivable('news', 12, $this->accountId, 3000, '+++200/0000/00068+++', 'Bob', $this->categoryId);
         $this->service->createReceivable('news', 99, $this->accountId, 1000, '+++300/0000/00005+++', 'Carla', $this->categoryId);
 
-        $this->service->deleteReceivablesForSource('news', 12);
+        $removed = $this->service->deleteReceivablesForSource('news', 12);
+        $this->assertSame(2, $removed, 'the caller is told how many went');
+        $this->assertSame(0, $this->service->deleteReceivablesForSource('news', 12), 'a second call removes nothing');
 
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_expected_receivables WHERE source_reference_id = 12')->fetchColumn());
         $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM finance_expected_receivables WHERE source_reference_id = 99')->fetchColumn());

@@ -18,6 +18,6 @@ Les faits structurés — finalité, données, base légale, durée — sont dé
 
 **Paiement** : si le module *Finances* est actif et que le formulaire déclare un prix, l'inscription génère une communication structurée bancaire belge et un code QR de virement SEPA. **Aucune donnée de carte bancaire n'est jamais collectée ni stockée**, et la génération est entièrement locale au site — aucun sous-traitant n'intervient. Entrer et payer restent deux faits distincts : valider un billet à la porte ne modifie jamais la créance.
 
-**Conservation** : toutes les réponses, leurs billets et leurs horodatages d'entrée sont conservés aussi longtemps que l'article existe et sont supprimés automatiquement avec lui. Il n'y a pas de purge automatique séparée.
+**Conservation** : toutes les réponses, leurs billets et leurs horodatages d'entrée sont conservés aussi longtemps que l'article existe et sont supprimés automatiquement avec lui. Il n'y a pas de purge automatique séparée. **La photo de couverture et les images insérées dans le texte** que seul cet article utilise sont supprimées avec lui, et la photo de couverture remplacée est supprimée à l'enregistrement : une image qu'un autre article utilise encore est conservée. Les articles supprimés avant ce changement n'ont pas de rattrapage.
 
 **Base légale** : Intérêt légitime (organisation des activités de l'unité) et exécution d'une demande de la personne concernée pour une inscription qu'elle a elle-même déposée.

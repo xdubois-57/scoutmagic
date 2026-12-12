@@ -10592,7 +10592,10 @@ if ($isEnabled('news')) {
         $editableContentService,
         $shortUrlService,
         $fileRepository,
-        $financeExpectedReceivableForOthers
+        $financeExpectedReceivableForOthers,
+        $attachedFileRemover,
+        \Modules\News\Service\BodyImageAccess::forPdo($pdo),
+        $newsResponseRepo
     );
     // A cover belongs to its article, and is refused while the article is
     // not online except to whoever manages the news (issue #845) — decided
