@@ -20,8 +20,8 @@ synchronisé créé, un nouvel appareil qui reçoit vos notifications (trois
 alertes par jour au plus : au-delà, vérifiez la liste dans « Mon compte »). Il
 prévient aussi toutes les adresses d'un animé quand une adresse
 secondaire est ajoutée à sa fiche, confirmée ou réactivée, et chaque superadmin
-quand le droit superadmin est accordé ou retiré. Si c'est vous, il n'y a
-rien à faire.
+quand le droit superadmin est accordé ou retiré. Son seul lien mène à
+« Mon compte ». Si c'est vous, rien à faire.
 
 ## Si ce n'est pas vous
 

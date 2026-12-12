@@ -99,27 +99,33 @@ class EmailTemplateRegistry
             ),
             new EmailTemplate(
                 id: 'account_security_change',
-                label: 'Alerte de sécurité du compte',
+                label: 'Avis de changement sur le compte',
                 description: "Envoyé au titulaire d'un compte quand un mot de passe y est défini ou modifié, "
                     . "quand une clé d'accès (passkey) y est ajoutée ou retirée, quand un identifiant "
                     . "d'appareil ou un appareil de notification y est enregistré ; aux adresses d'un membre "
                     . "quand une adresse secondaire est ajoutée à sa fiche puis confirmée ; et à chaque "
-                    . "superadmin quand le droit superadmin est accordé ou retiré.",
-                defaultSubject: 'Alerte de sécurité sur votre compte',
+                    . "superadmin quand le droit superadmin est accordé ou retiré. L'objet dit ce qui a "
+                    . "changé.",
+                // One subject per change (AccountSecurityChange::subject(),
+                // issue #1765): never « Alerte de sécurité », the subject
+                // line of account phishing.
+                defaultSubject: '{{ change_subject }}',
                 template: 'email/account_security_change.html.twig',
                 variables: [
+                    new EmailTemplateVariable(
+                        'change_subject',
+                        'Objet : ce qui a changé, en bref',
+                        "Nouvelle clé d'accès sur votre compte"
+                    ),
                     new EmailTemplateVariable(
                         'change_label',
                         'Ce qui a changé',
                         "Une clé d'accès (passkey) a été ajoutée à votre compte"
                     ),
                     new EmailTemplateVariable('changed_at', 'Date et heure du changement', '11/11/2026 à 14:32'),
-                    new EmailTemplateVariable('credential_label', "Nom de la clé ou de l'appareil", 'iPhone'),
-                    new EmailTemplateVariable(
-                        'login_url',
-                        'Lien vers la page de connexion',
-                        'https://exemple.be/login'
-                    ),
+                    new EmailTemplateVariable('detail_label', 'Nature du détail (clé, appareil, adresse)', 'Nom de la clé'),
+                    new EmailTemplateVariable('credential_label', 'Détail : nom de la clé, appareil ou adresse', 'iPhone'),
+                    new EmailTemplateVariable('site_address', 'Adresse du site, en texte', 'exemple.be'),
                     new EmailTemplateVariable(
                         'account_url',
                         'Lien vers la page où vérifier',
