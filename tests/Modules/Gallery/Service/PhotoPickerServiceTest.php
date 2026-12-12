@@ -45,7 +45,7 @@ final class PhotoPickerServiceTest extends TestCase
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         GalleryTestHelper::createTables($this->pdo);
-        $this->albums = new AlbumRepository($this->pdo);
+        $this->albums = GalleryTestHelper::albumRepository($this->pdo);
         $this->media = new MediaRepository($this->pdo);
         $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date, is_current) VALUES ('2025-2026', '2025-09-01', '2026-08-31', 1)");
         $this->scoutYearId = (int) $this->pdo->lastInsertId();

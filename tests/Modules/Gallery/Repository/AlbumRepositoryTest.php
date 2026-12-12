@@ -26,7 +26,7 @@ class AlbumRepositoryTest extends TestCase
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         GalleryTestHelper::createTables($this->pdo);
-        $this->repository = new AlbumRepository($this->pdo);
+        $this->repository = GalleryTestHelper::albumRepository($this->pdo);
 
         $stmt = $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)');
         $stmt->execute(['enc', 'idx']);
@@ -40,6 +40,68 @@ class AlbumRepositoryTest extends TestCase
         $stmt = $this->pdo->prepare('INSERT INTO sections (age_branch_id, desk_code, name) VALUES (?, ?, ?)');
         $stmt->execute([$branchId, 'MEUTE_A', 'Meute A']);
         $this->sectionId = (int) $this->pdo->lastInsertId();
+    }
+
+    public function testADelegatedAlbumTitleIsStoredEncryptedAndReadBackInClear(): void
+    {
+        $id = $this->repository->create(
+            Album::TYPE_LOCAL, 'Ferme Dupont — juillet', null, '2026-07-01', null, $this->scoutYearId,
+            null, null, $this->authorId, 'camp_stay', 7
+        );
+
+        $row = $this->pdo->query('SELECT title, title_encrypted FROM gallery_albums WHERE id = ' . $id)->fetch(\PDO::FETCH_ASSOC);
+        $this->assertSame('', $row['title'], 'the clear column of a delegated album stays empty');
+        $this->assertNotEmpty($row['title_encrypted']);
+        $this->assertStringNotContainsString('Dupont', (string) $row['title_encrypted']);
+
+        $this->assertSame('Ferme Dupont — juillet', $this->repository->findById($id)->title);
+    }
+
+    public function testAPlainAlbumTitleStaysInClear(): void
+    {
+        $id = $this->repository->create(
+            Album::TYPE_LOCAL, 'Fête de groupe', null, '2026-07-01', $this->sectionId, $this->scoutYearId,
+            null, null, $this->authorId
+        );
+
+        $row = $this->pdo->query('SELECT title, title_encrypted FROM gallery_albums WHERE id = ' . $id)->fetch(\PDO::FETCH_ASSOC);
+        $this->assertSame('Fête de groupe', $row['title']);
+        $this->assertNull($row['title_encrypted']);
+    }
+
+    public function testADelegatedAlbumNeedsTheEncryptionServiceToBeCreated(): void
+    {
+        $this->expectException(\LogicException::class);
+
+        (new AlbumRepository($this->pdo))->create(
+            Album::TYPE_LOCAL, 'Ferme Dupont', null, '2026-07-01', null, $this->scoutYearId,
+            null, null, $this->authorId, 'camp_stay', 8
+        );
+    }
+
+    public function testAnAlbumWhoseTitleCannotBeDecryptedReadsWithAnEmptyTitle(): void
+    {
+        $id = $this->repository->create(
+            Album::TYPE_LOCAL, 'Ferme Dupont', null, '2026-07-01', null, $this->scoutYearId,
+            null, null, $this->authorId, 'camp_stay', 9
+        );
+
+        $this->assertSame('', (new AlbumRepository($this->pdo))->findById($id)->title);
+    }
+
+    public function testAnAlbumTitleEncryptedUnderAnotherKeyReadsWithAnEmptyTitle(): void
+    {
+        $id = $this->repository->create(
+            Album::TYPE_LOCAL, 'Ferme Dupont', null, '2026-07-01', null, $this->scoutYearId,
+            null, null, $this->authorId, 'camp_stay', 10
+        );
+
+        $otherKey = new AlbumRepository(
+            $this->pdo,
+            new \Core\Security\EncryptionService(str_repeat('c', 32), str_repeat('d', 32))
+        );
+
+        $this->assertSame('', $otherKey->findById($id)->title);
     }
 
     public function testCreateAndFindById(): void

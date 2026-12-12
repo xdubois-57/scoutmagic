@@ -55,7 +55,7 @@ class MigrateAlbumStorageHandlerTest extends TestCase
         $this->storagePath = sys_get_temp_dir() . '/gallery_migration_test_' . uniqid();
         mkdir($this->storagePath, 0755, true);
 
-        $this->albumRepository = new AlbumRepository($this->pdo);
+        $this->albumRepository = GalleryTestHelper::albumRepository($this->pdo);
         $this->mediaRepository = new MediaRepository($this->pdo);
         $this->storageLocationRepository = new StorageLocationRepository($this->pdo, $this->encryption);
 

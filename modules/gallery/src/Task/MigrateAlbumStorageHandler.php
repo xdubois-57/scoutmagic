@@ -62,7 +62,7 @@ class MigrateAlbumStorageHandler implements TaskHandlerInterface
         }
 
         $pdo = $context->connection->getPdo();
-        $albumRepository = new AlbumRepository($pdo);
+        $albumRepository = new AlbumRepository($pdo, $context->encryption);
         $mediaRepository = new MediaRepository($pdo);
         $storageLocationRepository = new StorageLocationRepository($pdo, $context->encryption);
         $storageBackendFactory = $this->storageBackendFactory ?? new StorageBackendFactory(

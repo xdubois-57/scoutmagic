@@ -284,6 +284,67 @@ class PlaceRepositoryTest extends TestCase
     }
 
     /**
+     * The summary is written from a prompt that names the place, so it is
+     * encrypted at rest like the name (issue #1751): nothing in the row reads
+     * it back, and the retired clear column is left empty.
+     */
+    public function testTheAiSummaryIsStoredEncrypted(): void
+    {
+        $id = $this->places->create('Ferme Zéphyrin', null, '5360', 'Hamois', null, null);
+        $this->places->saveSummary($id, 'La ferme Zéphyrin accueille bien les patrouilles.');
+
+        $this->assertSame('La ferme Zéphyrin accueille bien les patrouilles.', $this->places->findById($id)?->aiSummary);
+        $row = $this->pdo->query('SELECT * FROM camp_places WHERE id = ' . $id)->fetch(\PDO::FETCH_ASSOC);
+        $this->assertNull($row['ai_summary']);
+        $this->assertNotNull($row['ai_summary_encrypted']);
+        foreach ($row as $column => $value) {
+            $this->assertStringNotContainsString('accueille', (string) $value, $column);
+        }
+    }
+
+    /**
+     * Correcting new records only: a summary written before the encrypted
+     * column existed is still read, and is replaced — its clear copy emptied
+     * — the next time it is regenerated.
+     */
+    public function testAClearSummaryOfAnUpgradedDatabaseIsStillReadThenReplacedOnRegeneration(): void
+    {
+        $id = $this->places->create('Ferme', null, null, null, null, null);
+        $this->pdo->exec("UPDATE camp_places SET ai_summary = 'Ancien résumé en clair.' WHERE id = " . $id);
+
+        $this->assertSame('Ancien résumé en clair.', $this->places->findById($id)?->aiSummary);
+
+        $this->places->saveSummary($id, 'Nouveau résumé.');
+
+        $this->assertSame('Nouveau résumé.', $this->places->findById($id)?->aiSummary);
+        $this->assertNull(
+            $this->pdo->query('SELECT ai_summary FROM camp_places WHERE id = ' . $id)->fetchColumn() ?: null
+        );
+    }
+
+    public function testClearingASummaryEmptiesBothColumns(): void
+    {
+        $id = $this->places->create('Ferme', null, null, null, null, null);
+        $this->pdo->exec("UPDATE camp_places SET ai_summary = 'Ancien résumé en clair.' WHERE id = " . $id);
+        $this->places->saveSummary($id, 'Nouveau résumé.');
+        $this->places->clearSummary($id);
+
+        $row = $this->pdo->query('SELECT * FROM camp_places WHERE id = ' . $id)->fetch(\PDO::FETCH_ASSOC);
+        $this->assertNull($row['ai_summary']);
+        $this->assertNull($row['ai_summary_encrypted']);
+        $this->assertNull($this->places->findById($id)?->aiSummary);
+    }
+
+    public function testAnUnreadableSummaryReadsAsNoSummaryRatherThanFailingThePage(): void
+    {
+        $id = $this->places->create('Ferme', null, null, null, null, null);
+        $this->pdo->prepare('UPDATE camp_places SET ai_summary_encrypted = ? WHERE id = ?')
+            ->execute([str_repeat('x', 40), $id]);
+
+        $this->assertNull($this->places->findById($id)?->aiSummary);
+    }
+
+    /**
      * SQL can no longer sort by the name: the lists sort it once
      * decrypted, case and accents folded as the collation did, after the
      * most recent stay.

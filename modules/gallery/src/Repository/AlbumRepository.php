@@ -8,9 +8,20 @@ declare(strict_types=1);
 
 namespace Modules\Gallery\Repository;
 
+use Core\Security\EncryptionService;
+
 class AlbumRepository
 {
-    public function __construct(private \PDO $pdo)
+    /** The context of `title_encrypted`: the clear column's own name. */
+    public const TITLE_CONTEXT = 'gallery_albums.title';
+
+    /**
+     * $encryption is optional so that a reader which never shows a title (a
+     * photo-processing task) need not carry it; without it, a delegated
+     * album's title reads as '' and is never written in clear (create()
+     * refuses rather than store it).
+     */
+    public function __construct(private \PDO $pdo, private ?EncryptionService $encryption = null)
     {
     }
 
@@ -213,13 +224,27 @@ class AlbumRepository
         ?string $ownerType = null,
         ?int $ownerId = null
     ): int {
+        // A delegated album's title is composed by its owning module and may
+        // carry a family's name (the camps module puts the place in it): it
+        // is stored encrypted, and `title` stays empty (issue #1751).
+        $titleEncrypted = null;
+        if ($ownerType !== null) {
+            if ($this->encryption === null) {
+                throw new \LogicException(
+                    'A delegated album title is encrypted: the repository needs the encryption service.'
+                );
+            }
+            $titleEncrypted = $this->encryption->encrypt($title, self::TITLE_CONTEXT);
+            $title = '';
+        }
+
         $stmt = $this->pdo->prepare(
-            'INSERT INTO gallery_albums (type, title, subtitle, album_date, section_id, scout_year_id, external_url, '
-                . 'location_id, created_by, created_at, owner_type, owner_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT INTO gallery_albums (type, title, title_encrypted, subtitle, album_date, section_id, '
+                . 'scout_year_id, external_url, location_id, created_by, created_at, owner_type, owner_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
-        $stmt->execute([$type, $title, $subtitle, $albumDate, $sectionId, $scoutYearId, $externalUrl,
-            $locationId, $createdBy, date('Y-m-d H:i:s'), $ownerType, $ownerId]);
+        $stmt->execute([$type, $title, $titleEncrypted, $subtitle, $albumDate, $sectionId, $scoutYearId,
+            $externalUrl, $locationId, $createdBy, date('Y-m-d H:i:s'), $ownerType, $ownerId]);
         return (int) $this->pdo->lastInsertId();
     }
 
@@ -405,6 +430,32 @@ class AlbumRepository
     }
 
     /**
+     * The title of a row: `title_encrypted` decrypted when there is one,
+     * otherwise the clear `title` (every ordinary album, and a delegated one
+     * created before the encrypted column existed). An unreadable ciphertext,
+     * or no service to read it with, reads as '' — a title is a caption, and
+     * a page must not fail for the want of one.
+     *
+     * @param array<string, mixed> $row
+     */
+    private function titleOf(array $row): string
+    {
+        $encrypted = $row['title_encrypted'] ?? null;
+        if ($encrypted === null) {
+            return (string) $row['title'];
+        }
+        if ($this->encryption === null) {
+            return '';
+        }
+
+        try {
+            return $this->encryption->decrypt((string) $encrypted, self::TITLE_CONTEXT);
+        } catch (\Throwable) {
+            return '';
+        }
+    }
+
+    /**
      * @param array<string, mixed> $row
      */
     private function hydrate(array $row): Album
@@ -412,7 +463,7 @@ class AlbumRepository
         return new Album(
             id: (int) $row['id'],
             type: (string) $row['type'],
-            title: (string) $row['title'],
+            title: $this->titleOf($row),
             subtitle: $row['subtitle'] !== null ? (string) $row['subtitle'] : null,
             albumDate: (string) $row['album_date'],
             sectionId: $row['section_id'] !== null ? (int) $row['section_id'] : null,

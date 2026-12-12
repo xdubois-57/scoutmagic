@@ -32,15 +32,26 @@ class GalleryPrivacyRepository
      */
     public function albumsOf(array $accountIds): array
     {
-        return array_map(static fn(array $row): array => [
-            'title' => (string) $row['title'],
-            'album_date' => (string) $row['album_date'],
-            'created_at' => (string) $row['created_at'],
-        ], $this->rows->fetchAll(
-            'SELECT title, album_date, created_at FROM gallery_albums'
-                . ' WHERE created_by IN ({in}) ORDER BY album_date, id',
-            $accountIds
-        ));
+        // The title of a delegated album is stored encrypted (issue #1751):
+        // a title that no longer decrypts reads PrivacyRows::UNREADABLE
+        // rather than failing the whole copy.
+        $sql = 'SELECT title, title_encrypted, album_date, created_at FROM gallery_albums'
+            . ' WHERE created_by IN ({in}) ORDER BY album_date, id';
+        $rows = $this->rows->fetchAll($sql, $accountIds);
+
+        $albums = [];
+        foreach ($rows as $row) {
+            $title = $row['title_encrypted'] !== null
+                ? $this->rows->decrypt($row['title_encrypted'], AlbumRepository::TITLE_CONTEXT)
+                : $row['title'];
+            $albums[] = [
+                'title' => (string) $title,
+                'album_date' => (string) $row['album_date'],
+                'created_at' => (string) $row['created_at'],
+            ];
+        }
+
+        return $albums;
     }
 
     /** @param list<int> $accountIds */

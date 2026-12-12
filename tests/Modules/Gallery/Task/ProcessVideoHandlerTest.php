@@ -15,7 +15,6 @@ use Core\Scheduler\TaskContext;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
 use Modules\Gallery\Repository\Album;
-use Modules\Gallery\Repository\AlbumRepository;
 use Modules\Gallery\Repository\Media;
 use Modules\Gallery\Repository\MediaRepository;
 use Core\Storage\Location\StorageLocation;
@@ -63,7 +62,7 @@ class ProcessVideoHandlerTest extends TestCase
         $locationId = (new StorageLocationRepository($this->pdo, $this->encryption))->create(
             StorageLocationType::Local, 'Stockage local', new LocalLocationConfig('gallery'), null
         );
-        $this->albumId = (new AlbumRepository($this->pdo))->create(Album::TYPE_LOCAL, 'Camp', null, '2026-01-01', null, $scoutYearId, null, $locationId, $authorId);
+        $this->albumId = (GalleryTestHelper::albumRepository($this->pdo))->create(Album::TYPE_LOCAL, 'Camp', null, '2026-01-01', null, $scoutYearId, null, $locationId, $authorId);
         $this->mediaRepository = new MediaRepository($this->pdo);
     }
 
@@ -144,7 +143,7 @@ class ProcessVideoHandlerTest extends TestCase
         $targetId = (new StorageLocationRepository($this->pdo, $this->encryption))->create(
             StorageLocationType::Local, 'Cible', new LocalLocationConfig('gallery2'), null
         );
-        (new AlbumRepository($this->pdo))->startMigration($this->albumId, $targetId);
+        (GalleryTestHelper::albumRepository($this->pdo))->startMigration($this->albumId, $targetId);
 
         (new ProcessVideoHandler())->handle(['media_id' => $mediaId], $this->buildContext());
 
@@ -161,7 +160,7 @@ class ProcessVideoHandlerTest extends TestCase
         $targetId = (new StorageLocationRepository($this->pdo, $this->encryption))->create(
             StorageLocationType::Local, 'Cible', new LocalLocationConfig('gallery2'), null
         );
-        (new AlbumRepository($this->pdo))->startMigration($this->albumId, $targetId);
+        (GalleryTestHelper::albumRepository($this->pdo))->startMigration($this->albumId, $targetId);
 
         (new ProcessVideoHandler())->handle(['media_id' => $mediaId, 'migration_deferrals' => 10], $this->buildContext());
 
@@ -182,7 +181,7 @@ class ProcessVideoHandlerTest extends TestCase
         $targetId = (new StorageLocationRepository($this->pdo, $this->encryption))->create(
             StorageLocationType::Local, 'Cible', new LocalLocationConfig('gallery2'), null
         );
-        (new AlbumRepository($this->pdo))->startMigration($this->albumId, $targetId);
+        (GalleryTestHelper::albumRepository($this->pdo))->startMigration($this->albumId, $targetId);
 
         (new ProcessVideoHandler())->handle(['media_id' => $mediaId], $this->buildContext());
 

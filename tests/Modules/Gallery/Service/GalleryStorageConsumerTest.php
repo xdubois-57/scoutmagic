@@ -40,7 +40,7 @@ class GalleryStorageConsumerTest extends TestCase
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         GalleryTestHelper::createTables($this->pdo);
-        $this->albumRepository = new AlbumRepository($this->pdo);
+        $this->albumRepository = GalleryTestHelper::albumRepository($this->pdo);
         $this->locations = new StorageLocationRepository(
             $this->pdo,
             new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))

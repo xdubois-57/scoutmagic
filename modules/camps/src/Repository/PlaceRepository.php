@@ -38,6 +38,9 @@ class PlaceRepository
     /** The context of `name_encrypted`: the retired column's own name. */
     public const NAME_CONTEXT = 'camp_places.name';
 
+    /** The context of `ai_summary_encrypted`: the clear column's own name. */
+    private const SUMMARY_CONTEXT = 'camp_places.ai_summary';
+
     /** The retired plaintext name, still declared (nullable) in schema.sql. */
     private const LEGACY_NAME_COLUMN = 'name';
 
@@ -712,17 +715,25 @@ class PlaceRepository
 
     public function saveSummary(int $id, string $summary): void
     {
+        // Encrypted, and the retired clear column emptied in the same
+        // statement: a place whose summary was written before this column
+        // existed loses its clear copy the moment it is regenerated.
         $stmt = $this->pdo->prepare(
-            'UPDATE camp_places SET ai_summary = ?, ai_summary_generated_at = ?, ai_summary_is_stale = 0 WHERE id = ?'
+            'UPDATE camp_places SET ai_summary_encrypted = ?, ai_summary = NULL, ai_summary_generated_at = ?,
+                    ai_summary_is_stale = 0 WHERE id = ?'
         );
-        $stmt->execute([$summary, date('Y-m-d H:i:s'), $id]);
+        $stmt->execute([
+            $this->encryption->encrypt($summary, self::SUMMARY_CONTEXT),
+            date('Y-m-d H:i:s'),
+            $id,
+        ]);
     }
 
     public function clearSummary(int $id): void
     {
         $stmt = $this->pdo->prepare(
-            'UPDATE camp_places SET ai_summary = NULL, ai_summary_generated_at = NULL, ai_summary_is_stale = 0 WHERE '
-                . 'id = ?'
+            'UPDATE camp_places SET ai_summary = NULL, ai_summary_encrypted = NULL, ai_summary_generated_at = NULL,
+                    ai_summary_is_stale = 0 WHERE id = ?'
         );
         $stmt->execute([$id]);
     }
@@ -754,6 +765,28 @@ class PlaceRepository
     }
 
     /**
+     * The summary of a place: `ai_summary_encrypted` decrypted, otherwise
+     * what the retired clear `ai_summary` still holds for a summary written
+     * before it existed. An unreadable ciphertext reads as no summary — the
+     * place is simply summarised again — rather than taking the page down.
+     *
+     * @param array<string, mixed> $row
+     */
+    private function summaryOf(array $row): ?string
+    {
+        $encrypted = $row['ai_summary_encrypted'] ?? null;
+        if ($encrypted === null) {
+            return Support::nullableString($row['ai_summary'] ?? null);
+        }
+
+        try {
+            return Support::nullableString($this->encryption->decrypt((string) $encrypted, self::SUMMARY_CONTEXT));
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
      * @param array<string, mixed> $row
      */
     private function hydrate(array $row): Place
@@ -775,7 +808,7 @@ class PlaceRepository
             longitude: $row['longitude'] !== null ? (float) $row['longitude'] : null,
             coordinatesAreManual: (bool) ($row['coordinates_are_manual'] ?? false),
             geocodedAt: Support::nullableString($row['geocoded_at'] ?? null),
-            aiSummary: Support::nullableString($row['ai_summary'] ?? null),
+            aiSummary: $this->summaryOf($row),
             aiSummaryGeneratedAt: Support::nullableString($row['ai_summary_generated_at'] ?? null),
             aiSummaryIsStale: (bool) ($row['ai_summary_is_stale'] ?? false),
             createdAt: (string) $row['created_at'],

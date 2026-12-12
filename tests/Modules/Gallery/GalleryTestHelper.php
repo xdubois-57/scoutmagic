@@ -7,6 +7,23 @@ namespace Tests\Modules\Gallery;
 class GalleryTestHelper
 {
     /**
+     * An AlbumRepository able to create a delegated album: its title is
+     * stored encrypted (issue #1751), so the repository needs the service.
+     */
+    public static function albumRepository(\PDO $pdo): \Modules\Gallery\Repository\AlbumRepository
+    {
+        return new \Modules\Gallery\Repository\AlbumRepository(
+            $pdo,
+            self::encryption()
+        );
+    }
+
+    public static function encryption(): \Core\Security\EncryptionService
+    {
+        return new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+    }
+
+    /**
      * The gallery's own tables. `storage_locations` is NOT among them —
      * it is core's, created by Tests\DatabaseTestHelper, because the
      * gallery is one consumer of it rather than its owner.
@@ -17,6 +34,7 @@ class GalleryTestHelper
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             type TEXT NOT NULL,
             title TEXT NOT NULL,
+            title_encrypted BLOB NULL,
             subtitle TEXT NULL,
             album_date TEXT NOT NULL,
             section_id INTEGER NULL,
