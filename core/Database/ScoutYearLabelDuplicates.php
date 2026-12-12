@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Core\Database;
 
 use Core\Journal\JournalService;
+use Core\ScoutYear\ScoutYearResolver;
 
 /**
  * Clears a duplicated scout-year label ahead of the migration that makes
@@ -97,6 +98,7 @@ final class ScoutYearLabelDuplicates
             if ($id === $kept) {
                 continue;
             }
+            self::repointSettings($pdo, $id, $kept);
             $pdo->prepare('DELETE FROM scout_years WHERE id = ?')->execute([$id]);
             self::record(
                 $journal,
@@ -107,6 +109,31 @@ final class ScoutYearLabelDuplicates
         }
 
         return null;
+    }
+
+    /**
+     * The two settings that hold a year id as a VALUE — the year the site was
+     * switched to and the one the staff were moved to. No foreign key can
+     * guard them and no column carries their name, so the lookup above
+     * never sees them: left alone they would dangle on the deleted row and
+     * the site would silently fall back to the date-computed year.
+     * Re-pointed at the row that stays.
+     */
+    private static function repointSettings(\PDO $pdo, int $removedId, int $keptId): void
+    {
+        try {
+            $pdo->prepare(
+                'UPDATE settings SET setting_value = ?
+                 WHERE module_id IS NULL AND setting_key IN (?, ?) AND setting_value = ?'
+            )->execute([
+                (string) $keptId,
+                ScoutYearResolver::SETTING_PUBLIC_YEAR,
+                ScoutYearResolver::SETTING_STAFF_YEAR,
+                (string) $removedId,
+            ]);
+        } catch (\PDOException) {
+            // No `settings` table: nothing holds a year id there.
+        }
     }
 
     /**

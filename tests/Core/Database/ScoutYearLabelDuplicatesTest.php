@@ -204,6 +204,36 @@ final class ScoutYearLabelDuplicatesTest extends TestCase
         $this->assertSame([$first], $this->ids());
     }
 
+    /** The year a unit switched the site to is a VALUE in `settings`: no key, no column name to find it by. */
+    public function testASettingPointingAtTheRemovedYearFollowsTheKeptOne(): void
+    {
+        $this->pdo->exec(
+            'CREATE TABLE settings (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, module_id VARCHAR(50), '
+            . 'setting_key VARCHAR(100) NOT NULL, setting_value TEXT)'
+        );
+        $kept = $this->addYear();
+        $removed = $this->addYear();
+        $other = $this->addYear('2025-2026');
+        $insert = $this->pdo->prepare('INSERT INTO settings (module_id, setting_key, setting_value) VALUES (?, ?, ?)');
+        $insert->execute([null, 'current_scout_year_id', (string) $removed]);
+        $insert->execute([null, 'staff_scout_year_id', (string) $removed]);
+        $insert->execute([null, 'staff_scout_year_id_unrelated', (string) $removed]);
+        $insert->execute(['rental', 'current_scout_year_id', (string) $removed]);
+        $insert->execute([null, 'some_other_setting', (string) $other]);
+
+        $this->assertSame([], ScoutYearLabelDuplicates::resolve($this->pdo));
+
+        $this->assertSame([$kept], $this->ids());
+        $values = $this->pdo->query(
+            'SELECT CONCAT(IFNULL(module_id, "-"), ":", setting_key), setting_value FROM settings ORDER BY id'
+        )->fetchAll(\PDO::FETCH_KEY_PAIR);
+        $this->assertSame((string) $kept, $values['-:current_scout_year_id']);
+        $this->assertSame((string) $kept, $values['-:staff_scout_year_id']);
+        $this->assertSame((string) $removed, $values['-:staff_scout_year_id_unrelated'], 'only the two year settings');
+        $this->assertSame((string) $removed, $values['rental:current_scout_year_id'], 'only the core settings');
+        $this->assertSame((string) $other, $values['-:some_other_setting']);
+    }
+
     public function testNoDuplicateMeansNoWork(): void
     {
         $this->addYear();
