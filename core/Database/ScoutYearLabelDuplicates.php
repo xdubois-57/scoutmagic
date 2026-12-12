@@ -79,6 +79,7 @@ final class ScoutYearLabelDuplicates
         if (count($used) > 1) {
             self::record(
                 $journal,
+                'error',
                 'scout_year_duplicate_unmerged',
                 'Année scoute en double portant des données : à fusionner à la main avant la pose de la clé unique',
                 ['label' => $label, 'year_ids' => implode(',', $used)]
@@ -102,6 +103,7 @@ final class ScoutYearLabelDuplicates
             $pdo->prepare('DELETE FROM scout_years WHERE id = ?')->execute([$id]);
             self::record(
                 $journal,
+                'warning',
                 'scout_year_duplicate_merged',
                 'Année scoute en double supprimée avant la pose de la clé unique',
                 ['kept_id' => $kept, 'removed_id' => $id]
@@ -137,6 +139,10 @@ final class ScoutYearLabelDuplicates
     }
 
     /**
+     * `warning` for what the migration settled by itself, `error` for what
+     * waits for a person (JournalService::log() — the reader filtering on
+     * « Erreur » must see it).
+     *
      * Best-effort, like MigrationRunner::journalDrop(): `event_log` is one of
      * the tables a migration may still be creating, and a journal that
      * throws here would abort the whole migration after the duplicate was
@@ -146,13 +152,14 @@ final class ScoutYearLabelDuplicates
      */
     private static function record(
         ?JournalService $journal,
+        string $level,
         string $event,
         string $description,
         array $context
     ): void
     {
         try {
-            $journal?->log('core', $event, 'warning', $description, $context);
+            $journal?->log('core', $event, $level, $description, $context);
         } catch (\Throwable) {
             // See above.
         }

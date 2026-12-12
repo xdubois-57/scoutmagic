@@ -179,7 +179,7 @@ final class ScoutYearLabelDuplicatesTest extends TestCase
         $journal->expects($this->once())->method('log')->with(
             'core',
             'scout_year_duplicate_unmerged',
-            'warning',
+            'error',
             $this->anything(),
             ['label' => '2026-2027', 'year_ids' => $first . ',' . $second]
         );
