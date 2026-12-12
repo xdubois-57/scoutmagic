@@ -1524,6 +1524,23 @@
     overflow-wrap: anywhere;
 }
 
+/* The « Coordonnées » column of « Animés de la section » (#1780): an icon and
+   its text per line. A line that wraps (a long address) keeps its icon on its
+   first line; a number's line centres the icon on the number. The sizing of
+   the lines on a touch pointer is in app.css (pointer:coarse, design.md §7.2). */
+.roster-contact__line {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.25rem;
+    overflow-wrap: anywhere;
+}
+.roster-contact__line--phone {
+    align-items: center;
+}
+.roster-contact__line > a:not(.phone-link) {
+    min-width: 0;
+}
+
 /* A news card of the lists (modules/news/views/list.html.twig, #1359): the
    summary is read whole, so it is placed by the grid rather than clamped.
    Phone: picture and header on the first row, the summary under both on the

@@ -1921,7 +1921,10 @@ function e2eSeedUnitChiefFunctionForAdmin(Core\Database\Connection $connection):
  * offers the duty grid for Staff d'U members WITH a known mobile
  * (SosSettingsService::getStaffOptions()) — without one, the whole
  * on-call surface is unreachable. A reserved fictitious Belgian mobile,
- * encrypted with the same context MemberService reads it back with.
+ * encrypted with the same context MemberService reads it back with. A
+ * fictitious landline goes with it, so a section roster row carries an
+ * address AND two numbers, the case the contact column's rhythm is
+ * measured on (#1780).
  */
 function e2eSeedMobileForAdmin(
     Core\Database\Connection $connection,
@@ -1935,10 +1938,11 @@ function e2eSeedMobileForAdmin(
 
     $pdo->prepare(
         'UPDATE member_years my JOIN members m ON m.id = my.member_id'
-        . ' SET my.mobile_encrypted = ?'
+        . ' SET my.mobile_encrypted = ?, my.phone_encrypted = ?'
         . ' WHERE m.desk_id = ? AND my.scout_year_id = ?'
     )->execute([
         $encryptionService->encrypt('+32 470 00 00 01', 'member_years.mobile'),
+        $encryptionService->encrypt('+32 2 555 01 00', 'member_years.phone'),
         'E2E-ADMIN',
         $scoutYearId,
     ]);
