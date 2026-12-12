@@ -352,7 +352,93 @@ class ReenrollmentCampaignHandlerTest extends TestCase
         $this->assertSame(1, (int) $rearmed, 'A campaign whose poll died once must not stop being a campaign.');
     }
 
+    // ── a date the poll missed (issue #1500) ──────────────────────────
+
+    /**
+     * « A missed date is missed » (IT-15) is unchanged — nothing is sent
+     * late — but the miss is now written down, once per campaign and step.
+     */
+    public function testAnOpeningDayThePollMissedLeavesOneLineHoweverOftenThePollRunsAfterwards(): void
+    {
+        for ($day = 3; $day <= 5; $day++) {
+            $this->poll('2027-03-0' . $day . ' 10:30:00');
+            $this->poll('2027-03-0' . $day . ' 11:30:00');
+        }
+
+        $rows = $this->missedRows();
+        $this->assertCount(1, $rows);
+        $context = json_decode((string) $rows[0]['context'], true);
+        $this->assertSame('opening', $context['step']);
+        $this->assertSame(self::OPENING_DAY, $context['planned_date']);
+        $this->assertSame($this->targetYearId(), $context['target_year_id']);
+        $this->assertSame('warning', $rows[0]['level']);
+        $this->assertSame([], $this->handedOverTypes(), 'Nothing is sent late.');
+    }
+
+    public function testEachMissedStepHasItsOwnLine(): void
+    {
+        // Past the closing day with nothing having run: the opening, the
+        // two reminders and the closing all went by.
+        $this->poll('2027-05-20 10:30:00');
+        $this->poll('2027-05-20 11:30:00');
+
+        $steps = array_map(
+            static fn (array $row): string => (string) json_decode((string) $row['context'], true)['step'],
+            $this->missedRows()
+        );
+        sort($steps);
+        $this->assertSame(['closing', 'opening', 'reminder', 'reminder'], $steps);
+    }
+
+    public function testAStepThatWentOutIsNotReportedAsMissed(): void
+    {
+        $this->poll(self::OPENING_DAY . ' 10:30:00');
+        $this->markSent(ReenrollmentCampaignService::EMAIL_OPENING);
+
+        $this->poll('2027-03-05 10:30:00');
+
+        $this->assertSame([], $this->missedRows());
+    }
+
+    public function testAStepWhoseEmailIsStillGoingOutInBatchesIsNotReportedAsMissed(): void
+    {
+        $this->poll(self::OPENING_DAY . ' 10:30:00');
+        // The opening's chain is still live the next day: slow, not missed.
+        $this->assertSame([ReenrollmentCampaignService::EMAIL_OPENING], $this->handedOverTypes());
+
+        $this->poll('2027-03-02 10:30:00');
+
+        $this->assertSame([], $this->missedRows());
+    }
+
+    public function testNothingIsReportedBeforeTheDayHasPassed(): void
+    {
+        $this->poll('2027-02-20 10:30:00');
+        $this->poll(self::OPENING_DAY . ' 00:30:00');
+
+        $this->assertSame([], $this->missedRows());
+    }
+
     // ── harness ───────────────────────────────────────────────────────
+
+    private function markSent(string $type): void
+    {
+        $this->settingService->setInternal(
+            ReenrollmentCampaignService::emailMarker($type),
+            self::CLOSING_DAY,
+            'registration'
+        );
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function missedRows(): array
+    {
+        return $this->pdo
+            ->query("SELECT level, context FROM event_log WHERE event_type = 'reenrollment_step_missed' ORDER BY id")
+            ->fetchAll(\PDO::FETCH_ASSOC);
+    }
 
     private function targetYearId(): int
     {

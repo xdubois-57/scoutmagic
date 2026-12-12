@@ -357,6 +357,65 @@ class SendReenrollmentEmailsHandlerTest extends TestCase
 
     // ── the journal ───────────────────────────────────────────────────
 
+    /**
+     * Issue #1500: six refused addresses out of eighty looked, from the
+     * journal, exactly like a send that went fine.
+     */
+    public function testTheJournalCountsTheAddressesTheTransportRefusedAndWarns(): void
+    {
+        $this->createAnime('Alix', 'cassee@example.be');
+        $this->createAnime('Bo', 'b@example.be');
+        $this->createAnime('Cléo', 'refuse@example.be');
+        $this->rejected = ['cassee@example.be', 'refuse@example.be'];
+
+        $this->deliver(ReenrollmentCampaignService::EMAIL_OPENING);
+
+        $entry = $this->lastJournalEntry();
+        $this->assertSame('reenrollment_emails_sent', $entry['event_type']);
+        $context = json_decode((string) $entry['context'], true);
+        $this->assertSame(1, $context['families']);
+        $this->assertSame(2, $context['failed']);
+        $this->assertSame(0, $context['skipped']);
+        $this->assertSame('warning', $this->lastJournalLevel());
+        $written = (string) $entry['context'] . (string) $entry['description'];
+        $this->assertStringNotContainsString('@example.be', $written);
+    }
+
+    public function testASendWithoutAFailureStaysAnInfoLineWithAZeroFailedCount(): void
+    {
+        $this->createAnime('Alix', 'a@example.be');
+
+        $this->deliver(ReenrollmentCampaignService::EMAIL_OPENING);
+
+        $context = json_decode((string) $this->lastJournalEntry()['context'], true);
+        $this->assertSame(0, $context['failed']);
+        $this->assertSame('info', $this->lastJournalLevel());
+    }
+
+    /**
+     * Issue #1500: queued, then stopped because the e-mails were switched
+     * off — the run left without a line.
+     */
+    public function testASendStoppedByTheEmailsSwitchLeavesOneWarningWithTheFamiliesStillOwedIt(): void
+    {
+        $this->createAnime('Alix', 'a@example.be');
+        $this->createAnime('Bo', 'b@example.be');
+        $this->settingService->setInternal(ReenrollmentCampaignService::SETTING_EMAILS_ENABLED, '0', 'registration');
+
+        $this->deliver(ReenrollmentCampaignService::EMAIL_OPENING);
+
+        $entry = $this->lastJournalEntry();
+        $this->assertSame('reenrollment_emails_stopped', $entry['event_type']);
+        $this->assertSame('warning', $this->lastJournalLevel());
+        $context = json_decode((string) $entry['context'], true);
+        $this->assertSame('emails_disabled', $context['reason']);
+        $this->assertSame(2, $context['pending']);
+        $this->assertSame(ReenrollmentCampaignService::EMAIL_OPENING, $context['type']);
+        $this->assertStringNotContainsString('@example.be', (string) $entry['context']);
+        $this->assertSame([], $this->sent);
+        $this->assertSame('', $this->marker(ReenrollmentCampaignService::EMAIL_OPENING));
+    }
+
     // ── a replay writes to nobody twice (issue #246) ──────────────────
 
     /**
@@ -585,6 +644,11 @@ class SendReenrollmentEmailsHandlerTest extends TestCase
         return $this->pdo
             ->query("SELECT payload, reference FROM scheduled_actions WHERE task_key = 'send_reenrollment_emails'")
             ->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    private function lastJournalLevel(): string
+    {
+        return (string) $this->pdo->query('SELECT level FROM event_log ORDER BY id DESC LIMIT 1')->fetchColumn();
     }
 
     /**

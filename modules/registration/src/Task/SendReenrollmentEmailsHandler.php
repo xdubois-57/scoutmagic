@@ -39,7 +39,11 @@ use Modules\Registration\Service\ReenrollmentRecipientService;
  * data sitting in a queue table.
  *
  * **Nothing about a recipient reaches the journal**: the run logs how many
- * families it wrote to, never to whom.
+ * families it wrote to, how many it found already written to and how many
+ * the transport refused (`failed`, a warning when above zero), never to
+ * whom. A run that stops because the e-mails were switched off after it
+ * was queued says so too (`reenrollment_emails_stopped`, with how many
+ * families were still owed it).
  *
  * **A replay writes to nobody twice.** The scheduler marks a task done
  * only after `handle()` returns, so an abrupt stop mid-batch replays the
@@ -76,12 +80,6 @@ class SendReenrollmentEmailsHandler implements TaskHandlerInterface
         $pdo = $context->connection->getPdo();
         $scoutYearService = new ScoutYearService($pdo);
         $campaign = ReenrollmentCampaignHandler::campaignService($context);
-
-        // Switched off after this was queued: it stops here, unsent and
-        // unmarked.
-        if (!$campaign->emailsEnabled()) {
-            return;
-        }
 
         $publicYear = (new \Core\ScoutYear\ScoutYearResolver(
             $scoutYearService,
@@ -121,6 +119,34 @@ class SendReenrollmentEmailsHandler implements TaskHandlerInterface
         // are owed to whoever still has a child without an answer.
         $silentOnly = $type !== ReenrollmentCampaignService::EMAIL_OPENING;
 
+        // Switched off after this was queued: it stops here, unsent and
+        // unmarked — and says so (issue #1500). A queued send that leaves
+        // without a line is indistinguishable, from the journal, from one
+        // that never existed; the line carries how many families were
+        // still owed it, never who.
+        if (!$campaign->emailsEnabled()) {
+            $context->journal->log(
+                'registration',
+                'reenrollment_emails_stopped',
+                'warning',
+                "Envoi de la campagne de réinscription arrêté : les e-mails ont été coupés depuis sa mise en file",
+                [
+                    'type' => $type,
+                    'campaign' => $campaignKey,
+                    'manual' => $occurrence !== '',
+                    'reason' => 'emails_disabled',
+                    'pending' => count($recipients->pendingFamilies(
+                        (int) $publicYear['id'],
+                        $targetYearId,
+                        $silentOnly,
+                        $afterKey
+                    )),
+                ]
+            );
+
+            return;
+        }
+
         $families = $recipients->pendingFamilies(
             (int) $publicYear['id'],
             $targetYearId,
@@ -146,13 +172,14 @@ class SendReenrollmentEmailsHandler implements TaskHandlerInterface
 
         $sent = 0;
         $skipped = 0;
+        $failed = 0;
         $lastKey = $afterKey;
         foreach ($families as $family) {
             $lastKey = $family['key'];
 
             // Before the transport, never after: a claimed send that then
             // fails is one message a family misses, which the journal
-            // records and a chief can re-run; claiming afterwards would
+            // counts (`failed`) and a chief can re-run; claiming afterwards would
             // write to every family twice each time the process died
             // mid-batch.
             if (!$claims->claim($scope, (string) $family['key'])) {
@@ -183,25 +210,32 @@ class SendReenrollmentEmailsHandler implements TaskHandlerInterface
             } catch (MailException) {
                 // One bad address must never stop the rest of the unit
                 // from being written to, and the address itself never
-                // reaches the journal. The claim STAYS taken: a bad
+                // reaches the journal — only the count of those refused.
+                // The claim STAYS taken: a bad
                 // address fails identically on a replay, and re-trying it
                 // on every restart is how a bounce loop starts.
+                $failed++;
             }
         }
 
         $context->journal->log(
             'registration',
             'reenrollment_emails_sent',
-            'info',
+            // A refused address is a family who did not get the e-mail: the
+            // line is a warning then, so it is what a chief looking for
+            // « why did nobody tell me » finds first.
+            $failed > 0 ? 'warning' : 'info',
             'Envoi de la campagne de réinscription',
             // `skipped` is what a replay looks like from outside: the
-            // families this run found already written to.
+            // families this run found already written to. `failed` is the
+            // ones the transport refused — counted here, never retried.
             [
                 'type' => $type,
                 'campaign' => $campaignKey,
                 'manual' => $occurrence !== '',
                 'families' => $sent,
                 'skipped' => $skipped,
+                'failed' => $failed,
             ]
         );
 

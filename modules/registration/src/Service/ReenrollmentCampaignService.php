@@ -62,6 +62,12 @@ class ReenrollmentCampaignService
 
     public const MARKER_OPENED = 'registration_reenrollment_open_applied_on';
     public const MARKER_CLOSED = 'registration_reenrollment_close_applied_on';
+    /**
+     * Which missed steps of the campaign the journal already says so for
+     * (issue #1500): `<campaign key>|<type>,<type>`. One value, replaced as
+     * soon as the campaign key changes, so it never grows.
+     */
+    public const SETTING_MISSED_REPORTED = 'registration_reenrollment_missed_reported';
 
     /** The four e-mails, in the order a campaign sends them. */
     public const EMAIL_OPENING = 'opening';
@@ -673,6 +679,71 @@ class ReenrollmentCampaignService
                 ? ['label' => $this->targetLabelOf($previousKey['key']), 'closed_on' => $previousKey['on']]
                 : null,
         ];
+    }
+
+    /**
+     * The steps of the current campaign whose day went by without the
+     * e-mail going out — the `missed` state of timeline() — that the
+     * journal has not yet been told about (issue #1500).
+     *
+     * « A missed date is missed » (IT-15) is unchanged: nothing is sent
+     * late. This only makes the miss visible somewhere other than the
+     * configuration page, once per campaign and per step: the answer is
+     * empty once markMissedReported() has been called for them.
+     *
+     * @return list<array{type: string, step: string, date: string, campaign: string}>
+     *         `step` is `opening`, `reminder` or `closing`; `date` is the
+     *         planned day, `Y-m-d`
+     */
+    public function missedStepsNotReported(\DateTimeImmutable $now): array
+    {
+        $timeline = $this->timeline($now);
+        if ($timeline === null) {
+            return [];
+        }
+
+        $reported = $this->reportedMissedTypes($timeline['key']);
+        $missed = [];
+        foreach ($timeline['steps'] as $step) {
+            if ($step['state'] !== 'missed' || $step['date'] === null || in_array($step['type'], $reported, true)) {
+                continue;
+            }
+            $missed[] = [
+                'type' => $step['type'],
+                'step' => str_starts_with($step['type'], 'reminder') ? 'reminder' : $step['type'],
+                'date' => $step['date'],
+                'campaign' => $timeline['key'],
+            ];
+        }
+
+        return $missed;
+    }
+
+    /**
+     * Records that the journal now carries the missed steps `$types` of the
+     * campaign `$campaignKey`.
+     *
+     * @param list<string> $types
+     */
+    public function markMissedReported(string $campaignKey, array $types): void
+    {
+        $all = array_values(array_unique(array_merge($this->reportedMissedTypes($campaignKey), $types)));
+        $this->settingService->setInternal(
+            self::SETTING_MISSED_REPORTED,
+            $campaignKey . '|' . implode(',', $all),
+            'registration'
+        );
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function reportedMissedTypes(string $campaignKey): array
+    {
+        $stored = (string) $this->settingService->get(self::SETTING_MISSED_REPORTED, 'registration', '');
+        [$key, $types] = array_pad(explode('|', $stored, 2), 2, '');
+
+        return $key === $campaignKey && $types !== '' ? explode(',', $types) : [];
     }
 
     /**

@@ -841,6 +841,14 @@
       "editable": false
     },
     {
+      "key": "registration_reenrollment_missed_reported",
+      "default_value": "",
+      "type": "text",
+      "label": "Campagne de réinscription : étapes manquées déjà signalées",
+      "description": "Marqueur interne : clé de la campagne puis étapes manquées (ouverture, rappels, fermeture) dont le journal a déjà été informé, pour qu'une étape manquée ne soit signalée qu'une fois. Non modifiable.",
+      "editable": false
+    },
+    {
       "key": "registration_reenrollment_open_applied_on_moment",
       "default_value": "",
       "type": "text",
