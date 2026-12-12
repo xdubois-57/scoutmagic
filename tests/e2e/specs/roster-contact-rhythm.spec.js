@@ -96,6 +96,9 @@ test('the lines of a member\'s contact details are evenly spaced on a touch devi
     for (const line of measured.lines.filter((l) => l.kind === 'phone')) {
         expect(line.touchHeight, 'a number keeps a touch target of at least 32px').toBeGreaterThanOrEqual(32);
     }
+    // elementFromPoint() reads viewport coordinates and evaluate() does not
+    // scroll: bring the row on screen first, whatever rows earlier specs left.
+    await cell.scrollIntoViewIfNeeded();
     for (let index = 0; index < (await links.count()); index++) {
         const hit = await links.nth(index).evaluate((link) => {
             const box = link.getBoundingClientRect();
