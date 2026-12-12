@@ -211,7 +211,13 @@
       "action": "page",
       "menu": "notre_unite",
       "role_min": "public",
-      "label": ""
+      "label": "",
+      "breadcrumb": {
+        "label": "Paiement à effectuer",
+        "parents": [
+          "Notre unité"
+        ]
+      }
     },
     {
       "path": "/finance/reconciliation",

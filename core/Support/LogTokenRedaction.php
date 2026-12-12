@@ -86,6 +86,7 @@ final class LogTokenRedaction
         '/document/{token}',
         '/documents/{slug}',
         '/files/{file}',
+        '/finance/paiement/{id}/{token}',
         '/finance/qr/{id}/{token}',
         '/inscriptions/suivi/{id}/{token}',
         '/locations/suivi/{id}/{token}',

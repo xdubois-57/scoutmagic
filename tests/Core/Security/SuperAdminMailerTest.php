@@ -100,7 +100,7 @@ class SuperAdminMailerTest extends TestCase
 
         $this->mailService->expects($this->once())
             ->method('send')
-            ->with($this->equalTo('autre@example.com'), $this->stringContains('suspendu'));
+            ->with($this->equalTo('autre@example.com'), $this->stringContains('mis en pause'));
 
         $this->service->deactivate($other->id, $me->id);
     }

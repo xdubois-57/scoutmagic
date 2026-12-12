@@ -243,8 +243,7 @@ class ReceivableQrControllerTest extends TestCase
 
     private function page(int $receivableId, string $token): \Core\Http\Response
     {
-        $root = dirname(__DIR__, 4);
-        $twig = \Core\View\TwigFactory::create($root . '/core/View/templates', false, ['finance' => $root . '/modules/finance/views']);
+        $twig = \Tests\TestTwig::create(['finance']);
         $twig->addGlobal('site_name', 'Unité Test');
         $twig->addGlobal('csp_nonce', 'n');
         $controller = new ReceivableQrController(
