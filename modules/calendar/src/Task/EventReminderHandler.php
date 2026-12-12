@@ -8,10 +8,12 @@ declare(strict_types=1);
 
 namespace Modules\Calendar\Task;
 
+use Core\Config\AppClock;
 use Core\Config\ScoutYearService;
 use Core\Member\SectionAccountRepository;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
+use Core\Service\DateInput;
 use Modules\Calendar\Repository\Calendar;
 use Modules\Calendar\Repository\CalendarEventRepository;
 use Modules\Calendar\Repository\CalendarRepository;
@@ -32,17 +34,32 @@ class EventReminderHandler implements TaskHandlerInterface
 {
     public function handle(array $payload, TaskContext $context): void
     {
+        $eventId = isset($payload['event_id']) ? (int) $payload['event_id'] : 0;
         if ($context->notifications === null) {
+            $this->skipped($context, $eventId, 'notifications_unavailable');
+
             return;
         }
 
         $pdo = $context->connection->getPdo();
 
-        $eventId = isset($payload['event_id']) ? (int) $payload['event_id'] : 0;
         $eventRepository = new CalendarEventRepository($pdo);
         $event = $eventRepository->findById($eventId);
         if ($event === null) {
-            return; // deleted since scheduling
+            $this->skipped($context, $eventId, 'event_missing'); // deleted since scheduling
+
+            return;
+        }
+
+        // « Demain » is only true while the event is still a day away. The
+        // reminder is scheduled for the evening before, so a cron that was
+        // down overnight runs it ON the event's own date: that one is too
+        // late as well, and so is any later run.
+        $eventDate = DateInput::iso($event->startDate);
+        if ($eventDate !== null && $eventDate->format('Y-m-d') <= AppClock::now()->format('Y-m-d')) {
+            $this->skipped($context, $eventId, 'event_past');
+
+            return;
         }
 
         // Resolved now, not when the reminder was scheduled — weeks ago, perhaps
@@ -60,6 +77,8 @@ class EventReminderHandler implements TaskHandlerInterface
             ))->accountIdsFor($calendar, $event)
         );
         if ($recipients === []) {
+            $this->skipped($context, $eventId, 'no_recipient');
+
             return;
         }
 
@@ -70,6 +89,34 @@ class EventReminderHandler implements TaskHandlerInterface
             'body' => "{$calendarLabel} — l'activité « {$event->title} » a lieu demain.",
             'url' => '/calendar',
         ]);
+
+        // Neither the title nor the calendar's name: the identifier finds
+        // the event, and a title is free text somebody typed.
+        $context->journal->log(
+            'calendar',
+            'event_reminder_sent',
+            'info',
+            'Rappel d\'activité envoyé',
+            ['event_id' => $eventId, 'recipients' => count($recipients)]
+        );
+    }
+
+    /**
+     * The reminder was asked for and nobody was told: said out loud, the way
+     * its multi-day twin does (`multiday_event_reminder_skipped`), because
+     * « why did nobody get the reminder? » must have an answer. `$reason` is
+     * a closed code. A normal run with nothing to do writes nothing — every
+     * exit below is a reminder that should have gone out.
+     */
+    private function skipped(TaskContext $context, int $eventId, string $reason): void
+    {
+        $context->journal->log(
+            'calendar',
+            'event_reminder_skipped',
+            'warning',
+            'Rappel d\'activité non envoyé',
+            ['event_id' => $eventId, 'reason' => $reason]
+        );
     }
 
     /**

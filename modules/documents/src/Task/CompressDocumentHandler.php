@@ -72,19 +72,32 @@ class CompressDocumentHandler implements TaskHandlerInterface
         $path = $context->storagePath . '/' . $file->relativePath;
         $content = @file_get_contents($path);
         if ($content === false) {
+            $this->skipped($context, $fileId, 'file_unreadable');
+
             return;
         }
 
         $compressor = $this->compressorOverride ?? new PdfCompressor($context->storagePath . '/temp');
         $backend = $compressor->detectBackend();
         if ($backend === PdfCompressor::BACKEND_NONE) {
+            // The task is only queued once the cron's PHP is known to
+            // compress: no tool now is a change worth finding afterwards.
+            $this->skipped($context, $fileId, 'no_backend');
+
             return;
         }
         $compressed = $compressor->compress($content, $backend, PdfCompressor::QUALITY_BALANCED);
+        // PdfCompressor::compress() answers null both when the tool fails and
+        // when its output is no smaller, and the second is the ordinary case
+        // of a PDF that is already compact: the original is a perfectly good
+        // file, so neither is reported (a warning per incompressible PDF
+        // would bury the ones that matter).
         if ($compressed === null || strlen($compressed) >= strlen($content)) {
             return;
         }
         if (!AtomicFileReplacer::replace($path, $compressed)) {
+            $this->skipped($context, $fileId, 'replace_failed');
+
             return;
         }
         try {
@@ -114,6 +127,32 @@ class CompressDocumentHandler implements TaskHandlerInterface
             'info',
             'Document partagé compressé',
             ['file_id' => $fileId, 'size_before' => strlen($content), 'size_after' => strlen($compressed)]
+        );
+    }
+
+    /**
+     * The task was asked for and did nothing for a reason somebody may have
+     * to find afterwards (the twin of Core\Member\Task\
+     * CompressSectionDocumentHandler's `section_document_compression_skipped`).
+     * `$reason` is a closed code, never a file name or a path; the document
+     * is named by its id, or null once nothing points at the file any more.
+     */
+    private function skipped(TaskContext $context, int $fileId, string $reason): void
+    {
+        $stmt = $context->connection->getPdo()->prepare('SELECT id FROM documents WHERE file_id = ?');
+        $stmt->execute([$fileId]);
+        $documentId = $stmt->fetchColumn();
+
+        $context->journal->log(
+            'documents',
+            'document_compression_skipped',
+            'warning',
+            'Compression d\'un document non effectuée',
+            [
+                'document_id' => $documentId === false ? null : (int) $documentId,
+                'file_id' => $fileId,
+                'reason' => $reason,
+            ]
         );
     }
 }

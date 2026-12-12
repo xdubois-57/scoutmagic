@@ -251,4 +251,136 @@ class AutoCloseHandlerTest extends TestCase
             json_decode((string) $failure['context'], true)
         );
     }
+
+    /** A context whose summary provider refuses every request. */
+    private function contextWithARefusingProvider(): TaskContext
+    {
+        $modules = $this->createStub(\Core\Module\ModuleManager::class);
+        $modules->method('getEnabledModuleIds')->willReturn(['llm_connector']);
+        $capabilities = new \Core\Scheduler\TaskCapabilities($modules);
+        $capabilities->register(
+            \Modules\LlmConnector\Api\LlmConnectorInterface::class,
+            'llm_connector',
+            static fn() => new class implements \Modules\LlmConnector\Api\LlmConnectorInterface {
+                public function isAvailable(): bool
+                {
+                    return true;
+                }
+
+                public function isTierAvailable(\Modules\LlmConnector\Api\LlmTier $tier): bool
+                {
+                    return true;
+                }
+
+                public function complete(
+                    \Modules\LlmConnector\Api\LlmRequest $request
+                ): \Modules\LlmConnector\Api\LlmResponse {
+                    throw \Modules\LlmConnector\Api\LlmException::apiError('{"error":"overloaded"}', 529);
+                }
+            }
+        );
+
+        return new TaskContext(
+            $this->context->connection,
+            $this->context->encryption,
+            $this->context->mailService,
+            $this->context->journal,
+            $this->context->settings,
+            $this->context->userAccounts,
+            sys_get_temp_dir(),
+            null,
+            $capabilities
+        );
+    }
+
+    /** « The notification leaves even when the synthesis fails. » */
+    public function testTheCloseNotificationLeavesEvenWhenTheSummaryFails(): void
+    {
+        $boardId = $this->createOpenBoard(true, 'chief@example.com');
+        $encryption = new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        (new CommentRepository($this->pdo, $encryption))->create($boardId, 'good', 'Super ambiance !');
+        $this->context->mailService->expects($this->once())->method('send')->with('chief@example.com');
+
+        (new AutoCloseHandler())->handle(['board_id' => $boardId], $this->contextWithARefusingProvider());
+
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM event_log WHERE event_type = 'board_summary_failed'"
+            )->fetchColumn()
+        );
+    }
+
+    /**
+     * The process died between the close and the e-mail: the replay finds the
+     * board closed, and still sends the notification — once.
+     */
+    public function testAReplayOnABoardThatIsAlreadyClosedStillSendsTheNotification(): void
+    {
+        $boardId = $this->createOpenBoard(true, 'chief@example.com');
+        $this->boardRepository->close($boardId); // what the first, interrupted run did
+        $this->context->mailService->expects($this->once())->method('send')->with('chief@example.com');
+
+        (new AutoCloseHandler())->handle(['board_id' => $boardId], $this->context);
+        (new AutoCloseHandler())->handle(['board_id' => $boardId], $this->context);
+
+        $this->assertSame(0, $this->autoCloseLogCount(), 'the closing was logged by the first run, not repeated');
+    }
+
+    /** A completed run that is taken up again does not send a second copy. */
+    public function testAReplayAfterACompleteRunSendsNothingMore(): void
+    {
+        $boardId = $this->createOpenBoard(true, 'chief@example.com');
+        $this->context->mailService->expects($this->once())->method('send')->with('chief@example.com');
+
+        (new AutoCloseHandler())->handle(['board_id' => $boardId], $this->context);
+        (new AutoCloseHandler())->handle(['board_id' => $boardId], $this->context);
+
+        $this->assertSame(1, $this->autoCloseLogCount());
+    }
+
+    /** An archived board is nobody's to notify about. */
+    public function testAnArchivedBoardIsLeftAlone(): void
+    {
+        $boardId = $this->createOpenBoard(true, 'chief@example.com');
+        $this->boardRepository->close($boardId);
+        $this->boardRepository->archive($boardId);
+        $this->context->mailService->expects($this->never())->method('send');
+
+        (new AutoCloseHandler())->handle(['board_id' => $boardId], $this->context);
+
+        $this->assertSame('archived', $this->boardRepository->findById($boardId)->status);
+    }
+
+    /**
+     * The chief closed the board by hand (their e-mail went) while this task's
+     * row, already running, was not cancelled: the replay must not send a
+     * second one.
+     */
+    public function testAReplayAfterAManualCloseDoesNotNotifyASecondTime(): void
+    {
+        $boardId = $this->createOpenBoard(true, 'chief@example.com');
+        $this->boardRepository->close($boardId);
+        $closed = $this->boardRepository->findById($boardId);
+        // What BoardService::close() does before it sends the chief's e-mail.
+        $this->assertTrue($this->boardRepository->claimCloseNotification($closed));
+        $this->context->mailService->expects($this->never())->method('send');
+
+        (new AutoCloseHandler())->handle(['board_id' => $boardId], $this->context);
+    }
+
+    /** A reopened board that is closed again is a new closure: it notifies again. */
+    public function testAReopenedBoardClosedAgainNotifiesAgain(): void
+    {
+        $boardId = $this->createOpenBoard(true, 'chief@example.com');
+        $this->context->mailService->expects($this->exactly(2))->method('send')->with('chief@example.com');
+
+        (new AutoCloseHandler())->handle(['board_id' => $boardId], $this->context);
+        // The first closure happened long ago (closed_at has a one-second
+        // resolution, so the test cannot wait for a different second).
+        $this->pdo->prepare('UPDATE sent_email_claims SET recipient_key = ? WHERE scope = ?')
+            ->execute([$boardId . '@2020-01-01 00:00:00', 'retro.board_close_notification']);
+        $this->boardRepository->reopen($boardId, (new \DateTimeImmutable('+1 day'))->format('Y-m-d H:i:s'));
+        (new AutoCloseHandler())->handle(['board_id' => $boardId], $this->context);
+    }
 }

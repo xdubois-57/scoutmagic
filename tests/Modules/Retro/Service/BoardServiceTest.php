@@ -312,6 +312,84 @@ class BoardServiceTest extends TestCase
         $this->assertNull($closed->aiSummary);
     }
 
+    /** The manual close writes the line the automatic one does, with the account that pressed the button. */
+    public function testAFailedSummaryOfAManualCloseIsJournaledWithTheActingAccount(): void
+    {
+        $summaryService = $this->createStub(SummaryService::class);
+        $summaryService->method('isAvailable')->willReturn(true);
+        $summaryService->method('generate')->willThrowException(new RetroException('AI down'));
+        $service = $this->service(null, null, $summaryService);
+        $board = $service->create(
+            'Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3
+        );
+
+        $service->close($board->id, 3);
+
+        $row = $this->pdo->query(
+            'SELECT level, description, context, user_account_id FROM event_log'
+            . " WHERE event_type = 'board_summary_failed'"
+        )->fetch(\PDO::FETCH_ASSOC);
+        $this->assertIsArray($row);
+        $this->assertSame('warning', $row['level']);
+        $this->assertSame('Échec de la synthèse IA', $row['description']);
+        $this->assertSame(
+            ['board_id' => $board->id, 'error' => 'AI down'],
+            json_decode((string) $row['context'], true)
+        );
+        $this->assertSame(3, (int) $row['user_account_id']);
+    }
+
+    /** A journal that cannot write the summary line neither fails the closure nor costs the notification. */
+    public function testAJournalThatCannotWriteTheSummaryLineDoesNotStopTheClosure(): void
+    {
+        $this->journalService = new JournalService(new class ($this->pdo) extends JournalRepository {
+            public function insert(
+                string $category,
+                string $type,
+                string $level,
+                string $description,
+                ?string $contextJson,
+                ?int $userId,
+                ?string $ipAddress = null
+            ): void {
+                if ($type === 'board_summary_failed') {
+                    throw new \PDOException('event_log is unwritable');
+                }
+                parent::insert($category, $type, $level, $description, $contextJson, $userId, $ipAddress);
+            }
+        });
+        $summaryService = $this->createStub(SummaryService::class);
+        $summaryService->method('isAvailable')->willReturn(true);
+        $summaryService->method('generate')->willThrowException(new RetroException('AI down'));
+        $mailService = $this->createMock(MailService::class);
+        $mailService->expects($this->once())->method('send')->with('chief@example.com');
+        $service = $this->service(null, null, $summaryService, $mailService);
+        $board = $service->create(
+            'Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3,
+            true, 'chief@example.com'
+        );
+
+        $closed = $service->close($board->id, 3);
+
+        $this->assertSame('closed', $closed->status);
+    }
+
+    /** The chief's e-mail takes the claim of the closure: a replayed auto-close finds it held. */
+    public function testAManualCloseTakesTheNotificationClaimOfItsClosure(): void
+    {
+        $mailService = $this->createMock(MailService::class);
+        $mailService->expects($this->once())->method('send')->with('chief@example.com');
+        $service = $this->service(mailService: $mailService);
+        $board = $service->create(
+            'Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3,
+            true, 'chief@example.com'
+        );
+
+        $closed = $service->close($board->id, 3);
+
+        $this->assertFalse($this->boardRepository->claimCloseNotification($closed), 'already held');
+    }
+
     public function testCloseSendsTheNotificationEmailWhenEnabledAndAddressPresent(): void
     {
         $commentRepository = new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));

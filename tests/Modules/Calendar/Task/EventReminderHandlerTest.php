@@ -47,6 +47,7 @@ class EventReminderHandlerTest extends TestCase
     private int $adminFunctionId;
     private int $chiefFunctionId;
     private EncryptionService $encryption;
+    private JournalService $journalService;
 
     protected function setUp(): void
     {
@@ -56,7 +57,7 @@ class EventReminderHandlerTest extends TestCase
         $this->encryption = $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $connection = Connection::withPdo($this->pdo);
         $settingService = new SettingService(new SettingRepository($this->pdo));
-        $journalService = new JournalService(new JournalRepository($this->pdo));
+        $this->journalService = $journalService = new JournalService(new JournalRepository($this->pdo));
 
         $this->schedulerRepository = new SchedulerRepository($this->pdo);
         $this->notificationRepository = new NotificationRepository($this->pdo, $encryption);
@@ -170,6 +171,22 @@ class EventReminderHandlerTest extends TestCase
         );
         $stmt->execute([$this->sectionCalendarId, 'Camp', $startDate]);
         return (int) $this->pdo->lastInsertId();
+    }
+
+    /**
+     * The journal lines of one reminder event type, as [level, decoded context] pairs.
+     *
+     * @return list<array{0: string, 1: array<string, mixed>}>
+     */
+    private function journalLines(string $eventType): array
+    {
+        $stmt = $this->pdo->prepare('SELECT level, context FROM event_log WHERE event_type = ? ORDER BY id');
+        $stmt->execute([$eventType]);
+
+        return array_map(
+            static fn(array $row): array => [(string) $row['level'], json_decode((string) $row['context'], true)],
+            $stmt->fetchAll(\PDO::FETCH_ASSOC)
+        );
     }
 
     public function testHandleDispatchesTheReminderToTheAccountsLinkedToTheSection(): void
@@ -310,5 +327,108 @@ class EventReminderHandlerTest extends TestCase
         $stmt = $this->pdo->prepare('SELECT status FROM scheduled_actions WHERE reference = ?');
         $stmt->execute(['event-reminder-999999']);
         $this->assertSame('done', $stmt->fetchColumn());
+    }
+
+    /** « The reminder of tomorrow's activity did not arrive » has an answer: it left, and to how many. */
+    public function testASentReminderIsJournaledWithoutTheTitle(): void
+    {
+        $this->linkedAccount('a@example.test', $this->sectionId);
+        $this->linkedAccount('b@example.test', $this->sectionId);
+        $eventId = $this->createEvent((new \DateTimeImmutable('+1 day'))->format('Y-m-d'));
+
+        $this->remind($eventId);
+
+        $lines = $this->journalLines('event_reminder_sent');
+        $this->assertCount(1, $lines);
+        $this->assertSame('info', $lines[0][0]);
+        $this->assertSame(['event_id' => $eventId, 'recipients' => 2], $lines[0][1]);
+        $this->assertSame([], $this->journalLines('event_reminder_skipped'), 'a reminder that left is not a skip');
+        $raw = (string) $this->pdo->query(
+            "SELECT GROUP_CONCAT(context) FROM event_log WHERE event_type LIKE 'event_reminder_%'"
+        )->fetchColumn();
+        $this->assertStringNotContainsString('Camp', $raw, 'no event title in the journal');
+    }
+
+    public function testNoRecipientIsJournaled(): void
+    {
+        $eventId = $this->createEvent((new \DateTimeImmutable('+1 day'))->format('Y-m-d'));
+
+        $this->remind($eventId);
+
+        $this->assertSame(
+            [['warning', ['event_id' => $eventId, 'reason' => 'no_recipient']]],
+            $this->journalLines('event_reminder_skipped')
+        );
+        $this->assertSame([], $this->journalLines('event_reminder_sent'));
+    }
+
+    public function testAnEventDeletedSinceSchedulingIsJournaled(): void
+    {
+        $this->schedulerRepository->create(
+            'calendar',
+            'event_reminder',
+            (new \DateTimeImmutable('-1 minute'))->format('Y-m-d H:i:s'),
+            json_encode(['event_id' => 999999]),
+            'event-reminder-999999'
+        );
+
+        $this->runner->processOverdue();
+
+        $this->assertSame(
+            [['warning', ['event_id' => 999999, 'reason' => 'event_missing']]],
+            $this->journalLines('event_reminder_skipped')
+        );
+    }
+
+    /** A cron that was down for days must not announce « demain » for an activity that is over. */
+    public function testAnEventAlreadyOverIsJournaledAndNobodyIsTold(): void
+    {
+        $account = $this->linkedAccount('member@example.test', $this->sectionId);
+        $eventId = $this->createEvent((new \DateTimeImmutable('-2 days'))->format('Y-m-d'));
+
+        $this->remind($eventId);
+
+        $this->assertSame([], $this->remindersOf($account));
+        $this->assertSame(
+            [['warning', ['event_id' => $eventId, 'reason' => 'event_past']]],
+            $this->journalLines('event_reminder_skipped')
+        );
+    }
+
+    /** The most common late run: the cron resumes the morning of the event itself, « demain » is already false. */
+    public function testAnEventHappeningTodayIsNotAnnouncedAsTomorrow(): void
+    {
+        $account = $this->linkedAccount('member@example.test', $this->sectionId);
+        $eventId = $this->createEvent((new \DateTimeImmutable('today'))->format('Y-m-d'));
+
+        $this->remind($eventId);
+
+        $this->assertSame([], $this->remindersOf($account));
+        $this->assertSame(
+            [['warning', ['event_id' => $eventId, 'reason' => 'event_past']]],
+            $this->journalLines('event_reminder_skipped')
+        );
+    }
+
+    /** The notification centre is not available to the task: said, not returned in silence. */
+    public function testAContextWithoutNotificationsIsJournaled(): void
+    {
+        $eventId = $this->createEvent((new \DateTimeImmutable('+1 day'))->format('Y-m-d'));
+        $context = new TaskContext(
+            Connection::withPdo($this->pdo),
+            $this->encryption,
+            $this->createStub(MailService::class),
+            $this->journalService,
+            new SettingService(new SettingRepository($this->pdo)),
+            $this->userAccountRepository,
+            sys_get_temp_dir()
+        );
+
+        (new EventReminderHandler())->handle(['event_id' => $eventId], $context);
+
+        $this->assertSame(
+            [['warning', ['event_id' => $eventId, 'reason' => 'notifications_unavailable']]],
+            $this->journalLines('event_reminder_skipped')
+        );
     }
 }

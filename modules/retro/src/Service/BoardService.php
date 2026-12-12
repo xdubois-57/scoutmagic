@@ -346,8 +346,26 @@ class BoardService implements RetroEventLinkLookupInterface
                 if ($summary !== '') {
                     $this->boardRepository->setAiSummary($id, $summary);
                 }
-            } catch (RetroException) {
-                // Best-effort — the board stays closed and readable either way.
+            } catch (RetroException $e) {
+                // Best-effort — the board stays closed and readable either
+                // way, but not in silence: the line is the one the automatic
+                // close writes (Task\AutoCloseHandler), with the account
+                // that pressed the button. The line is a report, never a
+                // condition: a journal that cannot write must neither turn a
+                // completed closure into an error page nor cost the chief
+                // the notification below.
+                try {
+                    $this->journalService->log(
+                        'retro',
+                        'board_summary_failed',
+                        'warning',
+                        'Échec de la synthèse IA',
+                        ['board_id' => $id, 'error' => $e->getMessage()],
+                        $closedBy
+                    );
+                } catch (\Throwable) {
+                    // Nothing more to report it to.
+                }
             }
         }
 
@@ -748,6 +766,13 @@ class BoardService implements RetroEventLinkLookupInterface
             'ai_summary' => $board->aiSummary ?? '',
             'board_url' => rtrim($this->baseUrl, '/') . $this->publicUrl($board),
         ];
+
+        // The claim the scheduled auto-close takes too (BoardRepository::
+        // claimCloseNotification()): a task row that was already running when
+        // the chief closed the board is not cancelled and comes back later.
+        if (!$this->boardRepository->claimCloseNotification($board)) {
+            return;
+        }
 
         try {
             // Through the register (ARCHITECTURE.md §8.7bis): the declared
