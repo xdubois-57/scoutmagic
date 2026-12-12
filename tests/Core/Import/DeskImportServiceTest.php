@@ -63,7 +63,8 @@ class DeskImportServiceTest extends TestCase
     private function createService(
         ?\Core\Import\DeskImportYearPolicy $policy = null,
         ?\Core\Member\Duplicate\DuplicateMemberDetector $duplicateDetector = null,
-        ?\Core\Import\DeskImportListenerRegistry $listeners = null
+        ?\Core\Import\DeskImportListenerRegistry $listeners = null,
+        ?\Core\Journal\JournalService $journal = null
     ): DeskImportService {
         $functionRepo = new FunctionRepository($this->pdo);
         $ageBranchRepo = new AgeBranchRepository($this->pdo);
@@ -89,7 +90,7 @@ class DeskImportServiceTest extends TestCase
                     $memberYearRepo
                 )
             ),
-            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo)),
+            $journal ?? new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo)),
             new \Core\Import\RosterSnapshotRepository($this->pdo),
             new \Core\File\EncryptedFileStorageService(
                 new \Core\File\FileRepository($this->pdo),
@@ -1244,6 +1245,52 @@ class DeskImportServiceTest extends TestCase
             $this->assertSame(0, (int) $this->pdo->query("SELECT COUNT(*) FROM {$table}")->fetchColumn(), $table);
         }
         $this->assertSame([], $this->journalRows('desk_import_refused'));
+    }
+
+    /**
+     * The journal being unable to write must neither keep the encrypted
+     * copy of a rolled-back file on disk nor hide the failure that rolled
+     * the import back.
+     */
+    public function testAJournalThatCannotBeWrittenNeitherKeepsTheEncryptedCopyNorHidesTheFailure(): void
+    {
+        $registry = new \Core\Import\DeskImportListenerRegistry();
+        $registry->register(new class implements \Core\Import\DeskImportListener {
+            public function onDeskImportCompleted(int $scoutYearId, array $activeMemberIds): void
+            {
+                throw new \LogicException('the original failure');
+            }
+        });
+        $brokenJournal = new \Core\Journal\JournalService(
+            new class ($this->pdo) extends \Core\Journal\JournalRepository {
+                public function insert(
+                    string $category,
+                    string $type,
+                    string $level,
+                    string $description,
+                    ?string $contextJson,
+                    ?int $userId,
+                    ?string $ipAddress = null
+                ): void {
+                    throw new \PDOException('event_log is unwritable');
+                }
+            }
+        );
+        $service = $this->createService(null, null, $registry, $brokenJournal);
+        $tmpFile = tempnam(sys_get_temp_dir(), 'csv');
+        copy($this->fixturePath, $tmpFile);
+
+        try {
+            $service->import($tmpFile, $this->scoutYearId, 1);
+            $this->fail('The listener failure must surface.');
+        } catch (\LogicException $e) {
+            $this->assertSame('the original failure', $e->getMessage());
+        } finally {
+            @unlink($tmpFile);
+        }
+
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM files')->fetchColumn());
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM members')->fetchColumn());
     }
 
     /** Rule 2: whatever shape Desk wrote, the birth date is stored as Y-m-d. */

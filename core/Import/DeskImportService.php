@@ -275,23 +275,30 @@ class DeskImportService
             $this->pdo->commit();
         } catch (\Throwable $e) {
             $this->pdo->rollBack();
+            // The encrypted copy was written before the transaction, so
+            // the rollback does not take it with it. An import that never
+            // happened must leave no copy of the unit's personal data —
+            // and that comes FIRST, before anything that can itself fail.
+            if ($fileId !== null) {
+                $this->encryptedFileStorage->delete($fileId);
+            }
             // Everything above is undone, and nothing said so: the import
             // that « did nothing » had no line at all (issue #1501). The
             // class of the failure, never its message, which can quote a
-            // row of the file.
-            $this->journal->log(
-                'core',
-                'desk_import_rolled_back',
-                'warning',
-                "Import Desk annulé : une erreur est survenue en cours d'import, rien n'a été modifié",
-                ['scout_year_id' => $scoutYearId, 'error_class' => $e::class],
-                $importedBy > 0 ? $importedBy : null
-            );
-            // The encrypted copy was written before the transaction, so
-            // the rollback does not take it with it. An import that never
-            // happened must leave no copy of the unit's personal data.
-            if ($fileId !== null) {
-                $this->encryptedFileStorage->delete($fileId);
+            // row of the file. A journal that cannot be written must
+            // neither replace the failure being reported nor stand in the
+            // way of the cleanup above.
+            try {
+                $this->journal->log(
+                    'core',
+                    'desk_import_rolled_back',
+                    'warning',
+                    "Import Desk annulé : une erreur est survenue en cours d'import, rien n'a été modifié",
+                    ['scout_year_id' => $scoutYearId, 'error_class' => $e::class],
+                    $importedBy > 0 ? $importedBy : null
+                );
+            } catch (\Throwable) {
+                // The original failure is what the caller must see.
             }
             throw $e;
         }
