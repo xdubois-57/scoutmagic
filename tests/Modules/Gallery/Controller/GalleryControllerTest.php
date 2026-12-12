@@ -627,7 +627,8 @@ class GalleryControllerTest extends TestCase
         $first = $zip->getFromIndex(0);
         $zip->close();
         @unlink($zipPath);
-        $this->assertSame(1, $entries);
+        // The photo it still has, then the notice that says one is missing.
+        $this->assertSame(2, $entries);
         $this->assertSame('les-octets-de-la-photo', $first);
     }
 
@@ -1930,7 +1931,132 @@ class GalleryControllerTest extends TestCase
         $this->assertSame('gallery_album_zip_downloaded', $rows[0]['event_type']);
         $this->assertSame('info', $rows[0]['level']);
         $this->assertSame(1, (int) $rows[0]['user_account_id']);
-        $this->assertSame(['album_id' => $albumId], json_decode((string) $rows[0]['context'], true));
+        $this->assertSame(
+            ['album_id' => $albumId, 'expected' => 1, 'included' => 1],
+            json_decode((string) $rows[0]['context'], true)
+        );
+    }
+
+    /** A storage that fails on command: the first $failures reads throw, the others serve $bytes. */
+    private function backendFailingFirst(int $failures, string $bytes): void
+    {
+        $backend = $this->createStub(\Core\Storage\Location\Backend\StorageBackendInterface::class);
+        $calls = 0;
+        $backend->method('get')->willReturnCallback(
+            static function () use (&$calls, $failures, $bytes): string {
+                if (++$calls <= $failures) {
+                    throw new \RuntimeException('storage unavailable: gallery/secret-name.jpg');
+                }
+
+                return $bytes;
+            }
+        );
+        $this->storageBackendFactory->method('create')->willReturn($backend);
+    }
+
+    /**
+     * No media could be read: a readable error, not an empty archive, the
+     * hourly budget intact, and a line the support can find.
+     */
+    public function testAZipOfWhichNothingCanBeReadIsAnErrorAndSpendsNoBudget(): void
+    {
+        $albumId = $this->createLocalAlbum(null);
+        $this->createDoneMediaNamed($albumId, 'IMG_0001.JPG');
+        $this->createDoneMediaNamed($albumId, 'IMG_0002.JPG');
+        $this->backendFailingFirst(PHP_INT_MAX, 'unused');
+
+        $response = $this->downloadZipOf($albumId);
+
+        $this->assertSame(503, $response->getStatusCode());
+        $this->assertStringContainsString('illisibles', $response->getBody());
+        $this->assertNull($response->getBodyFilePath(), 'no archive is handed over');
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM gallery_zip_downloads')->fetchColumn());
+        $rows = $this->pdo->query('SELECT * FROM event_log')->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $rows);
+        $this->assertSame('gallery_album_zip_unreadable', $rows[0]['event_type']);
+        $this->assertSame('warning', $rows[0]['level']);
+        $this->assertSame(1, (int) $rows[0]['user_account_id']);
+        $this->assertSame(
+            ['album_id' => $albumId, 'expected' => 2, 'included' => 0],
+            json_decode((string) $rows[0]['context'], true)
+        );
+        $this->assertStringNotContainsString('secret-name', (string) $rows[0]['context']);
+        $this->assertStringNotContainsString('IMG_000', (string) $rows[0]['context']);
+    }
+
+    /** Giving the attempt back also leaves the earlier ones alone. */
+    public function testAnUnreadableZipGivesBackOnlyItsOwnAttempt(): void
+    {
+        $albumId = $this->createLocalAlbum(null);
+        $this->createDoneMedia($albumId);
+        $this->pdo->prepare('INSERT INTO gallery_zip_downloads (user_account_id, created_at) VALUES (1, ?)')
+            ->execute([\Core\Config\AppClock::now()->modify('-5 minutes')->format('Y-m-d H:i:s')]);
+        $this->backendFailingFirst(PHP_INT_MAX, 'unused');
+
+        $this->downloadZipOf($albumId);
+
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM gallery_zip_downloads')->fetchColumn());
+    }
+
+    /** Part of the album could not be read: the archive is handed over, says so, and the line is a warning. */
+    public function testAZipThatLacksSomeMediaSaysSoInsideAndInTheJournal(): void
+    {
+        $albumId = $this->createLocalAlbum(null);
+        $this->createDoneMediaNamed($albumId, 'IMG_0001.JPG');
+        $this->createDoneMediaNamed($albumId, 'IMG_0002.JPG');
+        $this->createDoneMediaNamed($albumId, 'IMG_0003.JPG');
+        $this->backendFailingFirst(2, 'the-photo');
+
+        $response = $this->controller->downloadZip(
+            new Request('GET', '/gallery/' . $albumId . '/download', [], [], [], []),
+            ['id' => (string) $albumId]
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+        $zipPath = (string) $response->getBodyFilePath();
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($zipPath));
+        $names = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $names[] = (string) $zip->getNameIndex($i);
+        }
+        $notice = (string) $zip->getFromName('ARCHIVE_INCOMPLETE.txt');
+        $zip->close();
+        @unlink($zipPath);
+
+        $this->assertCount(2, $names, 'one photo and the notice');
+        $this->assertStringContainsString('2 médias sur 3 n\'ont pas pu être lus', $notice);
+        $this->assertStringNotContainsString('IMG_000', $notice);
+        $this->assertStringNotContainsString('secret-name', $notice);
+        $row = $this->pdo->query('SELECT * FROM event_log')->fetch(\PDO::FETCH_ASSOC);
+        $this->assertSame('gallery_album_zip_downloaded', $row['event_type']);
+        $this->assertSame('warning', $row['level']);
+        $this->assertSame(
+            ['album_id' => $albumId, 'expected' => 3, 'included' => 1],
+            json_decode((string) $row['context'], true)
+        );
+        $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM gallery_zip_downloads')->fetchColumn());
+    }
+
+    /** Nothing failed: the archive carries no notice. */
+    public function testACompleteZipCarriesNoNotice(): void
+    {
+        $albumId = $this->createLocalAlbum(null);
+        $this->createDoneMedia($albumId);
+        $this->backendServing('bytes');
+
+        $response = $this->controller->downloadZip(
+            new Request('GET', '/gallery/' . $albumId . '/download', [], [], [], []),
+            ['id' => (string) $albumId]
+        );
+
+        $zipPath = (string) $response->getBodyFilePath();
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($zipPath));
+        $this->assertFalse($zip->getFromName('ARCHIVE_INCOMPLETE.txt'));
+        $this->assertSame(1, $zip->numFiles);
+        $zip->close();
+        @unlink($zipPath);
     }
 
     public function testARefusedZipWritesNoJournalLine(): void

@@ -33,6 +33,24 @@ class ZipDownloadRepository
     }
 
     /**
+     * Takes back the most recent row of this account — the attempt that did
+     * nothing (see ZipDownloadLimiter::release()). Two statements rather
+     * than DELETE … ORDER BY … LIMIT 1, which not every engine this tree
+     * runs on accepts.
+     */
+    public function deleteLatest(int $userAccountId): void
+    {
+        $stmt = $this->pdo->prepare('SELECT MAX(id) FROM gallery_zip_downloads WHERE user_account_id = ?');
+        $stmt->execute([$userAccountId]);
+        $id = $stmt->fetchColumn();
+        if ($id === false || $id === null) {
+            return;
+        }
+
+        $this->pdo->prepare('DELETE FROM gallery_zip_downloads WHERE id = ?')->execute([(int) $id]);
+    }
+
+    /**
      * Number of ZIPs this account started at or after $sinceDatetime.
      */
     public function countSince(int $userAccountId, string $sinceDatetime): int

@@ -7213,8 +7213,14 @@ before any archive work (a refusal reads no storage); the eleventh answers 429 t
 `Retry-After: 3600`. The row is keyed on `user_accounts.id` (`ON DELETE CASCADE` — core's table, so no module boundary
 is crossed) and holds nothing else. `Task\PurgeZipDownloadsHandler` (`gallery`/`purge_zip_downloads`, daily,
 self-re-arming, seeded once from `public/index.php`) deletes rows older than two hours. One media at a time is not
-counted. Every archive actually handed over writes one `info` journal line, `gallery_album_zip_downloaded`, whose
-context is the album's id and nothing else, the account being the line's own user.
+counted. Every archive actually handed over writes one journal line, `gallery_album_zip_downloaded`, whose
+context is the album's id, `expected` (the media it was meant to hold) and `included` (those that could be read) and
+nothing else, the account being the line's own user — `info` when they agree, `warning` when they differ (#1503). A
+media whose read fails (`StorageBackendInterface::get()` throws) is left out and **counted**: the archive then ends with
+an `ARCHIVE_INCOMPLETE.txt` saying how many are missing out of how many (no name, no title), so the family knows. When
+**none** could be read, no archive is built: the answer is a 503 with a French sentence, `gallery_album_zip_unreadable`
+(`warning`, same context, `included` 0) is written and `ZipDownloadLimiter::release()` gives the attempt back — nothing
+was carried away, so the account is not told to wait an hour on top of the outage.
 
 **Every album and media gesture leaves one `info` line too (issue #1459)**, written by `GalleryChiefController` once the
 gesture has succeeded (a refusal writes nothing), the account being the line's own user, and never a title or a file name

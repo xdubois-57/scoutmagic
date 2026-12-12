@@ -89,4 +89,24 @@ class ZipDownloadLimiterTest extends TestCase
 
         $this->assertFalse($this->limiter->tryAcquire($this->accountId));
     }
+
+    /** The attempt that did nothing is given back; the others stay counted. */
+    public function testReleaseGivesBackTheLatestAttemptOnly(): void
+    {
+        $this->limiter->tryAcquire($this->accountId);
+        $this->limiter->tryAcquire($this->accountId);
+        $this->limiter->tryAcquire($this->otherAccountId);
+
+        $this->limiter->release($this->accountId);
+
+        $this->assertSame(1, $this->repository->countSince($this->accountId, '2000-01-01 00:00:00'));
+        $this->assertSame(1, $this->repository->countSince($this->otherAccountId, '2000-01-01 00:00:00'));
+    }
+
+    public function testReleaseWithNothingToGiveBackIsHarmless(): void
+    {
+        $this->limiter->release($this->accountId);
+
+        $this->assertSame(0, $this->repository->countSince($this->accountId, '2000-01-01 00:00:00'));
+    }
 }

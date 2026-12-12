@@ -72,6 +72,9 @@ class GalleryController extends AbstractController
      */
     private const MAX_ZIP_BYTES = 512 * 1024 * 1024;
 
+    /** The text file an incomplete archive carries, ASCII so every unzip tool shows it as written. */
+    private const INCOMPLETE_NOTICE_NAME = 'ARCHIVE_INCOMPLETE.txt';
+
     /** Age past which an album archive left in the temporary directory is stale. */
     private const TEMP_LEFTOVER_MAX_AGE = 6 * 3600;
 
@@ -301,6 +304,8 @@ class GalleryController extends AbstractController
                 try {
                     $contents = $storage->get($path);
                 } catch (\RuntimeException) {
+                    // Left out, but counted: the archive says how many
+                    // below, and the journal line says it too.
                     continue;
                 }
 
@@ -324,16 +329,48 @@ class GalleryController extends AbstractController
                 // into one at a time.
                 $zip->addFile($spoolPath, MediaFileName::forMedia($m));
             }
+            $expected = count($media);
+            $missing = $expected - $spooled;
+
+            if ($spooled === 0) {
+                // Not a single media could be read: an empty archive with a
+                // 200 would read as « this album is empty » and would have
+                // spent one of the ten an hour. Said plainly instead, and
+                // the attempt given back (issue #1503).
+                $zip->close();
+                $this->zipDownloadLimiter->release($accountId);
+                $this->journalService->log(
+                    'gallery',
+                    'gallery_album_zip_unreadable',
+                    'warning',
+                    'Téléchargement d\'un album (ZIP) impossible : aucun média lisible',
+                    ['album_id' => $album->id, 'expected' => $expected, 'included' => 0],
+                    $accountId
+                );
+
+                return new Response(
+                    'Les médias de cet album sont momentanément illisibles : l\'archive n\'a pas pu être créée. '
+                    . 'Réessayez dans quelques instants ; ce téléchargement n\'a pas été décompté.',
+                    503
+                );
+            }
+
+            if ($missing > 0) {
+                // Appended AFTER the media, so the archive's first entries
+                // are still the album's own.
+                $zip->addFromString(self::INCOMPLETE_NOTICE_NAME, $this->incompleteNotice($missing, $expected));
+            }
             $zip->close();
 
-            // One line per archive actually handed over: the album's id and
-            // who asked for it, nothing else — no title, no name.
+            // One line per archive actually handed over: the album's id, how
+            // many media it was meant to hold and how many it does, and who
+            // asked for it — no title, no name. A gap is a `warning`.
             $this->journalService->log(
                 'gallery',
                 'gallery_album_zip_downloaded',
-                'info',
+                $missing > 0 ? 'warning' : 'info',
                 'Téléchargement d\'un album complet (ZIP)',
-                ['album_id' => $album->id],
+                ['album_id' => $album->id, 'expected' => $expected, 'included' => $spooled],
                 $accountId
             );
 
@@ -897,6 +934,20 @@ class GalleryController extends AbstractController
         return $location->lastCheckOk === false
             ? [true, $location->lastCheckError]
             : [false, null];
+    }
+
+    /**
+     * What the archive says about itself when media are missing: how many,
+     * out of how many, and that a later attempt may be complete. French, as
+     * it is read by a parent; no file name, no title.
+     */
+    private function incompleteNotice(int $missing, int $expected): string
+    {
+        return "Cette archive est incomplète.\r\n\r\n"
+            . $missing . ' média' . ($missing > 1 ? 's' : '') . ' sur ' . $expected
+            . ($missing > 1 ? ' n\'ont' : ' n\'a') . " pas pu être lu" . ($missing > 1 ? 's' : '')
+            . " au moment du téléchargement (stockage momentanément indisponible).\r\n"
+            . "Réessayez dans quelques instants pour obtenir l'album complet.\r\n";
     }
 
     /**

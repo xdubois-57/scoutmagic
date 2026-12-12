@@ -27,7 +27,9 @@ use Modules\Gallery\Repository\ZipDownloadRepository;
  * album the caller may not see never spends their budget, and BEFORE any
  * archive work, so a refusal costs no storage read. An accepted attempt is
  * counted whether or not the archive then succeeds (a 413 for an album
- * too big, say) — the work was started either way.
+ * too big, say) — the work was started either way — EXCEPT the attempt
+ * that could not read a single media: nothing was handed over and nothing
+ * was carried away, so release() gives it back (issue #1503).
  */
 class ZipDownloadLimiter
 {
@@ -59,5 +61,15 @@ class ZipDownloadLimiter
         $this->repository->record($userAccountId, $now->format('Y-m-d H:i:s'));
 
         return true;
+    }
+
+    /**
+     * Gives back the attempt tryAcquire() just counted, for an archive that
+     * could not be built at all: a parent who met a storage outage must not
+     * be told to come back in an hour on top of it.
+     */
+    public function release(int $userAccountId): void
+    {
+        $this->repository->deleteLatest($userAccountId);
     }
 }
