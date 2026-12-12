@@ -24,12 +24,30 @@ class ZipDownloadRepository
     {
     }
 
-    public function record(int $userAccountId, string $at): void
+    /**
+     * Records one attempt and returns the id of the row it wrote, so the
+     * caller can take back exactly that row (see delete()).
+     */
+    public function record(int $userAccountId, string $at): int
     {
         $stmt = $this->pdo->prepare(
             'INSERT INTO gallery_zip_downloads (user_account_id, created_at) VALUES (?, ?)'
         );
         $stmt->execute([$userAccountId, $at]);
+
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    /**
+     * Takes back one recorded attempt, by the id record() returned — the
+     * attempt that did nothing (see ZipDownloadLimiter::release()). By id
+     * and not « the latest row of the account »: two requests of one
+     * account can run side by side, and neither may take back the other's
+     * row.
+     */
+    public function delete(int $id): void
+    {
+        $this->pdo->prepare('DELETE FROM gallery_zip_downloads WHERE id = ?')->execute([$id]);
     }
 
     /**

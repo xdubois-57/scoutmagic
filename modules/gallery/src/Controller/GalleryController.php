@@ -72,6 +72,9 @@ class GalleryController extends AbstractController
      */
     private const MAX_ZIP_BYTES = 512 * 1024 * 1024;
 
+    /** The text file an incomplete archive carries, ASCII so every unzip tool shows it as written. */
+    private const INCOMPLETE_NOTICE_NAME = 'ARCHIVE_INCOMPLETE.txt';
+
     /** Age past which an album archive left in the temporary directory is stale. */
     private const TEMP_LEFTOVER_MAX_AGE = 6 * 3600;
 
@@ -238,7 +241,8 @@ class GalleryController extends AbstractController
         if ($accountId === null) {
             return $this->forbidden(self::ALBUM_NOT_VISIBLE_MESSAGE, $request);
         }
-        if (!$this->zipDownloadLimiter->tryAcquire($accountId)) {
+        $zipToken = $this->zipDownloadLimiter->acquire($accountId);
+        if ($zipToken === null) {
             return $this->forbidden(self::ZIP_RATE_LIMITED_MESSAGE, $request)
                 ->setStatusCode(429)
                 ->setHeader('Retry-After', '3600');
@@ -292,6 +296,7 @@ class GalleryController extends AbstractController
             }
 
             $spooled = 0;
+            $attempts = 0;
             $totalBytes = 0;
             foreach ($media as $m) {
                 $path = $this->bestDownloadPath($m);
@@ -301,6 +306,8 @@ class GalleryController extends AbstractController
                 try {
                     $contents = $storage->get($path);
                 } catch (\RuntimeException) {
+                    // Left out, but counted: the archive says how many
+                    // below, and the journal line says it too.
                     continue;
                 }
 
@@ -314,26 +321,81 @@ class GalleryController extends AbstractController
                     );
                 }
 
-                $spoolPath = $spoolDir . '/' . $spooled++;
-                file_put_contents($spoolPath, $contents);
-                unset($contents);
                 // The same name this media downloads under on its own
                 // (Service\MediaFileName): the id is part of it, so two
                 // photos a phone both called IMG_1234 stay two entries
                 // here AND two files in the folder somebody saves them
                 // into one at a time.
-                $zip->addFile($spoolPath, MediaFileName::forMedia($m));
+                $added = $this->addSpooledEntry(
+                    $zip,
+                    $spoolDir . '/' . $attempts++,
+                    $contents,
+                    MediaFileName::forMedia($m)
+                );
+                unset($contents);
+                // Counted only once the entry is really in the archive: a
+                // full disk must read as a missing media, not as a complete
+                // archive (issue #1503).
+                if ($added) {
+                    $spooled++;
+                }
             }
-            $zip->close();
+            $expected = count($media);
+            $missing = $expected - $spooled;
 
-            // One line per archive actually handed over: the album's id and
-            // who asked for it, nothing else — no title, no name.
+            if ($spooled === 0) {
+                // Not a single media could be read: an empty archive with a
+                // 200 would read as « this album is empty » and would have
+                // spent one of the ten an hour. Said plainly instead, and
+                // the attempt given back (issue #1503).
+                $zip->close();
+                $this->zipDownloadLimiter->release($zipToken);
+                $this->journalService->log(
+                    'gallery',
+                    'gallery_album_zip_unreadable',
+                    'warning',
+                    'Téléchargement d\'un album (ZIP) impossible : aucun média lisible',
+                    ['album_id' => $album->id, 'expected' => $expected, 'included' => 0],
+                    $accountId
+                );
+
+                return new Response(
+                    'Les médias de cet album sont momentanément illisibles : l\'archive n\'a pas pu être créée. '
+                    . 'Réessayez dans quelques instants ; ce téléchargement n\'a pas été décompté.',
+                    503
+                );
+            }
+
+            if ($missing > 0) {
+                // Appended AFTER the media, so the archive's first entries
+                // are still the album's own.
+                $zip->addFromString(self::INCOMPLETE_NOTICE_NAME, $this->incompleteNotice($missing, $expected));
+            }
+            if (!$this->closeArchive($zip)) {
+                // The archive could not be written out: nothing was handed
+                // over, so the attempt is given back like an unreadable one.
+                $this->zipDownloadLimiter->release($zipToken);
+                $this->journalService->log(
+                    'gallery',
+                    'gallery_album_zip_unreadable',
+                    'warning',
+                    'Téléchargement d\'un album (ZIP) impossible : archive non écrite',
+                    ['album_id' => $album->id, 'expected' => $expected, 'included' => 0],
+                    $accountId
+                );
+
+                return new Response('Archive indisponible.', 500);
+            }
+
+            // One line per archive actually handed over: the album's id, how
+            // many media it was meant to hold and how many it does, and who
+            // asked for it — no title, no name. A gap is a `warning`.
             $this->journalService->log(
                 'gallery',
                 'gallery_album_zip_downloaded',
-                'info',
+                $missing > 0 ? 'warning' : 'info',
                 'Téléchargement d\'un album complet (ZIP)',
-                ['album_id' => $album->id],
+                ['album_id' => $album->id, 'expected' => $expected, 'included' => $spooled],
                 $accountId
             );
 
@@ -359,6 +421,31 @@ class GalleryController extends AbstractController
                 $this->removeDirectory($spoolDir);
             }
         }
+    }
+
+    /**
+     * Writes one media's bytes to $spoolPath and adds that file to the
+     * archive as $entryName. True only when the whole file was written AND
+     * the archive took it: a short write (full disk) or a refused entry
+     * leaves the media out, and the caller counts it as missing.
+     */
+    protected function addSpooledEntry(\ZipArchive $zip, string $spoolPath, string $contents, string $entryName): bool
+    {
+        $written = @file_put_contents($spoolPath, $contents);
+        if ($written !== strlen($contents)) {
+            return false;
+        }
+
+        return $zip->addFile($spoolPath, $entryName);
+    }
+
+    /**
+     * Finalises the archive: ZipArchive only writes it out on close(), and
+     * that is where a full disk shows.
+     */
+    protected function closeArchive(\ZipArchive $zip): bool
+    {
+        return $zip->close();
     }
 
     /**
@@ -897,6 +984,20 @@ class GalleryController extends AbstractController
         return $location->lastCheckOk === false
             ? [true, $location->lastCheckError]
             : [false, null];
+    }
+
+    /**
+     * What the archive says about itself when media are missing: how many,
+     * out of how many, and that a later attempt may be complete. French, as
+     * it is read by a parent; no file name, no title.
+     */
+    private function incompleteNotice(int $missing, int $expected): string
+    {
+        return "Cette archive est incomplète.\r\n\r\n"
+            . $missing . ' média' . ($missing > 1 ? 's' : '') . ' sur ' . $expected
+            . ($missing > 1 ? ' n\'ont' : ' n\'a') . " pas pu être lu" . ($missing > 1 ? 's' : '')
+            . " au moment du téléchargement (stockage momentanément indisponible).\r\n"
+            . "Réessayez dans quelques instants pour obtenir l'album complet.\r\n";
     }
 
     /**
