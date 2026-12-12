@@ -171,6 +171,8 @@ class DatabaseTestHelper
             is_current INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )');
+        // schema/core.sql's uq_scout_years_label: the key that settles a race (#1509).
+        $pdo->exec('CREATE UNIQUE INDEX uq_scout_years_label ON scout_years (label)');
 
         $pdo->exec('CREATE TABLE members (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -159,12 +159,9 @@ class ScoutYearService
      */
     public function ensureYear(string $label): int
     {
-        $stmt = $this->pdo->prepare('SELECT id FROM scout_years WHERE label = ?');
-        $stmt->execute([$label]);
-        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
-
-        if ($row !== false) {
-            return (int) $row['id'];
+        $existing = $this->findYearId($label);
+        if ($existing !== null) {
+            return $existing;
         }
 
         // Parse label to compute dates
@@ -177,9 +174,33 @@ class ScoutYearService
         $stmt = $this->pdo->prepare(
             'INSERT INTO scout_years (label, start_date, end_date, is_current, created_at) VALUES (?, ?, ?, 1, ?)'
         );
-        $stmt->execute([$label, $startDate, $endDate, $now]);
+        try {
+            $stmt->execute([$label, $startDate, $endDate, $now]);
+        } catch (\PDOException $e) {
+            // scout_years.label is UNIQUE: when a concurrent request or cron
+            // pass created this very year between our SELECT and our
+            // INSERT, the INSERT is refused and its row is the answer. No
+            // row to be found means the failure was something else, and
+            // that is not ours to swallow (#1509).
+            $existing = $this->findYearId($label);
+            if ($existing === null) {
+                throw $e;
+            }
+
+            return $existing;
+        }
 
         return (int) $this->pdo->lastInsertId();
+    }
+
+    /** Protected only so a test can replay the lost race: the SELECT that finds nothing. */
+    protected function findYearId(string $label): ?int
+    {
+        $stmt = $this->pdo->prepare('SELECT id FROM scout_years WHERE label = ?');
+        $stmt->execute([$label]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return $row === false ? null : (int) $row['id'];
     }
 
     /**

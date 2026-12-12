@@ -35,6 +35,48 @@ class ScoutYearServiceTest extends TestCase
         $this->assertSame(1, (int) $stmt->fetchColumn());
     }
 
+    /** The key that makes the race impossible to lose: the same label cannot be stored twice (#1509). */
+    public function testTheSameLabelCannotBeStoredTwice(): void
+    {
+        $this->service->ensureYear('2031-2032');
+
+        $this->expectException(\PDOException::class);
+        $this->pdo->exec(
+            "INSERT INTO scout_years (label, start_date, end_date, is_current) "
+            . "VALUES ('2031-2032', '2031-09-01', '2032-08-31', 1)"
+        );
+    }
+
+    /**
+     * Another request inserted the year between our SELECT and our INSERT:
+     * the INSERT is refused, and the row that won is the answer.
+     */
+    public function testALostRaceReturnsTheRowThatWon(): void
+    {
+        $winner = (new ScoutYearService($this->pdo))->ensureYear('2031-2032');
+
+        $loser = new class ($this->pdo) extends ScoutYearService {
+            private bool $firstLookup = true;
+
+            protected function findYearId(string $label): ?int
+            {
+                if ($this->firstLookup) {
+                    $this->firstLookup = false;
+
+                    return null; // the SELECT that ran before the winner's INSERT
+                }
+
+                return parent::findYearId($label);
+            }
+        };
+
+        $this->assertSame($winner, $loser->ensureYear('2031-2032'));
+        $this->assertSame(
+            1,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM scout_years WHERE label = '2031-2032'")->fetchColumn()
+        );
+    }
+
     /**
      * The four fields this service returns are fixed at INSERT and never
      * updated, so repeats within one request are answered from memory —
