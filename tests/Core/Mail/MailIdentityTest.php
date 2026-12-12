@@ -284,6 +284,28 @@ class MailIdentityTest extends TestCase
         $this->assertStringContainsString('SPF', $byRole[MailIdentity::ROLE_BOUNCE]['explanation']);
     }
 
+    /**
+     * Issue #1765: through the local send — PHP's `mail()` — a shared
+     * host's sendmail wrapper may impose its own account as the envelope
+     * (`Return-Path: <mail_php@…>`). The site still ASKS for the From
+     * address, which the pin above checks; what the screen must stop
+     * doing is promising it.
+     */
+    public function testInLocalSendingTheBounceRowSaysTheAddressIsAskedForNotPromised(): void
+    {
+        $identity = new MailIdentity('info@unite.be', 'Unité');
+
+        $relayed = array_column($identity->roles(false), null, 'role')[MailIdentity::ROLE_BOUNCE];
+        $local = array_column($identity->roles(true), null, 'role')[MailIdentity::ROLE_BOUNCE];
+
+        $this->assertSame('Toujours l\'adresse d\'expédition', $relayed['source']);
+        $this->assertStringNotContainsString('Toujours', $local['source']);
+        $this->assertStringContainsString('hébergeur', $local['source']);
+        $this->assertStringContainsString('relais SMTP authentifié', $local['explanation']);
+        // The address asked for is still the one shown: it is what the site sends.
+        $this->assertSame($identity->envelopeSender(), $local['address']);
+    }
+
     private function recordingTransport(): MailTransportInterface
     {
         return new class implements MailTransportInterface {

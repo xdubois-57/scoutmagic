@@ -538,6 +538,57 @@ class OutboundMailControllerTest extends TestCase
         $this->assertStringContainsString('Aucune adresse d’expédition', $body);
     }
 
+    /**
+     * Issue #1765: with no relay, everything leaves by the host's own
+     * sendmail — a shared IP and an envelope the host may rewrite — and
+     * the line says so, with the relay it recommends.
+     */
+    public function testWithNoRelayTheDashboardSaysTheLocalSendIsNotUnderControlAndWhatToAdd(): void
+    {
+        $body = html_entity_decode((string) $this->controller->dashboard($this->getRequest(), [])->getBody());
+
+        $this->assertStringContainsString('délivrabilité n’est pas maîtrisée', $body);
+        $this->assertStringContainsString('relais SMTP authentifié', $body);
+        $this->assertStringContainsString('service d’envoi dédié', $body);
+    }
+
+    public function testASenderNameAndASubjectTagNamingTwoUnitsAreFlagged(): void
+    {
+        $this->settings->setInternal('mail_from_name', 'Unité du Petit Ry');
+        $this->settings->register('short_name', '', 'text', 'Nom court', 'D');
+        $this->settings->setInternal('short_name', '25SV');
+
+        $body = html_entity_decode((string) $this->controller->dashboard($this->getRequest(), [])->getBody());
+
+        $this->assertStringContainsString('« Unité du Petit Ry » et l’étiquette « [25SV] »', $body);
+    }
+
+    public function testACoherentSenderNameRaisesNothing(): void
+    {
+        $this->settings->setInternal('mail_from_name', 'Unité du Petit Ry');
+        $this->settings->register('short_name', '', 'text', 'Nom court', 'D');
+        $this->settings->setInternal('short_name', 'UPR');
+
+        $body = html_entity_decode((string) $this->controller->dashboard($this->getRequest(), [])->getBody());
+
+        $this->assertStringNotContainsString('ne désignent visiblement pas la même unité', $body);
+    }
+
+    /**
+     * The authentication page used to state the bounce address as
+     * « Toujours l'adresse d'expédition » even while the host's sendmail
+     * was free to replace it (issue #1765).
+     */
+    public function testInLocalSendingTheRolesTableNoLongerPromisesTheEnvelope(): void
+    {
+        $this->settings->set('mail_from_address', 'info@unite.be');
+
+        $body = html_entity_decode((string) $this->controller->authentication($this->getRequest(), [])->getBody());
+
+        $this->assertStringContainsString('Demandée par le site', $body);
+        $this->assertStringNotContainsString('Toujours l\'adresse d\'expédition', $body);
+    }
+
     public function testWithoutTheInboundModuleTheReturnLineExplainsItselfInsteadOfAlarming(): void
     {
         $body = (string) $this->controller->dashboard($this->getRequest(), [])->getBody();

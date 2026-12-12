@@ -54,6 +54,14 @@
     </div>
 </div>
 
+{% if identity_warning %}
+    {# Issue #1765: the sender's name and the subject's tag naming two units. A warning, never a
+       fourth line — it stops nothing from leaving, it makes a message look forged. #}
+    <div class="alert alert-warning" role="status">
+        <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+        {{ identity_warning }}
+    </div>
+{% endif %}
 <div class="alert alert-secondary" role="note">
     Un message classé en indésirables n'apparaît nulle part ici : il a été accepté.
     Cet écran dit si les messages <em>partent</em> et si ce qui revient <em>arrive</em> — pas ce qu'un

@@ -21,6 +21,7 @@ use Core\Mail\Feedback\ReturnPathVerifier;
 use Core\Mail\Feedback\ReturnState;
 use Core\Mail\DnsVerifier;
 use Core\Mail\MailIdentity;
+use Core\Mail\SenderNameCoherence;
 use Core\Mail\SectionSenderAlignment;
 use Core\Mail\Probe\MailProbeException;
 use Core\Mail\Probe\MailProbeNotRecordedException;
@@ -58,6 +59,15 @@ use Twig\Environment;
  */
 class OutboundMailController extends AbstractController
 {
+    /**
+     * What every « local send » line recommends (issue #1765): an
+     * authenticated SMTP relay, and a dedicated sending service for a unit
+     * that sends mailings. No provider is imposed.
+     */
+    private const RELAY_ADVICE = 'Ajoutez un relais SMTP authentifié avec l’adresse d’expédition — celui de votre '
+        . 'messagerie, ou un service d’envoi dédié (Brevo, Mailjet, Postmark, Amazon SES…) si l’unité envoie des '
+        . 'publipostages.';
+
     public const PAGE_URL = '/config/courrier-sortant';
     public const ROUTING_URL = '/config/courrier-sortant/acheminement';
     public const RELAUNCH_URL = '/config/courrier-sortant/relance';
@@ -937,6 +947,7 @@ class OutboundMailController extends AbstractController
     {
         return $this->render('config/outbound_mail/dashboard.html.twig', [
             'essentials' => [$this->domainLine(), $this->providerLine(), $this->returnLine()],
+            'identity_warning' => $this->identityWarning(),
             'advanced' => $this->advancedLines(),
             'page_url' => self::PROVIDERS_URL,
             'authentication_url' => self::AUTHENTICATION_URL,
@@ -1109,8 +1120,9 @@ class OutboundMailController extends AbstractController
         if ($relays === []) {
             return $line + [
                 'state' => 'missing',
-                'detail' => 'Aucun relais : tout part du serveur lui-même, ce que beaucoup de destinataires '
-                    . 'classent en indésirables.',
+                'detail' => 'Aucun relais : tout part par l’envoi local de l’hébergement, dont la délivrabilité '
+                    . 'n’est pas maîtrisée — adresse IP partagée avec d’autres clients, adresse de retour que '
+                    . 'l’hébergeur peut imposer. ' . self::RELAY_ADVICE,
             ];
         }
 
@@ -1133,7 +1145,8 @@ class OutboundMailController extends AbstractController
             return $line + [
                 'state' => 'warning',
                 'detail' => sprintf(
-                    '%d relais configuré%s, mais %s part encore du serveur lui-même.',
+                    '%d relais configuré%s, mais %s part encore par l’envoi local de l’hébergement, dont la '
+                        . 'délivrabilité n’est pas maîtrisée.',
                     count($relays),
                     count($relays) > 1 ? 's' : '',
                     implode(' et ', array_map(static fn(string $l) => mb_strtolower($l), $uncovered))
@@ -1191,6 +1204,62 @@ class OutboundMailController extends AbstractController
                 'detail' => 'Les retours n’ont jamais été vérifiés.',
             ],
         };
+    }
+
+    /**
+     * The sender's name and the subject's `[short_name]` tag, when they
+     * visibly name two different units (issue #1765) — null otherwise.
+     *
+     * A warning under the three lines, never a fourth line: it does not
+     * stop a message from leaving, it makes one look forged.
+     */
+    private function identityWarning(): ?string
+    {
+        $fromName = trim((string) ($this->settings->get('mail_from_name') ?? ''));
+        $shortName = trim((string) ($this->settings->get('short_name') ?? ''));
+        if (SenderNameCoherence::isCoherent($fromName, $shortName)) {
+            return null;
+        }
+
+        return sprintf(
+            'Le nom d’expédition « %s » et l’étiquette « [%s] » au début de chaque objet ne désignent visiblement '
+                . 'pas la même unité. Un destinataire — et un filtre — y voit deux expéditeurs, la forme d’un '
+                . 'message usurpé. Accordez-les dans Configuration › Paramètres.',
+            $fromName,
+            $shortName
+        );
+    }
+
+    /**
+     * Whether some of the site's mail still leaves by the local send: a
+     * lane with no usable relay before the local entry. Null when the
+     * configuration cannot be read — the screen then says nothing rather
+     * than guess.
+     */
+    private function sendsLocally(): ?bool
+    {
+        try {
+            $chains = $this->chains->all();
+            $providers = $this->directory->all();
+        } catch (\Throwable) {
+            return null;
+        }
+
+        foreach (MailLane::ordered() as $lane) {
+            $covered = false;
+            foreach ($chains[$lane->value] ?? [] as $entry) {
+                $provider = $providers[$entry->providerId] ?? null;
+                if ($entry->enabled && $provider !== null && !$provider->isLocal() && $provider->isUsable()) {
+                    $covered = true;
+                    break;
+                }
+            }
+            if (!$covered) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -2665,7 +2734,10 @@ class OutboundMailController extends AbstractController
                 'dmarc_report_email' => $identity->configuredDmarcReportAddress(),
                 'dkim_selector' => (string) ($this->settings->get('dkim_selector') ?? ''),
             ],
-            'roles' => $identity->roles(),
+            // In local sending the envelope is the host's to rewrite: the
+            // table says « asked for » rather than promising an address it
+            // cannot see (issue #1765).
+            'roles' => $identity->roles($this->sendsLocally() ?? false),
             // The sections whose mailings this site cannot sign for. This
             // page explains which address plays which role, so it is the
             // page where « and this one plays none of them » belongs — the

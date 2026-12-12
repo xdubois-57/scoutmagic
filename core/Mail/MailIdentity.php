@@ -121,8 +121,9 @@ final class MailIdentity
     }
 
     /**
-     * The envelope sender — the `MAIL FROM` of the SMTP conversation, and
-     * therefore the `Return-Path` the receiving server writes.
+     * The envelope sender the site **asks for** — the `MAIL FROM` of the
+     * SMTP conversation, and therefore the `Return-Path` the receiving
+     * server writes when nothing in between rewrites it.
      *
      * **Always the From address, and not by accident.** `MailService`
      * assigns `$mail->Sender = $this->fromAddress` unconditionally, a
@@ -133,6 +134,17 @@ final class MailIdentity
      * `MailService`, because the day the two disagree is the day
      * {@see self::spfDomain()} starts answering about the wrong domain
      * and nothing anywhere says so.
+     *
+     * **Asked for, not guaranteed** (issue #1765). Through an
+     * authenticated SMTP relay this IS the envelope. Through the local
+     * send — PHP's `mail()`, `MailProvider::local()` — the message is
+     * handed to the host's own sendmail, and a shared host's wrapper
+     * (sSMTP, msmtp…) may impose its account instead: a message sent as
+     * `info@unite.be` then arrives with `Return-Path: <mail_php@unite.be>`.
+     * DMARC may still pass on the shared domain, but bounces go to the
+     * host's address and a filter notes the mismatch. Nothing on this side
+     * can see that rewrite, so {@see self::roles()} says so instead of
+     * stating an address it cannot vouch for.
      */
     public function envelopeSender(): string
     {
@@ -275,9 +287,14 @@ final class MailIdentity
     /**
      * The four-roles table, in the order the screen reads them.
      *
+     * $sendsLocally: whether some of the site's mail still leaves by the
+     * local send, where the envelope is the host's to rewrite — the bounce
+     * row then says the address is asked for rather than promised
+     * ({@see self::envelopeSender()}).
+     *
      * @return list<array{role: string, label: string, address: string, source: string, explanation: string}>
      */
-    public function roles(): array
+    public function roles(bool $sendsLocally = false): array
     {
         $inherited = 'Reprend l\'adresse d\'expédition';
         $own = 'Adresse renseignée';
@@ -302,10 +319,17 @@ final class MailIdentity
                 'role' => self::ROLE_BOUNCE,
                 'label' => 'Retour des rebonds',
                 'address' => $this->bounceAddress(),
-                'source' => 'Toujours l\'adresse d\'expédition',
+                'source' => $sendsLocally
+                    ? 'Demandée par le site — l\'hébergeur peut imposer la sienne en envoi local'
+                    : 'Toujours l\'adresse d\'expédition',
                 'explanation' => 'Où le serveur du destinataire écrit quand il refuse le message. C\'est aussi le '
                     . 'domaine sur lequel le SPF est vérifié — pas celui de l\'expéditeur affiché, même quand les '
-                    . 'deux se ressemblent.',
+                    . 'deux se ressemblent.'
+                    . ($sendsLocally
+                        ? ' En envoi local, le message passe par le programme d\'envoi de l\'hébergement, qui peut '
+                            . 'remplacer cette adresse par son propre compte : les rebonds partent alors chez lui. '
+                            . 'Seul un relais SMTP authentifié avec l\'adresse d\'expédition garantit cette ligne.'
+                        : ''),
             ],
             [
                 'role' => self::ROLE_DMARC,
