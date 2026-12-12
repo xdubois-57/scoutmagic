@@ -268,8 +268,17 @@ final class ArticleFilesReclaimTest extends TestCase
             )->execute([$formId, 'x', 'idx-' . $suffix]);
         }
 
+        // The fixture has no foreign keys: stand in for the production cascade, so the count is only right
+        // when it is read BEFORE the article's rows go.
+        $this->pdo->exec(
+            'CREATE TRIGGER cascade_responses AFTER DELETE ON news_articles BEGIN '
+            . 'DELETE FROM news_form_responses WHERE form_id IN '
+            . '(SELECT id FROM news_forms WHERE news_article_id = OLD.id); END'
+        );
+
         $deletion = $this->service->delete($id);
 
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM news_form_responses')->fetchColumn());
         $this->assertSame(3, $deletion->responsesDeleted);
         $this->assertSame(2, $deletion->receivablesDeleted);
         $this->assertSame(1, $deletion->filesDeleted);
