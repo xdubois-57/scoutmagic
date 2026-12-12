@@ -7223,6 +7223,9 @@ an `ARCHIVE_INCOMPLETE.txt` saying how many are missing out of how many (no name
 was carried away, so the account is not told to wait an hour on top of the outage. `acquire()` returns the id of the row it
 recorded and `release()` deletes exactly that row, never « the account's latest »: two ZIPs of one account can run side by
 side (the session is released before the controller runs), and neither may take back the other's attempt.
+A media counts as included only once its bytes were fully written to the spool file AND `ZipArchive::addFile()` took it
+(`addSpooledEntry()`): a full disk reads as a missing media, not as a complete archive. An archive that `close()` cannot write
+out is not handed over: 500, the attempt given back, `gallery_album_zip_unreadable` (`warning`).
 
 **Every album and media gesture leaves one `info` line too (issue #1459)**, written by `GalleryChiefController` once the
 gesture has succeeded (a refusal writes nothing), the account being the line's own user, and never a title or a file name

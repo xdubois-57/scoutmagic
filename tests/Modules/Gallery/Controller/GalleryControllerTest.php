@@ -2038,6 +2038,130 @@ class GalleryControllerTest extends TestCase
         $this->assertSame(1, (int) $this->pdo->query('SELECT COUNT(*) FROM gallery_zip_downloads')->fetchColumn());
     }
 
+    /**
+     * The controller of this test, its archive writing made to fail on
+     * command: $failEntries entries are refused (a full disk), and the
+     * final write is refused when $failClose.
+     */
+    private function controllerWithArchiveWriteFailing(int $failEntries, bool $failClose): GalleryController
+    {
+        return new class (
+            $this->twig, $this->albumService, $this->mediaService, $this->mediaRepository, $this->memberService,
+            $this->sectionService, $this->scoutYearService, $this->storageBackendFactory, $this->storageLocationService,
+            $this->galleryLocationService, $this->zipDownloadLimiter, $this->journalService,
+            $failEntries, $failClose
+        ) extends GalleryController {
+            private int $failEntries;
+            private bool $failClose;
+
+            public function __construct(
+                mixed $twig, mixed $albums, mixed $media, mixed $mediaRepository, mixed $members, mixed $sections,
+                mixed $years, mixed $factory, mixed $locations, mixed $galleryLocations, mixed $limiter, mixed $journal,
+                int $failEntries, bool $failClose
+            ) {
+                parent::__construct(
+                    $twig, $albums, $media, $mediaRepository, $members, $sections, $years, $factory, $locations,
+                    $galleryLocations, $limiter, $journal
+                );
+                $this->failEntries = $failEntries;
+                $this->failClose = $failClose;
+            }
+
+            protected function addSpooledEntry(
+                \ZipArchive $zip,
+                string $spoolPath,
+                string $contents,
+                string $entryName
+            ): bool {
+                if ($this->failEntries > 0) {
+                    $this->failEntries--;
+
+                    return false;
+                }
+
+                return parent::addSpooledEntry($zip, $spoolPath, $contents, $entryName);
+            }
+
+            protected function closeArchive(\ZipArchive $zip): bool
+            {
+                if ($this->failClose) {
+                    $zip->unchangeAll();
+                    $zip->close();
+
+                    return false;
+                }
+
+                return parent::closeArchive($zip);
+            }
+        };
+    }
+
+    /** A media whose entry could not be written is a missing media, never a complete archive. */
+    public function testAnEntryThatCouldNotBeWrittenCountsAsMissing(): void
+    {
+        $albumId = $this->createLocalAlbum(null);
+        $this->createDoneMediaNamed($albumId, 'IMG_0001.JPG');
+        $this->createDoneMediaNamed($albumId, 'IMG_0002.JPG');
+        $this->backendServing('the-photo');
+
+        $response = $this->controllerWithArchiveWriteFailing(1, false)->downloadZip(
+            new Request('GET', '/gallery/' . $albumId . '/download', [], [], [], []),
+            ['id' => (string) $albumId]
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+        $zipPath = (string) $response->getBodyFilePath();
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($zipPath));
+        $notice = (string) $zip->getFromName('ARCHIVE_INCOMPLETE.txt');
+        $this->assertSame(2, $zip->numFiles, 'one photo and the notice');
+        $zip->close();
+        @unlink($zipPath);
+
+        $this->assertStringContainsString('1 média sur 2', $notice);
+        $row = $this->pdo->query('SELECT * FROM event_log')->fetch(\PDO::FETCH_ASSOC);
+        $this->assertSame('warning', $row['level']);
+        $this->assertSame(
+            ['album_id' => $albumId, 'expected' => 2, 'included' => 1],
+            json_decode((string) $row['context'], true)
+        );
+    }
+
+    /** Every entry refused: the same answer as an album nothing of which could be read. */
+    public function testAZipWhoseEveryEntryWasRefusedIsAnErrorAndSpendsNoBudget(): void
+    {
+        $albumId = $this->createLocalAlbum(null);
+        $this->createDoneMediaNamed($albumId, 'IMG_0001.JPG');
+        $this->backendServing('the-photo');
+
+        $response = $this->controllerWithArchiveWriteFailing(5, false)->downloadZip(
+            new Request('GET', '/gallery/' . $albumId . '/download', [], [], [], []),
+            ['id' => (string) $albumId]
+        );
+
+        $this->assertSame(503, $response->getStatusCode());
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM gallery_zip_downloads')->fetchColumn());
+    }
+
+    /** An archive that could not be written out is not handed over, and is not counted. */
+    public function testAnArchiveThatCouldNotBeFinalisedIsNotHandedOverNorCounted(): void
+    {
+        $albumId = $this->createLocalAlbum(null);
+        $this->createDoneMedia($albumId);
+        $this->backendServing('the-photo');
+
+        $response = $this->controllerWithArchiveWriteFailing(0, true)->downloadZip(
+            new Request('GET', '/gallery/' . $albumId . '/download', [], [], [], []),
+            ['id' => (string) $albumId]
+        );
+
+        $this->assertSame(500, $response->getStatusCode());
+        $this->assertNull($response->getBodyFilePath());
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM gallery_zip_downloads')->fetchColumn());
+        $rows = $this->pdo->query('SELECT event_type, level FROM event_log')->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertSame([['event_type' => 'gallery_album_zip_unreadable', 'level' => 'warning']], $rows);
+    }
+
     /** Nothing failed: the archive carries no notice. */
     public function testACompleteZipCarriesNoNotice(): void
     {
