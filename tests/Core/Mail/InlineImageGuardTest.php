@@ -65,6 +65,19 @@ final class InlineImageGuardTest extends TestCase
         $this->assertStringNotContainsString('<img', $result['html']);
     }
 
+    /**
+     * Review of PR #1791: removing an inner tag must not splice an outer
+     * one back together — the guard repeats until nothing is left to cut.
+     */
+    public function testANestedEmbedCannotBeSplicedBackTogether(): void
+    {
+        $result = InlineImageGuard::strip('<p><im<img src="data:a">g src="data:image/png;base64,AAAA"></p>');
+
+        $this->assertSame(2, $result['removed']);
+        $this->assertStringNotContainsString('<img', $result['html']);
+        $this->assertStringNotContainsString('data:', $result['html']);
+    }
+
     public function testAHostedImageAndEverythingElseIsLeftAlone(): void
     {
         $html = '<img src="https://example.be/news/qr/X/Y" alt="data: cid: in alt">'

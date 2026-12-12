@@ -45,28 +45,40 @@ final class InlineImageGuard
             return ['html' => $html, 'removed' => 0];
         }
 
+        // Repeated until a pass removes nothing: preg_replace_callback()
+        // never rescans its own output, so a tag nested inside another
+        // (`<im<img src="data:a">g src="data:…">`) would otherwise splice
+        // a second embed together out of the bytes around the first. Each
+        // pass that removes something shortens the body, so this ends.
         $removed = 0;
-        $result = preg_replace_callback(
-            self::TAG,
-            static function (array $tag) use (&$removed): string {
-                if (!self::embedsItsImage($tag[0])) {
-                    return $tag[0];
-                }
-                $removed++;
+        do {
+            $pass = 0;
+            $result = preg_replace_callback(
+                self::TAG,
+                static function (array $tag) use (&$pass): string {
+                    if (!self::embedsItsImage($tag[0])) {
+                        return $tag[0];
+                    }
+                    $pass++;
 
-                return '';
-            },
-            $html
-        );
+                    return '';
+                },
+                $html
+            );
 
-        if ($result === null) {
-            // A backtracking limit on a pathological body: keep the
-            // message, drop nothing. The render test is what guarantees
-            // the site's own templates never reach this.
-            return ['html' => $html, 'removed' => 0];
-        }
+            if ($result === null) {
+                // A backtracking limit on a pathological body: keep what
+                // the passes before it already cleaned. The render test
+                // is what guarantees the site's own templates never reach
+                // this.
+                return ['html' => $html, 'removed' => $removed];
+            }
 
-        return ['html' => $result, 'removed' => $removed];
+            $html = $result;
+            $removed += $pass;
+        } while ($pass > 0);
+
+        return ['html' => $html, 'removed' => $removed];
     }
 
     /**
