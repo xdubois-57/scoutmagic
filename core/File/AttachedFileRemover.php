@@ -76,30 +76,52 @@ final class AttachedFileRemover
      * nothing references them and nothing ever will. remove() cannot
      * serve here — it starts by deleting a document row that was never
      * written.
+     *
+     * Also what a module calls once it has deleted the one row that owned a
+     * file (an article, with its cover). The row goes either way, as the
+     * rule above says; the answer is whether the BYTES went too, so a
+     * caller that reports what it deleted does not claim a file that is
+     * still on the disk.
+     *
+     * @return bool false when bytes were left behind — a file or a
+     *              thumbnail that could not be unlinked, or no storage
+     *              path to look in; true when nothing of the file remains
+     *              (or no row named it).
      */
-    public function removeOrphan(int $fileId): void
+    public function removeOrphan(int $fileId): bool
     {
-        $this->deleteStoredFile($fileId);
+        return $this->deleteStoredFile($fileId);
     }
 
-    private function deleteStoredFile(int $fileId): void
+    private function deleteStoredFile(int $fileId): bool
     {
         $file = $this->files->findById($fileId);
         if ($file === null) {
-            return;
+            return true;
         }
 
+        $bytesGone = $this->storagePath !== '';
         if ($this->storagePath !== '') {
-            @unlink($this->storagePath . '/' . $file->relativePath);
+            $bytesGone = $this->unlinkIfPresent($this->storagePath . '/' . $file->relativePath);
             // A photo's derivatives (its thumbnail) are siblings with no
             // row of their own: left here, nothing would ever find them.
             foreach (\Core\Photo\ImageVariantService::derivativeRelativePaths($file->relativePath) as $derivative) {
-                if (is_file($this->storagePath . '/' . $derivative)) {
-                    @unlink($this->storagePath . '/' . $derivative);
-                }
+                $bytesGone = $this->unlinkIfPresent($this->storagePath . '/' . $derivative) && $bytesGone;
             }
         }
 
         $this->files->delete($fileId);
+
+        return $bytesGone;
+    }
+
+    /** Whether nothing is left at $path once the attempt is made. */
+    private function unlinkIfPresent(string $path): bool
+    {
+        if (is_file($path) || is_link($path)) {
+            @unlink($path);
+        }
+
+        return !file_exists($path);
     }
 }

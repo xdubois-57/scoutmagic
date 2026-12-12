@@ -3186,7 +3186,14 @@ class NewsIntegrationTest extends TestCase
         $csrfToken = CsrfGuard::generateToken();
 
         $this->journalService->expects($this->once())->method('log')
-            ->with('news', 'article_deleted', 'info', $this->anything(), ['article_id' => $id], $this->chiefAccountId);
+            ->with(
+                'news',
+                'article_deleted',
+                'info',
+                $this->anything(),
+                ['article_id' => $id, 'responses_deleted' => 0, 'receivables_deleted' => 0, 'files_deleted' => 0],
+                $this->chiefAccountId
+            );
 
         $request = new RequestWithInput('DELETE', '/news/' . $id, [], [], [], [], json_encode(['_csrf_token' => $csrfToken]));
 

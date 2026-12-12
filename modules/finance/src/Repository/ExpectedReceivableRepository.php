@@ -439,11 +439,14 @@ class ExpectedReceivableRepository
         return $stmt !== false ? array_map('strval', $stmt->fetchAll(\PDO::FETCH_COLUMN)) : [];
     }
 
-    public function deleteBySource(string $sourceModule, int $sourceReferenceId): void
+    /** @return int How many rows were deleted. */
+    public function deleteBySource(string $sourceModule, int $sourceReferenceId): int
     {
         $stmt = $this->pdo->prepare('DELETE FROM finance_expected_receivables WHERE source_module = ? AND '
             . 'source_reference_id = ?');
         $stmt->execute([$sourceModule, $sourceReferenceId]);
+
+        return $stmt->rowCount();
     }
 
     /**

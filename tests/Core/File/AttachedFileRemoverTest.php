@@ -143,6 +143,40 @@ class AttachedFileRemoverTest extends TestCase
         $this->assertFileExists($this->storagePath . '/sub/orphan.pdf');
     }
 
+    public function testRemoveOrphanSaysWhetherTheBytesWent(): void
+    {
+        $fileId = $this->createFile('sub/gone.pdf');
+
+        $this->assertTrue((new AttachedFileRemover($this->files, $this->storagePath))->removeOrphan($fileId));
+        $this->assertFileDoesNotExist($this->storagePath . '/sub/gone.pdf');
+        $this->assertTrue(
+            (new AttachedFileRemover($this->files, $this->storagePath))->removeOrphan(4242),
+            'no row, nothing left'
+        );
+    }
+
+    /** A path that cannot be unlinked (a directory here): the row still goes, the answer says the bytes did not. */
+    public function testRemoveOrphanReportsBytesItCouldNotRemove(): void
+    {
+        mkdir($this->storagePath . '/sub/stuck');
+        file_put_contents($this->storagePath . '/sub/stuck/inside', 'bytes');
+        $fileId = $this->files->create('sub/stuck', 'doc.pdf', 'application/pdf', 5, 'identified', null, null);
+
+        $this->assertFalse((new AttachedFileRemover($this->files, $this->storagePath))->removeOrphan($fileId));
+        $this->assertNull($this->files->findById($fileId), 'the row goes first, whatever happens to the bytes');
+
+        unlink($this->storagePath . '/sub/stuck/inside');
+        rmdir($this->storagePath . '/sub/stuck');
+    }
+
+    public function testRemoveOrphanWithoutAStoragePathLeavesTheBytes(): void
+    {
+        $fileId = $this->createFile('sub/kept.pdf');
+
+        $this->assertFalse((new AttachedFileRemover($this->files, ''))->removeOrphan($fileId));
+        $this->assertFileExists($this->storagePath . '/sub/kept.pdf');
+    }
+
     private function createFile(string $relativePath): int
     {
         file_put_contents($this->storagePath . '/' . $relativePath, 'bytes');

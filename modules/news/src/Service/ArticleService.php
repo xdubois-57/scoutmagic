@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\News\Service;
 
+use Core\File\AttachedFileRemover;
 use Core\File\FileRepository;
 use Core\Module\HomeNewsProvider;
 use Core\Security\Role;
@@ -19,6 +20,7 @@ use Modules\News\File\NewsCoverOwnershipChecker;
 use Modules\News\Repository\Article;
 use Modules\News\Repository\ArticleRepository;
 use Modules\News\Repository\FormRepository;
+use Modules\News\Repository\FormResponseRepository;
 
 class ArticleService implements HomeNewsProvider
 {
@@ -41,7 +43,10 @@ class ArticleService implements HomeNewsProvider
         private EditableContentService $editableContentService,
         private ShortUrlService $shortUrlService,
         private FileRepository $fileRepository,
-        private ?ExpectedReceivableInterface $expectedReceivable = null
+        private ?ExpectedReceivableInterface $expectedReceivable = null,
+        private ?AttachedFileRemover $fileRemover = null,
+        private ?BodyImageAccess $bodyImages = null,
+        private ?FormResponseRepository $responseRepository = null
     ) {
     }
 
@@ -478,6 +483,15 @@ class ArticleService implements HomeNewsProvider
         $updated = $this->articleRepository->findById($id);
         $this->syncCoverImageAccess($updated?->imageFileId, $visibility, $id);
 
+        // A replaced cover is not shown any more by anything (#1505): its
+        // row is already gone from the article, so only the file is left.
+        $replaced = $existing?->imageFileId;
+        if ($replaced !== null && $imageFileId !== null && $replaced !== $imageFileId
+            && $this->bodyImages?->isReclaimableCover($replaced, $id) === true
+        ) {
+            $this->removeStoredFiles([$replaced]);
+        }
+
         return $updated;
     }
 
@@ -526,8 +540,14 @@ class ArticleService implements HomeNewsProvider
      * doc comment) so they're explicitly cleaned up first when Finance is
      * available (module spec §11.5: "Cette action est irréversible" also
      * covers the money side).
+     *
+     * **The article's files go with it** (issue #1505): its cover and the
+     * images only its text names, through Core\File\AttachedFileRemover
+     * — the row first, the bytes second. A file another article still
+     * uses is kept (Service\BodyImageAccess::reclaimableWithArticle()).
+     * No catch-up for articles deleted before this existed.
      */
-    public function delete(int $id): void
+    public function delete(int $id): ArticleDeletion
     {
         // Only a draft is deleted (issue #845), whoever asks: an article
         // that is online or scheduled goes back to draft first. Checked
@@ -541,12 +561,47 @@ class ArticleService implements HomeNewsProvider
         }
 
         $form = $this->formRepository->findByArticleId($id);
+        $responsesDeleted = $form !== null ? ($this->responseRepository?->countByFormId($form->id) ?? 0) : 0;
+        // Read now: the text that names the images is deleted just below.
+        $fileIds = $this->bodyImages?->reclaimableWithArticle($id) ?? [];
+
+        $receivablesDeleted = 0;
         if ($form !== null && $this->expectedReceivable !== null) {
-            $this->expectedReceivable->deleteReceivablesForSource('news', $form->id);
+            $receivablesDeleted = $this->expectedReceivable->deleteReceivablesForSource('news', $form->id);
         }
 
         $this->editableContentService->delete(self::bodyContentKey($id));
         $this->articleRepository->delete($id);
+
+        return new ArticleDeletion($responsesDeleted, $receivablesDeleted, $this->removeStoredFiles($fileIds));
+    }
+
+    /**
+     * Takes stored files nothing references any more off the disk and out
+     * of `files`; returns how many it removed. A no-op where the
+     * composition root gave no remover (a test that is not about files).
+     *
+     * @param list<int> $fileIds
+     */
+    private function removeStoredFiles(array $fileIds): int
+    {
+        if ($this->fileRemover === null) {
+            return 0;
+        }
+
+        $removed = 0;
+        foreach ($fileIds as $fileId) {
+            if ($this->fileRepository->findById($fileId) === null) {
+                continue;
+            }
+            // Counted only when the bytes went too: the journal line says
+            // how many files left the disk, not how many rows were tried.
+            if ($this->fileRemover->removeOrphan($fileId)) {
+                $removed++;
+            }
+        }
+
+        return $removed;
     }
 
     public function markHasForm(int $articleId, bool $hasForm): void
