@@ -57,7 +57,7 @@
 {% if identity_warning %}
     {# Issue #1765: the sender's name and the subject's tag naming two units. A warning, never a
        fourth line — it stops nothing from leaving, it makes a message look forged. #}
-    <div class="alert alert-warning" role="status">
+    <div class="alert alert-warning">
         <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
         {{ identity_warning }}
     </div>

@@ -123,8 +123,16 @@ class EmailTemplateRegistry
                         "Une clé d'accès (passkey) a été ajoutée à votre compte"
                     ),
                     new EmailTemplateVariable('changed_at', 'Date et heure du changement', '11/11/2026 à 14:32'),
-                    new EmailTemplateVariable('detail_label', 'Nature du détail (clé, appareil, adresse)', 'Nom de la clé'),
-                    new EmailTemplateVariable('credential_label', 'Détail : nom de la clé, appareil ou adresse', 'iPhone'),
+                    new EmailTemplateVariable(
+                        'detail_label',
+                        'Nature du détail (clé, appareil, adresse)',
+                        'Nom de la clé'
+                    ),
+                    new EmailTemplateVariable(
+                        'credential_label',
+                        'Détail : nom de la clé, appareil ou adresse',
+                        'iPhone'
+                    ),
                     new EmailTemplateVariable('site_address', 'Adresse du site, en texte', 'exemple.be'),
                     new EmailTemplateVariable(
                         'account_url',
