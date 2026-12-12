@@ -150,15 +150,20 @@
                                             </div>
                                             <div class="text-body-secondary small">{{ member.functionLabel }}</div>
                                         </td>
-                                        <td class="small">
+                                        {# One line per address and per number, all of the same height (#1780).
+                                           On a touch pointer a number is a 44px target (app.css, .phone-link)
+                                           and an address is not: the lines are sized together in the
+                                           pointer:coarse block of app.css so that the white space between two
+                                           numbers is the one between an address and a number. #}
+                                        <td class="small roster-contact">
                                             {% if member.emails|length > 0 %}
                                                 {% for email in member.emails %}
-                                                    <div><i class="bi bi-envelope text-body-secondary" aria-hidden="true"></i> <a href="mailto:{{ email }}">{{ email }}</a></div>
+                                                    <div class="roster-contact__line"><i class="bi bi-envelope text-body-secondary" aria-hidden="true"></i> <a href="mailto:{{ email }}">{{ email }}</a></div>
                                                 {% endfor %}
                                             {% endif %}
                                             {% if member.phones|length > 0 %}
                                                 {% for number in member.phones %}
-                                                    <div><i class="bi bi-telephone text-body-secondary" aria-hidden="true"></i> <span class="visually-hidden">{{ number.label }} :</span> {{ phone(number.value) }}</div>
+                                                    <div class="roster-contact__line roster-contact__line--phone"><i class="bi bi-telephone text-body-secondary" aria-hidden="true"></i> <span class="visually-hidden">{{ number.label }} :</span> {{ phone(number.value) }}</div>
                                                 {% endfor %}
                                             {% endif %}
                                             {% if not block.contacts_shown %}
