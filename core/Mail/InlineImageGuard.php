@@ -38,7 +38,10 @@ final class InlineImageGuard
      */
     public static function strip(string $html): array
     {
-        if (stripos($html, 'data:') === false && stripos($html, 'cid:') === false) {
+        // The cheap exit looks for an image, not for « data: »: an
+        // entity-encoded or control-split scheme (`&#100;ata:`,
+        // `da&#9;ta:`) contains neither literal and is still an embed.
+        if (stripos($html, '<img') === false) {
             return ['html' => $html, 'removed' => 0];
         }
 
@@ -80,7 +83,17 @@ final class InlineImageGuard
             if (strtolower($attribute[1]) !== 'src') {
                 continue;
             }
-            $value = ltrim(($attribute[2] ?? '') . ($attribute[3] ?? '') . ($attribute[4] ?? ''));
+            // Read the value as a mail client does: character references
+            // decoded, then every C0 control and space dropped — a URL
+            // parser strips them at the edges (form feed included, which
+            // ltrim() keeps) and removes tab, CR and LF anywhere. Dropping
+            // them everywhere is stricter and costs no hosted image.
+            $value = html_entity_decode(
+                ($attribute[2] ?? '') . ($attribute[3] ?? '') . ($attribute[4] ?? ''),
+                ENT_QUOTES | ENT_HTML5,
+                'UTF-8'
+            );
+            $value = (string) preg_replace('/[\x00-\x20]+/', '', $value);
 
             return preg_match('~^(?:data|cid):~i', $value) === 1;
         }

@@ -31,6 +31,9 @@ final class SenderNameCoherenceTest extends TestCase
             'initials without small words' => ['Unité du Petit Ry', 'UPR', true],
             'initials without the kind of group' => ['Unité du Petit Ry', 'PR', true],
             'an apostrophe stays a separator' => ["Unité de l'Étoile", 'Étoile', true],
+            'a tag straddling two words is not in the name' => ['Unité du Petit Ry', 'TED', false],
+            'part of a word is not the name' => ['Unité Saint-Exemple', 'XEMP', false],
+            'one whole word' => ['Unité du Petit Ry', 'Petit', true],
             'no tag' => ['Unité du Petit Ry', '', true],
             'no name' => ['', '25SV', true],
         ];

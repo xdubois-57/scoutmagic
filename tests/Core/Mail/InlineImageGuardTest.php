@@ -38,6 +38,33 @@ final class InlineImageGuardTest extends TestCase
         $this->assertSame(3, $result['removed']);
     }
 
+    /**
+     * Review of PR #1791: a mail client strips a leading form feed and
+     * decodes character references before reading the scheme, so the
+     * guard does too.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function disguisedEmbeds(): array
+    {
+        return [
+            'leading form feed' => ["<p>a</p><img src=\"\x0Cdata:image/png;base64,AAAA\">"],
+            'leading NUL' => ["<img src=\"\x00data:image/png;base64,AAAA\">"],
+            'tab inside the scheme' => ["<img src=\"da\tta:image/png;base64,AAAA\">"],
+            'entity-encoded scheme' => ['<img src="&#100;ata:image/png;base64,AAAA">'],
+            'entity-encoded tab' => ['<img src="ci&#9;d:logo@unite">'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('disguisedEmbeds')]
+    public function testADisguisedEmbedIsRemovedToo(string $html): void
+    {
+        $result = InlineImageGuard::strip($html);
+
+        $this->assertSame(1, $result['removed']);
+        $this->assertStringNotContainsString('<img', $result['html']);
+    }
+
     public function testAHostedImageAndEverythingElseIsLeftAlone(): void
     {
         $html = '<img src="https://example.be/news/qr/X/Y" alt="data: cid: in alt">'

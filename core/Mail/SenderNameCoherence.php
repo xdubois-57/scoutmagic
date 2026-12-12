@@ -19,7 +19,7 @@ namespace Core\Mail;
  * block: it answers « coherent » whenever it cannot tell, so it only
  * speaks up when the two plainly share nothing.
  *
- * Coherent when either is empty, when the tag appears inside the name
+ * Coherent when either is empty, when the tag is a run of whole words of the name
  * (« Saint-Exemple » / « [Saint-Exemple] »), or when the tag is the name's
  * initials, with or without its small words (« Unité Saint-Exemple » /
  * « [USE] » or « [SE] »).
@@ -44,8 +44,18 @@ final class SenderNameCoherence
             return true;
         }
 
-        if (str_contains(implode('', $nameWords), $tag)) {
-            return true;
+        // Whole words only: the tag must be a run of consecutive words of
+        // the name, never a substring straddling two of them (« ted » in
+        // « UniTE Du »).
+        $count = count($nameWords);
+        for ($start = 0; $start < $count; $start++) {
+            $run = '';
+            for ($end = $start; $end < $count && strlen($run) < strlen($tag); $end++) {
+                $run .= $nameWords[$end];
+                if ($run === $tag) {
+                    return true;
+                }
+            }
         }
 
         $meaningful = array_values(array_filter(
