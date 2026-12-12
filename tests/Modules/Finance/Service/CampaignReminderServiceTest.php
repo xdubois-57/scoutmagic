@@ -188,6 +188,7 @@ class CampaignReminderServiceTest extends TestCase
             'QR' => $this->tokens->urlFor($receivable->id, 'https://scoutmagic.test'),
             'Bénéficiaire' => 'Unité SV025 Ottignies',
             'IBAN' => 'BE71 0961 2345 6769',
+            'Lien de paiement' => $this->tokens->pageUrlFor($receivable->id, 'https://scoutmagic.test'),
         ], $this->draft->rows[0]['values']);
     }
 
@@ -270,16 +271,19 @@ class CampaignReminderServiceTest extends TestCase
         foreach ($this->draft->rows as $row) {
             $this->assertSame(CampaignReminderService::COLUMNS, array_keys($row['values']), 'every column, every row');
             $rendered = (new MergeRenderer())->renderHtml($body, $row['values']);
-            $this->assertSame(1, substr_count($rendered, '<img'), 'one QR per mail');
+            // Issue #1765: no QR image in the e-mail, one link to the page.
+            $this->assertSame(0, substr_count($rendered, '<img'), 'no QR in the mail');
+            $this->assertSame(1, substr_count($rendered, '/finance/paiement/'), 'one payment page per mail');
             $this->assertStringContainsString($row['values']['Prénom'], $rendered);
         }
     }
 
     /**
-     * Many mail clients block remote images by default: an image that
-     * does not load must never leave a parent without a way to pay.
+     * Issue #1765: everything needed to pay is in the text, BEFORE the
+     * link to the page with the QR — never a link alone, which is the
+     * shape of phishing itself.
      */
-    public function testTheBodyRepeatsEverythingTheQrEncodesInText(): void
+    public function testTheBodyGivesThePaymentInTextBeforeTheLink(): void
     {
         $campaign = $this->campaignWith([['Timeo', 3825]]);
         $service = $this->service();
@@ -291,7 +295,13 @@ class CampaignReminderServiceTest extends TestCase
         $this->assertStringContainsString('BE71 0961 2345 6769', $body, 'the IBAN in text');
         $this->assertStringContainsString($values['Communication'], $body, 'the communication in text');
         $this->assertStringContainsString('38,25 €', $body, 'the amount in text');
-        $this->assertStringContainsString('bloque les images', $body, 'and it says what to do when the code is invisible');
+        $this->assertStringContainsString("Voir le QR code et l'état du paiement", $body);
+        $this->assertLessThan(
+            strpos($body, $values['Lien de paiement']),
+            strpos($body, 'BE71 0961 2345 6769'),
+            'the details come before the link'
+        );
+        $this->assertStringContainsString('Pour la participation de ' . $values['Prénom'], $body, 'what the payment is for');
     }
 
     public function testTheBodySaysWhyItAsksForOneTransferPerChild(): void
@@ -323,29 +333,41 @@ class CampaignReminderServiceTest extends TestCase
     }
 
     /**
-     * The whole round trip, which is where this used to break: the
-     * starting body is sanitized on the way into the draft, and the
-     * sanitizer parses it with DOMDocument, which percent-encodes every
-     * URI attribute — so `{{QR}}` is STORED as `%7B%7BQR%7D%7D`.
-     * Left at that the variable would never substitute and every parent
-     * would get a broken image, silently. MergeRenderer recognises the
-     * encoded shape, so what matters is that the URL is right after
-     * sanitize-then-render, not that the stored body looks pretty.
+     * The whole round trip: the starting body is sanitized on the way into
+     * the draft, and the sanitizer parses it with DOMDocument, which
+     * percent-encodes every URI attribute — so `{{Lien de paiement}}` is
+     * STORED encoded. MergeRenderer recognises the encoded shape, so what
+     * matters is that the URL is right after sanitize-then-render.
      */
-    public function testTheQrSurvivesTheSanitizerAndStillSubstitutes(): void
+    public function testThePaymentLinkSurvivesTheSanitizerAndStillSubstitutes(): void
     {
         $campaign = $this->campaignWith([['Timeo', 3825]]);
         $this->service()->createDraft($campaign, 'intendant', 'tresorier@test.be', 7);
 
         $stored = (new \Core\Security\HtmlSanitizer())->sanitize((string) $this->draft->bodyHtml);
-        $this->assertSame(1, substr_count($stored, '<img'), 'the image tag itself survives');
+        $rendered = (new MergeRenderer())->renderHtml($stored, $this->draft->rows[0]['values']);
+        $this->assertStringContainsString(
+            'href="' . htmlspecialchars($this->draft->rows[0]['values']['Lien de paiement'], ENT_QUOTES) . '"',
+            $rendered
+        );
+        $this->assertStringNotContainsString('%7B%7B', $rendered, 'no token is left unsubstituted');
+    }
 
+    /**
+     * A draft a treasurer saved before issue #1765 still carries
+     * `<img src="{{QR}}">`: the column is still filled, so it still sends.
+     */
+    public function testAnOlderDraftWithTheQrStillSubstitutes(): void
+    {
+        $campaign = $this->campaignWith([['Timeo', 3825]]);
+        $this->service()->createDraft($campaign, 'intendant', 'tresorier@test.be', 7);
+
+        $stored = (new \Core\Security\HtmlSanitizer())->sanitize('<p><img src="{{QR}}" alt="QR"></p>');
         $rendered = (new MergeRenderer())->renderHtml($stored, $this->draft->rows[0]['values']);
         $this->assertStringContainsString(
             'src="' . htmlspecialchars($this->draft->rows[0]['values']['QR'], ENT_QUOTES) . '"',
             $rendered
         );
-        $this->assertStringNotContainsString('%7B%7B', $rendered, 'no token is left unsubstituted');
     }
 
     public function testTheSameReceivableAlwaysYieldsTheSameUrl(): void

@@ -67,4 +67,14 @@ class ReceivableQrTokenService
     {
         return rtrim($baseUrl, '/') . '/finance/qr/' . $receivableId . '/' . $this->tokenFor($receivableId);
     }
+
+    /**
+     * The absolute URL of the payment page a payment e-mail links to
+     * (issue #1765) — the same token as the image, so one link a family
+     * received keeps meaning one receivable.
+     */
+    public function pageUrlFor(int $receivableId, string $baseUrl): string
+    {
+        return rtrim($baseUrl, '/') . '/finance/paiement/' . $receivableId . '/' . $this->tokenFor($receivableId);
+    }
 }

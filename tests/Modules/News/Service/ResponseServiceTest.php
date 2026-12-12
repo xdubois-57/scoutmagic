@@ -440,6 +440,50 @@ class ResponseServiceTest extends TestCase
     }
 
     /**
+     * Issue #1765: no payment QR inside the e-mail. What the payment is
+     * for, the transfer details in text, then a plain link to the page
+     * that shows the QR — in that order, in both halves.
+     */
+    public function testTheConfirmationGivesThePaymentInTextThenLinksToThePage(): void
+    {
+        $fieldId = $this->fieldRepository->create($this->formId, 0, FormField::TYPE_NUMBER, 'Repas', false, null, null, null, 5.0, null);
+        $this->makeFormPaying();
+
+        $expectedReceivable = $this->createStub(ExpectedReceivableInterface::class);
+        $expectedReceivable->method('createReceivable')->willReturn(55);
+        $expectedReceivable->method('paymentPageUrl')
+            ->willReturnCallback(static fn (string $module, int $id, string $base): string => $base . '/finance/paiement/' . $id . '/tok');
+
+        $sentHtml = null;
+        $sentText = null;
+        $this->mailService->method('send')->willReturnCallback(
+            function (string $to, string $subject, string $html, string $text) use (&$sentHtml, &$sentText): void {
+                $sentHtml = $html;
+                $sentText = $text;
+            }
+        );
+
+        $this->payingService($expectedReceivable)->submit(
+            $this->article, $this->form(), [$this->fieldRepository->findById($fieldId)],
+            null, null, 1, 'a@test.com', [$fieldId => '2'], null
+        );
+
+        foreach (['html' => (string) $sentHtml, 'text' => (string) $sentText] as $half => $body) {
+            $purpose = strpos($body, 'Pour finaliser votre inscription');
+            $iban = strpos($body, 'BE68539007547034');
+            $link = strpos($body, 'https://example.com/finance/paiement/55/tok');
+            $this->assertNotFalse($purpose, $half);
+            $this->assertNotFalse($iban, $half);
+            $this->assertNotFalse($link, $half);
+            $this->assertLessThan($iban, $purpose, $half);
+            $this->assertLessThan($link, $iban, $half);
+        }
+        $this->assertStringContainsString("Voir le QR code et l'état du paiement", (string) $sentHtml);
+        $this->assertStringNotContainsString('<img', (string) $sentHtml);
+        $this->assertStringNotContainsString('Scannez', (string) $sentHtml);
+    }
+
+    /**
      * A form whose Finances category was archived since it was chosen:
      * the respondent gets a sentence meant for them, not a 500, and no
      * half-saved answer (issue #838).

@@ -1047,12 +1047,31 @@ class RentalBookingMailService
         }
 
         $trackingUrl = $context['tracking_url'] ?? null;
-        $link = $nextStep->onTrackingPage && is_string($trackingUrl) ? $trackingUrl : '';
+        $link = ($nextStep->onTrackingPage || $nextStep->isPayment) && is_string($trackingUrl) ? $trackingUrl : '';
+
+        // A transfer (issue #1765): the details in text under the
+        // sentence, then the tracking page, which has the QR — never a QR
+        // in the e-mail, and never a link alone.
+        $details = '';
+        if ($nextStep->isPayment) {
+            try {
+                $details = $nextStep->paymentDetails !== ''
+                    ? $nextStep->paymentDetails
+                    : (string) $this->journey?->paymentDetails($booking, $asset);
+            } catch (\Throwable) {
+                $details = '';
+            }
+        }
 
         return [
             'next_step' => $nextStep->sentence,
+            'next_step_details' => $details,
             'next_step_link' => $link,
-            'next_step_link_label' => $link !== '' ? 'Ouvrir ma page de suivi' : '',
+            'next_step_link_label' => match (true) {
+                $link === '' => '',
+                $nextStep->isPayment => "Voir le QR code et l'état du paiement",
+                default => 'Ouvrir ma page de suivi',
+            },
         ];
     }
 

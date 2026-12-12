@@ -87,6 +87,34 @@ class RentalJourneyService
     }
 
     /**
+     * The transfer the renter is asked for, as plain text lines — amount
+     * due at this stage, beneficiary, IBAN, communication — for the
+     * « Et maintenant ? » block of an e-mail (issue #1765). The e-mail
+     * writes them out and links to the tracking page for the QR: no payment
+     * QR travels inside an e-mail. '' when nothing is due now or the
+     * account has no IBAN — the sentence and the link still go.
+     */
+    public function paymentDetails(RentalBooking $booking, RentalAsset $asset): string
+    {
+        if ($this->payments === null) {
+            return '';
+        }
+
+        $instructions = $this->payments->paymentInstructions($booking, $this->payments->settingsFor($asset->id));
+        if ($instructions === null || $instructions['amount_cents'] <= 0 || $instructions['iban'] === null) {
+            return '';
+        }
+
+        return implode("\n", [
+            'Montant : ' . number_format($instructions['amount_cents'] / 100, 2, ',', ' ') . ' €',
+            'Bénéficiaire : ' . ($instructions['beneficiary'] ?? ''),
+            // Already grouped for reading by paymentInstructions().
+            'IBAN : ' . $instructions['iban'],
+            'Communication : ' . $instructions['communication'],
+        ]);
+    }
+
+    /**
      * @param RentalDocument[]|null $documents read here when not given
      * @param array<string, mixed>|null $payment read here when not given
      * @param array<string, array{at: \DateTimeImmutable, by: ?string}>|null $marks

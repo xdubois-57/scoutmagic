@@ -460,6 +460,11 @@
           "example": "Montant à payer : 45,00 €\nCompte : Unité Saint-Georges\nIBAN : BE68 5390 0754 7034\nCommunication structurée : +++123/4567/89012+++"
         },
         {
+          "name": "payment_url",
+          "label": "Lien de paiement",
+          "example": "https://exemple.be/finance/paiement/42/3f9c2a7b"
+        },
+        {
           "name": "edit_url",
           "label": "Lien pour modifier la réponse",
           "example": "https://exemple.be/news/12/reponse/abc"

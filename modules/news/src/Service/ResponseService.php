@@ -1510,6 +1510,15 @@ class ResponseService
             // confirmation a family receives.
             'answers_summary' => self::summaryLines($answersForEmail),
             'payment_summary' => self::paymentLines($payment),
+            // The page with the QR (issue #1765): no payment QR travels
+            // inside the e-mail, the details above are written in text.
+            'payment_url' => $payment !== null && $response->receivableId !== null
+                ? (string) $this->expectedReceivable?->paymentPageUrl(
+                    self::RECEIVABLE_SOURCE,
+                    $response->receivableId,
+                    $this->baseUrl
+                )
+                : '',
             'edit_url' => $editUrl,
             // The ticket. `ticket_reference` is a DECLARED variable, so
             // it survives a reworded body — and it has to, because it is

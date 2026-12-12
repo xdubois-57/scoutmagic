@@ -731,6 +731,34 @@ final class RentalBookingMailServiceTest extends TestCase
         $this->assertStringNotContainsString('Ouvrir ma page de suivi', $this->onlyMail()['html']);
     }
 
+    /**
+     * Issue #1765: a transfer is written out in text under the sentence,
+     * then linked to the tracking page, which shows the QR — never a QR in
+     * the e-mail, never a link alone.
+     */
+    public function testAPaymentStepWritesItsDetailsThenLinksToTheQr(): void
+    {
+        $this->service = $this->serviceWithNextStep(
+            (new \Modules\Rental\Booking\RenterNextStep(
+                'À vous : pour votre réservation LOC-A2B3C4, versez le solde.',
+                isPayment: true
+            ))->withPaymentDetails("Montant : 120,00 €\nBénéficiaire : Unité\nIBAN : BE68 5390 0754 7034\nCommunication : +++123/4567/89012+++")
+        );
+        $this->sent = [];
+        ($this->everySender()['decision'])();
+        $mail = $this->onlyMail();
+
+        foreach (['html' => $mail['html'], 'text' => $mail['text']] as $half => $body) {
+            $iban = strpos($body, 'BE68 5390 0754 7034');
+            $link = strpos($body, 'Voir le QR code et l');
+            $this->assertNotFalse($iban, $half);
+            $this->assertNotFalse($link, $half);
+            $this->assertLessThan($link, $iban, $half . ': the details come before the link');
+        }
+        $this->assertStringContainsString('/locations/suivi/', $mail['html']);
+        $this->assertStringNotContainsString('<img', $mail['html']);
+    }
+
     /** A customised body cannot drop it: it is the frame's. */
     public function testACustomisedBodyKeepsTheBlock(): void
     {

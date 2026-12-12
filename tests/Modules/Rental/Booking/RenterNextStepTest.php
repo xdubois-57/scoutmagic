@@ -209,7 +209,7 @@ final class RenterNextStepTest extends TestCase
         ]);
 
         $this->assertSame(
-            "À vous : versez l'acompte en indiquant la communication +++123/4567/89012+++ avant le 10/03/2027.",
+            "À vous : pour votre réservation LOC-A2B3C4, versez l'acompte en indiquant la communication +++123/4567/89012+++ avant le 10/03/2027.",
             $step->sentence
         );
     }
@@ -226,7 +226,7 @@ final class RenterNextStepTest extends TestCase
         ]);
 
         $this->assertSame(
-            'À vous : versez la caution en indiquant la communication +++123/4567/89012+++ avant le 10/03/2027.',
+            'À vous : pour votre réservation LOC-A2B3C4, versez la caution en indiquant la communication +++123/4567/89012+++ avant le 10/03/2027.',
             $step->sentence
         );
     }

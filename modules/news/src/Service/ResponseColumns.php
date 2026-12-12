@@ -49,6 +49,7 @@ class ResponseColumns
     public const BENEFICIARY = 'Bénéficiaire';
     public const IBAN = 'IBAN';
     public const PAYMENT_QR = 'QR de paiement';
+    public const PAYMENT_LINK = 'Lien de paiement';
     public const TICKET_REFERENCE = 'Référence du billet';
     public const TICKET_STATE = 'État du billet';
     public const TICKET_USED_AT = "Heure d'entrée";
@@ -121,6 +122,10 @@ class ResponseColumns
             $columns[] = new ResponseColumn(self::BENEFICIARY, 'beneficiary');
             $columns[] = new ResponseColumn(self::IBAN, 'iban');
             $columns[] = new ResponseColumn(self::PAYMENT_QR, 'payment_qr');
+            // The page with the QR, what a payment e-mail now links to
+            // instead of carrying the image (issue #1765). The QR column
+            // stays: a draft a unit saved before still points at it.
+            $columns[] = new ResponseColumn(self::PAYMENT_LINK, 'payment_link');
         }
 
         if ($form->issuesTicket) {
@@ -174,6 +179,7 @@ class ResponseColumns
             'beneficiary' => $this->accountOf($response)['beneficiary'] ?? '',
             'iban' => $this->accountOf($response)['iban'] ?? '',
             'payment_qr' => $this->paymentQrUrl($response),
+            'payment_link' => $this->paymentPageUrl($response),
             'ticket_reference' => $response->hasTicket()
                 ? TicketService::format((string) $response->ticketReference)
                 : '',
@@ -328,6 +334,25 @@ class ResponseColumns
         return (string) $this->expectedReceivable->paymentQrUrl(
             ResponseService::RECEIVABLE_SOURCE,
             (int) $response->receivableId,
+            $this->baseUrl
+        );
+    }
+
+    /**
+     * The payment page's absolute address whenever the response carries a
+     * receivable (issue #1765). Unlike the QR it stays once paid: the page
+     * then says « Paiement reçu — merci », which is the answer a parent
+     * opening an old reminder needs.
+     */
+    private function paymentPageUrl(FormResponse $response): string
+    {
+        if ($response->receivableId === null || $this->expectedReceivable === null) {
+            return '';
+        }
+
+        return (string) $this->expectedReceivable->paymentPageUrl(
+            ResponseService::RECEIVABLE_SOURCE,
+            $response->receivableId,
             $this->baseUrl
         );
     }

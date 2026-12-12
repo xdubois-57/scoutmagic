@@ -362,6 +362,15 @@ class ExpectedReceivableService implements ExpectedReceivableInterface
         return $this->qrTokens->urlFor($receivableId, $baseUrl);
     }
 
+    public function paymentPageUrl(string $sourceModule, int $receivableId, string $baseUrl): ?string
+    {
+        if ($this->qrTokens === null || $this->ownedBy($sourceModule, $receivableId) === null) {
+            return null;
+        }
+
+        return $this->qrTokens->pageUrlFor($receivableId, $baseUrl);
+    }
+
     /**
      * Statuses for many receivables at once, keyed by receivable id — the
      * reconciliation page (Service\ReceivablesOverviewService) needs one

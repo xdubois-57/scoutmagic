@@ -11,6 +11,7 @@ namespace Modules\Finance\Controller;
 use Core\Http\Controller\AbstractController;
 use Core\Http\Request;
 use Core\Http\Response;
+use Core\Mail\NoticeImage;
 use Modules\Finance\Api\SepaQrCodeInterface;
 use Modules\Finance\Repository\AccountRepository;
 use Modules\Finance\Repository\ExpectedReceivableRepository;
@@ -66,58 +67,154 @@ class ReceivableQrController extends AbstractController
     /**
      * GET /finance/qr/{id}/{token}
      *
+     * The image saved mail-merge drafts and reminders already sent point
+     * at. It stays an image — a draft's `<img src>` cannot follow a page —
+     * and once nothing is owed it says so in words rather than failing
+     * (issue #1765): a parent who paid between the sending and the reading
+     * sees « Paiement reçu — merci », not a broken square.
+     *
      * @param array<string, string> $params
      */
     public function png(Request $request, array $params): Response
     {
+        $state = $this->resolve($params);
+        if ($state === null) {
+            return new Response('Not Found', 404);
+        }
+
+        if ($state['closed']) {
+            return self::notice(['Paiement clôturé', 'Plus aucun virement n\'est demandé.']);
+        }
+        if ($state['remaining'] <= 0) {
+            // Serving a QR for 0 € would produce a payment request a bank
+            // refuses, which reads as a broken site rather than as a
+            // settled receivable.
+            return self::notice(['Paiement reçu', 'Merci !']);
+        }
+        if ($state['png'] === null) {
+            return new Response('Not Found', 404);
+        }
+
+        return (new Response($state['png']))
+            ->setHeader('Content-Type', 'image/png')
+            ->setHeader('Content-Length', (string) strlen($state['png']))
+            // Never a shared cache: the image is one family's payment
+            // request, and it changes the moment they pay part of it.
+            ->setHeader('Cache-Control', 'private, max-age=300');
+    }
+
+    /**
+     * GET /finance/paiement/{id}/{token}
+     *
+     * **The page a payment e-mail links to** (issue #1765): no payment QR
+     * travels inside an e-mail any more — it is the strongest « quishing »
+     * signal a filter knows, and it cannot be scanned on the phone the
+     * e-mail is read on anyway. The e-mail says what the payment is for
+     * and gives the transfer details in text; this page adds the QR, two
+     * copy buttons and the live state.
+     *
+     * Same token, same rules as the image: what is still due at the moment
+     * of opening, « Paiement reçu — merci » once settled, nothing for a
+     * closed campaign. It shows nothing the e-mail does not already say:
+     * no name, no other receivable. `noindex` and never a shared cache.
+     *
+     * @param array<string, string> $params
+     */
+    public function page(Request $request, array $params): Response
+    {
+        $state = $this->resolve($params);
+        if ($state === null) {
+            return $this->notFound();
+        }
+
+        return $this->render('@finance/payment_page.html.twig', [
+            'closed' => $state['closed'],
+            'remaining_cents' => $state['remaining'],
+            'received_cents' => $state['received'],
+            'due_cents' => $state['due'],
+            'qr_data_uri' => $state['png'] !== null ? 'data:image/png;base64,' . base64_encode($state['png']) : null,
+            'beneficiary' => $state['beneficiary'],
+            // Grouped for READING only — IbanNormalizer::format() must
+            // never travel further (ARCHITECTURE.md §8.72).
+            'iban_display' => $state['iban'] !== null ? IbanNormalizer::format($state['iban']) : null,
+            'communication' => $state['communication'],
+        ])
+            ->setHeader('Cache-Control', 'private, no-store')
+            ->setHeader('X-Robots-Tag', 'noindex, nofollow');
+    }
+
+    /**
+     * Everything both answers read, or null when the link is not one the
+     * site issued for a receivable that exists — the same answer either
+     * way, so a wrong token does not tell a prober which ids are real.
+     *
+     * @param array<string, string> $params
+     * @return array{
+     *     closed: bool, remaining: int, received: int, due: int, png: ?string,
+     *     beneficiary: string, iban: ?string, communication: string
+     * }|null
+     */
+    private function resolve(array $params): ?array
+    {
         $receivableId = (int) ($params['id'] ?? 0);
         if (!$this->tokens->isValid($receivableId, (string) ($params['token'] ?? ''))) {
-            // The same answer as an id that does not exist: a wrong token
-            // must not tell a prober which receivables are real.
-            return new Response('Not Found', 404);
+            return null;
         }
 
         $receivable = $this->receivables->findById($receivableId);
-        if ($receivable === null || $this->sepaQrCode === null) {
-            return new Response('Not Found', 404);
-        }
-
-        // Same answer as nothing left to pay: from the family's side, a
-        // closed campaign is a demand that is no longer made.
-        if ($this->receivableCampaigns->withoutClosedCampaigns([$receivable]) === []) {
-            return new Response('Not Found', 404);
+        if ($receivable === null) {
+            return null;
         }
 
         $account = $this->accounts->findById($receivable->accountId);
-        if ($account === null || $account->iban === null || $account->iban === '') {
-            return new Response('Not Found', 404);
+        if ($account === null) {
+            return null;
         }
+        $iban = $account->iban !== null && $account->iban !== '' ? IbanNormalizer::normalize($account->iban) : null;
+        $beneficiary = $account->holderName ?? $account->name;
+
+        // From the family's side, a closed campaign is a demand that is no
+        // longer made (issue #1436): no code, no amount.
+        $closed = $this->receivableCampaigns->withoutClosedCampaigns([$receivable]) === [];
 
         // refreshAndSettle() rather than a plain read: the amount asked
         // for is the one thing here that must never be stale. A parent
         // who paid half yesterday and opens the mail today would
         // otherwise be shown the full amount again, and pay it.
-        $remaining = $this->allocations->refreshAndSettle([$receivable])[$receivable->id]->amountRemainingCents();
-        if ($remaining <= 0) {
-            // Nothing left to ask for. Serving a QR for 0 € would produce
-            // a payment request a bank refuses, which reads as a broken
-            // site rather than as a settled receivable.
-            return new Response('Not Found', 404);
+        $settlement = $this->allocations->refreshAndSettle([$receivable])[$receivable->id];
+        $remaining = $closed ? 0 : $settlement->amountRemainingCents();
+
+        $png = null;
+        if (!$closed && $remaining > 0 && $iban !== null && $this->sepaQrCode !== null) {
+            $png = $this->sepaQrCode->generatePng($beneficiary, $iban, null, $remaining, $receivable->communication);
         }
 
-        $png = $this->sepaQrCode->generatePng(
-            $account->holderName ?? $account->name,
-            IbanNormalizer::normalize($account->iban),
-            null,
-            $remaining,
-            $receivable->communication
-        );
+        return [
+            'closed' => $closed,
+            'remaining' => $remaining,
+            'received' => $settlement->amountAllocatedCents,
+            'due' => $settlement->amountDueCents,
+            'png' => $png,
+            'beneficiary' => $beneficiary,
+            'iban' => $iban,
+            'communication' => $receivable->communication,
+        ];
+    }
+
+    /**
+     * A picture that says the request is over, in place of the QR an
+     * e-mail already sent points at. Never cached: should the receivable
+     * be reopened, the code has to come back.
+     *
+     * @param list<string> $lines
+     */
+    private static function notice(array $lines): Response
+    {
+        $png = NoticeImage::png($lines);
 
         return (new Response($png))
             ->setHeader('Content-Type', 'image/png')
             ->setHeader('Content-Length', (string) strlen($png))
-            // Never a shared cache: the image is one family's payment
-            // request, and it changes the moment they pay part of it.
-            ->setHeader('Cache-Control', 'private, max-age=300');
+            ->setHeader('Cache-Control', 'no-store');
     }
 }

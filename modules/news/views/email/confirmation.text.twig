@@ -21,9 +21,13 @@ Votre billet — le code à présenter à l'entrée :
 {% endif %}
 {% if payment_summary %}
 
-Paiement :
+Pour finaliser votre inscription à {{ article_title }} :
 
 {{ payment_summary }}
+{% if payment_url|default('') %}
+
+Voir le QR code et l'état du paiement : {{ payment_url }}
+{% endif %}
 {% endif %}
 {% if edit_url %}
 

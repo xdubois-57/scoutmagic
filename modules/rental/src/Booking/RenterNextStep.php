@@ -46,8 +46,27 @@ final class RenterNextStep
     public function __construct(
         public readonly string $sentence,
         /** Whether what the renter has to do is done on their tracking page. */
-        public readonly bool $onTrackingPage = false
+        public readonly bool $onTrackingPage = false,
+        /**
+         * Whether the thing to do is a transfer (issue #1765): an e-mail then
+         * gives the transfer details in text under the sentence and links to
+         * the tracking page, which shows the QR — never a QR in the e-mail.
+         */
+        public readonly bool $isPayment = false,
+        /**
+         * The transfer details as plain text, one per line — amount,
+         * beneficiary, IBAN, communication — or '' when they are not known.
+         * Filled by the e-mail through RentalJourneyService::paymentDetails(),
+         * which can read the payment instructions; this class stays pure.
+         */
+        public readonly string $paymentDetails = ''
     ) {
+    }
+
+    /** The same step, carrying the transfer details the e-mail writes out. */
+    public function withPaymentDetails(string $details): self
+    {
+        return new self($this->sentence, $this->onTrackingPage, $this->isPayment, $details);
     }
 
     /**
@@ -163,6 +182,7 @@ final class RenterNextStep
                 $waiting . 'nous vérifions votre copie signée et vous renverrons le contrat signé par les deux parties.'
             ),
             BookingMilestones::DEPOSIT_RECEIVED => self::pay(
+                $booking,
                 "l'acompte",
                 $payment['deposit_due_date'] ?? null,
                 $payment
@@ -173,6 +193,7 @@ final class RenterNextStep
                     : 'nous confirmons votre réservation et vous écrirons dès que c\'est fait.')
             ),
             BookingMilestones::BALANCE_RECEIVED => self::pay(
+                $booking,
                 'le solde',
                 $payment['balance_due_date'] ?? null,
                 $payment
@@ -180,6 +201,7 @@ final class RenterNextStep
             // The booking's one communication: the security deposit is part
             // of the same receivable and has none of its own (issue #927).
             BookingMilestones::SECURITY_DEPOSIT_RECEIVED => self::pay(
+                $booking,
                 'la caution',
                 $securityDeposit['due_date'] ?? null,
                 $payment
@@ -203,7 +225,7 @@ final class RenterNextStep
 
         // Whatever the step, a hold still running is said: the tracking
         // page shows no other line for it once this sentence is there.
-        return new self($step->sentence . self::hold($booking, $now), $step->onTrackingPage);
+        return new self($step->sentence . self::hold($booking, $now), $step->onTrackingPage, $step->isPayment);
     }
 
     /**
@@ -231,13 +253,17 @@ final class RenterNextStep
     /** An invoice calls for its payment, whatever the journey says next. */
     public static function payInvoice(): self
     {
-        return new self('À vous : réglez la facture selon les modalités qu\'elle indique.');
+        return new self('À vous : réglez la facture selon les modalités qu\'elle indique.', isPayment: true);
     }
 
     /**
+     * Which booking the transfer is for comes first (issue #1765): a
+     * request for money that does not say what it pays reads like a fake
+     * invoice, to a filter and to a renter alike.
+     *
      * @param array<string, mixed> $payment the part carrying `communication`
      */
-    private static function pay(string $what, mixed $dueDate, array $payment): self
+    private static function pay(RentalBooking $booking, string $what, mixed $dueDate, array $payment): self
     {
         $due = is_string($dueDate) ? DateInput::iso($dueDate) : null;
         $communication = is_string($payment['communication'] ?? null) && $payment['communication'] !== ''
@@ -245,8 +271,9 @@ final class RenterNextStep
             : '';
 
         return new self(
-            'À vous : versez ' . $what . $communication
-            . ($due !== null ? ' avant le ' . $due->format('d/m/Y') : '') . '.'
+            'À vous : pour votre réservation ' . $booking->reference . ', versez ' . $what . $communication
+            . ($due !== null ? ' avant le ' . $due->format('d/m/Y') : '') . '.',
+            isPayment: true
         );
     }
 

@@ -134,14 +134,24 @@ class ReceivableQrControllerTest extends TestCase
         $this->assertNotSame($unexpected, $body);
     }
 
-    public function testASettledReceivableHasNoImageToServe(): void
+    /**
+     * Issue #1765: an e-mail already sent keeps pointing here. A parent
+     * who paid between the sending and the reading sees words, not a
+     * broken square — and never a code asking for 0 €.
+     */
+    public function testASettledReceivableServesThePaymentReceivedNotice(): void
     {
         $this->transactions->create(
             $this->accountId, $this->scoutYearId, 'REF-1', '2026-02-18',
             'Virement +++123/4567/89012+++', 45.00, null, null, 'import', null
         );
 
-        $this->assertSame(404, $this->fetch($this->receivableId, $this->tokens->tokenFor($this->receivableId))->getStatusCode());
+        $response = $this->fetch($this->receivableId, $this->tokens->tokenFor($this->receivableId));
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('image/png', $response->getHeaders()['Content-Type'] ?? null);
+        $this->assertSame(\Core\Mail\NoticeImage::png(['Paiement reçu', 'Merci !']), $response->getBody());
+        $this->assertSame('no-store', $response->getHeaders()['Cache-Control'] ?? null);
     }
 
     public function testAnAccountWithoutAnIbanServesNothingRatherThanAnUnusableCode(): void
@@ -153,8 +163,9 @@ class ReceivableQrControllerTest extends TestCase
 
     /**
      * Issue #1436: the member page drops a closed campaign's demand, and
-     * this is the code that page shows — so the image goes too, answering
-     * like a settled receivable. Reopening brings it back.
+     * this is the code that page shows — so the code goes too, replaced
+     * by a notice (issue #1765) rather than a broken image. Reopening
+     * brings it back.
      */
     public function testAClosedCampaignsReceivableHasNoImageUntilItReopens(): void
     {
@@ -169,8 +180,11 @@ class ReceivableQrControllerTest extends TestCase
 
         $this->campaigns->setStatus($campaignId, Campaign::STATUS_CLOSED, '2026-03-01 10:00:00');
         $closed = $this->fetch($receivableId, $token);
-        $this->assertSame(404, $closed->getStatusCode());
-        $this->assertSame($this->fetch(9999, $this->tokens->tokenFor(9999))->getBody(), $closed->getBody());
+        $this->assertSame(200, $closed->getStatusCode());
+        $this->assertSame(
+            \Core\Mail\NoticeImage::png(['Paiement clôturé', 'Plus aucun virement n\'est demandé.']),
+            $closed->getBody()
+        );
 
         $this->campaigns->setStatus($campaignId, Campaign::STATUS_OPEN, null);
         $this->assertSame(200, $this->fetch($receivableId, $token)->getStatusCode());
@@ -223,6 +237,87 @@ class ReceivableQrControllerTest extends TestCase
 
         $this->assertNull($api->paymentQrUrl('news', $this->receivableId, 'https://example.be'), "finance's own");
         $this->assertNull($api->paymentQrUrl('news', 9999, 'https://example.be'), 'unknown');
+    }
+
+    // --- The payment page (issue #1765) ---
+
+    private function page(int $receivableId, string $token): \Core\Http\Response
+    {
+        $root = dirname(__DIR__, 4);
+        $twig = \Core\View\TwigFactory::create($root . '/core/View/templates', false, ['finance' => $root . '/modules/finance/views']);
+        $twig->addGlobal('site_name', 'Unité Test');
+        $twig->addGlobal('csp_nonce', 'n');
+        $controller = new ReceivableQrController(
+            $twig,
+            $this->receivables,
+            new AccountRepository($this->pdo, $this->encryption),
+            FinanceTestHelper::allocationService($this->pdo, $this->encryption, $this->receivables),
+            $this->tokens,
+            new ReceivableCampaigns($this->campaignRows, $this->campaigns),
+            new SepaQrCodeService()
+        );
+
+        return $controller->page(
+            new Request('GET', '/finance/paiement/' . $receivableId . '/' . $token, [], [], [], []),
+            ['id' => (string) $receivableId, 'token' => $token]
+        );
+    }
+
+    public function testThePageShowsWhatIsDueTheQrAndTheCopyButtons(): void
+    {
+        $response = $this->page($this->receivableId, $this->tokens->tokenFor($this->receivableId));
+        $html = $response->getBody();
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertStringContainsString('45,00', $html);
+        $this->assertStringContainsString('data:image/png;base64,', $html);
+        $this->assertStringContainsString('BE71 0961 2345 6769', $html);
+        $this->assertStringContainsString('+++123/4567/89012+++', $html);
+        $this->assertStringContainsString("Copier l'IBAN", $html);
+        $this->assertStringContainsString('Copier la communication', $html);
+        $this->assertStringContainsString('noindex', $html);
+        $this->assertSame('noindex, nofollow', $response->getHeaders()['X-Robots-Tag'] ?? null);
+        $this->assertSame('private, no-store', $response->getHeaders()['Cache-Control'] ?? null);
+    }
+
+    public function testThePageThanksOnceSettledAndOffersNoCode(): void
+    {
+        $this->transactions->create(
+            $this->accountId, $this->scoutYearId, 'REF-1', '2026-02-18',
+            'Virement +++123/4567/89012+++', 45.00, null, null, 'import', null
+        );
+
+        $html = $this->page($this->receivableId, $this->tokens->tokenFor($this->receivableId))->getBody();
+
+        $this->assertStringContainsString('Paiement reçu — merci', $html);
+        $this->assertStringNotContainsString('data:image/png', $html);
+        $this->assertStringNotContainsString("Copier l'IBAN", $html);
+    }
+
+    public function testThePageRefusesAWrongTokenLikeTheImage(): void
+    {
+        $this->assertSame(404, $this->page($this->receivableId, 'nope')->getStatusCode());
+        $this->assertSame(404, $this->page(9999, $this->tokens->tokenFor(9999))->getStatusCode());
+    }
+
+    public function testTheApisPaymentPageAddressIsThePageWithTheSameToken(): void
+    {
+        $newsReceivable = $this->receivables->create(
+            'news', 3, $this->accountId, 3000, '+++100/0000/00012+++', null, null
+        );
+        $api = new \Modules\Finance\Service\ExpectedReceivableService(
+            $this->receivables,
+            FinanceTestHelper::allocationService($this->pdo, $this->encryption, $this->receivables),
+            new \Modules\Finance\Repository\CategoryRepository($this->pdo),
+            new \Modules\Finance\Service\FinanceJournal(),
+            $this->tokens
+        );
+
+        $this->assertSame(
+            'https://example.be/finance/paiement/' . $newsReceivable . '/' . $this->tokens->tokenFor($newsReceivable),
+            $api->paymentPageUrl('news', $newsReceivable, 'https://example.be/')
+        );
+        $this->assertNull($api->paymentPageUrl('news', $this->receivableId, 'https://example.be'), "finance's own");
     }
 
     private function fetch(int $receivableId, string $token): \Core\Http\Response

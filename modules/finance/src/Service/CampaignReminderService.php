@@ -39,7 +39,7 @@ use Modules\MassMail\Api\MassMailDraftInterface;
  *
  * **"One transfer per child" now holds by construction.** Every mail
  * carries exactly one payment block — a first name, an amount, a
- * communication, a QR — so it can only invite one transfer, the one that
+ * communication, a link to its payment page — so it can only invite one transfer, the one that
  * makes the payment identifiable when it lands. The instruction still
  * says its own reason, because the rule unexplained reads as bureaucracy.
  * And no child is ever left out: the body used to carry one section per
@@ -51,10 +51,14 @@ use Modules\MassMail\Api\MassMailDraftInterface;
  * longer decided here — that is mass_mail's rule for a member, the same
  * as for any other publipostage line.
  *
- * **The QR is a URL, and the body repeats everything it encodes in
- * text.** Many mail clients block remote images by default, so the parent
- * sees an empty frame until they allow them: an image that does not load
- * must never leave somebody without a way to pay.
+ * **No QR in the e-mail, a link to the page that has it** (issue #1765).
+ * A payment QR in a bulk mailing is the strongest « quishing » signal a
+ * filter knows, and it cannot be scanned on the phone the e-mail is read
+ * on. The body says what the payment is for, gives everything needed to
+ * pay in text, then links to `/finance/paiement/{id}/{token}` — the QR,
+ * the copy buttons and the live state. Never a link alone. The `QR`
+ * column stays, filled as before, so a draft a treasurer saved earlier
+ * with `{{QR}}` still sends.
  *
  * mass_mail is an optional dependency (ARCHITECTURE.md §7.5): with the
  * module disabled the button simply is not offered and the campaign works
@@ -66,7 +70,7 @@ class CampaignReminderService
      * The audience's payment columns. Imported columns follow them in
      * the composer; these calculated values win on a matching name.
      */
-    public const COLUMNS = ['Prénom', 'Montant', 'Communication', 'QR', 'Bénéficiaire', 'IBAN'];
+    public const COLUMNS = ['Prénom', 'Montant', 'Communication', 'QR', 'Bénéficiaire', 'IBAN', 'Lien de paiement'];
 
     public function __construct(
         private CampaignRowRepository $rows,
@@ -139,6 +143,7 @@ class CampaignReminderService
                     'QR' => $this->qrTokens->urlFor($demand['receivable_id'], $this->baseUrl),
                     'Bénéficiaire' => $beneficiary,
                     'IBAN' => $iban,
+                    'Lien de paiement' => $this->qrTokens->pageUrlFor($demand['receivable_id'], $this->baseUrl),
                 ] + $mergeData,
             ];
             $columns = array_values(array_unique([...$columns, ...array_map('strval', array_keys($mergeData))]));
@@ -166,16 +171,16 @@ class CampaignReminderService
      * The starting body, offered to the composer.
      *
      * Public so a test can read the promises it makes without going
-     * through the mail-merge module: one payment block, the payment
-     * details in text under the QR, and the reason for asking one
-     * transfer per child. It holds no section ({{#…}}): every row fills
-     * every variable, so nothing in it is ever conditional.
+     * through the mail-merge module: what the payment is for, the payment
+     * details in text, the reason for asking one transfer per child, then
+     * the link to the payment page (issue #1765) — no image. It holds no
+     * section ({{#…}}): every row fills every variable, so nothing in it
+     * is ever conditional.
      */
     public function draftBody(): string
     {
         return '<p>Bonjour,</p>'
-            . '<p>Il reste {{Montant}} à régler pour {{Prénom}}.</p>'
-            . '<p><img src="{{QR}}" alt="QR de paiement" width="200" height="200"></p>'
+            . '<p>Pour la participation de {{Prénom}}, il reste {{Montant}} à régler.</p>'
             . '<p>Bénéficiaire : {{Bénéficiaire}}<br>'
             . 'IBAN : {{IBAN}}<br>'
             . 'Communication : {{Communication}}<br>'
@@ -183,8 +188,7 @@ class CampaignReminderService
             . '<p><strong>Un virement par enfant, s\'il vous plaît</strong>, avec cette communication : c\'est ce '
             . "qui nous permet d'identifier chaque paiement à son arrivée. Si vous avez plusieurs enfants dans "
             . "l'unité, chacun reçoit son propre e-mail.</p>"
-            . "<p>Si le code ne s'affiche pas, votre logiciel de messagerie bloque les images : les "
-            . 'informations sous le code suffisent pour faire le virement à la main.</p>'
+            . '<p><a href="{{Lien de paiement}}">Voir le QR code et l\'état du paiement</a></p>'
             . '<p>Merci, et bonne route.</p>';
     }
 

@@ -1,0 +1,73 @@
+{% extends "base.html.twig" %}
+
+{#
+  The page a payment e-mail links to (issue #1765) — « Voir le QR code et
+  l'état du paiement ». Reached by a token, without a session.
+
+  No payment QR travels inside an e-mail any more: the e-mail says what
+  the payment is for and gives the transfer details in text, and this page
+  adds the QR, a copy button for each value a banking app asks for, and
+  the state of the payment at the moment it is opened.
+
+  It shows nothing the e-mail does not already say — no name, no other
+  receivable — and is never indexed (`noindex` here and in the response's
+  `X-Robots-Tag`).
+#}
+
+{% block title %}Paiement — {{ site_name }}{% endblock %}
+
+{% block head_meta %}
+    <meta name="robots" content="noindex, nofollow">
+{% endblock %}
+
+{% block content %}
+    <div class="page-medium">
+    {% include 'partials/page_header.html.twig' with {
+        title: 'Paiement',
+        subtitle: site_name,
+    } only %}
+
+        {% if closed %}
+            {% include 'partials/empty_state.html.twig' with {
+                message: "Plus aucun virement n'est demandé pour ce paiement.",
+                icon: 'bi-check2-circle',
+            } only %}
+        {% elseif remaining_cents <= 0 %}
+            {% include 'partials/empty_state.html.twig' with {
+                message: 'Paiement reçu — merci !',
+                icon: 'bi-check2-circle',
+            } only %}
+        {% else %}
+            {% include 'partials/payment_details.html.twig' with {
+                remaining_cents: remaining_cents,
+                received_cents: received_cents,
+                due_cents: due_cents,
+                qr_data_uri: qr_data_uri,
+                beneficiary: beneficiary,
+                iban_display: iban_display,
+                communication: communication,
+            } only %}
+
+            <div class="d-flex flex-wrap gap-2">
+                {% if iban_display %}
+                    <span id="payment-iban" hidden>{{ iban_display }}</span>
+                    <button type="button" class="btn btn-outline-primary" data-payment-copy="payment-iban" hidden>
+                        Copier l'IBAN
+                    </button>
+                {% endif %}
+                <span id="payment-communication" hidden>{{ communication }}</span>
+                <button type="button" class="btn btn-outline-primary" data-payment-copy="payment-communication" hidden>
+                    Copier la communication
+                </button>
+            </div>
+            <p class="small text-body-secondary mt-3 mb-0">
+                Sur un autre appareil, scannez le code avec votre application bancaire.
+                Sur ce téléphone, copiez l'IBAN et la communication dans votre application.
+            </p>
+        {% endif %}
+    </div>
+{% endblock %}
+
+{% block scripts %}
+    <script src="{{ asset('/assets/js/payment-copy.js') }}" defer nonce="{{ csp_nonce }}"></script>
+{% endblock %}
