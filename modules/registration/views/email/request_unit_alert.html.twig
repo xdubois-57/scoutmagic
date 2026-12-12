@@ -7,6 +7,9 @@
   secret link cannot reach this e-mail whatever the text says.
 #}
 {% block content %}
-    <p style="margin:0 0 16px;">Nouvelle demande d'inscription reçue pour {{ prenom_enfant }} — créneau : {{ creneau }}, année {{ annee_scoute }}, reçue le {{ date_reception }}.</p>
-    <p style="margin:0 0 16px;"><a href="{{ lien_fiche }}">Voir la demande</a></p>
+    <p style="margin:0 0 16px;">Bonjour,</p>
+    <p style="margin:0 0 16px;">Une famille vient de déposer une demande d'inscription pour {{ prenom_enfant }} sur le formulaire du site : créneau {{ creneau }}, année scoute {{ annee_scoute }}, reçue le {{ date_reception }}.</p>
+    <p style="margin:0 0 16px;">La famille a reçu un accusé de réception qui précise que ce n'est pas encore une acceptation. À vous de l'examiner, puis de l'accepter ou de la refuser depuis sa fiche :</p>
+    <p style="margin:0 0 16px;"><a href="{{ lien_fiche }}">Ouvrir la fiche de la demande</a></p>
+    <p style="margin:0;font-size:13px;color:#6c757d;">Vous recevez ce message parce que cette adresse est l'adresse d'alerte des inscriptions de l'unité.</p>
 {% endblock %}

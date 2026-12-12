@@ -28,4 +28,6 @@ Bien à vous,
 {% endif %}
 
 --
-Message envoyé automatiquement par {{ site_name }}.
+Message envoyé automatiquement par {{ site_name }}{% if site_address is defined and site_address %} ({{ site_address }}){% endif %}.
+{% if site_contact is defined and site_contact %}Pour nous écrire : {{ site_contact }}
+{% endif %}

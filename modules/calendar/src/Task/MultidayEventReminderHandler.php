@@ -118,7 +118,8 @@ class MultidayEventReminderHandler implements TaskHandlerInterface
             $twig,
             $registry,
             new \Core\Mail\Template\EmailTemplateOverrideRepository($context->connection->getPdo()),
-            $context->journal
+            $context->journal,
+            frame: \Core\Mail\Template\EmailFrame::fromSettings($context->settings)
         );
 
         $claims = new SentEmailClaimRepository($pdo);

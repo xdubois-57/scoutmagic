@@ -145,7 +145,8 @@ final class SosTaskServices
                 $twig,
                 $emailTemplateRegistry,
                 new \Core\Mail\Template\EmailTemplateOverrideRepository($pdo),
-                $context->journal
+                $context->journal,
+                frame: \Core\Mail\Template\EmailFrame::fromSettings($context->settings)
             ),
             // Nullable on TaskContext, and nullable here: a scheduler run
             // built without the notification stack still applies the

@@ -1531,7 +1531,7 @@ class ResponseService
         ];
 
         // Through the register (ARCHITECTURE.md §8.7bis): the declared
-        // subject is « Confirmation — {{ article_title }} », so with
+        // subject is « Inscription à {{ article_title }} enregistrée », so with
         // nothing customised this is the message it replaces, unchanged.
         $email = $this->emailTemplateRenderer->render('news.confirmation', $context);
 

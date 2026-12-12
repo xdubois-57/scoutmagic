@@ -86,8 +86,11 @@ class SecondaryEmailService
      *
      * @throws RegistrationException as addEmail() does
      */
-    public function addEmailReporting(int $requestId, string $rawEmail): SecondaryEmailAddition
-    {
+    public function addEmailReporting(
+        int $requestId,
+        string $rawEmail,
+        string $childFirstName = ''
+    ): SecondaryEmailAddition {
         $normalized = strtolower(trim($rawEmail));
         if (filter_var($normalized, FILTER_VALIDATE_EMAIL) === false) {
             throw new RegistrationException('Adresse email invalide.');
@@ -102,7 +105,7 @@ class SecondaryEmailService
         );
 
         $confirmationSent = $rawToken !== null
-            ? $this->sendConfirmationEmail($row, $rawToken)
+            ? $this->sendConfirmationEmail($row, $rawToken, $childFirstName)
             : null;
         if ($isNew) {
             $this->journalService->log(
@@ -260,14 +263,23 @@ class SecondaryEmailService
     }
 
     /**
+     * $childFirstName names whose request the address was added to (issue
+     * #1765): a confirmation that says neither for whom nor by whom is the
+     * shape of a phishing message. « un enfant » when the caller has none.
+     *
      * @return bool whether the e-mail left
      */
-    private function sendConfirmationEmail(RegistrationSecondaryEmail $row, string $rawToken): bool
-    {
+    private function sendConfirmationEmail(
+        RegistrationSecondaryEmail $row,
+        string $rawToken,
+        string $childFirstName
+    ): bool {
+        $childFirstName = trim($childFirstName);
         $emailId = $row->id;
         $confirmUrl = rtrim($this->baseUrl, '/') . "/inscriptions/suivi/emails/confirm/{$emailId}?token={$rawToken}";
         $context = [
             'site_name' => $this->siteName,
+            'prenom_enfant' => $childFirstName !== '' ? $childFirstName : 'un enfant',
             'confirm_url' => $confirmUrl,
             'expiry_hours' => self::CONFIRMATION_EXPIRY_HOURS,
         ];

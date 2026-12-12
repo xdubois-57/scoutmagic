@@ -796,6 +796,38 @@ customised template after rendering. `ShippedEmailTemplateTest` renders every
 declared e-mail with its examples and fails if the guard would strip
 anything, and reads every e-mail template's source for an embedded image.
 
+**The writing rule every shipped e-mail follows** (issue #1765). With a weak
+sending reputation, the *shape* of a message is enough to file it as
+phishing, whatever it says. So:
+
+- the subject says **what the message is about** (the activity, the
+  reference, the year, the child's first name), never an alarm on its own —
+  no subject opens with « Alerte », « Dernier rappel » or « Nouvelle
+  notification », and none says « suspendu »;
+- the body says **why the person receives it** and what they did to set it
+  off (« depuis la page de suivi de cette demande », « parce que cette
+  adresse est l'adresse d'alerte des inscriptions »);
+- a link is never the only content, and an attachment is named after what it
+  is (`LOC-K7Q2M4-facture.pdf`) with one sentence on what it holds;
+- no login or password-reset link the person did not ask for: the site's
+  address is written as text (`super_admin_granted`, the security notice).
+
+`ShippedEmailSubjectTest` renders every declared subject with its examples
+and refuses the alarm words. **The frame says who sent it**:
+`Core\Mail\Template\EmailFrame` — the unit's name, the site's address as text
+(`EmailFrame::displayAddress()`), the contact address (`contact_email`, else
+`mail_from_address`) — is handed to `EmailTemplateRenderer` by every
+composition root, the web front controller and each scheduled task that
+builds its own renderer, and fills in whatever the caller's context left
+empty. `email/base.html.twig` and `signature.text.twig` print all three under
+every message, shipped or customised (`frameContext()` carries them, like
+`next_step_details`). A task that never passed `site_name` — the multi-day
+event reminder, the SOS alert from a task — no longer signs « Bien à vous, »
+and nothing else. Only the shipped texts changed: a declared variable is
+never renamed or removed (`super_admin_granted` keeps `login_url`, which now
+holds the site's home rather than its login page), so a reworded copy still
+renders.
+
 **Rendering, and the two paths through it.** `EmailTemplateRenderer` answers
 for a declared e-mail with a subject and both bodies. With no row in
 `email_template_overrides` it renders the Twig files shipped with the

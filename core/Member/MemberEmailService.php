@@ -824,6 +824,22 @@ class MemberEmailService
     }
 
     /**
+     * Whose fiche the address was added to, as the confirmation names it
+     * (issue #1765): « l'adresse ajoutée pour Camille ». A message that
+     * asks a stranger to confirm « votre adresse » without saying for whom
+     * is the shape of a phishing kit. The first name of the current year's
+     * fiche; « un membre » when there is none, so the subject still reads.
+     */
+    private function confirmationNameOf(int $memberId): string
+    {
+        $year = $this->scoutYearResolver?->getCurrentPublicYear() ?? $this->scoutYearService->getCurrentYear();
+        $profile = $this->memberService->findProfileByMemberAndYear($memberId, (int) $year['id']);
+        $firstName = $profile !== null ? trim($profile->firstName) : '';
+
+        return $firstName !== '' ? $firstName : 'un membre';
+    }
+
+    /**
      * @throws MailException on a send failure — journaled first (with the
      *         technical reason, e.g. "SMTP connect() failed", so a
      *         misconfigured mail transport is actually diagnosable from
@@ -845,6 +861,7 @@ class MemberEmailService
         $confirmUrl = rtrim($this->baseUrl, '/') . "/members/emails/confirm/{$emailId}?token={$rawToken}";
         $context = [
             'site_name' => $this->siteName,
+            'member_name' => $this->confirmationNameOf($memberId),
             'confirm_url' => $confirmUrl,
             'expiry_hours' => self::CONFIRMATION_EXPIRY_HOURS,
         ];

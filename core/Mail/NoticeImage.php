@@ -114,11 +114,25 @@ final class NoticeImage
 
         foreach ($lines as $line) {
             // The built-in font is Latin-2 at best: drop the accents
-            // rather than print mojibake.
-            $plain = (string) iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $line);
+            // rather than print mojibake — through the project's own map,
+            // never iconv, whose transliteration depends on the C library.
+            $plain = self::ascii($line);
             $width = imagefontwidth($font) * strlen($plain);
             imagestring($image, $font, (int) (($size - $width) / 2), $y, $plain, $ink);
             $y += $height;
         }
+    }
+
+    /** $line with its accents folded, case kept, anything else non-ASCII dropped. */
+    private static function ascii(string $line): string
+    {
+        $folded = preg_replace_callback('/[^\x00-\x7F]/u', static function (array $match): string {
+            $lower = mb_strtolower($match[0], 'UTF-8');
+            $plain = \Core\Service\TextNormalizerService::withoutAccents($lower);
+
+            return $lower !== $match[0] ? strtoupper($plain) : $plain;
+        }, $line) ?? $line;
+
+        return (string) preg_replace('/[^\x00-\x7F]/', '', $folded);
     }
 }

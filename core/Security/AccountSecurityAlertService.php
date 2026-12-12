@@ -431,7 +431,7 @@ class AccountSecurityAlertService
             // Written out, never a link (issue #1765): a security message
             // that sends the reader to reset a password through a link is
             // the shape of account phishing. They go to the site themselves.
-            'site_address' => self::displayAddress($baseUrl),
+            'site_address' => \Core\Mail\Template\EmailFrame::displayAddress($baseUrl),
             'account_url' => $baseUrl . $change->reviewPath(),
             'review_page' => $change->concernsSuperAdmins() ? 'la page « Comptes superadmin »' : '« Mon compte »',
         ]);
@@ -442,19 +442,6 @@ class AccountSecurityAlertService
             bodyHtml: $email->bodyHtml,
             bodyText: $email->bodyText
         );
-    }
-
-    /**
-     * The site's address as a person types it — `scoutmagic.be`, not
-     * `https://scoutmagic.be/` — for a sentence that tells them to go there
-     * themselves.
-     */
-    private static function displayAddress(string $baseUrl): string
-    {
-        $host = parse_url($baseUrl, PHP_URL_HOST);
-        $path = rtrim((string) parse_url($baseUrl, PHP_URL_PATH), '/');
-
-        return is_string($host) && $host !== '' ? $host . $path : $baseUrl;
     }
 
     /**

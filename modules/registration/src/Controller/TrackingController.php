@@ -122,7 +122,8 @@ class TrackingController extends AbstractController
         try {
             $added = $this->secondaryEmailService->addEmailReporting(
                 $registrationRequest->id,
-                (string) $request->getBody('email', '')
+                (string) $request->getBody('email', ''),
+                $registrationRequest->childFirstName
             );
             // The address is added either way; what the family is told about
             // the e-mail is what happened to it (#1236).

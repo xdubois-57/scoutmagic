@@ -189,10 +189,15 @@ class ModuleManifestTest extends TestCase
      * 1.56.0 draws and frees the unit's days on the calendar only (#1657):
      * no list of periods under it, so `/mes-locations/blocage-motif` and
      * `/mes-locations/blocage-supprimer` are gone.
+     *
+     * 1.57.0 rewrites the renter's e-mails that looked like phishing
+     * (#1765): the new tracking link says why, an attached document is
+     * named after the booking and says what it holds, a payment is written
+     * in the e-mail and its QR is on the tracking page.
      */
     public function testTheVersionIncludesPortableUnicodePdfs(): void
     {
-        $this->assertSame('1.56.0', $this->manifest->version);
+        $this->assertSame('1.57.0', $this->manifest->version);
     }
 
     /**

@@ -38,7 +38,7 @@ class NotificationMailer
      * a push does; honouring it in one channel and not the other would
      * make the setting mean nothing.
      */
-    private const DISCRETION_SUBJECT = 'Nouvelle notification';
+    private const DISCRETION_SUBJECT = 'Un message vous attend dans votre espace';
 
     /**
      * What the body says when there is nothing to say — a notification
@@ -51,8 +51,8 @@ class NotificationMailer
      * %}` to hide an empty one behind, so an empty value would arrive as a
      * blank paragraph in the middle of somebody's message.
      */
-    private const DISCRETION_BODY = "Vous avez une nouvelle notification sur %s. Son contenu n'est pas repris ici : "
-        . "vous avez activé la discrétion dans vos préférences de notification.";
+    private const DISCRETION_BODY = "Un nouveau message vous attend dans votre espace sur %s%s. Son contenu n'est pas "
+        . "repris ici : vous avez activé la discrétion dans vos préférences de notification.";
 
     private const EMPTY_BODY = 'Ouvrez le site pour en savoir plus.';
 
@@ -74,10 +74,18 @@ class NotificationMailer
      * @return bool whether the transport accepted it. False on a send
      *         failure, which the caller journals; it never throws, because
      *         one unreachable mailbox must not abandon the rest of a batch.
+     * @param string|null $rubric the group the notification's type belongs
+     *        to (« Locations », « Sécurité »). A discreet e-mail names it —
+     *        never the content — so the reader knows which part of the site
+     *        wrote, rather than receiving a bare « you have something »
+     *        that every phishing kit sends (issue #1765, D).
      */
-    public function send(NotificationRecord $record, string $to, bool $discretion): bool
+    public function send(NotificationRecord $record, string $to, bool $discretion, ?string $rubric = null): bool
     {
-        $body = $discretion ? sprintf(self::DISCRETION_BODY, $this->siteName) : trim($record->body);
+        $rubric = trim((string) $rubric);
+        $body = $discretion
+            ? sprintf(self::DISCRETION_BODY, $this->siteName, $rubric !== '' ? ', rubrique « ' . $rubric . ' »' : '')
+            : trim($record->body);
 
         $context = [
             'site_name' => $this->siteName,

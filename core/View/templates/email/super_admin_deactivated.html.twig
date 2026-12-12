@@ -1,17 +1,16 @@
 {% extends 'email/base.html.twig' %}
 {% block content %}
-    <h2 style="margin:0 0 20px;font-size:20px;line-height:1.3;color:#212529;">Votre accès au site a été suspendu</h2>
+    <h2 style="margin:0 0 20px;font-size:20px;line-height:1.3;color:#212529;">Votre compte est mis en pause</h2>
     <p style="margin:0 0 16px;">Bonjour,</p>
     <p style="margin:0 0 16px;">
-        Votre compte sur {{ site_name }} vient d'être désactivé : vous ne pouvez plus vous
-        connecter, et la session que vous aviez éventuellement ouverte a pris fin.
+        Un administrateur de {{ site_name }} vient de mettre votre compte en pause : vous ne pouvez
+        plus vous connecter, et la session que vous aviez éventuellement ouverte a pris fin.
     </p>
     <p style="margin:0 0 16px;">
-        Votre compte n'est pas supprimé, il est mis en pause. Tout est conservé, et un
-        administrateur du site peut le réactiver à tout moment — vous retrouverez alors votre accès
-        tel qu'il était.
+        Votre compte n'est pas supprimé. Tout est conservé, et un administrateur du site peut le
+        réactiver à tout moment — vous retrouverez alors votre accès tel qu'il était.
     </p>
-    <p style="margin:0;font-size:13px;color:#6c757d;">
-        Si cette suspension vous surprend, parlez-en à l'équipe de votre unité.
+    <p style="margin:0;">
+        Pour en savoir plus, adressez-vous à l'équipe de votre unité{% if site_contact is defined and site_contact %}, par exemple en écrivant à {{ site_contact }}{% endif %}.
     </p>
 {% endblock %}

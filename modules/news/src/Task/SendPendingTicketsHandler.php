@@ -117,7 +117,8 @@ class SendPendingTicketsHandler implements TaskHandlerInterface
                 $twig,
                 $registry,
                 new \Core\Mail\Template\EmailTemplateOverrideRepository($pdo),
-                $context->journal
+                $context->journal,
+                frame: \Core\Mail\Template\EmailFrame::fromSettings($context->settings)
             ),
             (string) ($context->settings->get('site_name') ?: 'Unité scoute'),
             // The ICS is the calendar module's to render, and the module

@@ -90,7 +90,13 @@
                     {% if footer_link is defined and footer_link %}<br><a href="{{ footer_link }}" style="color:#8a8f98;">{{ footer_link }}</a>{% endif %}
                 </p>
             {% endif %}
-            Message envoyé automatiquement par {{ site_name }}.
+            {#
+              Who sent it, where from, how to answer (issue #1765, F): the
+              site's address as TEXT, never a link, and a contact. Supplied
+              to every render by Core\Mail\Template\EmailFrame.
+            #}
+            Message envoyé automatiquement par {{ site_name }}{% if site_address is defined and site_address %} ({{ site_address }}){% endif %}.
+            {% if site_contact is defined and site_contact %}<br>Pour nous écrire : {{ site_contact }}{% endif %}
         </div>
     </div>
 </body>

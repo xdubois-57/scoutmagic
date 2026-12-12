@@ -101,7 +101,9 @@ class SuperAdminMailer
     {
         $context += [
             'site_name' => $this->siteName,
-            'login_url' => rtrim($this->baseUrl, '/') . '/login',
+            // The site's home, not its login page: the grant says where to
+            // go and lets the person sign in as usual (issue #1765, D).
+            'login_url' => rtrim($this->baseUrl, '/'),
         ];
 
         $email = $this->renderer->render($templateId, $context);

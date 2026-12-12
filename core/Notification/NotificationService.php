@@ -886,7 +886,12 @@ class NotificationService
                 continue;
             }
 
-            if (!$mailer->send($record, $to, $account->notificationDiscretion)) {
+            if (!$mailer->send(
+                $record,
+                $to,
+                $account->notificationDiscretion,
+                $this->findType($record->typeId)?->group
+            )) {
                 // The address itself never reaches the journal
                 // (SECURITY.md §11) — the type and the row id are enough
                 // to find the send again.

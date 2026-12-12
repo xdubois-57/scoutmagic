@@ -1,5 +1,11 @@
-Nouvelle demande d'inscription reçue pour {{ prenom_enfant }} — créneau : {{ creneau }}, année {{ annee_scoute }}, reçue le {{ date_reception }}.
+Bonjour,
 
-Voir la demande : {{ lien_fiche }}
+Une famille vient de déposer une demande d'inscription pour {{ prenom_enfant }} sur le formulaire du site : créneau {{ creneau }}, année scoute {{ annee_scoute }}, reçue le {{ date_reception }}.
+
+La famille a reçu un accusé de réception qui précise que ce n'est pas encore une acceptation. À vous de l'examiner, puis de l'accepter ou de la refuser depuis sa fiche :
+
+Ouvrir la fiche de la demande : {{ lien_fiche }}
+
+Vous recevez ce message parce que cette adresse est l'adresse d'alerte des inscriptions de l'unité.
 
 {% include 'email/signature.text.twig' %}

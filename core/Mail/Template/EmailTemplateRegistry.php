@@ -139,9 +139,10 @@ class EmailTemplateRegistry
                 id: 'member_email_confirmation',
                 label: "Confirmation d'une adresse secondaire",
                 description: "Envoyé à une adresse qu'un membre vient d'ajouter à sa fiche, pour qu'il la confirme.",
-                defaultSubject: 'Confirmez votre adresse email',
+                defaultSubject: "Confirmez l'adresse ajoutée pour {{ member_name }}",
                 template: 'email/member_email_confirmation.html.twig',
                 variables: [
+                    new EmailTemplateVariable('member_name', 'Prénom du membre', 'Camille'),
                     new EmailTemplateVariable(
                         'confirm_url',
                         'Lien de confirmation',
@@ -179,7 +180,7 @@ class EmailTemplateRegistry
                 id: 'notification',
                 label: 'Notification par email',
                 description: "Envoyé pour une notification dont le destinataire a laissé le canal « email » actif.",
-                defaultSubject: 'Nouvelle notification',
+                defaultSubject: '{{ title }}',
                 template: 'email/notification.html.twig',
                 variables: [
                     new EmailTemplateVariable('title', 'Titre de la notification', 'Sauvegarde terminée'),
@@ -208,7 +209,11 @@ class EmailTemplateRegistry
                 template: 'email/super_admin_granted.html.twig',
                 variables: [
                     new EmailTemplateVariable('granted_by', "Qui a accordé l'accès", 'akela@exemple.be'),
-                    new EmailTemplateVariable('login_url', 'Lien de connexion', 'https://exemple.be/login'),
+                    // Kept under its old name so a reworded copy still
+                    // renders, but it is the site's address now, written
+                    // as text: an unexpected grant arrives with no login
+                    // link to click (issue #1765, D).
+                    new EmailTemplateVariable('login_url', 'Adresse du site', 'https://exemple.be'),
                 ]
             ),
             new EmailTemplate(
@@ -220,9 +225,9 @@ class EmailTemplateRegistry
             ),
             new EmailTemplate(
                 id: 'super_admin_deactivated',
-                label: 'Compte suspendu',
-                description: "Envoyé à la personne dont le compte vient d'être suspendu.",
-                defaultSubject: 'Votre accès au site a été suspendu',
+                label: 'Compte mis en pause',
+                description: "Envoyé à la personne dont le compte vient d'être mis en pause par un administrateur.",
+                defaultSubject: 'Votre compte est mis en pause',
                 template: 'email/super_admin_deactivated.html.twig'
             ),
         ];

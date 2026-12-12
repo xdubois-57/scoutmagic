@@ -86,7 +86,8 @@ class SendResponseDigestHandler implements TaskHandlerInterface
                 $twig,
                 $registry,
                 new \Core\Mail\Template\EmailTemplateOverrideRepository($pdo),
-                $context->journal
+                $context->journal,
+                frame: \Core\Mail\Template\EmailFrame::fromSettings($context->settings)
             ),
             (string) ($context->settings->get('site_name') ?: 'Unité scoute'),
             (string) ($context->settings->get('base_url') ?: ''),

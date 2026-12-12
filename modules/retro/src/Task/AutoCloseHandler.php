@@ -162,7 +162,8 @@ class AutoCloseHandler implements TaskHandlerInterface
             $twig,
             $registry,
             new \Core\Mail\Template\EmailTemplateOverrideRepository($context->connection->getPdo()),
-            $context->journal
+            $context->journal,
+            frame: \Core\Mail\Template\EmailFrame::fromSettings($context->settings)
         );
 
         // Claimed BEFORE the transport, like every other e-mail sent from a

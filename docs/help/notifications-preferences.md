@@ -69,7 +69,8 @@ sont prêts — comme n'importe quel courrier.
 
 L'interrupteur « Discrétion » masque le contenu des notifications sur
 l'écran verrouillé : votre appareil affiche « Nouvelle notification »
-sans le détail, et l'e-mail correspondant ne dit rien de plus — même
-objet, aucun contenu, juste un lien. Le contenu complet reste lisible
+sans le détail. L'e-mail correspondant a pour objet « Un message vous
+attend dans votre espace » et ne nomme que la rubrique (par exemple
+« Locations »), jamais le contenu, puis donne un lien. Le contenu complet reste lisible
 dans la cloche et la page Notifications. Ce choix vaut pour tous vos
 appareils.
