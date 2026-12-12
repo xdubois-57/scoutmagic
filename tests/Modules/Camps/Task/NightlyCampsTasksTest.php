@@ -247,7 +247,7 @@ class NightlyCampsTasksTest extends TestCase
         return array_map(
             'intval',
             $this->pdo
-                ->query("SELECT id FROM camp_places WHERE ai_summary IS NOT NULL AND ai_summary <> '' ORDER BY id")
+                ->query("SELECT id FROM camp_places WHERE ai_summary_encrypted IS NOT NULL ORDER BY id")
                 ->fetchAll(\PDO::FETCH_COLUMN)
         );
     }
