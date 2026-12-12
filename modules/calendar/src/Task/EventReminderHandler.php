@@ -51,10 +51,12 @@ class EventReminderHandler implements TaskHandlerInterface
             return;
         }
 
-        // « Demain » is only true while the event has not started: a cron
-        // that was down for days must not announce an activity that is over.
+        // « Demain » is only true while the event is still a day away. The
+        // reminder is scheduled for the evening before, so a cron that was
+        // down overnight runs it ON the event's own date: that one is too
+        // late as well, and so is any later run.
         $eventDate = DateInput::iso($event->startDate);
-        if ($eventDate !== null && $eventDate->format('Y-m-d') < AppClock::now()->format('Y-m-d')) {
+        if ($eventDate !== null && $eventDate->format('Y-m-d') <= AppClock::now()->format('Y-m-d')) {
             $this->skipped($context, $eventId, 'event_past');
 
             return;

@@ -395,6 +395,21 @@ class EventReminderHandlerTest extends TestCase
         );
     }
 
+    /** The most common late run: the cron resumes the morning of the event itself, « demain » is already false. */
+    public function testAnEventHappeningTodayIsNotAnnouncedAsTomorrow(): void
+    {
+        $account = $this->linkedAccount('member@example.test', $this->sectionId);
+        $eventId = $this->createEvent((new \DateTimeImmutable('today'))->format('Y-m-d'));
+
+        $this->remind($eventId);
+
+        $this->assertSame([], $this->remindersOf($account));
+        $this->assertSame(
+            [['warning', ['event_id' => $eventId, 'reason' => 'event_past']]],
+            $this->journalLines('event_reminder_skipped')
+        );
+    }
+
     /** The notification centre is not available to the task: said, not returned in silence. */
     public function testAContextWithoutNotificationsIsJournaled(): void
     {
