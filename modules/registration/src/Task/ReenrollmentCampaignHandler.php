@@ -145,6 +145,55 @@ class ReenrollmentCampaignHandler implements TaskHandlerInterface
             );
             self::handOver($scheduler, $campaign, ReenrollmentCampaignService::EMAIL_CLOSING, $campaignKey);
         }
+
+        $this->reportMissedSteps($context, $scheduler, $campaign, $now);
+    }
+
+    /**
+     * Says in the journal, once, that a step's day went by without its
+     * e-mail (issue #1500). « A missed date is missed » (IT-15) still
+     * holds — nothing is sent late — but the configuration page was the
+     * only place it showed.
+     *
+     * A step whose e-mail is still going out in batches is not missed, only
+     * slow: its chain is live, and it is left alone until it ends.
+     */
+    private function reportMissedSteps(
+        TaskContext $context,
+        SchedulerService $scheduler,
+        ReenrollmentCampaignService $campaign,
+        \DateTimeImmutable $now
+    ): void {
+        $reported = [];
+        $campaignKey = null;
+        foreach ($campaign->missedStepsNotReported($now) as $missed) {
+            if ($scheduler->hasLiveStartingWith(
+                'registration',
+                'send_reenrollment_emails',
+                $missed['type'] . ':' . $missed['campaign']
+            )) {
+                continue;
+            }
+
+            $context->journal->log(
+                'registration',
+                'reenrollment_step_missed',
+                'warning',
+                'Étape de la campagne de réinscription manquée : sa date est passée sans traitement',
+                [
+                    'step' => $missed['step'],
+                    'planned_date' => $missed['date'],
+                    'target_year_id' => $campaign->years()['target_year_id'],
+                    'campaign' => $missed['campaign'],
+                ]
+            );
+            $reported[] = $missed['type'];
+            $campaignKey = $missed['campaign'];
+        }
+
+        if ($campaignKey !== null) {
+            $campaign->markMissedReported($campaignKey, $reported);
+        }
     }
 
     /**
