@@ -131,6 +131,23 @@ final class CompressDocumentHandlerTest extends TestCase
         $this->assertSame($before, scandir($directory));
     }
 
+    /**
+     * The `document_compression_skipped` lines written, as [level, decoded context] pairs.
+     *
+     * @return list<array{0: string, 1: array<string, mixed>}>
+     */
+    private function skippedLines(): array
+    {
+        $rows = $this->pdo->query(
+            "SELECT level, context FROM event_log WHERE event_type = 'document_compression_skipped' ORDER BY id"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+
+        return array_map(
+            static fn(array $row): array => [(string) $row['level'], json_decode((string) $row['context'], true)],
+            $rows
+        );
+    }
+
     public function testAFileDeletedInTheMeantimeIsNotAnError(): void
     {
         $fileId = $this->upload('r.pdf', self::big());
@@ -141,6 +158,89 @@ final class CompressDocumentHandlerTest extends TestCase
         (new CompressDocumentHandler())->handle([], $this->context);
 
         $this->addToAssertionCount(1);
+    }
+
+    /** A file the row still points at but the disk cannot give: said, not returned in silence. */
+    public function testAnUnreadableFileIsJournaledWithItsDocument(): void
+    {
+        $fileId = $this->upload('secret-name.pdf', self::big());
+        $path = $this->pathOf($fileId);
+        unlink($path);
+
+        $this->compress($fileId, $this->compressor('ghostscript', static fn(): string => self::SMALL));
+
+        $lines = $this->skippedLines();
+        $this->assertCount(1, $lines);
+        $this->assertSame('warning', $lines[0][0]);
+        $this->assertSame('file_unreadable', $lines[0][1]['reason']);
+        $this->assertSame($fileId, $lines[0][1]['file_id']);
+        $this->assertSame(
+            (int) $this->pdo->query('SELECT id FROM documents WHERE file_id = ' . $fileId)->fetchColumn(),
+            $lines[0][1]['document_id']
+        );
+        $raw = (string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'document_compression_skipped'"
+        )->fetchColumn();
+        $this->assertStringNotContainsString('secret-name', $raw, 'neither a file name nor a path');
+        $this->assertStringNotContainsString($this->storage, $raw);
+    }
+
+    public function testWithoutAToolTheSkipIsJournaled(): void
+    {
+        $fileId = $this->upload('r.pdf', self::big());
+
+        $this->compress($fileId, $this->compressor(PdfCompressor::BACKEND_NONE, static fn(): string => self::SMALL));
+
+        $lines = $this->skippedLines();
+        $this->assertCount(1, $lines);
+        $this->assertSame('no_backend', $lines[0][1]['reason']);
+    }
+
+    /** The rename over the file fails (here, a directory sits where the file was): nothing was compressed. */
+    public function testAReplacementThatFailsIsJournaled(): void
+    {
+        $fileId = $this->upload('r.pdf', self::big());
+        $path = $this->pathOf($fileId);
+
+        $this->compress($fileId, $this->compressor('ghostscript', static function () use ($path): string {
+            unlink($path);
+            mkdir($path);
+
+            return self::SMALL;
+        }));
+
+        $lines = $this->skippedLines();
+        $this->assertCount(1, $lines);
+        $this->assertSame('replace_failed', $lines[0][1]['reason']);
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'document_compressed'")
+                ->fetchColumn()
+        );
+    }
+
+    /** What is normal — nothing to compress, no gain (the compressor answers null) — writes nothing. */
+    public function testTheNormalNothingToDoCasesWriteNoSkipLine(): void
+    {
+        $pdfId = $this->upload('r.pdf', self::big());
+        $this->compress($pdfId, $this->compressor('ghostscript', static fn(): ?string => null));
+
+        $this->pdo->prepare(
+            'INSERT INTO document_versions (document_id, version_number, file_id, size_bytes, uploaded_at)'
+            . ' VALUES (1, 1, ?, 10, ?)'
+        )->execute([$pdfId, '2026-10-01 10:00:00']);
+        $this->compress($pdfId, $this->compressor('ghostscript', static fn(): string => self::SMALL));
+
+        $png = (string) base64_decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+        );
+        $this->compress(
+            $this->upload('logo.png', $png),
+            $this->compressor('ghostscript', static fn(): string => self::SMALL)
+        );
+        (new CompressDocumentHandler())->handle(['file_id' => 999999], $this->context);
+
+        $this->assertSame([], $this->skippedLines());
     }
 
     public function testAFileThatIsNotAPdfIsLeftAlone(): void

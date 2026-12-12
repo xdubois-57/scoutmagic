@@ -35,6 +35,9 @@ use Modules\Retro\Service\SummaryService;
  */
 class AutoCloseHandler implements TaskHandlerInterface
 {
+    /** The claim scope of the close notification: one per closure, see sendCloseNotification(). */
+    private const NOTIFICATION_CLAIM_SCOPE = 'retro.board_close_notification';
+
     /**
      * @param array<string, mixed> $payload
      */
@@ -50,25 +53,41 @@ class AutoCloseHandler implements TaskHandlerInterface
         $commentRepository = new CommentRepository($pdo, $context->encryption);
 
         $board = $boardRepository->findById($boardId);
-        if ($board === null || !$board->isOpen()) {
+        if ($board === null) {
             return;
         }
 
-        $boardRepository->close($boardId);
-        $context->journal->log(
-            'retro',
-            'board_auto_closed',
-            'info',
-            'Rétrospective clôturée automatiquement',
-            ['board_id' => $boardId]
-        );
+        // A board that is already closed is either the chief's doing — then
+        // the pending task was cancelled and never gets here — or THIS task's
+        // own, taken up again after the process died between the close and
+        // the e-mail. Closing first is what makes the replay find it closed;
+        // the replay therefore finishes the job (summary missing, notification
+        // not yet claimed) instead of leaving, and sendCloseNotification()'s
+        // claim keeps it from sending twice.
+        $resumed = !$board->isOpen();
+        if ($resumed && $board->status !== 'closed') {
+            return;
+        }
+
+        if (!$resumed) {
+            $boardRepository->close($boardId);
+            $context->journal->log(
+                'retro',
+                'board_auto_closed',
+                'info',
+                'Rétrospective clôturée automatiquement',
+                ['board_id' => $boardId]
+            );
+        }
 
         $llmConnector = $context->getOptional(LlmConnectorInterface::class);
         $summaryService = $llmConnector !== null ? new SummaryService($llmConnector) : null;
 
         $visible = array_values(array_filter($commentRepository->findByBoardId($boardId), fn($c) => !$c->hidden));
 
-        if ($summaryService !== null && $summaryService->isAvailable()) {
+        // A replay keeps the summary the first run managed to write.
+        $needsSummary = !$resumed || $board->aiSummary === null;
+        if ($needsSummary && $summaryService !== null && $summaryService->isAvailable()) {
             try {
                 $summary = $summaryService->generate($visible);
                 if ($summary !== '') {
@@ -147,6 +166,15 @@ class AutoCloseHandler implements TaskHandlerInterface
             new \Core\Mail\Template\EmailTemplateOverrideRepository($context->connection->getPdo()),
             $context->journal
         );
+
+        // Claimed BEFORE the transport, like every other e-mail sent from a
+        // task: this closure of this board (a reopened board closes again
+        // with a new deadline) notifies once, however many times the task
+        // is taken up again.
+        $claims = new \Core\Mail\SentEmailClaimRepository($context->connection->getPdo());
+        if (!$claims->claim(self::NOTIFICATION_CLAIM_SCOPE, $board->id . '@' . ($board->autoCloseAt ?? ''))) {
+            return;
+        }
 
         try {
             $rendered = $renderer->render('retro.board_closed', $twigContext);

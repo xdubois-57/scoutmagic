@@ -346,8 +346,19 @@ class BoardService implements RetroEventLinkLookupInterface
                 if ($summary !== '') {
                     $this->boardRepository->setAiSummary($id, $summary);
                 }
-            } catch (RetroException) {
-                // Best-effort — the board stays closed and readable either way.
+            } catch (RetroException $e) {
+                // Best-effort — the board stays closed and readable either
+                // way, but not in silence: the line is the one the automatic
+                // close writes (Task\AutoCloseHandler), with the account
+                // that pressed the button.
+                $this->journalService->log(
+                    'retro',
+                    'board_summary_failed',
+                    'warning',
+                    'Échec de la synthèse IA',
+                    ['board_id' => $id, 'error' => $e->getMessage()],
+                    $closedBy
+                );
             }
         }
 
