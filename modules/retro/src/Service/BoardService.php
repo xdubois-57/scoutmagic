@@ -350,15 +350,22 @@ class BoardService implements RetroEventLinkLookupInterface
                 // Best-effort — the board stays closed and readable either
                 // way, but not in silence: the line is the one the automatic
                 // close writes (Task\AutoCloseHandler), with the account
-                // that pressed the button.
-                $this->journalService->log(
-                    'retro',
-                    'board_summary_failed',
-                    'warning',
-                    'Échec de la synthèse IA',
-                    ['board_id' => $id, 'error' => $e->getMessage()],
-                    $closedBy
-                );
+                // that pressed the button. The line is a report, never a
+                // condition: a journal that cannot write must neither turn a
+                // completed closure into an error page nor cost the chief
+                // the notification below.
+                try {
+                    $this->journalService->log(
+                        'retro',
+                        'board_summary_failed',
+                        'warning',
+                        'Échec de la synthèse IA',
+                        ['board_id' => $id, 'error' => $e->getMessage()],
+                        $closedBy
+                    );
+                } catch (\Throwable) {
+                    // Nothing more to report it to.
+                }
             }
         }
 
