@@ -283,6 +283,16 @@ class MailService
         // address that cannot be copied stops the message here, whole.
         $copyAddresses = $this->copyAddresses($cc);
 
+        // An image carried inside the message never reaches the reader as
+        // an image (issue #1765) — {@see InlineImageGuard}. Stripped here,
+        // before the deferral payload is built, so a message kept for
+        // later is the message that would have left now.
+        $stripped = InlineImageGuard::strip($bodyHtml);
+        if ($stripped['removed'] > 0) {
+            $bodyHtml = $stripped['html'];
+            $this->journalInlineImagesRemoved($stripped['removed']);
+        }
+
         // **A blocked address is one the site has stopped writing to, and
         // that has to be true of every message it sends of its own
         // accord** — not of mailings alone, which is where the rule was
@@ -985,6 +995,30 @@ class MailService
      * but whoever was to be copied was not, and nobody else will say so.
      * The relay's words with the addresses redacted, per SECURITY.md §11.
      */
+    /**
+     * Images removed from a body by {@see InlineImageGuard}, written down at
+     * `warning`: the message left, but whoever wrote the template or the
+     * mailing meant it to show something it no longer shows. The origin
+     * says which code sent it; the body itself is never journaled.
+     */
+    private function journalInlineImagesRemoved(int $count): void
+    {
+        try {
+            $this->journal?->log(
+                'core',
+                'mail_inline_image_removed',
+                'warning',
+                'Image intégrée retirée d\'un e-mail : seules les images hébergées sur le site sont envoyées',
+                [
+                    'origin' => self::callerOutsideThisNamespace(),
+                    'count' => $count,
+                ]
+            );
+        } catch (\Throwable) {
+            // The message leaves either way.
+        }
+    }
+
     private function journalRefusedCopy(string $reason): void
     {
         try {

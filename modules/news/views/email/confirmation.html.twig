@@ -57,14 +57,6 @@
     {% if payment_summary %}
         <p style="margin:0 0 8px;"><strong>Paiement</strong></p>
         <p style="margin:0 0 12px;padding:12px 16px;background-color:#f8f9fa;border-radius:6px;">{{ payment_summary|nl2br }}</p>
-        {% if payment_qr|default('') %}
-            <p style="margin:0 0 8px;text-align:center;">
-                <img src="{{ payment_qr }}" alt="QR code de paiement SEPA" width="180" height="180">
-            </p>
-            <p style="margin:0 0 16px;font-size:13px;color:#6c757d;text-align:center;">
-                Scannez ce QR code avec votre application bancaire pour payer.
-            </p>
-        {% endif %}
     {% endif %}
     {% if edit_url %}
         <p style="margin:24px 0;text-align:center;">

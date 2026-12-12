@@ -40,7 +40,12 @@ class TicketMailService
         // The calendar module is an optional dependency (ARCHITECTURE.md
         // §7.5): with it disabled the builder is null, the e-mail carries
         // no attachment, and everything else is unchanged.
-        private ?IcsFeedBuilderInterface $icsBuilder = null
+        private ?IcsFeedBuilderInterface $icsBuilder = null,
+        // Where the QR image is fetched from (issue #1765). Null or an
+        // empty base URL leaves the e-mail without an image: the
+        // reference printed in text is what the door reads anyway.
+        private ?TicketQrTokenService $qrTokens = null,
+        private string $baseUrl = ''
     ) {
     }
 
@@ -54,13 +59,23 @@ class TicketMailService
      * buyer whose QR did not render must still have something to present
      * at the door.
      *
+     * **`ticket_qr` is a URL on the site, never the image itself** (issue
+     * #1765). A `data:` image is stripped by Gmail and shown as a broken
+     * square, and an image carried inside a message is one more reason
+     * for a filter to distrust it. The URL is the reminder's own
+     * (Controller\TicketQrController), so every e-mail about a ticket
+     * points at the same picture — and a cancelled ticket's picture says
+     * so.
+     *
      * @return array{ticket_reference: string, ticket_qr: string, event_summary: string}
      */
     public function ticketVariables(NewsForm $form, ?string $canonicalReference): array
     {
         return [
             'ticket_reference' => $canonicalReference !== null ? TicketService::format($canonicalReference) : '',
-            'ticket_qr' => $canonicalReference !== null ? TicketService::qrDataUri($canonicalReference) : '',
+            'ticket_qr' => $canonicalReference !== null
+                ? (string) $this->qrTokens?->urlFor($canonicalReference, $this->baseUrl)
+                : '',
             'event_summary' => self::eventLines($form),
         ];
     }

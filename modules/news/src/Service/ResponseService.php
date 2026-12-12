@@ -1510,17 +1510,13 @@ class ResponseService
             // confirmation a family receives.
             'answers_summary' => self::summaryLines($answersForEmail),
             'payment_summary' => self::paymentLines($payment),
-            // Shipped-only: an image is the one thing the editor cannot
-            // store, so the QR code never reaches a customised body. What
-            // pays the bill — amount, IBAN, communication — is in
-            // `payment_summary` and always survives.
-            'payment_qr' => $payment['qr_data_uri'] ?? '',
             'edit_url' => $editUrl,
             // The ticket. `ticket_reference` is a DECLARED variable, so
             // it survives a reworded body — and it has to, because it is
             // the half of the ticket that still works when a mail client
             // blocks images, which most of them do by default. The QR
-            // itself is shipped-only for the same reason `payment_qr` is.
+            // itself is shipped-only: an image is the one thing the
+            // editor cannot store.
             ...($this->ticketMail?->ticketVariables($form, $ticket)
                 ?? ['ticket_reference' => '', 'ticket_qr' => '', 'event_summary' => '']),
         ];

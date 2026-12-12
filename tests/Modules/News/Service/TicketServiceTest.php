@@ -158,9 +158,11 @@ class TicketServiceTest extends TestCase
         $this->assertSame(21, $result->getMatrix()->getBlockCount());
     }
 
-    public function testTheQrDataUriIsAPng(): void
+    public function testTheQrIsAPng(): void
     {
-        $this->assertStringStartsWith('data:image/png;base64,', TicketService::qrDataUri('X7K29QMFA3'));
+        // Served by Controller\TicketQrController, never embedded in an
+        // e-mail as a data: URI any more (issue #1765).
+        $this->assertStringStartsWith("\x89PNG\r\n\x1a\n", TicketService::qrPng('X7K29QMFA3'));
     }
 
     // --- Issuing, and never re-issuing ---

@@ -168,4 +168,60 @@ final class ShippedEmailTemplateTest extends TestCase
             );
         }
     }
+
+    /**
+     * **No shipped e-mail carries an image inside itself** (issue #1765).
+     *
+     * Gmail strips a `data:` image and Outlook turns a `cid:` one into an
+     * attachment; either way the reader sees no image and a filter sees
+     * one more reason to distrust the message. Every image an e-mail shows
+     * is a URL on the site. `Core\Mail\InlineImageGuard` strips the rest at
+     * send time and journals it; this keeps the site's own templates from
+     * ever being what it strips — rendered with the declared examples, the
+     * image variables the templates take included.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('everyDeclaredTemplate')]
+    public function testNoEmailEmbedsAnImage(EmailTemplate $template): void
+    {
+        $twig = $this->twig();
+        $context = $template->exampleValues() + ['site_name' => self::SITE_NAME];
+
+        // The shipped-only image variables a template reads with
+        // |default(''): given a hosted URL, as the services give them.
+        foreach (['ticket_qr', 'payment_qr'] as $image) {
+            $context[$image] ??= 'https://example.be/image.png';
+        }
+
+        try {
+            $html = $twig->render($template->template, $context);
+        } catch (\Twig\Error\RuntimeError) {
+            // A template that needs a structured value the examples do
+            // not provide: its source is still read below.
+            $html = '';
+        }
+
+        $this->assertSame(
+            0,
+            \Core\Mail\InlineImageGuard::strip($html)['removed'],
+            "« {$template->id} » embeds an image: host it on the site and link to it."
+        );
+    }
+
+    public function testNoEmailTemplateSourceSpellsAnEmbeddedImage(): void
+    {
+        $files = array_merge(
+            glob(self::root() . '/core/View/templates/email/*.twig') ?: [],
+            glob(self::root() . '/modules/*/views/email/*.twig') ?: []
+        );
+        $this->assertNotEmpty($files);
+
+        foreach ($files as $file) {
+            $source = (string) file_get_contents($file);
+            $this->assertDoesNotMatchRegularExpression(
+                '~(?:src\s*=\s*["\']?\s*(?:data|cid):)|data:image/~i',
+                $source,
+                basename(dirname($file, 2)) . '/' . basename($file) . ' embeds an image (issue #1765).'
+            );
+        }
+    }
 }

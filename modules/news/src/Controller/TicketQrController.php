@@ -11,6 +11,7 @@ namespace Modules\News\Controller;
 use Core\Http\Controller\AbstractController;
 use Core\Http\Request;
 use Core\Http\Response;
+use Core\Mail\NoticeImage;
 use Modules\News\Service\TicketQrTokenService;
 use Modules\News\Service\TicketService;
 use Twig\Environment;
@@ -67,7 +68,17 @@ class TicketQrController extends AbstractController
         }
 
         if ($this->tickets->findByReference($canonical) === null) {
-            return new Response('Not Found', 404);
+            // A valid token proves the site issued this reference, so no
+            // row means the response was withdrawn — a cancelled response
+            // is a deleted one. The e-mail that points here cannot be
+            // recalled; the picture it fetches says the ticket is void
+            // rather than showing a broken square (issue #1765).
+            $png = NoticeImage::png(['Billet annulé', 'Ce billet n\'est plus valable.']);
+
+            return (new Response($png))
+                ->setHeader('Content-Type', 'image/png')
+                ->setHeader('Content-Length', (string) strlen($png))
+                ->setHeader('Cache-Control', 'no-store');
         }
 
         $png = TicketService::qrPng($canonical);

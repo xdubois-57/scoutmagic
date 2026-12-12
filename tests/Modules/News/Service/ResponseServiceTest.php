@@ -111,7 +111,11 @@ class ResponseServiceTest extends TestCase
             $this->mailService, $renderer, $shortUrlService, 'https://example.com', 'Test Unit',
             $structuredCommunication, $expectedReceivable, $sepaQrCode, $financeAccount, $journalService,
             new \Modules\News\Service\TicketService($this->responseRepository),
-            new \Modules\News\Service\TicketMailService($this->mailService, $renderer, 'Test Unit', $icsBuilder),
+            new \Modules\News\Service\TicketMailService(
+                $this->mailService, $renderer, 'Test Unit', $icsBuilder,
+                new \Modules\News\Service\TicketQrTokenService($encryption),
+                'https://example.com'
+            ),
             // Where the running capacity total lives since #241 — without
             // it the service falls back on summing the whole column, which
             // is exactly what this dependency exists to stop doing.
@@ -582,7 +586,14 @@ class ResponseServiceTest extends TestCase
         );
 
         $this->assertStringContainsString($reference, (string) $sentHtml);
-        $this->assertStringContainsString('data:image/png;base64,', (string) $sentHtml);
+        // The QR is an image hosted on the site, never one carried inside
+        // the message (issue #1765): Gmail strips a data: image.
+        $canonical = (string) $this->responseRepository->findById($response->id)?->ticketReference;
+        $this->assertStringContainsString(
+            'src="https://example.com/news/qr/' . $canonical . '/',
+            (string) $sentHtml
+        );
+        $this->assertStringNotContainsString('data:', (string) $sentHtml);
         // Most mail clients block images by default, so the plain-text
         // half must be able to get somebody through the door on its own.
         $this->assertStringContainsString($reference, (string) $sentText);

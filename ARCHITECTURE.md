@@ -781,6 +781,21 @@ reworded one included, and no template signs itself. Its plain-text twin is
 customised e-mail has one body and gets its text half derived from the HTML,
 signature and link addresses included.
 
+**No e-mail carries an image inside itself** (issue #1765). Gmail strips a
+`data:` image and shows a broken square, Outlook turns a `cid:` one into an
+attachment nobody asked for, and either is one more reason for a filter to
+distrust the message. Every image a message shows is an absolute URL on the
+site — the ticket QR (`/news/qr/{ref}/{jeton}`, §8.88), the payment QR
+(`/finance/qr/{id}/{jeton}`, §8.84). `Core\Mail\InlineImageGuard` is the net
+under that rule, at the one point every sender goes through: the top of
+`MailService::send()`, before the deferral payload is built, removes each
+`<img>` whose `src` is `data:` or `cid:` and journals
+`mail_inline_image_removed` at `warning` with the calling class and the count
+— never the body. A mail-merge body reaches it after substitution, a
+customised template after rendering. `ShippedEmailTemplateTest` renders every
+declared e-mail with its examples and fails if the guard would strip
+anything, and reads every e-mail template's source for an embedded image.
+
 **Rendering, and the two paths through it.** `EmailTemplateRenderer` answers
 for a declared e-mail with a subject and both bodies. With no row in
 `email_template_overrides` it renders the Twig files shipped with the
@@ -4631,7 +4646,7 @@ Two features that look like one, built in an order that is itself the design: an
 
 **The reminder before the event is the existing mail merge, plus two variables.** `FormController` already had `MassMailDraftInterface`; a ticketed form's audience now also carries « Référence du billet » and « QR du billet », so a rappel can give the ticket back to whoever lost it. **It is not a payment campaign and must not become one**: a campaign exists to *create* receivables from an imported list, these already exist, and the respondents are a query rather than a list — it recomputes, it does not freeze into a spreadsheet.
 
-**The QR travels as an image URL, which is why this feature has one public route after all.** A mail-merge body goes through `Core\Security\HtmlSanitizer`, whose URL allowlist is `http`, `https`, `mailto`, `tel` — `data:` is refused, so the inline QR the confirmation e-mail embeds cannot be reused. `Service\TicketQrTokenService` and `Controller\TicketQrController` are finance's own mechanism (§8.84) applied unchanged: an HMAC of the reference under the installation's blind-index key, derived rather than stored, compared in constant time, serving a PNG at `role_min: public`. **It is an image, never a page** — there is still no `/billets/{jeton}`. What a valid link exposes is the reference the same mail prints in text underneath, and nothing else: no name, no amount, no event. The token's job is to stop the route being an oracle about which references exist.
+**The QR travels as an image URL, which is why this feature has one public route after all.** A mail-merge body goes through `Core\Security\HtmlSanitizer`, whose URL allowlist is `http`, `https`, `mailto`, `tel` — `data:` is refused. **Since #1765 the confirmation and the « voici votre billet » e-mail use the same URL** (`TicketMailService::ticketVariables()`, given the token service and `base_url`): Gmail strips a `data:` image and shows a broken square, so no e-mail carries an image inside itself any more. `Service\TicketQrTokenService` and `Controller\TicketQrController` are finance's own mechanism (§8.84) applied unchanged: an HMAC of the reference under the installation's blind-index key, derived rather than stored, compared in constant time, serving a PNG at `role_min: public`. **It is an image, never a page** — there is still no `/billets/{jeton}`. What a valid link exposes is the reference the same mail prints in text underneath, and nothing else: no name, no amount, no event. The token's job is to stop the route being an oracle about which references exist. **A valid token whose response is gone answers « Billet annulé »** (#1765): only the site mints a token, so a valid one with no row is a withdrawn response, and the e-mail that points here cannot be recalled — `Core\Mail\NoticeImage` draws the words, served `200` and `no-store`, where a 404 would be a broken square that tells the family nothing. A wrong token is still a 404.
 
 **The draft opens on a ticket block rather than empty**, only for a ticketed form, and wrapped in a merge section so a response with no reference yet gets the message without an empty frame. That block exists for the QR specifically: a chief cannot insert it by hand, since the composer's image button takes a URL and this one is a merge variable that only resolves per recipient. The rest of the message is still theirs to write, and the block can be deleted.
 

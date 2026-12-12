@@ -241,11 +241,6 @@ class TicketService
         ))->build()->getString();
     }
 
-    public static function qrDataUri(string $canonical): string
-    {
-        return 'data:image/png;base64,' . base64_encode(self::qrPng($canonical));
-    }
-
     /**
      * `random_int()` rather than `rand()`: the reference is not a
      * credential — no public route reads it, the door screen is behind a

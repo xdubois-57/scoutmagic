@@ -10642,7 +10642,9 @@ if ($isEnabled('news')) {
         $mailService,
         $emailTemplateRenderer,
         (string) ($settingService->get('site_name') ?: 'Unité scoute'),
-        $calendarIcsBuilderForOthers
+        $calendarIcsBuilderForOthers,
+        $newsTicketQrTokenService,
+        (string) ($settingService->get('base_url') ?: '')
     );
     $newsResponseService = new \Modules\News\Service\ResponseService(
         $newsResponseRepo,
