@@ -97,7 +97,7 @@ class PostMediaIntegrationTest extends TestCase
 
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $this->storageLocationRepo = new StorageLocationRepository($this->pdo, $encryption);
-        $this->albumRepo = new AlbumRepository($this->pdo);
+        $this->albumRepo = GalleryTestHelper::albumRepository($this->pdo);
         $this->mediaRepo = new MediaRepository($this->pdo);
         $this->fileRepo = new FileRepository($this->pdo);
 
@@ -183,7 +183,7 @@ class PostMediaIntegrationTest extends TestCase
      */
     public function testConcurrentFirstMediaPostsCreateExactlyOneAlbum(): void
     {
-        $racingRepository = new class ($this->pdo) extends AlbumRepository {
+        $racingRepository = new class ($this->pdo, GalleryTestHelper::encryption()) extends AlbumRepository {
             public function create(
                 string $type, string $title, ?string $subtitle, string $albumDate, ?int $sectionId,
                 int $scoutYearId, ?string $externalUrl, ?int $locationId, int $createdBy,

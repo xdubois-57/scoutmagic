@@ -1118,26 +1118,30 @@ class StayFromMailServiceTest extends TestCase
      * was called, the model answered nothing, the model answered something
      * the guards refused.
      */
-    public function testTheModelsAnswerIsWrittenDownWhenItIsAccepted(): void
+    public function testTheOutcomeIsWrittenDownWhenTheAnswerIsAcceptedButNotTheNameItNamed(): void
     {
         $this->service($this->llmAnswering('Domaine de Mozet'))->readValues($this->message());
 
         $entry = $this->journalEntry('camps_place_name_read');
         $context = json_decode((string) $entry['context'], true);
         $this->assertSame(StayFromMailService::READ_ACCEPTED, $context['outcome']);
-        $this->assertSame('Domaine de Mozet', $context['answer']);
-        $this->assertStringContainsString('Domaine de Mozet', $entry['description']);
+        $this->assertSame(mb_strlen('Domaine de Mozet'), $context['answer_length']);
+        $this->assertArrayNotHasKey('answer', $context);
+        $this->assertStringNotContainsString('Mozet', $entry['description'] . '|' . (string) $entry['context']);
     }
 
-    public function testAnAnswerTheGuardsRefuseIsWrittenDownWithTheReason(): void
+    public function testAnAnswerTheGuardsRefuseIsWrittenDownWithTheReasonAndItsLength(): void
     {
         // « Luc » is a first name, not a camp site. The refusal is right;
-        // being unable to see it was not.
+        // being unable to see it was not — and the length of the answer is
+        // enough to see it without the name (issue #1751).
         $this->service($this->llmAnswering('Luc'))->readValues($this->message());
 
-        $context = json_decode((string) $this->journalEntry('camps_place_name_read')['context'], true);
+        $entry = $this->journalEntry('camps_place_name_read');
+        $context = json_decode((string) $entry['context'], true);
         $this->assertSame(StayFromMailService::READ_TOO_SHORT, $context['outcome']);
-        $this->assertSame('Luc', $context['answer']);
+        $this->assertSame(3, $context['answer_length']);
+        $this->assertStringNotContainsString('Luc', $entry['description'] . '|' . (string) $entry['context']);
     }
 
     public function testAnAnswerThatIsAnAddressIsWrittenDownWithTheReason(): void
@@ -1209,12 +1213,34 @@ class StayFromMailServiceTest extends TestCase
         $this->assertStringNotContainsString('@', $whole);
     }
 
-    public function testALongAnswerIsBounded(): void
+    public function testALongAnswerLeavesOnlyItsLengthInTheEntry(): void
     {
         $this->service($this->llmAnswering(str_repeat('a', 400)))->readValues($this->message());
 
-        $context = json_decode((string) $this->journalEntry('camps_place_name_read')['context'], true);
-        $this->assertSame(StayFromMailService::MAX_JOURNALLED_ANSWER, mb_strlen($context['answer']));
+        $entry = $this->journalEntry('camps_place_name_read');
+        $context = json_decode((string) $entry['context'], true);
+        $this->assertSame(400, $context['answer_length']);
+        $this->assertStringNotContainsString('aaaa', $entry['description'] . '|' . (string) $entry['context']);
+    }
+
+    public function testNoEntryOfTheReadingCarriesThePlaceNameInAnyOutcome(): void
+    {
+        // The name is encrypted at rest because it is often a family's
+        // (issue #1751): not in the journal, whether the model's answer was
+        // accepted or refused by a guard.
+        foreach (['Ferme Dupont', 'Dupont@ferme.be', 'Du'] as $answer) {
+            $this->service($this->llmAnswering($answer))->readValues($this->message());
+        }
+
+        $whole = '';
+        foreach ($this->journalEntries() as $entry) {
+            if ($entry['event_type'] === 'camps_place_name_read') {
+                $whole .= $entry['description'] . '|' . (string) $entry['context'] . "\n";
+            }
+        }
+        $this->assertStringContainsString('answer_length', $whole);
+        $this->assertStringNotContainsString('Dupont', $whole);
+        $this->assertStringNotContainsString('ferme', strtolower($whole));
     }
 
     // ── The kind of stay the dates describe ─────────────────────────────

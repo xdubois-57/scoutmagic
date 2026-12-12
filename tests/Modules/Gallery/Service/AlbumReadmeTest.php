@@ -70,7 +70,7 @@ final class AlbumReadmeTest extends TestCase
             $this->pdo,
             new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
         );
-        $this->albums = new AlbumRepository($this->pdo);
+        $this->albums = GalleryTestHelper::albumRepository($this->pdo);
 
         $stmt = $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)');
         $stmt->execute(['enc', 'idx']);

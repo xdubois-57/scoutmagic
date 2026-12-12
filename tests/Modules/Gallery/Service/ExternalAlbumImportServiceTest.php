@@ -39,7 +39,7 @@ final class ExternalAlbumImportServiceTest extends TestCase
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         GalleryTestHelper::createTables($this->pdo);
-        $this->albums = new AlbumRepository($this->pdo);
+        $this->albums = GalleryTestHelper::albumRepository($this->pdo);
 
         $this->pdo->prepare('INSERT INTO user_accounts (email_encrypted, email_blind_index) VALUES (?, ?)')->execute([
             'enc',

@@ -50,7 +50,7 @@ class ProcessPhotoHandler implements TaskHandlerInterface
         $pdo = $context->connection->getPdo();
         $mediaRepository = new MediaRepository($pdo);
         $fileRepository = new FileRepository($pdo);
-        $albumRepository = new AlbumRepository($pdo);
+        $albumRepository = new AlbumRepository($pdo, $context->encryption);
 
         $media = $mediaRepository->findById($mediaId);
         if ($media === null || $media->processingStatus === 'done') {

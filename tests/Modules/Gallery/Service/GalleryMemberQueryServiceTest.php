@@ -54,7 +54,7 @@ class GalleryMemberQueryServiceTest extends TestCase
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $connection = Connection::withPdo($this->pdo);
 
-        $this->albumRepository = new AlbumRepository($this->pdo);
+        $this->albumRepository = GalleryTestHelper::albumRepository($this->pdo);
         $mediaRepository = new MediaRepository($this->pdo);
         $memberBadgeRepository = new MemberBadgeRepository($this->pdo);
         $sectionService = new SectionService(

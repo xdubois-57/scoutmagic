@@ -61,7 +61,7 @@ final class DelegatedAlbumManagerFactory
     {
         $pdo = $context->connection->getPdo();
 
-        $albumRepository = new AlbumRepository($pdo);
+        $albumRepository = new AlbumRepository($pdo, $context->encryption);
         $mediaRepository = new MediaRepository($pdo);
         $scoutYearService = new ScoutYearService($pdo);
         $fileRepository = new FileRepository($pdo);

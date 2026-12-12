@@ -10,12 +10,12 @@ use Core\Security\EncryptionService;
 use Core\Storage\Location\Config\LocalLocationConfig;
 use Core\Storage\Location\StorageLocationRepository;
 use Core\Storage\Location\StorageLocationType;
-use Modules\Gallery\Repository\AlbumRepository;
 use Modules\Gallery\Service\GalleryLocationException;
 use Modules\Gallery\Service\GalleryLocationService;
 use Modules\Gallery\Service\GalleryStorageWiring;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
+use Tests\Modules\Gallery\GalleryTestHelper;
 
 /**
  * « Emplacement des nouveaux albums » — the one storage decision that is
@@ -59,7 +59,7 @@ class GalleryLocationServiceTest extends TestCase
             $encryption,
             $this->settings,
             sys_get_temp_dir(),
-            new AlbumRepository($this->pdo)
+            GalleryTestHelper::albumRepository($this->pdo)
         );
         $this->locations = $wiring->locations;
         $this->service = $wiring->galleryLocations;

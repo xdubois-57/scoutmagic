@@ -83,10 +83,20 @@ CREATE TABLE IF NOT EXISTS camp_places (
     coordinates_are_manual BOOLEAN NOT NULL DEFAULT FALSE,
 
     -- A short summary of what the stays and reviews here add up to,
-    -- written by a model. TEXT and in clear: it is derived from data the
-    -- module already holds, contains no contact details by construction
-    -- (see the input list in Service\PlaceSummaryService), and is shown
-    -- to every chief anyway.
+    -- written by a model. The prompt it is written from names the place
+    -- (Service\PlaceSummaryService::material()), and a place's name is
+    -- often a family's, so the summary is encrypted at rest like the
+    -- retrospectives' (modules/retro): `ai_summary_encrypted`, under the
+    -- context `camp_places.ai_summary`, decrypted only in Repository\
+    -- PlaceRepository (issue #1751). MEDIUMBLOB because the ciphertext is
+    -- 28 bytes longer than the TEXT it replaces.
+    ai_summary_encrypted MEDIUMBLOB NULL,
+    -- LEGACY, and left alone on purpose: the clear summary, as it was
+    -- stored before ai_summary_encrypted existed. Nothing writes it but
+    -- NULL, and PlaceRepository still reads it for a place whose summary
+    -- was written before — the maintainer chose to correct new records
+    -- only, with no carry-over of the old ones (issue #1751). Each one is
+    -- replaced, and emptied, the next time its summary is regenerated.
     ai_summary TEXT NULL,
     ai_summary_generated_at DATETIME NULL,
 

@@ -53,7 +53,7 @@ class DelegatedAlbumServiceTest extends TestCase
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         GalleryTestHelper::createTables($this->pdo);
 
-        $this->albumRepository = new AlbumRepository($this->pdo);
+        $this->albumRepository = GalleryTestHelper::albumRepository($this->pdo);
         $this->mediaRepository = new MediaRepository($this->pdo);
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $this->storageLocationRepository = new StorageLocationRepository($this->pdo, $encryption);
@@ -239,7 +239,7 @@ class DelegatedAlbumServiceTest extends TestCase
      */
     public function testEnsureAlbumIsSafeUnderAConcurrentRaceForTheSameOwner(): void
     {
-        $racingRepository = new class ($this->pdo) extends AlbumRepository {
+        $racingRepository = new class ($this->pdo, GalleryTestHelper::encryption()) extends AlbumRepository {
             public ?int $competitorAlbumId = null;
 
             public function create(

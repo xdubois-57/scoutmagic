@@ -12,9 +12,11 @@ use Core\Privacy\CoreProvider\CorePersonalDataProvider;
 use Core\Privacy\CoreProvider\CorePersonalDataRepository;
 use Core\Privacy\PrivacySubject;
 use Modules\Gallery\Privacy\GalleryPersonalDataProvider;
-use Modules\Gallery\Privacy\GalleryProcessingDeclarations;
+use Modules\Gallery\Repository\Album;
 use Modules\Gallery\Repository\AlbumRepository;
+use Modules\Gallery\Privacy\GalleryProcessingDeclarations;
 use PHPUnit\Framework\Attributes\Group;
+use Tests\Modules\Gallery\GalleryTestHelper;
 use Tests\Support\Privacy\ModulePrivacyTestCase;
 
 /**
@@ -43,6 +45,22 @@ final class GalleryPrivacyTest extends ModulePrivacyTestCase
         $this->assertSame(['Week-end de section'], array_column(self::block($export, 'Albums que vous avez créés')->records, 'Album'));
     }
 
+    public function testTheTitleOfADelegatedAlbumIsExportedDecrypted(): void
+    {
+        $chef = $this->account('chef@example.org');
+        (new AlbumRepository($this->pdo, $this->encryption))->create(
+            Album::TYPE_LOCAL, 'Ferme Dupont — juillet', null, '2026-07-01', null, $this->yearId,
+            null, null, $chef, 'camp_stay', 3
+        );
+
+        $export = (new GalleryPersonalDataProvider($this->context))->export(new PrivacySubject([], [$chef]));
+
+        $this->assertSame(
+            ['Ferme Dupont — juillet'],
+            array_column(self::block($export, 'Albums que vous avez créés')->records, 'Album')
+        );
+    }
+
     public function testThePreviewCountsAndTheCreatorsAccountCanBeErasedWhileTheAlbumStays(): void
     {
         $chef = $this->account('chef@example.org');
@@ -63,7 +81,7 @@ final class GalleryPrivacyTest extends ModulePrivacyTestCase
 
         $this->assertSame([1, 1], [$result->deleted, $result->anonymised]);
         $this->assertSame(0, $this->countWhere('user_accounts', 'id = ?', [$chef]));
-        $found = (new AlbumRepository($this->pdo))->findById($album);
+        $found = (GalleryTestHelper::albumRepository($this->pdo))->findById($album);
         $this->assertNotNull($found, 'The unit\'s album survives its creator.');
         $this->assertNull($found->createdBy);
         $this->assertSame(1, $this->countWhere('gallery_albums', 'id = ? AND created_by = ?', [$kept, $other]));

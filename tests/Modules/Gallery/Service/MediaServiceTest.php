@@ -64,7 +64,7 @@ class MediaServiceTest extends TestCase
         GalleryTestHelper::createTables($this->pdo);
 
         $this->mediaRepository = new MediaRepository($this->pdo);
-        $this->albumRepository = new AlbumRepository($this->pdo);
+        $this->albumRepository = GalleryTestHelper::albumRepository($this->pdo);
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $this->storageLocationRepository = new StorageLocationRepository($this->pdo, $encryption);
         $this->storagePath = sys_get_temp_dir() . '/gallery_media_test_' . uniqid();

@@ -29,13 +29,13 @@ use Modules\DataMigration\Service\MissingScoutYears;
 use Modules\DataMigration\Service\RunService;
 use Modules\DataMigration\Service\SectionByDeskCode;
 use Modules\DataMigration\Service\UploadStorage;
-use Modules\Gallery\Repository\AlbumRepository;
 use Modules\Gallery\Service\ExternalAlbumImportService;
 use Modules\Gallery\Service\OgImageStore;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Tests\Modules\DataMigration\Support\FakeLinkPreviewFetcher;
+use Tests\Modules\Gallery\GalleryTestHelper;
 use Tests\UsesProductionEngine;
 
 /**
@@ -307,7 +307,7 @@ final class GalleryLinksImportOnMysqlTest extends TestCase
                      (SELECT id FROM scout_years WHERE label = '2019-2020'), ?, ?, NOW())"
         )->execute(['HTTPS://Photos.EXAMPLE.org/a_b%25#x', $this->adminId]);
         $id = (int) $this->pdo->lastInsertId();
-        $repository = new AlbumRepository($this->pdo);
+        $repository = GalleryTestHelper::albumRepository($this->pdo);
 
         $this->assertSame(
             [$id],
@@ -352,7 +352,7 @@ final class GalleryLinksImportOnMysqlTest extends TestCase
     private function writer(): ExternalAlbumImportService
     {
         return new ExternalAlbumImportService(
-            new AlbumRepository($this->pdo),
+            GalleryTestHelper::albumRepository($this->pdo),
             new OgImageStore(new UploadHandler(new FileRepository($this->pdo), $this->storage)),
             new SettingService(new SettingRepository($this->pdo))
         );

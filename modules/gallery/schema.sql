@@ -12,6 +12,18 @@ CREATE TABLE IF NOT EXISTS gallery_albums (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     type ENUM('local', 'external') NOT NULL,
     title VARCHAR(255) NOT NULL,
+    -- The title of a DELEGATED album (owner_type below is not NULL), encrypted
+    -- under the context `gallery_albums.title` and decrypted only in
+    -- Repository\AlbumRepository (issue #1751). That title is composed by
+    -- the owning module — the camps module puts the name of the place in it,
+    -- and a place's name is often a family's — and `title` itself stays ''
+    -- on such a row. An ordinary album keeps its title in clear: it is the
+    -- public caption of a gallery page. NULL on every ordinary album and on a
+    -- delegated one created before this column existed, whose clear `title`
+    -- is still read as it is (the maintainer chose to correct new records
+    -- only, with no carry-over of the old ones). MEDIUMBLOB: the ciphertext
+    -- is longer than the VARCHAR(255) it replaces.
+    title_encrypted MEDIUMBLOB NULL,
     subtitle VARCHAR(255) NULL,
     -- Used for year-based filtering/sorting, independent of created_at
     -- (an album can be entered after the fact for a past activity).

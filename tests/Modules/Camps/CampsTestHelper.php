@@ -26,6 +26,7 @@ class CampsTestHelper
             latitude REAL NULL,
             longitude REAL NULL,
             coordinates_are_manual INTEGER NOT NULL DEFAULT 0,
+            ai_summary_encrypted BLOB NULL,
             ai_summary TEXT NULL,
             ai_summary_generated_at TEXT NULL,
             ai_summary_is_stale INTEGER NOT NULL DEFAULT 0,

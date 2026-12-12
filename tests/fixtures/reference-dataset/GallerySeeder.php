@@ -65,7 +65,7 @@ final class GallerySeeder
         private readonly int $actorId,
         private readonly string $actorEmail,
     ) {
-        $albumRepository = new AlbumRepository($pdo);
+        $albumRepository = new AlbumRepository($pdo, $encryption);
         $storageLocationRepository = new StorageLocationRepository($pdo, $encryption);
         $storageBackendFactory = new StorageBackendFactory($storageLocationRepository, $storagePath);
         $settingService = new SettingService(new SettingRepository($pdo));

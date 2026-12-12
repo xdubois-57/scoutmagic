@@ -38,6 +38,12 @@ use Modules\LlmConnector\Api\LlmTier;
  * Contacts are excluded for the same reason and more bluntly: their names
  * and numbers have no business leaving this database at all.
  *
+ * The place's NAME does go out (issue #1751, a maintainer decision): the
+ * model cannot write about a place it cannot name, and a name can be a
+ * family's ("Ferme Dupont"). That transmission is declared in
+ * modules/camps/PRIVACY.md; what comes back is stored encrypted
+ * (PlaceRepository::saveSummary()).
+ *
  * A note is free text and a chief may well have written a person's name
  * in it ("demander Jean-Marie"). That is why the system prompt forbids
  * the model to return one — the same instruction Mail\StayFromMailService

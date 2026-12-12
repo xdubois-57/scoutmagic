@@ -15,7 +15,6 @@ use Core\Scheduler\TaskContext;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
 use Modules\Gallery\Repository\Album;
-use Modules\Gallery\Repository\AlbumRepository;
 use Modules\Gallery\Repository\Media;
 use Modules\Gallery\Repository\MediaRepository;
 use Modules\Gallery\Service\ImageProcessingService;
@@ -66,7 +65,7 @@ class ProcessPhotoHandlerTest extends TestCase
         $locationId = (new StorageLocationRepository($this->pdo, $this->encryption))->create(
             StorageLocationType::Local, 'Stockage local', new LocalLocationConfig('gallery'), null
         );
-        $this->albumId = (new AlbumRepository($this->pdo))->create(Album::TYPE_LOCAL, 'Camp', null, '2026-01-01', null, $scoutYearId, null, $locationId, $authorId);
+        $this->albumId = (GalleryTestHelper::albumRepository($this->pdo))->create(Album::TYPE_LOCAL, 'Camp', null, '2026-01-01', null, $scoutYearId, null, $locationId, $authorId);
         $this->mediaRepository = new MediaRepository($this->pdo);
     }
 
@@ -178,7 +177,7 @@ class ProcessPhotoHandlerTest extends TestCase
     {
         $fileId = $this->createOriginalFile();
         $mediaId = $this->mediaRepository->create($this->albumId, Media::TYPE_PHOTO, $fileId, 0, 'test.jpg');
-        $albumRepository = new AlbumRepository($this->pdo);
+        $albumRepository = GalleryTestHelper::albumRepository($this->pdo);
         $targetId = (new StorageLocationRepository($this->pdo, $this->encryption))->create(
             StorageLocationType::Local, 'Cible', new LocalLocationConfig('gallery2'), null
         );
@@ -201,7 +200,7 @@ class ProcessPhotoHandlerTest extends TestCase
         $targetId = (new StorageLocationRepository($this->pdo, $this->encryption))->create(
             StorageLocationType::Local, 'Cible', new LocalLocationConfig('gallery2'), null
         );
-        (new AlbumRepository($this->pdo))->startMigration($this->albumId, $targetId);
+        (GalleryTestHelper::albumRepository($this->pdo))->startMigration($this->albumId, $targetId);
 
         (new ProcessPhotoHandler())->handle(['media_id' => $mediaId, 'migration_deferrals' => 3], $this->buildContext());
 
@@ -220,7 +219,7 @@ class ProcessPhotoHandlerTest extends TestCase
         $targetId = (new StorageLocationRepository($this->pdo, $this->encryption))->create(
             StorageLocationType::Local, 'Cible', new LocalLocationConfig('gallery2'), null
         );
-        (new AlbumRepository($this->pdo))->startMigration($this->albumId, $targetId);
+        (GalleryTestHelper::albumRepository($this->pdo))->startMigration($this->albumId, $targetId);
 
         (new ProcessPhotoHandler())->handle(['media_id' => $mediaId, 'migration_deferrals' => 10], $this->buildContext());
 
@@ -237,7 +236,7 @@ class ProcessPhotoHandlerTest extends TestCase
     {
         $fileId = $this->createOriginalFile();
         $mediaId = $this->mediaRepository->create($this->albumId, Media::TYPE_PHOTO, $fileId, 0, 'test.jpg');
-        $albumRepository = new AlbumRepository($this->pdo);
+        $albumRepository = GalleryTestHelper::albumRepository($this->pdo);
         $targetId = (new StorageLocationRepository($this->pdo, $this->encryption))->create(
             StorageLocationType::Local, 'Cible', new LocalLocationConfig('gallery2'), null
         );
@@ -269,7 +268,7 @@ class ProcessPhotoHandlerTest extends TestCase
 
         $media = $this->mediaRepository->findById($mediaId);
         $this->assertSame(Media::STATUS_DONE, $media->processingStatus);
-        $this->assertNotNull((new AlbumRepository($this->pdo))->findById($this->albumId)?->locationId);
+        $this->assertNotNull((GalleryTestHelper::albumRepository($this->pdo))->findById($this->albumId)?->locationId);
         $this->assertTrue(is_file(
             $this->storagePath . '/' . StorageLocationService::DEFAULT_PATH . '/' . $media->thumbPath
         ));

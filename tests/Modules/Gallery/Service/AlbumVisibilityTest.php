@@ -147,7 +147,7 @@ class AlbumVisibilityTest extends TestCase
             $yearIds[] = (int) $pdo->lastInsertId();
         }
 
-        $repository = new AlbumRepository($pdo);
+        $repository = GalleryTestHelper::albumRepository($pdo);
         $albumIds = [];
         foreach ($yearIds as $yearId) {
             foreach ([null, ...$sectionIds] as $sectionId) {

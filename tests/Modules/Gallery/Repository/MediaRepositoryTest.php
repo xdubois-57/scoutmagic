@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests\Modules\Gallery\Repository;
 
 use Modules\Gallery\Repository\Album;
-use Modules\Gallery\Repository\AlbumRepository;
 use Modules\Gallery\Repository\Media;
 use Modules\Gallery\Repository\MediaRepository;
 use PHPUnit\Framework\TestCase;
@@ -39,7 +38,7 @@ class MediaRepositoryTest extends TestCase
         $this->pdo->exec("INSERT INTO scout_years (label, start_date, end_date) VALUES ('2025-2026', '2025-09-01', '2026-08-31')");
         $this->scoutYearId = (int) $this->pdo->lastInsertId();
 
-        $albumRepository = new AlbumRepository($this->pdo);
+        $albumRepository = GalleryTestHelper::albumRepository($this->pdo);
         $this->albumId = $albumRepository->create(Album::TYPE_LOCAL, 'Camp', null, '2026-01-01', null, $this->scoutYearId, null, null, $authorId);
 
         $stmt = $this->pdo->prepare("INSERT INTO files (relative_path, original_name, mime_type, size_bytes, role_min, module_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)");
@@ -168,7 +167,7 @@ class MediaRepositoryTest extends TestCase
      */
     public function testReorderIgnoresAnIdFromAnotherAlbum(): void
     {
-        $otherAlbumId = (new AlbumRepository($this->pdo))->create(
+        $otherAlbumId = (GalleryTestHelper::albumRepository($this->pdo))->create(
             Album::TYPE_LOCAL, 'Autre', null, '2026-01-01', null, $this->scoutYearId, null, null, $this->authorId
         );
         $mine = $this->repository->create($this->albumId, Media::TYPE_PHOTO, $this->fileId, 0, null);
@@ -204,7 +203,7 @@ class MediaRepositoryTest extends TestCase
 
     public function testNextSortOrderIgnoresOtherAlbums(): void
     {
-        $otherAlbumId = (new AlbumRepository($this->pdo))->create(
+        $otherAlbumId = (GalleryTestHelper::albumRepository($this->pdo))->create(
             Album::TYPE_LOCAL, 'Autre', null, '2026-01-01', null, $this->scoutYearId, null, null, $this->authorId
         );
         $this->repository->create($otherAlbumId, Media::TYPE_PHOTO, $this->fileId, 42, null);

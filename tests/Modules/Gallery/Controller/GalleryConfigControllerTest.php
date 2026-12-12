@@ -81,7 +81,7 @@ class GalleryConfigControllerTest extends TestCase
             $this->settingService->register($key, $default, $type, $key, $key, 'gallery');
         }
 
-        $this->albumRepository = new AlbumRepository($this->pdo);
+        $this->albumRepository = GalleryTestHelper::albumRepository($this->pdo);
         $this->storageLocationRepository = new StorageLocationRepository($this->pdo, $encryption);
         $storageBackendFactory = new StorageBackendFactory($this->storageLocationRepository, sys_get_temp_dir());
         $storageWiring = GalleryStorageWiring::build(

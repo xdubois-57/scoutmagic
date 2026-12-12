@@ -10984,7 +10984,7 @@ if ($isEnabled('gallery')) {
     // nudge, same as retro's and registration's purges below.
     $schedulerService->seed('gallery', 'purge_zip_downloads', 'daily', new DateTimeImmutable());
     $galleryAlbumActions = new \Modules\Gallery\Service\AlbumActionRegistry();
-    $galleryAlbumRepo = new \Modules\Gallery\Repository\AlbumRepository($pdo);
+    $galleryAlbumRepo = new \Modules\Gallery\Repository\AlbumRepository($pdo, $encryptionService);
     $galleryMediaRepo = new \Modules\Gallery\Repository\MediaRepository($pdo);
     // The gallery standing on its locations: what makes a deletion refuse
     // with « Galeries photo » rather than a foreign-key error, and what

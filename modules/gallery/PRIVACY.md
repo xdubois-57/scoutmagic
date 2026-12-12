@@ -11,7 +11,7 @@ Les faits structurés — finalité, données, base légale, durée — sont dé
 **Données traitées** :
 
 - Photos et vidéos des activités de l'unité (le droit à l'image s'applique, voir section 2.3 pour le consentement et les modalités de retrait)
-- Métadonnées des albums : titre, sous-titre, date, section associée (aucune donnée personnelle)
+- Métadonnées des albums : titre, sous-titre, date, section associée (aucune donnée personnelle). Fait exception le titre d'un album créé à la demande d'un autre module (par exemple l'album d'un séjour de camp, dont le titre reprend le nom d'un lieu qui peut être celui d'une famille) : il est **chiffré au repos** ; les albums créés avant cette règle gardent leur titre en clair
 - Pour les albums externes (lien vers un site tiers) : titre, description et image de couverture récupérés automatiquement depuis les métadonnées publiques (Open Graph) du lien fourni par le chef
 - Téléchargement d'un album entier (archive ZIP) : le compte et l'heure du téléchargement, conservés au plus un jour pour limiter chaque compte à dix albums entiers par heure, et une ligne au journal d'audit qui ne contient que l'identifiant de l'album et du compte
 

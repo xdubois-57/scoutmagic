@@ -707,7 +707,7 @@ class StayFromMailService
             'city' => self::cleanAddressPart($response->parsed['city'] ?? null, self::MIN_CITY_LENGTH),
         ];
 
-        $this->journalRead($message->id, $outcome, $name, $response, mb_strlen($prompt), null, $venue);
+        $this->journalRead($message->id, $outcome, mb_strlen($name), $response, mb_strlen($prompt), null, $venue);
 
         return $venue;
     }
@@ -810,34 +810,26 @@ class StayFromMailService
     ];
 
     /**
-     * How much of the model's answer is kept. A place name is a handful of
-     * words; anything longer is a model that misunderstood, and the first
-     * eighty characters are enough to see that.
-     */
-    public const MAX_JOURNALLED_ANSWER = 80;
-
-    /**
-     * What the model answered, and what became of it.
+     * What became of the model's answer — never the answer itself.
      *
-     * **This is a deliberate exception to the connector's own rule.**
-     * `Modules\LlmConnector` journals token counts and never a word of
-     * prompt or response, and it is right to: it serves every module and
-     * cannot know what any of them is sending. Here the module knows
-     * exactly what it asked for — the name of a camp site — and it is a
-     * name this same reading would write into `camp_places.name`. That
-     * column was in clear when this was decided, on the ground that a place
-     * is not a natural person; it is encrypted since, because a place's name
-     * is often a family's (ARCHITECTURE.md §8.67), so this bounded answer is
-     * now the one copy of a place's name the module leaves in clear in the
-     * journal — kept as it was, pending a decision on this exception.
-     * Writing it down when it is
-     * REFUSED costs nothing more than accepting it would, and it is the
-     * only way to tell « le modèle a répondu "Camp" » from « le modèle n'a
-     * rien répondu » from « aucun modèle n'a été appelé » — three causes of
-     * one symptom: a form that comes back without a place.
+     * A place's name is encrypted at rest (`camp_places.name_encrypted`,
+     * ARCHITECTURE.md §8.67) because it is often a family's, and the journal
+     * is a clear-text table that keeps its entries for years. So the name the
+     * model read is NEVER written here, accepted or refused (issue #1751):
+     * the entry keeps the outcome and technical figures only — how long the
+     * answer was, which address fields came back, the token budget, the
+     * provider's error. That is still what tells « le modèle a répondu
+     * "Camp" » (TOO_SHORT, length 4) from « le modèle n'a rien répondu »
+     * (MODEL_DECLINED, length 0) from « aucun modèle n'a été appelé »
+     * (NO_CONNECTOR) — three causes of one symptom, a form that comes back
+     * without a place. The name that was accepted is on the stay's own page,
+     * where it is encrypted and read under the module's own access rules.
      *
-     * The answer is bounded, and no other part of the message is here: not
-     * the subject, not the sender, not the body it was read from.
+     * Entries written before this change keep the answer they recorded:
+     * nothing rewrites the journal (decision on issue #1751).
+     *
+     * No other part of the message is here either: not the subject, not the
+     * sender, not the body it was read from.
      */
     /**
      * @param array{name: string, address: string, postal_code: string, city: string}|null $venue
@@ -845,7 +837,7 @@ class StayFromMailService
     private function journalRead(
         int $messageId,
         string $outcome,
-        ?string $answer,
+        ?int $answerLength,
         ?LlmResponse $response,
         ?int $promptChars = null,
         ?LlmException $error = null,
@@ -864,8 +856,10 @@ class StayFromMailService
                 static fn(string $field): bool => $venue[$field] !== ''
             ));
         }
-        if ($answer !== null) {
-            $context['answer'] = mb_substr($answer, 0, self::MAX_JOURNALLED_ANSWER);
+        if ($answerLength !== null) {
+            // How long, not what: the length is what separates an empty
+            // answer from a short one from a refused long one.
+            $context['answer_length'] = $answerLength;
         }
         if ($promptChars !== null) {
             $context['prompt_chars'] = $promptChars;
@@ -890,12 +884,9 @@ class StayFromMailService
             'camps_place_name_read',
             'info',
             sprintf(
-                'Message #%d : lecture du lieu par le modèle — %s%s',
+                'Message #%d : lecture du lieu par le modèle — %s',
                 $messageId,
-                self::READ_OUTCOMES[$outcome] ?? $outcome,
-                $answer !== null && $answer !== ''
-                    ? ' (réponse : « ' . mb_substr($answer, 0, self::MAX_JOURNALLED_ANSWER) . ' »)'
-                    : ''
+                self::READ_OUTCOMES[$outcome] ?? $outcome
             ),
             $context
         );
