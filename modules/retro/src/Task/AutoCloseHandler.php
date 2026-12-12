@@ -35,9 +35,6 @@ use Modules\Retro\Service\SummaryService;
  */
 class AutoCloseHandler implements TaskHandlerInterface
 {
-    /** The claim scope of the close notification: one per closure, see sendCloseNotification(). */
-    private const NOTIFICATION_CLAIM_SCOPE = 'retro.board_close_notification';
-
     /**
      * @param array<string, mixed> $payload
      */
@@ -57,13 +54,14 @@ class AutoCloseHandler implements TaskHandlerInterface
             return;
         }
 
-        // A board that is already closed is either the chief's doing — then
-        // the pending task was cancelled and never gets here — or THIS task's
-        // own, taken up again after the process died between the close and
-        // the e-mail. Closing first is what makes the replay find it closed;
-        // the replay therefore finishes the job (summary missing, notification
-        // not yet claimed) instead of leaving, and sendCloseNotification()'s
-        // claim keeps it from sending twice.
+        // A board that is already closed is this task's own, taken up again
+        // after the process died between the close and the e-mail. Closing
+        // first is what makes the replay find it closed; the replay therefore
+        // finishes the job (summary missing, notification not yet claimed)
+        // instead of leaving. A row already running when the
+        // chief closed the board by hand is not cancelled either, and comes
+        // back the same way: the notification claim, shared with the manual
+        // close, is what keeps the chief's e-mail from being sent twice.
         $resumed = !$board->isOpen();
         if ($resumed && $board->status !== 'closed') {
             return;
@@ -168,11 +166,11 @@ class AutoCloseHandler implements TaskHandlerInterface
         );
 
         // Claimed BEFORE the transport, like every other e-mail sent from a
-        // task: this closure of this board (a reopened board closes again
-        // with a new deadline) notifies once, however many times the task
-        // is taken up again.
-        $claims = new \Core\Mail\SentEmailClaimRepository($context->connection->getPdo());
-        if (!$claims->claim(self::NOTIFICATION_CLAIM_SCOPE, $board->id . '@' . ($board->autoCloseAt ?? ''))) {
+        // task, and by the same claim as the chief's button: this closure of
+        // this board notifies once, however many times the task is taken up
+        // again and whoever closed the board.
+        $boardRepository = new BoardRepository($context->connection->getPdo(), $context->encryption);
+        if (!$boardRepository->claimCloseNotification($board)) {
             return;
         }
 

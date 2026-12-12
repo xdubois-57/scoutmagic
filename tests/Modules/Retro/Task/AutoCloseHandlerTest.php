@@ -351,4 +351,36 @@ class AutoCloseHandlerTest extends TestCase
 
         $this->assertSame('archived', $this->boardRepository->findById($boardId)->status);
     }
+
+    /**
+     * The chief closed the board by hand (their e-mail went) while this task's
+     * row, already running, was not cancelled: the replay must not send a
+     * second one.
+     */
+    public function testAReplayAfterAManualCloseDoesNotNotifyASecondTime(): void
+    {
+        $boardId = $this->createOpenBoard(true, 'chief@example.com');
+        $this->boardRepository->close($boardId);
+        $closed = $this->boardRepository->findById($boardId);
+        // What BoardService::close() does before it sends the chief's e-mail.
+        $this->assertTrue($this->boardRepository->claimCloseNotification($closed));
+        $this->context->mailService->expects($this->never())->method('send');
+
+        (new AutoCloseHandler())->handle(['board_id' => $boardId], $this->context);
+    }
+
+    /** A reopened board that is closed again is a new closure: it notifies again. */
+    public function testAReopenedBoardClosedAgainNotifiesAgain(): void
+    {
+        $boardId = $this->createOpenBoard(true, 'chief@example.com');
+        $this->context->mailService->expects($this->exactly(2))->method('send')->with('chief@example.com');
+
+        (new AutoCloseHandler())->handle(['board_id' => $boardId], $this->context);
+        // The first closure happened long ago (closed_at has a one-second
+        // resolution, so the test cannot wait for a different second).
+        $this->pdo->prepare('UPDATE sent_email_claims SET recipient_key = ? WHERE scope = ?')
+            ->execute([$boardId . '@2020-01-01 00:00:00', 'retro.board_close_notification']);
+        $this->boardRepository->reopen($boardId, (new \DateTimeImmutable('+1 day'))->format('Y-m-d H:i:s'));
+        (new AutoCloseHandler())->handle(['board_id' => $boardId], $this->context);
+    }
 }

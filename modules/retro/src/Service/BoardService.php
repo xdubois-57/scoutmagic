@@ -767,6 +767,13 @@ class BoardService implements RetroEventLinkLookupInterface
             'board_url' => rtrim($this->baseUrl, '/') . $this->publicUrl($board),
         ];
 
+        // The claim the scheduled auto-close takes too (BoardRepository::
+        // claimCloseNotification()): a task row that was already running when
+        // the chief closed the board is not cancelled and comes back later.
+        if (!$this->boardRepository->claimCloseNotification($board)) {
+            return;
+        }
+
         try {
             // Through the register (ARCHITECTURE.md §8.7bis): the declared
             // subject is « Rétrospective clôturée : {{ board_title }} », so

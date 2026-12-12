@@ -374,6 +374,22 @@ class BoardServiceTest extends TestCase
         $this->assertSame('closed', $closed->status);
     }
 
+    /** The chief's e-mail takes the claim of the closure: a replayed auto-close finds it held. */
+    public function testAManualCloseTakesTheNotificationClaimOfItsClosure(): void
+    {
+        $mailService = $this->createMock(MailService::class);
+        $mailService->expects($this->once())->method('send')->with('chief@example.com');
+        $service = $this->service(mailService: $mailService);
+        $board = $service->create(
+            'Camp', null, '2026-07-15', 'public', 'unlimited', 5, true, 140, 'none', Role::CHIEF, 3,
+            true, 'chief@example.com'
+        );
+
+        $closed = $service->close($board->id, 3);
+
+        $this->assertFalse($this->boardRepository->claimCloseNotification($closed), 'already held');
+    }
+
     public function testCloseSendsTheNotificationEmailWhenEnabledAndAddressPresent(): void
     {
         $commentRepository = new CommentRepository($this->pdo, new \Core\Security\EncryptionService(str_repeat('a', 32), str_repeat('b', 32)));

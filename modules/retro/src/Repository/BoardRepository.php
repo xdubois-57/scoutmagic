@@ -252,6 +252,30 @@ class BoardRepository
         $stmt->execute([$id]);
     }
 
+    /** The claim scope of a closure's notification e-mail, see claimCloseNotification(). */
+    private const CLOSE_NOTIFICATION_CLAIM_SCOPE = 'retro.board_close_notification';
+
+    /**
+     * Takes the right to send the close notification of THIS closure of the
+     * board: true once, whoever asks first — the chief's button
+     * (Service\BoardService::close()) or the scheduled auto-close
+     * (Task\AutoCloseHandler), which can both reach the same closed board
+     * (a task row already running when the chief closed it is not cancelled,
+     * and is taken up again later). The key is the closure itself, `closed_at`
+     * — cleared by a reopening, set again by the next close — so a reopened
+     * board notifies again when it is closed again.
+     *
+     * Call it BEFORE the transport, like every claim of
+     * Core\Mail\SentEmailClaimRepository.
+     */
+    public function claimCloseNotification(Board $board): bool
+    {
+        return (new \Core\Mail\SentEmailClaimRepository($this->pdo))->claim(
+            self::CLOSE_NOTIFICATION_CLAIM_SCOPE,
+            $board->id . '@' . ($board->closedAt ?? '')
+        );
+    }
+
     /**
      * Reopens a closed board, clearing closed_at and setting a freshly
      * recomputed auto_close_at (the countdown restarts from now, same
