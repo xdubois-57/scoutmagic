@@ -176,13 +176,32 @@ final class ScoutYearLabelDuplicatesTest extends TestCase
         $this->pdo->exec('INSERT INTO year_probe_named (scout_year_id) VALUES (' . $second . ')');
 
         $journal = $this->createMock(JournalService::class);
-        $journal->expects($this->never())->method('log');
+        $journal->expects($this->once())->method('log')->with(
+            'core',
+            'scout_year_duplicate_unmerged',
+            'warning',
+            $this->anything(),
+            ['label' => '2026-2027', 'year_ids' => $first . ',' . $second]
+        );
 
         $warnings = ScoutYearLabelDuplicates::resolve($this->pdo, $journal);
 
         $this->assertCount(1, $warnings);
         $this->assertStringContainsString('2026-2027', $warnings[0]);
         $this->assertSame([$first, $second], $this->ids(), 'nothing is deleted when both hold data');
+    }
+
+    /** A journal that throws must not abort the migration after a duplicate is already gone. */
+    public function testAFailingJournalNeverBlocksTheCleanUp(): void
+    {
+        $first = $this->addYear();
+        $this->addYear();
+
+        $journal = $this->createStub(JournalService::class);
+        $journal->method('log')->willThrowException(new \RuntimeException('event_log is missing'));
+
+        $this->assertSame([], ScoutYearLabelDuplicates::resolve($this->pdo, $journal));
+        $this->assertSame([$first], $this->ids());
     }
 
     public function testNoDuplicateMeansNoWork(): void
@@ -208,6 +227,24 @@ final class ScoutYearLabelDuplicatesTest extends TestCase
         $this->assertSame([$first], $this->ids());
         $this->expectException(\PDOException::class);
         $this->addYear();
+    }
+
+    /** The cron path used to build its runner without a journal, so nothing was ever recorded there. */
+    public function testTheCronPassJournalsTheDuplicateItRemoves(): void
+    {
+        $first = $this->addYear();
+        $second = $this->addYear();
+
+        $journal = $this->createMock(JournalService::class);
+        $journal->expects($this->once())->method('log')->with(
+            'core',
+            'scout_year_duplicate_merged',
+            'warning',
+            $this->anything(),
+            ['kept_id' => $first, 'removed_id' => $second]
+        );
+
+        DeploymentMigration::run($this->connection, $this->baseDir, journal: $journal);
     }
 
     public function testTheMigrationReportsDuplicatesItCannotClearInsteadOfFailingSilently(): void

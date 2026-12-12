@@ -546,7 +546,7 @@ scoutmagicBootstrapScheduler(
 // it. The reasoning about the budget, and the pass itself, live in
 // Database\DeploymentMigration — a seam a test can reach, which an inline
 // block in a cron script is not.
-DeploymentMigration::run($connection, dirname(__DIR__));
+DeploymentMigration::run($connection, dirname(__DIR__), journal: $journalService);
 
 // Housekeeping: close update_history rows left at 'pending' that no
 // scheduled action is ever going to start. 'pending' is the one

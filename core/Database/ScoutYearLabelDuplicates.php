@@ -76,6 +76,13 @@ final class ScoutYearLabelDuplicates
             static fn (int $id): bool => self::isReferenced($pdo, $references, $id)
         ));
         if (count($used) > 1) {
+            self::record(
+                $journal,
+                'scout_year_duplicate_unmerged',
+                'Année scoute en double portant des données : à fusionner à la main avant la pose de la clé unique',
+                ['label' => $label, 'year_ids' => implode(',', $used)]
+            );
+
             return sprintf(
                 'L\'année scoute « %s » existe en %d exemplaires qui portent tous des données (identifiants %s) : '
                 . 'à fusionner à la main avant de pouvoir y poser une clé unique.',
@@ -91,16 +98,37 @@ final class ScoutYearLabelDuplicates
                 continue;
             }
             $pdo->prepare('DELETE FROM scout_years WHERE id = ?')->execute([$id]);
-            $journal?->log(
-                'core',
+            self::record(
+                $journal,
                 'scout_year_duplicate_merged',
-                'warning',
                 'Année scoute en double supprimée avant la pose de la clé unique',
                 ['kept_id' => $kept, 'removed_id' => $id]
             );
         }
 
         return null;
+    }
+
+    /**
+     * Best-effort, like MigrationRunner::journalDrop(): `event_log` is one of
+     * the tables a migration may still be creating, and a journal that
+     * throws here would abort the whole migration after the duplicate was
+     * already deleted — a worse outcome than one missing audit line.
+     *
+     * @param array<string, mixed> $context
+     */
+    private static function record(
+        ?JournalService $journal,
+        string $event,
+        string $description,
+        array $context
+    ): void
+    {
+        try {
+            $journal?->log('core', $event, 'warning', $description, $context);
+        } catch (\Throwable) {
+            // See above.
+        }
     }
 
     /**
