@@ -136,7 +136,7 @@ class ReceivableQrController extends AbstractController
             'beneficiary' => $state['beneficiary'],
             // Grouped for READING only — IbanNormalizer::format() must
             // never travel further (ARCHITECTURE.md §8.72).
-            'iban_display' => $state['iban'] !== null ? IbanNormalizer::format($state['iban']) : null,
+            'iban_display' => IbanNormalizer::format($state['iban']),
             'communication' => $state['communication'],
         ])
             ->setHeader('Cache-Control', 'private, no-store')
@@ -151,7 +151,7 @@ class ReceivableQrController extends AbstractController
      * @param array<string, string> $params
      * @return array{
      *     closed: bool, remaining: int, received: int, due: int, png: ?string,
-     *     beneficiary: string, iban: ?string, communication: string
+     *     beneficiary: string, iban: string, communication: string
      * }|null
      */
     private function resolve(array $params): ?array
@@ -166,31 +166,48 @@ class ReceivableQrController extends AbstractController
             return null;
         }
 
+        // No account or no IBAN: not a link this site can honour, and the
+        // same opaque 404 as a wrong token. The no-IBAN text of the shared
+        // payment_details partial is a treasurer's remedy, never a page
+        // for an anonymous parent.
         $account = $this->accounts->findById($receivable->accountId);
-        if ($account === null) {
+        if ($account === null || $account->iban === null || $account->iban === '') {
             return null;
         }
-        $iban = $account->iban !== null && $account->iban !== '' ? IbanNormalizer::normalize($account->iban) : null;
+        $iban = IbanNormalizer::normalize($account->iban);
         $beneficiary = $account->holderName ?? $account->name;
 
         // From the family's side, a closed campaign is a demand that is no
-        // longer made (issue #1436): no code, no amount.
-        $closed = $this->receivableCampaigns->withoutClosedCampaigns([$receivable]) === [];
+        // longer made (issue #1436): no code, no amount — and, as in
+        // FamilyPaymentService, filtered out BEFORE the refresh, so an
+        // anonymous visit to a closed receivable writes nothing.
+        if ($this->receivableCampaigns->withoutClosedCampaigns([$receivable]) === []) {
+            return [
+                'closed' => true,
+                'remaining' => 0,
+                'received' => 0,
+                'due' => 0,
+                'png' => null,
+                'beneficiary' => $beneficiary,
+                'iban' => $iban,
+                'communication' => $receivable->communication,
+            ];
+        }
 
         // refreshAndSettle() rather than a plain read: the amount asked
         // for is the one thing here that must never be stale. A parent
         // who paid half yesterday and opens the mail today would
         // otherwise be shown the full amount again, and pay it.
         $settlement = $this->allocations->refreshAndSettle([$receivable])[$receivable->id];
-        $remaining = $closed ? 0 : $settlement->amountRemainingCents();
+        $remaining = $settlement->amountRemainingCents();
 
         $png = null;
-        if (!$closed && $remaining > 0 && $iban !== null && $this->sepaQrCode !== null) {
+        if ($remaining > 0 && $this->sepaQrCode !== null) {
             $png = $this->sepaQrCode->generatePng($beneficiary, $iban, null, $remaining, $receivable->communication);
         }
 
         return [
-            'closed' => $closed,
+            'closed' => false,
             'remaining' => $remaining,
             'received' => $settlement->amountAllocatedCents,
             'due' => $settlement->amountDueCents,

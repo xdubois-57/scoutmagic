@@ -293,6 +293,49 @@ class ReceivableQrControllerTest extends TestCase
         $this->assertStringNotContainsString("Copier l'IBAN", $html);
     }
 
+    /**
+     * Review of PR #1791: the no-IBAN text of the shared payment partial
+     * is a treasurer's remedy. An anonymous parent gets the same opaque
+     * 404 as for the image, never that diagnostic.
+     */
+    public function testThePageOfAnAccountWithoutAnIbanIsNotFound(): void
+    {
+        $this->pdo->exec("UPDATE finance_accounts SET iban = NULL WHERE id = {$this->accountId}");
+
+        $response = $this->page($this->receivableId, $this->tokens->tokenFor($this->receivableId));
+
+        $this->assertSame(404, $response->getStatusCode());
+        $this->assertStringNotContainsString('IBAN configuré', $response->getBody());
+    }
+
+    /**
+     * Issue #1436's invariant, as FamilyPaymentService keeps it: a closed
+     * campaign's receivable is set aside BEFORE the refresh, so an
+     * anonymous visit to its page allocates nothing — even with a
+     * matching transfer waiting.
+     */
+    public function testTheClosedCampaignsPageWritesNothing(): void
+    {
+        $campaignId = $this->campaigns->create('Camp', $this->scoutYearId, $this->accountId, null, 'camp.xlsx', [], 7);
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('D-2')");
+        $memberId = (int) $this->pdo->lastInsertId();
+        $rowId = $this->campaignRows->create($campaignId, $memberId, 6000, 1, []);
+        $receivableId = $this->receivables->create('finance', $rowId, $this->accountId, 6000, '+++222/3333/44455+++', null, $memberId);
+        $this->campaigns->setStatus($campaignId, Campaign::STATUS_CLOSED, '2026-03-01 10:00:00');
+        $this->transactions->create(
+            $this->accountId, $this->scoutYearId, 'REF-2', '2026-02-18',
+            'Virement +++222/3333/44455+++', 60.00, null, null, 'import', null
+        );
+
+        $html = $this->page($receivableId, $this->tokens->tokenFor($receivableId))->getBody();
+
+        $this->assertStringContainsString('Plus aucun virement', $html);
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM finance_receivable_allocations WHERE receivable_id = {$receivableId}")->fetchColumn()
+        );
+    }
+
     public function testThePageRefusesAWrongTokenLikeTheImage(): void
     {
         $this->assertSame(404, $this->page($this->receivableId, 'nope')->getStatusCode());
