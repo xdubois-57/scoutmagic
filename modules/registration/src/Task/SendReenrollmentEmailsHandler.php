@@ -135,12 +135,15 @@ class SendReenrollmentEmailsHandler implements TaskHandlerInterface
                     'campaign' => $campaignKey,
                     'manual' => $occurrence !== '',
                     'reason' => 'emails_disabled',
-                    'pending' => count($recipients->pendingFamilies(
+                    'pending' => $this->pendingCount(
+                        $recipients,
+                        new SentEmailClaimRepository($pdo),
+                        self::claimScope($type, $campaignKey, $occurrence),
                         (int) $publicYear['id'],
                         $targetYearId,
                         $silentOnly,
                         $afterKey
-                    )),
+                    ),
                 ]
             );
 
@@ -264,6 +267,31 @@ class SendReenrollmentEmailsHandler implements TaskHandlerInterface
             ($occurrence !== '' ? 'manual:' . $campaignKey . ':' . $occurrence : $type . ':' . $campaignKey)
                 . ':' . $lastKey
         );
+    }
+
+    /**
+     * How many families a stopped send still owed the e-mail: the ones the
+     * recipients list returns, less those a run lost to an abrupt stop had
+     * already written to (a replay finds them in `sent_email_claims`).
+     * Read-only — a claim taken here would mark a family as served.
+     */
+    private function pendingCount(
+        ReenrollmentRecipientService $recipients,
+        SentEmailClaimRepository $claims,
+        string $scope,
+        int $publicYearId,
+        int $targetYearId,
+        bool $silentOnly,
+        int $afterKey
+    ): int {
+        $pending = 0;
+        foreach ($recipients->pendingFamilies($publicYearId, $targetYearId, $silentOnly, $afterKey) as $family) {
+            if (!$claims->isClaimed($scope, (string) $family['key'])) {
+                $pending++;
+            }
+        }
+
+        return $pending;
     }
 
     private static function renderer(TaskContext $context): \Core\Mail\Template\EmailTemplateRenderer

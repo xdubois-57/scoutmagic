@@ -61,6 +61,16 @@ class SentEmailClaimRepositoryTest extends TestCase
         $this->assertTrue($this->repository->claim('campaign:2027-09-30', '42'));
     }
 
+    public function testAskingWhetherARecipientIsClaimedNeverClaimsThem(): void
+    {
+        $this->assertFalse($this->repository->isClaimed('campaign:2026-09-30', '42'));
+        $this->assertFalse($this->repository->isClaimed('campaign:2026-09-30', '42'));
+        $this->assertTrue($this->repository->claim('campaign:2026-09-30', '42'), 'The question took nothing.');
+        $this->assertTrue($this->repository->isClaimed('campaign:2026-09-30', '42'));
+        $this->assertFalse($this->repository->isClaimed('campaign:2026-09-30', '43'));
+        $this->assertFalse($this->repository->isClaimed('another-scope', '42'));
+    }
+
     public function testAReleasedClaimCanBeTakenAgain(): void
     {
         $this->repository->claim('campaign:2026-09-30', '42');

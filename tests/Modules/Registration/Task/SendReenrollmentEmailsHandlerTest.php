@@ -381,6 +381,33 @@ class SendReenrollmentEmailsHandlerTest extends TestCase
         $this->assertStringNotContainsString('@example.be', $written);
     }
 
+    /**
+     * A run lost to an abrupt stop had already written to somebody: the
+     * replay, stopped by the switch, must not count them as still owed.
+     */
+    public function testTheStoppedCountLeavesOutFamiliesAlreadyWrittenTo(): void
+    {
+        $this->createAnime('Alix', 'a@example.be');
+        $this->createAnime('Bo', 'b@example.be');
+        $this->createAnime('Cléo', 'c@example.be');
+        $this->deliver(ReenrollmentCampaignService::EMAIL_OPENING);
+        // The scheduler never saw that run finish: the opening is not
+        // marked, and a new family has appeared since.
+        $this->settingService->setInternal(
+            ReenrollmentCampaignService::emailMarker(ReenrollmentCampaignService::EMAIL_OPENING),
+            '',
+            'registration'
+        );
+        $this->createAnime('Dax', 'd@example.be');
+        $this->settingService->setInternal(ReenrollmentCampaignService::SETTING_EMAILS_ENABLED, '0', 'registration');
+
+        $this->deliver(ReenrollmentCampaignService::EMAIL_OPENING);
+
+        $context = json_decode((string) $this->lastJournalEntry()['context'], true);
+        $this->assertSame(1, $context['pending'], 'Only Dax was still owed the e-mail.');
+        $this->assertSame(3, count($this->sent));
+    }
+
     public function testASendWithoutAFailureStaysAnInfoLineWithAZeroFailedCount(): void
     {
         $this->createAnime('Alix', 'a@example.be');

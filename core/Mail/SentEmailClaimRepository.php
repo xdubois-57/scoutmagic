@@ -67,6 +67,21 @@ class SentEmailClaimRepository
     }
 
     /**
+     * Whether somebody already holds the claim — a read, never a claim.
+     *
+     * For a caller that only wants to COUNT who was already written to
+     * (the journal line of a send stopped before it began), where taking
+     * the claim would mark a recipient as served.
+     */
+    public function isClaimed(string $scope, string $recipientKey): bool
+    {
+        $stmt = $this->pdo->prepare('SELECT 1 FROM sent_email_claims WHERE scope = ? AND recipient_key = ?');
+        $stmt->execute([$scope, $recipientKey]);
+
+        return $stmt->fetchColumn() !== false;
+    }
+
+    /**
      * Gives a claim back — for a send that was never actually attempted
      * (no address, no transport, the recipient vanished between two
      * queries), so the row does not stand as if a message had gone out.
