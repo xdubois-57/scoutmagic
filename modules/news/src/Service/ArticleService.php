@@ -594,8 +594,11 @@ class ArticleService implements HomeNewsProvider
             if ($this->fileRepository->findById($fileId) === null) {
                 continue;
             }
-            $this->fileRemover->removeOrphan($fileId);
-            $removed++;
+            // Counted only when the bytes went too: the journal line says
+            // how many files left the disk, not how many rows were tried.
+            if ($this->fileRemover->removeOrphan($fileId)) {
+                $removed++;
+            }
         }
 
         return $removed;

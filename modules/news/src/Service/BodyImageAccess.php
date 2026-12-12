@@ -139,20 +139,25 @@ final class BodyImageAccess
     /**
      * Whether $fileId, an article's former cover, is free to go now that
      * article $articleId no longer shows it: no other article has it as its
-     * cover or names it in its text. Called once the replacement is saved.
+     * cover or names it in its text — this article's own text included, which
+     * still shows what it shows. Called once the replacement is saved.
      */
     public function isReclaimableCover(int $fileId, int $articleId): bool
     {
         $file = $this->files->findById($fileId);
 
-        return $file !== null && $this->isOnlyKeptBy($file, $articleId);
+        // Unlike a deletion, the article is still there: a text of its own
+        // that names the former cover keeps it (#1505, review).
+        return $file !== null && $this->isOnlyKeptBy($file, $articleId, true);
     }
 
     /**
      * A file of this module's own directory that no article other than
-     * $articleId keeps — as its cover or in its text.
+     * $articleId keeps — as its cover or in its text. $ownTextCounts says
+     * whether $articleId's own text is among the keepers: no for an article
+     * being deleted, whose text goes with it, yes for one being edited.
      */
-    private function isOnlyKeptBy(FileRecord $file, int $articleId): bool
+    private function isOnlyKeptBy(FileRecord $file, int $articleId, bool $ownTextCounts = false): bool
     {
         if (!str_starts_with($file->relativePath, self::IMAGE_DIRECTORY)) {
             return false;
@@ -165,7 +170,7 @@ final class BodyImageAccess
         }
 
         return $file->publicId === null
-            || array_diff($this->articleIdsNaming($file->publicId), [$articleId]) === [];
+            || array_diff($this->articleIdsNaming($file->publicId), $ownTextCounts ? [] : [$articleId]) === [];
     }
 
     /**

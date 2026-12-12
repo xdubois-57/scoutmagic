@@ -201,6 +201,50 @@ final class ArticleFilesReclaimTest extends TestCase
         $this->assertFileKept($cover);
     }
 
+    public function testAReplacedCoverTheArticlesOwnTextStillNamesIsKept(): void
+    {
+        $old = $this->storedFile();
+        $id = $this->draft($old, [$old]);
+        $replacement = $this->storedFile();
+
+        $this->service->update($id, 'Camp', Article::VISIBILITY_PUBLIC, false, null, null, 'Résumé.', $replacement);
+
+        $this->assertFileKept($old);
+    }
+
+    public function testADeletedArticlesOwnCoverNamedInItsTextGoesOnce(): void
+    {
+        $cover = $this->storedFile();
+        $id = $this->draft($cover, [$cover]);
+
+        $deletion = $this->service->delete($id);
+
+        $this->assertFileGone($cover);
+        $this->assertSame(1, $deletion->filesDeleted);
+    }
+
+    public function testAFileWhoseBytesCannotBeUnlinkedIsNotCountedAsDeleted(): void
+    {
+        $stuck = $this->files->create(
+            'news/images/stuck',
+            'photo.jpg',
+            'image/jpeg',
+            5,
+            'chief',
+            'news',
+            $this->authorId
+        );
+        mkdir($this->storage . '/news/images/stuck');
+        file_put_contents($this->storage . '/news/images/stuck/inside', 'bytes');
+        $id = $this->draft($stuck, []);
+
+        $deletion = $this->service->delete($id);
+
+        $this->assertSame(0, $deletion->filesDeleted, 'the bytes are still on the disk');
+        unlink($this->storage . '/news/images/stuck/inside');
+        rmdir($this->storage . '/news/images/stuck');
+    }
+
     public function testAReplacedCoverAnotherArticleUsesIsKept(): void
     {
         $shared = $this->storedFile();
