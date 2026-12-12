@@ -130,8 +130,13 @@ class ReceivableQrController extends AbstractController
         return $this->render('@finance/payment_page.html.twig', [
             'closed' => $state['closed'],
             'remaining_cents' => $state['remaining'],
-            'received_cents' => $state['received'],
-            'due_cents' => $state['due'],
+            // Only what is still due, as the e-mail says it: what was
+            // already paid and the original total are payment history the
+            // reminder never states, and this page answers a token already
+            // mailed out (review of PR #1791). The shared partial prints
+            // nothing more when received_cents is 0.
+            'received_cents' => 0,
+            'due_cents' => $state['remaining'],
             'qr_data_uri' => $state['png'] !== null ? 'data:image/png;base64,' . base64_encode($state['png']) : null,
             'beneficiary' => $state['beneficiary'],
             // Grouped for READING only — IbanNormalizer::format() must

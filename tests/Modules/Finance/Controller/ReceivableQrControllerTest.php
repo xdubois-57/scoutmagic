@@ -336,6 +336,25 @@ class ReceivableQrControllerTest extends TestCase
         );
     }
 
+    /**
+     * Review of PR #1791: after a part payment the page shows what is
+     * still due — as the reminder e-mail does — never what was already
+     * paid or the original total.
+     */
+    public function testThePageShowsOnlyWhatIsStillDueAfterAPartPayment(): void
+    {
+        $this->transactions->create(
+            $this->accountId, $this->scoutYearId, 'REF-3', '2026-02-18',
+            'Virement +++123/4567/89012+++', 20.00, null, null, 'import', null
+        );
+
+        $html = $this->page($this->receivableId, $this->tokens->tokenFor($this->receivableId))->getBody();
+
+        $this->assertStringContainsString('25,00', $html);
+        $this->assertStringNotContainsString('déjà reçus', $html);
+        $this->assertStringNotContainsString('45,00', $html);
+    }
+
     public function testThePageRefusesAWrongTokenLikeTheImage(): void
     {
         $this->assertSame(404, $this->page($this->receivableId, 'nope')->getStatusCode());
