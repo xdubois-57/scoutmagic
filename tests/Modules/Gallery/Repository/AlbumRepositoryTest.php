@@ -89,6 +89,21 @@ class AlbumRepositoryTest extends TestCase
         $this->assertSame('', (new AlbumRepository($this->pdo))->findById($id)->title);
     }
 
+    public function testAnAlbumTitleEncryptedUnderAnotherKeyReadsWithAnEmptyTitle(): void
+    {
+        $id = $this->repository->create(
+            Album::TYPE_LOCAL, 'Ferme Dupont', null, '2026-07-01', null, $this->scoutYearId,
+            null, null, $this->authorId, 'camp_stay', 10
+        );
+
+        $otherKey = new AlbumRepository(
+            $this->pdo,
+            new \Core\Security\EncryptionService(str_repeat('c', 32), str_repeat('d', 32))
+        );
+
+        $this->assertSame('', $otherKey->findById($id)->title);
+    }
+
     public function testCreateAndFindById(): void
     {
         $id = $this->repository->create(Album::TYPE_LOCAL, 'Camp d\'été', 'Semaine 1', '2026-07-01', $this->sectionId, $this->scoutYearId, null, null, $this->authorId);
