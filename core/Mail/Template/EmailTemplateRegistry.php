@@ -221,7 +221,7 @@ class EmailTemplateRegistry
                     // renders, but it is the site's address now, written
                     // as text: an unexpected grant arrives with no login
                     // link to click (issue #1765, D).
-                    new EmailTemplateVariable('login_url', 'Adresse du site', 'https://exemple.be'),
+                    new EmailTemplateVariable('login_url', 'Adresse du site, en texte', 'exemple.be'),
                 ]
             ),
             new EmailTemplate(

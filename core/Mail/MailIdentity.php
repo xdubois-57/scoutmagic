@@ -290,11 +290,13 @@ final class MailIdentity
      * $sendsLocally: whether some of the site's mail still leaves by the
      * local send, where the envelope is the host's to rewrite — the bounce
      * row then says the address is asked for rather than promised
-     * ({@see self::envelopeSender()}).
+     * ({@see self::envelopeSender()}). Null when the configuration could
+     * not be read: the row then claims neither, only what is certain — the
+     * site asks for this address.
      *
      * @return list<array{role: string, label: string, address: string, source: string, explanation: string}>
      */
-    public function roles(bool $sendsLocally = false): array
+    public function roles(?bool $sendsLocally = false): array
     {
         $inherited = 'Reprend l\'adresse d\'expédition';
         $own = 'Adresse renseignée';
@@ -319,13 +321,15 @@ final class MailIdentity
                 'role' => self::ROLE_BOUNCE,
                 'label' => 'Retour des rebonds',
                 'address' => $this->bounceAddress(),
-                'source' => $sendsLocally
-                    ? 'Demandée par le site — l\'hébergeur peut imposer la sienne en envoi local'
-                    : 'Toujours l\'adresse d\'expédition',
+                'source' => match ($sendsLocally) {
+                    true => 'Demandée par le site — l\'hébergeur peut imposer la sienne en envoi local',
+                    false => 'Toujours l\'adresse d\'expédition',
+                    null => 'Demandée par le site',
+                },
                 'explanation' => 'Où le serveur du destinataire écrit quand il refuse le message. C\'est aussi le '
                     . 'domaine sur lequel le SPF est vérifié — pas celui de l\'expéditeur affiché, même quand les '
                     . 'deux se ressemblent.'
-                    . ($sendsLocally
+                    . ($sendsLocally === true
                         ? ' En envoi local, le message passe par le programme d\'envoi de l\'hébergement, qui peut '
                             . 'remplacer cette adresse par son propre compte : les rebonds partent alors chez lui. '
                             . 'Seul un relais SMTP authentifié avec l\'adresse d\'expédition garantit cette ligne.'

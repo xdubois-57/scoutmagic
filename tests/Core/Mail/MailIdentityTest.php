@@ -306,6 +306,22 @@ class MailIdentityTest extends TestCase
         $this->assertSame($identity->envelopeSender(), $local['address']);
     }
 
+    /**
+     * Review of PR #1791: a configuration that could not be read is not
+     * « relayed ». The row then promises nothing and adds no local-send
+     * caveat it cannot back either — only that the site asks for it.
+     */
+    public function testAnUnreadableConfigurationMakesNoPromiseOnTheBounceRow(): void
+    {
+        $identity = new MailIdentity('info@unite.be', 'Unité');
+
+        $unknown = array_column($identity->roles(null), null, 'role')[MailIdentity::ROLE_BOUNCE];
+
+        $this->assertSame('Demandée par le site', $unknown['source']);
+        $this->assertStringNotContainsString('Toujours', $unknown['source']);
+        $this->assertStringNotContainsString('relais SMTP authentifié', $unknown['explanation']);
+    }
+
     private function recordingTransport(): MailTransportInterface
     {
         return new class implements MailTransportInterface {

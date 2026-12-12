@@ -2736,8 +2736,10 @@ class OutboundMailController extends AbstractController
             ],
             // In local sending the envelope is the host's to rewrite: the
             // table says « asked for » rather than promising an address it
-            // cannot see (issue #1765).
-            'roles' => $identity->roles($this->sendsLocally() ?? false),
+            // cannot see (issue #1765). An unreadable configuration is
+            // passed as such — never read as « relayed », which would show
+            // the unconditional claim.
+            'roles' => $identity->roles($this->sendsLocally()),
             // The sections whose mailings this site cannot sign for. This
             // page explains which address plays which role, so it is the
             // page where « and this one plays none of them » belongs — the
