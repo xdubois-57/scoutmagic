@@ -39,13 +39,19 @@ class GalleryPrivacyRepository
             . ' WHERE created_by IN ({in}) ORDER BY album_date, id';
         $rows = $this->rows->fetchAll($sql, $accountIds);
 
-        return array_map(fn(array $row): array => [
-            'title' => $row['title_encrypted'] !== null
-                ? (string) $this->rows->decrypt($row['title_encrypted'], AlbumRepository::TITLE_CONTEXT)
-                : (string) $row['title'],
-            'album_date' => (string) $row['album_date'],
-            'created_at' => (string) $row['created_at'],
-        ], $rows);
+        $albums = [];
+        foreach ($rows as $row) {
+            $title = $row['title_encrypted'] !== null
+                ? $this->rows->decrypt($row['title_encrypted'], AlbumRepository::TITLE_CONTEXT)
+                : $row['title'];
+            $albums[] = [
+                'title' => (string) $title,
+                'album_date' => (string) $row['album_date'],
+                'created_at' => (string) $row['created_at'],
+            ];
+        }
+
+        return $albums;
     }
 
     /** @param list<int> $accountIds */
