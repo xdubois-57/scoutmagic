@@ -24,30 +24,30 @@ class ZipDownloadRepository
     {
     }
 
-    public function record(int $userAccountId, string $at): void
+    /**
+     * Records one attempt and returns the id of the row it wrote, so the
+     * caller can take back exactly that row (see delete()).
+     */
+    public function record(int $userAccountId, string $at): int
     {
         $stmt = $this->pdo->prepare(
             'INSERT INTO gallery_zip_downloads (user_account_id, created_at) VALUES (?, ?)'
         );
         $stmt->execute([$userAccountId, $at]);
+
+        return (int) $this->pdo->lastInsertId();
     }
 
     /**
-     * Takes back the most recent row of this account — the attempt that did
-     * nothing (see ZipDownloadLimiter::release()). Two statements rather
-     * than DELETE … ORDER BY … LIMIT 1, which not every engine this tree
-     * runs on accepts.
+     * Takes back one recorded attempt, by the id record() returned — the
+     * attempt that did nothing (see ZipDownloadLimiter::release()). By id
+     * and not « the latest row of the account »: two requests of one
+     * account can run side by side, and neither may take back the other's
+     * row.
      */
-    public function deleteLatest(int $userAccountId): void
+    public function delete(int $id): void
     {
-        $stmt = $this->pdo->prepare('SELECT MAX(id) FROM gallery_zip_downloads WHERE user_account_id = ?');
-        $stmt->execute([$userAccountId]);
-        $id = $stmt->fetchColumn();
-        if ($id === false || $id === null) {
-            return;
-        }
-
-        $this->pdo->prepare('DELETE FROM gallery_zip_downloads WHERE id = ?')->execute([(int) $id]);
+        $this->pdo->prepare('DELETE FROM gallery_zip_downloads WHERE id = ?')->execute([$id]);
     }
 
     /**

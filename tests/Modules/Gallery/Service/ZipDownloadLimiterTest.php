@@ -91,21 +91,67 @@ class ZipDownloadLimiterTest extends TestCase
     }
 
     /** The attempt that did nothing is given back; the others stay counted. */
-    public function testReleaseGivesBackTheLatestAttemptOnly(): void
+    public function testReleaseGivesBackThatAttemptOnly(): void
     {
-        $this->limiter->tryAcquire($this->accountId);
-        $this->limiter->tryAcquire($this->accountId);
-        $this->limiter->tryAcquire($this->otherAccountId);
+        $this->limiter->acquire($this->accountId);
+        $token = $this->limiter->acquire($this->accountId);
+        $this->limiter->acquire($this->otherAccountId);
 
-        $this->limiter->release($this->accountId);
+        $this->assertNotNull($token);
+        $this->limiter->release($token);
 
         $this->assertSame(1, $this->repository->countSince($this->accountId, '2000-01-01 00:00:00'));
         $this->assertSame(1, $this->repository->countSince($this->otherAccountId, '2000-01-01 00:00:00'));
     }
 
-    public function testReleaseWithNothingToGiveBackIsHarmless(): void
+    /**
+     * Two requests of one account in flight together: the one that failed
+     * takes back its own row, not the later row of the one that succeeded.
+     */
+    public function testReleaseNeverTakesBackAConcurrentSuccessfulAttempt(): void
     {
-        $this->limiter->release($this->accountId);
+        $failing = $this->limiter->acquire($this->accountId);
+        $succeeding = $this->limiter->acquire($this->accountId);
+        $this->assertNotNull($failing);
+        $this->assertNotNull($succeeding);
+
+        $this->limiter->release($failing);
+
+        $this->assertSame(1, $this->repository->countSince($this->accountId, '2000-01-01 00:00:00'));
+        $remaining = $this->pdo->query('SELECT id FROM gallery_zip_downloads')->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertSame([$succeeding], array_map('intval', $remaining));
+    }
+
+    /** Two failed attempts side by side are both given back. */
+    public function testTwoConcurrentFailuresAreBothGivenBack(): void
+    {
+        $first = $this->limiter->acquire($this->accountId);
+        $second = $this->limiter->acquire($this->accountId);
+        $this->assertNotNull($first);
+        $this->assertNotNull($second);
+
+        $this->limiter->release($first);
+        $this->limiter->release($second);
+
+        $this->assertSame(0, $this->repository->countSince($this->accountId, '2000-01-01 00:00:00'));
+    }
+
+    public function testAcquireRefusesAtTheLimitWithoutRecording(): void
+    {
+        for ($i = 0; $i < ZipDownloadLimiter::LIMIT; $i++) {
+            $this->assertNotNull($this->limiter->acquire($this->accountId));
+        }
+
+        $this->assertNull($this->limiter->acquire($this->accountId));
+        $this->assertSame(
+            ZipDownloadLimiter::LIMIT,
+            $this->repository->countSince($this->accountId, '2000-01-01 00:00:00')
+        );
+    }
+
+    public function testReleaseOfAnUnknownTokenIsHarmless(): void
+    {
+        $this->limiter->release(987654);
 
         $this->assertSame(0, $this->repository->countSince($this->accountId, '2000-01-01 00:00:00'));
     }

@@ -241,7 +241,8 @@ class GalleryController extends AbstractController
         if ($accountId === null) {
             return $this->forbidden(self::ALBUM_NOT_VISIBLE_MESSAGE, $request);
         }
-        if (!$this->zipDownloadLimiter->tryAcquire($accountId)) {
+        $zipToken = $this->zipDownloadLimiter->acquire($accountId);
+        if ($zipToken === null) {
             return $this->forbidden(self::ZIP_RATE_LIMITED_MESSAGE, $request)
                 ->setStatusCode(429)
                 ->setHeader('Retry-After', '3600');
@@ -338,7 +339,7 @@ class GalleryController extends AbstractController
                 // spent one of the ten an hour. Said plainly instead, and
                 // the attempt given back (issue #1503).
                 $zip->close();
-                $this->zipDownloadLimiter->release($accountId);
+                $this->zipDownloadLimiter->release($zipToken);
                 $this->journalService->log(
                     'gallery',
                     'gallery_album_zip_unreadable',

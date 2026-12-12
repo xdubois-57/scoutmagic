@@ -7220,7 +7220,9 @@ media whose read fails (`StorageBackendInterface::get()` throws) is left out and
 an `ARCHIVE_INCOMPLETE.txt` saying how many are missing out of how many (no name, no title), so the family knows. When
 **none** could be read, no archive is built: the answer is a 503 with a French sentence, `gallery_album_zip_unreadable`
 (`warning`, same context, `included` 0) is written and `ZipDownloadLimiter::release()` gives the attempt back — nothing
-was carried away, so the account is not told to wait an hour on top of the outage.
+was carried away, so the account is not told to wait an hour on top of the outage. `acquire()` returns the id of the row it
+recorded and `release()` deletes exactly that row, never « the account's latest »: two ZIPs of one account can run side by
+side (the session is released before the controller runs), and neither may take back the other's attempt.
 
 **Every album and media gesture leaves one `info` line too (issue #1459)**, written by `GalleryChiefController` once the
 gesture has succeeded (a refusal writes nothing), the account being the line's own user, and never a title or a file name
