@@ -423,7 +423,7 @@ runs first in `import()`, before the file is read, so a forged or replayed
 request, a barrier re-deposit and any future caller meet it the same way.
 `ImportController` asks the same question again before it moves the
 upload (`DeskImportService::assertYearImportable()`, one journal line
-`desk_import_year_refused` with ids and the reason), and passes it the
+`desk_import_year_refused` with ids and the reason; a file that cannot be read as an import — wrong headers, empty, unknown year — journals `desk_import_refused` with the year and an `ImportException::$refusalKind` code, and an error inside the transaction journals `desk_import_rolled_back` with the year and the exception's class, both `warning` and carrying the acting account, issue #1501), and passes it the
 `confirmed_year` the page's dialog (`public/assets/js/admin-import.js`,
 `ScoutMagicConfirm.ask`) sets — demanded, equal to the year, for the
 public year while the next one is open and for a year only configuration

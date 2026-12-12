@@ -95,12 +95,12 @@ class DeskCsvParser
     public function parse(string $filePath): ParsedImport
     {
         if (!file_exists($filePath) || !is_readable($filePath)) {
-            throw new ImportException('Le fichier CSV est introuvable ou illisible.');
+            throw new ImportException('Le fichier CSV est introuvable ou illisible.', ImportException::KIND_FORMAT);
         }
 
         $content = file_get_contents($filePath);
         if ($content === false || trim($content) === '') {
-            throw new ImportException('Le fichier CSV est vide.');
+            throw new ImportException('Le fichier CSV est vide.', ImportException::KIND_FORMAT);
         }
 
         // Strip UTF-8 BOM if present
@@ -112,7 +112,7 @@ class DeskCsvParser
         $lines = $this->splitLines($content);
 
         if (count($lines) === 0) {
-            throw new ImportException('Le fichier CSV est vide.');
+            throw new ImportException('Le fichier CSV est vide.', ImportException::KIND_FORMAT);
         }
 
         // Detect delimiter from header line
@@ -285,7 +285,8 @@ class DeskCsvParser
             $this->journalRefusedHeaders($headers, $missing);
 
             throw new ImportException(
-                'En-têtes CSV manquants : ' . implode(', ', $missing)
+                'En-têtes CSV manquants : ' . implode(', ', $missing),
+                ImportException::KIND_HEADERS
             );
         }
     }

@@ -111,13 +111,35 @@ class DeskImportService
         // refuses gets nothing — no parse, no kept copy, no barrier.
         $this->assertYearImportable($scoutYearId, $confirmedYearId, $importedBy);
 
-        $parsed = $this->parser->parse($filePath);
-        $asOf = new \DateTimeImmutable();
+        try {
+            $parsed = $this->parser->parse($filePath);
+            $asOf = new \DateTimeImmutable();
 
-        // Every line checked, every error listed, before anything else
-        // happens: no barrier assessment, no kept file, no transaction.
-        // A refused file leaves the site exactly as it found it.
-        $this->assertFileIsValid($parsed, $scoutYearId, $importedBy, $asOf);
+            // Every line checked, every error listed, before anything else
+            // happens: no barrier assessment, no kept file, no transaction.
+            // A refused file leaves the site exactly as it found it.
+            $this->assertFileIsValid($parsed, $scoutYearId, $importedBy, $asOf);
+        } catch (DeskImportRejectedException $e) {
+            // Journaled by assertFileIsValid() itself, rule by rule.
+            throw $e;
+        } catch (ImportException $e) {
+            // The file was never read as an import: a wrong header line, an
+            // empty file, a year that does not exist. The screen shows the
+            // message; the journal is what the support finds a day later
+            // when « I imported yesterday and nothing changed » (issue
+            // #1501). A code and a year — never the file's name, a cell or
+            // the exception's own words, which may quote the file.
+            $this->journal->log(
+                'core',
+                'desk_import_refused',
+                'warning',
+                "Import Desk refusé : le fichier n'a pas pu être lu comme un import",
+                ['scout_year_id' => $scoutYearId, 'reason' => $e->refusalKind],
+                $importedBy > 0 ? $importedBy : null
+            );
+
+            throw $e;
+        }
 
         $this->mappingResolver->resetImportState();
         $this->memberRepository->resetCreatedMemberIds();
@@ -253,6 +275,18 @@ class DeskImportService
             $this->pdo->commit();
         } catch (\Throwable $e) {
             $this->pdo->rollBack();
+            // Everything above is undone, and nothing said so: the import
+            // that « did nothing » had no line at all (issue #1501). The
+            // class of the failure, never its message, which can quote a
+            // row of the file.
+            $this->journal->log(
+                'core',
+                'desk_import_rolled_back',
+                'warning',
+                "Import Desk annulé : une erreur est survenue en cours d'import, rien n'a été modifié",
+                ['scout_year_id' => $scoutYearId, 'error_class' => $e::class],
+                $importedBy > 0 ? $importedBy : null
+            );
             // The encrypted copy was written before the transaction, so
             // the rollback does not take it with it. An import that never
             // happened must leave no copy of the unit's personal data.

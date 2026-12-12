@@ -62,7 +62,8 @@ class DeskImportServiceTest extends TestCase
 
     private function createService(
         ?\Core\Import\DeskImportYearPolicy $policy = null,
-        ?\Core\Member\Duplicate\DuplicateMemberDetector $duplicateDetector = null
+        ?\Core\Member\Duplicate\DuplicateMemberDetector $duplicateDetector = null,
+        ?\Core\Import\DeskImportListenerRegistry $listeners = null
     ): DeskImportService {
         $functionRepo = new FunctionRepository($this->pdo);
         $ageBranchRepo = new AgeBranchRepository($this->pdo);
@@ -105,7 +106,8 @@ class DeskImportServiceTest extends TestCase
                     new \Core\Config\SettingService(new \Core\Config\SettingRepository($this->pdo))
                 )
             ),
-            duplicateDetector: $duplicateDetector
+            duplicateDetector: $duplicateDetector,
+            importListeners: $listeners
         );
     }
 
@@ -1117,6 +1119,131 @@ class DeskImportServiceTest extends TestCase
         foreach (['T920', 'T921', '28/11/20', 'VRAI', 'secret@', 'Dupont', 'Jean'] as $leak) {
             $this->assertStringNotContainsString($leak, $entry['description'] . $entry['context']);
         }
+    }
+
+    // ── a refused or rolled-back import leaves a line (issue #1501) ──
+
+    /**
+     * @return array<int, array{level: string, user_account_id: ?string, description: string, context: string}>
+     */
+    private function journalRows(string $eventType): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT level, user_account_id, description, context FROM event_log WHERE event_type = ? ORDER BY id'
+        );
+        $stmt->execute([$eventType]);
+
+        return $stmt->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    public function testAFileWithTheWrongHeadersLeavesOneRefusalLineWithTheActingAccount(): void
+    {
+        $path = (string) tempnam(sys_get_temp_dir(), 'csv');
+        file_put_contents($path, "Colonne A;Colonne B\nsecret-cell;autre\n");
+
+        try {
+            $this->service->import($path, $this->scoutYearId, 1);
+            $this->fail('A file with the wrong headers must be refused.');
+        } catch (\Core\Import\ImportException $e) {
+            $this->assertSame(\Core\Import\ImportException::KIND_HEADERS, $e->refusalKind);
+        } finally {
+            @unlink($path);
+        }
+
+        $rows = $this->journalRows('desk_import_refused');
+        $this->assertCount(1, $rows);
+        $this->assertSame('warning', $rows[0]['level']);
+        $this->assertSame('1', (string) $rows[0]['user_account_id']);
+        $this->assertSame(
+            ['scout_year_id' => $this->scoutYearId, 'reason' => 'headers'],
+            json_decode($rows[0]['context'], true)
+        );
+        foreach (['secret-cell', 'Colonne A', 'import_', '.csv'] as $leak) {
+            $this->assertStringNotContainsString($leak, $rows[0]['description'] . $rows[0]['context']);
+        }
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM members')->fetchColumn());
+    }
+
+    public function testAnEmptyFileIsRefusedWithTheFormatReason(): void
+    {
+        $path = (string) tempnam(sys_get_temp_dir(), 'csv');
+
+        try {
+            $this->service->import($path, $this->scoutYearId, 1);
+            $this->fail('An empty file must be refused.');
+        } catch (\Core\Import\ImportException) {
+            // expected
+        } finally {
+            @unlink($path);
+        }
+
+        $rows = $this->journalRows('desk_import_refused');
+        $this->assertCount(1, $rows);
+        $this->assertSame('format', json_decode($rows[0]['context'], true)['reason']);
+    }
+
+    public function testAYearThatDoesNotExistIsRefusedWithTheOtherReason(): void
+    {
+        try {
+            $this->service->import($this->fixturePath, 999999, 1);
+            $this->fail('An unknown scout year must be refused.');
+        } catch (\Core\Import\ImportException) {
+            // expected
+        }
+
+        $rows = $this->journalRows('desk_import_refused');
+        $this->assertCount(1, $rows);
+        $this->assertSame(['scout_year_id' => 999999, 'reason' => 'other'], json_decode($rows[0]['context'], true));
+    }
+
+    public function testARefusalAlreadyJournaledRuleByRuleAddsNoSecondLine(): void
+    {
+        try {
+            $this->importRows([$this->row(['Tiers' => 'T920', 'Date de naissance' => '28/11/20'])]);
+            $this->fail('The file must be refused.');
+        } catch (\Core\Import\DeskImportRejectedException) {
+            // expected
+        }
+
+        $this->assertCount(1, $this->journalRows('desk_import_rejected'));
+        $this->assertSame([], $this->journalRows('desk_import_refused'));
+    }
+
+    public function testAnErrorInTheTransactionLeavesARolledBackLineAndImportsNothing(): void
+    {
+        $registry = new \Core\Import\DeskImportListenerRegistry();
+        $registry->register(new class implements \Core\Import\DeskImportListener {
+            public function onDeskImportCompleted(int $scoutYearId, array $activeMemberIds): void
+            {
+                throw new \LogicException('Jean Dupont, 12 rue des Lilas');
+            }
+        });
+        $service = $this->createService(null, null, $registry);
+        $tmpFile = tempnam(sys_get_temp_dir(), 'csv');
+        copy($this->fixturePath, $tmpFile);
+
+        try {
+            $service->import($tmpFile, $this->scoutYearId, 1);
+            $this->fail('The listener failure must surface.');
+        } catch (\LogicException) {
+            // expected
+        } finally {
+            @unlink($tmpFile);
+        }
+
+        $rows = $this->journalRows('desk_import_rolled_back');
+        $this->assertCount(1, $rows);
+        $this->assertSame('warning', $rows[0]['level']);
+        $this->assertSame('1', (string) $rows[0]['user_account_id']);
+        $this->assertSame(
+            ['scout_year_id' => $this->scoutYearId, 'error_class' => \LogicException::class],
+            json_decode($rows[0]['context'], true)
+        );
+        $this->assertStringNotContainsString('Dupont', $rows[0]['description'] . $rows[0]['context']);
+        foreach (['members', 'member_years', 'import_journal', 'files'] as $table) {
+            $this->assertSame(0, (int) $this->pdo->query("SELECT COUNT(*) FROM {$table}")->fetchColumn(), $table);
+        }
+        $this->assertSame([], $this->journalRows('desk_import_refused'));
     }
 
     /** Rule 2: whatever shape Desk wrote, the birth date is stored as Y-m-d. */
