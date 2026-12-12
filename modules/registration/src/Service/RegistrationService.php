@@ -190,6 +190,7 @@ class RegistrationService
         $ficheUrl = rtrim($this->baseUrl, '/') . "/config/inscriptions/demandes/{$requestId}";
 
         $this->sendReceiptEmail(
+            $requestId,
             $fields['email'],
             $fromSignedInAccount ? $fields['child_first_name'] : self::ANONYMOUS_CHILD_FIRST_NAME,
             $targetScoutYearLabel,
@@ -245,6 +246,7 @@ class RegistrationService
      * address.
      */
     private function sendReceiptEmail(
+        int $requestId,
         string $to,
         string $childFirstName,
         string $targetYearLabel,
@@ -271,7 +273,7 @@ class RegistrationService
                 'registration_receipt_email_blocked',
                 'warning',
                 "Accusé de réception non envoyé : le gabarit ne contient pas le lien de suivi",
-                []
+                ['request_id' => $requestId]
             );
 
             return;
@@ -291,7 +293,7 @@ class RegistrationService
                 'registration_receipt_email_failed',
                 'error',
                 'Échec de l\'envoi de l\'accusé de réception',
-                ['error' => $e->getMessage()]
+                ['request_id' => $requestId, 'error' => $e->getMessage()]
             );
         }
     }

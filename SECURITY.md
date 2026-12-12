@@ -550,6 +550,14 @@ No other proxy header is trusted — not `X-Forwarded-For`, not `Forwarded`, not
   `warning`) holds the scout year, the error count and a count per rule —
   never a value, a Tiers code or a line number.
 
+  The two other ways an import leaves nothing behind are journaled the
+  same way, in `warning` and with the acting account (issue #1501):
+  `desk_import_refused` (a file that could not be read as an import — the
+  scout year, and a closed `reason`: `headers`, `format` or `other`) and
+  `desk_import_rolled_back` (an error inside the transaction — the scout
+  year and the exception's class). Never the file's name, a cell or the
+  exception's own message, which can quote the file.
+
 ### The roster-replacement barrier
 
 A Desk export can be filtered on one section, and an export filtered by
