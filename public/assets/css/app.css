@@ -240,7 +240,12 @@
        line is 2rem tall instead, and a number's target is its whole line: 32px
        is above the 24px WCAG 2.2 AA floor (design.md §7.2 — 44px is a comfort
        goal, not a floor), and no two targets overlap, so a tap always reaches
-       the number it is on. An address gets the padding it lacks. */
+       the number it is on. An address gets the padding it lacks, and a value
+       that is not one number (phone() then prints plain text, no link) keeps
+       the line's height through the baseline below. */
+    .roster-contact__line {
+        min-height: 2rem;
+    }
     .roster-contact__line:not(.roster-contact__line--phone) {
         padding-block: 0.35rem;
     }

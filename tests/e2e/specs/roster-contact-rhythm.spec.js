@@ -106,6 +106,17 @@ test('the lines of a member\'s contact details are evenly spaced on a touch devi
         });
         expect(hit, `a tap on the top and on the bottom of number ${index + 1} reaches it`).toEqual({ top: true, bottom: true });
     }
+
+    // A stored value that is not one number is printed as plain text, with no
+    // link to size the line: it must not be the short line of the cell.
+    const heights = await cell.evaluate((element) => {
+        const link = element.querySelector('.roster-contact__line--phone .phone-link');
+        link.replaceWith(document.createTextNode(link.textContent));
+
+        return [...element.querySelectorAll(':scope > div')].map((line) => line.getBoundingClientRect().height);
+    });
+    expect(heights.length).toBe(3);
+    expect(Math.max(...heights) - Math.min(...heights), `every line of the cell has the same height (${heights})`).toBeLessThanOrEqual(1.5);
 });
 
 test('a long address wraps without losing its icon, and a mouse keeps the same even rhythm', async ({ page }) => {
