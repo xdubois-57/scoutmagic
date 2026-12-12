@@ -990,12 +990,6 @@ class MailService
     }
 
     /**
-     * A message that left without one of its copies, written down at
-     * `warning` — the recipient has it, so it is not `mail_send_failed`,
-     * but whoever was to be copied was not, and nobody else will say so.
-     * The relay's words with the addresses redacted, per SECURITY.md §11.
-     */
-    /**
      * Images removed from a body by {@see InlineImageGuard}, written down at
      * `warning`: the message left, but whoever wrote the template or the
      * mailing meant it to show something it no longer shows. The origin
@@ -1019,6 +1013,12 @@ class MailService
         }
     }
 
+    /**
+     * A message that left without one of its copies, written down at
+     * `warning` — the recipient has it, so it is not `mail_send_failed`,
+     * but whoever was to be copied was not, and nobody else will say so.
+     * The relay's words with the addresses redacted, per SECURITY.md §11.
+     */
     private function journalRefusedCopy(string $reason): void
     {
         try {
