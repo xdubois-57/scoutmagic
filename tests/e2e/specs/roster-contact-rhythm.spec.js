@@ -111,15 +111,22 @@ test('the lines of a member\'s contact details are evenly spaced on a touch devi
     }
 
     // A stored value that is not one number is printed as plain text, with no
-    // link to size the line: it must not be the short line of the cell.
+    // link to size the line: it must not be the short line of the cell. Only
+    // the number lines are compared — an address may legitimately wrap on a
+    // narrow screen and be taller.
     const heights = await cell.evaluate((element) => {
         const link = element.querySelector('.roster-contact__line--phone .phone-link');
         link.replaceWith(document.createTextNode(link.textContent));
 
-        return [...element.querySelectorAll(':scope > div')].map((line) => line.getBoundingClientRect().height);
+        return [...element.querySelectorAll('.roster-contact__line--phone')].map(
+            (line) => line.getBoundingClientRect().height,
+        );
     });
-    expect(heights.length).toBe(3);
-    expect(Math.max(...heights) - Math.min(...heights), `every line of the cell has the same height (${heights})`).toBeLessThanOrEqual(1.5);
+    expect(heights.length).toBe(2);
+    for (const height of heights) {
+        expect(height, `a number line keeps its height without a link (${heights})`).toBeGreaterThanOrEqual(31.5);
+    }
+    expect(Math.max(...heights) - Math.min(...heights), `both number lines have the same height (${heights})`).toBeLessThanOrEqual(1.5);
 });
 
 test('a long address wraps without losing its icon, and a mouse keeps the same even rhythm', async ({ page }) => {
