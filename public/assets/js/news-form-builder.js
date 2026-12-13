@@ -879,7 +879,7 @@
         function opensOrStepsSelect(e) {
             if (e.ctrlKey || e.metaKey) return false;
             if (e.altKey) return e.key === 'ArrowDown' || e.key === 'ArrowUp';
-            return SELECT_KEYS.indexOf(e.key) !== -1 || e.key.length === 1;
+            return SELECT_KEYS.includes(e.key) || e.key.length === 1;
         }
         responseLimitSelect.addEventListener('mousedown', function (e) {
             if (!isPublicAccess()) return;

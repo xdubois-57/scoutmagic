@@ -58,6 +58,35 @@
     var open = null;
 
     /**
+     * The dialog's buttons. No « Annuler » when there is nothing to
+     * decline: inform() says why something cannot be done, and its one
+     * button acknowledges.
+     *
+     * @param {{confirmLabel: string, cancelLabel: string, variant: string}} opts
+     * @returns {{footer: HTMLElement, confirmBtn: HTMLButtonElement, cancelBtn: (HTMLButtonElement|null)}}
+     */
+    function buildFooter(opts) {
+        var footer = document.createElement('div');
+        footer.className = 'modal-footer';
+        var cancelBtn = null;
+        if (opts.cancelLabel !== '') {
+            cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'btn btn-outline-secondary';
+            cancelBtn.textContent = opts.cancelLabel;
+            // « Annuler » first in the DOM so it is the first thing a
+            // screen reader and a Tab press reach (design.md §7.4).
+            footer.appendChild(cancelBtn);
+        }
+        var confirmBtn = document.createElement('button');
+        confirmBtn.type = 'button';
+        confirmBtn.className = 'btn btn-' + opts.variant;
+        confirmBtn.textContent = opts.confirmLabel;
+        footer.appendChild(confirmBtn);
+        return { footer: footer, confirmBtn: confirmBtn, cancelBtn: cancelBtn };
+    }
+
+    /**
      * Builds the modal element. Not cached between calls: a dialog is
      * short-lived, and rebuilding keeps the DOM free of a hidden modal on
      * every page that never asks anything.
@@ -149,27 +178,10 @@
 
         var form = opts.fields?.length ? buildFields(body, opts.fields) : null;
 
-        var footer = document.createElement('div');
-        footer.className = 'modal-footer';
-        // No « Annuler » when there is nothing to decline: inform() says
-        // why something cannot be done, and its one button acknowledges.
-        var cancelBtn = null;
-        if (opts.cancelLabel !== '') {
-            cancelBtn = document.createElement('button');
-            cancelBtn.type = 'button';
-            cancelBtn.className = 'btn btn-outline-secondary';
-            cancelBtn.textContent = opts.cancelLabel;
-        }
-        var confirmBtn = document.createElement('button');
-        confirmBtn.type = 'button';
-        confirmBtn.className = 'btn btn-' + opts.variant;
-        confirmBtn.textContent = opts.confirmLabel;
-        // « Annuler » first in the DOM so it is the first thing a screen
-        // reader and a Tab press reach, matching design.md §7.4's ordering.
-        if (cancelBtn !== null) {
-            footer.appendChild(cancelBtn);
-        }
-        footer.appendChild(confirmBtn);
+        var buttons = buildFooter(opts);
+        var footer = buttons.footer;
+        var cancelBtn = buttons.cancelBtn;
+        var confirmBtn = buttons.confirmBtn;
 
         content.appendChild(header);
         content.appendChild(body);

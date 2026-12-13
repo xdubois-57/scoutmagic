@@ -46,6 +46,12 @@
         unpublish: { title: 'Enregistrement impossible', purpose: 'Pour repasser l\'article en brouillon' },
     };
 
+    /** What a value of the wrong kind needs, by input type. */
+    const TYPE_MISMATCH = {
+        email: 'cette adresse e-mail n\'est pas valide',
+        url: 'cette adresse web n\'est pas valide',
+    };
+
     /**
      * A date as the author reads it: 2026-12-31 → 31/12/2026.
      *
@@ -73,7 +79,10 @@
         if (label) {
             const copy = /** @type {HTMLElement} */ (label.cloneNode(true));
             copy.querySelectorAll('.text-danger').forEach(function (mark) { mark.remove(); });
-            const text = copy.textContent.replace(/\s+/g, ' ').replace(/\s*\*\s*$/, '').trim();
+            let text = copy.textContent.replace(/\s+/g, ' ').trim();
+            if (text.endsWith('*')) {
+                text = text.slice(0, -1).trim();
+            }
             if (text !== '') {
                 return text;
             }
@@ -100,8 +109,7 @@
             return control.dataset.refusal ? 'l\'image choisie a été refusée — ' + lowerFirst(control.dataset.refusal) : null;
         }
         if (validity.typeMismatch) {
-            return input.type === 'email' ? 'cette adresse e-mail n\'est pas valide'
-                : input.type === 'url' ? 'cette adresse web n\'est pas valide' : 'valeur incorrecte';
+            return TYPE_MISMATCH[input.type] || 'valeur incorrecte';
         }
         if (validity.tooLong) {
             return input.maxLength + ' caractères au plus';
@@ -109,17 +117,38 @@
         if (validity.tooShort) {
             return input.minLength + ' caractères au moins';
         }
+        return rangeReason(input) || formatReason(control);
+    }
+
+    /**
+     * A number or a date outside its bounds — null when within them.
+     *
+     * @param {HTMLInputElement} input
+     * @returns {string|null}
+     */
+    function rangeReason(input) {
         const isDate = input.type === 'date' || input.type === 'datetime-local';
-        if (validity.rangeUnderflow) {
+        if (input.validity.rangeUnderflow) {
             return (isDate ? 'au plus tôt le ' : 'au moins ') + readableBound(input.min);
         }
-        if (validity.rangeOverflow) {
+        if (input.validity.rangeOverflow) {
             return (isDate ? 'au plus tard le ' : 'au plus ') + readableBound(input.max);
         }
-        if (validity.badInput) {
+        return null;
+    }
+
+    /**
+     * A value the browser could not read, or that does not match the
+     * expected format.
+     *
+     * @param {HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement} control
+     * @returns {string}
+     */
+    function formatReason(control) {
+        if (control.validity.badInput) {
             return 'valeur incomplète ou incorrecte';
         }
-        if (validity.patternMismatch) {
+        if (control.validity.patternMismatch) {
             return control.getAttribute('title') || 'format incorrect';
         }
         return 'valeur incorrecte';
@@ -177,6 +206,19 @@
         if (target !== control) {
             target.classList.toggle('news-invalid-target', marked);
         }
+    }
+
+    /**
+     * Brings the author to the first field to fix, and puts the focus
+     * in it.
+     *
+     * @param {HTMLElement} control
+     * @returns {void}
+     */
+    function goTo(control) {
+        const target = targetOf(control);
+        target.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+        control.focus({ preventScroll: true });
     }
 
     /**
@@ -262,19 +304,6 @@
             }).then(function () {
                 goTo(controls[0]);
             });
-        }
-
-        /**
-         * Brings the author to the first field to fix, and puts the focus
-         * in it.
-         *
-         * @param {HTMLElement} control
-         * @returns {void}
-         */
-        function goTo(control) {
-            const target = targetOf(control);
-            target.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
-            control.focus({ preventScroll: true });
         }
 
         // A mark goes as soon as the field is acceptable — typed into or

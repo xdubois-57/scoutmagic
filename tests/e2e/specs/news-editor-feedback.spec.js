@@ -74,10 +74,14 @@ test('on a phone, a refused save lists everything missing, and an option the vis
         await expect(members).toHaveAttribute('aria-disabled', 'true');
         // Not natively disabled — that is the point. Playwright counts
         // aria-disabled as disabled, so the property itself is read, and
-        // the tap is forced past its actionability check: a finger has no
-        // such check, and this is the tap that used to reach nothing.
+        // the finger lands where the button is drawn — a touchscreen has
+        // no actionability check, and this is the tap that used to reach
+        // nothing.
         expect(await members.evaluate((button) => /** @type {HTMLButtonElement} */ (button).disabled)).toBe(false);
-        await members.tap({ force: true });
+        await members.scrollIntoViewIfNeeded();
+        const box = await members.boundingBox();
+        expect(box).not.toBeNull();
+        await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
 
         await expect(dialog.getByRole('heading', { name: 'Connexion requise' })).toBeVisible();
         await expect(dialog).toContainText('« Membres connectés », « Animateurs » ou « Chefs d\'Unité »');
