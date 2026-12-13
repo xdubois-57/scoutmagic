@@ -4,6 +4,7 @@ title: Les dossiers du site dans votre Drive
 summary: Où le site range ses fichiers dans Google Drive, ce que contient le fichier LISEZMOI d'un album, et ce qui arrive au dossier quand l'emplacement est renommé ou supprimé.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Où sont rangées les photos dans mon Google Drive ?
 question: À quoi sert le fichier LISEZMOI dans chaque dossier d'album ?
 question: Que devient le dossier Drive quand je supprime l'emplacement ?

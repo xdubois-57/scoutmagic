@@ -4,6 +4,7 @@ title: Quand le courrier ne part plus
 summary: La réserve pour les liens de connexion, les fournisseurs mis à l'écart, les messages différés et leur relance.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Que deviennent les messages quand plus aucun fournisseur ne répond ?
 question: Pourquoi un publipostage s'arrête-t-il avant d'avoir atteint le quota ?
 question: Comment relancer des e-mails qui n'ont pas pu partir ?

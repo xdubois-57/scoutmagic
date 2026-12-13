@@ -1,7 +1,7 @@
 ---
 id: membres-admin
 title: Rechercher un membre
-summary: La recherche, les filtres actif/inactif, les années précédentes et l'export Excel.
+summary: La page Membres trouve une personne par nom, totem, e-mail, téléphone ou section, même inactive ou d'une année précédente, et exporte les résultats en Excel.
 category: Espace chefs d'U
 role_min: admin
 question: Comment retrouver la fiche d'une personne dans le site ?

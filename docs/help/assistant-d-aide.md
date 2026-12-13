@@ -1,10 +1,10 @@
 ---
 id: assistant-d-aide
 title: Poser une question à l'assistant
-summary: Une réponse rédigée à partir des sujets d'aide, quand la recherche n'a rien donné.
+summary: Si votre unité l'a configuré, « Demander à l'assistant » apparaît sous les résultats : il rédige une réponse à partir des sujets d'aide, sans jamais lire les données de l'unité.
 category: Premiers pas
 role_min: chief
-question: Comment poser une question quand la recherche ne trouve rien ?
+question: Comment poser une question quand la recherche dans l'aide ne trouve rien ?
 question: Est-ce que l'assistant voit les données de mon unité ?
 question: Que deviennent les questions que je pose à l'assistant ?
 related: recherche-dans-l-aide, aide

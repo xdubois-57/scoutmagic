@@ -1,7 +1,7 @@
 ---
 id: un-email-plusieurs-animes
 title: Une adresse e-mail pour plusieurs animés
-summary: Ce que voit un parent dont l'adresse est liée à plusieurs enfants.
+summary: Une seule connexion suffit : le menu Espace membres affiche une entrée par enfant, chacun avec sa page, et un e-mail groupé commun n'arrive qu'une fois.
 category: Premiers pas
 role_min: public
 discovery: 1

@@ -4,6 +4,7 @@ title: Lire les courbes semaine après semaine
 summary: Ce que disent les deux graphiques du courrier sortant, pourquoi une courbe est coupée, et pourquoi un fournisseur n'y figure pas.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Est-ce que ma délivrabilité se dégrade ?
 question: Pourquoi ma courbe est-elle coupée en deux ?
 question: Pourquoi un fournisseur n'apparaît pas sur le graphique ?

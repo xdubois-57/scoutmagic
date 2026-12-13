@@ -4,6 +4,7 @@ title: Placer un emplacement local sur le serveur
 summary: Un sous-dossier du site ou un chemin absolu, et pourquoi un dossier servi par le serveur web est refusé.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Comment déclarer un disque réseau ?
 question: Pourquoi mon dossier est-il refusé parce qu'il est servi par le serveur web ?
 question: Où placer un emplacement local quand tout le site est dans la racine web ?

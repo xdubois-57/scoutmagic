@@ -1,7 +1,7 @@
 ---
 id: annee-vue-pendant-la-transition
 title: Deux animateurs, deux années, le même jour
-summary: Pendant le changement d'année, le staff sortant et le staff entrant ne voient pas la même année scoute — et c'est voulu.
+summary: Entre l'ouverture de l'année suivante au staff et la bascule pour tous, chacun voit l'année où il anime une section. L'année affichée en tête du site est celle qui vous est servie.
 category: Espace animateurs
 role_min: intendant
 question: Pourquoi mon collègue ne voit-il pas la même année scoute que moi ?

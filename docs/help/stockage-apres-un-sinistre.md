@@ -4,6 +4,7 @@ title: Après un sinistre : remettre le site sur ses fichiers
 summary: La marche à suivre quand le serveur est perdu et que les fichiers sont ailleurs.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: J'ai perdu le serveur, comment retrouver les photos ?
 question: Comment restaurer le site quand les fichiers sont sur un stockage externe ?
 paths: /config/stockage, /config/stockage/emplacements, /config/maintenance/sauvegarde-automatique

@@ -1,7 +1,7 @@
 ---
 id: edition-du-site
 title: Modifier les textes et les photos du site
-summary: Le mode configuration, pour éditer le contenu directement dans les pages.
+summary: Activez le mode configuration sur la page « Édition du site » : un crayon apparaît sur chaque texte éditable, « Changer » sur chaque photo. Le mode ne vaut que pour vous.
 category: Espace chefs d'U
 role_min: admin
 discovery: 1

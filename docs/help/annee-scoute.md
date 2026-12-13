@@ -1,7 +1,7 @@
 ---
 id: annee-scoute
 title: Passer à la nouvelle année scoute
-summary: Les quatorze étapes du changement d'année, ce qui bloque vraiment, et la revue avant la bascule.
+summary: La page « Année scoute » guide le changement d'année étape par étape. Trois points seulement bloquent vraiment, et la bascule pour les familles n'est jamais automatique : c'est vous qui la décidez.
 category: Espace chefs d'U
 role_min: admin
 question: Comment faire passer le site à l'année scoute suivante ?

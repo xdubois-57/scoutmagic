@@ -1,7 +1,7 @@
 ---
 id: staffs
 title: La page Staffs
-summary: Les animateurs de chaque section, la photo de groupe et les badges.
+summary: La page Staffs et badges présente l'équipe d'animation de chaque section, avec fonction, formation et coordonnées. Les animateurs y posent badges, texte de présentation et totem de section.
 category: Espace animateurs
 role_min: intendant
 question: Qui anime quelle section cette année ?

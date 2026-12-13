@@ -4,6 +4,7 @@ title: Carnet d'adresses synchronisé
 summary: Connecter un téléphone au carnet des animateurs, et comprendre pourquoi cela échoue parfois.
 category: Mon compte
 role_min: admin
+discovery: off
 question: Quelle adresse donner à mon carnet d'adresses ?
 question: Pourquoi mon téléphone n'arrive-t-il pas à se connecter ?
 question: Puis-je corriger un numéro depuis mon téléphone ?

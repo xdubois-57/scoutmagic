@@ -1,7 +1,7 @@
 ---
 id: pages-de-texte
 title: Ajouter une page de texte au site
-summary: Créer une page libre, la ranger dans un menu, écrire son contenu.
+summary: Configuration > Pages de texte crée une page libre : charte, infos pratiques… La section du menu où vous la rangez décide qui la lit : tout internet, les membres connectés ou les superadmins.
 category: Configuration
 role_min: superadmin
 question: Comment ajouter une page « Qui sommes-nous » au site ?
