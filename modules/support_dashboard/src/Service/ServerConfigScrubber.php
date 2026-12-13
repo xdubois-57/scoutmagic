@@ -87,8 +87,12 @@ final class ServerConfigScrubber
             $requireUser,
             static function (array $m) use ($tokens): string {
                 $names = preg_split('/(?:[ \t]|\\\\\r?\n)+/', trim($m[2])) ?: [];
-                $names = array_filter($names, static fn (string $name): bool => $name !== '' && $name !== '\\');
-                $masked = array_map(static fn (string $name): string => $tokens->token('user', $name), $names);
+                $masked = [];
+                foreach ($names as $name) {
+                    if ($name !== '' && $name !== '\\') {
+                        $masked[] = $tokens->token('user', $name);
+                    }
+                }
 
                 return $m[1] . implode(' ', $masked);
             },
