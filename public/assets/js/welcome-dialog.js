@@ -136,14 +136,19 @@
         if (el) el.classList.add('d-none');
     }
 
-    // « Plus tard » and its scope while something can still be declined;
-    // « Terminé » alone once nothing is left to configure.
+    // « Plus tard » and its scope while something can still be declined
+    // or is still under way; « Terminé » alone once nothing is left to
+    // configure. Both directions: a proposal can come back to `offered` (a
+    // cancelled prompt) after the other one settled, and its refusal must
+    // never go out without the scope sentence on screen.
     function refreshFooter() {
-        var open = Object.values(state).some(function (s) { return s === 'offered' || s === 'failed'; });
-        if (open) return;
-        hide(laterButton);
-        hide(scopeNote);
-        if (doneButton) doneButton.classList.remove('d-none');
+        var open = Object.values(state).some(function (s) {
+            return s === 'offered' || s === 'failed' || s === 'pending';
+        });
+        [laterButton, scopeNote].forEach(function (el) {
+            if (el) el.classList.toggle('d-none', !open);
+        });
+        if (doneButton) doneButton.classList.toggle('d-none', open);
     }
 
     var api = window.ScoutMagicApi;

@@ -410,6 +410,26 @@ describe('welcome-dialog.js — « Bienvenue dans votre application ! »', () =>
         await vi.waitFor(() => expect(declined()).toEqual([]));
     });
 
+    it('brings « Plus tard » and its scope back when a proposal reopens after the other settled', async () => {
+        /** @type {(error: Error) => void} */
+        let cancelPrompt = () => {};
+        create.mockImplementation(() => new Promise((resolve, reject) => { cancelPrompt = reject; }));
+        await load();
+
+        click('[data-welcome-passkey-action]');
+        await vi.waitFor(() => expect(create).toHaveBeenCalled());
+        click('[data-welcome-push-action]');
+        await vi.waitFor(() => expect(visible('[data-welcome-push-success]')).toBe(true));
+        // The key is still under way: nothing to swap yet.
+        expect(visible('[data-welcome-done]')).toBe(false);
+
+        cancelPrompt(Object.assign(new Error('x'), { name: 'NotAllowedError' }));
+        await vi.waitFor(() => expect(visible('[data-welcome-passkey-cancelled]')).toBe(true));
+        expect(visible('[data-welcome-later]')).toBe(true);
+        expect(visible('[data-welcome-scope]')).toBe(true);
+        expect(visible('[data-welcome-done]')).toBe(false);
+    });
+
     /**
      * A refusal by the device is remembered by the device; the account is
      * not told « Plus tard », so a second device may still be asked.
