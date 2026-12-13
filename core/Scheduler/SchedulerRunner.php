@@ -28,6 +28,9 @@ class SchedulerRunner
     private ?ModuleManager $moduleManager = null;
     private ?TaskContext $taskContext = null;
 
+    /** Whether the last processOverdue() was ended by a task (issue #1440). */
+    private bool $passStopped = false;
+
     public function __construct(
         private SchedulerRepository $repository,
         private JournalService $journal
@@ -90,6 +93,13 @@ class SchedulerRunner
      * Tasks claimed but not started are handed back to the pending pool
      * before returning — see SchedulerRepository::release().
      *
+     * **A task can end the pass** (issue #1440): one that replaces the code
+     * or the database under this process asks for it through
+     * TaskContext::endPass(), and no task after it runs. Its rows not
+     * started are handed back, or left alone when the database they came
+     * from is gone ({@see PassEnd}); {@see passStopped()} then tells
+     * `public/cron.php` to exit without its end of pass.
+     *
      * **Called under `CronPassLock` only** (`public/cron.php`), and the
      * first step depends on it: a row an earlier pass claimed and never
      * started can only belong to a pass that is gone, so it goes straight
@@ -99,6 +109,11 @@ class SchedulerRunner
      */
     public function processOverdue(?float $deadline = null): int
     {
+        $this->passStopped = false;
+        // A request left by a task run outside a pass (a test, a direct
+        // call) must not end this one.
+        $this->taskContext?->takePassEnd();
+
         // First, what a pass that died in the middle of its list left
         // reserved without ever reaching. Without this they waited
         // RECLAIM_AFTER_HOURS behind the one task that killed the pass —
@@ -317,22 +332,81 @@ class SchedulerRunner
                     ['task_id' => $task['id'], 'module_id' => $task['module_id'], 'duration_ms' => $doneInMs]
                 );
             }
+
+            // Read whether the task succeeded or threw: one that replaced
+            // half the tree or half the database before failing leaves the
+            // next task no sounder ground than one that finished.
+            $end = $this->taskContext?->takePassEnd();
+            if ($end !== null) {
+                $this->stopPass($task, array_slice($tasks, $index + 1), $end);
+                break;
+            }
         }
 
         return $processed;
     }
 
     /**
+     * Whether the last processOverdue() was ended by a task that replaced
+     * the code or the database (issue #1440). `public/cron.php` exits on
+     * true: its end of pass — the probes, the purges, the end stamp —
+     * would run on the very ground the task replaced.
+     */
+    public function passStopped(): bool
+    {
+        return $this->passStopped;
+    }
+
+    /**
+     * End the pass after $task, which asked for it, and settle the rows it
+     * claimed and has not started.
+     *
+     * @param array<string, mixed> $task
+     * @param array<int, array<string, mixed>> $notStarted
+     */
+    private function stopPass(array $task, array $notStarted, PassEnd $end): void
+    {
+        $this->passStopped = true;
+        $released = 0;
+        if ($end === PassEnd::ReleaseRemaining) {
+            foreach ($notStarted as $row) {
+                $this->repository->release((int) $row['id']);
+                $released++;
+            }
+        }
+        $abandoned = count($notStarted) - $released;
+
+        RequestTimeline::mark('scheduler_pass_stopped', [
+            'task_id' => $task['id'],
+            'released' => $released,
+            'abandoned' => $abandoned,
+        ]);
+        $this->journalSafely(
+            'scheduler_pass_stopped',
+            'info',
+            "Passage du cron arrêté après la tâche « {$task['task_key']} », qui a remplacé le code ou la base "
+                . 'de données : les tâches suivantes attendent le prochain passage.',
+            [
+                'task_id' => $task['id'],
+                'task_key' => $task['task_key'],
+                'released' => $released,
+                'abandoned' => $abandoned,
+            ]
+        );
+    }
+
+    /**
      * SchedulerRepository::markStarted(), on a table that may not have the
      * column yet.
      *
-     * One task replaces the whole database under the pass that runs it:
-     * `Task\RestoreBackupHandler`, which hands the migration to a later
-     * pass and returns. The rows after it in this pass's list are then
-     * stamped on the RESTORED schema, and a backup taken before
-     * `started_at` existed has none — an error there would kill the very
-     * pass that just restored the site. The task runs as it would have
-     * before the column existed; the next pass migrates the schema first.
+     * Some tasks replace the whole database under the pass that runs them
+     * (`Task\RestoreBackupHandler`, an update's rollback), and a backup
+     * taken before `started_at` existed has none. Such a task ends its pass
+     * since issue #1440, so no row after it is stamped on the restored
+     * schema any more; the tolerance stays, because an error here would
+     * kill a pass over a column the next migration adds. The task runs as
+     * it would have before the column existed; the next pass migrates the
+     * schema first.
      */
     private function markStarted(int $taskId): bool
     {

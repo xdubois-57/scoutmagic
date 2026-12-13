@@ -490,7 +490,7 @@ class SchedulerRepository
         $now = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
 
         $candidateStmt = $this->pdo->prepare(
-            "SELECT id FROM scheduled_actions WHERE status = 'pending' AND run_at <= ?"
+            "SELECT id FROM scheduled_actions WHERE status = 'pending' AND run_at <= ? ORDER BY run_at, id"
         );
         $candidateStmt->execute([$now]);
         $candidateIds = $candidateStmt->fetchAll(\PDO::FETCH_COLUMN);
@@ -520,7 +520,12 @@ class SchedulerRepository
         }
 
         $placeholders = implode(',', array_fill(0, count($claimedIds), '?'));
-        $stmt = $this->pdo->prepare("SELECT * FROM scheduled_actions WHERE id IN ({$placeholders})");
+        // In the order they fell due, then of creation (issue #1440): a
+        // task that ends the pass leaves the rows after it to the next one,
+        // so which rows come after it must not be left to the engine.
+        $stmt = $this->pdo->prepare(
+            "SELECT * FROM scheduled_actions WHERE id IN ({$placeholders}) ORDER BY run_at, id"
+        );
         $stmt->execute($claimedIds);
         return $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
     }

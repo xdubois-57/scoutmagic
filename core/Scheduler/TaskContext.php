@@ -56,6 +56,7 @@ class TaskContext
          */
         ?\Core\Privacy\ModulePrivacySource $privacySource = null
     ) {
+        $this->passEnd = new PassEndRequest();
         // Built here so it can be readonly like everything else on the
         // context; it costs two objects — the registry reads no manifest
         // and builds no provider until it is first asked.
@@ -67,6 +68,32 @@ class TaskContext
     }
 
     private readonly \Core\Privacy\PrivacyOrchestrator $privacy;
+
+    /** What the task running now asked of the rest of its pass (issue #1440). */
+    private readonly PassEndRequest $passEnd;
+
+    /**
+     * Ask the pass running this task to stop once the task returns —
+     * because the task is replacing the code or the database the pass
+     * stands on ({@see PassEnd}). Called BEFORE the replacement starts, so
+     * that a task which throws half-way still ends the pass: a half
+     * replaced tree or database is no better ground for the next task.
+     *
+     * Asked twice, the stronger request wins ({@see PassEnd::strongest()}).
+     */
+    public function endPass(PassEnd $remaining): void
+    {
+        $this->passEnd->ask($remaining);
+    }
+
+    /**
+     * The request made by the task that just ran, cleared as it is read so
+     * that it never outlives that task. For {@see SchedulerRunner} alone.
+     */
+    public function takePassEnd(): ?PassEnd
+    {
+        return $this->passEnd->take();
+    }
 
     /**
      * The RGPD orchestrator (Core\Privacy): what the site processes, what

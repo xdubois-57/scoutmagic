@@ -10,6 +10,7 @@ use Core\Database\Connection;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
+use Core\Scheduler\PassEnd;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerRunner;
 use Core\Scheduler\TaskContext;
@@ -357,5 +358,201 @@ class SchedulerPassTest extends TestCase
             'the reclaims before the ceiling are warnings, as before'
         );
         $this->assertSame(0, $handler->calls);
+    }
+
+    // ── a task that ends its pass (issue #1440) ──────────────────────────
+
+    /**
+     * A handler that asks for the end of its pass, and may then throw — as
+     * a task replacing files or a database does when it fails half-way.
+     */
+    private function passEndingHandler(PassEnd $end, bool $throws = false): TaskHandlerInterface
+    {
+        return new class ($end, $throws) implements TaskHandlerInterface {
+            public int $calls = 0;
+
+            public function __construct(private PassEnd $end, private bool $throws)
+            {
+            }
+
+            public function handle(array $payload, TaskContext $context): void
+            {
+                $this->calls++;
+                $context->endPass($this->end);
+                if ($this->throws) {
+                    throw new \RuntimeException('remplacement interrompu');
+                }
+            }
+        };
+    }
+
+    /** Queue the ending task first, then $after ordinary ones, all due. */
+    private function queueEndingThenOrdinary(int $after): int
+    {
+        $past = (new \DateTimeImmutable('-2 minutes'))->format('Y-m-d H:i:s');
+        $ending = $this->repo->create('core', 'ending_task', $past, null, null);
+        $this->queue($after);
+
+        return $ending;
+    }
+
+    /** @return array<string, mixed> */
+    private function passStoppedLine(): array
+    {
+        $lines = $this->pdo->query(
+            "SELECT category, level, context FROM event_log WHERE event_type = 'scheduler_pass_stopped'"
+        )->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertCount(1, $lines, 'one line for the stopped pass');
+        $context = json_decode((string) $lines[0]['context'], true);
+        $this->assertIsArray($context);
+
+        return ['category' => $lines[0]['category'], 'level' => $lines[0]['level'], 'context' => $context];
+    }
+
+    public function testATaskThatEndsThePassRunsNoTaskAfterItAndHandsTheirRowsBack(): void
+    {
+        $ordinary = $this->countingHandler();
+        $ending = $this->passEndingHandler(PassEnd::ReleaseRemaining);
+        $this->runner->registerHandler('core', 'ending_task', $ending);
+        $this->runner->registerHandler('core', 'test_task', $ordinary);
+        $endingId = $this->queueEndingThenOrdinary(3);
+
+        $processed = $this->runner->processOverdue();
+
+        $this->assertSame(1, $processed);
+        $this->assertSame(1, $ending->calls);
+        $this->assertSame(0, $ordinary->calls, 'no task of the pass runs after the one that ended it');
+        $this->assertTrue($this->runner->passStopped());
+        $this->assertSame('done', $this->repo->findById($endingId)['status']);
+        $this->assertSame(['done' => 1, 'pending' => 3], $this->statusCounts());
+        foreach ($this->pdo->query("SELECT * FROM scheduled_actions WHERE status = 'pending'") as $row) {
+            $this->assertSame(0, (int) $row['attempts'], 'handed back, not failed');
+            $this->assertNull($row['claimed_at']);
+            $this->assertNull($row['started_at']);
+        }
+
+        $line = $this->passStoppedLine();
+        $this->assertSame('core', $line['category']);
+        $this->assertSame('info', $line['level']);
+        ksort($line['context']);
+        $this->assertSame(
+            ['abandoned' => 0, 'released' => 3, 'task_id' => $endingId, 'task_key' => 'ending_task'],
+            $line['context']
+        );
+
+        // The next pass — a new process on the new ground — runs them.
+        $this->runner->processOverdue();
+        $this->assertSame(3, $ordinary->calls);
+        $this->assertFalse($this->runner->passStopped());
+    }
+
+    /**
+     * After a restore or a reset, the ids the pass holds name rows of a
+     * database that is gone: nothing is written for them. Here the database
+     * is the same one, so what is left shows exactly that nothing touched
+     * them — still reserved, never started, which the next pass's
+     * releaseNeverStarted() would hand back if they were still there.
+     */
+    public function testAnEndAfterADatabaseReplacementLeavesTheRemainingRowsUntouched(): void
+    {
+        $ordinary = $this->countingHandler();
+        $this->runner->registerHandler('core', 'ending_task', $this->passEndingHandler(PassEnd::AbandonRemaining));
+        $this->runner->registerHandler('core', 'test_task', $ordinary);
+        $endingId = $this->queueEndingThenOrdinary(2);
+
+        $this->runner->processOverdue();
+
+        $this->assertSame(0, $ordinary->calls);
+        $this->assertTrue($this->runner->passStopped());
+        $this->assertSame(['done' => 1, 'processing' => 2], $this->statusCounts());
+        $this->assertSame(
+            0,
+            (int) $this->pdo->query(
+                "SELECT COUNT(*) FROM scheduled_actions WHERE status = 'processing' AND started_at IS NOT NULL"
+            )->fetchColumn(),
+            'none of them was started'
+        );
+        $context = $this->passStoppedLine()['context'];
+        $this->assertSame(0, $context['released']);
+        $this->assertSame(2, $context['abandoned']);
+        $this->assertSame($endingId, $context['task_id']);
+    }
+
+    /** A replacement that fails half-way leaves no sounder ground. */
+    public function testATaskThatAsksForTheEndAndThenFailsStillEndsThePass(): void
+    {
+        $ordinary = $this->countingHandler();
+        $this->runner->registerHandler(
+            'core',
+            'ending_task',
+            $this->passEndingHandler(PassEnd::ReleaseRemaining, throws: true)
+        );
+        $this->runner->registerHandler('core', 'test_task', $ordinary);
+        $endingId = $this->queueEndingThenOrdinary(2);
+
+        $processed = $this->runner->processOverdue();
+
+        $this->assertSame(0, $processed);
+        $this->assertSame(0, $ordinary->calls);
+        $this->assertTrue($this->runner->passStopped());
+        $this->assertSame('failed', $this->repo->findById($endingId)['status']);
+        $this->assertSame(['failed' => 1, 'pending' => 2], $this->statusCounts());
+    }
+
+    /** The last task of a list ends nothing that was not ending anyway. */
+    public function testAnEndAskedByTheLastTaskStillStopsTheEndOfPass(): void
+    {
+        $this->runner->registerHandler('core', 'ending_task', $this->passEndingHandler(PassEnd::ReleaseRemaining));
+        $this->queueEndingThenOrdinary(0);
+
+        $this->runner->processOverdue();
+
+        $this->assertTrue($this->runner->passStopped(), 'cron.php must still skip its end of pass');
+        $this->assertSame(0, $this->passStoppedLine()['context']['released']);
+    }
+
+    /**
+     * A request left on the shared context by a call outside a pass must
+     * not end the next pass, and two requests keep the stronger one.
+     */
+    public function testARequestNeverOutlivesTheTaskThatMadeIt(): void
+    {
+        $context = new TaskContext(
+            $this->createStub(Connection::class),
+            $this->createStub(EncryptionService::class),
+            $this->createStub(MailService::class),
+            new JournalService(new JournalRepository($this->pdo)),
+            new SettingService(new SettingRepository($this->pdo)),
+            $this->createStub(UserAccountRepository::class),
+            sys_get_temp_dir()
+        );
+        $context->endPass(PassEnd::AbandonRemaining);
+        $context->endPass(PassEnd::ReleaseRemaining);
+        $this->assertSame(PassEnd::AbandonRemaining, $context->takePassEnd(), 'the stronger request wins');
+        $this->assertNull($context->takePassEnd(), 'read once');
+
+        $context->endPass(PassEnd::ReleaseRemaining);
+        $this->runner->setTaskContext($context);
+        $ordinary = $this->countingHandler();
+        $this->runner->registerHandler('core', 'test_task', $ordinary);
+        $this->queue(2);
+
+        $this->runner->processOverdue();
+
+        $this->assertSame(2, $ordinary->calls);
+        $this->assertFalse($this->runner->passStopped());
+    }
+
+    /** Due order, then creation order — never the engine's whim. */
+    public function testAPassTakesItsRowsInTheOrderTheyFellDue(): void
+    {
+        $at = static fn (string $ago): string => (new \DateTimeImmutable($ago))->format('Y-m-d H:i:s');
+        $later = $this->repo->create('core', 'test_task', $at('-1 minute'), null, null);
+        $earlier = $this->repo->create('core', 'test_task', $at('-5 minutes'), null, null);
+        $sameTime = $this->repo->create('core', 'test_task', $at('-1 minute'), null, null);
+
+        $claimed = array_map('intval', array_column($this->repo->claimOverdue(), 'id'));
+
+        $this->assertSame([$earlier, $later, $sameTime], $claimed);
     }
 }
