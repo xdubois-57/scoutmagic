@@ -63,6 +63,14 @@ final class HttpTransport
     public const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
     /**
+     * Share of the allowance a failed call must have used for the failure to
+     * be called a timeout. Below it the connection gave up on its own; the
+     * margin absorbs the few milliseconds a stream layer takes to notice
+     * its own deadline.
+     */
+    private const TIMEOUT_SHARE = 0.9;
+
+    /**
      * @param array<int, string> $headers
      * @return array<string, mixed>
      */
@@ -112,15 +120,31 @@ final class HttpTransport
         $context = stream_context_create(['http' => $httpOptions]);
 
         StreamResponseHeaders::clear();
+        $startedAt = microtime(true);
         // One byte past the ceiling, so « exactly at it » and « beyond it »
         // stay two different answers.
         $body = @file_get_contents($url, false, $context, 0, self::MAX_RESPONSE_BYTES + 1);
 
         if ($body === false) {
-            // No response at all: connection refused, DNS failure, or the
-            // timeout elapsed. Checked first, because the headers below are
-            // only populated once a response actually arrived.
-            throw LlmException::timeout();
+            // No response at all. Checked first, because the headers below
+            // are only populated once a response actually arrived.
+            //
+            // Two different things end up here, and the page used to say
+            // « délai dépassé » for both. A call that used up (nearly) the
+            // whole allowance did time out; one that failed well before it —
+            // refused, an unresolved name, a rejected certificate — never
+            // waited for anything. The elapsed time is what tells them
+            // apart, since the stream layer reports both as a bare `false`.
+            $elapsed = microtime(true) - $startedAt;
+            $timeout = (float) ($httpOptions['timeout'] ?? 0);
+            if ($timeout > 0 && $elapsed >= $timeout * self::TIMEOUT_SHARE) {
+                throw LlmException::timeout();
+            }
+
+            $reason = error_get_last()['message'] ?? '';
+            throw LlmException::unreachable(
+                $reason !== '' ? mb_substr($reason, 0, self::MAX_ERROR_BODY_CHARS) : 'Aucune réponse du serveur.'
+            );
         }
 
         // Cleared immediately before the request above, so this can only

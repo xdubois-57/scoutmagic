@@ -1317,7 +1317,7 @@ class SetupController extends AbstractController
         $smtpHost = (string) $request->getQuery('smtp_host', '');
 
         if ($domain === '' || $selector === '') {
-            return $this->json(['error' => 'Domain and selector are required.'], 400);
+            return $this->json(['error' => 'Le domaine et le sélecteur sont obligatoires.'], 400);
         }
 
         $hasDkimKey = $this->dkimManager->hasKey();

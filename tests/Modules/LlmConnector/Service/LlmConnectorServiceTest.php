@@ -181,7 +181,7 @@ class LlmConnectorServiceTest extends TestCase
                 'llm_connector',
                 'llm_request_completed',
                 'info',
-                'LLM request completed',
+                'Requête IA terminée',
                 $this->callback(static fn(array $context): bool => $context['truncated'] === true
                     && $context['content_length'] === 0
                     && $context['output_tokens'] === 400
@@ -228,7 +228,7 @@ class LlmConnectorServiceTest extends TestCase
 
         $this->journalService->expects($this->once())
             ->method('log')
-            ->with('llm_connector', 'llm_request_failed', $level, 'LLM request failed', $this->anything(), null);
+            ->with('llm_connector', 'llm_request_failed', $level, 'Requête IA échouée', $this->anything(), null);
 
         try {
             $this->service->complete(new LlmRequest(LlmTier::CHEAP, 'Bonjour'));
@@ -283,7 +283,7 @@ class LlmConnectorServiceTest extends TestCase
                 'llm_connector',
                 'llm_request_failed',
                 'error',
-                'LLM request failed',
+                'Requête IA échouée',
                 $this->callback(static fn (array $context): bool => $context['error_code'] === LlmException::API_ERROR),
                 null
             );

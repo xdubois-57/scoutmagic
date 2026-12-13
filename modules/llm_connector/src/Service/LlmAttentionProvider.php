@@ -72,6 +72,7 @@ class LlmAttentionProvider implements AttentionPointProvider
     {
         return match ($code) {
             LlmException::TIMEOUT => "le fournisseur n'a pas répondu à temps",
+            LlmException::UNREACHABLE => "le fournisseur est injoignable (adresse, réseau ou certificat)",
             LlmException::RATE_LIMITED => 'le fournisseur a refusé la demande, quota atteint',
             default => 'le fournisseur a renvoyé une erreur (clé refusée ou service indisponible)',
         };

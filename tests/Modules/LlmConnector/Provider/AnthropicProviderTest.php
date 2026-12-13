@@ -27,7 +27,7 @@ class AnthropicProviderTest extends TestCase
     public function testListModelsThrowsOnNetworkFailure(): void
     {
         $this->expectException(LlmException::class);
-        $this->expectExceptionCode(LlmException::TIMEOUT);
+        $this->expectExceptionCode(LlmException::UNREACHABLE);
 
         $this->provider->listModels();
     }
@@ -35,7 +35,7 @@ class AnthropicProviderTest extends TestCase
     public function testCompleteThrowsOnNetworkFailure(): void
     {
         $this->expectException(LlmException::class);
-        $this->expectExceptionCode(LlmException::TIMEOUT);
+        $this->expectExceptionCode(LlmException::UNREACHABLE);
 
         $this->provider->complete('claude-3-haiku-20240307', 'Hello');
     }

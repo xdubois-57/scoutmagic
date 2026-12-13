@@ -1,5 +1,5 @@
 ---
-id: sos-staff-default-number
+id: sos-staff-numero-par-defaut
 title: Le numéro par défaut et les GSM du Staff d'U
 summary: Quand le numéro par défaut choisi n'est plus utilisé, et pourquoi un GSM Desk peut être refusé.
 category: Espace chefs d'U
@@ -7,7 +7,7 @@ role_min: admin
 question: Pourquoi le numéro par défaut choisi n'est-il plus utilisé ?
 question: Pourquoi un membre du Staff d'U n'est-il pas proposé comme numéro par défaut ?
 paths: /admin/sos/reglages
-related: sos-staff-settings, sos-staff-redirection, points-attention-modules
+related: sos-staff-reglages, sos-staff-redirection, points-attention-modules
 ---
 
 ## Quand la personne choisie quitte le Staff d'U

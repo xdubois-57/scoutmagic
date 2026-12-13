@@ -7,7 +7,7 @@ role_min: admin
 question: Le renvoi du numéro SOS ne va pas chez la bonne personne, que faire ?
 question: Où voir vers qui le numéro SOS est renvoyé en ce moment ?
 paths: /admin/sos, /admin/sos/transitions
-related: sos-staff, sos-staff-settings
+related: sos-staff, sos-staff-reglages
 ---
 
 Le **Tableau de bord** est la page d'entrée de « Gérer le téléphone

@@ -153,7 +153,7 @@ class LlmConnectorService implements LlmConnectorInterface
                 'llm_connector',
                 'llm_request_failed',
                 $e->isCredentialRefusal() ? 'error' : 'warning',
-                'LLM request failed',
+                'Requête IA échouée',
                 [
                     'provider' => $provider['name'],
                     'tier' => $request->tier->value,
@@ -191,7 +191,7 @@ class LlmConnectorService implements LlmConnectorInterface
             'llm_connector',
             'llm_request_completed',
             'info',
-            'LLM request completed',
+            'Requête IA terminée',
             [
                 'provider' => $provider['name'],
                 'tier' => $request->tier->value,
@@ -291,7 +291,7 @@ class LlmConnectorService implements LlmConnectorInterface
             'llm_connector',
             'llm_request_failed',
             'error',
-            'LLM request failed',
+            'Requête IA échouée',
             [
                 'provider' => $providerName ?? '(aucun)',
                 'tier' => $tier->value,

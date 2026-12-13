@@ -1,5 +1,5 @@
 ---
-id: sos-staff-settings
+id: sos-staff-reglages
 title: Régler le numéro par défaut et les gardes
 summary: Numéro par défaut, heure de changement de garde et notifications.
 category: Espace chefs d'U
@@ -7,7 +7,7 @@ role_min: admin
 question: Comment changer le numéro par défaut du téléphone d'urgence ?
 question: Pourquoi le bouton Enregistrer du numéro par défaut est-il grisé ?
 paths: /admin/sos/reglages
-related: sos-staff, sos-staff-default-number, sos-staff-redirection, config-sos, actions-planifiees
+related: sos-staff, sos-staff-numero-par-defaut, sos-staff-redirection, config-sos, actions-planifiees
 ---
 
 L'onglet **Réglages** regroupe trois réglages du téléphone d'urgence.

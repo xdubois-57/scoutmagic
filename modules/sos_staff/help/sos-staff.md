@@ -7,7 +7,7 @@ role_min: admin
 question: Qui est de garde ce week-end ?
 question: Comment remplir la grille de garde du mois ?
 paths: /admin/sos/planning
-related: sos-staff-redirection, sos-staff-settings, config-sos
+related: sos-staff-redirection, sos-staff-reglages, config-sos
 ---
 
 Le numéro SOS de l'unité sonne toujours chez quelqu'un : l'onglet

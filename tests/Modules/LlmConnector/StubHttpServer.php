@@ -28,7 +28,7 @@ final class StubHttpServer
     }
 
     /**
-     * @param array<int, array{status?: int, body: string, headers?: array<int, string>}> $responses
+     * @param array<int, array{status?: int, body: string, headers?: array<int, string>, delay_ms?: int}> $responses
      *        Served in order; the last one repeats once the list runs out.
      */
     public static function start(array $responses): self
@@ -183,6 +183,12 @@ final class StubHttpServer
         // The last entry repeats, so a test only has to describe as many
         // responses as it actually cares about.
         $response = $responses[min($index, count($responses) - 1)] ?? ['status' => 200, 'body' => '{}'];
+
+        // A server that takes its time, for the tests of what a caller does
+        // when its own allowance runs out first.
+        if (isset($response['delay_ms'])) {
+            usleep((int) $response['delay_ms'] * 1000);
+        }
 
         http_response_code((int) ($response['status'] ?? 200));
         foreach (($response['headers'] ?? []) as $header) {

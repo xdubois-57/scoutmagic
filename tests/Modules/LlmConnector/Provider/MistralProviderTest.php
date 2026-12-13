@@ -47,7 +47,7 @@ class MistralProviderTest extends TestCase
     public function testListModelsThrowsOnNetworkFailure(): void
     {
         $this->expectException(LlmException::class);
-        $this->expectExceptionCode(LlmException::TIMEOUT);
+        $this->expectExceptionCode(LlmException::UNREACHABLE);
 
         $this->provider->listModels();
     }
@@ -55,7 +55,7 @@ class MistralProviderTest extends TestCase
     public function testCompleteThrowsOnNetworkFailure(): void
     {
         $this->expectException(LlmException::class);
-        $this->expectExceptionCode(LlmException::TIMEOUT);
+        $this->expectExceptionCode(LlmException::UNREACHABLE);
 
         $this->provider->complete('mistral-small-latest', 'Hello');
     }

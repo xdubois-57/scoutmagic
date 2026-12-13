@@ -185,12 +185,36 @@ class HttpTransportTest extends TestCase
         self::assertStringContainsString('Bonjour à toutes', $request['body']);
     }
 
-    public function testReportsAnUnreachableEndpointAsATimeout(): void
+    /**
+     * A refused connection is not a timeout (#1512): nothing waited for
+     * anything, and the page used to say « délai dépassé » for it, sending
+     * the administrator after a slow provider instead of a wrong address.
+     */
+    public function testReportsARefusedConnectionAsUnreachableNotAsATimeout(): void
     {
-        $this->expectException(LlmException::class);
-        $this->expectExceptionCode(LlmException::TIMEOUT);
+        try {
+            (new HttpTransport())->getJson('http://127.0.0.1:19/x', [], 5);
+            self::fail('a refused connection must throw');
+        } catch (LlmException $e) {
+            self::assertSame(LlmException::UNREACHABLE, $e->getCode());
+            self::assertStringContainsString('injoignable', $e->getMessage());
+            self::assertStringNotContainsString('temps', $e->getMessage());
+            self::assertNotNull($e->detail, 'what the stream layer said is kept for the journal');
+        }
+    }
 
-        (new HttpTransport())->getJson('http://127.0.0.1:19/x', [], 1);
+    /** A server that is there but never answers within the allowance is the real timeout. */
+    public function testReportsAServerThatAnswersTooLateAsATimeout(): void
+    {
+        $this->server = StubHttpServer::start([['status' => 200, 'body' => '{}', 'delay_ms' => 3000]]);
+
+        try {
+            (new HttpTransport())->getJson($this->server->baseUrl() . '/x', [], 1);
+            self::fail('an answer after the allowance must throw');
+        } catch (LlmException $e) {
+            self::assertSame(LlmException::TIMEOUT, $e->getCode());
+            self::assertStringContainsString('pas répondu à temps', $e->getMessage());
+        }
     }
 
     /**

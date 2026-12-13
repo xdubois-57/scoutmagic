@@ -38,6 +38,13 @@ class LlmException extends \RuntimeException implements UserFacingException
      * point 9). Since 1.4.0 — it was reported as API_ERROR before.
      */
     public const INVALID_REQUEST = 6;
+    /**
+     * The provider could not be reached at all and nothing timed out: the
+     * connection was refused, the name did not resolve, the certificate was
+     * rejected. Since 1.5.0 — it was reported as TIMEOUT before, with a
+     * sentence about a delay that never elapsed (#1512).
+     */
+    public const UNREACHABLE = 7;
 
     /**
      * The provider's own words — an HTTP response body, a driver name, a
@@ -103,7 +110,22 @@ class LlmException extends \RuntimeException implements UserFacingException
 
     public static function timeout(): self
     {
-        return new self('Timeout lors de l\'appel au fournisseur IA.', self::TIMEOUT);
+        return new self('Le fournisseur IA n\'a pas répondu à temps.', self::TIMEOUT);
+    }
+
+    /**
+     * @param string $detail what the stream layer said (refused, unresolved
+     *                       name, certificate) — journalled, never displayed
+     */
+    public static function unreachable(string $detail = ''): self
+    {
+        return new self(
+            'Le fournisseur IA est injoignable — vérifiez son adresse et que le serveur peut y accéder, '
+                . 'puis réessayez.',
+            self::UNREACHABLE,
+            null,
+            $detail !== '' ? $detail : null
+        );
     }
 
     /**
