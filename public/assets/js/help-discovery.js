@@ -18,6 +18,16 @@
 (function () {
     var ENDPOINT = '/api/aide/decouverte';
 
+    /**
+     * @param {HTMLElement|null} button
+     * @param {() => void} handler
+     */
+    function on(button, handler) {
+        if (button) {
+            button.addEventListener('click', handler);
+        }
+    }
+
     // One dialog per visit. The installed application's welcome dialog,
     // « Bienvenue dans votre application ! » (/assets/js/welcome-dialog.js,
     // ARCHITECTURE.md §8.111) runs immediately before this file and says
@@ -240,16 +250,6 @@
             var instance = window.bootstrap ? window.bootstrap.Modal.getInstance(modal) : null;
             if (instance) {
                 instance.hide();
-            }
-        }
-
-        /**
-         * @param {HTMLElement|null} button
-         * @param {() => void} handler
-         */
-        function on(button, handler) {
-            if (button) {
-                button.addEventListener('click', handler);
             }
         }
 
