@@ -918,7 +918,10 @@ class GalleryControllerTest extends TestCase
             ->getBody();
 
         $this->assertStringContainsString('title="Échec du traitement : Cette photo est trop lourde."', $html);
-        $this->assertStringContainsString('<span class="visually-hidden">Échec du traitement : Cette photo est trop lourde.</span>', $html);
+        // The reason also reaches a screen reader — through the button's own accessible name (#1513),
+        // not a second, hidden copy of it inside the button (which that name overrides anyway).
+        $this->assertStringContainsString('échec du traitement : Cette photo est trop lourde."', $html);
+        $this->assertStringNotContainsString('<span class="visually-hidden">Échec du traitement', $html);
     }
 
     /**
