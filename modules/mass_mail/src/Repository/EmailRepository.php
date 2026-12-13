@@ -29,7 +29,10 @@ class EmailRepository
 
     public function findById(int $id): ?Email
     {
-        return $this->fetchOne($id, '');
+        $stmt = $this->pdo->prepare('SELECT * FROM mass_mail_emails WHERE id = ?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        return $row !== false ? $this->hydrate($row) : null;
     }
 
     /**
@@ -47,14 +50,7 @@ class EmailRepository
      */
     public function findByIdForUpdate(int $id): ?Email
     {
-        return $this->fetchOne(
-            $id,
-            $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE'
-        );
-    }
-
-    private function fetchOne(int $id, string $lock): ?Email
-    {
+        $lock = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
         $stmt = $this->pdo->prepare('SELECT * FROM mass_mail_emails WHERE id = ?' . $lock);
         $stmt->execute([$id]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
