@@ -464,15 +464,6 @@ class SettingRepository
     }
 
     /**
-     * Run a set of writes as one, so a failure half-way leaves nothing.
-     *
-     * Nested-transaction aware: a caller that already opened one keeps
-     * ownership of it, because committing somebody else's transaction
-     * early is a subtler bug than the one this method exists to prevent.
-     *
-     * @param callable(): void $writes
-     */
-    /**
      * Whether a transaction is open on the connection — the caller's own,
      * once transactionally() has returned.
      */
@@ -481,6 +472,15 @@ class SettingRepository
         return $this->pdo->inTransaction();
     }
 
+    /**
+     * Run a set of writes as one, so a failure half-way leaves nothing.
+     *
+     * Nested-transaction aware: a caller that already opened one keeps
+     * ownership of it, because committing somebody else's transaction
+     * early is a subtler bug than the one this method exists to prevent.
+     *
+     * @param callable(): void $writes
+     */
     public function transactionally(callable $writes): void
     {
         if ($this->pdo->inTransaction()) {
