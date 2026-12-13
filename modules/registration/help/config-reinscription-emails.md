@@ -1,7 +1,7 @@
 ---
 id: config-reinscription-emails
 title: Les e-mails de la campagne de réinscription
-summary: Quels e-mails la campagne envoie, quand, et comment tous les couper.
+summary: Par défaut, la campagne écrit seule aux familles : à l'ouverture, pour deux rappels et à la clôture, une fois chacun. L'interrupteur « Envoyer les e-mails de la campagne » les coupe tous.
 category: Espace chefs d'U
 role_min: admin
 question: Quels e-mails la campagne de réinscription envoie-t-elle ?

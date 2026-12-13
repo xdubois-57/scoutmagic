@@ -1,7 +1,7 @@
 ---
 id: config-locations
 title: Biens à louer
-summary: Déclarer un bien, désigner ses gestionnaires, l'archiver.
+summary: Le Staff d'U y déclare chaque local ou matériel à louer, choisit le compte qui reçoit ses paiements et désigne ses gestionnaires, qui règlent ensuite tarifs et réservations.
 category: Espace chefs d'U
 role_min: admin
 question: Comment mettre un local en location sur le site ?

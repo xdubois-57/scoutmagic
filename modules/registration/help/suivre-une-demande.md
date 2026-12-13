@@ -4,7 +4,7 @@ title: Suivre une demande d'inscription
 summary: La page de suivi, ses statuts, et les adresses e-mail de suivi.
 category: Premiers pas
 role_min: public
-discovery: 3
+discovery: off
 question: Où en est ma demande d'inscription ?
 question: Que veut dire « En attente d'examen » sur ma demande ?
 question: Pendant combien de temps le lien de suivi fonctionne-t-il ?

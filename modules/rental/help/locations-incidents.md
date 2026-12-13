@@ -4,6 +4,7 @@ title: Les incidents et dégâts d'une location
 summary: Constater un dégât, puis le trancher — en cours d'évaluation, facturer ou ne pas facturer.
 category: Espace membres
 role_min: identified
+discovery: off
 question: Comment facturer un dégât à un locataire ?
 question: Comment attendre l'assurance du locataire pour un dégât ?
 question: Que se passe-t-il si un dégât coûte plus que la caution ?

@@ -1,7 +1,7 @@
 ---
 id: gerer-les-demandes
 title: Gérer les demandes d'inscription
-summary: Décider, écrire aux familles, encoder dans Desk.
+summary: La page « Formulaire d'inscription » rassemble les demandes, leurs décisions et leur encodage dans Desk. La famille ne voit une décision qu'une fois son e-mail parti.
 category: Espace chefs d'U
 role_min: admin
 question: Comment accepter ou refuser une demande d'inscription ?

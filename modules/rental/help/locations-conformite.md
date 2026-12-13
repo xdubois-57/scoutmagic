@@ -1,7 +1,7 @@
 ---
 id: locations-conformite
 title: Le registre de conformité d'un bien
-summary: Les papiers du bien, leur échéance, et le rappel avant qu'elle ne tombe.
+summary: Notez chaque contrôle ou attestation d'un bien loué — extincteurs, chaudière, assurance — avec son échéance : ses gestionnaires reçoivent un rappel quelques semaines avant. Le site ne vérifie aucune règle.
 category: Espace membres
 role_min: identified
 discovery: 3

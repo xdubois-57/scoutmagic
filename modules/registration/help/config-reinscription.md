@@ -1,7 +1,7 @@
 ---
 id: config-reinscription
 title: Piloter la campagne de réinscription
-summary: Le tableau de bord de la campagne, ses réglages, et ce que chaque enregistrement envoie.
+summary: Chaque année, la campagne demande aux familles si leur enfant revient, entre les dates d'ouverture et de fermeture réglées une fois. Le tableau de bord compte les réponses ; « Relancer maintenant » écrit aux retardataires.
 category: Espace chefs d'U
 role_min: admin
 question: Comment ouvrir la campagne de réinscription aux familles ?

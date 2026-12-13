@@ -1,7 +1,7 @@
 ---
 id: rediger-les-e-mails-de-demande
 title: Rédiger les e-mails envoyés pour une demande d'inscription
-summary: L'accusé de réception, l'alerte à l'unité, l'acceptation et le refus : leur sujet, leur texte, leurs variables et le lien de suivi qu'ils doivent contenir.
+summary: L'accusé de réception, l'alerte à l'unité, l'acceptation et le refus ont un texte fourni par le site. L'onglet Gabarits du formulaire d'inscription permet de les personnaliser, sans jamais retirer le lien de suivi.
 category: Espace chefs d'U
 role_min: admin
 question: Comment rédiger l'e-mail d'acceptation d'une demande d'inscription ?

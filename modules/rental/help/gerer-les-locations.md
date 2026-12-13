@@ -1,7 +1,7 @@
 ---
 id: gerer-les-locations
 title: Gérer mes locations
-summary: Les réservations, les paiements, les documents et le séjour.
+summary: Pour les gestionnaires d'un bien loué par l'unité : « À traiter » y montre, tous biens confondus, ce qui attend une action. La réponse à une demande de location, c'est le contrat.
 category: Espace membres
 role_min: identified
 question: Comment traiter une demande de location reçue ?

@@ -1,10 +1,10 @@
 ---
 id: decider-une-demande
 title: Décider d'une demande d'inscription
-summary: Accepter ou refuser une demande depuis la liste, avec la recommandation du site et le motif du refus.
+summary: « Décider », dans l'onglet Demandes, montre la recommandation du site (Oui, Peut-être ou Non) quand les listes d'attente sont gérées, puis accepte ou refuse. Tout refus demande un motif.
 category: Espace chefs d'U
 role_min: admin
-question: Comment accepter ou refuser rapidement une demande en attente ?
+question: Comment décider rapidement d'une demande d'inscription en attente ?
 question: Pourquoi faut-il choisir un motif pour refuser une demande ?
 question: Que veut dire la recommandation Oui, Peut-être ou Non ?
 question: Un e-mail part-il quand j'accepte une demande ?
