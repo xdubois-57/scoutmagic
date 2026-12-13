@@ -12,9 +12,12 @@ use Core\Config\AppClock;
 use Core\Service\DateInput;
 
 /**
- * The one piece of stored state behind the « Activer les notifications ? »
- * invitation the installed application offers (ARCHITECTURE.md §8.111):
- * `user_accounts.push_invitation_dismissed_at`.
+ * The stored state behind the « Notifications push » proposal of the
+ * welcome dialog the installed application offers (ARCHITECTURE.md
+ * §8.111, #1810): `user_accounts.push_invitation_dismissed_at`. The key
+ * proposal beside it has its own column and its own class
+ * (Core\Security\PasskeyInvitationRepository): one answer is never read as
+ * the other.
  *
  * **Only the refusal is written here.** Accepting the invitation creates a
  * Web Push subscription, which belongs to one device — so a second device
@@ -52,8 +55,8 @@ class PushInvitationRepository
     }
 
     /**
-     * Records « Plus tard » — after which the invitation is never offered
-     * to this account again on any device.
+     * Records « Plus tard » — after which the proposal is never made to
+     * this account again on any device.
      *
      * Idempotent by shape rather than by a guard: a second click writes a
      * later instant over an earlier one, and the column is read as a

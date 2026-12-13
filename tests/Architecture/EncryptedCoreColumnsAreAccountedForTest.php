@@ -138,7 +138,10 @@ final class EncryptedCoreColumnsAreAccountedForTest extends TestCase
         // Issue #1131 added webauthn_user_handle: 32 random bytes naming the
         // account to its passkeys, no more about the person than the
         // passkeys already say — nothing for the documentation to add.
-        'user_accounts' => [18, 'the document\'s opening sections (a member\'s or a leader\'s account)'],
+        // Issue #1810 added passkey_invitation_dismissed_at, the date the
+        // welcome dialog's key proposal was declined; docs/privacy/core.md
+        // § « Réponses à la fenêtre de bienvenue de l'application ».
+        'user_accounts' => [19, 'the document\'s opening sections (a member\'s or a leader\'s account)'],
         // Chantier RGPD IT-06: which version of the privacy policy an
         // address took note of when its session opened. The address is the
         // one encrypted column; section 1.3 says what is kept and why,

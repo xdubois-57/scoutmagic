@@ -284,12 +284,12 @@ class DiscoveryService
      * anything — nothing was shown, so nothing is marked seen.
      *
      * Written for the one caller outside this feature:
-     * Core\Http\Controller\PushInvitationController, because the
-     * installed application's « Activer les notifications ? » dialog
-     * (§8.111) takes the day when it is answered. A tip on the very page
-     * somebody just decided about notifications on would be the second
-     * modal of one visit, and two dialogs in a row is what makes people
-     * close both without reading either.
+     * Core\Http\Controller\WelcomeDialogController, because the
+     * installed application's welcome dialog (§8.111, #1810) takes the
+     * day when it is answered, whichever proposals it carried. A tip on
+     * the very page somebody just set up a key or notifications on would
+     * be the second modal of one visit, and two dialogs in a row is what
+     * makes people close both without reading either.
      *
      * Here rather than in that controller's own reach into
      * SeenTopicRepository: when this feature's delay may be set is this
