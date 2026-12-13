@@ -259,6 +259,19 @@ class TriageExtractBuilderTest extends TestCase
         $this->assertStringContainsString('262144 octets', $entries['collection-status.json']);
     }
 
+    /**
+     * A status file that is not valid UTF-8 must not come out empty: a
+     * Unicode-aware pattern returns nothing for it.
+     */
+    public function testAStatusFileThatIsNotValidUtf8IsStillCopied(): void
+    {
+        $status = '{"collectors":[{"notes":["/var/log/x.log tronqué à 10 octets","bad ' . chr(255) . ' byte"]}]}';
+        $entries = $this->extract($this->archive(['collection-status.json' => $status]));
+
+        $this->assertNotSame('', $entries['collection-status.json']);
+        $this->assertStringContainsString('bad', $entries['collection-status.json']);
+    }
+
     public function testAnEntryNamedOutsideTheTreeIsRefusedAndNeverWritten(): void
     {
         $archive = $this->archive([

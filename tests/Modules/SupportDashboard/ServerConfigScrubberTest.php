@@ -50,6 +50,19 @@ class ServerConfigScrubberTest extends TestCase
         );
     }
 
+    public function testTheAssignmentsOfSetEnvIfExprAreMaskedAndItsExpressionIsKept(): void
+    {
+        $out = $this->scrub(
+            "SetEnvIfExpr \"%{HTTP_HOST} == 'x'\" API_KEY=s3cr3t flag\n"
+            . "setenvifexpr \"%{REQUEST_URI} =~ m#^/a b#\" A=1 B=\"two words\"\n"
+        );
+
+        $this->assertStringNotContainsString('s3cr3t', $out);
+        $this->assertStringNotContainsString('two words', $out);
+        $this->assertStringContainsString("SetEnvIfExpr \"%{HTTP_HOST} == 'x'\" API_KEY=[retiré] flag", $out);
+        $this->assertStringContainsString('A=[retiré] B=[retiré]', $out);
+    }
+
     public function testARequestHeaderValueIsMaskedButAResponseHeaderIsNot(): void
     {
         $out = $this->scrub(

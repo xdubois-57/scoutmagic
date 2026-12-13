@@ -22,7 +22,7 @@ namespace Modules\SupportDashboard\Service;
  * so that « the same user » is still visible.
  *
  * **What is masked:** the value of `SetEnv`; the `NAME=value` assignments
- * of `SetEnvIf`, `SetEnvIfNoCase`, `BrowserMatch` and `BrowserMatchNoCase`;
+ * of `SetEnvIf`, `SetEnvIfNoCase`, `SetEnvIfExpr`, `BrowserMatch` and `BrowserMatchNoCase`;
  * the value of `RequestHeader set|add|append|merge` (a request header can
  * carry a credential to the backend); the path of `AuthUserFile`,
  * `AuthGroupFile`, `AuthDBMUserFile` and `AuthDBMGroupFile`; the names
@@ -62,6 +62,13 @@ final class ServerConfigScrubber
         $text = (string) preg_replace_callback(
             '/^([ \t]*(?:SetEnvIf|SetEnvIfNoCase)' . self::SEP . '\S+' . self::SEP . self::ARG . self::SEP . ')'
                 . '(' . self::REST . ')$/mi',
+            static fn (array $m): string => $m[1] . self::maskAssignments($m[2]),
+            $text
+        );
+        // `SetEnvIfExpr <expression> NAME=value …`: one expression, then the assignments.
+        $setEnvIfExpr = '/^([ \t]*SetEnvIfExpr' . self::SEP . self::ARG . self::SEP . ')(' . self::REST . ')$/mi';
+        $text = (string) preg_replace_callback(
+            $setEnvIfExpr,
             static fn (array $m): string => $m[1] . self::maskAssignments($m[2]),
             $text
         );

@@ -423,7 +423,7 @@ final class TriageExtractBuilder
     private static function withoutNotePaths(string $json, TriageExtractScrubber $scrubber): string
     {
         return (string) preg_replace_callback(
-            '~"((?:[^"\\\\]|\\\\.)+) (tronqu(?:é|\\\\u00e9) (?:à|\\\\u00e0) \d+ octets)"~u',
+            '~"((?:[^"\\\\]|\\\\.)+) (tronqu(?:é|\\\\u00e9) (?:à|\\\\u00e0) \d+ octets)"~',
             static fn (array $m): string => '"' . $scrubber->token('file', $m[1]) . ' ' . $m[2] . '"',
             $json
         );
