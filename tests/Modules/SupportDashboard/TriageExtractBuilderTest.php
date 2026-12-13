@@ -27,11 +27,11 @@ class TriageExtractBuilderTest extends TestCase
     {
         $entries = $this->extract($this->archive());
 
-        $this->assertArrayHasKey('logs/error.log', $entries);
-        $this->assertStringNotContainsString('203.0.113.7', $entries['logs/error.log']);
-        $this->assertStringNotContainsString('parent@example.org', $entries['logs/error.log']);
-        $this->assertStringContainsString('PHP Fatal error', $entries['logs/error.log']);
-        $this->assertStringContainsString('ip-1', $entries['logs/error.log']);
+        $this->assertArrayHasKey('logs/log-1-error.log', $entries);
+        $this->assertStringNotContainsString('203.0.113.7', $entries['logs/log-1-error.log']);
+        $this->assertStringNotContainsString('parent@example.org', $entries['logs/log-1-error.log']);
+        $this->assertStringContainsString('PHP Fatal error', $entries['logs/log-1-error.log']);
+        $this->assertStringContainsString('ip-1', $entries['logs/log-1-error.log']);
 
         $this->assertArrayHasKey('statistics.json', $entries);
         $this->assertArrayHasKey('collection-status.json', $entries);
@@ -117,7 +117,7 @@ class TriageExtractBuilderTest extends TestCase
 
         $this->assertArrayNotHasKey('logs/huge.log', $entries);
         $this->assertStringContainsString('logs/huge.log : entrée trop volumineuse', $entries[TriageExtractBuilder::README_ENTRY]);
-        $this->assertArrayHasKey('logs/error.log', $entries, 'the other entries still travel');
+        $this->assertArrayHasKey('logs/log-1-error.log', $entries, 'the other entries still travel');
     }
 
     /**
@@ -144,7 +144,7 @@ class TriageExtractBuilderTest extends TestCase
 
         $this->assertArrayNotHasKey('event-journal.csv', $entries);
         $this->assertStringContainsString('event-journal.xlsx : feuille de calcul illisible ou trop volumineuse', $entries[TriageExtractBuilder::README_ENTRY]);
-        $this->assertArrayHasKey('logs/error.log', $entries, 'the rest of the extract is unaffected');
+        $this->assertArrayHasKey('logs/log-1-error.log', $entries, 'the rest of the extract is unaffected');
     }
 
     /**
@@ -169,7 +169,7 @@ class TriageExtractBuilderTest extends TestCase
             'event-journal.xlsx : feuille de calcul illisible ou trop volumineuse une fois décompressée, non copiée',
             $entries[TriageExtractBuilder::README_ENTRY]
         );
-        $this->assertArrayHasKey('logs/error.log', $entries, 'the rest of the extract is unaffected');
+        $this->assertArrayHasKey('logs/log-1-error.log', $entries, 'the rest of the extract is unaffected');
     }
 
     public function testBytesThatAreNotAZipAreRefused(): void
@@ -182,6 +182,160 @@ class TriageExtractBuilderTest extends TestCase
     /**
      * @return array<string, mixed>
      */
+    /**
+     * The names of the entries come from the sending host's file system
+     * (issue #1535): a log can be called after somebody's address or an IP.
+     * What stays readable is its kind.
+     */
+    public function testALogNameThatCarriesAPersonOrAnAddressBecomesAToken(): void
+    {
+        $entries = $this->extract($this->archive([
+            'logs/jean.dupont@example.com-error.log' => "boom\n",
+            'logs/203.0.113.5-access.log' => "GET /\n",
+            'logs/Unite-SSL-Error.log.2' => "tls\n",
+            'logs/misc.log' => "x\n",
+        ]));
+
+        $names = array_keys($entries);
+        $this->assertContains('logs/log-1-error.log', $names, 'the archive\'s own error.log comes first');
+        $this->assertContains('logs/log-2-error.log', $names);
+        $this->assertContains('logs/log-3-access.log', $names);
+        $this->assertContains('logs/log-4-ssl_error.log', $names, 'ssl_error is not read as error');
+        $this->assertContains('logs/log-5-log.log', $names, 'an unknown kind is only « log »');
+        foreach ($names as $name) {
+            $this->assertStringNotContainsString('@', $name);
+            $this->assertStringNotContainsString('203.0.113.5', $name);
+            $this->assertStringNotContainsString('dupont', $name);
+        }
+        $this->assertContains('logs/summary.txt', $names, 'the collector\'s own fixed names are kept');
+
+        $readme = $entries[TriageExtractBuilder::README_ENTRY];
+        $this->assertSame(0, preg_match('/@|203\.0\.113\.5|dupont/', $readme), $readme);
+        $this->assertStringContainsString('- logs/log-2-error.log', $readme);
+    }
+
+    public function testAnEntryNamedOutsideTheTreeIsRefusedAndNeverWritten(): void
+    {
+        $archive = $this->archive([
+            'logs/../../.github/workflows/evil.yml' => "name: evil\n",
+            '/etc/cron.d/evil' => "* * * * * root x\n",
+            'logs/back\\slash.log' => "x\n",
+        ]);
+        $entries = $this->extract($archive);
+
+        foreach (array_keys($entries) as $name) {
+            $this->assertStringNotContainsString('..', $name);
+            $this->assertStringNotContainsString('evil', $name);
+            $this->assertStringStartsNotWith('/', $name);
+            $this->assertStringNotContainsString('\\', $name);
+        }
+        $this->assertStringNotContainsString('evil', implode("\n", $entries));
+
+        $readme = $entries[TriageExtractBuilder::README_ENTRY];
+        $this->assertStringContainsString('entrée refused-1 : nom refusé', $readme);
+        $this->assertStringContainsString('entrée refused-3 : nom refusé', $readme);
+        $this->assertStringNotContainsString('.github', $readme);
+        $this->assertArrayHasKey('logs/log-1-error.log', $entries, 'the other entries still travel');
+    }
+
+    /**
+     * Two entries that anonymise to one name must not overwrite each other.
+     * Each original name gets its own token, so only a zip carrying the
+     * same name twice can do it — which the API cannot write, so the bytes
+     * of a same-length name are rewritten.
+     */
+    public function testTwoEntriesWithTheSameAnonymisedNameDoNotOverwriteEachOther(): void
+    {
+        $archive = $this->archive(['logs/aaaa.log' => "first\n", 'logs/bbbb.log' => "second\n"]);
+        $entries = $this->extract(str_replace('logs/bbbb.log', 'logs/aaaa.log', $archive));
+
+        $this->assertSame("first\n", $entries['logs/log-2-log.log']);
+        $this->assertCount(
+            1,
+            array_filter(array_keys($entries), static fn (string $n): bool => str_contains($n, 'log-2'))
+        );
+        $this->assertStringContainsString(
+            'logs/log-2-log.log (doublon) : deux entrées',
+            $entries[TriageExtractBuilder::README_ENTRY]
+        );
+    }
+
+    public function testAnHtaccessKeepsItsRulesAndLosesTheValuesThatCanCarryASecret(): void
+    {
+        $htaccess = "RewriteEngine On\n"
+            . "RewriteRule ^ index.php [QSA,L]\n"
+            . "SetEnv API_KEY abc123\n"
+            . "AuthUserFile /home/jdupont/.htpasswd\n"
+            . "Require user marie jdupont\n"
+            . "<Files \"cron.php\">\n    Require all denied\n</Files>\n";
+        $entries = $this->extract($this->archive([
+            'webserver/htaccess/.htaccess' => $htaccess,
+            'webserver/htaccess/jdupont/public_html/.htaccess' => "SetEnvIf Request_URI \"x\" tok=secret flag\n",
+            'webserver/htaccess/public/.htaccess' => "RewriteEngine On\n",
+            'webserver/config/apache2.conf' => "SetEnv DB_PASS hunter2\nServerRoot /etc/apache2\n",
+            'webserver/config/odd@example.com.conf' => "x\n",
+        ]));
+
+        $this->assertSame(
+            "RewriteEngine On\n"
+            . "RewriteRule ^ index.php [QSA,L]\n"
+            . "SetEnv API_KEY [retiré]\n"
+            . "AuthUserFile [retiré]\n"
+            . "<Files \"cron.php\">\n    Require all denied\n</Files>\n",
+            preg_replace('/^Require user .*\n/m', '', $entries['webserver/htaccess/.htaccess'])
+        );
+        $this->assertSame(
+            1,
+            preg_match('/^Require user (user-\d+) (user-\d+)$/m', $entries['webserver/htaccess/.htaccess'], $users)
+        );
+        $this->assertNotSame($users[1], $users[2], 'two users stay two users');
+        $this->assertSame(
+            "SetEnvIf Request_URI \"x\" tok=[retiré] flag\n",
+            $entries['webserver/htaccess/dir-1/dir-2/.htaccess'],
+            'the folders somebody added are tokens, the values are masked'
+        );
+        $this->assertArrayHasKey('webserver/htaccess/public/.htaccess', $entries, 'the site\'s own folders are kept');
+        $this->assertSame(
+            "SetEnv DB_PASS [retiré]\nServerRoot /etc/apache2\n",
+            $entries['webserver/config/apache2.conf']
+        );
+        $this->assertArrayHasKey('webserver/config/config-1.conf', $entries);
+        $this->assertStringNotContainsString('hunter2', implode("\n", $entries));
+        $this->assertStringNotContainsString('abc123', implode("\n", $entries));
+        $this->assertStringNotContainsString(
+            'jdupont',
+            implode("\n", array_keys($entries)) . $entries['webserver/htaccess/.htaccess']
+        );
+    }
+
+    /** What ScoutMagic ships must reach the triage exactly as it is. */
+    public function testTheHtaccessFilesScoutMagicShipsComeOutUnchanged(): void
+    {
+        $root = dirname(__DIR__, 3);
+        $public = (string) file_get_contents($root . '/public/.htaccess');
+        $assets = (string) file_get_contents($root . '/public/assets/.htaccess');
+        $this->assertNotSame('', $public);
+
+        $entries = $this->extract($this->archive([
+            'webserver/htaccess/public/.htaccess' => $public,
+            'webserver/htaccess/public/assets/.htaccess' => $assets,
+        ]));
+
+        $this->assertSame($public, $entries['webserver/htaccess/public/.htaccess']);
+        $this->assertSame($assets, $entries['webserver/htaccess/public/assets/.htaccess']);
+    }
+
+    public function testTheReadmeSaysWhatIsReplacedAndWhatIsNot(): void
+    {
+        $readme = $this->extract($this->archive())[TriageExtractBuilder::README_ENTRY];
+
+        $this->assertStringContainsString('logs/log-N-<type>.log', $readme);
+        $this->assertStringContainsString('SetEnv', $readme);
+        $this->assertStringContainsString('Les en-têtes de réponse (Header)', $readme);
+        $this->assertStringContainsString('8.4.1.2', $readme);
+        $this->assertStringContainsString('[client …] ou', $readme);
+    }
+
     private function ticket(array $overrides = []): array
     {
         return array_merge([
