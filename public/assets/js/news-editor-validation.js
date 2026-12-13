@@ -273,14 +273,16 @@
             control.focus({ preventScroll: true });
         }
 
-        // A mark goes as soon as the field is acceptable — typed into,
-        // chosen, or (for the cover) once the chosen image is ready.
+        // A mark goes as soon as the field is acceptable — typed into or
+        // chosen. A file is judged only once settled: at its `change` (seen
+        // here first, in the capture phase) the image is not yet prepared,
+        // and it may still be refused, which must leave the mark in place.
         ['input', 'change', 'news:image-settled'].forEach(function (type) {
             form.addEventListener(type, function (event) {
                 const control = /** @type {HTMLInputElement} */ (event.target);
-                if (control.getAttribute?.('aria-invalid') === 'true' && control.validity.valid) {
-                    mark(control, false);
-                }
+                if (control.getAttribute?.('aria-invalid') !== 'true') return;
+                if (control.type === 'file' && type !== 'news:image-settled') return;
+                if (control.validity.valid) mark(control, false);
             }, true);
         });
     }

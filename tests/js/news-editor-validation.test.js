@@ -176,4 +176,29 @@ describe('a save refused before it leaves the browser', () => {
         expect(title.classList.contains('is-invalid')).toBe(false);
         expect(title.hasAttribute('aria-invalid')).toBe(false);
     });
+
+    it('keeps the cover marked until the chosen image is settled, and after a refusal', async () => {
+        await loadEditor();
+        await press('save');
+        await complete();
+        const image = /** @type {HTMLInputElement} */ (document.getElementById('image'));
+        const marked = () => image.getAttribute('aria-invalid') === 'true';
+        expect(marked()).toBe(true);
+
+        // A file is chosen: valid for the browser, but not yet prepared.
+        image.required = false;
+        image.dispatchEvent(new window.Event('change', { bubbles: true }));
+        expect(marked()).toBe(true);
+
+        // Refused: the field is emptied, and stays marked.
+        image.required = true;
+        image.dispatchEvent(new window.Event('news:image-settled', { bubbles: true }));
+        expect(marked()).toBe(true);
+        expect(document.getElementById('news-image-picker').classList.contains('news-invalid-target')).toBe(true);
+
+        // Accepted: the mark goes.
+        image.required = false;
+        image.dispatchEvent(new window.Event('news:image-settled', { bubbles: true }));
+        expect(marked()).toBe(false);
+    });
 });
