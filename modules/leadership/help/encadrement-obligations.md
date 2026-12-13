@@ -1,11 +1,11 @@
 ---
 id: encadrement-obligations
 title: Obligations et intendants
-summary: Les 20 ans qui approchent, les candidats signalés par Desk et les inscriptions des intendants.
+summary: Les animateurs et intendants qui auront 20 ans dans les six semaines, les candidats signalés par Desk, et depuis quand chaque intendant est inscrit.
 category: Espace chefs d'U
 role_min: admin
 discovery: 3
-question: Quels animateurs vont bientôt avoir 20 ans ?
+question: Quels animateurs auront bientôt 20 ans et un extrait de casier à fournir ?
 question: Quels animateurs doivent encore s'inscrire à une formation ?
 paths: /admin/leadership/obligations, /admin/leadership/stewards
 related: encadrement, import-desk, membres-admin

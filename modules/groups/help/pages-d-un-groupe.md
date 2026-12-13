@@ -1,12 +1,13 @@
 ---
 id: pages-d-un-groupe
 title: Membres, galerie et recherche d'un groupe
-summary: Les trois pages qui accompagnent la conversation d'un groupe.
+summary: À côté de la conversation, chaque groupe a sa liste de membres, une galerie de toutes ses photos et vidéos, et une recherche dans ses messages.
 category: Espace membres
 role_min: identified
 discovery: 3
-question: Qui fait partie de ce groupe de discussion ?
-question: Comment retrouver une photo publiée dans un groupe ?
+question: Comment retrouver une photo publiée dans un groupe de discussion ?
+question: Qui fait partie d'un groupe de discussion ?
+question: Comment chercher un mot dans les messages d'un groupe ?
 paths: /groups/*/members, /groups/*/gallery, /groups/*/search
 related: groupes, animer-un-groupe
 ---

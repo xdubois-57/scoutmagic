@@ -42,8 +42,8 @@ mot de passe déjà enregistré. Ne le remplissez que pour le remplacer.
 
 ## Ce que ça change pour les visiteurs
 
-Les **vidéos fonctionnent** : on peut avancer dedans, contrairement à
-Google Drive. Et le partage sait dire **combien de place il reste**.
+Les **vidéos fonctionnent** : on peut avancer dedans. Et le partage
+sait dire **combien de place il reste**.
 
 En revanche, un partage ne sert jamais rien directement : **chaque photo
 et chaque vidéo est lue par le serveur du site, puis transmise au

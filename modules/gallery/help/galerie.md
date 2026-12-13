@@ -1,7 +1,7 @@
 ---
 id: galerie
 title: Regarder et enregistrer les photos
-summary: Les albums de la galerie, la visionneuse et les téléchargements.
+summary: Dans la visionneuse, enregistrez une photo en haute qualité ; en haut d'un album, téléchargez-le en entier dans un fichier ZIP.
 category: Espace membres
 role_min: identified
 question: Où voir les photos du camp ?

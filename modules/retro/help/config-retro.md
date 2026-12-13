@@ -1,7 +1,7 @@
 ---
 id: config-retro
 title: Configurer les rétrospectives
-summary: Qui peut créer et clôturer, les valeurs par défaut, la modération IA.
+summary: Choisissez qui crée et qui clôture les tableaux, leurs valeurs par défaut et, avec le connecteur IA, une modération qui propose de reformuler un mot blessant.
 category: Espace chefs d'U
 role_min: admin
 discovery: 3

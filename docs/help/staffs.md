@@ -1,7 +1,7 @@
 ---
 id: staffs
-title: La page Staffs
-summary: La page Staffs et badges présente l'équipe d'animation de chaque section, avec fonction, formation et coordonnées. Les animateurs y posent badges, texte de présentation et totem de section.
+title: Staffs et badges
+summary: L'équipe d'animation de chaque section, avec fonction, formation et coordonnées. Les animateurs y ajoutent badges, texte de présentation et totem de section.
 category: Espace animateurs
 role_min: intendant
 question: Qui anime quelle section cette année ?
@@ -12,7 +12,7 @@ paths: /chefs/staffs
 related: documents-de-section, membres-par-section
 ---
 
-La page Staffs présente, section par section, l'équipe d'animation de
+La page Staffs et badges présente, section par section, l'équipe d'animation de
 l'année : chaque animateur avec sa fonction, son niveau de formation et
 ses coordonnées. Choisissez une section avec les pastilles en haut de
 page.

@@ -1,9 +1,10 @@
 ---
 id: sos-staff-numero-par-defaut
 title: Le numéro par défaut et les GSM du Staff d'U
-summary: Quand le numéro par défaut choisi n'est plus utilisé, et pourquoi un GSM Desk peut être refusé.
+summary: Les jours sans garde, le numéro SOS sonne chez la personne choisie tant qu'elle est au Staff d'U avec un GSM valide. Sinon, le site passe seul à un autre membre au GSM valide, s'il en reste, et le signale.
 category: Espace chefs d'U
 role_min: admin
+question: Téléphone d'urgence : et si le numéro par défaut quitte le Staff d'U ?
 question: Pourquoi le numéro par défaut choisi n'est-il plus utilisé ?
 question: Pourquoi un membre du Staff d'U n'est-il pas proposé comme numéro par défaut ?
 paths: /admin/sos/reglages
@@ -15,9 +16,11 @@ related: sos-staff-reglages, sos-staff-redirection, points-attention-modules
 Le numéro par défaut que vous avez choisi n'est utilisé que tant que la
 personne fait partie du Staff d'U de l'année, avec un GSM valide. Si elle
 change de fonction, quitte l'unité ou si son GSM n'est plus utilisable,
-le site revient au choix automatique : le ou la responsable du Staff d'U,
-sinon le premier membre du Staff d'U. Il n'attend pas l'échec d'une
-bascule pour le faire.
+le site revient au choix automatique : le ou la responsable du Staff d'U
+s'il ou elle a un GSM valide, sinon le premier membre du Staff d'U qui en
+a un. Si plus personne n'en a, il n'y a plus de numéro par défaut : les
+jours sans garde, la ligne reste où elle est. Il n'attend pas l'échec
+d'une bascule pour le faire.
 
 Un avertissement dans l'onglet **Réglages** et un point d'attention
 disent qui avait été choisi et vers qui la redirection est désormais

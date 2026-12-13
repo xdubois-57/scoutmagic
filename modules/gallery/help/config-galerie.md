@@ -4,6 +4,7 @@ title: Configurer la galerie
 summary: Les quatre onglets de la galerie — albums externes, limites photo et vidéo, et le déplacement d'un album.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Où sont stockées les photos de la galerie ?
 question: Comment déplacer un album vers un autre stockage ?
 question: Comment limiter la taille des photos envoyées ?

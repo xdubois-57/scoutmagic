@@ -1,7 +1,7 @@
 ---
 id: consentement-fiche-sante
 title: Accepter que le site conserve la fiche santé
-summary: La case d'accord de la première saisie, ce qu'elle autorise et comment la retirer.
+summary: Les données de santé ne sont conservées, chiffrées, qu'avec votre accord : sans la case cochée, rien n'est enregistré. « Tout effacer » retire l'accord.
 category: Espace membres
 role_min: identified
 question: Pourquoi le site me demande-t-il d'accepter la conservation de la fiche santé ?
