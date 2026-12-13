@@ -547,6 +547,8 @@ interface Window {
     // whether the page already has a dialog in it.
     ScoutMagicWelcome?: {
         showing: boolean;
+        // Settles once the dialog has decided: true when it opened.
+        opened: Promise<boolean>;
     };
     ScoutMagicNav?: {
         showDesktopMenu?: (menuId: string) => void;

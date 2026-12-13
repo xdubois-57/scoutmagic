@@ -41,7 +41,10 @@
 
     // Set before anything else can return: help-discovery.js reads this
     // to know whether the page already has a dialog in it.
-    window.ScoutMagicWelcome = { showing: false };
+    // `opened` settles once the dialog has decided for good: true when it
+    // opened, false when it did not — help-discovery.js then shows its tips
+    // after all, rather than standing down for a dialog that never came.
+    window.ScoutMagicWelcome = { showing: false, opened: Promise.resolve(false) };
 
     var modal = document.getElementById('welcome-modal');
     if (!modal) {
@@ -205,19 +208,6 @@
             });
         }
 
-        // The asynchronous half of the key test (see the header): no
-        // built-in authenticator, no proposal. With nothing left in the
-        // dialog it closes, and nothing is sent as declined.
-        void registrar.hasPlatformAuthenticator().then(function (available) {
-            if (available || state.passkey !== 'offered') return;
-            state.passkey = 'absent';
-            section.remove();
-            if (!Object.values(state).some(function (s) { return s !== 'absent'; }) && window.bootstrap) {
-                window.bootstrap.Modal.getOrCreateInstance(modal).hide();
-                return;
-            }
-            refreshFooter();
-        });
     }
 
     // --- Notifications push ---------------------------------------------
@@ -291,7 +281,34 @@
         void sendAnswer({ declined: declined }, 2);
     });
 
-    if (window.bootstrap) {
-        window.bootstrap.Modal.getOrCreateInstance(modal).show();
+    /** @returns {boolean} whether the dialog opened */
+    function open() {
+        if (!Object.values(state).some(function (s) { return s !== 'absent'; })) {
+            window.ScoutMagicWelcome.showing = false;
+            return false;
+        }
+        refreshFooter();
+        if (window.bootstrap) {
+            window.bootstrap.Modal.getOrCreateInstance(modal).show();
+        }
+        return true;
+    }
+
+    // The asynchronous half of the key test (see the header), asked BEFORE
+    // the dialog opens: no built-in authenticator, no key proposal. A few
+    // milliseconds, during which `showing` already holds the tips back.
+    // Asking after opening would mean closing a dialog still fading in,
+    // which Bootstrap silently ignores — an empty dialog left on screen.
+    var passkeyBox = passkeySection;
+    if (passkeyBox && passkeys) {
+        window.ScoutMagicWelcome.opened = passkeys.hasPlatformAuthenticator().then(function (available) {
+            if (!available) {
+                state.passkey = 'absent';
+                passkeyBox.remove();
+            }
+            return open();
+        });
+    } else {
+        window.ScoutMagicWelcome.opened = Promise.resolve(open());
     }
 }());

@@ -285,17 +285,30 @@ describe('welcome-dialog.js — « Bienvenue dans votre application ! »', () =>
         await vi.waitFor(() => expect(declined()).toEqual(['push']));
     });
 
-    it('closes itself when the key was its only proposal and the device has no built-in authenticator', async () => {
-        const hide = vi.fn(() => close());
-        window.bootstrap.Modal.getOrCreateInstance = () => ({ show: modalShow, hide });
+    it('never opens when the key was its only proposal and the device has no built-in authenticator', async () => {
         window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = () => Promise.resolve(false);
         renderDialog({ push: false });
         await load();
 
-        await vi.waitFor(() => expect(hide).toHaveBeenCalled());
-        await vi.waitFor(() => expect(declined()).toEqual([]));
+        expect(await window.ScoutMagicWelcome.opened).toBe(false);
+        expect(window.ScoutMagicWelcome.showing).toBe(false);
+        expect(modalShow).not.toHaveBeenCalled();
+        expect(answerCount()).toBe(0);
     });
 
+    it('asks the device before opening, so nothing has to be closed mid-fade', async () => {
+        /** @type {(value: boolean) => void} */
+        let answer = () => {};
+        window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = () => new Promise((resolve) => { answer = resolve; });
+        await load();
+
+        expect(window.ScoutMagicWelcome.showing).toBe(true);
+        expect(modalShow).not.toHaveBeenCalled();
+
+        answer(true);
+        expect(await window.ScoutMagicWelcome.opened).toBe(true);
+        expect(modalShow).toHaveBeenCalled();
+    });
 
     it('registers the key with its name and does not decline it', async () => {
         await load();
@@ -454,17 +467,26 @@ describe('help-discovery.js stands down for the welcome dialog', () => {
      * as read.
      */
     it('shows no tip and consumes nothing while the welcome dialog is opening', async () => {
-        window.ScoutMagicWelcome = { showing: true };
+        window.ScoutMagicWelcome = { showing: true, opened: Promise.resolve(true) };
 
         await import('../../public/assets/js/help-discovery.js');
+        await Promise.resolve();
         document.getElementById('help-discovery-modal').dispatchEvent(new Event('hidden.bs.modal'));
 
         expect(document.querySelector('[data-discovery-position]').textContent).toBe('');
         expect(global.fetch).not.toHaveBeenCalled();
     });
 
+    it('shows its tips after all when the welcome dialog decided not to open', async () => {
+        window.ScoutMagicWelcome = { showing: true, opened: Promise.resolve(false) };
+
+        await import('../../public/assets/js/help-discovery.js');
+
+        await vi.waitFor(() => expect(document.querySelector('[data-discovery-position]').textContent).toBe('1 / 1'));
+    });
+
     it('shows its tips as usual when the welcome dialog is not opening', async () => {
-        window.ScoutMagicWelcome = { showing: false };
+        window.ScoutMagicWelcome = { showing: false, opened: Promise.resolve(false) };
 
         await import('../../public/assets/js/help-discovery.js');
 
