@@ -105,6 +105,18 @@ class ServerConfigScrubberTest extends TestCase
         $this->assertStringNotContainsString('s3cr3t', $out);
     }
 
+    public function testASecretOnAContinuationLineIsMaskedAndTheContinuationKept(): void
+    {
+        $out = $this->scrub(
+            "AuthLDAPBindPassword \\\n    hunter2\nDefine API_TOKEN \\\n    s3cr3t\nOptions -Indexes\n"
+        );
+
+        $this->assertSame(
+            "AuthLDAPBindPassword \\\n    [retiré]\nDefine API_TOKEN \\\n    [retiré]\nOptions -Indexes\n",
+            $out
+        );
+    }
+
     public function testALongRunOfBlanksNeverEmptiesTheFile(): void
     {
         $text = "SetEnv" . str_repeat(' ', 80) . "\nOptions -Indexes\n";

@@ -117,13 +117,15 @@ final class ServerConfigScrubber
     private static function maskSecretDirectives(string $text): string
     {
         $secret = '(?:pass(?:word|wd)|secret|token|api[_-]?key|credential|authorization|cookie|bearer|dsn|salt)';
-        $value = '("(?:[^"\\\\\n]|\\\\.)*"|\'[^\'\n]*\'|[^;\n]*?)(?=[ \t]*(?:;|$))';
+        // A value stops at `;` or at the end of its LOGICAL line: a backslash continues it.
+        $value = '("(?:[^"\\\\\n]|\\\\(?:\r?\n|.))*"|\'[^\'\n]*\'|(?:[^;\n\\\\]|\\\\(?:\r?\n|.))*?)'
+            . '(?=[ \t]*(?:;|$))';
         $named = '/^([ \t]*(?:fastcgi_param|uwsgi_param|scgi_param|proxy_set_header|set|env|Define)'
-            . '[ \t]+\$?[^\s;=]*' . $secret . '[^\s;=]*(?:[ \t]+|=))' . $value . '/mi';
+            . self::SEP . '\$?[^\s;=]*' . $secret . '[^\s;=]*(?:' . self::SEP . '|=))' . $value . '/mi';
         $text = (string) preg_replace($named, '$1' . self::MARKER, $text);
 
         $ownName = '(?:pass(?:word|wd)|secret|token|api[_-]?key|credential|salt)';
-        $byDirective = '/^([ \t]*[A-Za-z_]*' . $ownName . '[A-Za-z_]*[ \t]+)' . $value . '/mi';
+        $byDirective = '/^([ \t]*[A-Za-z_]*' . $ownName . '[A-Za-z_]*' . self::SEP . ')' . $value . '/mi';
 
         return (string) preg_replace($byDirective, '$1' . self::MARKER, $text);
     }
