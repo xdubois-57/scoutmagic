@@ -83,21 +83,19 @@ final class ServerConfigScrubber
         $requireUser = '/^([ \t]*Require' . self::SEP . '(?:not' . self::SEP . ')?user' . self::SEP . ')('
             . self::REST . ')$/mi';
 
-        return (string) preg_replace_callback(
-            $requireUser,
-            static function (array $m) use ($tokens): string {
-                $names = preg_split('/(?:[ \t]|\\\\\r?\n)+/', trim($m[2])) ?: [];
-                $masked = [];
-                foreach ($names as $name) {
-                    if ($name !== '' && $name !== '\\') {
-                        $masked[] = $tokens->token('user', $name);
-                    }
+        $maskNames = static function (array $m) use ($tokens): string {
+            $names = preg_split('/(?:[ \t]|\\\\\r?\n)+/', trim($m[2])) ?: [];
+            $masked = [];
+            foreach ($names as $name) {
+                if ($name !== '' && $name !== '\\') {
+                    $masked[] = $tokens->token('user', $name);
                 }
+            }
 
-                return $m[1] . implode(' ', $masked);
-            },
-            $text
-        );
+            return $m[1] . implode(' ', $masked);
+        };
+
+        return (string) preg_replace_callback($requireUser, $maskNames, $text);
     }
 
     /**
