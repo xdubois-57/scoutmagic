@@ -71,12 +71,9 @@ final class ServerConfigScrubber
             static fn (array $m): string => $m[1] . self::maskAssignments($m[2]),
             $text
         );
-        $text = (string) preg_replace(
-            '/^([ \t]*RequestHeader' . self::SEP . '(?:set|add|append|merge|setifempty|edit\*?)' . self::SEP
-                . '\S+' . self::SEP . ')' . self::REST . '$/mi',
-            '$1' . self::MARKER,
-            $text
-        );
+        $requestHeader = '/^([ \t]*RequestHeader' . self::SEP . '(?:set|add|append|merge|setifempty|edit\*?)'
+            . self::SEP . '\S+' . self::SEP . ')' . self::REST . '$/mi';
+        $text = (string) preg_replace($requestHeader, '$1' . self::MARKER, $text);
         $text = (string) preg_replace(
             '/^([ \t]*Auth(?:DBM)?(?:User|Group)File' . self::SEP . ')' . self::REST . '$/mi',
             '$1' . self::MARKER,
