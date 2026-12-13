@@ -45,6 +45,18 @@ class SettingService
      */
     private ?array $rules = null;
 
+    /**
+     * The declared rule of a `select` whose stored value the new list does
+     * not offer, kept for this process only (issue #1660): what the Réglages
+     * screen needs in order to offer the new choices beside the stored ones,
+     * and what saving one of them needs in order to apply the list. Nothing
+     * is stored for it — every boot re-declares the rule, so a process that
+     * did not see the register() call has nothing to remember.
+     *
+     * @var array<string, array{0: string, 1: array<int, string>}>
+     */
+    private array $pendingSelects = [];
+
     private ?\Core\Journal\JournalService $journalService = null;
 
     public function __construct(private SettingRepository $repository)
@@ -78,9 +90,12 @@ class SettingService
      */
     public function set(string $key, string $value, ?string $moduleId = null): void
     {
-        $this->assertWritable($key, $value, $moduleId);
+        $pending = $this->assertWritable($key, $value, $moduleId);
 
         $this->repository->updateValue($moduleId, $key, $value);
+        if ($pending !== null) {
+            $this->applyPendingSelect($moduleId, $key, $value, $pending);
+        }
         $this->clearCache();
     }
 
@@ -107,13 +122,17 @@ class SettingService
         // failure here is a value a person typed, and refusing it without
         // having touched the database at all is both cheaper and easier
         // to reason about than rolling back.
+        $pendingRules = [];
         foreach ($values as $key => $value) {
-            $this->assertWritable($key, $value, $moduleId);
+            $pendingRules[$key] = $this->assertWritable($key, $value, $moduleId);
         }
 
-        $this->repository->transactionally(function () use ($values, $moduleId): void {
+        $this->repository->transactionally(function () use ($values, $moduleId, $pendingRules): void {
             foreach ($values as $key => $value) {
                 $this->repository->updateValue($moduleId, $key, $value);
+                if ($pendingRules[$key] !== null) {
+                    $this->applyPendingSelect($moduleId, $key, $value, $pendingRules[$key]);
+                }
             }
         });
 
@@ -162,9 +181,12 @@ class SettingService
      * The checks `set()` makes, without the write — so a batch can make
      * all of them before it writes any of it.
      *
+     * @return array<int, string>|null the pending list of a `select` this
+     *         value belongs to (see $pendingSelects): the caller applies it
+     *         together with the write
      * @throws SettingException
      */
-    private function assertWritable(string $key, string $value, ?string $moduleId): void
+    private function assertWritable(string $key, string $value, ?string $moduleId): ?array
     {
         $setting = $this->repository->findByModuleAndKey($moduleId, $key);
         if ($setting === null) {
@@ -174,9 +196,60 @@ class SettingService
         if (!(bool) $setting['editable']) {
             throw new SettingException("Le réglage « {$key} » n'est pas modifiable depuis cette page.");
         }
+
+        // A choice of the list the code now declares: saving it is what
+        // lets the list apply (#1660). Judged first, because a value both
+        // lists offer must apply it too.
+        $pending = $this->pendingSelects[($moduleId ?? '_core_') . '::' . $key] ?? null;
+        if ($pending !== null && in_array($value, $pending[1], true)) {
+            return $pending[1];
+        }
+
         if (!$this->validateValue($value, $setting)) {
             throw new SettingException("La valeur saisie pour le réglage « {$key} » est invalide — vérifiez le "
                 . "format attendu.");
+        }
+
+        return null;
+    }
+
+    /**
+     * Writes the declared list of a `select` whose stored value did not
+     * offer it, now that the value saved is one of its choices (#1660).
+     * Conditional on the value being the one just written, like every rule
+     * write (SettingRepository::updateRule()). Said in the journal, without
+     * the value.
+     *
+     * @param array<int, string> $options
+     */
+    private function applyPendingSelect(?string $moduleId, string $key, string $value, array $options): void
+    {
+        $cacheKey = ($moduleId ?? '_core_') . '::' . $key;
+        $encoded = json_encode($options);
+        $applied = $this->repository->updateRule(
+            $moduleId,
+            $key,
+            'select',
+            $this->pendingSelects[$cacheKey][0] !== '' ? $this->pendingSelects[$cacheKey][0] : null,
+            $encoded !== false ? $encoded : null,
+            $value
+        );
+        unset($this->pendingSelects[$cacheKey]);
+        if (!$applied || $this->journalService === null) {
+            return;
+        }
+
+        try {
+            $this->journalService->log(
+                'core',
+                'setting_rule_applied',
+                'info',
+                'Le réglage « ' . ($moduleId ?? 'core') . '::' . $key . ' » suit désormais sa nouvelle liste '
+                    . 'de choix.',
+                ['setting' => ($moduleId ?? 'core') . '::' . $key]
+            );
+        } catch (\Throwable) {
+            // The setting is saved; the journal is not a reason to refuse it.
         }
     }
 
@@ -427,9 +500,16 @@ class SettingService
 
         if (!$accepted) {
             $this->sayRuleNotApplied($moduleId, $key, $type);
+            // A list replaced by one that shares no choice with the stored
+            // one: the screen offers the new choices beside the old ones,
+            // and saving one applies the list (#1660).
+            if ($type === 'select' && $selectOptions !== null && ($this->rules[$cacheKey][0] ?? '') === 'select') {
+                $this->pendingSelects[$cacheKey] = [(string) $validationRegex, array_values($selectOptions)];
+            }
 
             return;
         }
+        unset($this->pendingSelects[$cacheKey]);
 
         // Conditional on the value still being the one that was checked: an
         // administrator saving in the meantime must not be left with a value
@@ -467,8 +547,8 @@ class SettingService
         $subject = ($moduleId ?? 'core') . '::' . $key;
         $description = 'La valeur enregistrée du réglage « ' . $subject . ' » ne respecte pas sa nouvelle '
             . ($type === 'select'
-                ? 'liste de choix : l\'ancienne liste reste proposée tant que cette valeur n\'est pas l\'un des '
-                    . 'nouveaux choix.'
+                ? 'liste de choix : les nouveaux choix sont proposés dans les Réglages à la suite des anciens, '
+                    . 'et en choisir un applique la nouvelle liste.'
                 : 'règle de saisie : corrigez-la dans les Réglages, la règle s\'appliquera ensuite.');
         try {
             if ($this->journalService->hasEventWithDescription('core', 'setting_rule_not_applied', $description)) {
@@ -515,7 +595,32 @@ class SettingService
      */
     public function getAllGrouped(): array
     {
-        return $this->repository->findAllGrouped();
+        $groups = $this->repository->findAllGrouped();
+        if ($this->pendingSelects === []) {
+            return $groups;
+        }
+
+        // A `select` whose declared list the stored value does not offer
+        // shows the new choices first, then the old ones (#1660).
+        foreach ($groups as &$group) {
+            foreach ($group['settings'] as &$row) {
+                $rowKey = ($row['module_id'] ?? '_core_') . '::' . $row['setting_key'];
+                $pending = $this->pendingSelects[$rowKey] ?? null;
+                if ($pending === null) {
+                    continue;
+                }
+                $stored = json_decode((string) ($row['select_options'] ?? '[]'), true);
+                $merged = array_values(array_unique(array_merge(
+                    $pending[1],
+                    is_array($stored) ? $stored : []
+                )));
+                $row['select_options'] = json_encode($merged);
+            }
+            unset($row);
+        }
+        unset($group);
+
+        return $groups;
     }
 
     /**

@@ -1068,4 +1068,164 @@ class SettingServiceTest extends TestCase
         $this->assertStringContainsString('liste de choix', $line);
         $this->assertStringNotContainsString('corrigez-la dans les Réglages', $line);
     }
+
+    // ---- Issue #1660: a select list replaced with no common choice ----
+
+    /** @return array<string, mixed> the row as the Réglages screen gets it */
+    private function screenRow(SettingService $service, string $key, ?string $moduleId = null): array
+    {
+        foreach ($service->getAllGrouped() as $group) {
+            foreach ($group['settings'] as $row) {
+                if ($row['setting_key'] === $key && ($row['module_id'] ?? null) === $moduleId) {
+                    return $row;
+                }
+            }
+        }
+        $this->fail('setting not listed: ' . $key);
+    }
+
+    private function disjointSelect(?string $moduleId = null): SettingService
+    {
+        $this->service->register('mode', 'a', 'select', 'L', 'D', $moduleId, null, ['a', 'b']);
+        $service = $this->freshService();
+        $service->register('mode', 'c', 'select', 'L', 'D', $moduleId, null, ['c', 'd']);
+
+        return $service;
+    }
+
+    public function testTheScreenOffersTheNewChoicesBesideTheStoredOnesWhenTheListsShareNone(): void
+    {
+        $service = $this->disjointSelect();
+
+        $this->assertSame(
+            ['c', 'd', 'a', 'b'],
+            json_decode((string) $this->screenRow($service, 'mode')['select_options'], true)
+        );
+        $this->assertSame(
+            ['a', 'b'],
+            json_decode((string) $this->ruleOf('mode')['select_options'], true),
+            'nothing is written until somebody chooses'
+        );
+    }
+
+    public function testChoosingANewChoiceAppliesTheNewListAndSaysSoWithoutTheValue(): void
+    {
+        $service = $this->disjointSelect();
+
+        $service->set('mode', 'd');
+
+        $row = $this->ruleOf('mode');
+        $this->assertSame('d', $row['setting_value']);
+        $this->assertSame(['c', 'd'], json_decode((string) $row['select_options'], true));
+        $line = (string) $this->pdo->query(
+            "SELECT description FROM event_log WHERE event_type = 'setting_rule_applied'"
+        )->fetchColumn();
+        $this->assertStringContainsString('mode', $line);
+        $this->assertStringNotContainsString("'d'", $line);
+        $this->assertSame(
+            ['c', 'd'],
+            json_decode((string) $this->screenRow($service, 'mode')['select_options'], true),
+            'the old choices are gone once the list applies'
+        );
+        // Applied: the old list is refused like on a new installation.
+        $this->expectException(SettingException::class);
+        $service->set('mode', 'a');
+    }
+
+    public function testKeepingAnOldChoiceLeavesTheNewListPending(): void
+    {
+        $service = $this->disjointSelect();
+
+        $service->set('mode', 'b');
+
+        $row = $this->ruleOf('mode');
+        $this->assertSame('b', $row['setting_value']);
+        $this->assertSame(['a', 'b'], json_decode((string) $row['select_options'], true));
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'setting_rule_applied'"
+        )->fetchColumn());
+        $this->assertSame(
+            ['c', 'd', 'a', 'b'],
+            json_decode((string) $this->screenRow($service, 'mode')['select_options'], true)
+        );
+    }
+
+    public function testAValueOfNeitherListIsStillRefused(): void
+    {
+        $service = $this->disjointSelect();
+
+        $this->expectException(SettingException::class);
+        $service->set('mode', 'z');
+    }
+
+    public function testSavingSeveralSettingsAppliesThePendingListInTheSameBatch(): void
+    {
+        $service = $this->disjointSelect();
+        $service->register('other', 'x', 'text', 'L', 'D');
+
+        $service->setMany(['mode' => 'c', 'other' => 'y']);
+
+        $this->assertSame(['c', 'd'], json_decode((string) $this->ruleOf('mode')['select_options'], true));
+        $this->assertSame('y', $this->ruleOf('other')['setting_value']);
+    }
+
+    public function testARefusedBatchLeavesThePendingListUntouched(): void
+    {
+        $service = $this->disjointSelect();
+        $service->register('other', '5', 'number', 'L', 'D');
+
+        try {
+            $service->setMany(['mode' => 'c', 'other' => 'cinq']);
+            $this->fail('the batch must be refused');
+        } catch (SettingException) {
+            // expected
+        }
+
+        $this->assertSame('a', $this->ruleOf('mode')['setting_value']);
+        $this->assertSame(['a', 'b'], json_decode((string) $this->ruleOf('mode')['select_options'], true));
+    }
+
+    public function testAModuleSettingFollowsTheSameRule(): void
+    {
+        $service = $this->disjointSelect('mod');
+
+        $this->assertSame(
+            ['c', 'd', 'a', 'b'],
+            json_decode((string) $this->screenRow($service, 'mode', 'mod')['select_options'], true)
+        );
+        $service->set('mode', 'c', 'mod');
+
+        $row = $this->repo->findByModuleAndKey('mod', 'mode');
+        $this->assertSame(['c', 'd'], json_decode((string) $row['select_options'], true));
+    }
+
+    public function testAProcessThatDidNotSeeTheDeclarationOffersNothingExtra(): void
+    {
+        $this->disjointSelect();
+
+        // A process that booted without the register() call (a script): the
+        // list stays as stored, and a new choice is refused as before.
+        $bare = $this->freshService();
+        $this->assertSame(
+            ['a', 'b'],
+            json_decode((string) $this->screenRow($bare, 'mode')['select_options'], true)
+        );
+        $this->expectException(SettingException::class);
+        $bare->set('mode', 'c');
+    }
+
+    public function testTheListAppliesAtTheNextBootOnceTheStoredValueIsOneOfItsChoices(): void
+    {
+        $this->disjointSelect();
+        $this->repo->updateValue(null, 'mode', 'c');
+
+        $next = $this->freshService();
+        $next->register('mode', 'c', 'select', 'L', 'D', null, null, ['c', 'd']);
+
+        $this->assertSame(['c', 'd'], json_decode((string) $this->ruleOf('mode')['select_options'], true));
+        $this->assertSame(
+            ['c', 'd'],
+            json_decode((string) $this->screenRow($next, 'mode')['select_options'], true)
+        );
+    }
 }
