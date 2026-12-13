@@ -18,7 +18,8 @@ appartient à son auteur : seuls lui et le Staff d'Unité le modifient.
 
 Chaque article demande une image, un titre et un résumé d'une phrase —
 c'est lui qui s'affiche dans la liste, sur l'affiche et lors d'un
-partage. Le corps de l'article est le premier bloc du formulaire, un
+partage. S'il en manque, même pour un brouillon, un dialogue liste ce
+qui reste à compléter. Le corps de l'article est le premier bloc du formulaire, un
 bloc de texte riche toujours présent. La visibilité décide qui voit
 l'article : Public, Membres connectés, Animateurs, Chefs d'Unité, ou
 « Lien direct » — l'article n'apparaît alors dans aucune liste et ne se
@@ -27,8 +28,7 @@ partage que par son adresse ou le code QR de l'affiche.
 « Membres connectés » réserve l'article aux animés, à leurs parents et
 aux animateurs, une fois connectés. Il n'est jamais référencé, mais
 reste partageable : un lien posté sur les réseaux sociaux en affiche
-le titre, le résumé et l'image — c'est ce qui rend l'annonce visible
-dans un groupe. Seul le corps reste réservé : choisissez une image et
+le titre, le résumé et l'image. Seul le corps reste réservé : choisissez une image et
 un résumé publiables. « Animateurs » et « Chefs d'Unité » n'affichent
 aucun aperçu.
 
@@ -48,8 +48,9 @@ laquelle classer ces paiements — obligatoire dès qu'un compte est
 choisi — et qui peut consulter les réponses.
 
 > Sur un article Public ou en lien direct, les répondants ne sont pas
-> connectés : impossible de limiter les réponses par personne, et les
-> options « membres liés au compte » sont indisponibles.
+> connectés : la limite de réponses par personne et les options
+> « membres liés au compte » restent grisées ; les toucher explique
+> pourquoi.
 
 ## Diffuser et suivre
 
@@ -67,6 +68,5 @@ reste à écrire, et il part ensuite comme n'importe quel publipostage.
 L'e-mail utilisé est celui avec lequel la personne a répondu, et deux
 réponses venues de la même adresse font deux e-mails.
 
-Ce bouton demande le rôle animateur (la page des réponses, elle,
-s'ouvre dès intendant) et n'apparaît pas si le module Envoi de mails
-est désactivé.
+Ce bouton demande le rôle animateur et n'apparaît pas si le module
+Envoi de mails est désactivé.

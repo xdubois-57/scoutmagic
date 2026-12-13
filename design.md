@@ -673,6 +673,16 @@ helpers; a page-level primary action that happens to call an AI
     « Confirmer » — the label is where the visitor reads what they are
     agreeing to. Focus lands on « Annuler », never on the destructive
     button.
+  - **`window.ScoutMagicConfirm.inform({title, message, content,
+    confirmLabel})`** → `Promise<void>` for why something cannot be done
+    (#1783): one button (« Compris » by default, or what it leads to —
+    « Compléter »), no « Annuler », since there is nothing to decline.
+    It is the answer to an action the page refuses — an option greyed out
+    by another choice, a save the browser's validation stopped — and
+    never a notice shown on load. A control unavailable for a reason the
+    author can change stays greyed out but **reachable**: `aria-disabled`
+    and a class, never `disabled`, which swallows the tap that should get
+    the explanation, and never a `title`, which no phone shows.
 
   A native dialog renders the origin above the message
   (« 127.0.0.1:8000 dit : »), labels its buttons in the browser's language
