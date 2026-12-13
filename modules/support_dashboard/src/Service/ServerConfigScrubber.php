@@ -40,17 +40,17 @@ final class ServerConfigScrubber
     public const MARKER = '[retiré]';
 
     /** An Apache argument: a quoted string or a run of non-blank characters. */
-    private const ARG = '(?:"(?:[^"\\\\]|\\\\(?:\r?\n|.))*"|\'[^\']*\'|\S+)';
+    private const ARG = '(?:"(?:[^"\\\\\n]|\\\\(?:\r?\n|.))*"|\'[^\'\n]*\'|\S+)';
 
     /** Blanks between two arguments, a backslash-newline continuation included. */
-    private const SEP = '(?:[ \t]+|\\\\\r?\n)+';
+    private const SEP = '(?:[ \t]|\\\\\r?\n)+';
 
     /** The rest of a LOGICAL directive: every line that ends in a backslash continues it. */
     private const REST = '(?:[^\n]*\\\\\r?\n)*[^\n]*';
 
     /** One `SetEnvIf` / `BrowserMatch` argument; an assignment's value may be quoted. */
-    private const ASSIGNMENT_ARG = '(?:"(?:[^"\\\\]|\\\\(?:\r?\n|.))*"|\'[^\']*\''
-        . '|[^\s"\'=]*=(?:"(?:[^"\\\\]|\\\\(?:\r?\n|.))*"|\'[^\']*\'|(?:\\\\\r?\n|\S)*)|(?:\\\\\r?\n|\S)+)';
+    private const ASSIGNMENT_ARG = '(?:"(?:[^"\\\\\n]|\\\\(?:\r?\n|.))*"|\'[^\'\n]*\''
+        . '|[^\s"\'=]*=(?:"(?:[^"\\\\\n]|\\\\(?:\r?\n|.))*"|\'[^\'\n]*\'|(?:\\\\\r?\n|\S)*)|(?:\\\\\r?\n|\S)+)';
 
     public static function scrub(string $text, TriageExtractScrubber $tokens): string
     {

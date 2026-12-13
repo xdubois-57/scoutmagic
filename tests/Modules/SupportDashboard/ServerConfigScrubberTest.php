@@ -98,6 +98,20 @@ class ServerConfigScrubberTest extends TestCase
         );
     }
 
+    public function testAnUnbalancedQuoteDoesNotCarryASecretPastItsLine(): void
+    {
+        $out = $this->scrub("SetEnvIf Host \"x API_KEY=s3cr3t\n# note \" VERSION=1.2 kept\n");
+
+        $this->assertStringNotContainsString('s3cr3t', $out);
+    }
+
+    public function testALongRunOfBlanksNeverEmptiesTheFile(): void
+    {
+        $text = "SetEnv" . str_repeat(' ', 80) . "\nOptions -Indexes\n";
+
+        $this->assertSame($text, $this->scrub($text));
+    }
+
     public function testARequestHeaderValueIsMaskedButAResponseHeaderIsNot(): void
     {
         $out = $this->scrub(
