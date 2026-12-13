@@ -36,6 +36,28 @@ class EmailRepository
     }
 
     /**
+     * The email, read under a lock on its row (issue #1684): a second
+     * caller asking for the same lock waits until the first transaction
+     * ends, and then reads what it left. The one place a « Renvoyer » and
+     * the flip from 'sending' to 'sent' meet — both take it first, so one
+     * decides entirely before the other reads, instead of each acting on a
+     * state the other is changing.
+     *
+     * Only meaningful inside a transaction ({@see atomically()}); outside
+     * one the lock is released as soon as the statement ends. SQLite, which
+     * the other tests run on, has no such clause: it reads the row and
+     * serialises writers on its own.
+     */
+    public function findByIdForUpdate(int $id): ?Email
+    {
+        $lock = $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+        $stmt = $this->pdo->prepare('SELECT * FROM mass_mail_emails WHERE id = ?' . $lock);
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        return $row !== false ? $this->hydrate($row) : null;
+    }
+
+    /**
      * @param int[] $scoutYearIds At least one.
      */
     public function create(
