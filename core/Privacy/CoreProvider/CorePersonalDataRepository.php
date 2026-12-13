@@ -784,13 +784,14 @@ class CorePersonalDataRepository
         $settledSteps = [];
         foreach (
             $this->select(
-                'SELECT user_account_id, step FROM getting_started_settled_steps
+                'SELECT user_account_id, step, settled_at FROM getting_started_settled_steps
                  WHERE user_account_id IN (%s) ORDER BY step',
                 $accountIds
             ) as $settled
         ) {
             $settledSteps[(int) $settled['user_account_id']][] =
-                GettingStartedStep::tryFrom((string) $settled['step'])?->label() ?? (string) $settled['step'];
+                (GettingStartedStep::tryFrom((string) $settled['step'])?->label() ?? (string) $settled['step'])
+                . ' (le ' . (string) $settled['settled_at'] . ')';
         }
 
         return array_map(fn(array $row): array => [

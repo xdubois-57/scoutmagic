@@ -408,10 +408,12 @@ final class CorePersonalDataOnMysqlTest extends TestCase
                     passkey_invitation_dismissed_at = '2026-11-03 08:01:00',
                     getting_started_hidden_at = '2026-11-04 09:00:00' WHERE id = ?"
         )->execute([$account]);
-        $settle = $this->pdo->prepare('INSERT INTO getting_started_settled_steps (user_account_id, step) VALUES (?, ?)');
-        $settle->execute([$account, 'family_email']);
-        $settle->execute([$account, 'calendar']);
-        $settle->execute([$other, 'calendar']);
+        $settle = $this->pdo->prepare(
+            'INSERT INTO getting_started_settled_steps (user_account_id, step, settled_at) VALUES (?, ?, ?)'
+        );
+        $settle->execute([$account, 'family_email', '2026-11-05 10:00:00']);
+        $settle->execute([$account, 'calendar', '2026-11-06 11:00:00']);
+        $settle->execute([$other, 'calendar', '2026-11-07 12:00:00']);
 
         $export = $this->provider()->export(new PrivacySubject([], [$account], ['parent@example.org']));
         $record = [];
@@ -425,7 +427,7 @@ final class CorePersonalDataOnMysqlTest extends TestCase
         $this->assertSame('2026-11-03 08:01:00', $record['Clé numérique refusée dans la fenêtre de bienvenue le']);
         $this->assertSame('2026-11-04 09:00:00', $record['Carte « Bien démarrer » masquée le']);
         $this->assertSame(
-            'Abonner mon calendrier, Ajouter une adresse e-mail familiale',
+            'Abonner mon calendrier (le 2026-11-06 11:00:00), Ajouter une adresse e-mail familiale (le 2026-11-05 10:00:00)',
             $record['Étapes « Bien démarrer » marquées']
         );
     }
