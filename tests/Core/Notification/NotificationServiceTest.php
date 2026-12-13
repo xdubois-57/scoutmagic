@@ -313,6 +313,92 @@ class NotificationServiceTest extends TestCase
         $this->assertSame('Notification envoyée à 5 compte(s)', $description);
     }
 
+    /** Accounts, not rows: a parent notified for three children is one account. */
+    public function testThreeMembersOfOneAccountCountAsOneAccount(): void
+    {
+        $members = [];
+        foreach (['M1', 'M2', 'M3'] as $deskId) {
+            $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('{$deskId}')");
+            $members[] = (int) $this->pdo->lastInsertId();
+        }
+        $parent = $this->createUserAccount();
+
+        $this->service->dispatch(self::TEST_TYPE, array_map(
+            static fn (int $memberId): array => ['userAccountId' => $parent, 'memberId' => $memberId],
+            $members
+        ), ['title' => 'Titre', 'body' => 'Corps']);
+
+        $this->assertCount(3, $this->notificationRepository->findByUserAccountId($parent));
+        $this->assertSame(
+            [['type_id' => self::TEST_TYPE, 'recipients' => 1]],
+            $this->journalContexts('notification_sent')
+        );
+    }
+
+    /**
+     * A recipient that throws half-way does not erase the line of the rows
+     * already written — nothing rolls them back — and the caller still
+     * sees the failure.
+     */
+    public function testASendThatFailsHalfWayStillJournalsTheAccountsAlreadyReached(): void
+    {
+        $first = $this->createUserAccount();
+        $second = $this->createUserAccount();
+        $repository = new class ($this->pdo, $this->encryption) extends NotificationRepository {
+            private int $calls = 0;
+
+            public function create(
+                int $userAccountId,
+                ?int $memberId,
+                string $typeId,
+                string $title,
+                string $body,
+                ?string $url = null,
+                bool $shownInCentre = true
+            ): int {
+                if (++$this->calls === 2) {
+                    throw new \PDOException('SQLSTATE[23000]: the member is gone');
+                }
+
+                return parent::create($userAccountId, $memberId, $typeId, $title, $body, $url, $shownInCentre);
+            }
+        };
+        $service = new NotificationService(
+            $repository,
+            $this->subscriptionRepository,
+            $this->preferenceRepository,
+            $this->webPush,
+            $this->settingService,
+            new JournalService(new JournalRepository($this->pdo)),
+            new SchedulerService($this->schedulerRepository),
+            $this->userAccountRepository
+        );
+        $service->registerModuleTypes('test_module', [[
+            'id' => self::TEST_TYPE,
+            'label' => 'Chose arrivée',
+            'description' => 'desc',
+            'group' => 'Test',
+            'role_min' => 'identified',
+            'channels' => ['in_app' => 'default_on', 'push' => 'default_on', 'email' => 'default_off'],
+        ]]);
+
+        try {
+            $service->dispatch(self::TEST_TYPE, [
+                ['userAccountId' => $first, 'memberId' => null],
+                ['userAccountId' => $second, 'memberId' => null],
+            ], ['title' => 'Titre', 'body' => 'Corps']);
+            $this->fail('A row the database refuses must reach the caller.');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('the member is gone', $e->getMessage());
+        }
+
+        $this->assertCount(1, $this->notificationRepository->findByUserAccountId($first));
+        $this->assertSame(
+            [['type_id' => self::TEST_TYPE, 'recipients' => 1]],
+            $this->journalContexts('notification_sent')
+        );
+    }
+
     /** A send every recipient was filtered out of reached nobody, and says nothing. */
     public function testADispatchThatReachedNobodyWritesNoJournalLine(): void
     {

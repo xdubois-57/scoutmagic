@@ -323,7 +323,7 @@ class SchedulerRunner
 
             // Only a task someone asked for says it finished (issue #1451).
             // A recurring chain's run is routine: Configuration > Actions
-            // planifiées lists each finished row with its time, and a line
+            // planifiées shows each row's status and planned time, and a line
             // per run made the journal some 700 lines a day of « terminée »
             // on an idle installation, burying the one a reader came for.
             // A failure is journaled above whoever scheduled the task.
