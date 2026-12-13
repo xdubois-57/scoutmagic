@@ -17,17 +17,19 @@
     — ce que le site efface après la durée de conservation, et la confirmation de la première exécution.
 </p>
 
-{# The state of the one document in force (IT-07): no modes any more. #}
+{# The state of the one document in force (IT-07): no modes any more. It
+   says which text /rgpd publishes; the document itself is shown once, in
+   the box below (issue #1756). #}
 <div class="card mb-4" id="rgpd-policy-state">
     <div class="card-body">
         <h2 class="h6 mb-3">Politique publiée</h2>
         {% if unit_text %}
             <p class="mb-2"><span class="badge text-bg-primary">Texte de l'unité</span></p>
             <p class="mb-3">
-                La page publique affiche le texte que l'unité a enregistré. Le site ne le met plus à jour : quand un module est activé ou un prestataire ajouté, un point d'attention vous invite à le relire.
+                La page publique affiche le texte que l'unité a publié. Le site ne le met plus à jour : quand un module est activé ou un prestataire ajouté, un point d'attention vous invite à le relire.
             </p>
             <form method="post" action="/config/rgpd/reset"
-                  data-confirm="Supprimer le texte de l'unité et publier à sa place la notice remplie par le site ? Copiez-le d'abord si vous voulez pouvoir y revenir."
+                  data-confirm="Supprimer le texte de l'unité et publier à sa place, tout de suite, la notice remplie par le site ? Copiez-le d'abord si vous voulez pouvoir y revenir. Un brouillon en cours n'est pas touché."
                   data-confirm-label="Réinitialiser">
                 {{ csrf_field()|raw }}
                 <button type="submit" class="btn btn-outline-danger btn-sm" id="reset-btn">
@@ -35,10 +37,11 @@
                 </button>
             </form>
             {# The living notice, read-only: what a review compares the unit's
-               text with. Rendered here only; nothing publishes it. #}
+               text with. Folded, so the page does not show a second whole
+               document by default; nothing publishes it. #}
             {% if notice_content %}
             <details class="mt-3" id="rgpd-notice-preview">
-                <summary>Voir la notice remplie par le site (non publiée)</summary>
+                <summary>Comparer avec la notice remplie par le site (non publiée)</summary>
                 <p class="small text-body-secondary mt-2 mb-2">
                     Ce que le site publierait aujourd'hui à la place de votre texte. Lecture seule : rien n'est modifié.
                 </p>
@@ -50,7 +53,7 @@
         {% else %}
             <p class="mb-2"><span class="badge text-bg-success">Notice remplie par le site</span></p>
             <p class="mb-0">
-                La page publique affiche la notice que le site remplit lui-même : modules actifs, prestataires réellement configurés, durées de conservation en vigueur. Elle se met à jour toute seule. Dès que vous la modifiez, elle devient le texte de l'unité et cesse de suivre le site.
+                La page publique affiche la notice que le site remplit lui-même : modules actifs, prestataires réellement configurés, durées de conservation en vigueur. Elle se met à jour toute seule. Dès que vous publiez un texte modifié, il devient le texte de l'unité et cesse de suivre le site.
             </p>
         {% endif %}
     </div>
@@ -60,9 +63,9 @@
 <output class="alert alert-info d-block" id="rgpd-review">
     <i class="bi bi-info-circle-fill me-2"></i>
     {% if review_reason == 'facts_changed' %}
-        <strong>Les faits ont changé depuis l'enregistrement de votre texte.</strong> Un module, un prestataire ou une durée de conservation n'est plus ce qu'il était. Le site ne modifie jamais votre texte : relisez-le face à la notice remplie par le site (« Voir la notice remplie par le site », plus haut), corrigez-le avec « Modifier » si besoin.
+        <strong>Les faits ont changé depuis la publication de votre texte.</strong> Un module, un prestataire ou une durée de conservation n'est plus ce qu'il était. Le site ne modifie jamais votre texte : relisez-le face à la notice remplie par le site (« Comparer avec la notice remplie par le site », plus haut), corrigez-le avec « Modifier » puis « Publier » si besoin.
     {% else %}
-        <strong>Le site ne sait pas sur quels faits votre texte repose.</strong> Il a été enregistré sans que le site ait pu les noter — avant la nouvelle notice, ou un jour où un module ne répondait pas : relisez-le face à la notice remplie par le site (« Voir la notice remplie par le site », plus haut), corrigez-le avec « Modifier » si besoin.
+        <strong>Le site ne sait pas sur quels faits votre texte repose.</strong> Il a été publié sans que le site ait pu les noter — avant la nouvelle notice, ou un jour où un module ne répondait pas : relisez-le face à la notice remplie par le site (« Comparer avec la notice remplie par le site », plus haut), corrigez-le avec « Modifier » puis « Publier » si besoin.
     {% endif %}
     <form method="post" action="/config/rgpd/review" class="mt-2">
         {{ csrf_field()|raw }}
@@ -70,65 +73,6 @@
     </form>
 </output>
 {% endif %}
-
-<div class="row g-4 mb-4">
-    <div class="{{ draft ? 'col-lg-6' : 'col-12' }}">
-        <div class="card h-100">
-            <div class="card-body">
-                <div class="d-flex justify-content-between align-items-center mb-3">
-                    <h2 class="h6 mb-0">Texte publié</h2>
-                    <button type="button" class="btn btn-sm btn-outline-primary rich-text-field-edit-btn" id="edit-content-btn"
-                            data-key="privacy.policy_text" data-save-url="/config/rgpd/save" title="Modifier">
-                        <i class="bi bi-pencil"></i> Modifier
-                    </button>
-                </div>
-                <div class="rich-text-field-preview rich-text border rounded p-3" id="rgpd-current-text" data-key="privacy.policy_text" style="min-height: 200px;">
-                    {{ current_content|raw }}
-                </div>
-            </div>
-        </div>
-    </div>
-    {% if draft %}
-    {# The AI draft, beside the text in force: nothing is published before
-       « Enregistrer », and the token names this very draft so a newer one
-       can never be saved in its place. Sanitised server-side before it was
-       stored (Core\View\RgpdGenerationRunner). #}
-    <div class="col-lg-6">
-        <div class="card h-100 border-primary" id="rgpd-draft">
-            <div class="card-body">
-                <h2 class="h6 mb-1">Brouillon proposé par l'IA</h2>
-                <p class="small text-body-secondary mb-3">Pas encore publié — {{ draft.words }} mots.</p>
-                {% if draft.words > draft_word_ceiling %}
-                <output class="alert alert-warning small d-block">
-                    <i class="bi bi-exclamation-triangle-fill me-1"></i>
-                    Ce brouillon compte {{ draft.words }} mots, au-delà des {{ draft_word_ceiling|number_format(0, ',', ' ') }} que la notice ne dépasse jamais. Une politique trop longue n'est pas lue : raccourcissez-la, ou demandez un nouveau brouillon plus court.
-                </output>
-                {% endif %}
-                <div class="rich-text border rounded p-3 mb-3">
-                    {{ draft.content|raw }}
-                </div>
-                <p class="small">
-                    « Enregistrer » publie ce brouillon à la place du texte actuel. Il devient alors le texte de l'unité : il cesse d'être rempli par le site, et vous pourrez le modifier comme tout texte.
-                </p>
-                <div class="d-flex flex-wrap gap-2">
-                    <form method="post" action="/config/rgpd/draft/save"
-                          data-confirm="Publier ce brouillon comme politique de protection des données de l'unité ?"
-                          data-confirm-label="Enregistrer" data-confirm-variant="primary">
-                        {{ csrf_field()|raw }}
-                        <input type="hidden" name="draft_token" value="{{ draft.token }}">
-                        <button type="submit" class="btn btn-primary">Enregistrer</button>
-                    </form>
-                    <form method="post" action="/config/rgpd/draft/discard">
-                        {{ csrf_field()|raw }}
-                        <input type="hidden" name="draft_token" value="{{ draft.token }}">
-                        <button type="submit" class="btn btn-outline-secondary">Abandonner le brouillon</button>
-                    </form>
-                </div>
-            </div>
-        </div>
-    </div>
-    {% endif %}
-</div>
 
 {# `data-generation-running` is read once by rgpd-config.js on load. Server
    state and not a fetch: the run outlives the request that asked for it,
@@ -140,7 +84,7 @@
         <h2 class="h6 mb-3">Personnaliser avec l'IA</h2>
         {% if llm_available %}
         <p class="text-body-secondary">
-            L'IA part de la notice remplie par le site, des faits qu'il déclare et de vos instructions (ton, ajouts, précisions). Elle propose un brouillon, affiché à côté du texte publié : rien n'est publié avant « Enregistrer ». Vos instructions ne peuvent pas retirer une mention obligatoire.
+            L'IA part de la notice remplie par le site, des faits qu'il déclare et de vos instructions (ton, ajouts, précisions). Elle propose un brouillon, affiché dans la boîte « Politique RGPD » plus bas : rien n'est publié avant « Publier ». Si un brouillon existe déjà, le site vous demande d'abord si vous voulez le remplacer. Vos instructions ne peuvent pas retirer une mention obligatoire.
         </p>
         <label class="form-label" for="ai-prompt">Vos instructions</label>
         <textarea class="form-control" id="ai-prompt" rows="5" placeholder="Nous utilisons aussi un groupe Facebook réservé aux parents, sur lequel l'unité publie parfois des photos. Les fiches médicales sont collectées sur papier et utilisées uniquement pendant le camp.">{%- if prompt -%}{{ prompt }}{%- endif -%}</textarea>
@@ -172,6 +116,76 @@
         </form>
     </div>
 </div>
+
+{# THE document, once (issue #1756): the draft when there is one, the text
+   in force otherwise — never both side by side. Its actions sit above it,
+   not under a text that can run to a dozen screens. The draft is sanitised
+   before it is stored (Core\Privacy\PrivacyPolicyDraftService), and its
+   token names this very draft: « Publier », « Abandonner » and the
+   editor's « Enregistrer » act on it or on nothing. #}
+<section class="card mb-4{{ draft ? ' border-primary' : '' }}" id="rgpd-document"
+         data-draft-token="{{ draft ? draft.token : '' }}" aria-labelledby="rgpd-document-title">
+    <div class="card-body">
+        <h2 class="h6 mb-2" id="rgpd-document-title">Politique RGPD</h2>
+        {% if draft %}
+            <p class="mb-2" id="rgpd-document-status">
+                <span class="badge text-bg-warning">Brouillon non publié</span>
+                <span class="small text-body-secondary ms-1">
+                    {%- if draft.origin == 'ai' %}proposé par l'IA
+                    {%- elseif draft.origin == 'ai_edited' %}proposé par l'IA, puis modifié à la main
+                    {%- else %}modifié à la main{% endif %} — {{ draft.words }} mots
+                </span>
+            </p>
+            <p class="small mb-2">
+                La politique publique reste inchangée tant que ce brouillon n'est pas publié.
+                <a href="/rgpd" target="_blank" rel="noopener">Consulter la politique publiée</a>
+            </p>
+            {% if draft.words > draft_word_ceiling %}
+            <output class="alert alert-warning small d-block mb-2">
+                <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                Ce brouillon compte {{ draft.words }} mots, au-delà des {{ draft_word_ceiling|number_format(0, ',', ' ') }} que la notice ne dépasse jamais. Une politique trop longue n'est pas lue : raccourcissez-la, ou demandez un nouveau brouillon plus court.
+            </output>
+            {% endif %}
+        {% else %}
+            <p class="mb-2" id="rgpd-document-status">
+                <span class="badge text-bg-success">Texte publié</span>
+                <span class="small text-body-secondary ms-1">« Modifier » prépare un brouillon : rien n'est publié avant « Publier ».</span>
+            </p>
+        {% endif %}
+
+        <div class="d-flex flex-wrap gap-2 mb-3" id="rgpd-document-actions">
+            {% if draft %}
+            <form method="post" action="/config/rgpd/draft/publish"
+                  data-confirm="Publier ce brouillon ? Il remplace la politique de protection des données affichée sur la page publique, et devient le texte de l'unité."
+                  data-confirm-label="Publier" data-confirm-variant="primary">
+                {{ csrf_field()|raw }}
+                <input type="hidden" name="draft_token" value="{{ draft.token }}">
+                <button type="submit" class="btn btn-primary" id="publish-draft-btn">
+                    <i class="bi bi-send-check"></i> Publier
+                </button>
+            </form>
+            {% endif %}
+            <button type="button" class="btn btn-outline-primary" id="edit-content-btn" data-key="privacy.policy_text">
+                <i class="bi bi-pencil"></i> Modifier
+            </button>
+            {% if draft %}
+            <form method="post" action="/config/rgpd/draft/discard"
+                  data-confirm="Abandonner ce brouillon ? Ses modifications sont perdues ; la politique publiée ne change pas."
+                  data-confirm-label="Abandonner">
+                {{ csrf_field()|raw }}
+                <input type="hidden" name="draft_token" value="{{ draft.token }}">
+                <button type="submit" class="btn btn-outline-danger" id="discard-draft-btn">
+                    <i class="bi bi-trash"></i> Abandonner
+                </button>
+            </form>
+            {% endif %}
+        </div>
+
+        <div class="rich-text-field-preview rich-text border rounded p-3" id="rgpd-current-text" data-key="privacy.policy_text" style="min-height: 200px;">
+            {{ (draft ? draft.content : current_content)|raw }}
+        </div>
+    </div>
+</section>
 
 {% include 'partials/rich_text_editor.html.twig' %}
 {% endblock %}
