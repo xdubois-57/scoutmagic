@@ -10,6 +10,9 @@ use Core\Config\SettingService;
 use Core\Database\Connection;
 use Core\Import\MemberYearRepository;
 use Core\Member\DepartureRepository;
+use Core\Member\Duplicate\MergeRowRepository;
+use Modules\Registration\Repository\PassageNoteRepository;
+use Modules\Registration\Service\RegistrationMergeListener;
 use Core\Member\DepartureService;
 use Core\Member\MemberService;
 use Core\Security\EncryptionService;
@@ -326,6 +329,78 @@ class ReenrollmentDepartureServiceTest extends TestCase
     }
 
     // ── helpers ───────────────────────────────────────────────────────
+
+    /**
+     * Issue #1574: two identities answered the same campaign, only the one
+     * that held a row for the public year could tick the box. After the
+     * merge the answer kept is the other one — and the family's next answer
+     * must still move the box, as it would have before the merge.
+     */
+    public function testTheAnswerKeptByAMergeStillMovesTheBoxTheOtherOneTicked(): void
+    {
+        // The identity with a row ticks the box through its own answer.
+        $this->answer('leaving');
+        $this->answeredAt($this->memberId, '2027-05-01 10:00:00');
+        // The other identity has no row for the public year: its answer, given
+        // later, reaches no box and keeps no applied value.
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('KEPT_" . uniqid() . "')");
+        $kept = (int) $this->pdo->lastInsertId();
+        $this->answer('reenrolled', null, $kept);
+        $this->answeredAt($kept, '2027-06-01 10:00:00');
+        $this->assertTrue($this->departureService->getStatus($this->memberYearId)?->leaving);
+
+        // Core repoints the absorbed identity's years, then the module's rows follow.
+        $this->pdo->exec("UPDATE member_years SET member_id = {$kept} WHERE member_id = {$this->memberId}");
+        (new RegistrationMergeListener(
+            new MergeRowRepository($this->pdo),
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo)),
+            new PassageNoteRepository($this->pdo, $this->encryption),
+            $this->repository
+        ))->onMembersMerged($kept, $this->memberId);
+
+        $this->answer('reenrolled', null, $kept);
+
+        $this->assertFalse(
+            $this->departureService->getStatus($this->memberYearId)?->leaving,
+            'the box was ticked by the automation, so the family may untick it after the merge'
+        );
+    }
+
+    /**
+     * The other half: a staff decision made on that box before the merge
+     * is still a staff decision after it.
+     */
+    public function testAStaffDecisionOnTheBoxSurvivesTheMergeToo(): void
+    {
+        $this->answer('leaving');
+        $this->departureService->unmarkLeaving($this->memberYearId);
+        $this->answeredAt($this->memberId, '2027-05-01 10:00:00');
+        $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('KEPT_" . uniqid() . "')");
+        $kept = (int) $this->pdo->lastInsertId();
+        $this->answer('leaving', null, $kept);
+        $this->answeredAt($kept, '2027-06-01 10:00:00');
+
+        $this->pdo->exec("UPDATE member_years SET member_id = {$kept} WHERE member_id = {$this->memberId}");
+        (new RegistrationMergeListener(
+            new MergeRowRepository($this->pdo),
+            new \Core\Journal\JournalService(new \Core\Journal\JournalRepository($this->pdo)),
+            new PassageNoteRepository($this->pdo, $this->encryption),
+            $this->repository
+        ))->onMembersMerged($kept, $this->memberId);
+
+        $this->answer('leaving', null, $kept);
+
+        $this->assertFalse(
+            $this->departureService->getStatus($this->memberYearId)?->leaving,
+            'the chief unticked it: no answer, merged or not, ticks it back'
+        );
+    }
+
+    private function answeredAt(int $memberId, string $at): void
+    {
+        $this->pdo->prepare('UPDATE registration_reenrollments SET answered_at = ? WHERE member_id = ?')
+            ->execute([$at, $memberId]);
+    }
 
     private function answer(string $decision, ?string $comment = null, ?int $memberId = null): void
     {

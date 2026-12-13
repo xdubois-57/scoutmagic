@@ -7067,7 +7067,8 @@ if ($isEnabled('registration')) {
     $registerMemberMergeListener(new \Modules\Registration\Service\RegistrationMergeListener(
         new \Core\Member\Duplicate\MergeRowRepository($pdo),
         $journalService,
-        new \Modules\Registration\Repository\PassageNoteRepository($pdo, $encryptionService)
+        new \Modules\Registration\Repository\PassageNoteRepository($pdo, $encryptionService),
+        new \Modules\Registration\Repository\ReenrollmentRepository($pdo, $encryptionService)
     ));
     $householdRegistrationCountForOthers = new \Modules\Registration\Service\HouseholdRegistrationCountService(
         new \Modules\Registration\Repository\RegistrationRequestRepository(

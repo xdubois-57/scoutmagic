@@ -195,6 +195,60 @@ class ReenrollmentRepository
     }
 
     /**
+     * Before a merge keeps one of two answers to the same campaign, give the
+     * one that never touched a box the value of the one that did (#1574).
+     *
+     * `applied_leaving` is what the automation last put in the child's
+     * `member_years.leaving` box for the PUBLIC year. Only an identity that
+     * held a row for that year could ever write it: the other identity's
+     * answer reads `NULL`, which `ReenrollmentDepartureService::apply()`
+     * takes as « false ». Merged, the surviving box is the one the first
+     * answer wrote to, so if the `NULL` answer is the one kept, a ticked box
+     * (the automation's own, or the staff's) reads as a staff decision
+     * against `false` and no later answer ever moves it again.
+     *
+     * Carrying the value over, rather than recomputing it from the box,
+     * keeps a real staff decision a decision: it stays a difference between
+     * the stored value and the box, exactly as before the merge.
+     *
+     * When both answers hold a value, or neither does, nothing is touched:
+     * the rule of the answer kept stands, as it always did.
+     *
+     * Called before the merge deletes the loser of each pair.
+     *
+     * @return int how many answers received a value
+     */
+    public function shareAppliedLeaving(int $keptMemberId, int $duplicateMemberId): int
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT k.id AS kept_id, k.applied_leaving AS kept_applied,
+                    d.id AS duplicate_id, d.applied_leaving AS duplicate_applied
+             FROM registration_reenrollments k
+             JOIN registration_reenrollments d ON d.scout_year_id = k.scout_year_id
+             WHERE k.member_id = ? AND d.member_id = ?'
+        );
+        $stmt->execute([$keptMemberId, $duplicateMemberId]);
+
+        $update = $this->pdo->prepare(
+            'UPDATE registration_reenrollments SET applied_leaving = ? WHERE id = ? AND applied_leaving IS NULL'
+        );
+        $given = 0;
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $pair) {
+            $keptValue = $pair['kept_applied'];
+            $duplicateValue = $pair['duplicate_applied'];
+            if ($keptValue === null && $duplicateValue !== null) {
+                $update->execute([(int) $duplicateValue, (int) $pair['kept_id']]);
+                $given += $update->rowCount();
+            } elseif ($duplicateValue === null && $keptValue !== null) {
+                $update->execute([(int) $keptValue, (int) $pair['duplicate_id']]);
+                $given += $update->rowCount();
+            }
+        }
+
+        return $given;
+    }
+
+    /**
      * A chief picking which of several candidates a typed name meant
      * (roadmap IT-17).
      *
