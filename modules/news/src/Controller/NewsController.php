@@ -1332,6 +1332,13 @@ class NewsController extends AbstractController
         // what they wrote and hide the mistake (issue #738).
         $context['digest_email_value'] = (string) $request->getBody('form_digest_email', '');
         $context['submit_error'] = $error;
+        // A file chosen for the cover does not survive the round trip: no
+        // browser fills a file input back in. The editor says so beside
+        // the picture (issue #1783), rather than letting the author
+        // believe the image is still there and post the form without it.
+        $uploadedImage = $request->getFile('image');
+        $context['image_reselect'] = is_array($uploadedImage)
+            && ((string) ($uploadedImage['name'] ?? '') !== '' || !empty($uploadedImage['tmp_name']));
 
         // Preserve the field list the author had just built (module
         // usability review) — without this, a validation error on an

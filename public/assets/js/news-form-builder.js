@@ -449,6 +449,7 @@
     }
 
     var featuredImageInput = /** @type {HTMLInputElement} */ (document.getElementById('image'));
+    var FEATURED_IMAGE_PENDING = 'l\'image est encore en cours de préparation, patientez un instant puis réessayez';
     var featuredImagePreview = /** @type {HTMLImageElement} */ (document.getElementById('news-image-preview'));
     var featuredImagePlaceholder = document.getElementById('news-image-placeholder');
     var featuredImageLabel = document.getElementById('news-image-label');
@@ -465,6 +466,10 @@
      */
     function refuseFeaturedImage(message) {
         window.ScoutMagicToast.show(message, { variant: 'error' });
+        // What a save refused for a missing cover says about it (issue
+        // #1783, news-editor-validation.js): not just « missing », but
+        // the image that was chosen and refused.
+        featuredImageInput.dataset.refusal = message;
         if (featuredImageError) {
             featuredImageError.textContent = message;
             featuredImageError.hidden = false;
@@ -476,6 +481,7 @@
         } else {
             featuredImageInput.value = '';
         }
+        settleFeaturedImage();
     }
 
     if (featuredImageInput) {
@@ -489,6 +495,11 @@
             }
 
             var choice = ++featuredImageChoice;
+            // Until it is ready, the file in the input is the original, not
+            // what is meant to be sent: a save now is refused, and says
+            // why (issue #1783) — rather than posting a file the server
+            // may reject as too large.
+            featuredImageInput.setCustomValidity(FEATURED_IMAGE_PENDING);
 
             processFeaturedImage(file, FEATURED_IMAGE_MAX_DIMENSION, function (blob) {
                 if (choice !== featuredImageChoice) {
@@ -505,6 +516,7 @@
                     featuredImageError.hidden = true;
                     featuredImageError.textContent = '';
                 }
+                delete featuredImageInput.dataset.refusal;
 
                 // Named after the bytes it holds: the type the canvas
                 // actually produced, which is not always the one asked for.
@@ -520,8 +532,22 @@
                     if (featuredImagePlaceholder) featuredImagePlaceholder.classList.add('d-none');
                     if (featuredImageLabel) featuredImageLabel.classList.add('d-none');
                 }
+                settleFeaturedImage();
             });
         });
+    }
+
+    /**
+     * The image is no longer being prepared: lifts the « en cours »
+     * refusal, and tells whoever watches the field (the save summary of
+     * news-editor-validation.js) that its state may have changed — the
+     * input's own `change` event fired long before.
+     *
+     * @returns {void}
+     */
+    function settleFeaturedImage() {
+        featuredImageInput.setCustomValidity('');
+        featuredImageInput.dispatchEvent(new Event('news:image-settled'));
     }
 
     // Everything the editor's Visibilité control decides, as a pure

@@ -1490,3 +1490,16 @@ html:not(.photo-tile-ready) .photo-tile-add,
     opacity: .65;
     cursor: not-allowed;
 }
+
+/* The news editor's cover picture, standing for its visually hidden file
+   input (issue #1783, news-editor-validation.js): outlined when a refused
+   save points at it, and when the keyboard reaches the input. */
+.news-invalid-target,
+div:has(> #image:focus-visible) .editable-image {
+    outline: 2px solid var(--bs-danger);
+    outline-offset: 2px;
+    border-radius: var(--bs-border-radius);
+}
+div:has(> #image:focus-visible) .editable-image:not(.news-invalid-target) {
+    outline-color: var(--bs-primary);
+}

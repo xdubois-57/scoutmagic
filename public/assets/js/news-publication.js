@@ -81,6 +81,12 @@
             button.addEventListener('click', function () {
                 const confirm = /** @type {any} */ (window).ScoutMagicConfirm;
                 if (!confirm) return;
+                // A date and a time are not worth asking for an article
+                // that cannot be saved: the editor's own check runs first,
+                // and its summary (news-editor-validation.js) says what is
+                // missing — rather than a second dialog after this one
+                // (issue #1783).
+                if (!form.checkValidity()) return;
 
                 confirm.form({
                     title: 'Programmer la publication',

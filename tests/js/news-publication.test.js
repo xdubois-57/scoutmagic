@@ -104,6 +104,25 @@ describe('news-publication.js: « Programmer… »', () => {
         expect(replay).not.toHaveBeenCalled();
         expect(document.getElementById('news-schedule-time').value).toBe('08:00');
     });
+
+    // Issue #1783: an article that cannot be saved is not worth a date —
+    // the editor's own check runs first, and its summary says what is
+    // missing (news-editor-validation.js), rather than a second dialog
+    // after this one.
+    it('asks nothing while the article itself is incomplete', async () => {
+        const form = vi.fn();
+        window.ScoutMagicConfirm = { form };
+        await loadPublication();
+        document.getElementById('news-title').required = true;
+        document.getElementById('news-title').value = '';
+        const invalid = vi.fn();
+        document.getElementById('news-title').addEventListener('invalid', invalid);
+
+        document.querySelector('[data-news-schedule]').click();
+
+        expect(form).not.toHaveBeenCalled();
+        expect(invalid).toHaveBeenCalledOnce();
+    });
 });
 
 describe('news-publication.js: the button', () => {
