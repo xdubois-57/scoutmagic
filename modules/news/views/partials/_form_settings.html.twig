@@ -41,9 +41,11 @@
     <p class="form-text d-none" id="news-access-public-help">
         En visibilité Public ou Lien direct, impossible de rattacher une réponse à un compte (pas de connexion requise). La limite est donc illimitée.
     </p>
+    {# The fields concerned are named (issue #1783): news-form-builder.js
+       fills the span, so the author knows which ones to change. #}
     <output class="form-text text-warning d-none d-block" id="news-access-members-warning">
-        Attention : un ou plusieurs champs utilisent « Membres liés au compte », qui ne fonctionne pas sans connexion (visibilité Public ou Lien direct).
-        Ces champs afficheront un message d'erreur tant que leur source n'est pas changée.
+        Attention : ces champs utilisent « Membres liés au compte », qui ne fonctionne pas sans connexion (visibilité Public ou Lien direct) : <span id="news-access-members-fields"></span>.
+        Ils afficheront un message d'erreur tant que leur source n'est pas changée en « Liste manuelle ».
     </output>
 </div>
 

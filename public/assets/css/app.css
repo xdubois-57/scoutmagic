@@ -1480,3 +1480,13 @@ html:not(.photo-tile-ready) .photo-tile-add,
         padding-bottom: calc(var(--bs-modal-padding) + env(safe-area-inset-bottom, 0px));
     }
 }
+
+/* An editor option the article's visibility rules out (issue #1783,
+   news-form-builder.js): greyed out like a disabled control, but NOT
+   disabled and not pointer-events:none — a tap, a click or the keyboard
+   must still reach it, because what it answers with is the dialog that
+   says why. The same reasoning as .offline-link-disabled above. */
+.news-option-unavailable {
+    opacity: .65;
+    cursor: not-allowed;
+}

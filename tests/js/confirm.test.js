@@ -855,3 +855,46 @@ describe('the delegated data-confirm form handler', () => {
         });
     });
 });
+
+// inform() — the dialog that says why something cannot be done (issue
+// #1783): one button, nothing to decline, every way out resolves alike.
+describe('ScoutMagicConfirm.inform()', () => {
+    it('shows one button and no « Annuler », focused', async () => {
+        const smConfirm = await loadConfirm();
+        void smConfirm.inform({ title: 'Connexion requise', message: 'Pourquoi.' });
+
+        const buttons = modal().querySelectorAll('.modal-footer button');
+        expect(buttons).toHaveLength(1);
+        expect(buttons[0].textContent).toBe('Compris');
+        expect(buttons[0].className).toContain('btn-primary');
+        expect(document.activeElement).toBe(buttons[0]);
+        expect(document.getElementById('sm-confirm-modal-title').textContent).toBe('Connexion requise');
+    });
+
+    it('renders its list and note as text, never as markup', async () => {
+        const smConfirm = await loadConfirm();
+        void smConfirm.inform({
+            title: 'Champs à adapter',
+            message: 'Ces champs :',
+            content: [{ kind: 'list', items: ['<b>Enfant</b>'], note: 'Choisissez.' }],
+        });
+
+        const item = modal().querySelector('li');
+        expect(item.textContent).toBe('<b>Enfant</b>');
+        expect(item.querySelector('b')).toBeNull();
+        expect(modal().textContent).toContain('Choisissez.');
+    });
+
+    it('resolves once closed, by its button or by Escape', async () => {
+        const smConfirm = await loadConfirm();
+        const byButton = smConfirm.inform({ title: 'T', message: 'M', confirmLabel: 'Compléter' });
+        buttonLabelled('Compléter').click();
+        await expect(byButton).resolves.toBeUndefined();
+        expect(modal()).toBeNull();
+
+        const byEscape = smConfirm.inform({ title: 'T', message: 'M' });
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        await expect(byEscape).resolves.toBeUndefined();
+        expect(modal()).toBeNull();
+    });
+});

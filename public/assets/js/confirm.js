@@ -16,11 +16,12 @@
 // sheet that steals the whole screen. Nothing about it says which action is
 // dangerous, and nothing about it can.
 //
-// Three modes, one dialog:
+// Four modes, one dialog:
 //   ask(...)    → Promise<boolean>       « Supprimer ce reçu ? »
 //   prompt(...) → Promise<string|null>   « Adresse : » [______]
 //   form(...)   → Promise<Object|null>   « Texte du lien » [______] [✨]
 //                                         « Adresse du lien » [______]
+//   inform(...) → Promise<void>          « Connexion requise » [Compris]
 //
 // prompt() exists so that the ban on native dialogs can be total. Two call
 // sites needed a one-field answer rather than a yes/no — the rich-text
@@ -67,7 +68,7 @@
      *          readonly: boolean, multiline: boolean, label: string, maxLength?: number}|null),
      *          fields?: FormField[]}} opts
      * @returns {{root: HTMLElement, confirmBtn: HTMLButtonElement,
-     *            cancelBtn: HTMLButtonElement, field: (HTMLInputElement|null),
+     *            cancelBtn: (HTMLButtonElement|null), field: (HTMLInputElement|null),
      *            form: (FormControl|null)}}
      */
     function buildModal(opts) {
@@ -149,17 +150,24 @@
 
         var footer = document.createElement('div');
         footer.className = 'modal-footer';
-        var cancelBtn = document.createElement('button');
-        cancelBtn.type = 'button';
-        cancelBtn.className = 'btn btn-outline-secondary';
-        cancelBtn.textContent = opts.cancelLabel;
+        // No « Annuler » when there is nothing to decline: inform() says
+        // why something cannot be done, and its one button acknowledges.
+        var cancelBtn = null;
+        if (opts.cancelLabel !== '') {
+            cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'btn btn-outline-secondary';
+            cancelBtn.textContent = opts.cancelLabel;
+        }
         var confirmBtn = document.createElement('button');
         confirmBtn.type = 'button';
         confirmBtn.className = 'btn btn-' + opts.variant;
         confirmBtn.textContent = opts.confirmLabel;
         // « Annuler » first in the DOM so it is the first thing a screen
         // reader and a Tab press reach, matching design.md §7.4's ordering.
-        footer.appendChild(cancelBtn);
+        if (cancelBtn !== null) {
+            footer.appendChild(cancelBtn);
+        }
         footer.appendChild(confirmBtn);
 
         content.appendChild(header);
@@ -169,7 +177,7 @@
         root.appendChild(dialog);
 
         close.addEventListener('click', dismiss);
-        cancelBtn.addEventListener('click', dismiss);
+        cancelBtn?.addEventListener('click', dismiss);
         /** @returns {boolean|string|Object<string, string>} */
         var answer = function () {
             if (form !== null) {
@@ -501,8 +509,9 @@
                     return;
                 }
                 if (field === null) {
-                    // Never the destructive button.
-                    built.cancelBtn.focus();
+                    // Never the destructive button — and when there is
+                    // only one button, it destroys nothing (inform()).
+                    (built.cancelBtn || built.confirmBtn).focus();
                     return;
                 }
                 field.focus();
@@ -655,13 +664,41 @@
         }, null));
     }
 
-    // The three functions above, as one object — exported below, and used
+    /**
+     * Tells the visitor why something cannot be done, with one button to
+     * acknowledge it — no « Annuler », since there is nothing to decline
+     * (issue #1783: an option the article's visibility rules out, a save
+     * the editor refused). Not a confirmation: nothing waits on the answer
+     * except what the caller does once the dialog is closed, which is why
+     * every way of closing it — the button, Escape, the backdrop, the close
+     * button — resolves the same way.
+     *
+     * @param {{title: string, message: string, confirmLabel?: string,
+     *          content?: Array<{kind?: string, tone?: string, title?: string,
+     *                           text?: string, items?: string[], note?: string}>}} input
+     * @returns {Promise<void>} once the dialog is closed, however it was.
+     */
+    function inform(input) {
+        return show({
+            message: input.message || '',
+            title: input.title || 'Information',
+            confirmLabel: input.confirmLabel || 'Compris',
+            cancelLabel: '',
+            variant: 'primary',
+            content: Array.isArray(input.content) ? input.content : [],
+            input: null
+        }, true).then(function () {
+            return undefined;
+        });
+    }
+
+    // The four functions above, as one object — exported below, and used
     // by the delegated handler through it rather than by their bare names.
     // A bare `prompt(...)` anywhere in this repository is the native box
     // this file exists to abolish, and the check that enforces that
     // (UxConventionsTest::testNoNativeBrowserDialogs) is right to read it
     // that way even here.
-    var api = { ask: ask, prompt: prompt, form: form };
+    var api = { ask: ask, prompt: prompt, form: form, inform: inform };
 
     /**
      * Stops the submit of any form carrying data-confirm, asks, and
