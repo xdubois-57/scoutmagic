@@ -12,7 +12,10 @@ use Core\Journal\JournalService;
 use Core\Maintenance\BackupServiceInterface;
 use Core\Maintenance\Task\FullResetHandler;
 use Core\Mail\MailService;
+use Core\Scheduler\SchedulerRepository;
+use Core\Scheduler\SchedulerRunner;
 use Core\Scheduler\TaskContext;
+use Core\Scheduler\TaskHandlerInterface;
 use Core\Storage\Location\Config\LocalLocationConfig;
 use Core\Storage\Location\StorageLocationRepository;
 use Core\Storage\Location\StorageLocationType;
@@ -166,6 +169,56 @@ class FullResetHandlerTest extends TestCase
         $handler->handle([], $this->context);
 
         $this->assertSame('0', (string) $this->pdo->query('SELECT COUNT(*) FROM user_accounts')->fetchColumn());
+    }
+
+    /**
+     * Issue #1440: the reset empties every table under the pass that runs
+     * it, and the pass used to go on with the tasks it had claimed —
+     * writing into a database meant to be blank. It ends with the reset,
+     * and the rows it held are gone with the rest.
+     */
+    public function testAResetEndsItsPassAndRunsNothingItHadClaimed(): void
+    {
+        $repository = new SchedulerRepository($this->pdo);
+        $due = (new \DateTimeImmutable('-1 minute'))->format('Y-m-d H:i:s');
+        $resetId = $repository->create('core', 'full_reset', $due, null, null);
+        $repository->create('core', 'tache_ponctuelle', $due, null, null);
+        $repository->create('core', 'tache_ponctuelle', $due, null, null);
+
+        $counting = new class implements TaskHandlerInterface {
+            public int $calls = 0;
+
+            public function handle(array $payload, TaskContext $context): void
+            {
+                $this->calls++;
+            }
+        };
+        $runner = new SchedulerRunner($repository, $this->context->journal);
+        $runner->setTaskContext($this->context);
+        $runner->registerHandler('core', 'full_reset', new FullResetHandler($this->fakeBackupService()));
+        $runner->registerHandler('core', 'tache_ponctuelle', $counting);
+
+        $runner->processOverdue();
+
+        $this->assertTrue($runner->passStopped());
+        $this->assertSame(0, $counting->calls, 'nothing ran against the emptied database');
+        $this->assertSame(
+            '0',
+            (string) $this->pdo->query('SELECT COUNT(*) FROM scheduled_actions')->fetchColumn(),
+            'nothing was written back for the rows the reset emptied'
+        );
+        $context = json_decode(
+            (string) $this->pdo->query(
+                "SELECT context FROM event_log WHERE event_type = 'scheduler_pass_stopped'"
+            )->fetchColumn(),
+            true
+        );
+        $this->assertIsArray($context);
+        ksort($context);
+        $this->assertSame(
+            ['abandoned' => 2, 'released' => 0, 'task_id' => $resetId, 'task_key' => 'full_reset'],
+            $context
+        );
     }
 
     /**

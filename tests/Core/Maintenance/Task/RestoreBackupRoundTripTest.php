@@ -16,7 +16,10 @@ use Core\Maintenance\BackupService;
 use Core\Maintenance\Remote\RemoteBackupDestination;
 use Core\Maintenance\Task\RestoreBackupHandler;
 use Core\Maintenance\Task\SendRemoteBackupHandler;
+use Core\Scheduler\SchedulerRepository;
+use Core\Scheduler\SchedulerRunner;
 use Core\Scheduler\TaskContext;
+use Core\Scheduler\TaskHandlerInterface;
 use Core\Security\EncryptionService;
 use Core\Security\UserAccountRepository;
 use PHPUnit\Framework\TestCase;
@@ -122,6 +125,69 @@ class RestoreBackupRoundTripTest extends TestCase
         $this->restore(['source' => 'server', 'backup_id' => $backupId]);
 
         $this->assertSame('Unité du Chêne', $this->unitName());
+    }
+
+    /**
+     * Issue #1440: a restore replaces the database under the pass that runs
+     * it, and the pass used to go on with the tasks it had claimed —
+     * against the restored database. It ends with the restore; the rows it
+     * held belong to the database that is gone, and nothing is written for
+     * them.
+     */
+    public function testARestoreEndsItsPassAndRunsNothingClaimedBeforeIt(): void
+    {
+        $this->setUnitName('Unité du Chêne');
+        $backupId = $this->takeServerBackup();
+        $this->setUnitName('Unité renommée par erreur');
+
+        $repository = new SchedulerRepository($this->pdo());
+        $due = (new \DateTimeImmutable('-1 minute'))->format('Y-m-d H:i:s');
+        $restoreId = $repository->create(
+            'core',
+            'restore_backup',
+            $due,
+            (string) json_encode(['source' => 'server', 'backup_id' => $backupId]),
+            null
+        );
+        $repository->create('core', 'tache_ponctuelle', $due, null, null);
+        $repository->create('core', 'tache_ponctuelle', $due, null, null);
+
+        $runs = new \ArrayObject();
+        $counting = new class ($runs) implements TaskHandlerInterface {
+            /** @param \ArrayObject<int, string> $runs */
+            public function __construct(private \ArrayObject $runs)
+            {
+            }
+
+            public function handle(array $payload, TaskContext $context): void
+            {
+                $this->runs[] = 'tache_ponctuelle';
+            }
+        };
+        $runner = new SchedulerRunner($repository, new JournalService(new JournalRepository($this->pdo())));
+        $runner->setTaskContext($this->context());
+        $runner->registerHandler('core', 'restore_backup', new RestoreBackupHandler());
+        $runner->registerHandler('core', 'tache_ponctuelle', $counting);
+
+        $runner->processOverdue();
+
+        $this->assertSame('Unité du Chêne', $this->unitName(), 'the restore itself went through');
+        $this->assertTrue($runner->passStopped());
+        $this->assertSame([], $runs->getArrayCopy(), 'nothing ran against the restored database');
+        $this->assertSame(
+            0,
+            (int) $this->pdo()->query(
+                "SELECT COUNT(*) FROM scheduled_actions WHERE task_key = 'tache_ponctuelle'"
+                . " AND status IN ('pending', 'processing')"
+            )->fetchColumn(),
+            'rows of the replaced database are not written into the restored one'
+        );
+        $context = $this->journalContextOf('scheduler_pass_stopped');
+        ksort($context);
+        $this->assertSame(
+            ['abandoned' => 2, 'released' => 0, 'task_id' => $restoreId, 'task_key' => 'restore_backup'],
+            $context
+        );
     }
 
     // ── « Configuration seule » (#847, part 2) ────────────────────────

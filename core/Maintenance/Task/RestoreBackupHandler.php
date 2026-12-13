@@ -34,6 +34,7 @@ use Core\Maintenance\VersionFile;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
+use Core\Scheduler\PassEnd;
 use Core\Scheduler\TaskHandlerInterface;
 use Core\Security\EncryptionService;
 use Core\Security\SecretManager;
@@ -304,6 +305,10 @@ class RestoreBackupHandler implements TaskHandlerInterface
                     $todaysTasks = $this->oneShotTasks($pdo);
                     $restoredFrom = $this->restoredFrom($payload, $backupRepository);
 
+                    // Another database from here (issue #1440): no task of
+                    // this pass may run after this one, and the rows it
+                    // claimed belong to the database being replaced.
+                    $context->endPass(PassEnd::AbandonRemaining);
                     $backupService->restoreDatabase($restoreDbDumpPath);
                     $restoredJournalMaxId = RestoreStateSnapshot::restoredJournalMaxId($pdo);
                     $this->startTasksClean(
@@ -673,6 +678,8 @@ class RestoreBackupHandler implements TaskHandlerInterface
                     ->retryPending(new \DateTimeImmutable());
             }
 
+            // Another database from here, as for a server backup (#1440).
+            $context->endPass(PassEnd::AbandonRemaining);
             $restore->apply($archive, $backupService, $targetOwnedSecrets, $context->connection->getPdo());
             $restoredJournalMaxId = RestoreStateSnapshot::restoredJournalMaxId($pdo);
             $this->startTasksClean(
@@ -1758,6 +1765,8 @@ class RestoreBackupHandler implements TaskHandlerInterface
             $safetyPassword = $safetyBackupId > 0
                 ? BackupPasswords::forStorage($context->storagePath)->passwordFor($safetyBackupId)
                 : null;
+            // The safety copy replaces the database in turn (#1440).
+            $context->endPass(PassEnd::AbandonRemaining);
             $backupService->restoreDatabase($safetyDbDump);
             $backupService->restoreFiles($safetyZip, $safetyPassword);
             // The dump the rollback put back was taken before the safety

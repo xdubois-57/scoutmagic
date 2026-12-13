@@ -30,6 +30,7 @@ use Core\Maintenance\VersionFile;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\Scheduler\TaskContext;
+use Core\Scheduler\PassEnd;
 use Core\Scheduler\TaskHandlerInterface;
 use Core\Storage\DiskBudget;
 use Core\Storage\Location\DeclaredStorageDirectories;
@@ -333,6 +334,12 @@ class InstallUpdateHandler implements TaskHandlerInterface
                     ? $this->resolveBranchArchiveRoot($extractedDir)
                     : $extractedDir;
                 $this->assertArchiveIsTheAnnouncedRelease($sourceRoot, $sourceType, $history, $context);
+                // From here the files on disk are no longer the ones this
+                // process loaded, whether the copy succeeds or not: no
+                // other task of this pass may run on that mixture (issue
+                // #1440). The database is still the one the pass claimed
+                // its rows from, so they go back to the queue.
+                $context->endPass(PassEnd::ReleaseRemaining);
                 $this->installFiles($sourceRoot, $basePath);
                 $this->clearCompiledTemplateCache($context->storagePath);
                 $this->dropStaleCompiledCode();
@@ -1059,9 +1066,10 @@ class InstallUpdateHandler implements TaskHandlerInterface
      * run in between — the scheduler runs one task at a time, under one
      * pass at a time — so the queue it brings back is the queue as it
      * stands: the rows this pass claimed after this one and has not
-     * started yet are still to run, and the pass runs them once this
-     * handler returns. A reset there would cancel them, and lose a
-     * one-shot task that never ran.
+     * started yet are still to run. Not by this pass, which ends here
+     * (issue #1440), but by the next one, to which they are handed back
+     * (PassEnd::ReleaseRemaining). A reset there would cancel them, and
+     * lose a one-shot task that never ran.
      */
     private function rollbackToSafetyBackup(
         int $historyId,
@@ -1088,6 +1096,12 @@ class InstallUpdateHandler implements TaskHandlerInterface
             $history->requestedBy
         );
 
+        // The database and the files are both replaced from here (issue
+        // #1440). A copy taken by this very pass still holds this pass's
+        // claimed rows as it left them, so they can be handed back; one
+        // taken by an earlier pass is another database, whose queue
+        // resetTasksAfterRollback() starts clean.
+        $context->endPass($resumedTaskId === null ? PassEnd::ReleaseRemaining : PassEnd::AbandonRemaining);
         try {
             $backupService->restoreDatabase($dbDumpPath);
             if ($resumedTaskId !== null) {

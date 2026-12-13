@@ -125,10 +125,12 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
         // No `site_version` setting in this database: the migration has
         // nothing to do, and the completion that follows throws — the
         // rollback runs for real.
-        $this->runner(new InstallUpdateHandler())->processOverdue();
+        $rollbackPass = $this->runner(new InstallUpdateHandler());
+        $rollbackPass->processOverdue();
 
         $this->assertSame('rolled_back', $history->findById($historyId)?->status);
         $this->assertSame([], $this->runs->getArrayCopy(), 'nothing of the copy ran on the rollback\'s own pass');
+        $this->assertTrue($rollbackPass->passStopped(), 'another database: the pass ends there (#1440)');
         $this->assertSame(
             [['tache_recurrente', 'auto', null, 'pending']],
             $this->liveRows(),
@@ -157,15 +159,18 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
     /**
      * The initial attempt is the other case, and the reset would be wrong
      * there: its copy was taken by this very pass and nothing ran since,
-     * so the rows the pass claimed after the update are still to run once.
+     * so the rows the pass claimed after the update are still to run, once.
+     * Not by this pass, though (issue #1440): the rollback has just put
+     * files back under this process, so the pass ends and hands them back
+     * to the next one.
      */
-    public function testARollbackOnTheAttemptThatTookTheCopyLetsThePassRunWhatItClaimed(): void
+    public function testARollbackOnTheAttemptThatTookTheCopyHandsWhatThePassClaimedToTheNextOne(): void
     {
         $history = new UpdateHistoryRepository($this->pdo());
         $historyId = $history->create('1.0.0', '1.1.0', false, null);
         $due = (new \DateTimeImmutable('-1 minute'))->format('Y-m-d H:i:s');
         $install = $this->row('install_update', null, 'pending', $due, $this->installPayload($historyId));
-        $this->row('tache_ponctuelle', null, 'pending', $due);
+        $oneShot = $this->row('tache_ponctuelle', null, 'pending', $due);
 
         $failingDownload = new class extends InstallUpdateHandler {
             protected function attemptDownload(string $url, string $destPath): array
@@ -173,14 +178,77 @@ class InstallUpdateRollbackRoundTripTest extends TestCase
                 return [false, 404, 'introuvable'];
             }
         };
-        $this->runner($failingDownload)->processOverdue();
+        $pass = $this->runner($failingDownload);
+        $pass->processOverdue();
 
         $this->assertSame('rolled_back', $history->findById($historyId)?->status);
-        $this->assertSame(1, $this->runs['tache_ponctuelle'] ?? 0, 'claimed by the pass, and run by it once');
+        $this->assertTrue($pass->passStopped());
+        $this->assertSame(0, $this->runs['tache_ponctuelle'] ?? 0, 'not run on the files the rollback put back');
+        $this->assertSame('pending', $this->statusOf($oneShot), 'handed back, since the copy is this pass\'s own');
         $this->assertSame('done', $this->statusOf($install));
         $this->assertNotContains(
             'update_rollback_tasks_reset',
             $this->pdo()->query('SELECT event_type FROM event_log')->fetchAll(\PDO::FETCH_COLUMN)
+        );
+        $context = json_decode((string) $this->journalLine('scheduler_pass_stopped')['context'], true);
+        $this->assertSame(1, $context['released']);
+
+        $this->runner($failingDownload)->processOverdue();
+
+        $this->assertSame(1, $this->runs['tache_ponctuelle'] ?? 0, 'run once, by the next pass');
+    }
+
+    /**
+     * Issue #1440, the ticket's scenario: an update installs its files and
+     * returns, and the pass used to go on with the tasks it had claimed —
+     * classes half from the old version, half from the new one. The pass
+     * ends with the install; the tasks after it wait for the next pass,
+     * which loads only the new files, and so does the migration.
+     */
+    public function testAnInstalledUpdateEndsItsPassAndHandsTheOtherTasksBack(): void
+    {
+        $history = new UpdateHistoryRepository($this->pdo());
+        $historyId = $history->create('1.0.0', '1.1.0', false, null);
+        $due = (new \DateTimeImmutable('-1 minute'))->format('Y-m-d H:i:s');
+        $install = $this->row('install_update', null, 'pending', $due, $this->installPayload($historyId));
+        $oneShot = $this->row('tache_ponctuelle', null, 'pending', $due);
+        $chain = $this->row('tache_recurrente', 'auto', 'pending', $due);
+
+        $announcedRelease = new class extends InstallUpdateHandler {
+            protected function attemptDownload(string $url, string $destPath): array
+            {
+                $zip = new \ZipArchive();
+                $zip->open($destPath, \ZipArchive::CREATE);
+                $zip->addFromString('VERSION', "1.1.0\n");
+                $zip->addFromString('public/index.php', "<?php // the new release\n");
+                $zip->close();
+
+                return [true, 200, ''];
+            }
+        };
+        $pass = $this->runner($announcedRelease);
+        $pass->processOverdue();
+
+        $this->assertSame(
+            "<?php // the new release\n",
+            file_get_contents(dirname($this->storagePath) . '/public/index.php'),
+            'the files were installed'
+        );
+        $this->assertSame('migrating', $history->findById($historyId)?->status);
+        $this->assertTrue($pass->passStopped());
+        $this->assertSame([], $this->runs->getArrayCopy(), 'no task ran on the mixture of old and new code');
+        $this->assertSame('done', $this->statusOf($install));
+        $this->assertSame('pending', $this->statusOf($oneShot));
+        $this->assertSame('pending', $this->statusOf($chain));
+
+        $line = $this->journalLine('scheduler_pass_stopped');
+        $this->assertSame('info', $line['level']);
+        $context = json_decode((string) $line['context'], true);
+        $this->assertIsArray($context);
+        ksort($context);
+        $this->assertSame(
+            ['abandoned' => 0, 'released' => 2, 'task_id' => $install, 'task_key' => 'install_update'],
+            $context
         );
     }
 
