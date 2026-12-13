@@ -289,6 +289,38 @@ class NotificationServiceTest extends TestCase
         $this->assertCount(1, $this->notificationRepository->findByUserAccountId($userB));
     }
 
+    /**
+     * A send writes ONE journal line carrying how many accounts it reached
+     * (issue #1451) — not one per recipient, which made an announcement to
+     * 150 accounts 150 identical lines. No name, no address in it.
+     */
+    public function testADispatchToSeveralAccountsWritesOneJournalLineWithTheCount(): void
+    {
+        $accounts = [];
+        for ($i = 0; $i < 5; $i++) {
+            $accounts[] = ['userAccountId' => $this->createUserAccount(), 'memberId' => null];
+        }
+
+        $this->service->dispatch(self::TEST_TYPE, $accounts, ['title' => 'Titre', 'body' => 'Corps']);
+
+        $this->assertSame(
+            [['type_id' => self::TEST_TYPE, 'recipients' => 5]],
+            $this->journalContexts('notification_sent')
+        );
+        $description = (string) $this->pdo->query(
+            "SELECT description FROM event_log WHERE event_type = 'notification_sent'"
+        )->fetchColumn();
+        $this->assertSame('Notification envoyée à 5 compte(s)', $description);
+    }
+
+    /** A send every recipient was filtered out of reached nobody, and says nothing. */
+    public function testADispatchThatReachedNobodyWritesNoJournalLine(): void
+    {
+        $this->service->dispatch(self::TEST_TYPE, [], ['title' => 'Titre', 'body' => 'Corps']);
+
+        $this->assertSame([], $this->journalContexts('notification_sent'));
+    }
+
     public function testDispatchCreatesASeparateNotificationPerMemberForTheSameAccount(): void
     {
         $this->pdo->exec("INSERT INTO members (desk_id) VALUES ('D1')");

@@ -66,7 +66,7 @@ class CampaignNotificationService
      * Journaled once, with the campaign and the count of accounts
      * (`campaign_families_notified`, issue #1455) — zero included: the
      * gesture was made, and nobody hearing of it is the answer support
-     * looks for. Core's own `notification_sent` lines name no campaign.
+     * looks for. Core's own `notification_sent` line names no campaign.
      *
      * @return int the number of accounts notified — what the flash
      *         message says, because "les familles sont prévenues" without

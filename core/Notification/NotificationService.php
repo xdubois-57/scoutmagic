@@ -326,6 +326,7 @@ class NotificationService
         $pushBuckets = [];
         /** @var int[] $emailIds */
         $emailIds = [];
+        $created = 0;
 
         foreach ($recipients as $recipient) {
             $userAccountId = (int) $recipient['userAccountId'];
@@ -393,14 +394,7 @@ class NotificationService
                 $shownInCentre
             );
 
-            $this->journalService->log(
-                'core',
-                'notification_sent',
-                'info',
-                'Notification envoyée',
-                ['type_id' => $typeId],
-                $actorUserAccountId
-            );
+            $created++;
 
             // The actor never gets a push or an email for their own
             // action — the row above still exists, only the outbound
@@ -424,6 +418,22 @@ class NotificationService
             if ($this->resolveChannel($type, 'email', $preference, $defaultsOn)) {
                 $emailIds[] = $notificationId;
             }
+        }
+
+        // One line per send, carrying how many accounts it reached (issue
+        // #1451): a line per recipient turned an announcement to 150
+        // accounts into 150 identical « Notification envoyée ». The count
+        // only — never a name or an address. A send that reached nobody
+        // (every recipient filtered out) says nothing.
+        if ($created > 0) {
+            $this->journalService->log(
+                'core',
+                'notification_sent',
+                'info',
+                sprintf('Notification envoyée à %d compte(s)', $created),
+                ['type_id' => $typeId, 'recipients' => $created],
+                $actorUserAccountId
+            );
         }
 
         foreach ($pushBuckets as $bucket) {
