@@ -499,6 +499,48 @@ class SchedulerPassTest extends TestCase
         $this->assertSame(['failed' => 1, 'pending' => 2], $this->statusCounts());
     }
 
+    /**
+     * A database the task left half-written can refuse the hand-back. The
+     * pass still ends instead of crashing, the row is counted abandoned,
+     * and it is still reserved and never started — which the next pass's
+     * releaseNeverStarted() hands back.
+     */
+    public function testARowThatCannotBeHandedBackDoesNotTurnTheEndIntoACrash(): void
+    {
+        $refusing = new class ($this->pdo) extends SchedulerRepository {
+            public function release(int $id): void
+            {
+                throw new \PDOException('table en cours de remplacement');
+            }
+        };
+        $runner = new SchedulerRunner($refusing, new JournalService(new JournalRepository($this->pdo)));
+        $runner->setTaskContext(new TaskContext(
+            $this->createStub(Connection::class),
+            $this->createStub(EncryptionService::class),
+            $this->createStub(MailService::class),
+            new JournalService(new JournalRepository($this->pdo)),
+            new SettingService(new SettingRepository($this->pdo)),
+            $this->createStub(UserAccountRepository::class),
+            sys_get_temp_dir()
+        ));
+        $ordinary = $this->countingHandler();
+        $runner->registerHandler('core', 'ending_task', $this->passEndingHandler(PassEnd::ReleaseRemaining));
+        $runner->registerHandler('core', 'test_task', $ordinary);
+        $this->queueEndingThenOrdinary(1);
+
+        $runner->processOverdue();
+
+        $this->assertTrue($runner->passStopped());
+        $this->assertSame(0, $ordinary->calls);
+        $context = $this->passStoppedLine()['context'];
+        $this->assertSame(0, $context['released']);
+        $this->assertSame(1, $context['abandoned']);
+
+        $this->runner->registerHandler('core', 'test_task', $ordinary);
+        $this->runner->processOverdue();
+        $this->assertSame(1, $ordinary->calls, 'the next pass hands it back and runs it');
+    }
+
     /** The last task of a list ends nothing that was not ending anyway. */
     public function testAnEndAskedByTheLastTaskStillStopsTheEndOfPass(): void
     {

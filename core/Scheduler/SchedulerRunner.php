@@ -370,8 +370,15 @@ class SchedulerRunner
         $released = 0;
         if ($end === PassEnd::ReleaseRemaining) {
             foreach ($notStarted as $row) {
-                $this->repository->release((int) $row['id']);
-                $released++;
+                // A row this cannot hand back stays reserved and never
+                // started, which the next pass's releaseNeverStarted()
+                // hands back anyway: a database the task left half-written
+                // must not turn the end of the pass into a crash.
+                try {
+                    $this->repository->release((int) $row['id']);
+                    $released++;
+                } catch (\Throwable) {
+                }
             }
         }
         $abandoned = count($notStarted) - $released;
