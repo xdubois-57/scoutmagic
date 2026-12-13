@@ -100,7 +100,7 @@
 
     /** @returns {boolean} whether this browser can create a key at all */
     function isSupported() {
-        return typeof window.PublicKeyCredential !== 'undefined'
+        return window.PublicKeyCredential !== undefined
             && !!navigator.credentials
             && typeof navigator.credentials.create === 'function';
     }

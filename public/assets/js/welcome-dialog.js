@@ -39,6 +39,49 @@
 (function () {
     var ENDPOINT = '/api/welcome/answer';
 
+    // Same two-sided test as offline-cache.js and file-viewer.js: the
+    // media query everywhere, and iOS Safari's own flag, which is the only
+    // signal there.
+    /** @returns {boolean} */
+    function isInstalledApplication() {
+        return window.matchMedia?.('(display-mode: standalone)').matches
+            || window.navigator.standalone === true;
+    }
+
+    /**
+     * @param {HTMLElement} section
+     * @returns {boolean} whether this device can still be asked for push
+     */
+    function pushPossible(section) {
+        var subscriber = window.ScoutMagicPush;
+        return !!subscriber && subscriber.isSupported(section.dataset.vapidPublicKey || '')
+            && typeof Notification !== 'undefined' && Notification.permission === 'default';
+    }
+
+    /** @returns {boolean} whether this browser can create a key at all */
+    function passkeyPossible() {
+        return !!window.ScoutMagicPasskeys?.isSupported();
+    }
+
+    /**
+     * A proposal this device cannot carry out leaves the page entirely, so
+     * nothing reads it, focuses it or sends it as declined.
+     *
+     * @param {Element|null} section
+     * @param {(section: HTMLElement) => boolean} possible
+     * @returns {HTMLElement|null} the section, when it stays
+     */
+    function keptIf(section, possible) {
+        if (!(section instanceof HTMLElement)) {
+            return null;
+        }
+        if (possible(section)) {
+            return section;
+        }
+        section.remove();
+        return null;
+    }
+
     // Set before anything else can return: help-discovery.js reads this
     // to know whether the page already has a dialog in it.
     // `opened` settles once the dialog has decided for good: true when it
@@ -51,36 +94,15 @@
         return;
     }
 
-    // Same two-sided test as offline-cache.js and file-viewer.js: the
-    // media query everywhere, and iOS Safari's own flag, which is the only
-    // signal there.
-    var installed = window.matchMedia?.('(display-mode: standalone)').matches
-        || window.navigator.standalone === true;
-    if (!installed) {
+    if (!isInstalledApplication()) {
         return;
     }
 
-    var passkeySection = /** @type {HTMLElement|null} */ (modal.querySelector('[data-welcome-proposal="passkey"]'));
-    var pushSection = /** @type {HTMLElement|null} */ (modal.querySelector('[data-welcome-proposal="push"]'));
-
     var push = window.ScoutMagicPush;
-    var vapidPublicKey = pushSection?.dataset.vapidPublicKey || '';
-    var pushPossible = !!pushSection && !!push && push.isSupported(vapidPublicKey)
-        && typeof Notification !== 'undefined' && Notification.permission === 'default';
-
     var passkeys = window.ScoutMagicPasskeys;
-    var passkeyPossible = !!passkeySection && !!passkeys && passkeys.isSupported();
-
-    // A proposal this device cannot carry out leaves the page entirely, so
-    // nothing reads it, focuses it or sends it as declined.
-    if (pushSection && !pushPossible) {
-        pushSection.remove();
-        pushSection = null;
-    }
-    if (passkeySection && !passkeyPossible) {
-        passkeySection.remove();
-        passkeySection = null;
-    }
+    var pushSection = keptIf(modal.querySelector('[data-welcome-proposal="push"]'), pushPossible);
+    var passkeySection = keptIf(modal.querySelector('[data-welcome-proposal="passkey"]'), passkeyPossible);
+    var vapidPublicKey = pushSection?.dataset.vapidPublicKey || '';
     if (!pushSection && !passkeySection) {
         return;
     }
@@ -304,16 +326,22 @@
     // milliseconds, during which `showing` already holds the tips back.
     // Asking after opening would mean closing a dialog still fading in,
     // which Bootstrap silently ignores — an empty dialog left on screen.
-    var passkeyBox = passkeySection;
-    if (passkeyBox && passkeys) {
-        window.ScoutMagicWelcome.opened = passkeys.hasPlatformAuthenticator().then(function (available) {
+    /**
+     * @param {HTMLElement|null} box the key proposal, when still there
+     * @returns {Promise<boolean>} whether the dialog opened
+     */
+    function openOnceTheDeviceAnswered(box) {
+        if (!box || !passkeys) {
+            return Promise.resolve(open());
+        }
+        return passkeys.hasPlatformAuthenticator().then(function (available) {
             if (!available) {
                 state.passkey = 'absent';
-                passkeyBox.remove();
+                box.remove();
             }
             return open();
         });
-    } else {
-        window.ScoutMagicWelcome.opened = Promise.resolve(open());
     }
+
+    window.ScoutMagicWelcome.opened = openOnceTheDeviceAnswered(passkeySection);
 }());
