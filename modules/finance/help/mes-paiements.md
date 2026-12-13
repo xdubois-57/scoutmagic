@@ -1,7 +1,7 @@
 ---
 id: mes-paiements
 title: Payer ce que votre famille doit
-summary: Où trouver le montant, la communication et le code QR, et pourquoi un virement par enfant.
+summary: Le bandeau de la page d'accueil donne ce qui reste à payer, enfant par enfant ; la page de chaque enfant donne sa communication et son code QR. Un virement par enfant se rattache tout seul.
 category: Espace membres
 role_min: identified
 discovery: 1

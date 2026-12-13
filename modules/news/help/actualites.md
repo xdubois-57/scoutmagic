@@ -1,7 +1,7 @@
 ---
 id: actualites
 title: Lire les actualités et s'inscrire
-summary: Les articles de l'unité et leurs formulaires d'inscription.
+summary: La page Actualités publie les annonces de l'unité. Un article marqué « Formulaire ouvert » permet de s'inscrire en ligne ; un éventuel paiement se fait par virement.
 category: Premiers pas
 role_min: public
 question: Où lire les nouvelles de l'unité ?

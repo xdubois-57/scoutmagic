@@ -1,11 +1,11 @@
 ---
 id: config-finance
 title: Configurer les finances
-summary: Comptes, catégories, règles automatiques et zone de danger.
+summary: Dans la configuration des Finances, des règles (mot-clé, contrepartie, montant) rangent chaque mouvement importé dans sa catégorie ; la première qui correspond l'emporte.
 category: Configuration
 role_min: superadmin
-question: Comment déclarer un compte bancaire de l'unité ?
 question: Comment faire classer automatiquement les mouvements bancaires ?
+question: Comment déclarer un compte bancaire de l'unité ?
 paths: /config/finance, /config/finance/accounts, /config/finance/categories
 related: finances, importer-extraits
 ---

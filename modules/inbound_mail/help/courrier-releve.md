@@ -4,6 +4,7 @@ title: Relever une adresse et lire ses erreurs
 summary: Ce que vérifie « Vérifier et enregistrer », ce que dit la liste des adresses, et comment lire une erreur de relève.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Pourquoi l'adresse est-elle refusée à l'enregistrement ?
 question: Que veut dire l'erreur affichée sur une adresse ?
 paths: /config/courrier-entrant

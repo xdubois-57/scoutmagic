@@ -1,11 +1,11 @@
 ---
 id: modifier-une-reponse
 title: Modifier votre réponse à un formulaire
-summary: Corriger une inscription déjà envoyée, tant que le formulaire est ouvert.
+summary: Si vous étiez connecté en répondant, « Modifier mes réponses » reste disponible tant que le formulaire est ouvert, aussi depuis l'e-mail de confirmation. Le montant à payer suit la correction.
 category: Premiers pas
 role_min: public
 discovery: 1
-question: Comment corriger une inscription déjà envoyée ?
+question: Comment corriger une inscription à une activité déjà envoyée ?
 question: Puis-je encore changer ma réponse à un formulaire ?
 paths: /news/*/form/responses/*/edit
 related: actualites

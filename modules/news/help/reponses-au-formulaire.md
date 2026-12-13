@@ -1,7 +1,7 @@
 ---
 id: reponses-au-formulaire
 title: Dépouiller les réponses à un formulaire
-summary: Lire les inscriptions reçues, suivre les paiements, exporter, écrire aux répondants.
+summary: L'onglet « Réponses » d'un article liste chaque inscription et, pour un évènement payant, ce qui est attendu et reçu ; « Exporter » télécharge le tout pour un tableur.
 category: Espace animateurs
 role_min: intendant
 question: Où voir qui s'est inscrit à notre activité ?
@@ -32,8 +32,8 @@ lui.
 Si l'évènement est payant, deux colonnes s'ajoutent : **Attendu**, la
 créance ouverte au moment de l'inscription, et **Reçu**, ce qui est
 réellement arrivé sur le compte. L'état résume les deux — **Payé**,
-**Partiel** ou **Non payé**. Une réponse modifiée après coup ne change
-pas la créance : ajustez-la dans les Finances si le dû a bougé.
+**Partiel** ou **Non payé**. Une réponse modifiée après coup qui change
+le total ajuste aussi la créance : le montant attendu suit.
 
 Ce rapprochement vient des extraits bancaires importés dans les
 Finances : tant qu'un extrait n'a pas été importé, un paiement pourtant

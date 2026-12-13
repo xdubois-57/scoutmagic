@@ -1,7 +1,7 @@
 ---
 id: rapprochement
 title: Paiements à traiter
-summary: Les paiements que le site n'a pas su rattacher seul, rangés en quatre situations, et le geste qui convient à chacune.
+summary: Dans les Finances, « Paiements à traiter » propose de répartir un virement groupé entre les créances du foyer : vous corrigez, puis confirmez. Trop-perçus et communications inconnues s'y règlent aussi.
 category: Espace animateurs
 role_min: intendant
 discovery: 3

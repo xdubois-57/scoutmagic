@@ -4,6 +4,7 @@ title: Les e-mails envoyés depuis une boîte
 summary: Le dossier des envoyés d'une boîte, lu pour les Locations seulement, et ce qui en est gardé.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Le site lit-il les e-mails envoyés depuis la boîte ?
 question: Que faire si le dossier des envoyés n'est pas reconnu ?
 paths: /config/courrier-entrant/boites/nouvelle, /config/courrier-entrant/boites/*/modification

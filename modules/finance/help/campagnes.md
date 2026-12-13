@@ -1,7 +1,7 @@
 ---
 id: campagnes
 title: Lancer une campagne de paiement
-summary: Facturer un montant à chaque membre d'une liste, et suivre les paiements reçus.
+summary: Chaque membre de la liste reçoit sa demande et sa communication structurée ; les paiements se pointent seuls à l'import des extraits bancaires.
 category: Espace animateurs
 role_min: intendant
 discovery: 1

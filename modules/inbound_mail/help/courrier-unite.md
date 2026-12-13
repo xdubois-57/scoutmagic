@@ -1,7 +1,7 @@
 ---
 id: courrier-unite
 title: Le courrier de l'unité
-summary: Voir tout le courrier reçu, confirmer ce que les modules proposent, et savoir ce qui disparaît quand.
+summary: « Courrier reçu » montre au Staff d'U tout ce que le site a relevé, même ce qu'aucun module n'a reconnu, et c'est là qu'il confirme ce que les modules proposent de rattacher.
 category: Espace chefs d'U
 role_min: admin
 question: Où voir tous les e-mails reçus par l'unité ?
@@ -53,7 +53,8 @@ Deux réglages, dans *Configuration > Réglages* :
 - **Conservation du courrier sans association** (90 jours par défaut) —
   un message qu'aucun module ne rattache et sur lequel aucune
   proposition ne subsiste est ensuite supprimé, pièces jointes
-  comprises. Le délai se compte depuis la date du message.
+  comprises. Le délai se compte depuis la réception du message par le
+  site, pas depuis la date écrite par l'expéditeur.
 - **Espace maximal des pièces jointes** (500 Mo par défaut) — au-delà,
   les pièces jointes ne sont plus enregistrées (le message, lui, est
   conservé), les plus anciens messages sans association sont purgés, et

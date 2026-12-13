@@ -4,6 +4,7 @@ title: "Import bancaire : lignes écartées et refus"
 summary: Pourquoi des lignes d'un relevé n'ont pas été importées, ou pourquoi tout le fichier a été refusé.
 category: Espace animateurs
 role_min: intendant
+discovery: off
 question: Pourquoi certaines lignes de mon relevé n'ont-elles pas été importées ?
 question: Pourquoi mon import bancaire a-t-il été refusé ?
 paths: /finance/import

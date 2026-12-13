@@ -1,7 +1,7 @@
 ---
 id: scanner-un-billet
 title: Contrôler les entrées à la porte
-summary: Scanner un billet, retrouver quelqu'un par son nom, suivre le compte des arrivées.
+summary: L'écran « Scanner un billet » lit le code QR avec la caméra du téléphone ou retrouve quelqu'un par son nom, montre s'il a payé, et enregistre son entrée.
 category: Espace animateurs
 role_min: intendant
 discovery: 3
