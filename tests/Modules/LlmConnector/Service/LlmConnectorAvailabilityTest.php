@@ -318,7 +318,7 @@ class LlmConnectorAvailabilityTest extends TestCase
                 'llm_connector',
                 'llm_request_failed',
                 'error',
-                'LLM request failed',
+                'Requête IA échouée',
                 $this->callback(static fn(array $context): bool => $context['tier'] === 'capable'
                     && $context['error_code'] === LlmException::NO_MODEL
                     && $context['provider'] === 'Anthropic'),
@@ -344,7 +344,7 @@ class LlmConnectorAvailabilityTest extends TestCase
                 'llm_connector',
                 'llm_request_failed',
                 'error',
-                'LLM request failed',
+                'Requête IA échouée',
                 $this->callback(static fn(array $context): bool => $context['error_code'] === LlmException::NO_PROVIDER),
                 null
             );

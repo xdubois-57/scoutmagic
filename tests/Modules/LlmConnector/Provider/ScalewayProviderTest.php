@@ -46,7 +46,7 @@ class ScalewayProviderTest extends TestCase
     public function testListModelsThrowsOnNetworkFailure(): void
     {
         $this->expectException(LlmException::class);
-        $this->expectExceptionCode(LlmException::TIMEOUT);
+        $this->expectExceptionCode(LlmException::UNREACHABLE);
 
         $this->provider->listModels();
     }
@@ -80,7 +80,7 @@ class ScalewayProviderTest extends TestCase
     public function testCompleteThrowsOnNetworkFailure(): void
     {
         $this->expectException(LlmException::class);
-        $this->expectExceptionCode(LlmException::TIMEOUT);
+        $this->expectExceptionCode(LlmException::UNREACHABLE);
 
         $this->provider->complete('pixtral-12b-2409', 'Hello');
     }

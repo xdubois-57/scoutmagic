@@ -2623,6 +2623,22 @@ class SetupControllerTest extends TestCase
         $this->assertSame($existingPublicKey, $decoded['public_key']);
     }
 
+    /** The refusal is read by the person installing the site: French, like the rest of the wizard (#1512). */
+    public function testCheckDnsRefusesAMissingDomainInFrench(): void
+    {
+        $_SESSION['setup_token_verified'] = true;
+        $controller = new SetupController($this->twig, $this->secretManager, $this->dkimManager, $this->schemaPath);
+        $request = new Request('GET', '/setup/dns', ['domain' => '', 'selector' => ''], [], [], []);
+
+        $response = $controller->checkDns($request, []);
+
+        $this->assertSame(400, $response->getStatusCode());
+        $this->assertSame(
+            ['error' => 'Le domaine et le sélecteur sont obligatoires.'],
+            json_decode($response->getBody(), true)
+        );
+    }
+
     public function testCheckDnsReturnsKeyMissingMarkerForDkimWhenNoKeyExists(): void
     {
         // Past the pre-init token gate — this test is about what comes after it.

@@ -876,7 +876,7 @@
       "key": "registration_reenrollment_reminder_1_sent_on_moment",
       "default_value": "",
       "type": "text",
-      "label": "Campagne de réinscription : moment d'envoi de le premier rappel",
+      "label": "Campagne de réinscription : moment d'envoi du premier rappel",
       "description": "Marqueur interne : date et heure auxquelles le premier rappel a fini de partir vers toutes les familles. C'est ce que la page Réinscriptions affiche. Non modifiable.",
       "editable": false
     },
@@ -884,7 +884,7 @@
       "key": "registration_reenrollment_reminder_2_sent_on_moment",
       "default_value": "",
       "type": "text",
-      "label": "Campagne de réinscription : moment d'envoi de le second rappel",
+      "label": "Campagne de réinscription : moment d'envoi du second rappel",
       "description": "Marqueur interne : date et heure auxquelles le second rappel a fini de partir vers toutes les familles. C'est ce que la page Réinscriptions affiche. Non modifiable.",
       "editable": false
     },

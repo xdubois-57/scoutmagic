@@ -184,6 +184,18 @@ class LlmAttentionProviderTest extends TestCase
         $this->assertStringContainsString("n'a pas répondu à temps", $why);
     }
 
+    /** An unreachable provider is named as such, not as a slow one (#1512). */
+    public function testAnUnreachableProviderIsNotCalledSlow(): void
+    {
+        $this->configuredProvider([self::answer()]);
+        $this->store->recordFailure(LlmException::UNREACHABLE, new \DateTimeImmutable('2026-10-18 09:30:00'));
+
+        $why = $this->points()[0]->why;
+
+        $this->assertStringContainsString('injoignable', $why);
+        $this->assertStringNotContainsString('pas répondu', $why);
+    }
+
     /** A success on a clean site writes nothing: no settings row per request. */
     public function testASuccessOnACleanSiteWritesNothing(): void
     {
