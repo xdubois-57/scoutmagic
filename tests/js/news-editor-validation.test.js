@@ -104,6 +104,52 @@ describe('a save refused before it leaves the browser', () => {
         expect(items()).toEqual(['Adresse du récapitulatif : cette adresse e-mail n\'est pas valide']);
     });
 
+    it('says in French what each kind of wrong value needs', async () => {
+        await loadEditor({ hasCover: true, title: 'Camp', summary: 'Venez !' });
+        document.getElementById('body').insertAdjacentHTML('afterend', `
+            <label for="places">Places</label><input type="number" id="places" min="5" value="2">
+            <label for="price">Prix</label><input type="number" id="price" max="10" value="12">
+            <label for="opens">Ouverture</label><input type="date" id="opens" min="2026-12-31" value="2026-12-01">
+            <label for="closes">Fermeture</label><input type="date" id="closes" max="2026-12-31" value="2027-01-02">
+            <label for="site">Site</label><input type="url" id="site" value="pas un lien">
+            <label for="code">Code</label><input type="text" id="code" pattern="[0-9]{4}" title="quatre chiffres" value="abc">
+            <label for="ref">Référence</label><input type="text" id="ref" pattern="[A-Z]+" value="abc">
+            <input type="text" id="nickname" aria-label="Surnom" required>
+            <input type="text" id="town" placeholder="Localité" required>
+            <input type="radio" name="meal" value="yes" required><input type="radio" name="meal" value="no" required>`);
+        await press('save');
+
+        expect(items()).toEqual([
+            'Places : au moins 5',
+            'Prix : au plus 10',
+            'Ouverture : au plus tôt le 31/12/2026',
+            'Fermeture : au plus tard le 31/12/2026',
+            'Site : cette adresse web n\'est pas valide',
+            'Code : quatre chiffres',
+            'Référence : format incorrect',
+            'Surnom',
+            'Localité',
+            'meal',
+        ]);
+    });
+
+    it('still says what is missing when the dialog is unavailable', async () => {
+        await loadEditor({ hasCover: true, summary: 'Venez !' });
+        const show = vi.fn();
+        window.ScoutMagicToast = { show };
+        const dialogApi = window.ScoutMagicConfirm;
+        window.ScoutMagicConfirm = undefined;
+        try {
+            await press('save');
+        } finally {
+            window.ScoutMagicConfirm = dialogApi;
+            delete window.ScoutMagicToast;
+        }
+
+        expect(show).toHaveBeenCalledWith('Enregistrement impossible : Titre de l\'article', { variant: 'error' });
+        expect(document.activeElement).toBe(document.getElementById('news-title'));
+    });
+
     it('distinguishes an image still being prepared, and one that was refused', async () => {
         await loadEditor({ title: 'Camp', summary: 'Venez !' });
         const image = /** @type {HTMLInputElement} */ (document.getElementById('image'));
