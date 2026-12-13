@@ -12,6 +12,7 @@ use Core\Journal\JournalService;
 use Core\Member\Duplicate\MemberMergeListener;
 use Core\Member\Duplicate\MergeRowRepository;
 use Modules\Registration\Repository\PassageNoteRepository;
+use Modules\Registration\Repository\ReenrollmentRepository;
 
 /**
  * Brings the registration module's rows along when two identities of a
@@ -22,7 +23,12 @@ use Modules\Registration\Repository\PassageNoteRepository;
  * **Collision rules**, table by table:
  * - a reenrollment answer, a passage note or a planned section transfer is
  *   one per member and year: when both identities hold one for the same
- *   year, the one written last stays (`answered_at`, `updated_at`);
+ *   year, the one written last stays (`answered_at`, `updated_at`). The
+ *   answer kept also takes the other's `applied_leaving` when it has none
+ *   of its own (`ReenrollmentRepository::shareAppliedLeaving()`): that
+ *   value says what the automation last wrote into the departure box,
+ *   and the box that survives the merge is the one the other answer
+ *   wrote to, so without it a ticked box would read as a staff decision;
  * - a sibling declared twice on one request is one sibling: the duplicate
  *   row goes;
  * - a registration request linked to each identity keeps both requests —
@@ -65,7 +71,8 @@ final class RegistrationMergeListener implements MemberMergeListener
     public function __construct(
         private MergeRowRepository $rows,
         private JournalService $journal,
-        private PassageNoteRepository $passageNotes
+        private PassageNoteRepository $passageNotes,
+        private ReenrollmentRepository $reenrollments
     ) {
     }
 
@@ -99,6 +106,10 @@ final class RegistrationMergeListener implements MemberMergeListener
     {
         $handled = 0;
         $collisions = [];
+
+        // Before the loser of each pair of answers is deleted: the one kept
+        // must agree with the departure box that survives (#1574).
+        $this->reenrollments->shareAppliedLeaving($keptMemberId, $duplicateMemberId);
 
         foreach (self::PER_YEAR as $table => [$column, $scope, $latest]) {
             $result = $this->rows->repointUnique($table, $column, $scope, $latest, $keptMemberId, $duplicateMemberId);

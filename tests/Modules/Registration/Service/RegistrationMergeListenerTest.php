@@ -9,6 +9,7 @@ use Core\Journal\JournalService;
 use Core\Member\Duplicate\MergeRowRepository;
 use Core\Security\EncryptionService;
 use Modules\Registration\Repository\PassageNoteRepository;
+use Modules\Registration\Repository\ReenrollmentRepository;
 use Modules\Registration\Service\RegistrationMergeListener;
 use PHPUnit\Framework\TestCase;
 use Tests\DatabaseTestHelper;
@@ -35,7 +36,8 @@ final class RegistrationMergeListenerTest extends TestCase
         $this->listener = new RegistrationMergeListener(
             new MergeRowRepository($this->pdo),
             new JournalService(new JournalRepository($this->pdo)),
-            new PassageNoteRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)))
+            new PassageNoteRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))),
+            new ReenrollmentRepository($this->pdo, new EncryptionService(str_repeat('a', 32), str_repeat('b', 32)))
         );
         $this->pdo->exec(
             "INSERT INTO scout_years (label, start_date, end_date, is_current)
@@ -101,6 +103,82 @@ final class RegistrationMergeListenerTest extends TestCase
             "SELECT context FROM event_log WHERE event_type = 'registration_merge_collisions'"
         )->fetchColumn(), true);
         $this->assertSame(['registration_reenrollments' => 1], $context['collisions']);
+    }
+
+    private function appliedOf(int $member): ?int
+    {
+        $stmt = $this->pdo->prepare('SELECT applied_leaving FROM registration_reenrollments WHERE member_id = ?');
+        $stmt->execute([$member]);
+        $value = $stmt->fetchColumn();
+
+        return $value === false || $value === null ? null : (int) $value;
+    }
+
+    private function setApplied(int $member, int $value): void
+    {
+        $this->pdo->prepare('UPDATE registration_reenrollments SET applied_leaving = ? WHERE member_id = ?')
+            ->execute([$value, $member]);
+    }
+
+    /**
+     * Issue #1574: the answer kept had never reached a box, the one deleted
+     * had. The box that survives is the deleted one's, so the answer kept
+     * takes its `applied_leaving`.
+     */
+    public function testTheAnswerKeptTakesTheAppliedLeavingOfTheOneDeleted(): void
+    {
+        $this->reenrollment($this->kept, 'stays', '2026-06-01 10:00:00');
+        $this->reenrollment($this->duplicate, 'leaves', '2026-05-01 10:00:00');
+        $this->setApplied($this->duplicate, 1);
+
+        $this->listener->onMembersMerged($this->kept, $this->duplicate);
+
+        $this->assertSame(1, $this->appliedOf($this->kept));
+    }
+
+    public function testAnAppliedLeavingOfFalseIsCarriedOverToo(): void
+    {
+        $this->reenrollment($this->kept, 'stays', '2026-05-01 10:00:00');
+        $this->reenrollment($this->duplicate, 'leaves', '2026-06-01 10:00:00');
+        $this->setApplied($this->kept, 0);
+
+        $this->listener->onMembersMerged($this->kept, $this->duplicate);
+
+        $this->assertSame(0, $this->appliedOf($this->kept));
+    }
+
+    /** The answer kept already holds its own value: it is not replaced. */
+    public function testAnAnswerKeptWithItsOwnAppliedLeavingKeepsIt(): void
+    {
+        $this->reenrollment($this->kept, 'stays', '2026-06-01 10:00:00');
+        $this->reenrollment($this->duplicate, 'leaves', '2026-05-01 10:00:00');
+        $this->setApplied($this->kept, 0);
+        $this->setApplied($this->duplicate, 1);
+
+        $this->listener->onMembersMerged($this->kept, $this->duplicate);
+
+        $this->assertSame(0, $this->appliedOf($this->kept));
+    }
+
+    public function testNeitherAnswerHavingAValueLeavesItUnset(): void
+    {
+        $this->reenrollment($this->kept, 'stays', '2026-06-01 10:00:00');
+        $this->reenrollment($this->duplicate, 'leaves', '2026-05-01 10:00:00');
+
+        $this->listener->onMembersMerged($this->kept, $this->duplicate);
+
+        $this->assertNull($this->appliedOf($this->kept));
+    }
+
+    /** One identity answered alone: nothing to share, the value moves with the row. */
+    public function testALoneAnswerKeepsItsAppliedLeaving(): void
+    {
+        $this->reenrollment($this->duplicate, 'leaves', '2026-05-01 10:00:00');
+        $this->setApplied($this->duplicate, 1);
+
+        $this->listener->onMembersMerged($this->kept, $this->duplicate);
+
+        $this->assertSame(1, $this->appliedOf($this->kept));
     }
 
     /**
