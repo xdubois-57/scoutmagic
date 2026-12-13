@@ -117,9 +117,13 @@ final class TriageExtractScrubber
 
     /**
      * Four dotted groups, not glued to a longer dotted number on either
-     * side — a full stop closing the sentence is not a fifth group.
+     * side — a full stop closing the sentence is not a fifth group. A dot
+     * may be escaped (`^203\.0\.113\.7$`, how a rewrite rule or a
+     * `SetEnvIf` writes an address in a regular expression): it is the same
+     * address and gets the same token.
      */
-    private const IPV4 = '/(?<!\d\.)(?<![0-9A-Za-z])(?:\d{1,3}\.){3}\d{1,3}(?!\.\d)(?![0-9A-Za-z])/';
+    private const IPV4 = '/(?<!\d\.)(?<!\d\\\\\.)(?<![0-9A-Za-z])'
+        . '(?:\d{1,3}\\\\?\.){3}\d{1,3}(?!\\\\?\.\d)(?![0-9A-Za-z])/';
 
     /** Eight hexadecimal groups, seven colons. */
     private const IPV6_FULL = '/(?<![\w:])(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?![\w:])/i';
@@ -265,7 +269,7 @@ final class TriageExtractScrubber
         );
         $text = (string) preg_replace_callback(
             self::IPV4,
-            fn (array $m): string => $this->token('ip', $m[0]),
+            fn (array $m): string => $this->token('ip', str_replace('\\', '', $m[0])),
             $text
         );
         $text = (string) preg_replace_callback(

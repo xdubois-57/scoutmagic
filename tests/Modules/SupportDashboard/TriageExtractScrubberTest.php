@@ -276,6 +276,25 @@ class TriageExtractScrubberTest extends TestCase
         );
     }
 
+    /**
+     * A rule written as a regular expression escapes the dots of an address
+     * (`^203\.0\.113\.7$`): still the same address, still the same token.
+     */
+    public function testAnAddressWithEscapedDotsInARuleIsMaskedLikeAPlainOne(): void
+    {
+        $rule = 'RewriteCond %{REMOTE_ADDR} ^203\.0\.113\.7$';
+        $setenv = 'SetEnvIf Remote_Addr "^198\.51\.100\.42$" BLOCK=1';
+
+        $cond = $this->scrubber->scrubConfiguration($rule);
+        $env = $this->scrubber->scrubConfiguration($setenv);
+        $plain = $this->scrubber->scrubConfiguration('from 203.0.113.7');
+
+        $this->assertSame('RewriteCond %{REMOTE_ADDR} ^ip-1$', $cond);
+        $this->assertSame('SetEnvIf Remote_Addr "^ip-2$" BLOCK=1', $env);
+        $this->assertSame('from ip-1', $plain, 'the escaped and the plain spelling share one token');
+        $this->assertSame('a \.1\.2\.3 b', $this->scrubber->scrubConfiguration('a \.1\.2\.3 b'));
+    }
+
     public function testAnIpv6ClientWithoutAPortIsTheWholeAddress(): void
     {
         $out = $this->scrubber->scrub(
