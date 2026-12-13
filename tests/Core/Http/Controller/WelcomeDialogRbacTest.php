@@ -29,7 +29,7 @@ if (!defined('AUTHZ_SUPPORT_TEST')) {
 require_once dirname(__DIR__, 4) . '/scripts/authz-support.php';
 
 /**
- * The role boundary of the route « Activer les notifications ? » writes
+ * The role boundary of the route the welcome dialog (#1810) writes
  * through (ARCHITECTURE.md §8.111): `identified`, allowed at that floor
  * and refused one level below.
  *
@@ -38,9 +38,9 @@ require_once dirname(__DIR__, 4) . '/scripts/authz-support.php';
  * has nothing to record. The guard is the Router's, never the
  * controller's, so a stub is what proves it.
  */
-final class PushInvitationRbacTest extends TestCase
+final class WelcomeDialogRbacTest extends TestCase
 {
-    private const PATH = '/api/notifications/invitation';
+    private const PATH = '/api/welcome/answer';
 
     private Environment $twig;
     private AppConfig $config;
@@ -147,12 +147,12 @@ final class PushInvitationRbacTest extends TestCase
     private function handle(): Response
     {
         $router = new Router();
-        $router->addRoute('POST', self::PATH, PushInvitationStubController::class, 'answer', 'identified');
+        $router->addRoute('POST', self::PATH, WelcomeDialogStubController::class, 'answer', 'identified');
 
         $frontController = new FrontController($router, $this->twig, $this->config);
         $frontController->registerController(
-            PushInvitationStubController::class,
-            new PushInvitationStubController($this->twig)
+            WelcomeDialogStubController::class,
+            new WelcomeDialogStubController($this->twig)
         );
 
         return $frontController->handle(new Request('POST', self::PATH, [], [], [], []));
@@ -168,7 +168,7 @@ final class PushInvitationRbacTest extends TestCase
     }
 }
 
-class PushInvitationStubController extends AbstractController
+class WelcomeDialogStubController extends AbstractController
 {
     /**
      * @param array<string, string> $params

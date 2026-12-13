@@ -5,7 +5,10 @@
 
 // Digital keys (WebAuthn passkeys) on « Mon compte »
 // (core/View/templates/account/index.html.twig): registering one, and
-// revoking one. Extracted from the template's inline <script> so the
+// revoking one. The registration ceremony itself lives in
+// /assets/js/passkey-register.js since #1810, shared with the installed
+// application's welcome dialog; this file keeps what is « Mon compte »'s
+// own — the name field, the toasts, the reload, the revocation. Extracted from the template's inline <script> so the
 // Vitest suite can exercise the production code directly
 // (tests/js/account-passkeys.test.js).
 //
@@ -47,73 +50,19 @@
     }
 
     /**
-     * WebAuthn speaks ArrayBuffer; the server speaks base64url. These two
-     * are the whole translation.
+     * The server refused to add a key to a session whose last login is
+     * older than ten minutes (issue #1115). Explain, and offer to go and
+     * confirm — the login page brings the owner back to « Mon compte »
+     * afterwards. passkey-register.js only ever hands on a `/login?`
+     * address, whatever the answer held.
      *
-     * @param {string} b64
-     * @returns {ArrayBuffer}
+     * @param {PasskeyRegistrationResult} result
      */
-    function base64ToBuffer(b64) {
-        var bin = atob(String(b64).replaceAll('-', '+').replaceAll('_', '/'));
-        // codePointAt is safe here where it would not be on arbitrary text:
-        // atob() returns a BINARY string, every code unit 0-255, so no
-        // surrogate pair can exist for the two to disagree about.
-        return Uint8Array.from(bin, function (c) { return c.codePointAt(0); }).buffer;
-    }
-
-    /**
-     * @param {ArrayBuffer} buf
-     * @returns {string}
-     */
-    function bufferToBase64(buf) {
-        // Same reasoning as base64ToBuffer: every byte is 0-255, so
-        // fromCodePoint and fromCharCode agree exactly. The padding strip is
-        // bounded to {1,2} rather than `+` because base64 never emits more,
-        // which also removes the backtracking a bare `=+$` allows.
-        return btoa(String.fromCodePoint.apply(null, /** @type {any} */ (new Uint8Array(buf))))
-            .replaceAll('+', '-').replaceAll('/', '_').replace(/={1,2}$/, '');
-    }
-
-    /**
-     * What to tell the owner when navigator.credentials.create() throws.
-     * A function of its own so the registration handler reads as one
-     * sequence of steps rather than carrying this three-way branch inline.
-     *
-     * @param {unknown} err
-     * @returns {string}
-     */
-    function registrationErrorMessage(err) {
-        switch (/** @type {any} */ (err)?.name) {
-            // The platform authenticator already holds a key for this
-            // account on this device (excludeCredentials prevents a
-            // duplicate).
-            case 'InvalidStateError':
-                return 'Cet appareil possède déjà une clé enregistrée pour ce compte.';
-            case 'NotAllowedError':
-                return 'L\'enregistrement a été annulé.';
-            default:
-                return 'L\'enregistrement a échoué.';
-        }
-    }
-
-    /**
-     * The server refuses to add a key to a session whose last login is
-     * older than ten minutes (issue #1115) and says where to confirm:
-     * `{error, reauth_url}`. Explain, and offer to go there — the login
-     * page brings the owner back to « Mon compte » afterwards. Only a
-     * login-page address is followed, whatever the answer holds.
-     *
-     * @param {any} data
-     * @returns {boolean} true when the answer was such a refusal
-     */
-    function offerReauthentication(data) {
-        var url = data?.reauth_url;
-        if (typeof url !== 'string' || !url.startsWith('/login?')) {
-            return false;
-        }
+    function offerReauthentication(result) {
+        var url = result.reauthUrl || '';
         void window.ScoutMagicConfirm.ask({
             title: 'Confirmez votre identité',
-            message: data.error || 'Pour votre sécurité, confirmez votre identité en vous reconnectant.',
+            message: result.message || 'Pour votre sécurité, confirmez votre identité en vous reconnectant.',
             confirmLabel: 'Me reconnecter',
             variant: 'primary'
         }).then(function (confirmed) {
@@ -121,7 +70,6 @@
                 window.location.href = url;
             }
         });
-        return true;
     }
 
     // A browser with no WebAuthn cannot be talked into it: say so, and
@@ -151,56 +99,26 @@
                 return;
             }
 
-            var deviceLabel = labelInput?.value || 'Clé sans nom';
-
-            var optRes = await api.getJson('/account/passkey/register-options');
-            if (offerReauthentication(optRes.data)) {
+            // The ceremony itself — options, WebAuthn, the POST — is
+            // passkey-register.js's, shared with the welcome dialog.
+            var passkeys = window.ScoutMagicPasskeys;
+            if (!passkeys) {
+                toastError('L\'enregistrement a échoué.');
                 return;
             }
-            if (!optRes.ok || !optRes.data) {
-                toastError('Les options d\'enregistrement n\'ont pas pu être obtenues.');
-                return;
-            }
+            var result = await passkeys.register(labelInput?.value || '');
 
-            var options = optRes.data;
-            options.challenge = base64ToBuffer(options.challenge);
-            options.user.id = base64ToBuffer(options.user.id);
-            if (options.excludeCredentials) {
-                options.excludeCredentials = options.excludeCredentials.map(function (c) {
-                    return { ...c, id: base64ToBuffer(c.id) };
-                });
-            }
-
-            /** @type {any} */
-            var credential;
-            try {
-                credential = await navigator.credentials.create({ publicKey: options });
-            } catch (err) {
-                toastError(registrationErrorMessage(err));
-                return;
-            }
-
-            var res = await api.postJson('/account/passkey/register', {
-                id: credential.id,
-                rawId: bufferToBase64(credential.rawId),
-                response: {
-                    attestationObject: bufferToBase64(credential.response.attestationObject),
-                    clientDataJSON: bufferToBase64(credential.response.clientDataJSON)
-                },
-                type: credential.type,
-                device_label: deviceLabel
-            });
-
-            if (res.data?.success) {
+            if (result.status === 'registered') {
                 // A new key changes the list, its labels and its dates —
                 // the page re-renders rather than patching them by hand.
                 window.location.reload();
                 return;
             }
-            if (offerReauthentication(res.data)) {
+            if (result.status === 'reauth') {
+                offerReauthentication(result);
                 return;
             }
-            toastError(res.data?.error || 'L\'enregistrement a échoué.');
+            toastError(result.message || 'L\'enregistrement a échoué.');
         });
     }
 

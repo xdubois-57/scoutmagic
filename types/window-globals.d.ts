@@ -67,6 +67,14 @@ interface ScoutMagicRichTextOptions {
     decorate?: (container: HTMLElement) => void;
 }
 
+// public/assets/js/passkey-register.js — what one registration attempt
+// came to. `reauthUrl` is always a `/login?` address.
+interface PasskeyRegistrationResult {
+    status: 'registered' | 'cancelled' | 'reauth' | 'error';
+    message?: string;
+    reauthUrl?: string;
+}
+
 interface Window {
     // public/assets/vendor/chartjs/chart.umd.min.js — present only on the
     // pages that load it.
@@ -513,7 +521,7 @@ interface Window {
     };
     // public/assets/js/push-subscribe.js — subscribing and unsubscribing
     // this device to Web Push, shared by the « Mon compte » switch and by
-    // the installed application's invitation (ARCHITECTURE.md §8.111).
+    // the installed application's welcome dialog (ARCHITECTURE.md §8.111).
     // Every call resolves a status string rather than throwing: both
     // callers have to tell "the browser said no" apart from "something
     // broke" to say the right sentence.
@@ -523,11 +531,20 @@ interface Window {
         enable: (vapidPublicKey: string) => Promise<'enabled' | 'denied' | 'error'>;
         disable: () => Promise<'disabled' | 'error'>;
     };
-    // public/assets/js/push-invitation.js — « Activer les notifications ? ».
-    // `showing` is set SYNCHRONOUSLY, before that file can return, because
+    // public/assets/js/passkey-register.js — registering a digital key
+    // (WebAuthn), shared by « Mon compte » and the installed
+    // application's welcome dialog (#1810). register() resolves a status
+    // rather than throwing, for ScoutMagicPush's reason.
+    ScoutMagicPasskeys?: {
+        isSupported: () => boolean;
+        register: (deviceLabel: string) => Promise<PasskeyRegistrationResult>;
+    };
+    // public/assets/js/welcome-dialog.js — « Bienvenue dans votre
+    // application ! » (ARCHITECTURE.md §8.111). `showing` is set
+    // SYNCHRONOUSLY, before that file can return, because
     // /assets/js/help-discovery.js reads it on its first statement to know
     // whether the page already has a dialog in it.
-    ScoutMagicPushInvitation?: {
+    ScoutMagicWelcome?: {
         showing: boolean;
     };
     ScoutMagicNav?: {

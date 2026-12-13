@@ -93,8 +93,11 @@ class E2eOverlayGestureRatchetTest extends TestCase
         // not a dialog that opens or closes.
         'tests/e2e/specs/help-discovery.spec.js' => [
             'help-discovery-modal toHaveCount' => 7,
-            'push-invitation-modal toHaveCount' => 1,
+            'welcome-modal toHaveCount' => 1,
         ],
+        // The installed application's welcome dialog (#1810): none over an
+        // incomplete profile, on a page that has just loaded.
+        'tests/e2e/specs/welcome-dialog.spec.js' => ['welcome-modal toHaveCount' => 1],
     ];
 
     /**

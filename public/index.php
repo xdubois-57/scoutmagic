@@ -4223,12 +4223,16 @@ $helpService = new \Core\Help\HelpService($helpRegistry);
 // Built here so both the Twig global below and
 // Core\Http\Controller\HelpDiscoveryController share one instance.
 $seenHelpTopicRepository = new \Core\Help\Discovery\SeenTopicRepository($pdo);
-// The one piece of stored state behind « Activer les notifications ? »
+// The stored state behind the welcome dialog's push proposal
 // (§8.111): whether this account has already answered « Plus tard ».
 // Built here for the same reason as the line above — the Twig global that
 // decides whether the dialog ships and the controller that records the
 // answer share one instance.
 $pushInvitationRepository = new \Core\Notification\PushInvitationRepository($pdo);
+// Its twin for the welcome dialog's other proposal, « Connexion
+// simplifiée » (#1810): whether this account answered « Plus tard » to
+// adding a digital key.
+$passkeyInvitationRepository = new \Core\Security\PasskeyInvitationRepository($pdo);
 // The « aller sur la page » link a topic carries (Core\Help\
 // HelpPageLinkResolver): it reads the router's own table for the label
 // and the role floor of the page a topic documents, so the link never
@@ -4839,17 +4843,18 @@ $router->addRoute(
     'public'
 );
 $router->addRoute('DELETE', '/api/push-subscription', PushSubscriptionController::class, 'unsubscribe', 'identified');
-// The answer to « Activer les notifications ? », the invitation the
-// installed application offers once (ARCHITECTURE.md §8.111). The
-// subscription itself still goes through the route just above, whichever
+// The answer to « Bienvenue dans votre application ! », the welcome
+// dialog the installed application offers (ARCHITECTURE.md §8.111,
+// #1810). The subscription itself still goes through the route just
+// above, and a digital key through /account/passkey/register, whichever
 // surface asked for it. role_min: identified — the account it records
 // against is the session's, never a value in the payload — and a CSRF
 // token is mandatory like on every other POST of this site (SECURITY.md
 // §4; the GitHub webhook is the single exception).
 $router->addRoute(
     'POST',
-    '/api/notifications/invitation',
-    \Core\Http\Controller\PushInvitationController::class,
+    '/api/welcome/answer',
+    \Core\Http\Controller\WelcomeDialogController::class,
     'answer',
     'identified'
 );
@@ -6940,24 +6945,27 @@ if ($helpDiscovery !== null) {
     $twig->addGlobal('help_discovery', $helpDiscovery);
 }
 
-// « Activer les notifications ? » (Core\Notification, ARCHITECTURE.md
-// §8.111) — the same server-side shape as the tips dialog just above: the
-// global is set only when this account may be asked at all, so
-// base.html.twig includes the partial or does not.
+// « Bienvenue dans votre application ! » (Core\Notification,
+// ARCHITECTURE.md §8.111, #1810) — the same server-side shape as the tips
+// dialog just above: the global is set only when this account may be
+// offered at least one proposal, so base.html.twig includes the partial or
+// does not, and the partial renders only the proposals listed.
 //
 // Unlike the tips, the server is only half the decision. Whether the page
 // is being read INSIDE the installed application is a media query and a
-// per-device fact, so public/assets/js/push-invitation.js is what opens
+// per-device fact, so public/assets/js/welcome-dialog.js is what opens
 // the dialog — this only decides whether it is in the page to be opened.
 // Timing does not matter here the way it does for the two globals above
 // (nothing about it depends on the modules having registered anything),
 // but it belongs next to them: the three are one decision from a
 // reader's point of view — which single dialog, if any, this page carries.
-$pushInvitationService = new \Core\Notification\PushInvitationService(
+$welcomeDialogService = new \Core\Notification\WelcomeDialogService(
     $pushInvitationRepository,
+    $passkeyInvitationRepository,
+    new \Core\Security\WebAuthnCredentialRepository($pdo),
     (string) ($secrets['vapid_public_key'] ?? '')
 );
-if ($pushInvitationService->offerForRequest(
+$welcomeOffers = $welcomeDialogService->offersForRequest(
     AuthSession::getUserAccountId(),
     $request->getMethod(),
     $request->getPath(),
@@ -6965,9 +6973,13 @@ if ($pushInvitationService->offerForRequest(
     // reason as the tips dialog above: a modal backdrop over the consent
     // banner swallows the very decision the site is asking for.
     $cookieConsentService->hasConsented(),
-    $profileComplete
-)) {
-    $twig->addGlobal('push_invitation', true);
+    $profileComplete,
+    // A key can only be added within ten minutes of a sign-in (#1115), so
+    // the key proposal is only offered inside that window.
+    \Core\Security\RecentAuthentication::isRecent()
+);
+if ($welcomeOffers->any()) {
+    $twig->addGlobal('welcome_dialog', $welcomeOffers);
 }
 
 // Determine the active menu section AND which specific page button should
@@ -7155,15 +7167,16 @@ $frontController->registerController(
         $seenHelpTopicRepository
     )
 );
-// « Activer les notifications ? » (§8.111). Here rather than next to the
-// other Core\Notification controllers because of the dependency, not the
+// The welcome dialog (§8.111). Here rather than next to the other
+// Core\Notification controllers because of the dependency, not the
 // subject: answering that dialog holds the day's tips back, which needs
 // the discovery service built just above.
 $frontController->registerController(
-    \Core\Http\Controller\PushInvitationController::class,
-    new \Core\Http\Controller\PushInvitationController(
+    \Core\Http\Controller\WelcomeDialogController::class,
+    new \Core\Http\Controller\WelcomeDialogController(
         $twig,
         $pushInvitationRepository,
+        $passkeyInvitationRepository,
         $helpDiscoveryService
     )
 );

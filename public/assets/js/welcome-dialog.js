@@ -1,0 +1,259 @@
+/*!
+ * ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ * Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+ */
+
+// « Bienvenue dans votre application ! » — the welcome dialog the
+// installed application offers (partials/welcome_dialog.html.twig,
+// ARCHITECTURE.md §8.111, #1810): a digital key and push notifications,
+// two independent proposals in one dialog.
+//
+// The server has already decided which proposals this ACCOUNT may be
+// offered (signed in, profile complete, cookies answered, never refused,
+// no key yet and a recent sign-in for the key, a VAPID pair for push).
+// What is left is the half only a browser knows, and it is the whole
+// point of the feature: is this page being read inside the installed
+// application, and can this device carry out each proposal? A proposal it
+// cannot carry out is removed from the dialog, never greyed out; with
+// none left, the dialog does not open.
+//
+// **That decision is synchronous, and it has to be.** This file runs
+// immediately before /assets/js/help-discovery.js, which opens the tips
+// dialog on load — so the flag below has to be set before that script's
+// first statement, or two modals stack. Which is why the push test is
+// `Notification.permission === 'default'` rather than "does this device
+// have a subscription" (the second is a promise, and the first implies
+// it), and the key test is `PublicKeyCredential` being there rather than
+// `isUserVerifyingPlatformAuthenticatorAvailable()`, a promise too — and a
+// device with no built-in authenticator can still use a security key or a
+// phone nearby, which the device's own prompt offers.
+//
+// One network call, at the close: the proposals the reader declined.
+// Configured is not declined; a technical failure (network, server, a
+// sign-in grown too old for a key) is not a choice either; and a
+// permission the device itself refused is remembered by the device. Only
+// what is left — presented, not configured, not failed — is sent, and the
+// server remembers it for the account.
+(function () {
+    var ENDPOINT = '/api/welcome/answer';
+
+    // Set before anything else can return: help-discovery.js reads this
+    // to know whether the page already has a dialog in it.
+    window.ScoutMagicWelcome = { showing: false };
+
+    var modal = document.getElementById('welcome-modal');
+    if (!modal) {
+        return;
+    }
+
+    // Same two-sided test as offline-cache.js and file-viewer.js: the
+    // media query everywhere, and iOS Safari's own flag, which is the only
+    // signal there.
+    var installed = window.matchMedia?.('(display-mode: standalone)').matches
+        || window.navigator.standalone === true;
+    if (!installed) {
+        return;
+    }
+
+    var passkeySection = /** @type {HTMLElement|null} */ (modal.querySelector('[data-welcome-proposal="passkey"]'));
+    var pushSection = /** @type {HTMLElement|null} */ (modal.querySelector('[data-welcome-proposal="push"]'));
+
+    var push = window.ScoutMagicPush;
+    var vapidPublicKey = pushSection?.dataset.vapidPublicKey || '';
+    var pushPossible = !!pushSection && !!push && push.isSupported(vapidPublicKey)
+        && typeof Notification !== 'undefined' && Notification.permission === 'default';
+
+    var passkeys = window.ScoutMagicPasskeys;
+    var passkeyPossible = !!passkeySection && !!passkeys && passkeys.isSupported();
+
+    // A proposal this device cannot carry out leaves the page entirely, so
+    // nothing reads it, focuses it or sends it as declined.
+    if (pushSection && !pushPossible) {
+        pushSection.remove();
+        pushSection = null;
+    }
+    if (passkeySection && !passkeyPossible) {
+        passkeySection.remove();
+        passkeySection = null;
+    }
+    if (!pushSection && !passkeySection) {
+        return;
+    }
+
+    window.ScoutMagicWelcome.showing = true;
+
+    /**
+     * Where each proposal stands. 'offered' is the only state a close
+     * turns into a refusal.
+     *
+     * - offered:  shown, not configured — includes a key prompt the reader
+     *             closed (« annulé »), since that is the reader's choice
+     * - done:     configured on this device
+     * - device:   the device refused the permission; it remembers that
+     * - failed:   a technical failure — nothing to record, retry possible
+     * - stale:    the sign-in is too old to add a key; next sign-in
+     *
+     * @type {{push?: string, passkey?: string}}
+     */
+    var state = {};
+    if (pushSection) state.push = 'offered';
+    if (passkeySection) state.passkey = 'offered';
+
+    var laterButton = /** @type {HTMLElement|null} */ (modal.querySelector('[data-welcome-later]'));
+    var doneButton = /** @type {HTMLElement|null} */ (modal.querySelector('[data-welcome-done]'));
+    var scopeNote = /** @type {HTMLElement|null} */ (modal.querySelector('[data-welcome-scope]'));
+
+    /**
+     * Shows one of a section's notices, hiding its others.
+     *
+     * @param {HTMLElement|null} section
+     * @param {string|null} which the data-attribute of the notice to show
+     * @param {string} [text] replaces the notice's text when given
+     */
+    function notice(section, which, text) {
+        if (!section) return;
+        section.querySelectorAll('output, [role="alert"]').forEach(function (el) {
+            el.classList.add('d-none');
+        });
+        if (!which) return;
+        var el = section.querySelector('[' + which + ']');
+        if (el) {
+            if (text) el.textContent = text;
+            el.classList.remove('d-none');
+        }
+    }
+
+    /** @param {Element|null} el */
+    function hide(el) {
+        if (el) el.classList.add('d-none');
+    }
+
+    // « Plus tard » and its scope while something can still be declined;
+    // « Terminé » alone once nothing is left to configure.
+    function refreshFooter() {
+        var open = Object.values(state).some(function (s) { return s === 'offered' || s === 'failed'; });
+        if (open) return;
+        hide(laterButton);
+        hide(scopeNote);
+        if (doneButton) doneButton.classList.remove('d-none');
+    }
+
+    var api = window.ScoutMagicApi;
+
+    /**
+     * @param {HTMLButtonElement} button
+     * @param {() => Promise<void>} work
+     */
+    function run(button, work) {
+        if (api) {
+            void api.withDisabled(button, work);
+        } else {
+            void work();
+        }
+    }
+
+    // --- Connexion simplifiée -------------------------------------------
+
+    if (passkeySection && passkeys) {
+        var section = passkeySection;
+        var registrar = passkeys;
+        var passkeyButton = /** @type {HTMLButtonElement|null} */ (section.querySelector('[data-welcome-passkey-action]'));
+        var passkeyForm = section.querySelector('[data-welcome-passkey-form]');
+        var labelInput = /** @type {HTMLInputElement|null} */ (section.querySelector('#welcome-passkey-label'));
+
+        /** @returns {Promise<void>} */
+        var addKey = async function () {
+            var result = await registrar.register(labelInput?.value || '');
+            switch (result.status) {
+                case 'registered':
+                    state.passkey = 'done';
+                    hide(passkeyForm);
+                    notice(section, 'data-welcome-passkey-success');
+                    break;
+                case 'cancelled':
+                    // Closing the device's prompt is the reader's choice:
+                    // the proposal stays open, and stays a refusal if the
+                    // dialog is closed now.
+                    state.passkey = 'offered';
+                    notice(section, 'data-welcome-passkey-cancelled');
+                    break;
+                case 'reauth':
+                    // No re-authentication from here (the maintainer's
+                    // decision on #1810): the next sign-in offers the key
+                    // again, and nothing is recorded.
+                    state.passkey = 'stale';
+                    hide(passkeyForm);
+                    notice(section, 'data-welcome-passkey-stale');
+                    break;
+                default:
+                    state.passkey = 'failed';
+                    notice(section, 'data-welcome-passkey-error', result.message || 'L\'enregistrement a échoué.');
+            }
+            refreshFooter();
+        };
+
+        if (passkeyButton) {
+            var keyButton = passkeyButton;
+            keyButton.addEventListener('click', function () {
+                run(keyButton, addKey);
+            });
+        }
+    }
+
+    // --- Notifications push ---------------------------------------------
+
+    if (pushSection && push) {
+        var pushBox = pushSection;
+        var subscriber = push;
+        var pushButton = /** @type {HTMLButtonElement|null} */ (pushBox.querySelector('[data-welcome-push-action]'));
+
+        /** @returns {Promise<void>} */
+        var enablePush = async function () {
+            var status = await subscriber.enable(vapidPublicKey);
+            if (status === 'enabled') {
+                state.push = 'done';
+                hide(pushButton);
+                notice(pushBox, 'data-welcome-push-success');
+            } else if (status === 'denied') {
+                // Final for this device — the browser will not ask again
+                // and remembers it on its own. Not an account refusal: a
+                // second device may still be asked.
+                state.push = 'device';
+                hide(pushButton);
+                notice(pushBox, 'data-welcome-push-denied');
+            } else {
+                state.push = 'failed';
+                notice(pushBox, 'data-welcome-push-error');
+            }
+            refreshFooter();
+        };
+
+        if (pushButton) {
+            var bellButton = pushButton;
+            bellButton.addEventListener('click', function () {
+                run(bellButton, enablePush);
+            });
+        }
+    }
+
+    // --- The close ------------------------------------------------------
+
+    // One call and one only: « Plus tard », « Terminé », the close cross,
+    // Escape and a click on the backdrop all arrive here.
+    var settled = false;
+    modal.addEventListener('hidden.bs.modal', function () {
+        if (settled) return;
+        settled = true;
+
+        var declined = Object.keys(state).filter(function (key) {
+            return state[/** @type {'push'|'passkey'} */ (key)] === 'offered';
+        });
+        if (api) {
+            void api.postJson(ENDPOINT, { declined: declined });
+        }
+    });
+
+    if (window.bootstrap) {
+        window.bootstrap.Modal.getOrCreateInstance(modal).show();
+    }
+}());

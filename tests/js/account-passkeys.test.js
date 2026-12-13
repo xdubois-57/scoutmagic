@@ -4,8 +4,9 @@
 // window.ScoutMagicToast), window.location.reload (jsdom does not
 // implement navigation) and navigator.credentials (jsdom has no
 // WebAuthn). Exercises the REAL implementation in
-// public/assets/js/account-passkeys.js (imported below, never
-// reimplemented here). That file is an IIFE that reads the DOM at import
+// public/assets/js/account-passkeys.js and the registration ceremony it
+// delegates to, public/assets/js/passkey-register.js (both imported
+// below, never reimplemented here). That file is an IIFE that reads the DOM at import
 // time, so each test builds its fixture first and then imports the
 // module via vi.resetModules() + await import().
 //
@@ -106,6 +107,7 @@ describe('account-passkeys.js', () => {
         // window.ScoutMagicApi (base.html.twig guarantees this load order
         // in production).
         await import('../../public/assets/js/api.js');
+        await import('../../public/assets/js/passkey-register.js');
         await import('../../public/assets/js/account-passkeys.js');
     }
 

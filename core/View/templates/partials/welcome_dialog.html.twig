@@ -1,0 +1,129 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+{#
+  « Bienvenue dans votre application ! » — the welcome dialog the
+  installed application offers (ARCHITECTURE.md §8.111, design.md §7.14,
+  #1810): a digital key and push notifications, in one dialog rather than
+  two in a row.
+
+  Two halves decide whether this is ever seen. The server decides which
+  proposals ship at all (Core\Notification\WelcomeDialogService, read here
+  as the `welcome_dialog` global: `.passkey` and `.push`); the browser
+  decides whether the dialog opens, and drops a proposal this device
+  cannot carry out, because "is this page being read inside the installed
+  application" is a media query and a per-device fact — see
+  /assets/js/welcome-dialog.js. A proposal the device drops is removed
+  from the page, never greyed out.
+
+  Each proposal goes through the same endpoint « Mon compte » uses, so
+  there is no second way to add a key or to subscribe. What closes this
+  dialog is a single call to /api/welcome/answer, listing what was
+  declined.
+
+  No <form> around the body and the footer, for §8.95's reason: nothing is
+  submitted here, the persistence is a fetch, and a <form> spanning both
+  halves of a scrollable modal pushes its footer off a phone's screen.
+#}
+{% embed 'partials/modal.html.twig' with {
+    id: 'welcome-modal',
+    title: 'Bienvenue dans votre application !',
+    static_backdrop: false,
+    offers: welcome_dialog,
+} only %}
+    {% block body %}
+        <p class="mb-3">Configurez ces fonctionnalités pour profiter pleinement de l'application.</p>
+
+        {% if offers.passkey %}
+            <section class="mb-3" data-welcome-proposal="passkey" aria-labelledby="welcome-passkey-title">
+                <h3 class="h6 mb-1" id="welcome-passkey-title">
+                    <i class="bi bi-fingerprint" aria-hidden="true"></i> Connexion simplifiée
+                </h3>
+                <p class="small mb-2">
+                    Connectez-vous avec votre visage ou votre empreinte si votre appareil le permet,
+                    sans devoir demander un lien par e-mail.
+                </p>
+                <div data-welcome-passkey-form>
+                    {# Naming the key is the only chance to tell two
+                       authenticators apart later in « Mon compte » — the
+                       same field, optional, as there. #}
+                    <label class="form-label small mb-1" for="welcome-passkey-label">Nom de cette clé (facultatif)</label>
+                    <input type="text" id="welcome-passkey-label" class="form-control form-control-sm mb-2"
+                           placeholder="ex. Téléphone de Camille" maxlength="100" autocomplete="off">
+                    <button type="button" class="btn btn-primary w-100" data-welcome-passkey-action>
+                        Configurer une clé numérique
+                    </button>
+                </div>
+                {# An output element rather than a paragraph carrying the
+                   status role: it is a live region natively, which is what
+                   reaches a screen reader on every device (SonarCloud
+                   Web:S6819). `d-block` because it is inline by default. #}
+                <output class="text-success small d-none d-block" data-welcome-passkey-success>
+                    C'est fait : vous pourrez vous connecter avec cette clé.
+                </output>
+                <output class="text-warning small mt-2 d-none d-block" data-welcome-passkey-cancelled>
+                    La création de la clé a été annulée. Vous pouvez réessayer.
+                </output>
+                <output class="text-body-secondary small mt-2 d-none d-block" data-welcome-passkey-stale>
+                    Votre connexion date de plus de dix minutes : la clé vous sera proposée à votre
+                    prochaine connexion, ou depuis « Mon compte ».
+                </output>
+                <p class="text-danger small mt-2 mb-0 d-none" data-welcome-passkey-error role="alert"></p>
+            </section>
+        {% endif %}
+
+        {% if offers.push %}
+            {# The data-vapid-public-key attribute is the same value « Mon
+               compte » hands the toggle — a base64url public key, the one
+               part of the VAPID pair that is meant to be public (see
+               Core\Notification\VapidKeyPairFactory). #}
+            <section class="mb-3" data-welcome-proposal="push" aria-labelledby="welcome-push-title"
+                     data-vapid-public-key="{{ vapid_public_key }}">
+                <h3 class="h6 mb-1" id="welcome-push-title">
+                    <i class="bi bi-bell" aria-hidden="true"></i> Notifications push
+                </h3>
+                <p class="small mb-2">
+                    Recevez directement les rappels et les informations importantes sur votre téléphone,
+                    même lorsque l'application est fermée. Votre appareil vous demandera de confirmer.
+                </p>
+                <button type="button" class="btn btn-primary w-100" data-welcome-push-action>
+                    Activer les notifications
+                </button>
+                <output class="text-success small d-none d-block" data-welcome-push-success>
+                    C'est fait : les notifications arriveront sur cet appareil.
+                </output>
+                <output class="text-warning small mt-2 d-none d-block" data-welcome-push-denied>
+                    Votre appareil a refusé les notifications. Vous pouvez modifier ce choix dans les
+                    réglages de votre navigateur, puis les activer depuis « Mon compte ».
+                </output>
+                <p class="text-danger small mt-2 mb-0 d-none" data-welcome-push-error role="alert">
+                    Une erreur est survenue. Vous pourrez réessayer depuis « Mon compte ».
+                </p>
+            </section>
+        {% endif %}
+
+        {# The scope of « Plus tard », said before it is clicked: it is a
+           decision about the account, not a postponement. #}
+        <p class="text-body-secondary small mb-0" data-welcome-scope>
+            « Plus tard » vaut pour votre compte : ce qui n'est pas configuré ne vous sera plus
+            proposé ici, sur aucun appareil. Tout reste disponible dans « Mon compte ».
+        </p>
+    {% endblock %}
+
+    {% block footer %}
+        <div class="d-flex flex-column gap-2 w-100">
+            {# Two buttons rather than one whose label the script rewrites:
+               every word a reader sees stays in this file. « Terminé »
+               replaces « Plus tard » once nothing is left to configure.
+               The close cross, Escape and a click on the backdrop mean the
+               same as whichever of the two is showing. #}
+            <button type="button" class="btn btn-primary w-100 d-none" data-welcome-done
+                    data-bs-dismiss="modal">Terminé</button>
+            <button type="button" class="btn btn-link w-100" data-welcome-later
+                    data-bs-dismiss="modal">
+                Plus tard — je les configurerai depuis « Mon compte »
+            </button>
+        </div>
+    {% endblock %}
+{% endembed %}

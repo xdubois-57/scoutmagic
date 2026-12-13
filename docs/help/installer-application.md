@@ -28,19 +28,18 @@ pas de magasin d'applications à passer.
   d'installation à droite de la barre d'adresse, ou passez par le menu
   du navigateur.
 
-## Les notifications
+## À la première ouverture
 
-À la première ouverture depuis l'icône, l'application vous propose
-d'activer les notifications : vous recevez alors sur votre appareil ce
-que le site a à vous dire — un message dans un groupe, un rappel avant
-une activité — même l'application fermée. Votre appareil vous demande de
-confirmer.
+Une fois connecté dans l'application, une fenêtre « Bienvenue dans votre
+application ! » propose deux réglages facultatifs et indépendants :
+« Configurer une clé numérique », pour vous connecter avec votre visage
+ou votre empreinte, et « Activer les notifications », pour recevoir un
+message ou un rappel même l'application fermée. Seul ce que votre
+appareil permet est proposé.
 
-Si vous répondez « Plus tard », la proposition ne revient pas : ouvrez
-« Mon compte » et activez « Notifications push ». L'autorisation vaut
-appareil par appareil — votre téléphone et votre ordinateur s'activent
-séparément. Ce que vous recevez, type par type, se règle ensuite dans
-vos préférences de notification.
+« Plus tard » vaut pour votre compte : ce qui n'est pas configuré ne vous
+est plus proposé. Tout reste possible depuis « Mon compte ». Les
+notifications s'activent appareil par appareil.
 
 ## Actualiser une page
 

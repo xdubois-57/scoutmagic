@@ -62,8 +62,9 @@ minutes.
 
 Une empreinte digitale, votre visage ou une clé de sécurité, sans même
 taper votre adresse. Il faut d'abord en enregistrer une depuis « Mon
-compte » sur l'appareil concerné. Touchez « Utiliser ma clé » et suivez
-la demande de votre appareil.
+compte » sur l'appareil concerné — ou depuis la fenêtre de bienvenue de
+l'application installée, qui la propose à votre première connexion.
+Touchez « Utiliser ma clé » et suivez la demande de votre appareil.
 
 ## Pour se déconnecter
 

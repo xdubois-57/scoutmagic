@@ -100,6 +100,14 @@ CREATE TABLE user_accounts (
     -- which is the value of every row predating this column, so adding it
     -- offers the invitation to everybody rather than to nobody.
     push_invitation_dismissed_at DATETIME,
+    -- When this account answered « Plus tard » to the « Connexion
+    -- simplifiée » proposal of the installed application's welcome dialog
+    -- (ARCHITECTURE.md §8.111, #1810): adding a digital key. The mirror of
+    -- the column above, and set by that refusal only — registering a key
+    -- writes webauthn_credentials, which is what stops the proposal, since
+    -- the dialog only ever offers the account's FIRST key. NULL means
+    -- never answered, which is every row predating this column.
+    passkey_invitation_dismissed_at DATETIME,
     -- The account's WebAuthn user handle (`user.id` of every passkey it
     -- registers, issue #1131): 32 random bytes minted by
     -- Core\Security\WebAuthnService the first time the account asks to

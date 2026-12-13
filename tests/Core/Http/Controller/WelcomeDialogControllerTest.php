@@ -16,37 +16,39 @@ use Core\Help\Discovery\DiscoveryService;
 use Core\Help\Discovery\SeenTopicRepository;
 use Core\Help\HelpRegistry;
 use Core\Help\HelpService;
-use Core\Http\Controller\PushInvitationController;
+use Core\Http\Controller\WelcomeDialogController;
 use Core\Http\Request;
 use Core\Notification\PushInvitationRepository;
 use Core\Security\AuthSession;
 use Core\Security\CsrfGuard;
+use Core\Security\PasskeyInvitationRepository;
 use PHPUnit\Framework\TestCase;
 use Tests\Core\Help\HelpTopicFileFixtures;
 use Tests\DatabaseTestHelper;
 use Tests\TestTwig;
 
 /**
- * What the « Activer les notifications ? » dialog writes back
- * (ARCHITECTURE.md §8.111).
+ * What the welcome dialog writes back when it closes (ARCHITECTURE.md
+ * §8.111, #1810).
  *
- * The two facts worth pinning are the asymmetry between the answers —
- * only the refusal is remembered against the account, because a
- * subscription belongs to one device — and the consequence both share:
- * the day's tips step aside, which is the requirement « si ce dialogue
- * est affiché on n'affiche pas les astuces ce jour-là » outliving the
- * page the dialog was shown on.
+ * The facts worth pinning: only the proposals the browser lists as
+ * declined are remembered against the account, each in its own column
+ * and never one for the other; and whatever was declined — nothing
+ * included — the day's tips step aside, which is the requirement « si ce
+ * dialogue est affiché on n'affiche pas les astuces ce jour-là » outliving
+ * the page the dialog was shown on.
  *
  * @group database
  */
 #[\PHPUnit\Framework\Attributes\Group('database')]
-final class PushInvitationControllerTest extends TestCase
+final class WelcomeDialogControllerTest extends TestCase
 {
     use HelpTopicFileFixtures;
 
     private \PDO $pdo;
     private string $topicDir;
     private PushInvitationRepository $invitations;
+    private PasskeyInvitationRepository $passkeyInvitations;
     private SeenTopicRepository $seenTopics;
     private SettingService $settings;
     private int $accountId;
@@ -55,6 +57,7 @@ final class PushInvitationControllerTest extends TestCase
     {
         $this->pdo = DatabaseTestHelper::createTestDatabase();
         $this->invitations = new PushInvitationRepository($this->pdo);
+        $this->passkeyInvitations = new PasskeyInvitationRepository($this->pdo);
         $this->seenTopics = new SeenTopicRepository($this->pdo);
         $this->settings = new SettingService(new SettingRepository($this->pdo));
         $this->settings->register(DiscoveryService::SETTING_INTERVAL_HOURS, '24', 'number', 'T', 'T');
@@ -82,28 +85,50 @@ final class PushInvitationControllerTest extends TestCase
         $this->cleanupTopicDirs();
     }
 
-    // --- The two answers ----------------------------------------------
+    // --- What is declined ----------------------------------------------
 
-    public function testPlusTardIsRememberedAndTheInvitationNeverComesBack(): void
+    public function testDecliningBothRemembersBoth(): void
     {
-        $response = $this->controller()->answer($this->request(['action' => 'later']), []);
+        $response = $this->controller()->answer($this->request(['declined' => ['push', 'passkey']]), []);
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertTrue($this->decode($response->getBody())['success']);
         $this->assertNotNull($this->invitations->dismissedAt($this->accountId));
+        $this->assertNotNull($this->passkeyInvitations->dismissedAt($this->accountId));
     }
 
     /**
-     * Accepting says nothing about the ACCOUNT: a Web Push subscription
-     * belongs to one device, so a second device this account installs the
-     * application on still has to be asked. What stops the dialog on the
-     * device that accepted is that device's own granted permission.
+     * Each proposal is decided on its own (#1810): declining the
+     * notifications is not declining the key, and the reverse.
      */
-    public function testAcceptingDoesNotCloseTheInvitationForTheAccount(): void
+    public function testDecliningPushLeavesTheKeyOpen(): void
     {
-        $this->controller()->answer($this->request(['action' => 'enabled']), []);
+        $this->controller()->answer($this->request(['declined' => ['push']]), []);
+
+        $this->assertNotNull($this->invitations->dismissedAt($this->accountId));
+        $this->assertNull($this->passkeyInvitations->dismissedAt($this->accountId));
+    }
+
+    public function testDecliningTheKeyLeavesPushOpen(): void
+    {
+        $this->controller()->answer($this->request(['declined' => ['passkey']]), []);
 
         $this->assertNull($this->invitations->dismissedAt($this->accountId));
+        $this->assertNotNull($this->passkeyInvitations->dismissedAt($this->accountId));
+    }
+
+    /**
+     * Everything configured — or only failures and device refusals — is an
+     * empty list. A subscription belongs to one device and a key is a row
+     * of its own, so nothing about the account is written here.
+     */
+    public function testDecliningNothingRecordsNoRefusal(): void
+    {
+        $response = $this->controller()->answer($this->request(['declined' => []]), []);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertNull($this->invitations->dismissedAt($this->accountId));
+        $this->assertNull($this->passkeyInvitations->dismissedAt($this->accountId));
     }
 
     /**
@@ -111,20 +136,27 @@ final class PushInvitationControllerTest extends TestCase
      * jour-là » — whichever way it was answered, and for the whole
      * interval rather than for the page it was answered on.
      *
-     * @return array<string, array{0: string}>
+     * A key alone included.
+     *
+     * @return array<string, array{0: list<string>}>
      */
     public static function answers(): array
     {
         return [
-            'accepté' => ['enabled'],
-            'reporté' => ['later'],
+            'tout configuré' => [[]],
+            'tout reporté' => [['push', 'passkey']],
+            'la clé seule' => [['passkey']],
+            'le push seul' => [['push']],
         ];
     }
 
+    /**
+     * @param list<string> $declined
+     */
     #[\PHPUnit\Framework\Attributes\DataProvider('answers')]
-    public function testEitherAnswerHoldsTheDaysTipsBack(string $action): void
+    public function testEveryAnswerHoldsTheDaysTipsBack(array $declined): void
     {
-        $this->controller()->answer($this->request(['action' => $action]), []);
+        $this->controller()->answer($this->request(['declined' => $declined]), []);
 
         $until = $this->seenTopics->snoozedUntil($this->accountId);
         $this->assertNotNull($until);
@@ -146,7 +178,7 @@ final class PushInvitationControllerTest extends TestCase
         $inAWeek = AppClock::now()->modify('+7 days');
         $this->seenTopics->snooze($this->accountId, $inAWeek);
 
-        $this->controller()->answer($this->request(['action' => 'later']), []);
+        $this->controller()->answer($this->request(['declined' => ['push', 'passkey']]), []);
 
         $until = $this->seenTopics->snoozedUntil($this->accountId);
         $this->assertNotNull($until);
@@ -166,7 +198,7 @@ final class PushInvitationControllerTest extends TestCase
     {
         $this->seenTopics->snooze($this->accountId, AppClock::now()->modify('+1 hour'));
 
-        $this->controller()->answer($this->request(['action' => 'later']), []);
+        $this->controller()->answer($this->request(['declined' => ['push', 'passkey']]), []);
 
         $until = $this->seenTopics->snoozedUntil($this->accountId);
         $this->assertNotNull($until);
@@ -183,48 +215,66 @@ final class PushInvitationControllerTest extends TestCase
      */
     public function testHoldingTheTipsBackMarksNoTipAsSeen(): void
     {
-        $this->controller()->answer($this->request(['action' => 'later']), []);
+        $this->controller()->answer($this->request(['declined' => ['push', 'passkey']]), []);
 
         $this->assertSame([], $this->seenTopics->findSeenIds($this->accountId));
     }
 
     // --- What is refused ----------------------------------------------
 
-    public function testAnUnknownActionIsRefusedAndRecordsNothing(): void
+    /**
+     * @return array<string, array{0: array<string, mixed>}>
+     */
+    public static function unreadablePayloads(): array
     {
-        $response = $this->controller()->answer($this->request(['action' => 'never']), []);
-
-        $this->assertSame(400, $response->getStatusCode());
-        $this->assertNull($this->invitations->dismissedAt($this->accountId));
-        $this->assertNull($this->seenTopics->snoozedUntil($this->accountId));
+        return [
+            'rien' => [[]],
+            'une proposition inconnue' => [['declined' => ['push', 'never']]],
+            'pas une liste' => [['declined' => 'push']],
+            'une liste indexée par nom' => [['declined' => ['a' => 'push']]],
+            'une valeur non textuelle' => [['declined' => [1]]],
+            // The pre-#1810 shape, from a page cached before the release.
+            "l'ancienne forme" => [['action' => 'later']],
+        ];
     }
 
-    public function testAMissingActionIsRefusedAndRecordsNothing(): void
+    /**
+     * A payload this endpoint cannot read is not an answer: nothing is
+     * declined and the tips are not held back either.
+     *
+     * @param array<string, mixed> $payload
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('unreadablePayloads')]
+    public function testAnUnreadableAnswerIsRefusedAndRecordsNothing(array $payload): void
     {
-        $response = $this->controller()->answer($this->request([]), []);
+        $response = $this->controller()->answer($this->request($payload), []);
 
         $this->assertSame(400, $response->getStatusCode());
         $this->assertNull($this->invitations->dismissedAt($this->accountId));
+        $this->assertNull($this->passkeyInvitations->dismissedAt($this->accountId));
+        $this->assertNull($this->seenTopics->snoozedUntil($this->accountId));
     }
 
     public function testWithoutAValidTokenNothingIsRecorded(): void
     {
-        $response = $this->controller()->answer($this->request(['action' => 'later'], withToken: false), []);
+        $response = $this->controller()->answer($this->request(['declined' => ['push', 'passkey']], withToken: false), []);
 
         $this->assertSame(403, $response->getStatusCode());
         $this->assertNull($this->invitations->dismissedAt($this->accountId));
+        $this->assertNull($this->passkeyInvitations->dismissedAt($this->accountId));
         $this->assertNull($this->seenTopics->snoozedUntil($this->accountId));
     }
 
     // --- Plumbing ------------------------------------------------------
 
-    private function controller(): PushInvitationController
+    private function controller(): WelcomeDialogController
     {
         $twig = TestTwig::create();
 
-        return new PushInvitationController(
+        return new WelcomeDialogController(
             $twig,
             $this->invitations,
+            $this->passkeyInvitations,
             new DiscoveryService(
                 new HelpService(new HelpRegistry($this->topicDir)),
                 $this->seenTopics,
@@ -247,7 +297,7 @@ final class PushInvitationControllerTest extends TestCase
             $payload['_csrf_token'] = CsrfGuard::generateToken();
         }
 
-        return new class ('POST', '/api/notifications/invitation', [], [], [], [], (string) json_encode($payload)) extends Request
+        return new class ('POST', '/api/welcome/answer', [], [], [], [], (string) json_encode($payload)) extends Request
         {
             /**
              * @param array<string, mixed> $query

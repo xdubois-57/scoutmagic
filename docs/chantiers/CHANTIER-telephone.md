@@ -35,7 +35,7 @@ Lis aussi, avant IT-01 :
   `normalizePhone()` ;
 - `core/View/templates/partials/help_panel.html.twig` et `modules/sos_staff/views/planning.html.twig`,
   les deux endroits qui utilisent déjà un `offcanvas-bottom` ;
-- un script de `public/assets/js/` qui teste `matchMedia` (`camps-map.js`, `push-invitation.js`) et
+- un script de `public/assets/js/` qui teste `matchMedia` (`camps-map.js`, `welcome-dialog.js`) et
   son pendant dans `tests/js/` : la convention JS et Vitest du dépôt.
 
 **Ce document a été écrit sur le commit `8e58ef1` du 30 septembre 2026.** Si le code a bougé, c'est

@@ -7,8 +7,8 @@
 // place it unsubscribes it (Core\Notification, ARCHITECTURE.md §8.111).
 //
 // Two surfaces drive it: the « Notifications push » switch of « Mon
-// compte » (/assets/js/push-notifications.js) and the invitation the
-// installed application offers (/assets/js/push-invitation.js). They were
+// compte » (/assets/js/push-notifications.js) and the welcome dialog the
+// installed application offers (/assets/js/welcome-dialog.js). They were
 // one file's worth of logic copied into two until this one existed — the
 // base64url conversion, the permission request, the subscribe call and
 // the POST to /api/push-subscription are exactly the same act whoever

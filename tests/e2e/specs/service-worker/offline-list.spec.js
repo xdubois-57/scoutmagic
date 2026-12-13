@@ -34,11 +34,14 @@ const PASS_DONE_KEY = 'scoutmagic-offline-prefetch';
 
 /** @param {import('@playwright/test').BrowserContext} context */
 async function fakeTheInstalledApp(context) {
-    // The installed app invites to notifications while the permission is
-    // undecided (push-invitation.js), and that dialog would sit over every
-    // click below. Answered up front: it is not what this spec is about.
+    // The installed app welcomes a fresh sign-in with a dialog offering a
+    // digital key and notifications (welcome-dialog.js, #1810), and that
+    // dialog would sit over every click below. Both proposals are taken
+    // off this device up front — the permission decided, WebAuthn absent —
+    // since it is not what this spec is about.
     await context.grantPermissions(['notifications']);
     await context.addInitScript(() => {
+        delete (/** @type {any} */ (window)).PublicKeyCredential;
         const original = window.matchMedia.bind(window);
         window.matchMedia = (query) => (query.includes('display-mode: standalone')
             ? { matches: true, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent() { return false; } }

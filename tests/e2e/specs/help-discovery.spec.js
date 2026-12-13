@@ -255,7 +255,7 @@ test('no tip over the profile completion — and the choice is recorded once it 
             for (const path of ['/', '/account/complete-profile', '/rgpd']) {
                 await reader.goto(path, { waitUntil: 'load' });
                 await expect(reader.locator('#help-discovery-modal'), `no tip on ${path}`).toHaveCount(0);
-                await expect(reader.locator('#push-invitation-modal'), `no invitation on ${path}`).toHaveCount(0);
+                await expect(reader.locator('#welcome-modal'), `no welcome dialog on ${path}`).toHaveCount(0);
             }
 
             // ---- Completing the profile stays mandatory ---------------------
