@@ -2643,7 +2643,15 @@ function e2eSeedIncompleteProfileAccount(string $instanceDir, string $stamp): ar
 
     $email = 'profil-incomplet-' . $stamp . '@example.invalid';
     $password = 'E2e-' . bin2hex(random_bytes(16));
-    $scoutYear = (new Core\Config\ScoutYearService($pdo))->getCurrentYear();
+    // The year the login resolves, not the calendar's: once
+    // scout-year-transition.spec.js has switched the site to the next year
+    // (it runs before welcome-dialog.spec.js), a member seeded in
+    // getCurrentYear() is no longer active and the sign-in is refused.
+    $scoutYear = (new Core\ScoutYear\ScoutYearResolver(
+        new Core\Config\ScoutYearService($pdo),
+        new Core\Config\SettingService(new Core\Config\SettingRepository($pdo)),
+        new Core\Import\MemberYearRepository($pdo)
+    ))->getCurrentPublicYear();
 
     $pdo->beginTransaction();
     try {
