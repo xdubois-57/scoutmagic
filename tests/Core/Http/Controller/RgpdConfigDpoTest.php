@@ -188,7 +188,7 @@ final class RgpdConfigDpoTest extends TestCase
             'The text in force is the unit\'s.'
         );
         $this->assertMatchesRegularExpression(
-            '#<details[^>]*id="rgpd-notice-preview"[^>]*>\s*<summary>Voir la notice remplie par le site \(non publiée\)</summary>'
+            '#<details[^>]*id="rgpd-notice-preview"[^>]*>\s*<summary>Comparer avec la notice remplie par le site \(non publiée\)</summary>'
                 . '.*?<h2>Notice</h2>\s*</div>\s*</details>#s',
             $body
         );
