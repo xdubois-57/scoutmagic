@@ -292,6 +292,15 @@ class TriageExtractScrubberTest extends TestCase
         $this->assertStringNotContainsString(str_repeat('ab', 20), $out);
     }
 
+    public function testAnIpv6AddressWithAnEmbeddedIpv4ClosingASentenceIsMaskedWhole(): void
+    {
+        $out = $this->scrubber->scrub("depuis 2001:db8::192.0.2.33. Puis 2001:db8:0:0:0:0:192.0.2.34.\n");
+
+        $this->assertStringNotContainsString('2001', $out);
+        $this->assertStringNotContainsString('db8', $out);
+        $this->assertMatchesRegularExpression('/^depuis ip-\d+\. Puis ip-\d+\.$/m', $out);
+    }
+
     public function testAnAddressWithEscapedDotsInARuleIsMaskedLikeAPlainOne(): void
     {
         $rule = 'RewriteCond %{REMOTE_ADDR} ^203\.0\.113\.7$';

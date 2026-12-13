@@ -110,7 +110,7 @@ final class TriageExtractScrubber
      */
     private const IPV6_EMBEDDED = '/(?<![\w:])'
         . '(?:(?:[0-9a-f]{1,4}:){2,6}|(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,5})?::(?:[0-9a-f]{1,4}:){0,5})'
-        . '((?:\d{1,3}\.){3}\d{1,3})(?![\w.])/i';
+        . '((?:\d{1,3}\.){3}\d{1,3})(?!\.\d)(?!\w)/i';
 
     /** The `ip-192-0-2-33.dyn.example` hostname some providers give a server. */
     private const HYPHENATED_IPV4 = '/(?<![0-9A-Za-z])ip[-_]((?:\d{1,3}-){3}\d{1,3})(?![0-9])/i';
