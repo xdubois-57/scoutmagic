@@ -16,11 +16,12 @@
 // sheet that steals the whole screen. Nothing about it says which action is
 // dangerous, and nothing about it can.
 //
-// Three modes, one dialog:
+// Four modes, one dialog:
 //   ask(...)    → Promise<boolean>       « Supprimer ce reçu ? »
 //   prompt(...) → Promise<string|null>   « Adresse : » [______]
 //   form(...)   → Promise<Object|null>   « Texte du lien » [______] [✨]
 //                                         « Adresse du lien » [______]
+//   inform(...) → Promise<void>          « Connexion requise » [Compris]
 //
 // prompt() exists so that the ban on native dialogs can be total. Two call
 // sites needed a one-field answer rather than a yes/no — the rich-text
@@ -51,9 +52,39 @@
 
     // The dialog currently on screen, if any: its element, its Bootstrap
     // instance when there is one, the resolve callback still owed an
-    // answer, the value a dismissal resolves to, and the Escape listener to
-    // unbind. Null whenever no dialog is open.
+    // answer, the value a dismissal resolves to, the Escape listener to
+    // unbind, and the element that had the focus before it opened. Null
+    // whenever no dialog is open.
     var open = null;
+
+    /**
+     * The dialog's buttons. No « Annuler » when there is nothing to
+     * decline: inform() says why something cannot be done, and its one
+     * button acknowledges.
+     *
+     * @param {{confirmLabel: string, cancelLabel: string, variant: string}} opts
+     * @returns {{footer: HTMLElement, confirmBtn: HTMLButtonElement, cancelBtn: (HTMLButtonElement|null)}}
+     */
+    function buildFooter(opts) {
+        var footer = document.createElement('div');
+        footer.className = 'modal-footer';
+        var cancelBtn = null;
+        if (opts.cancelLabel !== '') {
+            cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'btn btn-outline-secondary';
+            cancelBtn.textContent = opts.cancelLabel;
+            // « Annuler » first in the DOM so it is the first thing a
+            // screen reader and a Tab press reach (design.md §7.4).
+            footer.appendChild(cancelBtn);
+        }
+        var confirmBtn = document.createElement('button');
+        confirmBtn.type = 'button';
+        confirmBtn.className = 'btn btn-' + opts.variant;
+        confirmBtn.textContent = opts.confirmLabel;
+        footer.appendChild(confirmBtn);
+        return { footer: footer, confirmBtn: confirmBtn, cancelBtn: cancelBtn };
+    }
 
     /**
      * Builds the modal element. Not cached between calls: a dialog is
@@ -67,7 +98,7 @@
      *          readonly: boolean, multiline: boolean, label: string, maxLength?: number}|null),
      *          fields?: FormField[]}} opts
      * @returns {{root: HTMLElement, confirmBtn: HTMLButtonElement,
-     *            cancelBtn: HTMLButtonElement, field: (HTMLInputElement|null),
+     *            cancelBtn: (HTMLButtonElement|null), field: (HTMLInputElement|null),
      *            form: (FormControl|null)}}
      */
     function buildModal(opts) {
@@ -147,20 +178,10 @@
 
         var form = opts.fields?.length ? buildFields(body, opts.fields) : null;
 
-        var footer = document.createElement('div');
-        footer.className = 'modal-footer';
-        var cancelBtn = document.createElement('button');
-        cancelBtn.type = 'button';
-        cancelBtn.className = 'btn btn-outline-secondary';
-        cancelBtn.textContent = opts.cancelLabel;
-        var confirmBtn = document.createElement('button');
-        confirmBtn.type = 'button';
-        confirmBtn.className = 'btn btn-' + opts.variant;
-        confirmBtn.textContent = opts.confirmLabel;
-        // « Annuler » first in the DOM so it is the first thing a screen
-        // reader and a Tab press reach, matching design.md §7.4's ordering.
-        footer.appendChild(cancelBtn);
-        footer.appendChild(confirmBtn);
+        var buttons = buildFooter(opts);
+        var footer = buttons.footer;
+        var cancelBtn = buttons.cancelBtn;
+        var confirmBtn = buttons.confirmBtn;
 
         content.appendChild(header);
         content.appendChild(body);
@@ -169,7 +190,7 @@
         root.appendChild(dialog);
 
         close.addEventListener('click', dismiss);
-        cancelBtn.addEventListener('click', dismiss);
+        cancelBtn?.addEventListener('click', dismiss);
         /** @returns {boolean|string|Object<string, string>} */
         var answer = function () {
             if (form !== null) {
@@ -420,6 +441,8 @@
         }
         var closing = open;
         open = null;
+        // Read before the element goes: once removed, the focus is on <body>.
+        var focusInside = closing.root.contains(document.activeElement);
 
         document.removeEventListener('keydown', closing.onKeydown);
         // Give up every id straight away — the root's and the title, body
@@ -439,6 +462,16 @@
                 closing.backdrop.remove();
             }
             closing.root.remove();
+        }
+        // A modal hands the focus back to whatever opened it — otherwise
+        // its button vanishes and the keyboard lands on <body>. Only when
+        // the focus is still inside the dialog: a dialog replaced by
+        // another must not pull it back. A caller that moves the focus on
+        // its own (the validation dialog's first field) does so once the
+        // promise resolves, after this.
+        var opener = closing.opener;
+        if (opener?.isConnected && focusInside) {
+            opener.focus({ preventScroll: true });
         }
         closing.resolve(result);
     }
@@ -488,6 +521,8 @@
      */
     function show(opts, cancelValue) {
         dismiss();
+        var opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+            ? document.activeElement : null;
 
         var built = buildModal(opts);
         document.body.appendChild(built.root);
@@ -501,8 +536,9 @@
                     return;
                 }
                 if (field === null) {
-                    // Never the destructive button.
-                    built.cancelBtn.focus();
+                    // Never the destructive button — and when there is
+                    // only one button, it destroys nothing (inform()).
+                    (built.cancelBtn || built.confirmBtn).focus();
                     return;
                 }
                 field.focus();
@@ -533,7 +569,8 @@
                 backdrop: backdrop,
                 resolve: resolve,
                 onKeydown: onKeydown,
-                cancelValue: cancelValue
+                cancelValue: cancelValue,
+                opener: opener
             };
 
             document.addEventListener('keydown', onKeydown);
@@ -655,13 +692,41 @@
         }, null));
     }
 
-    // The three functions above, as one object — exported below, and used
+    /**
+     * Tells the visitor why something cannot be done, with one button to
+     * acknowledge it — no « Annuler », since there is nothing to decline
+     * (issue #1783: an option the article's visibility rules out, a save
+     * the editor refused). Not a confirmation: nothing waits on the answer
+     * except what the caller does once the dialog is closed, which is why
+     * every way of closing it — the button, Escape, the backdrop, the close
+     * button — resolves the same way.
+     *
+     * @param {{title: string, message: string, confirmLabel?: string,
+     *          content?: Array<{kind?: string, tone?: string, title?: string,
+     *                           text?: string, items?: string[], note?: string}>}} input
+     * @returns {Promise<void>} once the dialog is closed, however it was.
+     */
+    function inform(input) {
+        return show({
+            message: input.message || '',
+            title: input.title || 'Information',
+            confirmLabel: input.confirmLabel || 'Compris',
+            cancelLabel: '',
+            variant: 'primary',
+            content: Array.isArray(input.content) ? input.content : [],
+            input: null
+        }, true).then(function () {
+            return undefined;
+        });
+    }
+
+    // The four functions above, as one object — exported below, and used
     // by the delegated handler through it rather than by their bare names.
     // A bare `prompt(...)` anywhere in this repository is the native box
     // this file exists to abolish, and the check that enforces that
     // (UxConventionsTest::testNoNativeBrowserDialogs) is right to read it
     // that way even here.
-    var api = { ask: ask, prompt: prompt, form: form };
+    var api = { ask: ask, prompt: prompt, form: form, inform: inform };
 
     /**
      * Stops the submit of any form carrying data-confirm, asks, and

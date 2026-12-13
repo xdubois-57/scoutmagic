@@ -2885,6 +2885,51 @@ class NewsIntegrationTest extends TestCase
     }
 
     /**
+     * Issue #1783: a refused save drops the file chosen for the cover — no
+     * browser fills a file input back in — and the editor says so beside
+     * the picture, instead of letting the author post again without it.
+     */
+    public function testARefusedSaveAsksForTheChosenCoverAgain(): void
+    {
+        AuthSession::login($this->chiefAccountId, 'chief@test.com', 'chief');
+        $_FILES['image'] = $this->fakeUploadedImage();
+
+        $response = $this->newsController->store($this->refusedCreation(), []);
+        $body = $response->getBody();
+
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertStringContainsString('Un résumé en une phrase est obligatoire.', $body);
+        $this->assertStringContainsString("L'image choisie n'a pas été conservée : choisissez-la à nouveau.", $body);
+        $this->assertMatchesRegularExpression('/<div id="news-image-error"[^>]*role="alert"\s*>/', $body, 'shown, not hidden');
+        $this->assertStringContainsString('value="Nouveau camp"', $body, 'what was typed is kept');
+    }
+
+    public function testARefusedSaveWithoutAChosenCoverSaysNothingAboutIt(): void
+    {
+        AuthSession::login($this->chiefAccountId, 'chief@test.com', 'chief');
+        unset($_FILES['image']);
+
+        $body = $this->newsController->store($this->refusedCreation(), [])->getBody();
+
+        $this->assertStringNotContainsString("n'a pas été conservée", $body);
+        $this->assertMatchesRegularExpression('/<div id="news-image-error"[^>]*\shidden>/', $body);
+    }
+
+    private function refusedCreation(): Request
+    {
+        return new Request('POST', '/news', [], [
+            '_csrf_token' => CsrfGuard::generateToken(),
+            'intent' => 'save',
+            'title' => 'Nouveau camp',
+            'summary' => '',
+            'visibility' => 'public',
+            'form_response_limit' => 'unlimited',
+            'form_response_role_min' => 'chief',
+            'fields_json' => '[]',
+        ], [], []);
+    }
+
+    /**
      * Issue #1120: a refused field label is checked before the article is
      * written — no draft is left behind without its form.
      */

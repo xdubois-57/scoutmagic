@@ -449,6 +449,7 @@
     }
 
     var featuredImageInput = /** @type {HTMLInputElement} */ (document.getElementById('image'));
+    var FEATURED_IMAGE_PENDING = 'l\'image est encore en cours de préparation, patientez un instant puis réessayez';
     var featuredImagePreview = /** @type {HTMLImageElement} */ (document.getElementById('news-image-preview'));
     var featuredImagePlaceholder = document.getElementById('news-image-placeholder');
     var featuredImageLabel = document.getElementById('news-image-label');
@@ -465,6 +466,10 @@
      */
     function refuseFeaturedImage(message) {
         window.ScoutMagicToast.show(message, { variant: 'error' });
+        // What a save refused for a missing cover says about it (issue
+        // #1783, news-editor-validation.js): not just « missing », but
+        // the image that was chosen and refused.
+        featuredImageInput.dataset.refusal = message;
         if (featuredImageError) {
             featuredImageError.textContent = message;
             featuredImageError.hidden = false;
@@ -476,6 +481,7 @@
         } else {
             featuredImageInput.value = '';
         }
+        settleFeaturedImage();
     }
 
     if (featuredImageInput) {
@@ -489,6 +495,11 @@
             }
 
             var choice = ++featuredImageChoice;
+            // Until it is ready, the file in the input is the original, not
+            // what is meant to be sent: a save now is refused, and says
+            // why (issue #1783) — rather than posting a file the server
+            // may reject as too large.
+            featuredImageInput.setCustomValidity(FEATURED_IMAGE_PENDING);
 
             processFeaturedImage(file, FEATURED_IMAGE_MAX_DIMENSION, function (blob) {
                 if (choice !== featuredImageChoice) {
@@ -505,6 +516,7 @@
                     featuredImageError.hidden = true;
                     featuredImageError.textContent = '';
                 }
+                delete featuredImageInput.dataset.refusal;
 
                 // Named after the bytes it holds: the type the canvas
                 // actually produced, which is not always the one asked for.
@@ -520,8 +532,22 @@
                     if (featuredImagePlaceholder) featuredImagePlaceholder.classList.add('d-none');
                     if (featuredImageLabel) featuredImageLabel.classList.add('d-none');
                 }
+                settleFeaturedImage();
             });
         });
+    }
+
+    /**
+     * The image is no longer being prepared: lifts the « en cours »
+     * refusal, and tells whoever watches the field (the save summary of
+     * news-editor-validation.js) that its state may have changed — the
+     * input's own `change` event fired long before.
+     *
+     * @returns {void}
+     */
+    function settleFeaturedImage() {
+        featuredImageInput.setCustomValidity('');
+        featuredImageInput.dispatchEvent(new Event('news:image-settled'));
     }
 
     // Everything the editor's Visibilité control decides, as a pure
@@ -590,8 +616,13 @@
 
         visibilityGroup.querySelectorAll('input').forEach(function (input) {
             input.addEventListener('change', function () {
+                var wasPublic = accessWasPublic;
                 updateVisibilityUi();
                 updateAiButtonsState();
+                accessWasPublic = isPublicAccess();
+                if (!wasPublic && accessWasPublic) {
+                    explainMembersFieldsWithoutLogin();
+                }
             });
         });
         updateVisibilityUi();
@@ -709,6 +740,165 @@
         });
     }
 
+    // --- Options the visibility rules out (issue #1783) ---
+    //
+    // In Public and Lien direct nobody signs in to answer, so two choices
+    // cannot work: options drawn from « Membres liés au compte », and a
+    // limit of responses per account or per member. They used to be
+    // `disabled`, with the reason in a `title` — a control that swallows
+    // every click and a tooltip no phone ever shows, so the author saw an
+    // option that simply did nothing. Now they stay greyed out but answer:
+    // aria-disabled rather than disabled, so a tap, a click or the keyboard
+    // reaches them, and what it gets is the dialog saying why and what to
+    // change. Nothing is selected, and nothing else changes — not the
+    // visibility, not a source already chosen. The server's own rules
+    // (FormService forces the limit to « Illimité » for a public form) are
+    // untouched: this is feedback, not the protection.
+    var LOGIN_VISIBILITIES = '« Membres connectés », « Animateurs » ou « Chefs d\'Unité »';
+    var SELECT_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'F4']);
+    var UNAVAILABLE_WITHOUT_LOGIN = {
+        members: {
+            title: 'Connexion requise',
+            message: 'L\'option « Membres liés au compte » nécessite que les personnes qui répondent '
+                + 'au formulaire soient connectées.\n\n'
+                + 'Pour utiliser cette option, modifiez la visibilité de l\'article en sélectionnant '
+                + LOGIN_VISIBILITIES + '.',
+        },
+        responseLimit: {
+            title: 'Connexion requise',
+            message: 'Limiter les réponses par personne nécessite que les personnes qui répondent '
+                + 'au formulaire soient connectées : en « Public » ou en « Lien direct », une réponse '
+                + 'n\'est rattachée à aucun compte, le nombre de réponses reste donc illimité.\n\n'
+                + 'Pour limiter les réponses, modifiez la visibilité de l\'article en sélectionnant '
+                + LOGIN_VISIBILITIES + '.',
+        },
+    };
+    // Whether the access was public before the latest visibility change:
+    // the dialog about fields already drawn from the members is for the
+    // moment it BECOMES public, not for every later click.
+    var accessWasPublic = isPublicAccess();
+    // One explanation at a time: a refused select hears mousedown, then
+    // perhaps change, for the same gesture.
+    var explaining = false;
+
+    /**
+     * Shows why an option is unavailable without a login.
+     *
+     * @param {'members'|'responseLimit'} key
+     * @returns {void}
+     */
+    function explainUnavailable(key) {
+        var text = UNAVAILABLE_WITHOUT_LOGIN[key];
+        var confirm = window.ScoutMagicConfirm;
+        if (explaining) return;
+        if (!confirm?.inform) {
+            window.ScoutMagicToast?.show(text.message, { variant: 'warning' });
+            return;
+        }
+        explaining = true;
+        void confirm.inform({ title: text.title, message: text.message }).then(function () {
+            explaining = false;
+        });
+    }
+
+    /**
+     * Greys a control out without making it inert (see above).
+     *
+     * @param {HTMLElement} control
+     * @param {boolean} unavailable
+     * @returns {void}
+     */
+    function setUnavailable(control, unavailable) {
+        if (unavailable) {
+            control.setAttribute('aria-disabled', 'true');
+        } else {
+            control.removeAttribute('aria-disabled');
+        }
+        control.classList.toggle('news-option-unavailable', unavailable);
+    }
+
+    /**
+     * The labels of the fields whose options come from the members — what
+     * a switch to Public or Lien direct leaves without options.
+     *
+     * @param {Array<{options_source?: string, label?: string}>} fields
+     * @returns {string[]}
+     */
+    function membersFieldLabels(fields) {
+        return fields
+            .filter(function (f) { return f.options_source === 'members'; })
+            .map(function (f) {
+                var label = (f.label || '').trim();
+                return label === '' ? 'Champ sans libellé' : label;
+            });
+    }
+
+    /**
+     * The visibility just became Public or Lien direct while some fields
+     * draw their options from the members: say which, and how to resolve
+     * it. Nothing is converted and nothing is refused — the article saves
+     * as it did, those fields show the respondent an error until their
+     * source changes (the warning under « Réponses par personne »).
+     *
+     * @returns {void}
+     */
+    function explainMembersFieldsWithoutLogin() {
+        var labels = membersFieldLabels(fieldState || []);
+        var confirm = window.ScoutMagicConfirm;
+        if (labels.length === 0 || !confirm?.inform) return;
+        void confirm.inform({
+            title: 'Champs à adapter',
+            message: 'En « Public » ou en « Lien direct », les personnes qui répondent ne sont pas '
+                + 'connectées : ces champs, qui proposent les « Membres liés au compte », '
+                + 'n\'auront aucune option à afficher.',
+            content: [{
+                kind: 'list',
+                items: labels,
+                note: 'Pour chacun, choisissez « Liste manuelle » dans le champ, ou revenez à une '
+                    + 'visibilité ' + LOGIN_VISIBILITIES + '.',
+            }],
+            confirmLabel: 'Compris',
+        });
+    }
+
+    var responseLimitSelect = /** @type {HTMLSelectElement|null} */ (document.getElementById('form_response_limit'));
+    if (responseLimitSelect) {
+        // A select cannot be told « not now » once it is open, so the
+        // gesture that would open it is the one refused: the pointer press,
+        // and the keys that open or step through it (arrows, Home/End,
+        // Page Up/Down, Space, F4, a typed letter). Every other key passes —
+        // Tab, Escape, Enter, shortcuts — so the keyboard is never trapped
+        // on it and the form still submits from it. A picker that opens
+        // anyway (some touch browsers open it on focus) is caught by the
+        // change: the value goes back to « Illimité ».
+        /**
+         * Whether a key press would open a closed select or change its value.
+         * @param {KeyboardEvent} e
+         * @returns {boolean}
+         */
+        function opensOrStepsSelect(e) {
+            if (e.ctrlKey || e.metaKey) return false;
+            if (e.altKey) return e.key === 'ArrowDown' || e.key === 'ArrowUp';
+            return SELECT_KEYS.has(e.key) || e.key.length === 1;
+        }
+        responseLimitSelect.addEventListener('mousedown', function (e) {
+            if (!isPublicAccess()) return;
+            e.preventDefault();
+            responseLimitSelect.focus();
+            explainUnavailable('responseLimit');
+        });
+        responseLimitSelect.addEventListener('keydown', function (e) {
+            if (!isPublicAccess() || !opensOrStepsSelect(e)) return;
+            e.preventDefault();
+            explainUnavailable('responseLimit');
+        });
+        responseLimitSelect.addEventListener('change', function () {
+            if (!isPublicAccess() || responseLimitSelect.value === 'unlimited') return;
+            responseLimitSelect.value = 'unlimited';
+            explainUnavailable('responseLimit');
+        });
+    }
+
     // --- Form state badge + access/response-limit interlock ---
     function updateFormStateBadge() {
         var badge = document.getElementById('news-form-state-badge');
@@ -737,18 +927,23 @@
         var membersWarning = document.getElementById('news-access-members-warning');
 
         if (limitSelect) {
-            limitSelect.disabled = isPublic;
+            setUnavailable(limitSelect, isPublic);
             if (isPublic) limitSelect.value = 'unlimited';
         }
+        // Every source button already on screen follows the visibility at
+        // once, panel open or not (issue #1783).
+        document.querySelectorAll('[data-news-members-source]').forEach(function (btn) {
+            setUnavailable(/** @type {HTMLElement} */ (btn), isPublic);
+        });
         if (publicHelp) publicHelp.classList.toggle('d-none', !isPublic);
 
         if (membersWarning) {
             // updateAccessUi() can run (via updateVisibilityUi()) before
             // the field-builder section below has initialized fieldState.
-            var usesMembers = (fieldState || []).some(function (f) {
-                return f.options_source === 'members';
-            });
-            membersWarning.classList.toggle('d-none', !(isPublic && usesMembers));
+            var labels = membersFieldLabels(fieldState || []);
+            membersWarning.classList.toggle('d-none', !(isPublic && labels.length > 0));
+            var names = document.getElementById('news-access-members-fields');
+            if (names) names.textContent = labels.map(function (l) { return '« ' + l + ' »'; }).join(', ');
         }
     }
 
@@ -1298,6 +1493,8 @@
                 field.label = labelInput.value;
                 var rowLabel = fieldsListEl.querySelector('[data-key="' + field._key + '"] .flex-grow-1');
                 if (rowLabel) rowLabel.textContent = labelInput.value || 'Sans libellé';
+                // The visibility warning names the members fields.
+                updateAccessUi();
             });
             labelRow.appendChild(labelInput);
 
@@ -1384,10 +1581,8 @@
             membersBtn.type = 'button';
             membersBtn.className = 'btn btn-sm ' + (field.options_source === 'members' ? 'btn-primary' : 'btn-outline-primary');
             membersBtn.textContent = 'Membres liés au compte';
-            if (isPublicAccess()) {
-                membersBtn.disabled = true;
-                membersBtn.title = 'Indisponible en visibilité Public/Lien direct — les répondants ne sont pas connectés.';
-            }
+            membersBtn.dataset.newsMembersSource = '';
+            setUnavailable(membersBtn, isPublicAccess());
             sourceGroup.appendChild(manualBtn);
             sourceGroup.appendChild(membersBtn);
             sourceRow.appendChild(sourceGroup);
@@ -1420,7 +1615,10 @@
                 updateAccessUi();
             });
             membersBtn.addEventListener('click', function () {
-                if (membersBtn.disabled) return;
+                if (isPublicAccess()) {
+                    explainUnavailable('members');
+                    return;
+                }
                 field.options_source = 'members';
                 membersBtn.className = 'btn btn-sm btn-primary';
                 manualBtn.className = 'btn btn-sm btn-outline-primary';

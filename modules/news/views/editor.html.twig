@@ -96,7 +96,8 @@
         <form method="POST" action="{{ article ? '/news/' ~ article.id : '/news' }}" id="news-editor-form" enctype="multipart/form-data"
               data-original-event-date="{{ form and form.eventDate ? form.eventDate : '' }}"
               data-original-event-location="{{ form and form.eventLocation ? form.eventLocation : '' }}"
-              data-ics-already-sent="{{ ics_already_sent|default(false) ? '1' : '0' }}">
+              data-ics-already-sent="{{ ics_already_sent|default(false) ? '1' : '0' }}"
+              data-article-state="{{ state }}">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="fields_json" id="fields_json_input" value="">
             {# The form's DEFAULT button — the one Enter in a text field
@@ -113,7 +114,7 @@
                     <div class="row g-3 align-items-center">
                         <div class="col-12 col-md-3">
                             <div class="d-flex align-items-center gap-2 mb-2">
-                                <label for="image" class="editable-image d-inline-block flex-shrink-0" style="cursor:pointer;max-width:140px;" aria-label="Modifier l'image de l'article">
+                                <label for="image" id="news-image-picker" class="editable-image d-inline-block flex-shrink-0" style="cursor:pointer;max-width:140px;" aria-label="Modifier l'image de l'article">
                                     <div class="editable-overlay">
                                         <i class="bi bi-camera text-white fs-4" aria-hidden="true"></i>
                                     </div>
@@ -129,13 +130,17 @@
                                news-form-builder.js checks the processed file
                                against before anything is posted (issue #1357). #}
                             <input type="file" class="visually-hidden" name="image" id="image" accept="image/jpeg,image/png,image/webp,image/gif"
-                                   data-max-bytes="{{ image_max_bytes }}" {{ (article and article.imageFileId) ? '' : 'required' }}>
+                                   data-max-bytes="{{ image_max_bytes }}" {{ (article and article.imageFileId) ? '' : 'required' }}
+                                   data-validation-label="Photo de couverture" data-validation-target="news-image-picker">
                             <div class="form-text">
                                 {% if article and article.imageFileId %}Cliquez sur l'image pour la remplacer.{% endif %}
                                 Format carré ou paysage, en haute résolution pour le partage sur les réseaux sociaux.
                                 JPEG, PNG, WebP ou GIF, {{ (image_max_bytes / 1048576)|round }} Mo au plus : l'image est réduite avant l'envoi.
                             </div>
-                            <div id="news-image-error" class="text-danger small mt-1" role="alert" hidden></div>
+                            {# After a refused save, the browser has dropped the file
+                               that was chosen: say so, rather than let the author
+                               believe it is still there (issue #1783). #}
+                            <div id="news-image-error" class="text-danger small mt-1" role="alert" {{ image_reselect|default(false) ? '' : 'hidden' }}>{% if image_reselect|default(false) %}L'image choisie n'a pas été conservée : choisissez-la à nouveau.{% endif %}</div>
                         </div>
                         <div class="col-12 col-md-9">
                             {# Visually hidden rather than aria-label: a real, linked label
@@ -147,12 +152,13 @@
                                takes one for a real, unlabelled form control.) #}
                             <label class="visually-hidden" for="news-title">Titre de l'article</label>
                             <input type="text" class="form-control form-control-lg mb-3" id="news-title" name="title"
-                                   placeholder="Titre de l'article" value="{{ title_value }}" required>
+                                   placeholder="Titre de l'article" value="{{ title_value }}" required
+                                   data-validation-label="Titre de l'article">
 
                             <label class="form-label" for="summary">Résumé en une phrase <span class="text-danger">*</span></label>
                             <div class="d-flex gap-2">
                                 <input type="text" class="form-control" name="summary" id="summary" maxlength="300" placeholder="Ex : Venez nombreux au camp d'été 2026 !"
-                                       value="{{ summary_value }}" required>
+                                       value="{{ summary_value }}" required data-validation-label="Résumé en une phrase">
                                 {% if seo_ai_available %}
                                     {% include 'partials/ai_button.html.twig' with {
                                         id: 'news-ai-summary-btn', label: "Générer avec l'IA", disabled: true,
@@ -414,4 +420,5 @@
 <script src="{{ asset('/assets/js/news-form-builder.js') }}" defer></script>
 <script src="{{ asset('/assets/js/news-event-details.js') }}" defer></script>
 <script src="{{ asset('/assets/js/news-publication.js') }}" defer></script>
+<script src="{{ asset('/assets/js/news-editor-validation.js') }}" defer></script>
 {% endblock %}

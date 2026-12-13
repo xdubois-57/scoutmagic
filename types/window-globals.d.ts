@@ -420,6 +420,21 @@ interface Window {
             confirmLabel?: string;
             cancelLabel?: string;
         }) => Promise<Record<string, string> | null>;
+        // Why something cannot be done, with one button to acknowledge
+        // it (issue #1783): resolves once the dialog is closed.
+        inform: (input: {
+            title: string;
+            message: string;
+            confirmLabel?: string;
+            content?: Array<{
+                kind?: 'box' | 'list';
+                tone?: 'muted' | 'warning' | 'success';
+                title?: string;
+                text?: string;
+                items?: string[];
+                note?: string;
+            }>;
+        }) => Promise<void>;
     };
     // public/assets/js/news-scan.js — the door screen of « Scanner un
     // billet ». Exposed so the QR reader hands its scanned payload to the
