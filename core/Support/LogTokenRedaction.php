@@ -169,7 +169,7 @@ final class LogTokenRedaction
      */
     public static function redactSecrets(string $text): string
     {
-        return implode("\n", array_map(static function (string $line): string {
+        $maskLine = static function (string $line): string {
             foreach ([self::LONG_HEX, self::MIXED_RUN] as $pattern) {
                 $line = preg_replace($pattern, self::MARKER, $line);
                 if ($line === null) {
@@ -179,7 +179,9 @@ final class LogTokenRedaction
             $line = preg_replace(self::NAMED_VALUE, '$1' . self::MARKER, $line);
 
             return $line ?? self::MARKER;
-        }, explode("\n", $text)));
+        };
+
+        return implode("\n", array_map($maskLine, explode("\n", $text)));
     }
 
     /**
