@@ -193,7 +193,12 @@ class RgpdGenerationRunner
             // page shows it as HTML, and it is a model's output (SECURITY.md
             // §7). The instructions are kept with it so the field shows
             // them again.
-            $this->settingService->transactionally(function () use ($generated, $prompt, $userAccountId, $baseDraftToken): void {
+            $this->settingService->transactionally(function () use (
+                $generated,
+                $prompt,
+                $userAccountId,
+                $baseDraftToken
+            ): void {
                 try {
                     $proposed = $this->drafts->propose($generated, $baseDraftToken, $userAccountId);
                 } catch (\InvalidArgumentException) {
