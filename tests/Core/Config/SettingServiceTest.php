@@ -1199,6 +1199,33 @@ class SettingServiceTest extends TestCase
         $this->assertSame(['c', 'd'], json_decode((string) $row['select_options'], true));
     }
 
+    /**
+     * The pending rule is judged whole: a list kept as it was, with only a
+     * stricter expression the stored value fails, must not let that same
+     * value be saved under the new expression.
+     */
+    public function testAPendingRuleIsNotAppliedToAValueItsExpressionRefuses(): void
+    {
+        $this->service->register('mode', 'a', 'select', 'L', 'D', null, null, ['a', 'b']);
+        $service = $this->freshService();
+        $service->register('mode', 'a', 'select', 'L', 'D', null, '^b$', ['a', 'b']);
+
+        // 'a' is a choice of the pending list but fails its expression: it
+        // is saved under the rule the row still has, which accepts it.
+        $service->set('mode', 'a');
+
+        $row = $this->ruleOf('mode');
+        $this->assertSame('a', $row['setting_value']);
+        $this->assertNull($row['validation_regex'] ?? null);
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'setting_rule_applied'"
+        )->fetchColumn());
+
+        // 'b' satisfies both: the rule applies.
+        $service->set('mode', 'b');
+        $this->assertSame('^b$', $this->ruleOf('mode')['validation_regex']);
+    }
+
     public function testAProcessThatDidNotSeeTheDeclarationOffersNothingExtra(): void
     {
         $this->disjointSelect();

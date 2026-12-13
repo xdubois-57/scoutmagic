@@ -200,8 +200,14 @@ class SettingService
         // A choice of the list the code now declares: saving it is what
         // lets the list apply (#1660). Judged first, because a value both
         // lists offer must apply it too.
+        // Against the WHOLE pending rule — its expression as well as its
+        // list — so a value is never saved under a rule it does not satisfy.
         $pending = $this->pendingSelects[($moduleId ?? '_core_') . '::' . $key] ?? null;
-        if ($pending !== null && in_array($value, $pending[1], true)) {
+        if ($pending !== null && $this->validateValue($value, [
+            'setting_type' => 'select',
+            'validation_regex' => $pending[0] !== '' ? $pending[0] : null,
+            'select_options' => json_encode($pending[1]),
+        ])) {
             return $pending[1];
         }
 
