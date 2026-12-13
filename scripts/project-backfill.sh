@@ -19,6 +19,8 @@ set -euo pipefail
 #
 # Every issue gets a line in the result, a failure on one does not stop the
 # others, and the exit status is non-zero if any could not be synchronised.
+# An issue deleted since it was recorded (project-effort.sh exit 3) is
+# reported and skipped, not counted as a failure.
 #
 # Usage: GH_TOKEN=… GITHUB_REPOSITORY=xdubois-57/scoutmagic \
 #          bash scripts/project-backfill.sh <effort|dependencies>
@@ -34,6 +36,7 @@ deps_script="${BACKFILL_DEPENDENCIES_SCRIPT:-${here}/triage-dependencies.sh}"
 failed=0
 done_count=0
 skipped=0
+gone=0
 
 # The data is read BEFORE any loop starts: a file that cannot be read or parsed
 # must fail the run, not look like a backfill with nothing to do (a failing
@@ -50,8 +53,15 @@ if [[ "${mode}" = 'effort' ]]; then
       skipped=$((skipped + 1))
       continue
     fi
-    if bash "${effort_script}" "${issue}" "${effort}"; then
+    rc=0
+    bash "${effort_script}" "${issue}" "${effort}" || rc=$?
+    if [[ "${rc}" -eq 0 ]]; then
       done_count=$((done_count + 1))
+    elif [[ "${rc}" -eq 3 ]]; then
+      # Deleted or transferred since it was recorded: nothing to write, and
+      # no reason to fail every later run of this workflow over it.
+      echo "#${issue}: the issue no longer exists, skipped."
+      gone=$((gone + 1))
     else
       echo "::error title=Effort not synchronised::#${issue} could not be synchronised." >&2
       failed=$((failed + 1))
@@ -75,5 +85,5 @@ else
   done <<<"${entries}"
 fi
 
-echo "Backfill (${mode}): ${done_count} processed, ${skipped} left empty on purpose, ${failed} failed."
+echo "Backfill (${mode}): ${done_count} processed, ${skipped} left empty on purpose, ${gone} no longer exist, ${failed} failed."
 [[ "${failed}" -eq 0 ]]

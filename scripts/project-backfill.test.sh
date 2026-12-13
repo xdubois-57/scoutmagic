@@ -22,13 +22,14 @@ jq -e '.dependencies | all(.[]; (.evidence | length) > 0 and .issue != .blocked_
 
 # --- the script, with stub helpers -------------------------------------------
 cat >"${tmp}/data.json" <<'JSON'
-{"efforts": {"101": "M", "102": "unknown", "103": "L", "104": "S"},
+{"efforts": {"101": "M", "102": "unknown", "103": "L", "104": "S", "105": "M"},
  "dependencies": [{"issue": 740, "blocked_by": 724, "evidence": "Dépend de #724"}, {"issue": 9, "blocked_by": 8, "evidence": "x"}, {"issue": 11, "blocked_by": 10, "evidence": "y"}]}
 JSON
 cat >"${tmp}/effort.sh" <<'STUB'
 #!/usr/bin/env bash
 echo "effort $1 $2" >>"$(dirname "$0")/log"
 [[ "$1" = 103 ]] && exit 1
+[[ "$1" = 105 ]] && exit 3
 exit 0
 STUB
 cat >"${tmp}/deps.sh" <<'STUB'
@@ -52,6 +53,18 @@ grep -q 'effort 101 M' "${tmp}/log" && grep -q 'effort 104 S' "${tmp}/log" || fa
 grep -q 'effort 102' "${tmp}/log" && fail 'unknown was written'
 grep -q 'deps' "${tmp}/log" && fail 'the effort mode touched dependencies'
 grep -q '#102: no defensible estimate' "${tmp}/out" || fail 'unknown is not reported'
+grep -q '#105: the issue no longer exists, skipped.' "${tmp}/out" || fail 'a deleted issue is not reported as skipped'
+grep -q '#105 could not be synchronised' "${tmp}/out" && fail 'a deleted issue was counted as a failure'
+grep -q '1 no longer exist, 1 failed' "${tmp}/out" || fail 'the summary miscounts deleted and failed issues'
+
+# A deleted issue alone does not fail the run: that is what made every run
+# red after #730 was deleted.
+printf '{"efforts": {"101": "M", "105": "M"}, "dependencies": []}' >"${tmp}/gone.json"
+set +e
+BACKFILL_DATA="${tmp}/gone.json" BACKFILL_EFFORT_SCRIPT="${tmp}/effort.sh" BACKFILL_DEPENDENCIES_SCRIPT="${tmp}/deps.sh" \
+  bash "${root}/scripts/project-backfill.sh" effort >"${tmp}/out" 2>&1
+rc=$?; set -e
+[[ "${rc}" -eq 0 ]] || fail 'a deleted issue failed the run'
 
 run dependencies
 [[ "${rc}" -eq 1 ]] || fail 'a failed dependency must fail the run'

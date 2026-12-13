@@ -5,6 +5,8 @@ set -euo pipefail
 # already set by a human or by an earlier automation run.
 # Authentication comes ONLY from the calling step's PROJECTS_TOKEN as GH_TOKEN.
 # Usage: GH_TOKEN=... GITHUB_REPOSITORY=xdubois-57/scoutmagic bash scripts/project-effort.sh ISSUE S|M|L
+# Exit status: 0 written or left as it was, 3 the issue no longer exists,
+# anything else a failure.
 
 if [[ "$#" -ne 2 ]]; then
   echo "Usage: project-effort.sh <issue number> <S|M|L>" >&2
@@ -71,8 +73,21 @@ query($owner: String!, $repo: String!, $number: Int!, $issue: Int!) {
 }
 GRAPHQL
 )
-snapshot="$(gh api graphql -f query="$query" -f owner=xdubois-57 \
-  -f repo=scoutmagic -F number=1 -F issue="$issue")"
+# An issue that was deleted (or transferred away) since its number was
+# recorded is not a failure to synchronise: there is nothing left to write.
+# It exits 3, distinct from a real failure, so a caller working through a
+# list (project-backfill.sh) can skip it and still fail on everything else.
+snapshot_err="$(mktemp)"
+trap 'rm -f "$snapshot_err"' EXIT
+if ! snapshot="$(gh api graphql -f query="$query" -f owner=xdubois-57 \
+  -f repo=scoutmagic -F number=1 -F issue="$issue" 2>"$snapshot_err")"; then
+  if grep -q "Could not resolve to an Issue with the number of $issue" "$snapshot_err"; then
+    echo "Issue #$issue no longer exists (deleted or transferred); nothing to write."
+    exit 3
+  fi
+  cat "$snapshot_err" >&2
+  exit 1
+fi
 
 project_id="$(jq -r '.data.user.projectV2.id // empty' <<< "$snapshot")"
 issue_id="$(jq -r '.data.repository.issue.id // empty' <<< "$snapshot")"
