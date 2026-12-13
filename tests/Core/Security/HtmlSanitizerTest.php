@@ -249,4 +249,88 @@ class HtmlSanitizerTest extends TestCase
 
         $this->assertSame('texte', $result);
     }
+
+    /**
+     * Issue #1756: the AI is asked for its purposes and retention as
+     * tables, and every cell used to be unwrapped into its text —
+     * « FinalitéDonnéesBase légale » on one line.
+     */
+    public function testATableKeepsItsRowsHeadersAndCells(): void
+    {
+        $html = '<table><caption>Finalités</caption><thead><tr><th scope="col">Finalité</th>'
+            . '<th scope="col">Données</th></tr></thead><tbody><tr><td>Inscription</td>'
+            . '<td><strong>Nom</strong>, <a href="https://exemple.be">prénom</a></td></tr></tbody>'
+            . '<tfoot><tr><td colspan="2">Fin</td></tr></tfoot></table>';
+
+        $this->assertSame($html, $this->sanitizer->sanitize($html));
+    }
+
+    public function testATableIsStableAcrossASecondPass(): void
+    {
+        // Sanitised when the draft is stored, and again when it is
+        // published (EditableContentService::set()): the second pass must
+        // not change what the superadmin read.
+        $once = $this->sanitizer->sanitize(
+            '<table><tr><th>A</th><td rowspan="2">B</td></tr><tr><td>C</td></tr></table>'
+        );
+
+        $this->assertStringContainsString('<tbody>', $once);
+        $this->assertSame($once, $this->sanitizer->sanitize($once));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function tableAttributesThatGo(): iterable
+    {
+        yield 'a style' => ['<table style="width:9999px"><tr><td>x</td></tr></table>', 'style'];
+        yield 'a class' => ['<table class="table"><tr><td>x</td></tr></table>', 'class'];
+        yield 'a border' => ['<table border="1"><tr><td>x</td></tr></table>', 'border'];
+        yield 'a background image' => [
+            '<table><tr><td background="https://traceur.exemple/bg.png">x</td></tr></table>',
+            'traceur',
+        ];
+        yield 'an event handler' => ['<table><tr><td onclick="alert(1)">x</td></tr></table>', 'onclick'];
+        yield 'a huge span' => ['<table><tr><td colspan="9999">x</td></tr></table>', 'colspan'];
+        yield 'a span past the ceiling' => ['<table><tr><td rowspan="51">x</td></tr></table>', 'rowspan'];
+        yield 'a zero span' => ['<table><tr><td colspan="0">x</td></tr></table>', 'colspan'];
+        yield 'a span that is not a number' => ['<table><tr><td colspan="2x">x</td></tr></table>', 'colspan'];
+        yield 'an unknown scope' => ['<table><tr><th scope="javascript:alert(1)">x</th></tr></table>', 'scope'];
+        yield 'a scope on a data cell' => ['<table><tr><td scope="col">x</td></tr></table>', 'scope'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('tableAttributesThatGo')]
+    public function testATableAttributeOutsideTheAllowlistGoes(string $html, string $absent): void
+    {
+        $result = $this->sanitizer->sanitize($html);
+
+        $this->assertStringContainsString('<td', str_replace('<th', '<td', $result));
+        $this->assertStringNotContainsString($absent, $result);
+    }
+
+    public function testAScriptInACellIsRemovedWithItsContent(): void
+    {
+        $result = $this->sanitizer->sanitize(
+            '<table><tr><td>Nom<script>alert(1)</script><img src="x" onerror="alert(2)"></td></tr></table>'
+        );
+
+        $this->assertStringContainsString('<td>Nom', $result);
+        $this->assertStringNotContainsString('script', $result);
+        $this->assertStringNotContainsString('onerror', $result);
+    }
+
+    public function testAMalformedTableIsRepairedRatherThanTrusted(): void
+    {
+        // Cells with no row, a row with no table, a table never closed: the
+        // HTML parser repairs them the way a browser would, and nothing the
+        // input left open swallows what follows.
+        $result = $this->sanitizer->sanitize(
+            '<table><td>A</td><td>B</td><p>Après</p><tr><th>C</th>'
+        );
+
+        $this->assertStringContainsString('<td>A</td><td>B</td>', $result);
+        $this->assertStringContainsString('<p>Après</p>', $result);
+        $this->assertStringNotContainsString('<table><td>', $result);
+        $this->assertSame($result, $this->sanitizer->sanitize($result));
+    }
 }
