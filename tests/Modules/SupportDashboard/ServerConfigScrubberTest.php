@@ -144,4 +144,17 @@ class ServerConfigScrubberTest extends TestCase
         $this->assertStringContainsString("\"API_KEY=[retiré]\"\n", $out);
         $this->assertStringContainsString("TOKEN=[retiré] other=[retiré] flag\n", $out);
     }
+
+    public function testAValueBrokenByAContinuationInsideItsArgumentIsMaskedWhole(): void
+    {
+        $out = $this->scrub(
+            "SetEnvIf User-Agent \".*\" API_KEY=pre\\\nsecret flag\n"
+            . "BrowserMatch Firefox KEY=ab\\\ncd\n"
+        );
+
+        $this->assertStringNotContainsString('secret', $out);
+        $this->assertStringNotContainsString('cd', $out);
+        $this->assertStringContainsString("API_KEY=[retiré] flag\n", $out);
+        $this->assertStringContainsString("KEY=[retiré]\n", $out);
+    }
 }

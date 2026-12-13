@@ -50,7 +50,7 @@ final class ServerConfigScrubber
 
     /** One `SetEnvIf` / `BrowserMatch` argument; an assignment's value may be quoted. */
     private const ASSIGNMENT_ARG = '(?:"(?:[^"\\\\]|\\\\.)*"|\'[^\']*\''
-        . '|[^\s"\'=]*=(?:"(?:[^"\\\\]|\\\\.)*"|\'[^\']*\'|\S*)|\S+)';
+        . '|[^\s"\'=]*=(?:"(?:[^"\\\\]|\\\\.)*"|\'[^\']*\'|(?:\\\\\r?\n|\S)*)|(?:\\\\\r?\n|\S)+)';
 
     public static function scrub(string $text, TriageExtractScrubber $tokens): string
     {
