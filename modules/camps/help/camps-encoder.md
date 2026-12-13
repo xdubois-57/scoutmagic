@@ -1,7 +1,7 @@
 ---
 id: camps-encoder
 title: Encoder un camp
-summary: Créer un séjour et son lieu, et corriger l'un ou l'autre ensuite.
+summary: « Nouveau camp » crée le séjour et son terrain en une fois. L'adresse est facultative, et un camp ancien peut être daté de son année seule.
 category: Espace animateurs
 role_min: chief
 discovery: 1

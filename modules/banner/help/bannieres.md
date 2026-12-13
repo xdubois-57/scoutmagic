@@ -1,7 +1,7 @@
 ---
 id: bannieres
 title: Gérer les bannières de l'accueil
-summary: Les messages d'annonce affichés en haut de la page d'accueil.
+summary: À chaque visite de l'accueil, une seule bannière active est tirée au hasard ; chacune peut être réservée aux personnes connectées ou à l'encadrement.
 category: Espace chefs d'U
 role_min: admin
 question: Comment afficher une annonce en haut de la page d'accueil ?

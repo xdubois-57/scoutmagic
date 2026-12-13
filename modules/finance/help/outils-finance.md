@@ -1,7 +1,7 @@
 ---
 id: outils-finance
 title: Les outils de paiement
-summary: Fabriquer un code QR de virement, et vérifier une communication structurée.
+summary: Dans les Outils des Finances, créez le code QR d'un virement à mettre sur une affiche, ou découvrez à quoi correspond une communication structurée lue sur un extrait.
 category: Espace animateurs
 role_min: intendant
 discovery: 3

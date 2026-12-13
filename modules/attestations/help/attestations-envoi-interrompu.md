@@ -4,7 +4,7 @@ title: Reprendre un envoi d'attestations interrompu
 summary: Quand l'envoi aux familles s'est arrêté avant la fin, le relancer sans rien envoyer deux fois.
 category: Espace chefs d'U
 role_min: admin
-discovery: 3
+discovery: off
 question: L'envoi des attestations est bloqué, comment le relancer ?
 question: Pourquoi le lot affiche « Envoi interrompu » ?
 question: Une famille va-t-elle recevoir son attestation deux fois si je relance ?

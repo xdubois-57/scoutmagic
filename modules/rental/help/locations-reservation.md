@@ -4,6 +4,7 @@ title: La fiche d'une réservation
 summary: Les pages d'une réservation et ce que montre son tableau de bord.
 category: Espace membres
 role_min: identified
+discovery: off
 question: Que montre le tableau de bord d'une réservation ?
 question: Comment bloquer les dates d'une réservation jusqu'à une échéance ?
 question: Comment revenir au bien depuis une réservation ?

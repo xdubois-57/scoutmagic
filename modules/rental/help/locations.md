@@ -1,7 +1,7 @@
 ---
 id: locations
 title: Louer un local ou du matériel de l'unité
-summary: Les biens à louer, le calendrier, l'estimation et la demande.
+summary: Local, terrain, tentes… : la page Locations montre les jours libres de chaque bien, estime le prix et reçoit votre demande, sans compte à créer.
 category: Premiers pas
 role_min: public
 question: Quels locaux l'unité met-elle en location ?

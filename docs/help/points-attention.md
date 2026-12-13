@@ -1,7 +1,7 @@
 ---
 id: points-attention
 title: Les points d'attention
-summary: Ce qui ne va pas dans l'unité aujourd'hui, recalculé à chaque consultation.
+summary: Badge que plus personne ne porte, départ que Desk ignore, tarif devenu faux : la page dit quoi faire et pour quand. Un point disparaît quand il est réglé, pas en le cochant.
 category: Espace chefs d'U
 role_min: admin
 discovery: 1

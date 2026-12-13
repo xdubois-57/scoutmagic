@@ -24,7 +24,7 @@ use Core\Storage\Location\StoredObject;
  * password point this at a Nextcloud, a kDrive, a Hetzner Storage Box or
  * a Koofr, with no application to register anywhere.
  *
- * **It can seek, which Drive cannot.** A `GET` carrying `Range:` returns a
+ * **It can seek.** A `GET` carrying `Range:` returns a
  * slice, so a film plays from here and a viewer can jump into the middle
  * of one. That is the difference between a gallery that holds videos and
  * one that merely stores them.

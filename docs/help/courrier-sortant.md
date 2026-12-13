@@ -1,12 +1,12 @@
 ---
 id: courrier-sortant
 title: Par où partent les e-mails du site
-summary: Les fournisseurs d'envoi, les trois voies et leur chaîne de repli.
+summary: Chaque voie — connexion, notifications, publipostages — a sa liste de fournisseurs. Désactivez un relais gratuit dans la voie « Masse » : un publipostage ne consommera plus le quota de vos liens de connexion.
 category: Configuration
 role_min: superadmin
+question: Pourquoi un publipostage empêche-t-il les liens de connexion de partir ?
 question: Pourquoi les e-mails du site ne partent-ils plus ?
 question: Comment ajouter un deuxième fournisseur d'envoi ?
-question: Pourquoi un publipostage empêche-t-il les liens de connexion de partir ?
 question: À quoi sert la cadence d'un fournisseur ?
 paths: /config/courrier-sortant, /config/courrier-sortant/acheminement, /config/courrier-sortant/fournisseurs, /config/courrier-sortant/fournisseurs/nouveau, /config/courrier-sortant/fournisseurs/*
 related: courrier-sortant-pannes, courrier-sortant-authentification, installation-serveur, config-emails, adresses-email

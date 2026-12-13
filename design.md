@@ -1120,6 +1120,40 @@ e-mail groupé ? »), le titre du sujet ensuite, son résumé, puis « En savoir
 plus ». C'est ce qui distingue une astuce d'une table des matières — le
 titre « Publipostage » ne dit rien à qui ne connaît pas déjà le mot.
 
+**Une carte se lit hors de sa page** (#1802). La carte est faite de trois
+champs du sujet — la **première** `question:`, `title:` et `summary:` — et
+rien d'autre : elle interrompt la visite d'une page sans rapport, et son
+lecteur n'a vu ni la page du sujet, ni la carte précédente, ni l'article.
+Une question parfaite dans le panneau d'aide de sa page (« Pourquoi le
+numéro par défaut choisi n'est-il plus utilisé ? ») ne dit plus rien
+ailleurs. Tout sujet qui peut être proposé (tout ce qui n'est pas
+`discovery: off`) se relit donc à froid, et sa carte doit être :
+
+- **en contexte** — le nom de la fonctionnalité, tel que l'interface
+  l'écrit, figure dans la carte, de préférence dès la question
+  (« Téléphone d'urgence : que se passe-t-il si… ? ») ou à défaut dans le
+  titre. Jamais « le numéro », « ce réglage », « la liste » sans référent ;
+- **autonome** — compréhensible par qui ne connaît pas la fonctionnalité ;
+- **instructive** — le résumé répond, donne la capacité ou l'action en une
+  ou deux phrases courtes. Un résumé qui annonce (« Quand…, et
+  pourquoi… ») au lieu de dire est un défaut : « En savoir plus » apporte
+  le détail, jamais le sujet ;
+- **sans redite** — question, titre et résumé se complètent ;
+- **pertinente** — un diagnostic de panne, une opération exceptionnelle ou
+  un détail qu'on ne cherche qu'en consultant l'aide de la fonctionnalité
+  passe en `discovery: off` : l'article reste lisible, il n'est simplement
+  plus proposé. Un sujet d'administration n'est pas exclu pour autant :
+  certains sont utiles à leur public ;
+- **exacte et courte** — vocabulaire réel de l'écran, comportement
+  actuel, lisible sur un téléphone.
+
+Les trois champs servent aussi l'index, la recherche locale et
+l'assistant : on reformule pour la carte sans retirer le vocabulaire de
+recherche, qu'on déplace au besoin vers une autre ligne `question:`. Un
+contrôle mécanique (`HelpDiscoveryInvariantsTest`) refuse ce qu'il sait
+voir — trois champs qui se répètent, un résumé en forme de question —,
+le reste relève de la relecture.
+
 L'en-tête porte « Le saviez-vous ? » et le corps s'ouvre sur un indicateur
 de position discret (« 2 / 5 »), en haut à droite : le squelette partagé
 `partials/modal.html.twig` possède l'en-tête, et y toucher rouvrirait la
@@ -1165,7 +1199,7 @@ fait à la rédaction :
 - **`discovery: 1`** — le sujet décrit une capacité qu'une personne peut
   ignorer et qui lui fait gagner du temps. C'est la première carte qu'on
   lui montrera. Exemples du corpus : `presences-feuille`, `publipostage`,
-  `camps-encoder`, `mes-paiements`, `envoyer-une-photo`,
+  `camps-encoder`, `mes-paiements`, `reinscription`,
   `attestations-couverture`, `points-attention`.
 - **`discovery: 2`** — le défaut : utile, mais on le trouve en arrivant
   sur la page. **Ne l'écrivez pas.** L'absence de clé vaut 2, et cent
@@ -1312,8 +1346,9 @@ issue was the editors repainting the page with their own copy of what they
 had just sent, while `Core\Security\HtmlSanitizer` had already pruned it
 on the way in: a heading stayed on screen until the next page load, then
 vanished. So `/api/editable-content`, `/api/rich-text-content`,
-`/config/rgpd/save` and `/config/emails/{id}/corps` each return what they
-kept, and the editors paint that.
+`/config/rgpd/save` (which stores the policy's draft, issue #1756) and
+`/config/emails/{id}/corps` each return what they kept, and the editors
+paint that.
 
 **There is deliberately no sanitiser in the browser.** A first cut of that
 fix put one there — an allowlist mirroring the PHP one, so the editor

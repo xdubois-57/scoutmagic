@@ -1,7 +1,7 @@
 ---
 id: finances
 title: Suivre les finances de l'unité
-summary: Le tableau de bord, les mouvements, et qui voit quels comptes.
+summary: Le tableau de bord des Finances donne le solde de chaque compte, les paiements encore attendus et ce qui attend un geste : mouvements à catégoriser, reçus sans mouvement.
 category: Espace animateurs
 role_min: intendant
 question: Où voir combien il reste sur les comptes de l'unité ?

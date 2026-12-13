@@ -1,7 +1,7 @@
 ---
 id: documents-de-section
 title: Déposer des documents de section
-summary: Ajouter, renommer, ordonner et supprimer les documents d'une section.
+summary: Depuis la page Staffs, « Ajouter un document » (PDF ou bureautique, 20 Mo au plus) : les familles le voient sur la page de chaque animé de la section.
 category: Espace animateurs
 role_min: chief
 question: Comment mettre le planning de section à disposition des parents ?

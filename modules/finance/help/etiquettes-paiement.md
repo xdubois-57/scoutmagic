@@ -1,12 +1,11 @@
 ---
 id: etiquettes-paiement
 title: Distribuer des étiquettes de paiement
-summary: Imprimer une feuille d'étiquettes à découper, une par créance, avec son code QR de paiement.
+summary: Sur une campagne, « Étiquettes » imprime 27 étiquettes par feuille A4 — nom, reste dû, IBAN, communication et code QR — pour chaque famille qui doit encore quelque chose.
 category: Espace animateurs
 role_min: intendant
-discovery: 1
+question: Comment remettre aux familles leur code QR de paiement sur papier ?
 question: Comment imprimer des étiquettes de paiement à distribuer ?
-question: Comment donner un code QR de paiement sur papier ?
 paths: /finance/campaigns/*
 related: campagnes, rappels, rapprochement, mes-paiements
 ---

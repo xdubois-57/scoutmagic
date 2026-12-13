@@ -1,7 +1,7 @@
 ---
 id: page-membre
 title: La page d'un animé ou d'un membre
-summary: Ce que montre la page personnelle : photo, section, documents, informations.
+summary: Ouverte depuis le menu Espace membres, la page de votre enfant rassemble sa section, la prochaine activité, les e-mails reçus, ses documents et les albums photos.
 category: Espace membres
 role_min: identified
 question: Où voir la fiche de mon enfant ?

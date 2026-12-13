@@ -1,9 +1,10 @@
 ---
 id: reinscription
 title: Répondre à la réinscription
-summary: Dire si votre enfant revient l'année prochaine, et avec qui il aimerait être.
+summary: Pendant la campagne, la page Réinscription de l'Espace membres montre une carte par enfant : « Je le/la réinscris » ou « Il/elle quitte l'unité », modifiable jusqu'à la clôture.
 category: Espace membres
 role_min: identified
+discovery: 1
 question: Comment dire que mon enfant revient l'année prochaine ?
 question: Comment demander que mon enfant soit avec son ami ?
 paths: /reinscription

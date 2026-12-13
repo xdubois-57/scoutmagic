@@ -1,11 +1,11 @@
 ---
 id: justesse-des-tarifs
 title: Corriger les tarifs de cotisation dans Desk
-summary: Comparer les tarifs saisis aux personnes retenues pour le foyer.
+summary: Le site compare la catégorie de cotisation saisie dans Desk (Normale, Couple, Familiale…) aux personnes du foyer et liste les écarts à corriger dans Desk.
 category: Espace chefs d'U
 role_min: admin
 discovery: 1
-question: Quelles familles paient un tarif qui ne correspond pas ?
+question: Quelles familles ont un tarif de cotisation qui ne correspond pas au foyer ?
 question: Comment corriger une catégorie de cotisation mal encodée ?
 question: Où trouver les montants de cotisation de la fédération ?
 paths: /admin/fees/tarifs

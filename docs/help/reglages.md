@@ -1,7 +1,7 @@
 ---
 id: reglages
 title: Modifier les paramètres du site
-summary: La page Paramètres : les réglages du site et des modules, groupe par groupe.
+summary: Configuration > Paramètres règle les adresses de l'unité, les couleurs de l'application installée, les dates de l'import Desk… Le nom de l'unité, lui, se change sur Installation & serveur.
 category: Configuration
 role_min: superadmin
 question: Où change-t-on le nom ou les couleurs du site ?

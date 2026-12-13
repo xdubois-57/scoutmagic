@@ -1,7 +1,7 @@
 ---
 id: config-calendrier
 title: Configurer le calendrier
-summary: Qui voit et qui modifie chaque calendrier, valeurs par défaut, flux d'agenda et rappels.
+summary: Réservez un calendrier aux animateurs ou aux chefs d'unité, choisissez qui y encode, et préremplissez le titre, les heures et le lieu des nouvelles activités.
 category: Configuration
 role_min: superadmin
 question: Comment créer un calendrier réservé aux animateurs ?

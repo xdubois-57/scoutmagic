@@ -1,10 +1,10 @@
 ---
 id: import-desk-annee
 title: Quelle année scoute importer, et quand
-summary: Les années que l'import Desk accepte selon la date, et la confirmation demandée pour l'année publique.
+summary: Par défaut, avant le 1er juillet, seule l'année que voient les familles s'importe ; du 1er juillet au 14 août, l'année suivante aussi ; dès le 15 août, seule la suivante.
 category: Espace chefs d'U
 role_min: admin
-question: Pourquoi je ne peux pas importer l'année prochaine ?
+question: Import Desk : pourquoi je ne peux pas importer l'année prochaine ?
 question: Pourquoi le site me demande de confirmer l'import dans l'année publique ?
 question: Quand l'import passe-t-il à l'année suivante ?
 paths: /admin/import

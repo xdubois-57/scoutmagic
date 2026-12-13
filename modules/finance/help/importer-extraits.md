@@ -1,7 +1,7 @@
 ---
 id: importer-extraits
 title: Importer un extrait bancaire
-summary: Charger les extraits CODA ou le CSV BNP — chaque ligne rejoint le compte de son IBAN — et garder les soldes justes.
+summary: Déposez le fichier CODA exporté de votre banque : chaque mouvement rejoint son compte, les paiements attendus se pointent, et réimporter un fichier ne crée aucun doublon.
 category: Espace animateurs
 role_min: intendant
 discovery: 1

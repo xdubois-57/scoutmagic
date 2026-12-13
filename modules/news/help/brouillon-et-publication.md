@@ -1,7 +1,7 @@
 ---
 id: brouillon-et-publication
 title: Brouillon et publication d'une actualité
-summary: Préparer une actualité en brouillon, la publier ou la programmer, la retirer du site.
+summary: Un article reste un brouillon invisible tant qu'il n'est pas publié ; « Programmer… » le met en ligne à l'heure choisie, « Repasser en brouillon » le retire sans perdre les réponses.
 category: Espace animateurs
 role_min: chief
 question: Comment préparer une actualité sans la publier tout de suite ?

@@ -4,6 +4,7 @@ title: Le lien de suivi d'une demande d'inscription
 summary: Un seul lien par demande, repris dans les trois e-mails à la famille, valable 18 mois par défaut.
 category: Espace chefs d'U
 role_min: admin
+discovery: off
 question: Combien de temps le lien de suivi d'une famille fonctionne-t-il ?
 question: Comment changer la durée de validité du lien de suivi ?
 question: Que se passe-t-il si un texte d'e-mail n'a plus son lien de suivi ?

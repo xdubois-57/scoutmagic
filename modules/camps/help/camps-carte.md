@@ -1,7 +1,7 @@
 ---
 id: camps-carte
 title: La carte des lieux de camp
-summary: Où sont les terrains, comment leurs coordonnées arrivent, et ce qui part vers OpenStreetMap.
+summary: La page Camps place chaque terrain sur une carte. Le point vient de l'adresse, ou de l'épingle placée à la main — et celle-là, le site ne la déplace plus de lui-même.
 category: Espace animateurs
 role_min: chief
 discovery: 3

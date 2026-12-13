@@ -4,6 +4,7 @@ title: Déclarer et régler une boîte témoin
 summary: Où déclarer les boîtes qui reçoivent une copie de vos publipostages, combien en prendre, et le dossier à leur ajouter sans quoi la mesure se trompe.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Comment déclarer une boîte témoin ?
 question: Combien de boîtes témoins faut-il ?
 question: Pourquoi tous mes envois sont-ils marqués « jamais arrivé » ?

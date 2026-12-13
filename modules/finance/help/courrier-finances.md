@@ -1,10 +1,11 @@
 ---
 id: courrier-finances
 title: Un reçu reçu par e-mail
-summary: Comment le site décide où classer une pièce jointe, ce qu'il fait tout seul et ce qu'il vous laisse.
+summary: Si les Finances lisent une boîte e-mail de l'unité, la facture ou la photo jointe devient un reçu, rangé ou proposé sur le bon compte d'après l'IBAN cité ou l'animateur qui l'envoie.
 category: Espace animateurs
 role_min: intendant
 discovery: 3
+question: Comment envoyer un ticket de caisse par e-mail aux Finances ?
 question: Une facture est arrivée par e-mail, comment la classer ?
 question: Pourquoi une pièce jointe n'est-elle pas classée toute seule ?
 question: Pourquoi un reçu reçu par e-mail n'est-il pas associé à son paiement ?

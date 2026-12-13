@@ -1,7 +1,7 @@
 ---
 id: camps
 title: Retrouver un lieu de camp
-summary: Les terrains où l'unité a campé, les séjours qui y ont eu lieu et ce qu'en ont pensé les staffs précédents.
+summary: La page Camps garde chaque terrain où l'unité a campé, ses séjours, leurs contacts et l'avis des staffs précédents — le plus récemment fréquenté en tête.
 category: Espace animateurs
 role_min: chief
 question: Où avons-nous déjà campé les années précédentes ?

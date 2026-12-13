@@ -1,7 +1,7 @@
 ---
 id: stockage-google-drive
 title: Un Google Drive pour les galeries
-summary: Ce qu'un Drive sait faire pour un album, et les conséquences à connaître avant de le choisir.
+summary: Oui, vidéos comprises, mais chaque fichier transite par le site, et le site ne voit que ce qu'il a lui-même déposé. Drive convient aussi aux sauvegardes hors site.
 category: Configuration
 role_min: superadmin
 question: Puis-je héberger les photos d'un album sur Google Drive ?

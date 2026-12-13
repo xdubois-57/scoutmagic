@@ -1,7 +1,7 @@
 ---
 id: badges
 title: Gérer les badges
-summary: Les rôles transversaux du staff : créer, renommer, désactiver — et ce que le badge Trésorier ouvre.
+summary: Infirmier, Trésorier, référent de section : un badge signale un rôle transversal du staff, rappelé aux familles. Avec le module Finances, le badge Trésorier ouvre aussi les comptes de ses sections.
 category: Espace chefs d'U
 role_min: admin
 question: Comment créer un badge pour le staff ?

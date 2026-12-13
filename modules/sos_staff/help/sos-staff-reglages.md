@@ -1,7 +1,7 @@
 ---
 id: sos-staff-reglages
 title: Régler le numéro par défaut et les gardes
-summary: Numéro par défaut, heure de changement de garde et notifications.
+summary: Choisissez qui reçoit les appels les jours sans garde, l'heure de changement de garde, et si chacun est prévenu quand sa garde commence ou se termine.
 category: Espace chefs d'U
 role_min: admin
 question: Comment changer le numéro par défaut du téléphone d'urgence ?

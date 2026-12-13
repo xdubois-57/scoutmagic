@@ -1,7 +1,7 @@
 ---
 id: support
 title: La page Diagnostic
-summary: Les statistiques d'utilisation et le paquet de diagnostic.
+summary: La page Diagnostic mène aux signalements GitHub, envoie une description technique du problème et prépare un paquet de support chiffré, que vous seul décidez de transmettre.
 category: Configuration
 role_min: superadmin
 question: Comment envoyer un diagnostic à celui qui nous dépanne ?

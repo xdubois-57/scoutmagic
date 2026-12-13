@@ -4,7 +4,7 @@ title: Les autres adresses du locataire
 summary: Les adresses du trésorier, d'un conjoint ou du travail, que le site reconnaît comme celle du locataire sur la page Courrier.
 category: Espace membres
 role_min: identified
-discovery: 3
+discovery: off
 question: Le trésorier écrit depuis son adresse : comment rattacher ses e-mails ?
 question: Que veut dire « ajoutée automatiquement » à côté d'une adresse ?
 question: Que se passe-t-il quand je retire une adresse ?

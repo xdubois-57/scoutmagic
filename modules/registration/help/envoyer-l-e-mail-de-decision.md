@@ -4,6 +4,7 @@ title: Envoyer l'e-mail de décision d'une demande
 summary: Le bloc « E-mail de décision » de la fiche : où en est l'e-mail, l'envoyer, le réessayer, le renvoyer.
 category: Espace chefs d'U
 role_min: admin
+discovery: off
 question: Comment envoyer l'e-mail d'acceptation ou de refus à une famille ?
 question: Que faire quand l'e-mail de décision n'a pas pu partir ?
 question: Comment renvoyer l'e-mail de décision à une famille ?

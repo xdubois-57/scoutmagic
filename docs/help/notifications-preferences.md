@@ -1,7 +1,7 @@
 ---
 id: notifications-preferences
 title: Régler ses préférences de notification
-summary: Choisir les canaux par type, les heures calmes et la discrétion.
+summary: Pour chaque type de notification, choisissez site, push ou e-mail. Les heures calmes retiennent le push la nuit ; la discrétion masque le contenu sur l'écran verrouillé.
 category: Espace membres
 role_min: identified
 discovery: 1

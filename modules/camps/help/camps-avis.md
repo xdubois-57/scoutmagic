@@ -1,11 +1,11 @@
 ---
 id: camps-avis
 title: Laisser un avis sur un camp
-summary: Ce que le staff suivant a besoin de savoir avant d'aller sur ce terrain.
+summary: Le lendemain d'un camp, ses animateurs sont invités à donner un avis : une note sur cinq et quelques phrases, que lira le staff qui choisira ce terrain plus tard.
 category: Espace animateurs
 role_min: chief
 discovery: 3
-question: Comment prévenir le staff suivant que le terrain était mauvais ?
+question: Comment prévenir le staff suivant qu'un terrain de camp était mauvais ?
 question: Où lire ce que les staffs précédents ont pensé d'un terrain ?
 paths: /chefs/camps/sejours/*
 related: camps, camps-encoder

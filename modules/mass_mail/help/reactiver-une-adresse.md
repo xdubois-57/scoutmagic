@@ -4,6 +4,7 @@ title: Rétablir les e-mails groupés d'une adresse
 summary: Réactiver une adresse à la demande de son titulaire, dans toutes les listes et les fiches concernées.
 category: Espace chefs d'U
 role_min: admin
+discovery: off
 question: Comment réactiver un contact extérieur désinscrit ?
 question: Comment autoriser à nouveau une adresse de publipostage ?
 paths: /admin/listes-de-diffusion

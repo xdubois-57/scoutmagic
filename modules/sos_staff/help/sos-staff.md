@@ -1,10 +1,10 @@
 ---
 id: sos-staff
 title: Organiser les gardes SOS
-summary: Le planning mensuel des gardes, sur ordinateur et sur téléphone.
+summary: Dans le planning du mois, marquez qui est de garde chaque jour : le numéro SOS de l'unité est renvoyé tout seul vers son GSM.
 category: Espace chefs d'U
 role_min: admin
-question: Qui est de garde ce week-end ?
+question: Téléphone d'urgence : qui est de garde ce week-end ?
 question: Comment remplir la grille de garde du mois ?
 paths: /admin/sos/planning
 related: sos-staff-redirection, sos-staff-reglages, config-sos

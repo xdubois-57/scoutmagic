@@ -20,6 +20,7 @@ use Core\Privacy\Policy\PolicyAcknowledgementRepository;
 use Core\Privacy\Policy\PolicyArchive;
 use Core\Privacy\Policy\PrivacyPolicyVersion;
 use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
+use Core\Privacy\PrivacyPolicyDraftService;
 use Core\Privacy\PrivacyPolicyService;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
@@ -42,7 +43,7 @@ use Twig\Loader\ArrayLoader;
  * RGPD #1672, IT-07), and the writes that replaced them, on the engine
  * production runs: the move decides on a unique index
  * (EditableContentRepository::insertIfAbsent()), the reserved key on the
- * collation of `content_key`, and the AI draft's save on a compare-and-swap
+ * collation of `content_key`, and the AI draft's publication on a compare-and-swap
  * whose answer is `rowCount()`.
  *
  * What must hold: an installation in `default` keeps showing the living
@@ -318,14 +319,15 @@ final class GenerationModeRetirementOnMysqlTest extends TestCase
             fn (): RgpdContentService => $this->content(),
             $settings,
             new SchedulerService(new SchedulerRepository($this->pdo)),
-            new JournalService(new JournalRepository($this->pdo))
+            new JournalService(new JournalRepository($this->pdo)),
+            new PrivacyPolicyDraftService($settings)
         );
-        $this->assertNotNull($runner->draft(), 'Premise: such an outcome reads as a draft.');
 
         $this->retirement()->run('ai');
 
         $settings->clearCache();
-        $this->assertNull($runner->draft());
+        // Since issue #1756 a draft is its own row, never an old outcome.
+        $this->assertNull((new PrivacyPolicyDraftService($settings))->current());
         $this->assertSame('idle', $runner->status()['status']);
     }
 
@@ -476,11 +478,11 @@ final class GenerationModeRetirementOnMysqlTest extends TestCase
     }
 
     /**
-     * « Enregistrer » under the AI draft, end to end: the draft becomes the
-     * unit's text, archived as `ai`, and is consumed in the same
-     * transaction — so the same draft cannot be saved twice.
+     * « Publier » on an AI draft, end to end: the draft becomes the unit's
+     * text, archived as `ai`, and is consumed in the same transaction — so
+     * the same draft cannot be published twice.
      */
-    public function testSavingTheAiDraftPublishesItOnceWithTheAiOrigin(): void
+    public function testPublishingTheAiDraftPublishesItOnceWithTheAiOrigin(): void
     {
         $this->retirement()->run('default');
         $superadmin = $this->account();
@@ -488,14 +490,16 @@ final class GenerationModeRetirementOnMysqlTest extends TestCase
         $settings = $this->settings();
         $content = $this->content();
         $content->method('generateWithAi')->willReturn('<h2>Politique</h2><p>Proposée par l\'IA.</p>');
+        $drafts = new PrivacyPolicyDraftService($settings);
         $runner = new RgpdGenerationRunner(
             static fn (): RgpdContentService => $content,
             $settings,
             new SchedulerService(new SchedulerRepository($this->pdo)),
-            new JournalService(new JournalRepository($this->pdo))
+            new JournalService(new JournalRepository($this->pdo)),
+            $drafts
         );
         $runner->runInBackground('', $superadmin);
-        $draft = $runner->draft();
+        $draft = $drafts->current();
         $this->assertNotNull($draft);
         $controller = new RgpdConfigController(
             new Environment(new ArrayLoader([])),
@@ -504,11 +508,12 @@ final class GenerationModeRetirementOnMysqlTest extends TestCase
             $this->createStub(ModuleManager::class),
             new JournalService(new JournalRepository($this->pdo)),
             $this->policy($settings),
+            $drafts,
             $runner
         );
 
-        $first = $controller->saveDraft($this->form($draft['token']), []);
-        $second = $controller->saveDraft($this->form($draft['token']), []);
+        $first = $controller->publishDraft($this->form($draft['token']), []);
+        $second = $controller->publishDraft($this->form($draft['token']), []);
 
         $this->assertSame(302, $first->getStatusCode());
         $this->assertSame(302, $second->getStatusCode());
@@ -520,7 +525,7 @@ final class GenerationModeRetirementOnMysqlTest extends TestCase
         $this->assertSame([$version], $this->versions());
         $this->assertEquals([['version' => $version, 'origin' => 'ai']], $this->journalContexts('privacy_policy_version_created'));
         $this->assertCount(1, $this->journalContexts('rgpd_content_updated'), 'Published once.');
-        $this->assertNull($runner->draft());
+        $this->assertNull($drafts->current());
     }
 
     // ── Fixtures ───────────────────────────────────────────────────────
@@ -576,7 +581,7 @@ final class GenerationModeRetirementOnMysqlTest extends TestCase
         $csrf = bin2hex(random_bytes(32));
         $_SESSION['_csrf_token'] = $csrf;
 
-        return new Request('POST', '/config/rgpd/draft/save', [], ['_csrf_token' => $csrf, 'draft_token' => $token], [], []);
+        return new Request('POST', '/config/rgpd/draft/publish', [], ['_csrf_token' => $csrf, 'draft_token' => $token], [], []);
     }
 
     private function account(): int

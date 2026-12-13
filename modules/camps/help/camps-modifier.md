@@ -1,7 +1,7 @@
 ---
 id: camps-modifier
 title: Corriger un séjour ou un lieu
-summary: Ce qu'on peut changer après coup, et ce que la correction laisse derrière elle.
+summary: Le crayon de la fiche rouvre le formulaire : dates, statut, prix, sections, adresse du lieu. Chaque changement est noté dans l'historique, avec l'ancienne valeur.
 category: Espace animateurs
 role_min: chief
 discovery: 3

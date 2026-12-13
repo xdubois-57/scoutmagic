@@ -1,11 +1,11 @@
 ---
 id: copie-des-e-mails-d-inscription
 title: Recevoir une copie des e-mails envoyés aux familles
-summary: L'adresse de l'unité en copie de l'accusé de réception, de l'acceptation et du refus.
+summary: Par défaut, l'accusé de réception, l'acceptation et le refus partent avec l'adresse de contact de l'unité en copie visible. Les réglages du formulaire d'inscription permettent d'en choisir une autre ou de couper la copie.
 category: Espace chefs d'U
 role_min: admin
-question: Comment recevoir une copie des e-mails envoyés aux familles ?
 question: Quelle adresse est mise en copie des e-mails d'inscription ?
+question: Comment recevoir une copie des e-mails envoyés aux familles ?
 question: Comment ne plus mettre l'unité en copie des e-mails d'inscription ?
 paths: /config/inscriptions/reglages
 related: gerer-les-demandes, inscrire-un-enfant

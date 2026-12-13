@@ -1,7 +1,7 @@
 ---
 id: recherche-dans-l-aide
 title: Chercher dans l'aide
-summary: Le champ de recherche du panneau et de la page Aide, qui répond même hors connexion.
+summary: Tapez ce que vous voulez faire, avec vos mots (« photo », « mot de passe ») dans « Rechercher un sujet… » : la recherche répond même sans internet et mène à la bonne page.
 category: Premiers pas
 role_min: public
 discovery: 1

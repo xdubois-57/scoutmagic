@@ -1,10 +1,11 @@
 ---
 id: camps-courrier
 title: Le courrier des camps
-summary: Ce que le site reprend de vos e-mails, ce qu'il ne touchera jamais, et l'écran où vous triez.
+summary: Si le site relève la boîte e-mail de l'unité, les messages des contacts d'un séjour s'y rangent, ou vous sont proposés dans « Courrier des camps ». Un simple mot dans l'objet ne suffit jamais.
 category: Espace animateurs
 role_min: chief
 discovery: 3
+question: Comment ranger les e-mails du propriétaire avec le camp concerné ?
 question: Pourquoi les e-mails du propriétaire arrivent-ils sur le séjour ?
 question: Comment dédier une adresse e-mail aux camps ?
 paths: /chefs/camps/courrier

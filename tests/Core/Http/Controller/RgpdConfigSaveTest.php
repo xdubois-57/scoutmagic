@@ -18,6 +18,7 @@ use Core\Module\ModuleManager;
 use Core\Privacy\Policy\PolicyAcknowledgementRepository;
 use Core\Privacy\Policy\PrivacyPolicyVersion;
 use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
+use Core\Privacy\PrivacyPolicyDraftService;
 use Core\Privacy\PrivacyPolicyService;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
@@ -33,11 +34,13 @@ use Twig\Environment;
 use Twig\Loader\ArrayLoader;
 
 /**
- * Configuration › RGPD › Politique writes the unit's text as ONE change
- * (chantier RGPD, IT-07, and the point carried over from the review of
- * IT-06): the text, its version with its origin, the version in force and
- * the facts it was written against land together or not at all — and
- * « Réinitialiser » is one statement that empties the text.
+ * Configuration › RGPD › Politique (issue #1756): « Enregistrer » in the
+ * editor writes the one draft and publishes nothing; « Publier » writes the
+ * unit's text as ONE change (chantier RGPD, IT-07, and the point carried
+ * over from the review of IT-06) — the text, its version with its origin,
+ * the version in force, the facts it was written against and the consumed
+ * draft land together or not at all —; « Réinitialiser » is one statement
+ * that empties the text and leaves a draft where it is.
  */
 #[Group('database')]
 final class RgpdConfigSaveTest extends TestCase
@@ -68,42 +71,57 @@ final class RgpdConfigSaveTest extends TestCase
         $_SESSION = [];
     }
 
-    public function testASavedTextIsInForceArchivedAsAnEditWithItsFacts(): void
+    public function testSavingInTheEditorWritesADraftAndPublishesNothing(): void
     {
         $response = $this->controller()->save($this->saveRequest('<p>Notre texte.</p>'), []);
 
         $this->assertSame(200, $response->getStatusCode());
-        $this->assertSame('<p>Notre texte.</p>', $this->storedText());
-        $version = PrivacyPolicyVersion::versionOf(PrivacyPolicyVersion::hashOf('<p>Notre texte.</p>'));
-        $this->assertSame([$version], $this->versions());
-        $this->settings->clearCache();
-        $this->assertSame($version, $this->settings->get(PrivacyPolicyService::IN_FORCE_SETTING));
-        $this->assertSame(str_repeat('f', 64), $this->settings->get(PrivacyPolicyService::REVIEWED_FACTS_SETTING));
-        $this->assertContains(['privacy_policy_version_created', ['version' => $version, 'origin' => 'edit']], $this->journal);
-        $this->assertContains(['rgpd_content_updated', ['origin' => 'edit']], $this->journal);
+        $body = json_decode($response->getBody(), true);
+        $this->assertSame('<p>Notre texte.</p>', $body['content']);
+        $this->assertSame($this->drafts()->currentToken(), $body['draft_token']);
+        $this->assertSame('<p>Notre texte.</p>', $this->drafts()->current()['content'] ?? null);
+        $this->assertSame(PrivacyPolicyDraftService::ORIGIN_EDIT, $this->drafts()->current()['origin'] ?? null);
+        $this->assertNull($this->storedText(), 'Nothing is public before « Publier ».');
+        $this->assertSame([], $this->versions());
+        $this->assertSame([['rgpd_draft_saved', ['origin' => 'edit']]], $this->journal);
+    }
+
+    public function testSavingAgainReplacesTheSameDraftByItsToken(): void
+    {
+        $first = $this->saveDraft('<p>Un</p>');
+
+        $response = $this->controller()->save($this->saveRequest('<p>Deux</p>', $first), []);
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('<p>Deux</p>', $this->drafts()->current()['content'] ?? null);
+        $this->assertNull($this->storedText());
     }
 
     /**
-     * The text and its version are one transaction: a version that cannot
-     * be archived leaves no text behind — a reader can never meet the text
-     * without its version, nor archive it under an origin it guessed.
+     * An editor opened on an older draft — a second tab, a second session,
+     * the AI's run landing meanwhile — overwrites nothing, and says so.
      */
-    public function testAVersionThatCannotBeArchivedLeavesNoTextBehind(): void
+    public function testAnEditorOpenedOnAnOlderDraftOverwritesNothing(): void
     {
-        $versions = $this->createStub(PrivacyPolicyVersionRepository::class);
-        $versions->method('findByHash')->willReturn(null);
-        $versions->method('insert')->willThrowException(new \PDOException('disque plein'));
+        $first = $this->saveDraft('<p>Un</p>');
+        $this->saveDraft('<p>Deux, dans un autre onglet</p>', $first);
 
-        try {
-            $this->controller($versions)->save($this->saveRequest('<p>Notre texte.</p>'), []);
-            $this->fail('The failed write reaches the caller.');
-        } catch (\PDOException $e) {
-            $this->assertSame('disque plein', $e->getMessage());
-        }
+        $response = $this->controller()->save($this->saveRequest('<p>Trois</p>', $first), []);
 
-        $this->assertNull($this->storedText());
-        $this->settings->clearCache();
-        $this->assertSame('', $this->settings->get(PrivacyPolicyService::REVIEWED_FACTS_SETTING));
+        $this->assertSame(409, $response->getStatusCode());
+        $this->assertStringContainsString('a changé', (string) json_decode($response->getBody(), true)['error']);
+        $this->assertSame('<p>Deux, dans un autre onglet</p>', $this->drafts()->current()['content'] ?? null);
+    }
+
+    /** No token while a draft exists: the editor was opened on the text in force, before it. */
+    public function testAnEditorOpenedBeforeTheDraftExistedOverwritesNothing(): void
+    {
+        $this->saveDraft('<p>Un</p>');
+
+        $response = $this->controller()->save($this->saveRequest('<p>Deux</p>'), []);
+
+        $this->assertSame(409, $response->getStatusCode());
+        $this->assertSame('<p>Un</p>', $this->drafts()->current()['content'] ?? null);
     }
 
     public function testATextTheSanitiserEmptiesIsRefusedAndNothingIsWritten(): void
@@ -112,14 +130,221 @@ final class RgpdConfigSaveTest extends TestCase
 
         $this->assertSame(400, $response->getStatusCode());
         $this->assertStringContainsString('Réinitialiser', (string) json_decode($response->getBody(), true)['error']);
+        $this->assertNull($this->drafts()->current());
         $this->assertNull($this->storedText());
         $this->assertSame([], $this->versions());
+    }
+
+    public function testAForgedSaveWritesNothing(): void
+    {
+        $this->token();
+        $request = $this->createConfiguredStub(Request::class, [
+            'getRawBody' => (string) json_encode(['_csrf_token' => 'forged', 'content' => '<p>x</p>']),
+        ]);
+
+        $response = $this->controller()->save($request, []);
+
+        $this->assertSame(403, $response->getStatusCode());
+        $this->assertNull($this->drafts()->current());
+    }
+
+    /**
+     * « Publier » makes exactly the draft the page showed public — the
+     * text, its version (`edit`), the version in force and its facts — and
+     * consumes the draft in the same transaction.
+     */
+    public function testPublishingPutsTheDraftInForceArchivedAsAnEditWithItsFacts(): void
+    {
+        $token = $this->saveDraft('<p>Notre texte.</p>');
+        $this->journal = [];
+
+        $response = $this->controller()->publishDraft($this->formRequest('/config/rgpd/draft/publish', ['draft_token' => $token]), []);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('<p>Notre texte.</p>', $this->storedText());
+        $version = PrivacyPolicyVersion::versionOf(PrivacyPolicyVersion::hashOf('<p>Notre texte.</p>'));
+        $this->assertSame([$version], $this->versions());
+        $this->settings->clearCache();
+        $this->assertSame($version, $this->settings->get(PrivacyPolicyService::IN_FORCE_SETTING));
+        $this->assertSame(str_repeat('f', 64), $this->settings->get(PrivacyPolicyService::REVIEWED_FACTS_SETTING));
+        $this->assertNull($this->drafts()->current(), 'The draft is consumed by its publication.');
+        $this->assertContains(['privacy_policy_version_created', ['version' => $version, 'origin' => 'edit']], $this->journal);
+        $this->assertContains(['rgpd_content_updated', ['origin' => 'edit', 'draft_origin' => 'edit']], $this->journal);
+    }
+
+    /** An AI draft nobody corrected is archived as `ai`. */
+    public function testAnUntouchedAiDraftIsPublishedAsAi(): void
+    {
+        $this->propose('<p>Proposé</p>');
+
+        $this->controller()->publishDraft($this->formRequest('/config/rgpd/draft/publish', ['draft_token' => $this->drafts()->currentToken()]), []);
+
+        $this->assertSame('<p>Proposé</p>', $this->storedText());
+        $this->assertContains(['rgpd_content_updated', ['origin' => 'ai', 'draft_origin' => 'ai']], $this->journal);
+    }
+
+    /**
+     * Issue #1756: « Modifier » on an AI draft edits THAT draft — corrected
+     * twice, published once, exactly as last saved, and archived as the
+     * hand's (`edit`), with the draft's own origin in the journal.
+     */
+    public function testAnAiDraftCorrectedTwiceIsPublishedAsLastSaved(): void
+    {
+        $this->propose('<p>Proposé</p>');
+        $token = $this->saveDraft('<p>Corrigé une fois</p>', $this->drafts()->currentToken());
+        $token = $this->saveDraft('<p>Corrigé deux fois</p>', $token);
+        $this->assertSame(PrivacyPolicyDraftService::ORIGIN_AI_EDITED, $this->drafts()->current()['origin'] ?? null);
+        $this->assertNull($this->storedText());
+
+        $this->controller()->publishDraft($this->formRequest('/config/rgpd/draft/publish', ['draft_token' => $token]), []);
+
+        $this->assertSame('<p>Corrigé deux fois</p>', $this->storedText());
+        $this->assertCount(1, $this->versions());
+        $this->assertContains(['rgpd_content_updated', ['origin' => 'edit', 'draft_origin' => 'ai_edited']], $this->journal);
+    }
+
+    /** A draft keeps its tables from the editor to the text in force. */
+    public function testATableSurvivesTheDraftAndItsPublication(): void
+    {
+        $table = '<table><thead><tr><th>Finalité</th><th>Base légale</th></tr></thead>'
+            . '<tbody><tr><td>Inscription</td><td>Contrat</td></tr></tbody></table>';
+        $token = $this->saveDraft($table);
+
+        $this->controller()->publishDraft($this->formRequest('/config/rgpd/draft/publish', ['draft_token' => $token]), []);
+
+        $this->assertSame($table, $this->storedText());
+    }
+
+    /**
+     * The text and its version are one transaction: a version that cannot
+     * be archived leaves no text behind, and the draft stays — a reader can
+     * never meet the text without its version.
+     */
+    public function testAVersionThatCannotBeArchivedLeavesNoTextBehindAndTheDraft(): void
+    {
+        $token = $this->saveDraft('<p>Notre texte.</p>');
+        $versions = $this->createStub(PrivacyPolicyVersionRepository::class);
+        $versions->method('findByHash')->willReturn(null);
+        $versions->method('insert')->willThrowException(new \PDOException('disque plein'));
+        FlashMessage::get();
+
+        try {
+            $this->controller($versions)->publishDraft($this->formRequest('/config/rgpd/draft/publish', ['draft_token' => $token]), []);
+            $this->fail('The failed write reaches the caller.');
+        } catch (\PDOException $e) {
+            $this->assertSame('disque plein', $e->getMessage());
+        }
+
+        $this->assertNull($this->storedText());
+        $this->settings->clearCache();
+        $this->assertSame('', $this->settings->get(PrivacyPolicyService::REVIEWED_FACTS_SETTING));
+        $this->assertNull(FlashMessage::get(), 'Not told as a draft that changed.');
+        $this->assertSame('<p>Notre texte.</p>', $this->drafts()->current()['content'] ?? null);
+    }
+
+    /** A stale token publishes nothing: the draft read is not the one stored. */
+    public function testAStaleDraftTokenPublishesNothing(): void
+    {
+        $shown = $this->saveDraft('<p>Premier brouillon</p>');
+        $this->saveDraft('<p>Second brouillon</p>', $shown);
+        $this->journal = [];
+
+        $this->controller()->publishDraft($this->formRequest('/config/rgpd/draft/publish', ['draft_token' => $shown]), []);
+
+        $this->assertNull($this->storedText());
+        $this->assertSame([], $this->versions());
+        $this->assertSame([], $this->journal);
+        $this->assertSame('<p>Second brouillon</p>', $this->drafts()->current()['content'] ?? null);
+    }
+
+    /** A double click: the second « Publier » finds the draft consumed. */
+    public function testPublishingTwiceWritesOnce(): void
+    {
+        $token = $this->saveDraft('<p>Notre texte.</p>');
+        $this->controller()->publishDraft($this->formRequest('/config/rgpd/draft/publish', ['draft_token' => $token]), []);
+        $this->journal = [];
+        FlashMessage::get();
+
+        $this->controller()->publishDraft($this->formRequest('/config/rgpd/draft/publish', ['draft_token' => $token]), []);
+
+        $this->assertCount(1, $this->versions());
+        $this->assertSame([], $this->journal);
+        $this->assertSame('error', FlashMessage::get()['type'] ?? null);
+    }
+
+    /**
+     * The draft consumed by another request between the page's read and
+     * this transaction: the compare-and-swap refuses inside it, nothing is
+     * written, and the page says the draft changed.
+     */
+    public function testADraftConsumedMeanwhileIsRefusedInsideTheTransaction(): void
+    {
+        $token = $this->saveDraft('<p>Brouillon</p>');
+        $this->journal = [];
+        $drafts = new class ($this->settings) extends PrivacyPolicyDraftService {
+            public function consume(string $token): bool
+            {
+                return false;
+            }
+        };
+        FlashMessage::get();
+
+        $this->controller(drafts: $drafts)
+            ->publishDraft($this->formRequest('/config/rgpd/draft/publish', ['draft_token' => $token]), []);
+
+        $this->assertNull($this->storedText());
+        $this->assertSame([], $this->versions());
+        $this->assertSame([], $this->journal);
+        $this->assertSame('error', FlashMessage::get()['type'] ?? null);
+    }
+
+    public function testAForgedRequestDoesNotPublishTheDraft(): void
+    {
+        $token = $this->saveDraft('<p>Brouillon</p>');
+
+        $this->controller()->publishDraft(
+            new Request('POST', '/config/rgpd/draft/publish', [], ['_csrf_token' => 'forged', 'draft_token' => $token], [], []),
+            []
+        );
+
+        $this->assertNull($this->storedText());
+        $this->assertNotNull($this->drafts()->current());
+    }
+
+    public function testDiscardingTheDraftPublishesNothingAndRemovesIt(): void
+    {
+        $this->publishText('<p>Texte publié</p>');
+        $token = $this->saveDraft('<p>Brouillon</p>');
+        $this->journal = [];
+
+        $response = $this->controller()->discardDraft($this->formRequest('/config/rgpd/draft/discard', ['draft_token' => $token]), []);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertNull($this->drafts()->current());
+        $this->assertSame('<p>Texte publié</p>', $this->storedText());
+        $this->assertCount(1, $this->versions());
+        $this->assertSame([['rgpd_draft_discarded', []]], $this->journal);
+    }
+
+    /** « Abandonner » on an older page: the newer draft stays, and the page says so. */
+    public function testDiscardingWithAStaleTokenKeepsTheNewerDraft(): void
+    {
+        $shown = $this->saveDraft('<p>Un</p>');
+        $this->saveDraft('<p>Deux</p>', $shown);
+        $this->journal = [];
+        FlashMessage::get();
+
+        $this->controller()->discardDraft($this->formRequest('/config/rgpd/draft/discard', ['draft_token' => $shown]), []);
+
+        $this->assertSame('<p>Deux</p>', $this->drafts()->current()['content'] ?? null);
+        $this->assertSame([], $this->journal);
+        $this->assertSame('error', FlashMessage::get()['type'] ?? null);
     }
 
     /** « Réinitialiser » empties the text in ONE statement and archives nothing itself. */
     public function testResetEmptiesTheTextInOneWrite(): void
     {
-        $this->controller()->save($this->saveRequest('<p>Notre texte.</p>'), []);
+        $this->publishText('<p>Notre texte.</p>');
         $this->journal = [];
 
         $statements = new \ArrayObject();
@@ -153,6 +378,21 @@ final class RgpdConfigSaveTest extends TestCase
         $this->assertCount(1, $this->versions(), 'The notice is archived by its first reading, not by the reset.');
     }
 
+    /**
+     * Issue #1756: « Réinitialiser » acts on the text in force, and a draft
+     * in progress is never lost to it — it is still there to publish.
+     */
+    public function testResetLeavesADraftInProgressWhereItIs(): void
+    {
+        $this->publishText('<p>Notre texte.</p>');
+        $this->saveDraft('<p>Brouillon en cours</p>');
+
+        $this->controller()->reset($this->formRequest('/config/rgpd/reset'), []);
+
+        $this->assertSame('', $this->storedText());
+        $this->assertSame('<p>Brouillon en cours</p>', $this->drafts()->current()['content'] ?? null);
+    }
+
     public function testResetWithNoUnitTextWritesNothing(): void
     {
         $this->controller()->reset($this->formRequest('/config/rgpd/reset'), []);
@@ -163,7 +403,7 @@ final class RgpdConfigSaveTest extends TestCase
 
     public function testResetRefusesAForgedRequest(): void
     {
-        $this->controller()->save($this->saveRequest('<p>Notre texte.</p>'), []);
+        $this->publishText('<p>Notre texte.</p>');
 
         $this->controller()->reset(new Request('POST', '/config/rgpd/reset', [], ['_csrf_token' => 'forged'], [], []), []);
 
@@ -171,122 +411,57 @@ final class RgpdConfigSaveTest extends TestCase
     }
 
     /**
-     * « Enregistrer » under a draft publishes the draft the page showed —
-     * named by its token — and nothing else: a draft replaced in between
-     * is not published in its place (the draft actually saved, with its
-     * origin `ai`, is followed end to end in
-     * GenerationModeRetirementOnMysqlTest).
+     * Issue #1756: a new AI proposal never replaces a draft silently. The
+     * request must name the draft it replaces — the one the superadmin was
+     * asked about — or nothing is queued.
      */
-    public function testAStaleDraftTokenPublishesNothing(): void
+    public function testAGenerationOverADraftThatWasNotConfirmedQueuesNothing(): void
     {
-        $this->propose('<p>Premier brouillon</p>');
-        $shown = $this->runner()->draft();
-        $this->assertNotNull($shown);
-        $this->propose('<p>Second brouillon</p>');
+        $this->saveDraft('<p>Ma version</p>');
 
-        $this->controller()->saveDraft($this->formRequest('/config/rgpd/draft/save', ['draft_token' => $shown['token']]), []);
+        $response = $this->controller()->generate($this->generateRequest(), []);
 
-        $this->assertNull($this->storedText());
-        $this->assertSame([], $this->versions());
-        $this->assertSame([], $this->journal);
-        $this->assertNotNull($this->runner()->draft(), 'The newer draft is still on the page.');
+        $this->assertSame(409, $response->getStatusCode());
+        $this->assertTrue(json_decode($response->getBody(), true)['draft_exists'] ?? false);
+        $this->assertSame(0, $this->queuedRuns());
     }
 
-    /**
-     * The draft consumed by another save between the page's read and this
-     * transaction: the compare-and-swap refuses inside it, nothing is
-     * written, and the page says the draft changed.
-     */
-    public function testADraftConsumedMeanwhileIsRefusedInsideTheTransaction(): void
+    public function testAConfirmedReplacementQueuesARunAgainstThatDraft(): void
     {
-        $this->propose('<p>Brouillon</p>');
-        $shown = $this->runner()->draft();
-        $this->assertNotNull($shown);
-        $runner = new class (
-            static fn (): RgpdContentService => throw new \LogicException('not generating'),
-            new SettingService(new SettingRepository($this->pdo)),
-            new SchedulerService(new SchedulerRepository($this->pdo)),
-            $this->createStub(JournalService::class)
-        ) extends RgpdGenerationRunner {
-            public function consumeDraft(string $token): bool
-            {
-                return false;
-            }
-        };
-        FlashMessage::get();
+        $token = $this->saveDraft('<p>Ma version</p>');
 
-        $this->controller(runner: $runner)
-            ->saveDraft($this->formRequest('/config/rgpd/draft/save', ['draft_token' => $shown['token']]), []);
+        $response = $this->controller()->generate($this->generateRequest($token), []);
 
-        $this->assertNull($this->storedText());
-        $this->assertSame([], $this->versions());
-        $this->assertSame([], $this->journal);
-        $this->assertSame('error', FlashMessage::get()['type'] ?? null);
+        $this->assertSame(200, $response->getStatusCode());
+        $payload = (string) $this->pdo->query('SELECT payload FROM scheduled_actions')->fetchColumn();
+        $this->assertSame($token, json_decode($payload, true)['base_draft_token'] ?? null);
+        $this->assertSame('<p>Ma version</p>', $this->drafts()->current()['content'] ?? null, 'Kept until the run lands.');
     }
 
-    /**
-     * A database failure while the draft is published is no « changed
-     * meanwhile »: it reaches the caller, as in save(), and writes nothing
-     * (review of #1715).
-     */
-    public function testADatabaseFailureWhilePublishingTheDraftIsNotToldAsAChangedDraft(): void
+    /** A confirmation given for a draft changed since is no confirmation. */
+    public function testAReplacementConfirmedForAnOlderDraftQueuesNothing(): void
     {
-        $this->propose('<p>Brouillon</p>');
-        $shown = $this->runner()->draft();
-        $this->assertNotNull($shown);
-        $versions = $this->createStub(PrivacyPolicyVersionRepository::class);
-        $versions->method('findByHash')->willReturn(null);
-        $versions->method('insert')->willThrowException(new \PDOException('disque plein'));
-        FlashMessage::get();
+        $shown = $this->saveDraft('<p>Un</p>');
+        $this->saveDraft('<p>Deux</p>', $shown);
 
-        try {
-            $this->controller($versions)
-                ->saveDraft($this->formRequest('/config/rgpd/draft/save', ['draft_token' => $shown['token']]), []);
-            $this->fail('The failed write reaches the caller.');
-        } catch (\PDOException $e) {
-            $this->assertSame('disque plein', $e->getMessage());
-        }
+        $response = $this->controller()->generate($this->generateRequest($shown), []);
 
-        $this->assertNull($this->storedText());
-        $this->assertNull(FlashMessage::get());
-        $this->assertNotNull($this->runner()->draft(), 'The draft is still there.');
+        $this->assertSame(409, $response->getStatusCode());
+        $this->assertSame(0, $this->queuedRuns());
     }
 
-    public function testAForgedRequestDoesNotPublishTheDraft(): void
+    public function testAGenerationWithNoDraftNeedsNoConfirmation(): void
     {
-        $this->propose('<p>Brouillon</p>');
-        $draft = $this->runner()->draft();
-        $this->assertNotNull($draft);
-        $this->token();
+        $response = $this->controller()->generate($this->generateRequest(), []);
 
-        $this->controller()->saveDraft(
-            new Request('POST', '/config/rgpd/draft/save', [], ['_csrf_token' => 'forged', 'draft_token' => $draft['token']], [], []),
-            []
-        );
-
-        $this->assertNull($this->storedText());
-        $this->assertNotNull($this->runner()->draft());
-    }
-
-    public function testDiscardingTheDraftPublishesNothingAndRemovesIt(): void
-    {
-        $this->propose('<p>Brouillon</p>');
-        $draft = $this->runner()->draft();
-        $this->assertNotNull($draft);
-
-        $response = $this->controller()->discardDraft($this->formRequest('/config/rgpd/draft/discard', ['draft_token' => $draft['token']]), []);
-
-        $this->assertSame(302, $response->getStatusCode());
-        $this->assertNull($this->runner()->draft());
-        $this->assertNull($this->storedText());
-        $this->assertSame([], $this->versions());
-        $this->assertSame([['rgpd_draft_discarded', []]], $this->journal);
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame(1, $this->queuedRuns());
     }
 
     /** « Confirmer la relecture » notes today's facts and touches no text. */
     public function testConfirmingTheReviewRecordsTodaysFactsOnly(): void
     {
-        $this->controller()->save($this->saveRequest('<p>Notre texte.</p>'), []);
+        $this->publishText('<p>Notre texte.</p>');
         $this->settings->setInternal(PrivacyPolicyService::REVIEWED_FACTS_SETTING, str_repeat('0', 64));
         $this->journal = [];
 
@@ -321,7 +496,7 @@ final class RgpdConfigSaveTest extends TestCase
      */
     public function testAReviewAgainstUnreadableFactsIsNotRecordedAndSaysSo(): void
     {
-        $this->controller()->save($this->saveRequest('<p>Notre texte.</p>'), []);
+        $this->publishText('<p>Notre texte.</p>');
         $this->settings->setInternal(PrivacyPolicyService::REVIEWED_FACTS_SETTING, str_repeat('0', 64));
         $this->journal = [];
         FlashMessage::get();
@@ -346,7 +521,43 @@ final class RgpdConfigSaveTest extends TestCase
     {
         $content = $this->createStub(RgpdContentService::class);
         $content->method('generateWithAi')->willReturn($html);
-        $this->runner($content)->runInBackground('', 1);
+        $this->runner($content)->runInBackground('', 1, $this->drafts()->currentToken());
+    }
+
+    private function drafts(): PrivacyPolicyDraftService
+    {
+        return new PrivacyPolicyDraftService(new SettingService(new SettingRepository($this->pdo)));
+    }
+
+    /** « Enregistrer » in the editor; the new draft's token. */
+    private function saveDraft(string $html, string $token = ''): string
+    {
+        return $this->drafts()->save($html, $token, 1)['token'];
+    }
+
+    /** A unit text in force, the way the page makes one: a draft, published. */
+    private function publishText(string $html): void
+    {
+        $token = $this->saveDraft($html, $this->drafts()->currentToken());
+        $this->controller()->publishDraft($this->formRequest('/config/rgpd/draft/publish', ['draft_token' => $token]), []);
+        $this->assertSame($html, $this->storedText());
+        $this->journal = [];
+    }
+
+    private function queuedRuns(): int
+    {
+        return (int) $this->pdo->query("SELECT COUNT(*) FROM scheduled_actions WHERE task_key = 'generate_rgpd_content'")
+            ->fetchColumn();
+    }
+
+    private function generateRequest(?string $replaceToken = null): Request
+    {
+        $body = ['_csrf_token' => $this->token(), 'prompt' => ''];
+        if ($replaceToken !== null) {
+            $body['replace_draft_token'] = $replaceToken;
+        }
+
+        return $this->createConfiguredStub(Request::class, ['getRawBody' => (string) json_encode($body)]);
     }
 
     private function runner(?RgpdContentService $content = null): RgpdGenerationRunner
@@ -357,7 +568,8 @@ final class RgpdConfigSaveTest extends TestCase
             fn (): RgpdContentService => $content ?? $this->createStub(RgpdContentService::class),
             $settings,
             new SchedulerService(new SchedulerRepository($this->pdo)),
-            $this->createStub(JournalService::class)
+            $this->createStub(JournalService::class),
+            new PrivacyPolicyDraftService($settings)
         );
     }
 
@@ -365,11 +577,15 @@ final class RgpdConfigSaveTest extends TestCase
         ?PrivacyPolicyVersionRepository $versions = null,
         ?EditableContentService $editable = null,
         ?string $facts = 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
-        ?RgpdGenerationRunner $runner = null
+        ?RgpdGenerationRunner $runner = null,
+        ?PrivacyPolicyDraftService $drafts = null
     ): RgpdConfigController {
         $content = $this->createStub(RgpdContentService::class);
         $content->method('getDefaultContent')->willReturn('<h2>Notice</h2>');
         $content->method('factsFingerprint')->willReturn($facts);
+        $content->method('isAvailable')->willReturn(true);
+        $modules = $this->createStub(ModuleManager::class);
+        $modules->method('getEnabledModuleIds')->willReturn(['llm_connector']);
         $journal = $this->createStub(JournalService::class);
         $journal->method('log')->willReturnCallback(
             function (string $category, string $type, string $level, string $description, array $context = []): void {
@@ -381,7 +597,7 @@ final class RgpdConfigSaveTest extends TestCase
             new Environment(new ArrayLoader([])),
             $content,
             $this->settings,
-            $this->createStub(ModuleManager::class),
+            $modules,
             $journal,
             new PrivacyPolicyService(
                 $this->settings,
@@ -391,6 +607,7 @@ final class RgpdConfigSaveTest extends TestCase
                 $this->createStub(PolicyAcknowledgementRepository::class),
                 $journal
             ),
+            $drafts ?? new PrivacyPolicyDraftService($this->settings),
             $runner ?? $this->runner()
         );
     }
@@ -416,10 +633,12 @@ final class RgpdConfigSaveTest extends TestCase
         return $token;
     }
 
-    private function saveRequest(string $content): Request
+    private function saveRequest(string $content, string $draftToken = ''): Request
     {
         return $this->createConfiguredStub(Request::class, [
-            'getRawBody' => (string) json_encode(['_csrf_token' => $this->token(), 'content' => $content]),
+            'getRawBody' => (string) json_encode(
+                ['_csrf_token' => $this->token(), 'content' => $content, 'draft_token' => $draftToken]
+            ),
         ]);
     }
 

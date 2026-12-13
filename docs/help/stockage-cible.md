@@ -4,6 +4,7 @@ title: Changer la cible d'un emplacement
 summary: Renommer un emplacement, le rattacher à un stockage qui existe déjà, ou lui créer une nouvelle cible — trois gestes que le site ne confond jamais.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Comment rattacher un emplacement à un stockage qui contient déjà des fichiers ?
 question: Mon emplacement Google Drive ne trouve plus son dossier, que faire ?
 paths: /config/stockage/emplacements, /config/stockage/emplacements/*/modification, /config/stockage/emplacements/*/google/dossier-existant

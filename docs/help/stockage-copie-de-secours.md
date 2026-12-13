@@ -1,7 +1,7 @@
 ---
 id: stockage-copie-de-secours
 title: La copie de secours d'un emplacement
-summary: Ce qui protège les fichiers d'un emplacement, puisque les sauvegardes ne les reprennent pas.
+summary: Les sauvegardes du site ne reprennent pas les photos des galeries. Désignez un autre emplacement comme copie de secours : il est mis à jour à la cadence choisie, avec un délai de grâce.
 category: Configuration
 role_min: superadmin
 question: Comment sauvegarder les photos de la galerie ?
@@ -13,8 +13,8 @@ related: stockage, stockage-apres-un-sinistre, sauvegardes
 
 Les archives de sauvegarde ne reprennent le contenu d'aucun emplacement
 de stockage. Ce qui protège un emplacement, c'est **un autre
-emplacement** : vous en désignez un, et le site y recopie chaque nuit ce
-qui manque.
+emplacement** : vous en désignez un, et le site y recopie ce qui manque,
+à la cadence que vous choisissez.
 
 Cela se déclare sur la page de l'emplacement à protéger : dans
 Configuration › Stockage › Emplacements, « Modifier », puis « Copie de

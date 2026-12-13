@@ -1,9 +1,10 @@
 ---
 id: adresses-email
 title: Gérer les adresses e-mail d'un animé
-summary: Ajouter, confirmer, désactiver ou supprimer une adresse de contact.
+summary: Sur la page de l'animé, carte « Adresses email ». Une fois confirmée, l'adresse reçoit les e-mails de l'unité et permet de se connecter : n'ajoutez qu'une personne de confiance.
 category: Espace membres
 role_min: identified
+discovery: 1
 question: Comment ajouter l'adresse e-mail de l'autre parent ?
 question: Pourquoi une adresse e-mail doit-elle être confirmée ?
 question: Comment supprimer une ancienne adresse de contact ?

@@ -1,7 +1,7 @@
 ---
 id: publier-une-actualite
 title: Publier une actualité avec formulaire
-summary: Rédiger un article, construire son formulaire, suivre les réponses.
+summary: « Rédiger les actualités » publie un article et, si besoin, son formulaire d'inscription — places limitées, prix, paiement par virement — avec une affiche A4 et son code QR à imprimer.
 category: Espace animateurs
 role_min: chief
 question: Comment publier une annonce sur le site de l'unité ?

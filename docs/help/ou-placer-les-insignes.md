@@ -1,7 +1,7 @@
 ---
 id: ou-placer-les-insignes
 title: Où placer les insignes sur l'uniforme
-summary: Le guide de la fédération Les Scouts, branche par branche, et où le trouver sur le site.
+summary: C'est la fédération Les Scouts qui le fixe, branche par branche. Le lien vers son guide est en haut de la page Sections et sur la page de votre enfant.
 category: Espace membres
 role_min: identified
 discovery: 1

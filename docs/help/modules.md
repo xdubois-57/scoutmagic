@@ -1,7 +1,7 @@
 ---
 id: modules
 title: Activer et désactiver les modules
-summary: Choisir les fonctions du site et gérer leurs dépendances.
+summary: La page Modules allume ou éteint les fonctions optionnelles : calendrier, photos, finances… Désactiver un module ne supprime rien : données et réglages reviennent à la réactivation.
 category: Configuration
 role_min: superadmin
 question: Comment activer une nouvelle fonction du site ?

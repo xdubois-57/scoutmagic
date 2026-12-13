@@ -4,6 +4,7 @@ title: Un fichier Desk refusé ligne par ligne
 summary: Pourquoi l'import refuse un fichier dont une valeur est illisible, et comment le corriger.
 category: Espace chefs d'U
 role_min: admin
+discovery: off
 question: Pourquoi mon fichier Desk est-il refusé ligne par ligne ?
 question: Que veut dire « date de naissance illisible » à l'import ?
 question: Comment corriger un fichier Desk refusé ?

@@ -4,7 +4,7 @@ title: Suivre votre demande de location
 summary: La page que votre lien vous ouvre : l'état de votre dossier, votre contrat, votre paiement, et qui contacter pour un changement.
 category: Premiers pas
 role_min: public
-discovery: 3
+discovery: off
 question: Où voir l'état de ma réservation de local ?
 question: Comment changer les dates de ma location ?
 question: Comment payer ma location et ma caution ?

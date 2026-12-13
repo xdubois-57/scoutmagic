@@ -4,6 +4,7 @@ title: Sous quelle adresse le site écrit
 summary: Les adresses d'expédition et de réponse, les enregistrements DNS, et la vérification que les retours arrivent.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Pourquoi les e-mails du site arrivent-ils dans les indésirables ?
 question: Où arrivent les réponses aux messages du site ?
 question: Comment savoir si le SPF et le DKIM sont bien publiés ?

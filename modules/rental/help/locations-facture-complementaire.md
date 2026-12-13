@@ -4,6 +4,7 @@ title: Une décision après le décompte validé, et la facture complémentaire
 summary: Trancher un incident après la validation du décompte, enregistrer le décompte qui en tient compte, puis facturer seulement la différence.
 category: Espace membres
 role_min: identified
+discovery: off
 question: Comment facturer un dégât après l'envoi de la facture ?
 question: Que faire si je change une décision après avoir validé le décompte ?
 question: Comment rembourser un locataire après un décompte validé ?

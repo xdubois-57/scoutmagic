@@ -1,7 +1,7 @@
 ---
 id: synchronisation-contacts
 title: Synchronisation des contacts
-summary: Le coupe-circuit du site et la liste de tous les appareils autorisés.
+summary: Un bouton coupe d'un coup la recopie du carnet d'adresses de l'unité sur tous les appareils. La liste des appareils autorisés permet d'en révoquer un, un téléphone perdu par exemple.
 category: Configuration
 role_min: superadmin
 question: Comment arrêter la synchronisation des contacts pour tout le site ?

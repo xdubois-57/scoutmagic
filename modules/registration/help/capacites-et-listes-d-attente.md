@@ -1,12 +1,12 @@
 ---
 id: capacites-et-listes-d-attente
 title: Régler les capacités, les seuils et les priorités
-summary: Combien de places par année, quand une année est disponible, limitée ou complète, et dans quel ordre les demandes passent.
+summary: Dans les réglages du formulaire d'inscription, fixez les places de chaque année du parcours (vide : pas de limite, 0 : fermé) ; deux seuils décident si les familles lisent « Disponible », « Limitée » ou « Complet ».
 category: Espace chefs d'U
 role_min: admin
+question: Pourquoi une année de naissance est-elle annoncée complète aux inscriptions ?
 question: Comment est calculé le nombre de places occupées ?
 question: Que règlent les seuils Oui et Peut-être ?
-question: Pourquoi une année de naissance est-elle annoncée complète ?
 question: Dans quel ordre les demandes en attente reçoivent-elles une place ?
 paths: /config/inscriptions, /config/inscriptions/reglages
 related: envoi-automatique-des-e-mails-de-decision, acceptation-automatique-des-demandes, gerer-les-demandes, inscrire-un-enfant, previsions, reinscription

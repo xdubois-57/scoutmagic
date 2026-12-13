@@ -1,9 +1,10 @@
 ---
 id: anciens
 title: Écrire aux anciens de l'unité
-summary: La liste « Anciens », qui elle contient, et ce qui la borne.
+summary: La liste par défaut « Anciens » rassemble les membres actifs une année passée mais plus cette année, s'ils acceptent le courrier de l'unité.
 category: Espace chefs d'U
 role_min: admin
+question: Comment inviter les anciens animateurs aux cent ans de l'unité ?
 question: Comment écrire aux anciens de l'unité ?
 question: Pourquoi un ancien ne figure-t-il pas dans la liste « Anciens » ?
 question: Depuis quand le site connaît-il les anciens de l'unité ?

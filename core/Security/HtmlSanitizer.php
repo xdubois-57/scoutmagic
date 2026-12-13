@@ -32,7 +32,33 @@ class HtmlSanitizer
         // attribute set; src is scheme-validated below so only http/https/
         // relative URLs survive (never javascript:/data:).
         'img' => ['src', 'alt', 'width', 'height'],
+        // Tables (issue #1756): the RGPD policy the AI writes is asked for
+        // its purposes and retention as tables, and the living notice
+        // prints them as tables too. Without these keys every cell was
+        // unwrapped into its text, and « Finalité », « Données » and
+        // « Base légale » came out run together on one line. Structure
+        // only — no `style`, no `class`, no `border`, no `background`
+        // (a remote image in disguise): the page's stylesheet draws them.
+        // The two spans and `scope` are checked by value below.
+        'table' => [],
+        'caption' => [],
+        'thead' => [],
+        'tbody' => [],
+        'tfoot' => [],
+        'tr' => [],
+        'th' => ['scope', 'colspan', 'rowspan'],
+        'td' => ['colspan', 'rowspan'],
     ];
+
+    /** The values `scope` may take on a header cell. */
+    private const HEADER_SCOPES = ['row', 'col', 'rowgroup', 'colgroup'];
+
+    /**
+     * The widest span a cell may claim. A real table spans a few columns; a
+     * huge value is only a way to make a browser lay out thousands of empty
+     * columns.
+     */
+    private const MAX_CELL_SPAN = 50;
 
     /** Tags whose content is removed entirely */
     private const STRIP_WITH_CONTENT = ['script', 'style', 'iframe', 'object', 'embed', 'form', 'textarea', 'select'];
@@ -213,10 +239,22 @@ class HtmlSanitizer
                 $toRemove[] = $attr->name;
                 continue;
             }
+
+            if (!$this->isSafeTableValue($attrName, $attr->value)) {
+                $toRemove[] = $attr->name;
+            }
         }
 
         foreach ($toRemove as $name) {
             $element->removeAttribute($name);
+        }
+
+        // An enumerated attribute matches its keywords case-insensitively:
+        // « Col » is a valid scope, kept in the one spelling the editor
+        // recognises, so it survives reopening too.
+        $scope = $element->getAttribute('scope');
+        if ($scope !== null) {
+            $element->setAttribute('scope', strtolower(trim($scope)));
         }
 
         // An <img> that lost its src to the scheme check is an empty, broken
@@ -231,6 +269,21 @@ class HtmlSanitizer
         if ($tagName === 'a' && $element->getAttribute('target') === '_blank') {
             $element->setAttribute('rel', 'noopener noreferrer');
         }
+    }
+
+    /**
+     * Whether a table cell's `colspan`, `rowspan` or `scope` holds a value
+     * a table actually uses: a small positive number, or one of the four
+     * scopes. True for any other attribute, which this does not judge.
+     */
+    private function isSafeTableValue(string $attrName, string $value): bool
+    {
+        return match ($attrName) {
+            'colspan', 'rowspan' => preg_match('/^[1-9]\d?\z/', $value) === 1
+                && (int) $value <= self::MAX_CELL_SPAN,
+            'scope' => in_array(strtolower(trim($value)), self::HEADER_SCOPES, true),
+            default => true,
+        };
     }
 
     /**

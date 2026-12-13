@@ -1,7 +1,7 @@
 ---
 id: inscrire-un-enfant
 title: Inscrire un enfant dans l'unité
-summary: Le formulaire de demande d'inscription et ce qui se passe ensuite.
+summary: La page Inscriptions montre les places par année de naissance et reçoit la demande. Ce n'est pas encore une inscription : l'unité l'examine et vous répond par e-mail.
 category: Premiers pas
 role_min: public
 question: Comment inscrire mon enfant chez les scouts ?

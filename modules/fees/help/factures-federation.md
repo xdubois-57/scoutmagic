@@ -1,7 +1,7 @@
 ---
 id: factures-federation
 title: Importer et suivre les factures de la fédération
-summary: L'acompte, les factures finales, la régularisation — et ce que le site vérifie avant d'accepter un document.
+summary: Déposez le PDF original de la fédération : le site recalcule chaque montant, refuse un total incohérent et cumule acompte, factures finales et régularisation de la saison.
 category: Espace chefs d'U
 role_min: admin
 question: Comment enregistrer la facture de cotisations de la fédération ?

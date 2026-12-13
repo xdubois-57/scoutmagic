@@ -1,11 +1,11 @@
 ---
 id: nouveau-et-reponses-groupe
 title: Ce qui est nouveau dans vos groupes, et qui est prévenu
-summary: Le badge « Nouveau », le bandeau d'accueil et les notifications de réponse.
+summary: Une réponse prévient l'auteur du message et ceux qui y ont déjà répondu ; « Nouveau » signale ce que d'autres ont publié depuis votre dernière visite.
 category: Espace membres
 role_min: identified
+question: Groupe de discussion : qui est prévenu quand je réponds à un message ?
 question: Pourquoi un groupe affiche-t-il « Nouveau » ?
-question: Qui est prévenu quand je réponds à un message ?
 question: Comment suivre une discussion à laquelle j'ai participé ?
 paths: /groups
 related: groupes, notifications-preferences

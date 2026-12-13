@@ -1,7 +1,7 @@
 ---
 id: locations-calendrier
 title: Le calendrier d'un bien et les dates de l'unité
-summary: Voir l'occupation d'un bien, et bloquer des dates pour l'unité d'un geste.
+summary: Touchez ou glissez sur des jours du calendrier d'un bien loué pour les garder à l'unité — week-end, travaux, camp. Le calendrier public les montre simplement « occupé ».
 category: Espace membres
 role_min: identified
 question: Comment bloquer des dates pour l'unité sur le calendrier d'un bien ?

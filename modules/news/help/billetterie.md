@@ -1,7 +1,7 @@
 ---
 id: billetterie
 title: Délivrer un billet pour un évènement
-summary: Activer la billetterie d'un formulaire, comprendre la référence et le code QR envoyés à chaque inscrit.
+summary: Cochez « Délivrer un billet à chaque réponse » dans l'éditeur d'un article : chaque inscrit reçoit par e-mail une référence et un code QR à présenter à l'entrée.
 category: Espace animateurs
 role_min: chief
 question: Comment envoyer un billet aux personnes inscrites à notre souper ?
