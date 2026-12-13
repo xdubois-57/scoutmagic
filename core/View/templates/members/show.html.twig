@@ -363,7 +363,9 @@
                shown first, never editable/deletable. Group-mail consent
                is shown separately from the address's login validity. #}
             {% if is_self %}
-                <div class="card mb-3">
+                {# The id is the target of the home page's « Ajouter une
+                   adresse e-mail familiale » shortcut (#1812). #}
+                <div class="card mb-3" id="member-emails">
                     <div class="card-body">
                         <h2 class="h5 mb-3">Adresses email</h2>
                         <p class="small text-body-secondary">Chaque adresse valide peut être utilisée pour vous connecter et recevoir les messages qui vous concernent.</p>

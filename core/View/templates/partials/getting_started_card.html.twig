@@ -1,0 +1,109 @@
+{#
+  « Bien démarrer dans votre unité » — the home page's getting-started card
+  (ARCHITECTURE.md §8.131, design.md §7.16, #1812).
+
+  A set of shortcuts to screens that already exist, never a second welcome
+  dialog: it opens nothing by itself and every line is a link or a button
+  the visitor presses. Core\GettingStarted\GettingStartedService decided
+  which lines the ACCOUNT still needs; the three that also depend on the
+  DEVICE (the application, a key, the notifications) ship `hidden` and
+  /assets/js/getting-started.js shows each one only once this device has
+  said it can carry it out — a line it cannot is removed, never greyed
+  out. The card itself ships hidden when it has no line of the second
+  kind, so a browser that can do none of the first never shows it empty.
+
+  Only the calendar and the family addresses take « C'est fait » /
+  « Pas utile »: the site cannot see the end of those two. Both buttons
+  settle the step the same way.
+#}
+<section id="getting-started" class="card mb-4" data-getting-started
+         aria-labelledby="getting-started-title"{% if not card.hasAccountSteps %} hidden{% endif %}>
+    <div class="card-body">
+        <h2 id="getting-started-title" class="h5 mb-1">Bien démarrer dans votre unité</h2>
+        <p class="small text-body-secondary mb-2">Quelques étapes pour profiter pleinement de votre espace personnel.</p>
+        <ul class="list-unstyled mb-2">
+            <li class="border-top py-2" data-getting-started-step="install" hidden>
+                <div class="d-flex align-items-start gap-2">
+                    <i class="bi bi-phone mt-1" aria-hidden="true"></i>
+                    <div class="flex-grow-1">
+                        <strong class="d-block">Installer l'application</strong>
+                        <span class="d-block small text-body-secondary">Une icône sur votre écran d'accueil, et vos pages même sans connexion.</span>
+                        <button type="button" class="btn btn-sm btn-primary tap-target mt-2" data-getting-started-install hidden>Installer</button>
+                        <a href="/aide/installer-application" class="btn btn-sm btn-outline-primary tap-target mt-2" data-getting-started-install-help hidden>Voir comment faire</a>
+                    </div>
+                </div>
+            </li>
+            {% if card.passkey %}
+                <li class="border-top py-2" data-getting-started-step="passkey" hidden>
+                    <div class="d-flex align-items-start gap-2">
+                        <i class="bi bi-fingerprint mt-1" aria-hidden="true"></i>
+                        <div class="flex-grow-1">
+                            <strong class="d-block">Configurer une clé numérique</strong>
+                            <span class="d-block small text-body-secondary">Vous connecter d'un geste, avec l'empreinte ou le code de cet appareil.</span>
+                            <a href="/account#account-passkeys" class="btn btn-sm btn-outline-primary tap-target mt-2">Configurer</a>
+                        </div>
+                    </div>
+                </li>
+            {% endif %}
+            {% if card.push %}
+                <li class="border-top py-2" data-getting-started-step="push"
+                    data-vapid-public-key="{{ card.vapidPublicKey }}" hidden>
+                    <div class="d-flex align-items-start gap-2">
+                        <i class="bi bi-bell mt-1" aria-hidden="true"></i>
+                        <div class="flex-grow-1">
+                            <strong class="d-block">Activer les notifications</strong>
+                            <span class="d-block small text-body-secondary">Être prévenu sur cet appareil d'un message, d'une activité ou d'un rappel.</span>
+                            <a href="/account#account-notifications" class="btn btn-sm btn-outline-primary tap-target mt-2">Activer</a>
+                        </div>
+                    </div>
+                </li>
+            {% endif %}
+            {% if card.calendarUrl is not null %}
+                <li class="border-top py-2" data-getting-started-step="calendar">
+                    <div class="d-flex align-items-start gap-2">
+                        <i class="bi bi-calendar-plus mt-1" aria-hidden="true"></i>
+                        <div class="flex-grow-1">
+                            <strong class="d-block">Abonner mon calendrier</strong>
+                            <span class="d-block small text-body-secondary">Les activités de vos sections dans l'agenda de votre téléphone, tenues à jour.</span>
+                            <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+                                <a href="{{ card.calendarUrl }}" class="btn btn-sm btn-outline-primary tap-target">Voir comment faire</a>
+                                <form method="post" action="/getting-started/steps/calendar" class="d-flex flex-wrap gap-2">
+                                    {{ csrf_field()|raw }}
+                                    <button type="submit" class="btn btn-sm btn-link tap-target">C'est fait</button>
+                                    <button type="submit" class="btn btn-sm btn-link tap-target">Pas utile</button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                </li>
+            {% endif %}
+            {% if card.familyMembers is not empty %}
+                <li class="border-top py-2" data-getting-started-step="family_email">
+                    <div class="d-flex align-items-start gap-2">
+                        <i class="bi bi-envelope-plus mt-1" aria-hidden="true"></i>
+                        <div class="flex-grow-1">
+                            <strong class="d-block">Ajouter une adresse e-mail familiale</strong>
+                            <span class="d-block small text-body-secondary">Pour qu'un autre parent reçoive aussi les messages et puisse se connecter.</span>
+                            <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+                                {% for member in card.familyMembers %}
+                                    <a href="/members/{{ member.member_year_id }}#member-emails" class="btn btn-sm btn-outline-primary tap-target">
+                                        {{- card.familyMembers|length > 1 ? 'Fiche de ' ~ member.first_name : 'Ouvrir la fiche' -}}
+                                    </a>
+                                {% endfor %}
+                                <form method="post" action="/getting-started/steps/family_email" class="d-flex flex-wrap gap-2">
+                                    {{ csrf_field()|raw }}
+                                    <button type="submit" class="btn btn-sm btn-link tap-target">C'est fait</button>
+                                    <button type="submit" class="btn btn-sm btn-link tap-target">Pas utile</button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                </li>
+            {% endif %}
+        </ul>
+        <form method="post" action="/getting-started/hide" class="border-top pt-2">
+            {{ csrf_field()|raw }}
+            <button type="submit" class="btn btn-sm btn-link text-body-secondary px-0 tap-target">Ne plus afficher</button>
+        </form>
+    </div>
+</section>

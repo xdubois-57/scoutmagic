@@ -88,7 +88,9 @@
 
     <hr class="my-4">
 
-    <h2 class="h5 mb-3">S'abonner au calendrier</h2>
+    {# The id is the target of the home page's « Abonner mon calendrier »
+       shortcut (Core\Module\GettingStartedCalendarProvider, #1812). #}
+    <h2 class="h5 mb-3" id="calendar-subscribe">S'abonner au calendrier</h2>
     {% if is_authenticated %}
         <p class="text-body-secondary small mb-2">
             Ajoutez ce lien personnel dans votre application de calendrier (iPhone, Google Calendar,
@@ -102,6 +104,22 @@
                 <i class="bi bi-clipboard" aria-hidden="true"></i> Copier
             </button>
         </div>
+        {# Per-agenda steps, folded: the « Abonner mon calendrier » line of
+           the home page's getting-started card lands here (#1812). Always
+           an ABONNEMENT — a URL the agenda keeps re-reading — and never an
+           import, which is a copy frozen on the day it was made. Copying the
+           link proves nothing, so the site never claims the subscription
+           worked: the card leaves that to the person (« C'est fait »). #}
+        <details class="small mb-2" style="max-width:520px;">
+            <summary>Comment faire dans mon agenda ?</summary>
+            <ul class="mt-2 mb-0 ps-3">
+                <li><strong>iPhone ou iPad</strong> : dans l'app Calendrier, touchez « Calendriers », puis « Ajouter un calendrier » › « Ajouter un calendrier avec abonnement », et collez le lien.</li>
+                <li><strong>Mac</strong> : dans Calendrier, menu « Fichier » › « Nouvel abonnement à un calendrier », et collez le lien.</li>
+                <li><strong>Google Agenda</strong> : sur un ordinateur, cliquez sur « + » à côté de « Autres agendas », puis « À partir de l'URL », et collez le lien. L'agenda apparaît ensuite aussi sur votre téléphone.</li>
+                <li><strong>Outlook</strong> : « Ajouter un calendrier » › « S'abonner à partir du web », et collez le lien.</li>
+                <li><strong>Autre agenda</strong> : cherchez « s'abonner » ou « ajouter un calendrier par URL ». N'importez pas un fichier : une copie importée ne se met jamais à jour.</li>
+            </ul>
+        </details>
         <button type="button" class="btn btn-sm btn-outline-danger" id="regenerate-personal-link">
             Régénérer le lien
         </button>

@@ -141,7 +141,10 @@ final class EncryptedCoreColumnsAreAccountedForTest extends TestCase
         // Issue #1810 added passkey_invitation_dismissed_at, the date the
         // welcome dialog's key proposal was declined; docs/privacy/core.md
         // § « Réponses à la fenêtre de bienvenue de l'application ».
-        'user_accounts' => [19, 'the document\'s opening sections (a member\'s or a leader\'s account)'],
+        // Issue #1812 added getting_started_hidden_at, the date « Ne plus
+        // afficher » was chosen on the home page's getting-started card;
+        // docs/privacy/core.md § « Carte « Bien démarrer dans votre unité » ».
+        'user_accounts' => [20, 'the document\'s opening sections (a member\'s or a leader\'s account)'],
         // Chantier RGPD IT-06: which version of the privacy policy an
         // address took note of when its session opened. The address is the
         // one encrypted column; section 1.3 says what is kept and why,

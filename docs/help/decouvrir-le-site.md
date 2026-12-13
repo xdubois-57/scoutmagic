@@ -24,6 +24,11 @@ actualités — les derniers articles dans une colonne, avec un bouton
 « Toutes les actualités ». Une fois connecté, vous pouvez aussi y voir
 un encadré « Du nouveau dans vos groupes » quand des messages vous
 attendent.
+Dans les premiers temps, la carte « Bien démarrer dans votre unité »
+rassemble les réglages utiles — installer l'application, une clé
+numérique, les notifications, l'agenda, une adresse familiale : chaque
+ligne mène à l'écran qui s'en charge. « Ne plus afficher » la retire
+de votre compte, sur tous vos appareils.
 
 ## Contact
 

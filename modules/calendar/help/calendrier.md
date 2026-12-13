@@ -37,6 +37,10 @@ donne votre **lien d'agenda personnel** : collez-le dans l'application
 d'agenda de votre téléphone ou de votre ordinateur (iPhone, Google
 Agenda, Outlook...) pour recevoir automatiquement les activités de vos
 sections. « Copier » met le lien dans le presse-papiers.
+Juste en dessous, « Comment faire dans mon agenda ? » détaille
+l'opération pour chaque agenda courant : ajoutez le lien comme un
+**abonnement**, jamais comme un fichier à importer, sinon les
+changements n'arrivent plus.
 
 L'agenda affiche l'abonnement sous le **nom de votre unité**, tel qu'il
 est réglé sur le site. Les agendas déjà abonnés gardent l'ancien nom : un agenda ne lit le nom

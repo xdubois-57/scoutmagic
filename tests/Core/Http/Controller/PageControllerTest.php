@@ -11,6 +11,8 @@ use Core\Http\Request;
 use Core\Member\SectionService;
 use Core\Member\UnitStaffSectionService;
 use Core\Member\MemberProfile;
+use Core\GettingStarted\GettingStartedCard;
+use Core\GettingStarted\GettingStartedService;
 use Core\Module\HomeBannerProvider;
 use Core\Module\HomeGroupActivityProvider;
 use Core\Module\HookRegistry;
@@ -304,6 +306,55 @@ class PageControllerTest extends TestCase
         ])->home(new Request('GET', '/', [], [], [], []), [])->getBody();
 
         $this->assertStringContainsString('1 nouvelle réponse', $single);
+    }
+
+    /**
+     * « Bien démarrer dans votre unité » (#1812) is a card of its own,
+     * under the band and outside its priority rule: the band keeps its
+     * order and its single slot, the card follows it, and the welcome text
+     * follows the card. Its script comes with it.
+     */
+    public function testTheGettingStartedCardSitsUnderTheBandWithoutTouchingIt(): void
+    {
+        $gettingStarted = $this->createStub(GettingStartedService::class);
+        $gettingStarted->method('cardForCurrentUser')->willReturn(
+            new GettingStartedCard(true, true, 'BKey', '/calendar#calendar-subscribe', [])
+        );
+        $registry = new HookRegistry();
+        $registry->register(HomePaymentDueProvider::class, $this->paymentDueProvider(self::PAYMENT_DUE));
+        $controller = new PageController(
+            $this->twig, $this->sectionRepo, $this->privacyPolicy,
+            $this->sectionService, $this->unitStaffSectionService, $this->scoutYearService, $registry, $gettingStarted
+        );
+
+        $body = $controller->home(new Request('GET', '/', [], [], [], []), [])->getBody();
+
+        $band = strpos($body, 'id="home-payment-due"');
+        $card = strpos($body, 'data-getting-started');
+        $welcome = strpos($body, 'Bienvenue sur le site');
+        $this->assertNotFalse($band);
+        $this->assertNotFalse($card);
+        $this->assertNotFalse($welcome);
+        $this->assertLessThan($card, $band, 'the band stays first');
+        $this->assertLessThan($welcome, $card, 'the card comes before the welcome text');
+        $this->assertSame(1, substr_count($body, 'alert alert-info'), 'the card is not a second band');
+        $this->assertStringContainsString('/assets/js/getting-started.js', $body);
+    }
+
+    /** No card — an anonymous visitor, a hidden card — and nothing loaded for it. */
+    public function testWithoutACardTheHomePageCarriesNoneOfIt(): void
+    {
+        $gettingStarted = $this->createStub(GettingStartedService::class);
+        $gettingStarted->method('cardForCurrentUser')->willReturn(null);
+        $controller = new PageController(
+            $this->twig, $this->sectionRepo, $this->privacyPolicy,
+            $this->sectionService, $this->unitStaffSectionService, $this->scoutYearService, null, $gettingStarted
+        );
+
+        $body = $controller->home(new Request('GET', '/', [], [], [], []), [])->getBody();
+
+        $this->assertStringNotContainsString('data-getting-started', $body);
+        $this->assertStringNotContainsString('getting-started.js', $body);
     }
 
     /** A page with nothing new in the groups has nothing to refresh, and loads nothing for it. */
