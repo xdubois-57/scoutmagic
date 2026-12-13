@@ -208,7 +208,17 @@ describe('switching to Public with fields drawn from the members', () => {
         expect(document.getElementById('news-access-members-fields').textContent).toBe('« Enfants inscrits »');
     });
 
-    it('says nothing between two visibilities without a login, nor without such a field', async () => {
+    it('renames a field in the warning as it is typed', async () => {
+        await loadEditor('public');
+        openField('Enfants inscrits');
+        const label = /** @type {HTMLInputElement} */ (document.querySelector('.news-field-label-input'));
+        label.value = 'Animés inscrits';
+        label.dispatchEvent(new window.Event('input'));
+
+        expect(document.getElementById('news-access-members-fields').textContent).toBe('« Animés inscrits »');
+    });
+
+        it('says nothing between two visibilities without a login, nor without such a field', async () => {
         await loadEditor('public');
         choose('direct_link');
         expect(dialog()).toBeNull();

@@ -1493,6 +1493,8 @@
                 field.label = labelInput.value;
                 var rowLabel = fieldsListEl.querySelector('[data-key="' + field._key + '"] .flex-grow-1');
                 if (rowLabel) rowLabel.textContent = labelInput.value || 'Sans libellé';
+                // The visibility warning names the members fields.
+                updateAccessUi();
             });
             labelRow.appendChild(labelInput);
 

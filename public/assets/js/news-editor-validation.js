@@ -231,6 +231,10 @@
          * @returns {void}
          */
         function report(controls) {
+            // A field can turn valid between its `invalid` event and this
+            // report (a cover image whose preparation ends meanwhile): it
+            // is no longer listed nor marked.
+            controls = controls.filter(function (control) { return !control.validity.valid; });
             if (controls.length === 0) return;
             const key = intent === 'save' && form.dataset.articleState === 'draft' ? 'save_draft' : intent;
             const action = ACTIONS[key] || ACTIONS.save;

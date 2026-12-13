@@ -897,4 +897,18 @@ describe('ScoutMagicConfirm.inform()', () => {
         await expect(byEscape).resolves.toBeUndefined();
         expect(modal()).toBeNull();
     });
+
+    it('gives the focus back to what opened it', async () => {
+        const smConfirm = await loadConfirm();
+        const opener = document.createElement('button');
+        document.body.appendChild(opener);
+        opener.focus();
+
+        const closed = smConfirm.inform({ title: 'T', message: 'M' });
+        expect(document.activeElement).not.toBe(opener);
+        buttonLabelled('Compris').click();
+        await closed;
+        expect(document.activeElement).toBe(opener);
+        opener.remove();
+    });
 });

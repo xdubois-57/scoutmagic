@@ -52,8 +52,9 @@
 
     // The dialog currently on screen, if any: its element, its Bootstrap
     // instance when there is one, the resolve callback still owed an
-    // answer, the value a dismissal resolves to, and the Escape listener to
-    // unbind. Null whenever no dialog is open.
+    // answer, the value a dismissal resolves to, the Escape listener to
+    // unbind, and the element that had the focus before it opened. Null
+    // whenever no dialog is open.
     var open = null;
 
     /**
@@ -428,6 +429,8 @@
         }
         var closing = open;
         open = null;
+        // Read before the element goes: once removed, the focus is on <body>.
+        var focusInside = closing.root.contains(document.activeElement);
 
         document.removeEventListener('keydown', closing.onKeydown);
         // Give up every id straight away — the root's and the title, body
@@ -447,6 +450,16 @@
                 closing.backdrop.remove();
             }
             closing.root.remove();
+        }
+        // A modal hands the focus back to whatever opened it — otherwise
+        // its button vanishes and the keyboard lands on <body>. Only when
+        // the focus is still inside the dialog: a dialog replaced by
+        // another must not pull it back. A caller that moves the focus on
+        // its own (the validation dialog's first field) does so once the
+        // promise resolves, after this.
+        var opener = closing.opener;
+        if (opener?.isConnected && focusInside) {
+            opener.focus({ preventScroll: true });
         }
         closing.resolve(result);
     }
@@ -496,6 +509,8 @@
      */
     function show(opts, cancelValue) {
         dismiss();
+        var opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+            ? document.activeElement : null;
 
         var built = buildModal(opts);
         document.body.appendChild(built.root);
@@ -542,7 +557,8 @@
                 backdrop: backdrop,
                 resolve: resolve,
                 onKeydown: onKeydown,
-                cancelValue: cancelValue
+                cancelValue: cancelValue,
+                opener: opener
             };
 
             document.addEventListener('keydown', onKeydown);
