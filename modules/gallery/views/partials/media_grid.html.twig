@@ -77,13 +77,15 @@
                         </span>
                     {% endif %}
                 {% elseif m.processingStatus == 'failed' %}
+                    {# `title` is the sighted hover hint only: `aria-hidden` keeps it out of the name, which
+                       the hidden text above already carries (a title is a name source of last resort). #}
                     <span class="d-flex align-items-center justify-content-center h-100 text-danger"
-                          title="{{ failure_label }}">
+                          title="{{ failure_label }}" aria-hidden="true">
                         <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
                     </span>
                 {% else %}
                     <span class="d-flex align-items-center justify-content-center h-100 text-body-secondary"
-                          title="Traitement en cours">
+                          title="Traitement en cours" aria-hidden="true">
                         <span class="spinner-border spinner-border-sm"></span>
                     </span>
                 {% endif %}

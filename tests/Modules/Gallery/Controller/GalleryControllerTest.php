@@ -917,7 +917,12 @@ class GalleryControllerTest extends TestCase
         $html = $this->controller->show(new Request('GET', '/gallery/' . $id, [], [], [], []), ['id' => (string) $id])
             ->getBody();
 
-        $this->assertStringContainsString('title="Échec du traitement : Cette photo est trop lourde."', $html);
+        // The title is a hover hint only: left readable by assistive technology it would become a
+        // second source of the name (the title of a text-less element is its name of last resort).
+        $this->assertStringContainsString(
+            'title="Échec du traitement : Cette photo est trop lourde." aria-hidden="true"',
+            $html,
+        );
         // The reason also reaches a screen reader — inside the tile's one accessible name (#1513),
         // not as a second, separate hidden copy of it.
         $this->assertStringContainsString('échec du traitement : Cette photo est trop lourde.</span>', $html);
