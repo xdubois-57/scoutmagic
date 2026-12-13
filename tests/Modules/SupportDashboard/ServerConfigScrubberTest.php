@@ -150,11 +150,14 @@ class ServerConfigScrubberTest extends TestCase
         $out = $this->scrub(
             "SetEnvIf User-Agent \".*\" API_KEY=pre\\\nsecret flag\n"
             . "BrowserMatch Firefox KEY=ab\\\ncd\n"
+            . "SetEnvIf User-Agent \".*\" \"API_KEY=Bearer pre\\\nsecret\" flag\n"
         );
 
         $this->assertStringNotContainsString('secret', $out);
         $this->assertStringNotContainsString('cd', $out);
         $this->assertStringContainsString("API_KEY=[retiré] flag\n", $out);
         $this->assertStringContainsString("KEY=[retiré]\n", $out);
+        $this->assertStringContainsString("\"API_KEY=[retiré]\" flag\n", $out);
+        $this->assertStringNotContainsString('Bearer', $out);
     }
 }
