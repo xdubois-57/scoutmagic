@@ -249,6 +249,14 @@ class HtmlSanitizer
             $element->removeAttribute($name);
         }
 
+        // An enumerated attribute matches its keywords case-insensitively:
+        // « Col » is a valid scope, kept in the one spelling the editor
+        // recognises, so it survives reopening too.
+        $scope = $element->getAttribute('scope');
+        if ($scope !== null) {
+            $element->setAttribute('scope', strtolower(trim($scope)));
+        }
+
         // An <img> that lost its src to the scheme check is an empty, broken
         // element — drop it rather than leave a bare <img> behind. In the
         // no-image mode every <img> goes, whatever its src.
@@ -273,7 +281,7 @@ class HtmlSanitizer
         return match ($attrName) {
             'colspan', 'rowspan' => preg_match('/^[1-9]\d?\z/', $value) === 1
                 && (int) $value <= self::MAX_CELL_SPAN,
-            'scope' => in_array($value, self::HEADER_SCOPES, true),
+            'scope' => in_array(strtolower(trim($value)), self::HEADER_SCOPES, true),
             default => true,
         };
     }

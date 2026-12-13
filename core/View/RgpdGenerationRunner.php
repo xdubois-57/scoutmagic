@@ -205,6 +205,13 @@ class RgpdGenerationRunner
             ): void {
                 try {
                     $proposed = $this->drafts->propose($generated, $baseDraftToken, $userAccountId);
+                    // The draft it was asked to replace was published or
+                    // discarded meanwhile: nothing is left to overwrite, so
+                    // the proposal is the draft — never a run thrown away
+                    // with a message about modifications that do not exist.
+                    if (!$proposed && $this->drafts->currentToken() === '') {
+                        $proposed = $this->drafts->propose($generated, '', $userAccountId);
+                    }
                 } catch (\InvalidArgumentException) {
                     throw new RgpdGenerationException(
                         'Le brouillon produit est vide une fois nettoyé : rien n\'a été proposé. Réessayez.'

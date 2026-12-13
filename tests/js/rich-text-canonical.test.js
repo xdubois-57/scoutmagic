@@ -244,6 +244,14 @@ describe('ScoutMagicRichText.canonicalHtml() — a stored text keeps what the se
         expect(rt.canonicalHtml(once, { stored: true })).toBe(once);
     });
 
+    // `scope` is enumerated: « Col » is « col », as the server stores it.
+    it('keeps a header scope whatever its case', async () => {
+        const rt = await loadHelper();
+
+        expect(rt.canonicalHtml('<table><tbody><tr><th scope="Col">x</th></tr></tbody></table>', { stored: true }))
+            .toBe('<table><tbody><tr><th scope="col">x</th></tr></tbody></table>');
+    });
+
     // The server keeps the caption's text; an untouched save must too.
     it('reads a stored table with no cell as its caption\'s text', async () => {
         const rt = await loadHelper();

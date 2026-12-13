@@ -1198,7 +1198,7 @@
                     cell.setAttribute(name, span);
                 }
             });
-            var scope = source.getAttribute('scope');
+            var scope = source.getAttribute('scope')?.trim().toLowerCase() ?? null;
             if (tag === 'th' && scope !== null && HEADER_SCOPES.has(scope)) {
                 cell.setAttribute('scope', scope);
             }

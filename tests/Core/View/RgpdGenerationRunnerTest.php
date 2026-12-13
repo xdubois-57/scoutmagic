@@ -320,6 +320,26 @@ class RgpdGenerationRunnerTest extends TestCase
         $this->assertFalse($runner->isRunning());
     }
 
+    /**
+     * The draft the run was asked to replace was discarded (or published)
+     * meanwhile: nothing is left to overwrite, so the proposal becomes the
+     * draft rather than being thrown away with a message about
+     * modifications that do not exist.
+     */
+    public function testARunWhoseDraftWasDiscardedMeanwhileBecomesTheDraft(): void
+    {
+        $base = $this->drafts()->save('<p>Première version</p>', '', 7)['token'];
+        $this->assertTrue($this->drafts()->consume($base));
+        $content = $this->createStub(RgpdContentService::class);
+        $content->method('generateWithAi')->willReturn('<p>Proposition</p>');
+
+        $runner = $this->runner($content);
+        $runner->runInBackground('', 7, $base);
+
+        $this->assertSame('<p>Proposition</p>', $this->drafts()->current()['content'] ?? null);
+        $this->assertSame('done', $runner->status()['status']);
+    }
+
     /** A run queued with no draft does not overwrite one written since. */
     public function testARunQueuedWithNoDraftLeavesADraftWrittenSince(): void
     {

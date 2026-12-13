@@ -265,6 +265,15 @@ class HtmlSanitizerTest extends TestCase
         $this->assertSame($html, $this->sanitizer->sanitize($html));
     }
 
+    /** `scope` is an enumerated attribute: its case does not matter. */
+    public function testAHeaderScopeIsKeptWhateverItsCase(): void
+    {
+        $this->assertSame(
+            '<table><tbody><tr><th scope="col">x</th></tr></tbody></table>',
+            $this->sanitizer->sanitize('<table><tr><th scope=" COL ">x</th></tr></table>')
+        );
+    }
+
     public function testATableIsStableAcrossASecondPass(): void
     {
         // Sanitised when the draft is stored, and again when it is
