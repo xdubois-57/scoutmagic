@@ -111,7 +111,10 @@
                     {% for entry in entries %}
                     <tr class="journal-row" data-context='{{ entry.context|default("")|e('html_attr') }}'
                         data-reveal="next:.context-row" style="cursor:pointer;">
-                        <td class="text-nowrap small">{{ entry.logged_at }}</td>
+                        <td class="text-nowrap small">
+                            {% if entry.context %}{% include 'partials/reveal_toggle.html.twig' only %}{% endif %}
+                            {{ entry.logged_at }}
+                        </td>
                         <td>{{ _self.level_badge(levels, entry.level) }}</td>
                         <td class="small">{{ entry.category }}</td>
                         <td class="small text-break"><code>{{ entry.event_type }}</code></td>
@@ -144,7 +147,10 @@
              data-reveal=".context-detail">
             <div class="card-body py-2 px-3">
                 <div class="d-flex justify-content-between align-items-center mb-1">
-                    <span class="text-body-secondary" style="font-size:0.7rem;">{{ entry.logged_at }}</span>
+                    <span class="text-body-secondary" style="font-size:0.7rem;">
+                        {% if entry.context %}{% include 'partials/reveal_toggle.html.twig' only %}{% endif %}
+                        {{ entry.logged_at }}
+                    </span>
                     {{ _self.level_badge(levels, entry.level, 'font-size:0.65rem;') }}
                 </div>
                 <div class="small">{{ entry.description }}</div>

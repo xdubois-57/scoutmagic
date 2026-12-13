@@ -921,6 +921,44 @@ class GalleryControllerTest extends TestCase
         $this->assertStringContainsString('<span class="visually-hidden">Échec du traitement : Cette photo est trop lourde.</span>', $html);
     }
 
+    /**
+     * Issue #1513: a tile is a button holding only a picture with an empty
+     * `alt`, so without its own accessible name a screen reader said « bouton »
+     * once per medium. The name says what it is and which one of how many.
+     */
+    public function testShowNamesEachTileByItsKindAndItsRank(): void
+    {
+        $id = $this->createLocalAlbum(null);
+        $this->createDoneMediaNamed($id, 'IMG_0001.JPG');
+        $this->createDoneMediaForSize($id, 'original');
+        $this->createDoneMediaNamed($id, 'IMG_0003.JPG');
+
+        $html = $this->controller->show(new Request('GET', '/gallery/' . $id, [], [], [], []), ['id' => (string) $id])
+            ->getBody();
+
+        $this->assertStringContainsString('aria-label="Photo 1 sur 3"', $html);
+        $this->assertStringContainsString('aria-label="Vidéo 2 sur 3"', $html);
+        $this->assertStringContainsString('aria-label="Photo 3 sur 3"', $html);
+    }
+
+    /** A tile that is not simply ready says so in its name, and a failed one says why. */
+    public function testShowNamesATileThatFailedOrIsStillBeingProcessed(): void
+    {
+        $id = $this->createLocalAlbum(null);
+        $failed = $this->createDoneMedia($id);
+        $this->mediaRepository->markFailed($failed, 'Cette photo est trop lourde.');
+        $this->mediaRepository->create($id, 'photo', $this->fileIdOf($failed), 0, null);
+
+        $html = $this->controller->show(new Request('GET', '/gallery/' . $id, [], [], [], []), ['id' => (string) $id])
+            ->getBody();
+
+        $this->assertStringContainsString(
+            'aria-label="Photo 1 sur 2 — échec du traitement : Cette photo est trop lourde."',
+            $html
+        );
+        $this->assertStringContainsString('aria-label="Photo 2 sur 2 — traitement en cours"', $html);
+    }
+
     public function testShowRedirectsToExternalUrlForExternalAlbum(): void
     {
         $id = $this->albumRepository->create(Album::TYPE_EXTERNAL, 'Album externe', null, '2026-01-01', null, $this->scoutYearId, 'https://example.com/album', null, $this->authorId);
@@ -949,6 +987,15 @@ class GalleryControllerTest extends TestCase
         $response = $this->controller->serveMedia(new Request('GET', '/gallery/media/' . $mediaId . '/thumb', [], [], [], []), ['media_id' => (string) $mediaId, 'size' => 'thumb']);
 
         $this->assertSame(404, $response->getStatusCode());
+    }
+
+    /** The file a media row points at — for a second row over the same upload. */
+    private function fileIdOf(int $mediaId): int
+    {
+        $stmt = $this->pdo->prepare('SELECT file_id FROM gallery_media WHERE id = ?');
+        $stmt->execute([$mediaId]);
+
+        return (int) $stmt->fetchColumn();
     }
 
     private function createDoneMedia(int $albumId): int

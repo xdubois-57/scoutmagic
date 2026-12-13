@@ -58,4 +58,18 @@ class ScheduledActionsControllerTest extends TestCase
         $this->assertStringContainsString('send_email', $response->getBody());
         $this->assertStringContainsString('sync_events', $response->getBody());
     }
+
+    /** Issue #1513: a failed action's error opens from a real button, not from the row alone. */
+    public function testAFailedActionOffersARealButtonToOpenItsError(): void
+    {
+        $runAt = (new \DateTimeImmutable('-1 hour'))->format('Y-m-d H:i:s');
+        $failed = $this->schedulerRepo->create('core', 'send_email', $runAt, null, 'ref-1');
+        $this->schedulerRepo->markFailed($failed, 'Connexion refusée');
+        $this->schedulerRepo->create('calendar', 'sync_events', $runAt, null, null);
+
+        $body = $this->controller->index(new Request('GET', '/config/scheduled', [], [], [], []), [])->getBody();
+
+        $this->assertSame(1, substr_count($body, 'data-reveal-toggle aria-expanded="false"'));
+        $this->assertStringContainsString('Détail de l&#039;erreur', $body);
+    }
 }

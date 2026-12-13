@@ -154,4 +154,103 @@ describe('reveal-details.js', () => {
             expect(hidden('ctx-1')).toBe(false);
         });
     });
+
+    // Issue #1513: a row that opens on click is a mouse-only control. The
+    // real button inside it is the way in for a keyboard and a screen reader.
+    describe('the toggle button — the keyboard and screen-reader way in', () => {
+        const ROW_WITH_TOGGLE = `
+            <table><tbody>
+                <tr id="row" data-reveal="next:.context-row">
+                    <td><button type="button" id="toggle" data-reveal-toggle aria-expanded="false">détail</button></td>
+                </tr>
+                <tr class="d-none context-row" id="ctx"><td>détail</td></tr>
+            </tbody></table>`;
+
+        const expanded = () => document.getElementById('toggle').getAttribute('aria-expanded');
+
+        it('opens the detail from the button, which a row click that swallowed buttons never did', () => {
+            document.body.innerHTML = ROW_WITH_TOGGLE;
+            click('toggle');
+
+            expect(hidden('ctx')).toBe(false);
+            expect(expanded()).toBe('true');
+        });
+
+        it('closes it again, and says so', () => {
+            document.body.innerHTML = ROW_WITH_TOGGLE;
+            click('toggle');
+            click('toggle');
+
+            expect(hidden('ctx')).toBe(true);
+            expect(expanded()).toBe('false');
+        });
+
+        it('toggles ONCE per press — the click bubbles to the row without opening it twice', () => {
+            document.body.innerHTML = ROW_WITH_TOGGLE;
+            click('toggle');
+
+            expect(hidden('ctx')).toBe(false);
+        });
+
+        it('keeps aria-expanded true to the detail when the ROW is clicked instead', () => {
+            document.body.innerHTML = ROW_WITH_TOGGLE;
+            click('row');
+            expect(expanded()).toBe('true');
+
+            click('row');
+            expect(expanded()).toBe('false');
+        });
+
+        it('works on the descendant form too — the journal card', () => {
+            document.body.innerHTML = `
+                <div class="card" id="card" data-reveal=".context-detail">
+                    <button type="button" id="toggle" data-reveal-toggle aria-expanded="false">détail</button>
+                    <pre class="d-none context-detail">détail</pre>
+                </div>`;
+            click('toggle');
+
+            expect(document.querySelector('.context-detail').classList.contains('d-none')).toBe(false);
+            expect(expanded()).toBe('true');
+        });
+
+        it('does not touch the toggle of another row', () => {
+            document.body.innerHTML = `
+                <table><tbody>
+                    <tr id="row-1" data-reveal="next:.context-row">
+                        <td><button type="button" id="toggle-1" data-reveal-toggle aria-expanded="false">a</button></td>
+                    </tr>
+                    <tr class="d-none context-row"><td>a</td></tr>
+                    <tr id="row-2" data-reveal="next:.context-row">
+                        <td><button type="button" id="toggle-2" data-reveal-toggle aria-expanded="false">b</button></td>
+                    </tr>
+                    <tr class="d-none context-row"><td>b</td></tr>
+                </tbody></table>`;
+            click('toggle-1');
+
+            expect(document.getElementById('toggle-1').getAttribute('aria-expanded')).toBe('true');
+            expect(document.getElementById('toggle-2').getAttribute('aria-expanded')).toBe('false');
+        });
+
+        it('is a real button: Enter and Space press it, which is what makes it keyboard-operable', () => {
+            document.body.innerHTML = ROW_WITH_TOGGLE;
+            const button = document.getElementById('toggle');
+
+            expect(button.tagName).toBe('BUTTON');
+            expect(button.getAttribute('type')).toBe('button');
+            expect(button.tabIndex).toBe(0);
+        });
+
+        it('still ignores any OTHER button in the row', () => {
+            document.body.innerHTML = `
+                <table><tbody>
+                    <tr id="row" data-reveal="next:.context-row">
+                        <td><button type="button" id="other">supprimer</button></td>
+                    </tr>
+                    <tr class="d-none context-row" id="ctx"><td>détail</td></tr>
+                </tbody></table>`;
+            click('other');
+
+            expect(hidden('ctx')).toBe(true);
+        });
+    });
 });
