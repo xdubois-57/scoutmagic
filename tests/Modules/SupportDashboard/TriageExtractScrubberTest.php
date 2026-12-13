@@ -280,6 +280,18 @@ class TriageExtractScrubberTest extends TestCase
      * A rule written as a regular expression escapes the dots of an address
      * (`^203\.0\.113\.7$`): still the same address, still the same token.
      */
+    public function testAConfigurationStillLosesItsCredentialsButKeepsItsUrlsAndPaths(): void
+    {
+        $text = "# see /files/guide?page=2\nRewriteRule ^a$ /b?x=1 [L]\n"
+            . "SomeDirective password=hunter2 token=abcdef\nKnown " . str_repeat('ab', 20) . "\n";
+        $out = $this->scrubber->scrubConfiguration($text);
+
+        $this->assertStringContainsString("# see /files/guide?page=2\nRewriteRule ^a$ /b?x=1 [L]\n", $out);
+        $this->assertStringNotContainsString('hunter2', $out);
+        $this->assertStringNotContainsString('abcdef', $out);
+        $this->assertStringNotContainsString(str_repeat('ab', 20), $out);
+    }
+
     public function testAnAddressWithEscapedDotsInARuleIsMaskedLikeAPlainOne(): void
     {
         $rule = 'RewriteCond %{REMOTE_ADDR} ^203\.0\.113\.7$';

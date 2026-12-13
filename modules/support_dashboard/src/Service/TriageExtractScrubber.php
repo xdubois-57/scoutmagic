@@ -205,7 +205,7 @@ final class TriageExtractScrubber
      */
     public function scrubConfiguration(string $text): string
     {
-        return $this->replaceAccountPaths($this->scrubIdentity($text));
+        return LogTokenRedaction::redactSecrets($this->replaceAccountPaths($this->scrubIdentity($text)));
     }
 
     public function scrub(string $text): string

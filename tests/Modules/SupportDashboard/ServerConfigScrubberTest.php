@@ -63,6 +63,41 @@ class ServerConfigScrubberTest extends TestCase
         $this->assertStringContainsString('A=[retiré] B=[retiré]', $out);
     }
 
+    public function testTheSecretsOfAnNginxConfigurationAreMaskedAndItsStructureKept(): void
+    {
+        $out = $this->scrub(
+            "fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;\n"
+            . "fastcgi_param DB_PASSWORD \"hunter2\";\n"
+            . "proxy_set_header Authorization \"Bearer abc.def\";\n"
+            . "proxy_set_header Host \$host;\n"
+            . "env API_TOKEN=s3cr3t;\n"
+            . "set \$api_key s3cr3t-key;\n"
+            . "auth_basic_user_file /etc/nginx/.htpasswd;\n"
+        );
+
+        foreach (['hunter2', 'abc.def', 's3cr3t', '.htpasswd'] as $secret) {
+            $this->assertStringNotContainsString($secret, $out);
+        }
+        $this->assertStringContainsString('fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;', $out);
+        $this->assertStringContainsString('proxy_set_header Host $host;', $out);
+        $this->assertStringContainsString('fastcgi_param DB_PASSWORD [retiré];', $out);
+        $this->assertStringContainsString('proxy_set_header Authorization [retiré];', $out);
+    }
+
+    public function testApacheDirectivesThatHoldASecretAreMasked(): void
+    {
+        $out = $this->scrub(
+            "Define API_TOKEN s3cr3t-value\nAuthLDAPBindPassword \"hunter2\"\n"
+            . "# password: see the wiki\nDefine DOCROOT /var/www\n"
+        );
+
+        $this->assertSame(
+            "Define API_TOKEN [retiré]\nAuthLDAPBindPassword [retiré]\n# password: see the wiki\n"
+            . "Define DOCROOT /var/www\n",
+            $out
+        );
+    }
+
     public function testARequestHeaderValueIsMaskedButAResponseHeaderIsNot(): void
     {
         $out = $this->scrub(

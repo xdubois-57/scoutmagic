@@ -161,6 +161,28 @@ final class LogTokenRedaction
     }
 
     /**
+     * Only the secrets of a text, none of the URL and path rewriting of
+     * {@see self::redactLines()}: a long hexadecimal run, a long run mixing
+     * letters and digits, the value after `token=`, `key=` and their kin.
+     * For a configuration file, which must reach the triage as written
+     * except for what could be a credential (issue #1535).
+     */
+    public static function redactSecrets(string $text): string
+    {
+        return implode("\n", array_map(static function (string $line): string {
+            foreach ([self::LONG_HEX, self::MIXED_RUN] as $pattern) {
+                $line = preg_replace($pattern, self::MARKER, $line);
+                if ($line === null) {
+                    return self::MARKER;
+                }
+            }
+            $line = preg_replace(self::NAMED_VALUE, '$1' . self::MARKER, $line);
+
+            return $line ?? self::MARKER;
+        }, explode("\n", $text)));
+    }
+
+    /**
      * Whether a single path segment (or query name) reads as a token rather
      * than as a word of a route: sixteen characters or more mixing letters
      * and digits once a short file extension is set aside, a long run of

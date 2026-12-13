@@ -82,10 +82,12 @@ final class ServerConfigScrubber
             . self::SEP . '\S+' . self::SEP . ')' . self::REST . '$/mi';
         $text = (string) preg_replace($requestHeader, '$1' . self::MARKER, $text);
         $text = (string) preg_replace(
-            '/^([ \t]*Auth(?:DBM)?(?:User|Group)File' . self::SEP . ')' . self::REST . '$/mi',
+            '/^([ \t]*(?:Auth(?:DBM)?(?:User|Group)File|auth_basic_user_file)' . self::SEP . ')' . self::REST . '$/mi',
             '$1' . self::MARKER,
             $text
         );
+
+        $text = self::maskSecretDirectives($text);
 
         $requireUser = '/^([ \t]*Require' . self::SEP . '(?:not' . self::SEP . ')?user' . self::SEP . ')('
             . self::REST . ')$/mi';
@@ -103,6 +105,27 @@ final class ServerConfigScrubber
         };
 
         return (string) preg_replace_callback($requireUser, $maskNames, $text);
+    }
+
+    /**
+     * The directives of an nginx or Apache configuration that hold a value
+     * under a name which says it is a secret: `fastcgi_param DB_PASSWORD "x";`,
+     * `proxy_set_header Authorization "Bearer x";`, `env API_TOKEN=x;`,
+     * `set $api_key x;`, `Define API_TOKEN x`, and a directive whose own name
+     * is one (`AuthLDAPBindPassword x`). The name stays, the value goes.
+     */
+    private static function maskSecretDirectives(string $text): string
+    {
+        $secret = '(?:pass(?:word|wd)|secret|token|api[_-]?key|credential|authorization|cookie|bearer|dsn|salt)';
+        $value = '("(?:[^"\\\\\n]|\\\\.)*"|\'[^\'\n]*\'|[^;\n]*?)(?=[ \t]*(?:;|$))';
+        $named = '/^([ \t]*(?:fastcgi_param|uwsgi_param|scgi_param|proxy_set_header|set|env|Define)'
+            . '[ \t]+\$?[^\s;=]*' . $secret . '[^\s;=]*(?:[ \t]+|=))' . $value . '/mi';
+        $text = (string) preg_replace($named, '$1' . self::MARKER, $text);
+
+        $ownName = '(?:pass(?:word|wd)|secret|token|api[_-]?key|credential|salt)';
+        $byDirective = '/^([ \t]*[A-Za-z_]*' . $ownName . '[A-Za-z_]*[ \t]+)' . $value . '/mi';
+
+        return (string) preg_replace($byDirective, '$1' . self::MARKER, $text);
     }
 
     /**

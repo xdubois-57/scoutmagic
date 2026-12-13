@@ -382,6 +382,21 @@ class TriageExtractBuilderTest extends TestCase
         );
     }
 
+    public function testAnNginxConfigurationKeepsItsStructureAndLosesItsSecrets(): void
+    {
+        $conf = "server {\n    listen 80;\n    root /var/www/html;\n"
+            . "    fastcgi_param DB_PASSWORD \"hunter2\";\n"
+            . "    proxy_set_header Authorization \"Bearer abc.def\";\n"
+            . "    fastcgi_param API_URL https://api.example.org/v1?token=s3cr3t;\n}\n";
+        $entries = $this->extract($this->archive(['webserver/config/nginx.conf' => $conf]));
+        $out = $entries['webserver/config/nginx.conf'];
+
+        foreach (['hunter2', 'abc.def', 's3cr3t'] as $secret) {
+            $this->assertStringNotContainsString($secret, $out);
+        }
+        $this->assertStringContainsString("server {\n    listen 80;\n    root /var/www/html;\n", $out);
+    }
+
     /** What ScoutMagic ships must reach the triage exactly as it is. */
     public function testTheHtaccessFilesScoutMagicShipsComeOutUnchanged(): void
     {
