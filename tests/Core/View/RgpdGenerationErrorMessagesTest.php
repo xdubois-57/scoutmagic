@@ -117,7 +117,8 @@ final class RgpdGenerationErrorMessagesTest extends TestCase
             static fn (): RgpdContentService => $rgpdContentService,
             $settingService,
             new \Core\Scheduler\SchedulerService(new \Core\Scheduler\SchedulerRepository($pdo)),
-            $journal ?? $this->createStub(JournalService::class)
+            $journal ?? $this->createStub(JournalService::class),
+            new \Core\Privacy\PrivacyPolicyDraftService($settingService)
         );
 
         $runner->runInBackground('Test', 1);

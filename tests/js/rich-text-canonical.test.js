@@ -217,6 +217,50 @@ describe('ScoutMagicRichText.canonicalHtml() — a stored text keeps what the se
         expect(rt.canonicalHtml(once, { stored: true })).toBe(once);
     });
 
+    // Issue #1756: the RGPD policy lists its purposes in a table, and the
+    // editor used to flatten it into one line of run-together words the
+    // moment it opened — so a plain « Enregistrer » destroyed it.
+    it('keeps a stored table, its header cells and spans, and is idempotent', async () => {
+        const rt = await loadHelper();
+        const stored = '<table><caption>Finalités</caption><thead><tr><th scope="col">Finalité</th>'
+            + '<th scope="col">Données</th></tr></thead><tbody><tr><td>Inscription</td>'
+            + '<td><strong>Nom</strong><br>prénom</td></tr><tr><td colspan="2"></td></tr></tbody></table>'
+            + '<p>Après</p>';
+
+        expect(rt.canonicalHtml(stored, { stored: true })).toBe(stored);
+        // A paste still reads a table as its text.
+        expect(rt.canonicalHtml(stored)).not.toContain('<table');
+    });
+
+    it('drops from a stored table what the server drops, and puts a bare row in a body', async () => {
+        const rt = await loadHelper();
+        const once = rt.canonicalHtml(
+            '<table class="x" style="width:9999px"><tr><th scope="nope" colspan="999" onclick="alert(1)">A</th>'
+            + '<td rowspan="2"><p>Un</p><p>Deux</p></td></tr></table>',
+            { stored: true },
+        );
+
+        expect(once).toBe('<table><tbody><tr><th>A</th><td rowspan="2">Un<br>Deux</td></tr></tbody></table>');
+        expect(rt.canonicalHtml(once, { stored: true })).toBe(once);
+    });
+
+    // `scope` is enumerated: « Col » is « col », as the server stores it.
+    it('keeps a header scope whatever its case', async () => {
+        const rt = await loadHelper();
+
+        expect(rt.canonicalHtml('<table><tbody><tr><th scope="Col">x</th></tr></tbody></table>', { stored: true }))
+            .toBe('<table><tbody><tr><th scope="col">x</th></tr></tbody></table>');
+    });
+
+    // The server keeps the caption's text; an untouched save must too.
+    it('reads a stored table with no cell as its caption\'s text', async () => {
+        const rt = await loadHelper();
+
+        expect(rt.canonicalHtml('<table><caption>Conservation : cinq ans</caption></table><p>Fin</p>', { stored: true }))
+            .toBe('<p>Conservation : cinq ans</p><p>Fin</p>');
+        expect(rt.canonicalHtml('<table><caption> </caption></table><p>Fin</p>', { stored: true })).toBe('<p>Fin</p>');
+    });
+
     it('keeps a link\'s target, rel and title, which no button makes, but a paste drops them', async () => {
         const rt = await loadHelper();
         // As the default RGPD page writes its links.

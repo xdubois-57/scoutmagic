@@ -8,6 +8,7 @@ use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
+use Core\Privacy\PrivacyPolicyDraftService;
 use Core\Scheduler\SchedulerRepository;
 use Core\Scheduler\SchedulerService;
 use Core\View\RgpdContentService;
@@ -56,8 +57,14 @@ class RgpdGenerationRunnerTest extends TestCase
             fn (): RgpdContentService => $content ?? $this->createStub(RgpdContentService::class),
             $this->settings,
             $this->scheduler,
-            new JournalService(new JournalRepository($this->pdo))
+            new JournalService(new JournalRepository($this->pdo)),
+            $this->drafts()
         );
+    }
+
+    private function drafts(): PrivacyPolicyDraftService
+    {
+        return new PrivacyPolicyDraftService(new SettingService(new SettingRepository($this->pdo)));
     }
 
     private function queuedCount(): int
@@ -103,7 +110,7 @@ class RgpdGenerationRunnerTest extends TestCase
         $status = $runner->status();
         $this->assertFalse($status['running']);
         $this->assertSame('done', $status['status']);
-        $this->assertSame('<h2>Politique</h2>', $status['content'] ?? null);
+        $this->assertSame('<h2>Politique</h2>', $this->drafts()->current()['content'] ?? null);
     }
 
     /**
@@ -156,33 +163,112 @@ class RgpdGenerationRunnerTest extends TestCase
             fn (): RgpdContentService => $this->createStub(RgpdContentService::class),
             new SettingService(new SettingRepository($this->pdo)),
             new SchedulerService(new SchedulerRepository($this->pdo)),
-            new JournalService(new JournalRepository($this->pdo))
+            new JournalService(new JournalRepository($this->pdo)),
+            $this->drafts()
         );
 
         $this->assertTrue($fresh->isRunning());
     }
 
     /**
-     * A run writes a DRAFT, never the policy (chantier RGPD, IT-07): nothing
-     * is published before « Enregistrer ». The draft is sanitised before it
-     * is stored — it is model output shown on a page as HTML —, the
-     * instructions are kept for the field, and no text key is touched.
+     * A run writes the one DRAFT, never the policy (chantier RGPD, IT-07;
+     * issue #1756): nothing is published before « Publier ». The draft is
+     * sanitised before it is stored — it is model output shown on a page
+     * as HTML —, its tables kept, the instructions kept for the field, and
+     * no text key is touched.
      */
     public function testARunProposesASanitisedDraftAndPublishesNothing(): void
     {
         $content = $this->createStub(RgpdContentService::class);
-        $content->method('generateWithAi')->willReturn('<h2>Politique</h2><script>alert(1)</script><p onclick="x()">Texte</p>');
+        $content->method('generateWithAi')->willReturn(
+            '<h2>Politique</h2><script>alert(1)</script><p onclick="x()">Texte</p>'
+            . '<table><thead><tr><th>Finalité</th><th>Base légale</th></tr></thead></table>'
+        );
 
         $this->runner($content)->runInBackground('Nos outils.', 7);
 
-        $draft = $this->runner()->draft();
+        $draft = $this->drafts()->current();
         $this->assertNotNull($draft);
-        $this->assertSame('<h2>Politique</h2><p>Texte</p>', $draft['content']);
-        $this->assertSame(2, $draft['words']);
+        $this->assertSame(
+            '<h2>Politique</h2><p>Texte</p><table><thead><tr><th>Finalité</th><th>Base légale</th></tr></thead></table>',
+            $draft['content']
+        );
+        $this->assertSame(PrivacyPolicyDraftService::ORIGIN_AI, $draft['origin']);
         $this->settings->clearCache();
         $this->assertSame('Nos outils.', $this->settings->get(RgpdGenerationRunner::PROMPT_SETTING_KEY));
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM editable_contents')->fetchColumn());
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_policy_versions')->fetchColumn());
+    }
+
+    /**
+     * The journal counts what the page will show, not what the model wrote
+     * around it: a <style> block's text is gone once sanitised.
+     */
+    public function testTheJournalCountsTheWordsOfTheStoredDraft(): void
+    {
+        $content = $this->createStub(RgpdContentService::class);
+        $content->method('generateWithAi')->willReturn(
+            '<style>un deux trois quatre cinq six sept</style><p>Trois mots ici</p>'
+        );
+
+        $this->runner($content)->runInBackground('', 7);
+
+        $context = json_decode((string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'rgpd_content_generated'"
+        )->fetchColumn(), true);
+        $this->assertSame(3, $context['words']);
+        $this->assertSame(3, $this->drafts()->current()['words'] ?? null);
+    }
+
+    /**
+     * A proposal the runner of before issue #1756 left in its outcome row,
+     * unread when the site was upgraded, becomes the draft — once.
+     */
+    public function testAProposalLeftByTheFormerRunnerBecomesTheDraft(): void
+    {
+        $this->storeFormerOutcome('<p>Proposition en attente</p>');
+
+        $this->runner()->adoptPendingDraft();
+        $this->runner()->adoptPendingDraft();
+
+        $draft = $this->drafts()->current();
+        $this->assertSame('<p>Proposition en attente</p>', $draft['content'] ?? null);
+        $this->assertSame(PrivacyPolicyDraftService::ORIGIN_AI, $draft['origin'] ?? null);
+        $this->settings->clearCache();
+        $this->assertSame(
+            ['status' => 'done'],
+            json_decode((string) $this->settings->get(RgpdGenerationRunner::OUTCOME_SETTING_KEY), true)
+        );
+        $this->assertFalse($this->runner()->status()['running']);
+    }
+
+    public function testAFormerProposalNeverReplacesADraft(): void
+    {
+        $this->drafts()->save('<p>Ma version</p>', '', 7);
+        $this->storeFormerOutcome('<p>Ancienne proposition</p>');
+
+        $this->runner()->adoptPendingDraft();
+
+        $this->assertSame('<p>Ma version</p>', $this->drafts()->current()['content'] ?? null);
+    }
+
+    public function testAnOutcomeWithoutContentAdoptsNothing(): void
+    {
+        $this->settings->register(RgpdGenerationRunner::OUTCOME_SETTING_KEY, '', 'text', 'x', 'x', null, null, null, false);
+        $this->settings->setInternal(RgpdGenerationRunner::OUTCOME_SETTING_KEY, (string) json_encode(['status' => 'failed', 'error' => 'boum']));
+
+        $this->runner()->adoptPendingDraft();
+
+        $this->assertNull($this->drafts()->current());
+    }
+
+    private function storeFormerOutcome(string $content): void
+    {
+        $this->settings->register(RgpdGenerationRunner::OUTCOME_SETTING_KEY, '', 'text', 'x', 'x', null, null, null, false);
+        $this->settings->setInternal(
+            RgpdGenerationRunner::OUTCOME_SETTING_KEY,
+            (string) json_encode(['status' => 'done', 'content' => $content])
+        );
     }
 
     public function testADraftLeftEmptyBySanitisingIsAFailureNotADraft(): void
@@ -193,34 +279,89 @@ class RgpdGenerationRunnerTest extends TestCase
         $runner = $this->runner($content);
         $runner->runInBackground('', 7);
 
-        $this->assertNull($runner->draft());
+        $this->assertNull($this->drafts()->current());
         $this->assertSame('failed', $runner->status()['status']);
         $this->assertStringContainsString('vide', $runner->status()['error'] ?? '');
     }
 
     /**
-     * The token names exactly the draft the page showed: it is consumed
-     * once, and a newer draft is never taken for it.
+     * Issue #1756: a run queued against a draft replaces THAT draft — the
+     * superadmin confirmed it before the run was queued.
      */
-    public function testADraftIsConsumedOnceAndOnlyByItsOwnToken(): void
+    public function testARunQueuedAgainstADraftReplacesIt(): void
     {
-        $first = $this->createStub(RgpdContentService::class);
-        $first->method('generateWithAi')->willReturn('<p>Premier brouillon</p>');
-        $second = $this->createStub(RgpdContentService::class);
-        $second->method('generateWithAi')->willReturn('<p>Second brouillon</p>');
+        $base = $this->drafts()->save('<p>Ma version</p>', '', 7)['token'];
+        $content = $this->createStub(RgpdContentService::class);
+        $content->method('generateWithAi')->willReturn('<p>Proposition</p>');
 
-        $this->runner($first)->runInBackground('', 7);
-        $shown = $this->runner()->draft();
-        $this->assertNotNull($shown);
-        $this->runner($second)->runInBackground('', 7);
+        $this->runner($content)->runInBackground('', 7, $base);
 
-        $this->assertFalse($this->runner()->consumeDraft($shown['token']), 'A newer draft is not the one shown.');
-        $current = $this->runner()->draft();
-        $this->assertNotNull($current);
-        $this->assertSame('<p>Second brouillon</p>', $current['content']);
-        $this->assertTrue($this->runner()->consumeDraft($current['token']));
-        $this->assertFalse($this->runner()->consumeDraft($current['token']), 'Consumed once.');
-        $this->assertNull($this->runner()->draft());
+        $this->assertSame('<p>Proposition</p>', $this->drafts()->current()['content'] ?? null);
+    }
+
+    /**
+     * Issue #1756: a hand correction saved while the model was writing is
+     * never overwritten by the run that finishes after it — the run says
+     * so, and the correction stays.
+     */
+    public function testARunNeverOverwritesADraftCorrectedMeanwhile(): void
+    {
+        $base = $this->drafts()->save('<p>Première version</p>', '', 7)['token'];
+        $this->drafts()->save('<p>Corrigée pendant la rédaction</p>', $base, 7);
+        $content = $this->createStub(RgpdContentService::class);
+        $content->method('generateWithAi')->willReturn('<p>Proposition</p>');
+
+        $runner = $this->runner($content);
+        $runner->runInBackground('', 7, $base);
+
+        $this->assertSame('<p>Corrigée pendant la rédaction</p>', $this->drafts()->current()['content'] ?? null);
+        $this->assertSame('failed', $runner->status()['status']);
+        $this->assertStringContainsString('vos modifications sont intactes', $runner->status()['error'] ?? '');
+        $this->assertFalse($runner->isRunning());
+    }
+
+    /**
+     * The draft the run was asked to replace was discarded (or published)
+     * meanwhile: nothing is left to overwrite, so the proposal becomes the
+     * draft rather than being thrown away with a message about
+     * modifications that do not exist.
+     */
+    public function testARunWhoseDraftWasDiscardedMeanwhileBecomesTheDraft(): void
+    {
+        $base = $this->drafts()->save('<p>Première version</p>', '', 7)['token'];
+        $this->assertTrue($this->drafts()->consume($base));
+        $content = $this->createStub(RgpdContentService::class);
+        $content->method('generateWithAi')->willReturn('<p>Proposition</p>');
+
+        $runner = $this->runner($content);
+        $runner->runInBackground('', 7, $base);
+
+        $this->assertSame('<p>Proposition</p>', $this->drafts()->current()['content'] ?? null);
+        $this->assertSame('done', $runner->status()['status']);
+    }
+
+    /** A run queued with no draft does not overwrite one written since. */
+    public function testARunQueuedWithNoDraftLeavesADraftWrittenSince(): void
+    {
+        $this->drafts()->save('<p>Écrit pendant la rédaction</p>', '', 7);
+        $content = $this->createStub(RgpdContentService::class);
+        $content->method('generateWithAi')->willReturn('<p>Proposition</p>');
+
+        $this->runner($content)->runInBackground('', 7);
+
+        $this->assertSame('<p>Écrit pendant la rédaction</p>', $this->drafts()->current()['content'] ?? null);
+    }
+
+    /** A failed generation leaves the draft as it was. */
+    public function testAFailedGenerationLeavesTheDraftAsItWas(): void
+    {
+        $base = $this->drafts()->save('<p>Ma version</p>', '', 7)['token'];
+        $content = $this->createStub(RgpdContentService::class);
+        $content->method('generateWithAi')->willThrowException(new \RuntimeException('boum'));
+
+        $this->runner($content)->runInBackground('', 7, $base);
+
+        $this->assertSame('<p>Ma version</p>', $this->drafts()->current()['content'] ?? null);
     }
 
     /**
@@ -238,7 +379,8 @@ class RgpdGenerationRunnerTest extends TestCase
             static fn (): RgpdContentService => $content,
             $this->settings,
             $this->scheduler,
-            $journal
+            $journal,
+            $this->drafts()
         );
 
         $previous = ini_set('error_log', '/dev/null');
@@ -249,17 +391,28 @@ class RgpdGenerationRunnerTest extends TestCase
         }
 
         $this->assertSame('done', $runner->status()['status']);
-        $this->assertSame('<p>Brouillon</p>', $runner->draft()['content'] ?? null);
+        $this->assertSame('<p>Brouillon</p>', $this->drafts()->current()['content'] ?? null);
     }
 
-    public function testNoDraftWhileARunIsInFlight(): void
+    /**
+     * Issue #1756: the draft stays on the page while a new run is in
+     * flight — the document is never lost to a generation in progress.
+     */
+    public function testTheDraftStaysWhileARunIsInFlight(): void
     {
-        $content = $this->createStub(RgpdContentService::class);
-        $content->method('generateWithAi')->willReturn('<p>Brouillon</p>');
-        $this->runner($content)->runInBackground('', 7);
+        $this->drafts()->save('<p>Brouillon</p>', '', 7);
 
-        $this->runner()->scheduleBackgroundRun('', 7);
+        $this->runner()->scheduleBackgroundRun('', 7, $this->drafts()->currentToken());
 
-        $this->assertNull($this->runner()->draft());
+        $this->assertSame('<p>Brouillon</p>', $this->drafts()->current()['content'] ?? null);
+    }
+
+    /** The token the page holds travels with the queued task. */
+    public function testTheQueuedTaskCarriesTheDraftItWasAskedAgainst(): void
+    {
+        $this->runner()->scheduleBackgroundRun('', 7, 'abc');
+
+        $payload = (string) $this->pdo->query('SELECT payload FROM scheduled_actions')->fetchColumn();
+        $this->assertSame('abc', json_decode($payload, true)['base_draft_token'] ?? null);
     }
 }

@@ -15,6 +15,7 @@ use Core\Journal\JournalService;
 use Core\Module\ModuleManager;
 use Core\Privacy\Policy\PolicyAcknowledgementRepository;
 use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
+use Core\Privacy\PrivacyPolicyDraftService;
 use Core\Privacy\PrivacyPolicyService;
 use Core\Security\AuthSession;
 use Core\Security\RbacGuard;
@@ -187,7 +188,7 @@ final class RgpdConfigDpoTest extends TestCase
             'The text in force is the unit\'s.'
         );
         $this->assertMatchesRegularExpression(
-            '#<details[^>]*id="rgpd-notice-preview"[^>]*>\s*<summary>Voir la notice remplie par le site \(non publiée\)</summary>'
+            '#<details[^>]*id="rgpd-notice-preview"[^>]*>\s*<summary>Comparer avec la notice remplie par le site \(non publiée\)</summary>'
                 . '.*?<h2>Notice</h2>\s*</div>\s*</details>#s',
             $body
         );
@@ -251,7 +252,8 @@ final class RgpdConfigDpoTest extends TestCase
                 $content,
                 $this->createStub(PrivacyPolicyVersionRepository::class),
                 $this->createStub(PolicyAcknowledgementRepository::class)
-            )
+            ),
+            $this->createStub(PrivacyPolicyDraftService::class)
         );
     }
 

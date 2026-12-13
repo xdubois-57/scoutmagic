@@ -1346,8 +1346,9 @@ issue was the editors repainting the page with their own copy of what they
 had just sent, while `Core\Security\HtmlSanitizer` had already pruned it
 on the way in: a heading stayed on screen until the next page load, then
 vanished. So `/api/editable-content`, `/api/rich-text-content`,
-`/config/rgpd/save` and `/config/emails/{id}/corps` each return what they
-kept, and the editors paint that.
+`/config/rgpd/save` (which stores the policy's draft, issue #1756) and
+`/config/emails/{id}/corps` each return what they kept, and the editors
+paint that.
 
 **There is deliberately no sanitiser in the browser.** A first cut of that
 fix put one there — an allowlist mirroring the PHP one, so the editor

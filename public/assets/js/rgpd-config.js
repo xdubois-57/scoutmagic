@@ -4,23 +4,26 @@
  */
 
 // Configuration › RGPD › Politique (core/View/templates/config/rgpd.html.twig,
-// chantier RGPD IT-07): one document, no modes. This file wires the two
-// things a plain form cannot do —
+// chantier RGPD IT-07, issue #1756): one document box — the draft when there
+// is one, the text in force otherwise — and nothing public before
+// « Publier ». This file wires the two things a plain form cannot do —
 //
-// - « Modifier »: the shared rich-text modal, with this page's own save
-//   button grafted on, posting to /config/rgpd/save. A saved text is the
-//   unit's text from then on, so the page reloads to say so;
+// - « Modifier »: the shared rich-text modal, opened on the document the box
+//   shows, with this page's own « Enregistrer le brouillon » grafted on,
+//   posting to /config/rgpd/save with the token of the draft it replaces
+//   ('' for none). That saves the DRAFT, never the policy; the page then
+//   reloads to show it with « Publier » and « Abandonner » above it. A
+//   refused save keeps the editor open with what was typed;
 // - « Proposer un brouillon »: the AI draft is written by a scheduled task
 //   (Core\View\RgpdGenerationRunner), so the POST only queues it and the
-//   page polls for the outcome, with an elapsed-seconds ticker. A finished
-//   draft is rendered by the server beside the text in force, so the page
-//   reloads to show it — once the editor is closed, never over it. Nothing
-//   is published before « Enregistrer », which is a plain form under the
-//   draft.
+//   page polls for the outcome, with an elapsed-seconds ticker. Over an
+//   existing draft it asks first, and names the draft it replaces. A
+//   finished draft is rendered by the server in the box, so the page
+//   reloads to show it — once the editor is closed, never over it.
 //
-// « Réinitialiser », « Enregistrer » / « Abandonner le brouillon » and
-// « Confirmer la relecture » are plain forms (confirm.js asks the question),
-// and need nothing from here.
+// « Publier », « Abandonner », « Réinitialiser » and « Confirmer la
+// relecture » are plain forms (confirm.js asks the question), and need
+// nothing from here.
 //
 // Fetches ride the site-wide ScoutMagicApi envelope ({ok, status, data}):
 // a non-JSON body (e.g. an HTML error page) comes back as data:null.
@@ -30,6 +33,12 @@
 
     var preview = /** @type {HTMLElement|null} */ (document.getElementById('rgpd-current-text'));
     var editBtn = document.getElementById('edit-content-btn');
+    var documentBox = /** @type {HTMLElement|null} */ (document.getElementById('rgpd-document'));
+
+    /** The token of the draft the box shows, '' when it shows the text in force. */
+    function draftToken() {
+        return documentBox?.dataset.draftToken ?? '';
+    }
     var aiPromptCard = document.getElementById('ai-prompt-card');
     var generateBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('generate-btn'));
     var aiPromptTextarea = /** @type {HTMLTextAreaElement|null} */ (document.getElementById('ai-prompt'));
@@ -43,17 +52,20 @@
     // ── « Modifier » ───────────────────────────────────────────────────
 
     if (preview && editBtn) {
-        // Override the rich-text-field edit button: open the shared modal
-        // but do NOT save via the default URL — this page saves below.
+        // Opens the shared modal on the document the box shows — the
+        // draft, or the text in force — and saves through this page's own
+        // button below, never the modal's default URL.
         editBtn.addEventListener('click', function (e) {
             e.preventDefault();
-            e.stopPropagation();
-            e.stopImmediatePropagation();
 
             var modalEl = document.getElementById('richTextEditorModal');
             var editorContent = document.getElementById('richTextEditorContent');
             if (!modalEl || !editorContent) return;
-            editorContent.innerHTML = preview.innerHTML;
+            // Canonical on opening, what the server accepted kept — tables
+            // included (issue #1756) —, as in editable.js (issue #844).
+            editorContent.replaceChildren(
+                window.ScoutMagicRichText.canonicalFragment(preview.innerHTML, { stored: true })
+            );
 
             var defaultSaveBtn = document.getElementById('richTextEditorSave');
             var customBtn = document.getElementById('rgpd-modal-save');
@@ -68,20 +80,29 @@
         customSaveBtn.id = 'rgpd-modal-save';
         customSaveBtn.type = 'button';
         customSaveBtn.className = 'btn btn-primary';
-        customSaveBtn.textContent = 'Enregistrer';
+        // « Enregistrer » here saves the draft and nothing else (issue
+        // #1756): the label says so, and publishing has its own button.
+        customSaveBtn.textContent = 'Enregistrer le brouillon';
         customSaveBtn.style.display = 'none';
         customSaveBtn.addEventListener('click', function () {
             var modalEl = document.getElementById('richTextEditorModal');
             var editorContent = document.getElementById('richTextEditorContent');
-            var newContent = editorContent.innerHTML;
+            // Canonical on the way out, as in editable.js (issue #844).
+            var newContent = window.ScoutMagicRichText.canonicalHtml(editorContent.innerHTML, { stored: true });
 
             // Nothing is painted before the server answers: the preview
             // only ever shows what the server sanitised and STORED. The
-            // editor stays open meanwhile, so a refused save loses nothing.
-            void api.postJson('/config/rgpd/save', { content: newContent }).then(function (res) {
+            // editor stays open meanwhile, so a refused save — a draft
+            // changed elsewhere included — loses nothing.
+            customSaveBtn.disabled = true;
+            void api.postJson('/config/rgpd/save', { content: newContent, draft_token: draftToken() }).then(function (res) {
+                customSaveBtn.disabled = false;
                 if (res.data?.success !== true) {
                     window.ScoutMagicToast.show(res.data?.error || "Erreur lors de l'enregistrement.", { variant: 'error' });
                     return;
+                }
+                if (documentBox && typeof res.data.draft_token === 'string') {
+                    documentBox.dataset.draftToken = res.data.draft_token;
                 }
                 // Repaint with what the server STORED: the sanitiser
                 // prunes markup a browser leaves behind (issue #306).
@@ -94,8 +115,8 @@
                 var defaultSaveBtn = document.getElementById('richTextEditorSave');
                 if (defaultSaveBtn) defaultSaveBtn.style.display = 'inline-block';
                 customSaveBtn.style.display = 'none';
-                // The text is the unit's from now on: the page says
-                // so, and offers « Réinitialiser ».
+                // A draft now: the page shows it with « Publier » and
+                // « Abandonner » above it.
                 reloadPage();
             });
         });
@@ -168,8 +189,8 @@
 
     /**
      * Waits for the queued run to finish. A draft is shown by the server,
-     * beside the text in force — so a finished run reloads the page; a
-     * failed one says why and frees the button.
+     * in the document's box — so a finished run reloads the page; a failed
+     * one says why and frees the button.
      */
     function pollGeneration() {
         return api.getJson('/config/rgpd/generate/status').then(function (res) {
@@ -212,11 +233,48 @@
         void pollGeneration();
     }
 
+    /**
+     * Whether to go on: always without a draft; over one, only once the
+     * superadmin said to replace it (issue #1756) — never silently.
+     *
+     * @returns {Promise<boolean>}
+     */
+    function replacingIsConfirmed() {
+        if (draftToken() === '') {
+            return Promise.resolve(true);
+        }
+        return window.ScoutMagicConfirm.ask({
+            title: 'Remplacer le brouillon ?',
+            message: 'Un brouillon non publié existe déjà. La nouvelle proposition de l\'IA le remplacera, '
+                + 'avec les modifications que vous y avez faites. La politique publiée ne change pas.',
+            confirmLabel: 'Remplacer le brouillon'
+        });
+    }
+
     generateBtn.addEventListener('click', function () {
+        // Disabled at once, before the question: a second click while it is
+        // asked must not queue a second run.
+        generateBtn.disabled = true;
+        void replacingIsConfirmed().then(function (confirmed) {
+            if (confirmed) {
+                queueGeneration();
+                return;
+            }
+            generateBtn.disabled = false;
+        });
+    });
+
+    function queueGeneration() {
         startGenerationTimer('Brouillon en cours de rédaction');
         generateBtn.disabled = true;
 
-        void api.postJson('/config/rgpd/generate', { prompt: aiPromptTextarea.value.trim() })
+        /** @type {Record<string, string>} */
+        var body = { prompt: aiPromptTextarea.value.trim() };
+        if (draftToken() !== '') {
+            body.replace_draft_token = draftToken();
+        }
+
+        void api.postJson('/config/rgpd/generate', body)
             .then(function (res) {
                 if (res.data?.success !== true) {
                     stopGenerationTimer();
@@ -228,5 +286,5 @@
 
                 return pollGeneration();
             });
-    });
+    }
 })();

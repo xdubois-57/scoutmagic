@@ -46,7 +46,7 @@ final class RgpdConfigControllerRbacTest extends TestCase
             'confirming the review' => ['POST', '/config/rgpd/review', 'review'],
             'asking for a draft' => ['POST', '/config/rgpd/generate', 'generate'],
             'following the draft' => ['GET', '/config/rgpd/generate/status', 'generateStatus'],
-            'saving the draft' => ['POST', '/config/rgpd/draft/save', 'saveDraft'],
+            'publishing the draft' => ['POST', '/config/rgpd/draft/publish', 'publishDraft'],
             'discarding the draft' => ['POST', '/config/rgpd/draft/discard', 'discardDraft'],
             'the DPO' => ['POST', '/config/rgpd/dpo', 'saveDpo'],
         ];

@@ -10,8 +10,8 @@ namespace Core\View;
 
 use Core\Config\SettingService;
 use Core\Journal\JournalService;
+use Core\Privacy\PrivacyPolicyDraftService;
 use Core\Scheduler\SchedulerService;
-use Core\Security\HtmlSanitizer;
 
 /**
  * Generating the RGPD document is a background job, and it has to be one.
@@ -42,14 +42,18 @@ use Core\Security\HtmlSanitizer;
  * marker that expires on its own, a stored outcome, and one entry point
  * that refuses to stack a second run.
  *
- * **It writes a draft, never the policy** (chantier RGPD, IT-07). The
- * outcome of a run is a proposal kept in the settings table and shown
- * beside the text in force; nothing is published until a superadmin
- * presses « Enregistrer », which goes through
- * Core\Privacy\PrivacyPolicyService::saveUnitText() and consumes the
- * draft in the same transaction ({@see consumeDraft()}). The draft is
- * sanitised here, before it is stored: it is model output, shown on a
- * page as HTML.
+ * **It writes a draft, never the policy** (chantier RGPD, IT-07): the
+ * one draft every author writes (Core\Privacy\PrivacyPolicyDraftService,
+ * issue #1756), which only « Publier » makes public. The draft is
+ * sanitised before it is stored: it is model output, shown on a page as
+ * HTML.
+ *
+ * **Never over a draft somebody touched meanwhile.** A run remembers the
+ * draft it was queued against (its token, '' for none) and its result
+ * replaces exactly that draft or nothing: a correction saved while the
+ * model was writing is kept, and the run says so instead of a draft.
+ * Replacing a draft at all is the superadmin's explicit choice, asked
+ * before the run is queued (RgpdConfigController::generate()).
  */
 class RgpdGenerationRunner
 {
@@ -88,7 +92,8 @@ class RgpdGenerationRunner
         private \Closure $rgpdContentService,
         private SettingService $settingService,
         private SchedulerService $schedulerService,
-        private JournalService $journalService
+        private JournalService $journalService,
+        private PrivacyPolicyDraftService $drafts
     ) {
     }
 
@@ -100,11 +105,13 @@ class RgpdGenerationRunner
     }
 
     /**
-     * Queue one run. False when one is already in flight — never stacks a
-     * second, which on a job this expensive would be two providers' bills
-     * for one document and a race over which answer gets saved.
+     * Queue one run, against the draft named by $baseDraftToken ('' for
+     * none): its result replaces that draft or nothing. False when one is
+     * already in flight — never stacks a second, which on a job this
+     * expensive would be two providers' bills for one document and a race
+     * over which answer gets saved.
      */
-    public function scheduleBackgroundRun(string $prompt, ?int $userAccountId): bool
+    public function scheduleBackgroundRun(string $prompt, ?int $userAccountId, string $baseDraftToken = ''): bool
     {
         if ($this->isRunning()) {
             return false;
@@ -118,7 +125,7 @@ class RgpdGenerationRunner
             'core',
             self::TASK_KEY,
             0,
-            ['prompt' => $prompt],
+            ['prompt' => $prompt, 'base_draft_token' => $baseDraftToken],
             null,
             $userAccountId
         );
@@ -130,7 +137,7 @@ class RgpdGenerationRunner
      * What the page polls: whether a run is in flight, and what the last
      * one came to.
      *
-     * @return array{running: bool, status: string, error?: string, content?: string}
+     * @return array{running: bool, status: string, error?: string}
      */
     public function status(): array
     {
@@ -156,59 +163,11 @@ class RgpdGenerationRunner
     }
 
     /**
-     * The draft the last run proposed, while nobody saved or discarded it:
-     * its sanitised HTML, its length in words, and a token naming exactly
-     * this draft — what the page posts back, so « Enregistrer » can never
-     * publish a newer draft than the one the superadmin read.
-     *
-     * @return array{content: string, words: int, token: string}|null
-     */
-    public function draft(): ?array
-    {
-        if ($this->isRunning()) {
-            return null;
-        }
-        $raw = (string) ($this->settingService->get(self::OUTCOME_SETTING_KEY) ?? '');
-        $outcome = $this->lastOutcome();
-        if ($outcome['status'] !== 'done' || !is_string($outcome['content'] ?? null) || $outcome['content'] === '') {
-            return null;
-        }
-
-        return [
-            'content' => $outcome['content'],
-            'words' => RgpdContentService::wordCount($outcome['content']),
-            'token' => hash('sha256', $raw),
-        ];
-    }
-
-    /**
-     * Take the draft named by $token off the page: true when it was that
-     * draft, which is now gone — one compare-and-swap on the outcome row,
-     * so two saves of the same draft, or a save racing a newer run, cannot
-     * both succeed. Called inside the transaction that publishes it, or
-     * alone to discard it.
-     */
-    public function consumeDraft(string $token): bool
-    {
-        $this->settingService->clearCache();
-        $raw = (string) ($this->settingService->get(self::OUTCOME_SETTING_KEY) ?? '');
-        if ($raw === '' || !hash_equals(hash('sha256', $raw), $token)) {
-            return false;
-        }
-
-        return $this->settingService->replaceIfUnchanged(
-            self::OUTCOME_SETTING_KEY,
-            $raw,
-            (string) json_encode(['status' => 'idle'])
-        );
-    }
-
-    /**
      * The task handler's entry point: generate, keep the draft, record —
      * and clear the marker whatever happens, because a run that crashed
      * must not leave the button disabled for half an hour.
      */
-    public function runInBackground(string $prompt, ?int $userAccountId): void
+    public function runInBackground(string $prompt, ?int $userAccountId, string $baseDraftToken = ''): void
     {
         // max_execution_time is a hard script timeout and not a catchable
         // exception, so it is raised before the work rather than handled
@@ -226,28 +185,51 @@ class RgpdGenerationRunner
         $this->register(self::OUTCOME_SETTING_KEY, '', 'text', 'Dernière génération RGPD');
 
         try {
-            // Sanitised BEFORE it is stored: the page shows the draft as
-            // HTML, and it is a model's output (SECURITY.md §7). What the
-            // superadmin reads is then exactly what « Enregistrer » saves.
-            $content = (new HtmlSanitizer())->sanitize(
-                ($this->rgpdContentService)()->generateWithAi($prompt)
-            );
-            if (trim(strip_tags($content)) === '') {
-                throw new RgpdGenerationException(
-                    'Le brouillon produit est vide une fois nettoyé : rien n\'a été proposé. Réessayez.'
-                );
-            }
-            $words = RgpdContentService::wordCount($content);
+            $generated = ($this->rgpdContentService)()->generateWithAi($prompt);
+            // Counted on what was STORED, once the sanitiser has removed
+            // what the model wrote around the policy (a <style> block's
+            // text included): the journal says what the page will show.
+            $words = 0;
 
-            // A draft only: nothing is published until « Enregistrer »
-            // (chantier RGPD, IT-07). The instructions are kept with it so
-            // the field shows them again.
-            $this->settingService->transactionally(function () use ($content, $prompt): void {
+            // A draft only: nothing is published until « Publier » (issue
+            // #1756). Sanitised by the draft store BEFORE it is stored: the
+            // page shows it as HTML, and it is a model's output (SECURITY.md
+            // §7). The instructions are kept with it so the field shows
+            // them again.
+            $this->settingService->transactionally(function () use (
+                $generated,
+                $prompt,
+                $userAccountId,
+                $baseDraftToken,
+                &$words
+            ): void {
+                try {
+                    $proposed = $this->drafts->propose($generated, $baseDraftToken, $userAccountId);
+                    // The draft it was asked to replace was published or
+                    // discarded meanwhile: nothing is left to overwrite, so
+                    // the proposal is the draft — never a run thrown away
+                    // with a message about modifications that do not exist.
+                    if (!$proposed && $this->drafts->currentToken() === '') {
+                        $proposed = $this->drafts->propose($generated, '', $userAccountId);
+                    }
+                } catch (\InvalidArgumentException) {
+                    throw new RgpdGenerationException(
+                        'Le brouillon produit est vide une fois nettoyé : rien n\'a été proposé. Réessayez.'
+                    );
+                }
+                if (!$proposed) {
+                    throw new RgpdGenerationException(
+                        'Le brouillon a été modifié pendant la rédaction : la proposition de l\'IA ne l\'a pas '
+                        . 'remplacé, et vos modifications sont intactes. Relancez « Proposer un brouillon » '
+                        . 'si vous voulez une nouvelle proposition.'
+                    );
+                }
+                $words = $this->drafts->current()['words'] ?? 0;
                 // Declared by public/index.php on every web request, like
                 // before: re-declaring it from a task would rewrite the
                 // page's own label and description of it.
                 $this->settingService->setInternal(self::PROMPT_SETTING_KEY, $prompt);
-                $this->storeOutcome(['status' => 'done', 'content' => $content]);
+                $this->storeOutcome(['status' => 'done']);
             });
             // The draft is committed by now: a journal that cannot be
             // written must not turn it into a failure, which would replace
@@ -302,6 +284,43 @@ class RgpdGenerationRunner
             $this->settingService->setInternal(self::RUNNING_SETTING_KEY, '0');
             @set_time_limit($previousLimit);
         }
+    }
+
+    /**
+     * A proposal the runner of before issue #1756 left waiting in its
+     * outcome row becomes the draft — once, and never over a draft that
+     * exists. That runner sanitised it before storing it (IT-07), and
+     * GenerationModeRetirement already cleared anything older, so a `done`
+     * outcome still carrying content can only be such a proposal. Without
+     * this, an installation upgraded with one unread would lose it from
+     * the page, and the next run would overwrite it.
+     */
+    public function adoptPendingDraft(): void
+    {
+        $this->settingService->clearCache();
+        $raw = (string) ($this->settingService->get(self::OUTCOME_SETTING_KEY) ?? '');
+        $outcome = $this->lastOutcome();
+        $content = $outcome['content'] ?? null;
+        if ($outcome['status'] !== 'done' || !is_string($content) || trim($content) === '') {
+            return;
+        }
+
+        $this->settingService->transactionally(function () use ($raw, $content): void {
+            if ($this->drafts->currentToken() === '') {
+                try {
+                    $this->drafts->propose($content, '', null);
+                } catch (\InvalidArgumentException) {
+                    // Nothing left once sanitised: nothing to adopt.
+                }
+            }
+            // The content leaves the outcome either way: it is the draft
+            // now, or a newer draft was there first.
+            $this->settingService->replaceIfUnchanged(
+                self::OUTCOME_SETTING_KEY,
+                $raw,
+                (string) json_encode(['status' => 'done'])
+            );
+        });
     }
 
     /**
