@@ -9,10 +9,11 @@
 // builds its fixture first and imports afterwards — the
 // tests/js/finance-receipts.js pattern.
 //
-// Since the RGPD chantier's IT-07 the page has no modes: one document, the
-// living notice or the unit's text. What is left for JavaScript is the
-// editor's save and the AI draft's background run; « Réinitialiser » and the
-// draft's « Enregistrer » are plain forms.
+// Since the RGPD chantier's IT-07 the page has no modes, and since issue
+// #1756 one document box: the draft when there is one, the text in force
+// otherwise. What is left for JavaScript is the editor's « Enregistrer le
+// brouillon » and the AI draft's background run; « Publier », « Abandonner »
+// and « Réinitialiser » are plain forms.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 function jsonResponse(data) {
@@ -27,15 +28,19 @@ async function settle() {
 }
 
 /**
- * @param {{running?: boolean, ai?: boolean}} [options] `running`: the server
- *        says a run is in flight, rendered as an attribute so the page is
- *        right on its first paint; `ai`: the AI is available
+ * @param {{running?: boolean, ai?: boolean, draftToken?: string}} [options]
+ *        `running`: the server says a run is in flight, rendered as an
+ *        attribute so the page is right on its first paint; `ai`: the AI is
+ *        available; `draftToken`: the token of the draft the box shows, ''
+ *        when it shows the text in force
  */
-function buildDom({ running = false, ai = true } = {}) {
+function buildDom({ running = false, ai = true, draftToken = '' } = {}) {
     document.head.innerHTML = '<meta name="csrf-token" content="tok">';
     document.body.innerHTML = `
-        <button id="edit-content-btn">Modifier</button>
-        <div class="rich-text-field-preview" id="rgpd-current-text" data-key="privacy.policy_text"><p>Texte actuel.</p></div>
+        <section id="rgpd-document" data-draft-token="${draftToken}">
+            <button id="edit-content-btn">Modifier</button>
+            <div class="rich-text-field-preview rich-text" id="rgpd-current-text"><p>Texte actuel.</p></div>
+        </section>
         <div id="ai-prompt-card" data-generation-running="${running ? '1' : '0'}">
             ${ai ? '<textarea id="ai-prompt"></textarea><button id="generate-btn">Proposer un brouillon</button><span id="generate-status"></span>' : '<p>Indisponible</p>'}
         </div>
@@ -46,7 +51,7 @@ function buildDom({ running = false, ai = true } = {}) {
     `;
 }
 
-/** @param {{running?: boolean, ai?: boolean}} [options] */
+/** @param {{running?: boolean, ai?: boolean, draftToken?: string}} [options] */
 async function boot(options) {
     buildDom(options);
     vi.resetModules();
@@ -73,8 +78,9 @@ let reload;
 beforeEach(() => {
     vi.resetModules();
     vi.restoreAllMocks();
-    global.fetch = vi.fn(() => jsonResponse({ success: true, content: '<p>Enregistré.</p>' }));
+    global.fetch = vi.fn(() => jsonResponse({ success: true, content: '<p>Enregistré.</p>', draft_token: 'new' }));
     window.ScoutMagicToast = { show: vi.fn() };
+    window.ScoutMagicConfirm = { ask: vi.fn(() => Promise.resolve(true)) };
     delete window.bootstrap;
     // jsdom cannot navigate: the page's reload is observed instead.
     reload = vi.fn();
@@ -105,9 +111,10 @@ describe('rgpd-config.js: no modes any more', () => {
     });
 });
 
-describe('rgpd-config.js: « Modifier » saves the unit\'s text', () => {
-    async function openEditor() {
-        await boot();
+describe('rgpd-config.js: « Modifier » saves a draft, never the policy', () => {
+    /** @param {{draftToken?: string}} [options] */
+    async function openEditor(options) {
+        await boot(options);
         document.getElementById('edit-content-btn').dispatchEvent(new Event('click'));
     }
 
@@ -117,6 +124,54 @@ describe('rgpd-config.js: « Modifier » saves the unit\'s text', () => {
         expect(document.getElementById('richTextEditorContent').innerHTML).toBe('<p>Texte actuel.</p>');
         expect(document.getElementById('richTextEditorSave').style.display).toBe('none');
         expect(document.getElementById('rgpd-modal-save').style.display).toBe('inline-block');
+    });
+
+    // The label says what the button does: it saves the draft, and
+    // publishing has its own button (issue #1756).
+    it('labels its button « Enregistrer le brouillon »', async () => {
+        await openEditor();
+
+        expect(document.getElementById('rgpd-modal-save').textContent).toBe('Enregistrer le brouillon');
+    });
+
+    // Tables survive the round trip into the editor: they are kept by the
+    // server, so the editor must not flatten them on opening (issue #1756).
+    it('opens the editor on a table without flattening it', async () => {
+        buildDom();
+        document.getElementById('rgpd-current-text').innerHTML
+            = '<table><tbody><tr><th scope="row">Donnée</th><td>Finalité</td></tr></tbody></table>';
+        vi.resetModules();
+        await import('../../public/assets/js/api.js');
+        await import('../../public/assets/js/rich-text-link.js');
+        await import('../../public/assets/js/rgpd-config.js');
+
+        document.getElementById('edit-content-btn').dispatchEvent(new Event('click'));
+
+        const editor = document.getElementById('richTextEditorContent');
+        expect(editor.querySelector('table th[scope="row"]')?.textContent).toBe('Donnée');
+        expect(editor.querySelector('table td')?.textContent).toBe('Finalité');
+    });
+
+    it('sends the token of the draft it replaces, and \'\' when there is none', async () => {
+        await openEditor({ draftToken: 'abc' });
+        document.getElementById('rgpd-modal-save').dispatchEvent(new Event('click'));
+        await settle();
+        expect(bodyOf(0).draft_token).toBe('abc');
+
+        global.fetch.mockClear();
+        await openEditor();
+        document.getElementById('rgpd-modal-save').dispatchEvent(new Event('click'));
+        await settle();
+        expect(bodyOf(0).draft_token).toBe('');
+    });
+
+    it('keeps the token the server answered with', async () => {
+        await openEditor({ draftToken: 'abc' });
+
+        document.getElementById('rgpd-modal-save').dispatchEvent(new Event('click'));
+        await settle();
+
+        expect(document.getElementById('rgpd-document').dataset.draftToken).toBe('new');
     });
 
     it('posts only the content — no mode — and repaints with what the SERVER stored (issue #306)', async () => {
@@ -130,12 +185,16 @@ describe('rgpd-config.js: « Modifier » saves the unit\'s text', () => {
         await settle();
 
         expect(fetchedUrls()).toEqual(['/config/rgpd/save']);
-        expect(bodyOf(0).content).toBe(sent);
+        // Canonical on the way out (issue #844): the stray wrapper and the
+        // styled span go, the text stays.
+        expect(bodyOf(0).content).toContain('Titre');
+        expect(bodyOf(0).content).toContain('Gras');
+        expect(bodyOf(0).content).not.toContain('style=');
         expect(bodyOf(0)).not.toHaveProperty('mode');
         expect(document.getElementById('rgpd-current-text').innerHTML).toBe(stored);
     });
 
-    it('reloads once saved: the page then says the text is the unit\'s', async () => {
+    it('reloads once saved: the page then shows the draft with « Publier » above it', async () => {
         await openEditor();
 
         document.getElementById('rgpd-modal-save').dispatchEvent(new Event('click'));
@@ -144,7 +203,7 @@ describe('rgpd-config.js: « Modifier » saves the unit\'s text', () => {
         expect(reload).toHaveBeenCalledTimes(1);
     });
 
-    it('a refused save leaves the published text and the editor as they were, and says why', async () => {
+    it('a refused save leaves the box and the editor as they were, and says why', async () => {
         global.fetch = vi.fn(() => jsonResponse({ success: false, error: 'Le texte est vide.' }));
         await openEditor();
         document.getElementById('richTextEditorContent').innerHTML = '<p>Mon brouillon.</p>';
@@ -286,6 +345,46 @@ describe('rgpd-config.js: « Proposer un brouillon »', () => {
     // The run outlives the request that asked for it — by minutes — so a
     // reload has to pick the ticker back up rather than show an idle
     // button beside a job in flight.
+    // Over an existing draft, the AI replaces it only once asked (issue
+    // #1756), and the request names the draft it replaces.
+    it('asks before replacing a draft, and names it in the request', async () => {
+        global.fetch = vi.fn((url) => (String(url).includes('/status')
+            ? jsonResponse({ success: true, running: true, status: 'running' })
+            : jsonResponse({ success: true, queued: true })));
+        await boot({ draftToken: 'abc' });
+
+        document.getElementById('generate-btn').click();
+        await settle();
+
+        expect(window.ScoutMagicConfirm.ask).toHaveBeenCalledTimes(1);
+        expect(window.ScoutMagicConfirm.ask.mock.calls[0][0]).toMatchObject({ confirmLabel: 'Remplacer le brouillon' });
+        expect(fetchedUrls()[0]).toBe('/config/rgpd/generate');
+        expect(bodyOf(0)).toMatchObject({ replace_draft_token: 'abc' });
+    });
+
+    it('queues nothing when the replacement is declined', async () => {
+        window.ScoutMagicConfirm.ask = vi.fn(() => Promise.resolve(false));
+        await boot({ draftToken: 'abc' });
+        const btn = /** @type {HTMLButtonElement} */ (document.getElementById('generate-btn'));
+
+        btn.click();
+        await settle();
+
+        expect(fetch).not.toHaveBeenCalled();
+        expect(btn.disabled).toBe(false);
+    });
+
+    it('asks nothing and sends no replacement token without a draft', async () => {
+        global.fetch = vi.fn(() => jsonResponse({ success: false, error: 'Non.' }));
+        await boot();
+
+        document.getElementById('generate-btn').click();
+        await settle();
+
+        expect(window.ScoutMagicConfirm.ask).not.toHaveBeenCalled();
+        expect(bodyOf(0)).not.toHaveProperty('replace_draft_token');
+    });
+
     it('resumes the ticker for a run that was already going when the page loaded', async () => {
         global.fetch = vi.fn(() => jsonResponse({ success: true, running: true, status: 'running' }));
         await boot({ running: true });

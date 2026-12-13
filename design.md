@@ -1199,7 +1199,7 @@ fait à la rédaction :
 - **`discovery: 1`** — le sujet décrit une capacité qu'une personne peut
   ignorer et qui lui fait gagner du temps. C'est la première carte qu'on
   lui montrera. Exemples du corpus : `presences-feuille`, `publipostage`,
-  `camps-encoder`, `mes-paiements`, `envoyer-une-photo`,
+  `camps-encoder`, `mes-paiements`, `reinscription`,
   `attestations-couverture`, `points-attention`.
 - **`discovery: 2`** — le défaut : utile, mais on le trouve en arrivant
   sur la page. **Ne l'écrivez pas.** L'absence de clé vaut 2, et cent
@@ -1346,8 +1346,9 @@ issue was the editors repainting the page with their own copy of what they
 had just sent, while `Core\Security\HtmlSanitizer` had already pruned it
 on the way in: a heading stayed on screen until the next page load, then
 vanished. So `/api/editable-content`, `/api/rich-text-content`,
-`/config/rgpd/save` and `/config/emails/{id}/corps` each return what they
-kept, and the editors paint that.
+`/config/rgpd/save` (which stores the policy's draft, issue #1756) and
+`/config/emails/{id}/corps` each return what they kept, and the editors
+paint that.
 
 **There is deliberately no sanitiser in the browser.** A first cut of that
 fix put one there — an allowlist mirroring the PHP one, so the editor

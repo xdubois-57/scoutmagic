@@ -1,6 +1,7 @@
-// End-to-end: Configuration › RGPD › Politique (chantier RGPD, IT-07) — the
-// living notice, the unit's own text, and « Réinitialiser » back again,
-// with the public page /rgpd following each step.
+// End-to-end: Configuration › RGPD › Politique (chantier RGPD, IT-07, and
+// the single draft of issue #1756) — the living notice, a draft written by
+// hand that the public page does NOT show, its publication, and
+// « Réinitialiser » back again, with /rgpd following each step.
 //
 // WHY THIS SCENARIO EXISTS
 // ----------------------------------------------------------------------------
@@ -8,10 +9,11 @@
 // in force, and the public page shows exactly that. Each half is tested
 // alone — the controller and the service by PHPUnit, rgpd-config.js by
 // Vitest against a stand-in page — but only a browser joins them: the
-// shared rich-text modal with this page's own save button grafted on, the
-// reload that makes the state card say « Texte de l'unité », the
-// confirmation dialog in front of « Réinitialiser », and /rgpd rendering
-// what was saved. The AI half is not here: no scenario calls a provider.
+// shared rich-text modal with this page's own « Enregistrer le brouillon »
+// grafted on, the reload that shows the draft with « Publier » above it,
+// the confirmation dialogs in front of « Publier » and « Réinitialiser »,
+// and /rgpd rendering what was published — a table included — and nothing
+// before. The AI half is not here: no scenario calls a provider.
 //
 // ORDERING
 // ----------------------------------------------------------------------------
@@ -31,13 +33,19 @@ import { waitForServerResponse } from '../support/response.js';
 const UNIT_TEXT = `Texte de l'unité écrit à la main ${Date.now()}`;
 
 /**
- * Back to the living notice if a unit text is in force — idempotent, so a
- * run that failed halfway cannot leave the next spec reading our text.
+ * Back to the living notice if a unit text is in force, and no draft left
+ * waiting — idempotent, so a run that failed halfway cannot leave the next
+ * spec reading our text.
  *
  * @param {import('@playwright/test').Page} page
  */
 async function resetToNotice(page) {
     await page.goto('/config/rgpd', { waitUntil: 'load' });
+    const discard = page.locator('#discard-draft-btn');
+    if (await discard.count() > 0) {
+        await discard.click();
+        await expect(page.locator('#discard-draft-btn')).toHaveCount(0);
+    }
     const reset = page.locator('#reset-btn');
     if (await reset.count() > 0) {
         await reset.click();
@@ -45,7 +53,7 @@ async function resetToNotice(page) {
     }
 }
 
-test('the policy page shows the one document in force, a saved text becomes the unit\'s, and « Réinitialiser » brings the notice back', async ({ page }) => {
+test('a text saved from the editor is a draft until « Publier », and « Réinitialiser » brings the notice back', async ({ page }) => {
     /** @type {string[]} */
     const pageErrors = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
@@ -71,27 +79,45 @@ test('the policy page shows the one document in force, a saved text becomes the 
         await expect(state).toContainText('Notice remplie par le site');
         await expect(page.locator('#reset-btn')).toHaveCount(0);
 
-        // « Modifier »: the shared editor, saved through this page's route.
+        // « Modifier »: the shared editor, saved as a DRAFT through this
+        // page's route — a table in it, which the rich text now keeps.
         const dialog = await openModal(page, 'richTextEditorModal', () =>
             page.locator('#edit-content-btn').click());
         await dialog.locator('#richTextEditorContent').evaluate((surface, text) => {
-            surface.innerHTML = '<p>' + text + '</p>';
+            surface.innerHTML = '<p>' + text + '</p>'
+                + '<table><tbody><tr><th scope="row">Donnée</th><td>Finalité</td></tr></tbody></table>';
         }, UNIT_TEXT);
         const saved = waitForServerResponse(page, (response) =>
             response.url().endsWith('/config/rgpd/save') && response.request().method() === 'POST');
         const reloaded = page.waitForEvent('load');
-        await dialog.getByRole('button', { name: 'Enregistrer', exact: true }).filter({ visible: true }).click();
+        await dialog.getByRole('button', { name: 'Enregistrer le brouillon', exact: true }).click();
         // The status, not the body: the page reloads on success, and a body
         // is gone with the document that fetched it.
         expect((await saved).status()).toBe(200);
         await reloaded;
 
-        await expect(state).toContainText('Texte de l\'unité');
+        // A draft: shown in the box, with « Publier » above it — and the
+        // notice still in force.
+        await expect(page.locator('#rgpd-document-status')).toContainText('Brouillon non publié');
         await expect(page.locator('#rgpd-current-text')).toContainText(UNIT_TEXT);
+        await expect(page.locator('#rgpd-current-text table td')).toHaveText('Finalité');
+        await expect(state).toContainText('Notice remplie par le site');
 
-        // The public page shows what was saved.
+        // Nothing public before « Publier ».
+        await page.goto('/rgpd', { waitUntil: 'load' });
+        await expect(page.locator('#main-content')).not.toContainText(UNIT_TEXT);
+
+        // « Publier », through its confirmation dialog.
+        await page.goto('/config/rgpd', { waitUntil: 'load' });
+        await page.locator('#publish-draft-btn').click();
+        await expect(state).toContainText('Texte de l\'unité');
+        await expect(page.locator('#rgpd-document-status')).toContainText('Texte publié');
+        await expect(page.locator('#publish-draft-btn')).toHaveCount(0);
+
+        // The public page shows what was published, the table kept.
         await page.goto('/rgpd', { waitUntil: 'load' });
         await expect(page.locator('#main-content')).toContainText(UNIT_TEXT);
+        await expect(page.locator('#main-content table th[scope="row"]')).toHaveText('Donnée');
 
         // « Réinitialiser », through the confirmation dialog.
         await resetToNotice(page);

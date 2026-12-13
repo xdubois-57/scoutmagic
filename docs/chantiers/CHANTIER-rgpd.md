@@ -1051,6 +1051,19 @@ brouillon (`RgpdDraftChangedException`) est présenté comme un brouillon chang�
   `rgpd_policy_reviewed`, `rgpd_draft_discarded`, `rgpd_content_generated` (`prompt_length`, `words`,
   `over_ceiling`) ; `privacy_policy_version_created` inchangé.
 
+**Évolution après IT-07 (issue #1756).** Le brouillon de l'IA et la modification à la main sont
+devenus **un seul brouillon** (`Core\Privacy\PrivacyPolicyDraftService`, réglage
+`privacy_policy_draft`, origine `edit`, `ai` ou `ai_edited`) : « Enregistrer le brouillon » dans
+l'éditeur n'écrit plus la politique, « Publier » (`POST /config/rgpd/draft/publish`) la remplace
+après confirmation, « Abandonner » le supprime. L'IA écrit ce même brouillon ; par-dessus un brouillon
+existant, elle demande une confirmation explicite et n'écrase jamais un brouillon modifié pendant sa
+rédaction. La version archivée garde l'origine `ai` pour un brouillon de l'IA publié sans
+retouche, `edit` sinon. « Réinitialiser » reste une publication immédiate de la notice, et ne touche
+pas au brouillon. Les tableaux sont conservés par `HtmlSanitizer` (attributs `scope`, `colspan`,
+`rowspan` seulement) et défilent horizontalement sur un téléphone. Ce qui précède décrit IT-07 tel
+qu'il a été livré ; le journal gagne `rgpd_draft_saved` (`origin`), et `rgpd_content_updated` porte
+aussi `draft_origin`.
+
 ### À faire
 
 - Rail `partials/page_picker.html.twig`, comme `modules/finance/views/_nav.html.twig`. Une sous-page

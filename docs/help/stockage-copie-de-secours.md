@@ -13,8 +13,8 @@ related: stockage, stockage-apres-un-sinistre, sauvegardes
 
 Les archives de sauvegarde ne reprennent le contenu d'aucun emplacement
 de stockage. Ce qui protège un emplacement, c'est **un autre
-emplacement** : vous en désignez un, et le site y recopie chaque nuit ce
-qui manque.
+emplacement** : vous en désignez un, et le site y recopie ce qui manque,
+à la cadence que vous choisissez.
 
 Cela se déclare sur la page de l'emplacement à protéger : dans
 Configuration › Stockage › Emplacements, « Modifier », puis « Copie de

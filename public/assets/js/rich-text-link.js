@@ -382,6 +382,11 @@
         'table', 'caption', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th'
     ]);
 
+    // The parts of a stored table that hold rows (issue #1756).
+    var TABLE_SECTIONS = new Set(['thead', 'tbody', 'tfoot']);
+    // The scopes a header cell may keep — HtmlSanitizer's HEADER_SCOPES.
+    var HEADER_SCOPES = new Set(['row', 'col', 'rowgroup', 'colgroup']);
+
     // Six heading levels outside, two buttons inside.
     var HEADINGS = { h1: 'h2', h2: 'h2', h3: 'h3', h4: 'h3', h5: 'h3', h6: 'h3' };
 
@@ -1050,6 +1055,8 @@
                 preformatted = false;
             } else if (stored && tag === 'blockquote' && item === null) {
                 quotation(element, inner);
+            } else if (stored && tag === 'table' && item === null) {
+                table(element, inner);
             } else if (TRANSPARENT_BLOCKS.has(tag)) {
                 boundary();
                 walk(element, inner);
@@ -1080,6 +1087,141 @@
             if (!quote.hasChildNodes()) {
                 quote.remove();
             }
+        }
+
+        /**
+         * A stored <table>, kept as one (issue #1756): its rows, its header
+         * and data cells, its caption — what HtmlSanitizer keeps, and
+         * nothing else. The RGPD policy lists its purposes and retention
+         * in tables; flattened, « Finalité », « Données » and « Base
+         * légale » ran together on one line the moment the editor opened.
+         * A cell holds inline text, line breaks and lists, the way a list
+         * item does. A table inside a cell, or one pasted from elsewhere
+         * (not `stored`), is still read as its text.
+         *
+         * @param {Element} source
+         * @param {Format} format
+         * @returns {void}
+         */
+        function table(source, format) {
+            flush();
+            var element = doc.createElement('table');
+            blockParent.appendChild(element);
+
+            for (var child = source.firstChild; child !== null; child = child.nextSibling) {
+                if (child.nodeType !== 1) {
+                    continue;
+                }
+                var part = /** @type {Element} */ (child);
+                if (part.localName === 'caption') {
+                    tableCell(part, 'caption', format, element);
+                } else if (TABLE_SECTIONS.has(part.localName)) {
+                    var section = doc.createElement(part.localName);
+                    element.appendChild(section);
+                    tableRows(part, format, section);
+                } else if (part.localName === 'tr') {
+                    // A row straight under the table: what a parser makes
+                    // of it is a <tbody>, so the stored form says so.
+                    var body = element.lastElementChild?.localName === 'tbody'
+                        ? /** @type {HTMLElement} */ (element.lastElementChild)
+                        : element.appendChild(doc.createElement('tbody'));
+                    tableRow(part, format, body);
+                }
+            }
+
+            wordList = null;
+            if (element.querySelector('td, th') === null) {
+                dissolveTableWithoutCells(element);
+            }
+        }
+
+        /**
+         * A table left without a cell is no table — but a caption's text
+         * is still text the server kept, and an untouched save must not
+         * lose it: it becomes the paragraph it reads as.
+         *
+         * @param {HTMLElement} element
+         * @returns {void}
+         */
+        function dissolveTableWithoutCells(element) {
+            var caption = element.querySelector('caption');
+            if (caption === null || caption.textContent.trim() === '') {
+                element.remove();
+                return;
+            }
+            var paragraph = doc.createElement('p');
+            while (caption.firstChild !== null) {
+                paragraph.appendChild(caption.firstChild);
+            }
+            element.replaceWith(paragraph);
+        }
+
+        /**
+         * @param {Element} source a <thead>, <tbody> or <tfoot>
+         * @param {Format} format
+         * @param {HTMLElement} section
+         * @returns {void}
+         */
+        function tableRows(source, format, section) {
+            for (var child = source.firstChild; child !== null; child = child.nextSibling) {
+                if (child.nodeType === 1 && /** @type {Element} */ (child).localName === 'tr') {
+                    tableRow(/** @type {Element} */ (child), format, section);
+                }
+            }
+        }
+
+        /**
+         * @param {Element} source a <tr>
+         * @param {Format} format
+         * @param {HTMLElement} section
+         * @returns {void}
+         */
+        function tableRow(source, format, section) {
+            var row = doc.createElement('tr');
+            section.appendChild(row);
+            for (var child = source.firstChild; child !== null; child = child.nextSibling) {
+                var name = child.nodeType === 1 ? /** @type {Element} */ (child).localName : '';
+                if (name === 'td' || name === 'th') {
+                    tableCell(/** @type {Element} */ (child), name, format, row);
+                }
+            }
+        }
+
+        /**
+         * One cell (or the caption): filled the way a list item is — inline
+         * content, a line break between what were blocks — and kept even
+         * when empty, since an empty cell still holds its column. Only the
+         * attributes the server keeps, with the values it keeps.
+         *
+         * @param {Element} source
+         * @param {string} tag td, th or caption
+         * @param {Format} format
+         * @param {HTMLElement} parent
+         * @returns {void}
+         */
+        function tableCell(source, tag, format, parent) {
+            var cell = doc.createElement(tag);
+            ['colspan', 'rowspan'].forEach(function (name) {
+                var span = source.getAttribute(name);
+                if (tag !== 'caption' && span !== null && /^[1-9]\d?$/.test(span) && Number(span) <= 50) {
+                    cell.setAttribute(name, span);
+                }
+            });
+            var scope = source.getAttribute('scope')?.trim().toLowerCase() ?? null;
+            if (tag === 'th' && scope !== null && HEADER_SCOPES.has(scope)) {
+                cell.setAttribute('scope', scope);
+            }
+            parent.appendChild(cell);
+
+            var saved = { item: item, segments: segments, kind: kind };
+            item = cell;
+            segments = [];
+            kind = 'p';
+            walk(source, format);
+            flush();
+            item = saved.item;
+            segments = saved.segments;
+            kind = saved.kind;
         }
 
         /**

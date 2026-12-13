@@ -6546,7 +6546,7 @@ $router->addRoute('POST', '/config/rgpd/generate', RgpdConfigController::class, 
 $router->addRoute('GET', '/config/rgpd/generate/status', RgpdConfigController::class, 'generateStatus', 'superadmin');
 $router->addRoute('POST', '/config/rgpd/reset', RgpdConfigController::class, 'reset', 'superadmin');
 $router->addRoute('POST', '/config/rgpd/review', RgpdConfigController::class, 'review', 'superadmin');
-$router->addRoute('POST', '/config/rgpd/draft/save', RgpdConfigController::class, 'saveDraft', 'superadmin');
+$router->addRoute('POST', '/config/rgpd/draft/publish', RgpdConfigController::class, 'publishDraft', 'superadmin');
 $router->addRoute('POST', '/config/rgpd/draft/discard', RgpdConfigController::class, 'discardDraft', 'superadmin');
 $router->addRoute('POST', '/config/rgpd/dpo', RgpdConfigController::class, 'saveDpo', 'superadmin');
 // The retention purge's preview and confirmation (RGPD chantier, IT-04).
@@ -15069,6 +15069,9 @@ $frontController->registerController(
 // long, and the provider timeout is what an administrator used to see
 // (Core\View\RgpdGenerationRunner). This runner is the PAGE's half: it
 // queues a run and reports on it, and never generates anything itself.
+// The one draft of the policy (issue #1756): the editor and the AI both
+// write it, and only « Publier » makes it public.
+$privacyPolicyDraftService = new \Core\Privacy\PrivacyPolicyDraftService($settingService);
 $rgpdGenerationRunner = new \Core\View\RgpdGenerationRunner(
     // Already built, hooks attached — the page's own. The handler that
     // does the work builds its own equivalent in
@@ -15077,7 +15080,8 @@ $rgpdGenerationRunner = new \Core\View\RgpdGenerationRunner(
     static fn (): \Core\View\RgpdContentService => $rgpdContentService,
     $settingService,
     $schedulerService,
-    $journalService
+    $journalService,
+    $privacyPolicyDraftService
 );
 $frontController->registerController(
     \Core\Http\Controller\PrivacyRetentionController::class,
@@ -15158,6 +15162,7 @@ $frontController->registerController(
         $moduleManager,
         $journalService,
         $privacyPolicyService,
+        $privacyPolicyDraftService,
         $rgpdGenerationRunner
     )
 );

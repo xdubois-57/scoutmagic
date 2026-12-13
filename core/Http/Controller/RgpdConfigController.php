@@ -14,7 +14,7 @@ use Core\Http\Request;
 use Core\Http\Response;
 use Core\Journal\JournalService;
 use Core\Module\ModuleManager;
-use Core\Privacy\Policy\PrivacyPolicyVersion;
+use Core\Privacy\PrivacyPolicyDraftService;
 use Core\Privacy\PrivacyPolicyService;
 use Core\Security\AuthSession;
 use Core\View\RgpdContentService;
@@ -28,9 +28,17 @@ use Twig\Environment;
  * Since IT-07 it is a set of sub-pages joined by one rail
  * (`config/_rgpd_nav.html.twig` → `partials/page_picker.html.twig`); this
  * controller is « Politique »: the one document in force — the living
- * notice, or the unit's own text once it wrote one —, « Modifier »,
- * « Réinitialiser », the AI draft shown beside the text, and the delegate.
- * There are no modes any more.
+ * notice, or the unit's own text once it wrote one —, « Réinitialiser »,
+ * the delegate, and the one draft (issue #1756).
+ *
+ * **Nothing is public before « Publier ».** « Modifier » → « Enregistrer »
+ * and « Proposer un brouillon » both write the same draft
+ * (Core\Privacy\PrivacyPolicyDraftService); « Publier » makes exactly the
+ * draft the page showed public and consumes it in the same transaction;
+ * « Abandonner » drops it. Each of the three names the draft by its token,
+ * checked here against the server's own copy, never taken from the form's.
+ * « Réinitialiser » stays what it was — an explicit, confirmed return to
+ * the living notice — and leaves a draft in progress where it is.
  */
 class RgpdConfigController extends AbstractController
 {
@@ -52,6 +60,8 @@ class RgpdConfigController extends AbstractController
          * writer of the unit's text (IT-07).
          */
         private PrivacyPolicyService $privacyPolicy,
+        /** The one draft: written by « Modifier » and the AI, published by « Publier ». */
+        private PrivacyPolicyDraftService $drafts,
         /**
          * Where the generation actually happens — a scheduled task, not
          * this request. Null on an installation with no scheduler wired,
@@ -77,7 +87,10 @@ class RgpdConfigController extends AbstractController
         // CAPABLE tier this document is generated on) used to still show the
         // "Générer" button, and only fail after the click.
         $llmAvailable = $this->rgpdContentService->isAvailable();
-        $draft = $this->generationRunner?->draft();
+        // A proposal left by the runner of before issue #1756 is shown as
+        // the draft it is, not lost with the upgrade.
+        $this->generationRunner?->adoptPendingDraft();
+        $draft = $this->drafts->current();
 
         return $this->render('config/rgpd.html.twig', [
             'current_content' => $policy['html'],
@@ -102,9 +115,12 @@ class RgpdConfigController extends AbstractController
     }
 
     /**
-     * POST /config/rgpd/save — the unit's text, written by hand in the
-     * editor. It becomes the text in force at once, and stops being the
-     * living notice.
+     * POST /config/rgpd/save — « Enregistrer » in the editor: the draft, and
+     * only the draft (issue #1756). Opened on the text in force it starts
+     * one; opened on a draft — the AI's included — it replaces that very
+     * draft, named by the token the page was given. Nothing is published:
+     * /rgpd, its versions and the sign-in acknowledgement go on reading the
+     * text in force until « Publier ».
      *
      * @param array<string, string> $params
      */
@@ -125,32 +141,41 @@ class RgpdConfigController extends AbstractController
         }
 
         try {
-            $stored = $this->privacyPolicy->saveUnitText(
+            $stored = $this->drafts->save(
                 (string) ($data['content'] ?? ''),
-                PrivacyPolicyVersion::ORIGIN_EDIT,
+                is_string($data['draft_token'] ?? null) ? $data['draft_token'] : '',
                 $userId
             );
         } catch (\InvalidArgumentException) {
             return $this->json([
                 'success' => false,
-                'error' => 'Le texte est vide. Pour revenir à la notice remplie par le site, '
-                    . 'utilisez « Réinitialiser ».',
+                'error' => 'Le texte est vide : rien n\'a été enregistré. Pour revenir à la notice remplie par le '
+                    . 'site, utilisez « Réinitialiser ».',
             ], 400);
+        } catch (RgpdDraftChangedException) {
+            // The editor keeps what was typed: the page says what to do,
+            // and nothing newer is overwritten.
+            return $this->json([
+                'success' => false,
+                'error' => 'Le brouillon a changé depuis l\'ouverture de l\'éditeur (autre onglet, autre '
+                    . 'personne ou proposition de l\'IA) : rien n\'a été enregistré. Copiez votre texte, '
+                    . 'rechargez la page et relisez le brouillon affiché.',
+            ], 409);
         }
 
         $this->journalService->log(
             'core',
-            'rgpd_content_updated',
+            'rgpd_draft_saved',
             'info',
-            'Politique de protection des données enregistrée (texte de l\'unité)',
-            ['origin' => PrivacyPolicyVersion::ORIGIN_EDIT],
+            'Brouillon de politique de protection des données enregistré (non publié)',
+            ['origin' => $stored['origin']],
             $userId
         );
 
         // `content` is what was STORED, which the sanitizer may have
-        // pruned; the page repaints its preview with it. See
+        // pruned; `draft_token` names it for the next save. See
         // Core\View\EditableContentService::set() and issue #306.
-        return $this->json(['success' => true, 'content' => $stored]);
+        return $this->json(['success' => true, 'content' => $stored['content'], 'draft_token' => $stored['token']]);
     }
 
     /**
@@ -233,46 +258,48 @@ class RgpdConfigController extends AbstractController
     }
 
     /**
-     * POST /config/rgpd/draft/save — « Enregistrer » under the AI draft. The
-     * draft the page showed — named by its token, read from the server and
-     * never from the form — becomes the unit's text, archived with the
-     * origin `ai`, and is consumed in the same transaction: a newer draft
-     * cannot be published in its place, nor the same one twice.
+     * POST /config/rgpd/draft/publish — « Publier »: the draft the page
+     * showed — named by its token, read from the server and never from the
+     * form — becomes the unit's text, archived with its origin (`ai` for an
+     * AI draft nobody corrected, `edit` otherwise), and is consumed in the
+     * same transaction: a newer draft cannot be published in its place, nor
+     * the same one twice, and a failure leaves both the text in force and
+     * the draft as they were.
      *
      * @param array<string, string> $params
      */
-    public function saveDraft(Request $request, array $params): Response
+    public function publishDraft(Request $request, array $params): Response
     {
         if (($guard = $this->guardCsrf($request, self::PAGE)) !== null) {
             return $guard;
         }
         $userId = AuthSession::getUserAccountId();
-        $runner = $this->generationRunner;
-        $draft = $runner?->draft();
+        $draft = $this->drafts->current();
         $token = (string) $request->getBody('draft_token', '');
-        if ($userId === null || $runner === null || $draft === null || !hash_equals($draft['token'], $token)) {
+        if ($userId === null || $draft === null || !hash_equals($draft['token'], $token)) {
             FlashMessage::set(
                 'error',
-                'Ce brouillon n\'est plus celui proposé : rien n\'a été publié. Relisez le brouillon affiché.'
+                'Ce brouillon n\'est plus celui affiché : rien n\'a été publié. Relisez le brouillon affiché.'
             );
 
             return $this->redirect(self::PAGE);
         }
 
+        $origin = PrivacyPolicyDraftService::versionOrigin($draft['origin']);
         try {
             $this->privacyPolicy->saveUnitText(
                 $draft['content'],
-                PrivacyPolicyVersion::ORIGIN_AI,
+                $origin,
                 $userId,
-                static function () use ($runner, $token): void {
-                    if (!$runner->consumeDraft($token)) {
-                        throw new RgpdDraftChangedException('The AI draft changed while it was being saved.');
+                function () use ($token): void {
+                    if (!$this->drafts->consume($token)) {
+                        throw new RgpdDraftChangedException('The draft changed while it was being published.');
                     }
                 }
             );
         } catch (\InvalidArgumentException | RgpdDraftChangedException) {
             // Only these two: the draft is gone or empty. A database
-            // failure is no « changed meanwhile » and surfaces as in save().
+            // failure is no « changed meanwhile » and reaches the caller.
             FlashMessage::set(
                 'error',
                 'Ce brouillon n\'a pas pu être publié : il a changé entre-temps, ou il est vide. '
@@ -286,21 +313,22 @@ class RgpdConfigController extends AbstractController
             'core',
             'rgpd_content_updated',
             'info',
-            'Politique de protection des données enregistrée (brouillon proposé par l\'IA)',
-            ['origin' => PrivacyPolicyVersion::ORIGIN_AI],
+            'Politique de protection des données publiée (brouillon relu)',
+            ['origin' => $origin, 'draft_origin' => $draft['origin']],
             $userId
         );
         FlashMessage::set(
             'success',
-            'Brouillon enregistré : il est désormais la politique publiée, et le texte de l\'unité.'
+            'Brouillon publié : il est désormais la politique de protection des données de l\'unité.'
         );
 
         return $this->redirect(self::PAGE);
     }
 
     /**
-     * POST /config/rgpd/draft/discard — « Abandonner le brouillon »: nothing
-     * is published, the draft leaves the page.
+     * POST /config/rgpd/draft/discard — « Abandonner »: nothing is
+     * published, the draft named by its token leaves the page — and only
+     * that one: a draft changed since the page was shown stays.
      *
      * @param array<string, string> $params
      */
@@ -310,16 +338,21 @@ class RgpdConfigController extends AbstractController
             return $guard;
         }
 
-        if ($this->generationRunner?->consumeDraft((string) $request->getBody('draft_token', '')) === true) {
+        if ($this->drafts->consume((string) $request->getBody('draft_token', ''))) {
             $this->journalService->log(
                 'core',
                 'rgpd_draft_discarded',
                 'info',
-                'Brouillon de politique RGPD proposé par l\'IA abandonné',
+                'Brouillon de politique RGPD abandonné',
                 [],
                 AuthSession::getUserAccountId()
             );
             FlashMessage::set('success', 'Brouillon abandonné. La politique publiée n\'a pas changé.');
+        } else {
+            FlashMessage::set(
+                'error',
+                'Ce brouillon n\'est plus celui affiché : rien n\'a été abandonné. Relisez le brouillon affiché.'
+            );
         }
 
         return $this->redirect(self::PAGE);
@@ -369,8 +402,14 @@ class RgpdConfigController extends AbstractController
 
     /**
      * POST /config/rgpd/generate — **queue** the generation of a draft; the
-     * page polls generateStatus() for the outcome, and shows the draft
-     * beside the text in force. Nothing is published here.
+     * page polls generateStatus() for the outcome, and shows the draft in
+     * the document's box. Nothing is published here.
+     *
+     * A draft already there is replaced only when the request says so by
+     * naming it (`replace_draft_token`, after the page asked): never
+     * silently, and never a draft changed since the question was asked.
+     * The run itself replaces that draft or nothing
+     * (Core\View\RgpdGenerationRunner).
      *
      * It used to generate inside this request, and the request is where
      * it broke: the system prompt then carried the whole 135 KB reference
@@ -421,7 +460,18 @@ class RgpdConfigController extends AbstractController
             ], 503);
         }
 
-        if (!$this->generationRunner->scheduleBackgroundRun($prompt, $userId)) {
+        $currentDraft = $this->drafts->currentToken();
+        $replacing = is_string($data['replace_draft_token'] ?? null) ? $data['replace_draft_token'] : '';
+        if ($currentDraft !== '' && !hash_equals($currentDraft, $replacing)) {
+            return $this->json([
+                'success' => false,
+                'error' => 'Un brouillon non publié existe déjà, ou il a changé : rien n\'a été demandé. Rechargez '
+                    . 'la page, et confirmez son remplacement si vous voulez une nouvelle proposition.',
+                'draft_exists' => true,
+            ], 409);
+        }
+
+        if (!$this->generationRunner->scheduleBackgroundRun($prompt, $userId, $currentDraft)) {
             return $this->json([
                 'success' => false,
                 'error' => 'Une génération est déjà en cours. Attendez qu\'elle se termine.',
