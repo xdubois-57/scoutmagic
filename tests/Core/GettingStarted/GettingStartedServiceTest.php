@@ -48,6 +48,8 @@ final class GettingStartedServiceTest extends TestCase
     /** @var list<MemberProfile> */
     private array $linked = [];
     private ?int $temporaryMemberYearId = null;
+    /** @var list<int> member_year ids whose current address is no longer the visitor's */
+    private array $formerAddressOf = [];
     private ?string $calendarUrl = '/calendar#calendar-subscribe';
 
     protected function setUp(): void
@@ -65,6 +67,11 @@ final class GettingStartedServiceTest extends TestCase
         $members = $this->createStub(MemberService::class);
         $members->method('getLinkedMembers')->willReturnCallback(
             fn (string $email, int $year): array => $email === self::EMAIL && $year === self::YEAR ? $this->linked : []
+        );
+        $members->method('canAccess')->willReturnCallback(
+            fn (string $email, int $memberYearId, string $role): bool => $email === self::EMAIL
+                && $role === 'identified'
+                && !in_array($memberYearId, $this->formerAddressOf, true)
         );
 
         $hooks = new HookRegistry();
@@ -243,6 +250,16 @@ final class GettingStartedServiceTest extends TestCase
     {
         $this->linked = [$this->member(11, 'Léa'), $this->member(30, 'Provisoire')];
         $this->temporaryMemberYearId = 30;
+
+        $this->assertSame([['member_year_id' => 11, 'first_name' => 'Léa']], $this->card()?->familyMembers);
+    }
+
+    public function testAMemberLinkedOnlyThroughAFormerAddressIsLeftOut(): void
+    {
+        // The member page renders its « Adresses email » card on the same
+        // test (`is_self`): a link to a page without it would lead nowhere.
+        $this->linked = [$this->member(11, 'Léa'), $this->member(12, 'Tom')];
+        $this->formerAddressOf = [12];
 
         $this->assertSame([['member_year_id' => 11, 'first_name' => 'Léa']], $this->card()?->familyMembers);
     }

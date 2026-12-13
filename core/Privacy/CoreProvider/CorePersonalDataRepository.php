@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Privacy\CoreProvider;
 
+use Core\GettingStarted\GettingStartedStep;
 use Core\Member\MemberNoteRepository;
 use Core\Photo\PersonPhotoOwnershipChecker;
 use Core\Security\DecryptionException;
@@ -772,12 +773,25 @@ class CorePersonalDataRepository
         $rows = $this->select(
             'SELECT a.id, a.email_encrypted, a.first_name_encrypted, a.last_name_encrypted, a.password_hash,
                     a.is_active, a.created_at, a.last_login_at,
+                    a.push_invitation_dismissed_at, a.passkey_invitation_dismissed_at, a.getting_started_hidden_at,
                     (SELECT COUNT(*) FROM webauthn_credentials w WHERE w.user_account_id = a.id) AS passkeys,
                     (SELECT COUNT(*) FROM device_credentials d WHERE d.user_account_id = a.id) AS devices,
                     (SELECT COUNT(*) FROM push_subscriptions p WHERE p.user_account_id = a.id) AS push_subscriptions
              FROM user_accounts a WHERE a.id IN (%s) ORDER BY a.id',
             $accountIds
         );
+
+        $settledSteps = [];
+        foreach (
+            $this->select(
+                'SELECT user_account_id, step FROM getting_started_settled_steps
+                 WHERE user_account_id IN (%s) ORDER BY step',
+                $accountIds
+            ) as $settled
+        ) {
+            $settledSteps[(int) $settled['user_account_id']][] =
+                GettingStartedStep::tryFrom((string) $settled['step'])?->label() ?? (string) $settled['step'];
+        }
 
         return array_map(fn(array $row): array => [
             'email' => $this->decrypt($row['email_encrypted'], 'user_accounts.email'),
@@ -790,6 +804,12 @@ class CorePersonalDataRepository
             'passkeys' => (int) $row['passkeys'],
             'devices' => (int) $row['devices'],
             'push_subscriptions' => (int) $row['push_subscriptions'],
+            'push_invitation_dismissed_at' => $row['push_invitation_dismissed_at'] ?? null,
+            'passkey_invitation_dismissed_at' => $row['passkey_invitation_dismissed_at'] ?? null,
+            'getting_started_hidden_at' => $row['getting_started_hidden_at'] ?? null,
+            'getting_started_settled_steps' => isset($settledSteps[(int) $row['id']])
+                ? implode(', ', $settledSteps[(int) $row['id']])
+                : null,
         ], $rows);
     }
 

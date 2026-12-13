@@ -23,4 +23,13 @@ enum GettingStartedStep: string
 {
     case Calendar = 'calendar';
     case FamilyEmail = 'family_email';
+
+    /** The line's own wording on the card, for the account's data export. */
+    public function label(): string
+    {
+        return match ($this) {
+            self::Calendar => 'Abonner mon calendrier',
+            self::FamilyEmail => 'Ajouter une adresse e-mail familiale',
+        };
+    }
 }

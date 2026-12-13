@@ -148,7 +148,13 @@ class GettingStartedService
             ],
             array_filter(
                 $this->members->getLinkedMembers($email, $scoutYearId),
-                static fn (MemberProfile $member): bool => $member->memberYearId !== $temporaryMemberYearId
+                // The same test as the member page's own `is_self`
+                // (MemberController::show()), which is what renders the
+                // « Adresses email » card the link opens: a member linked
+                // through a past year's Desk address is not one this
+                // account manages addresses for any more.
+                fn (MemberProfile $member): bool => $member->memberYearId !== $temporaryMemberYearId
+                    && $this->members->canAccess($email, $member->memberYearId, 'identified')
             )
         ));
     }

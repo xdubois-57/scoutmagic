@@ -103,6 +103,8 @@ final class CoreProcessingDeclarations implements ProcessingDeclarationProvider
                     'Mot de passe (sous forme protégée) ou clé d\'accès',
                     'Photo et signature, si vous en enregistrez',
                     'Préférences de notification',
+                    'Choix d\'affichage : propositions de clé et de notifications refusées, carte « Bien démarrer » '
+                        . 'masquée et ses étapes marquées',
                 ],
                 'Desk pour l\'adresse ; vous-même pour le reste',
                 ['Le Staff d\'unité'],

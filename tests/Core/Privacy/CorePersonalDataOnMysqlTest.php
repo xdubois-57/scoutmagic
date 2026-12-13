@@ -399,6 +399,37 @@ final class CorePersonalDataOnMysqlTest extends TestCase
         $this->assertStringNotContainsString('PNG-BYTES', json_encode($export->blocks, JSON_THROW_ON_ERROR));
     }
 
+    public function testTheAccountExportCarriesItsWelcomeAndGettingStartedChoices(): void
+    {
+        $account = $this->account('parent@example.org');
+        $other = $this->account('autre@example.org');
+        $this->pdo->prepare(
+            "UPDATE user_accounts SET push_invitation_dismissed_at = '2026-11-03 08:00:00',
+                    passkey_invitation_dismissed_at = '2026-11-03 08:01:00',
+                    getting_started_hidden_at = '2026-11-04 09:00:00' WHERE id = ?"
+        )->execute([$account]);
+        $settle = $this->pdo->prepare('INSERT INTO getting_started_settled_steps (user_account_id, step) VALUES (?, ?)');
+        $settle->execute([$account, 'family_email']);
+        $settle->execute([$account, 'calendar']);
+        $settle->execute([$other, 'calendar']);
+
+        $export = $this->provider()->export(new PrivacySubject([], [$account], ['parent@example.org']));
+        $record = [];
+        foreach ($export->blocks as $block) {
+            if ($block->title === 'Compte d\'accès') {
+                $record = $block->records[0];
+            }
+        }
+
+        $this->assertSame('2026-11-03 08:00:00', $record['Notifications refusées dans la fenêtre de bienvenue le']);
+        $this->assertSame('2026-11-03 08:01:00', $record['Clé numérique refusée dans la fenêtre de bienvenue le']);
+        $this->assertSame('2026-11-04 09:00:00', $record['Carte « Bien démarrer » masquée le']);
+        $this->assertSame(
+            'Abonner mon calendrier, Ajouter une adresse e-mail familiale',
+            $record['Étapes « Bien démarrer » marquées']
+        );
+    }
+
     public function testAReplacedMemberPhotoIsHandedOverAndErasedWithTheMember(): void
     {
         $member = $this->member('DESK-1', 'Dupont', 'Léa', '2014-03-02', null);

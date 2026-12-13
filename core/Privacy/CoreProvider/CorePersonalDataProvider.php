@@ -213,6 +213,10 @@ final class CorePersonalDataProvider implements PersonalDataProvider
                 'Clés d\'accès enregistrées' => $row['passkeys'],
                 'Appareils enregistrés' => $row['devices'],
                 'Abonnements aux notifications' => $row['push_subscriptions'],
+                'Notifications refusées dans la fenêtre de bienvenue le' => $row['push_invitation_dismissed_at'],
+                'Clé numérique refusée dans la fenêtre de bienvenue le' => $row['passkey_invitation_dismissed_at'],
+                'Carte « Bien démarrer » masquée le' => $row['getting_started_hidden_at'],
+                'Étapes « Bien démarrer » marquées' => $row['getting_started_settled_steps'],
             ], $this->repository->accounts($accounts))),
             new PersonalDataBlock(
                 'Préférences de notification',

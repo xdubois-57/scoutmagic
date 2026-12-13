@@ -51,6 +51,7 @@ describe('getting-started.js — « Bien démarrer dans votre unité »', () => 
     beforeEach(async () => {
         vi.resetModules();
         renderCard();
+        delete window.ScoutMagicWelcome;
 
         global.Notification = { permission: 'default', requestPermission: vi.fn() };
         global.PushManager = function () {};
@@ -193,6 +194,43 @@ describe('getting-started.js — « Bien démarrer dans votre unité »', () => 
             window.dispatchEvent(new Event('appinstalled'));
 
             expect(line('install')).toBeNull();
+        });
+    });
+
+    describe('next to the welcome dialog', () => {
+        /** The dialog as welcome-dialog.js leaves it: only the proposals it kept. */
+        function welcome(opened, proposals) {
+            document.body.insertAdjacentHTML('beforeend', '<div id="welcome-modal">' +
+                proposals.map((p) => '<section data-welcome-proposal="' + p + '"></section>').join('') + '</div>');
+            window.ScoutMagicWelcome = { showing: opened, opened: Promise.resolve(opened) };
+        }
+
+        it('leaves to the dialog each proposal it presents on the same page', async () => {
+            welcome(true, ['push']);
+
+            await load();
+
+            expect(line('push')).toBeNull();
+            expect(line('passkey').hidden).toBe(false);
+        });
+
+        it('removes both lines, and the card with them, when the dialog presents both', async () => {
+            welcome(true, ['push', 'passkey']);
+
+            await load();
+
+            expect(line('push')).toBeNull();
+            expect(line('passkey')).toBeNull();
+            expect(cardShown()).toBe(false);
+        });
+
+        it('keeps its lines when the dialog decided not to open', async () => {
+            welcome(false, ['push', 'passkey']);
+
+            await load();
+
+            expect(line('push').hidden).toBe(false);
+            expect(line('passkey').hidden).toBe(false);
         });
     });
 

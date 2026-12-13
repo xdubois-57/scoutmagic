@@ -76,6 +76,11 @@
             && typeof Notification !== 'undefined' && Notification.permission === 'default';
     }
 
+    /** @param {string} proposal @returns {boolean} */
+    function presentedByWelcome(proposal) {
+        return document.querySelector('#welcome-modal [data-welcome-proposal="' + proposal + '"]') !== null;
+    }
+
     /** @returns {Promise<boolean>} */
     async function passkeyPossible() {
         var passkeys = window.ScoutMagicPasskeys;
@@ -168,11 +173,31 @@
     settle(pushLine, !!pushLine && pushPossible(pushLine));
 
     var passkeyLine = step('passkey');
-    if (passkeyLine) {
-        void passkeyPossible().then(function (possible) {
+    var passkeyDecided = passkeyLine
+        ? passkeyPossible().then(function (possible) {
             settle(passkeyLine, possible);
+        })
+        : Promise.resolve();
+
+    // The installed application's welcome dialog (welcome-dialog.js) may
+    // open on this same page with the same proposals. Whatever the reader
+    // answers there — configured, « Plus tard », or a step that failed —
+    // the line here would be stale until the next page, so each proposal
+    // the dialog presents leaves the card. The next page reads the
+    // server's answer again, which is where a refusal is remembered.
+    void (window.ScoutMagicWelcome?.opened ?? Promise.resolve(false)).then(function (opened) {
+        return passkeyDecided.then(function () {
+            if (!opened) {
+                return;
+            }
+            if (presentedByWelcome('push')) {
+                settle(pushLine, false);
+            }
+            if (presentedByWelcome('passkey')) {
+                settle(passkeyLine, false);
+            }
         });
-    }
+    });
 
     refreshCard();
 }());
