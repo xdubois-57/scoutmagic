@@ -92,8 +92,42 @@ final class TaskCapabilities
             return null;
         }
 
+        return $this->build($interface, $entry['factory']);
+    }
+
+    /**
+     * The capability for ERASING what a module still holds, whether or not
+     * that module is enabled — null only when it was never registered.
+     *
+     * **A disabled module keeps its data and its schema** (ARCHITECTURE.md,
+     * « A disabled module »): the rows and the files of its messages are
+     * still there, and a retention window or an erasure that reaches them
+     * only while the module happens to be on leaves them with no deadline.
+     * Reserved to that — a consumer's purge of its own business object. A
+     * handler that wants the module to DO something takes `resolve()`,
+     * which a disabled module refuses.
+     *
+     * @template T of object
+     * @param class-string<T> $interface
+     * @return T|null
+     */
+    public function resolveForErasure(string $interface): ?object
+    {
+        $entry = $this->factories[$interface] ?? null;
+
+        return $entry === null ? null : $this->build($interface, $entry['factory']);
+    }
+
+    /**
+     * @template T of object
+     * @param class-string<T> $interface
+     * @param callable(): object $factory
+     * @return T
+     */
+    private function build(string $interface, callable $factory): object
+    {
         if (!isset($this->resolved[$interface])) {
-            $instance = ($entry['factory'])();
+            $instance = $factory();
             if (!$instance instanceof $interface) {
                 // A factory returning the wrong type is a wiring bug in the
                 // bootstrap; surfacing it loudly beats a handler getting a

@@ -137,7 +137,12 @@ class SendRentalRemindersSelfBuildTest extends TestCase
         $this->assertNotNull(self::read($with, 'payments'));
         $this->assertNotNull(self::read($with, 'bookingAudit'));
 
-        $this->assertNull(self::read($without, 'inboundMail'));
+        // Even with inbound_mail disabled: a disabled module keeps the mail
+        // attached to a booking, and the purge must still erase it (#1682).
+        $this->assertNotNull(
+            self::read($without, 'inboundMail'),
+            'A purged booking loses its correspondence whether or not inbound_mail is enabled.'
+        );
         /** @var RentalPaymentService $payments */
         $payments = self::read($without, 'payments');
         $this->assertNull(self::read($payments, 'receivables'));

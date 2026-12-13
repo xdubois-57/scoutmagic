@@ -86,6 +86,7 @@ class TaskContextTest extends TestCase
         $context = $this->buildContext(withNotificationsArg: false);
 
         $this->assertNull($context->getOptional(\Modules\LlmConnector\Api\LlmConnectorInterface::class));
+        $this->assertNull($context->getForErasure(\Modules\LlmConnector\Api\LlmConnectorInterface::class));
         $this->assertFalse($context->isModuleEnabled('llm_connector'));
     }
 
@@ -115,6 +116,33 @@ class TaskContextTest extends TestCase
         $this->assertSame($instance, $context->getOptional(FakeCapabilityInterface::class));
         $this->assertTrue($context->isModuleEnabled('some_module'));
         $this->assertFalse($context->isModuleEnabled('other_module'));
+    }
+
+    public function testGetForErasureReachesADisabledModulesCapability(): void
+    {
+        $moduleManager = $this->createStub(\Core\Module\ModuleManager::class);
+        $moduleManager->method('getEnabledModuleIds')->willReturn([]);
+        $capabilities = new \Core\Scheduler\TaskCapabilities($moduleManager);
+        $instance = new class implements \Tests\Core\Scheduler\FakeCapabilityInterface {
+        };
+        $capabilities->register(FakeCapabilityInterface::class, 'some_module', static fn (): object => $instance);
+
+        $pdo = DatabaseTestHelper::createTestDatabase();
+        $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
+        $context = new TaskContext(
+            Connection::withPdo($pdo),
+            $encryption,
+            $this->createStub(MailService::class),
+            new JournalService(new JournalRepository($pdo)),
+            new SettingService(new SettingRepository($pdo)),
+            new UserAccountRepository($pdo, $encryption),
+            '/tmp/storage-root',
+            null,
+            $capabilities
+        );
+
+        $this->assertNull($context->getOptional(FakeCapabilityInterface::class));
+        $this->assertSame($instance, $context->getForErasure(FakeCapabilityInterface::class));
     }
 
     public function testEveryExposedDependencyIsReadonly(): void

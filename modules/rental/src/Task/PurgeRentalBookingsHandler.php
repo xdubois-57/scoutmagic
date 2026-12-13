@@ -26,9 +26,11 @@ use Modules\Rental\Service\RentalRetentionService;
  * which §6.35 names as the model.
  *
  * **`inbound_mail` and Finance arrive as capabilities** —
- * `TaskContext::getOptional()` (ARCHITECTURE.md §7.5 on the scheduled
- * path) — so the purge takes a booking's emails and its receivables with
- * it on BOTH entry points, from one single construction. It used to be
+ * `TaskContext::getOptional()` for Finance, `TaskContext::getForErasure()`
+ * for `inbound_mail` (ARCHITECTURE.md §7.5 on the scheduled path; the
+ * latter answers while the module is DISABLED, because a disabled module
+ * keeps the mail attached to a booking, #1682) — so the purge takes a
+ * booking's emails and its receivables with it on BOTH entry points, from one single construction. It used to be
  * hand-registered with a wired service in each entry point instead, and
  * the two constructions drifted (`public/cron.php`'s could never reach
  * `inbound_mail`, leaving a purged booking's mail behind under a real
@@ -95,9 +97,12 @@ class PurgeRentalBookingsHandler implements TaskHandlerInterface
             $context->journal,
             $pdo,
             new FileRepository($pdo),
-            // And its correspondence: null with inbound_mail disabled,
-            // where no mail was ever attached.
-            $context->getOptional(\Modules\InboundMail\Api\InboundMailInterface::class),
+            // And its correspondence — resolved even with inbound_mail
+            // disabled (#1682): a disabled module keeps its data and its
+            // files, so mail attached to this booking while it was on is
+            // still there, and nothing else would ever erase it. Null only
+            // where the module was never registered at all.
+            $context->getForErasure(\Modules\InboundMail\Api\InboundMailInterface::class),
             $context->storagePath,
             $payments,
             $bookingAudit,
