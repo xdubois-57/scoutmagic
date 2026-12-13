@@ -321,10 +321,17 @@ class SchedulerRunner
                 );
             }
 
+            // Only a task someone asked for says it finished (issue #1451).
+            // A recurring chain's run is routine: Configuration > Actions
+            // planifiées lists each finished row with its time, and a line
+            // per run made the journal some 700 lines a day of « terminée »
+            // on an idle installation, burying the one a reader came for.
+            // A failure is journaled above whoever scheduled the task.
+            //
             // Journaled once the task is settled, outside the try: a
             // journal line that went wrong must not turn a task that
             // succeeded into one marked failed (issue #1438).
-            if ($doneInMs !== null) {
+            if ($doneInMs !== null && self::wasRequested($task)) {
                 $this->journalSafely(
                     'scheduler_task_done',
                     'info',
@@ -344,6 +351,19 @@ class SchedulerRunner
         }
 
         return $processed;
+    }
+
+    /**
+     * Whether a person asked for this run — « générer maintenant », an
+     * update started from the page — rather than a recurring chain
+     * re-arming itself. Its finish is what that person comes to the
+     * journal to check, so it keeps its line.
+     *
+     * @param array<string, mixed> $task
+     */
+    private static function wasRequested(array $task): bool
+    {
+        return isset($task['requested_by_user_account_id']) && (int) $task['requested_by_user_account_id'] > 0;
     }
 
     /**

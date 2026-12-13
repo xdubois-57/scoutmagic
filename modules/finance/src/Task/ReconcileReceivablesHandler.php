@@ -113,10 +113,12 @@ class ReconcileReceivablesHandler implements TaskHandlerInterface
 
         // Only when it changed something. A settled installation writes
         // nothing on this pass by design, and a nightly line saying so
-        // would be the flood rather than the answer — `scheduler_task_done`
-        // already records that the task ran. But an imputation that
-        // appeared overnight, with nobody having touched anything, is
-        // exactly the thing a treasurer comes asking about.
+        // would be the flood rather than the answer — Configuration >
+        // Actions planifiées already shows that the task ran, and the
+        // scheduler journals a routine run only when it fails (issue
+        // #1451). But an imputation that appeared overnight, with nobody
+        // having touched anything, is exactly the thing a treasurer comes
+        // asking about.
         if ($changed > 0) {
             $context->journal->log(
                 'finance',

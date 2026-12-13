@@ -155,8 +155,8 @@ class AnalysisJournalTest extends TestCase
     public function testTheDeferredPassSaysNothingWhenItExaminedNothing(): void
     {
         // An hourly task that finds nothing to do must not fill the journal
-        // the way the scheduler once did — `scheduler_task_done` already
-        // records that it ran.
+        // the way the scheduler once did (issue #1451) — Configuration >
+        // Actions planifiées already shows that it ran.
         $this->journal->storedPassDone(0, 0, 0);
 
         $this->assertSame([], $this->entries());
