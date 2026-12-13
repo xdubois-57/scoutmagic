@@ -116,6 +116,19 @@ class SettingsControllerTest extends TestCase
         );
     }
 
+    /** The same controller, over another SettingService (another process, in effect). */
+    private function controllerFor(SettingService $settingService): SettingsController
+    {
+        return new SettingsController(
+            $this->twigForModuleNames,
+            $settingService,
+            $this->journalService,
+            $this->unitLogoService,
+            $this->notificationService,
+            $this->userAccountRepository
+        );
+    }
+
     protected function tearDown(): void
     {
         if (is_dir($this->logoStoragePath)) {
@@ -149,6 +162,40 @@ class SettingsControllerTest extends TestCase
         $this->assertSame(200, $response->getStatusCode());
         $this->assertStringContainsString('Paramètres', $response->getBody());
         $this->assertStringContainsString('Test Key', $response->getBody());
+    }
+
+    /**
+     * Issue #1660: a list replaced with one that shares no choice with the
+     * stored one is offered beside the old choices on the page, and saving
+     * one of the new choices through the page applies the list.
+     */
+    public function testAReplacedSelectListIsOfferedAndSavingANewChoiceAppliesIt(): void
+    {
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+        $token = bin2hex(random_bytes(32));
+        $_SESSION['_csrf_token'] = $token;
+
+        $this->settingService->register('mode', 'a', 'select', 'Mode', 'D', null, null, ['a', 'b']);
+        $declaring = new SettingService(new SettingRepository($this->pdo));
+        $declaring->register('mode', 'c', 'select', 'Mode', 'D', null, null, ['c', 'd']);
+
+        $page = $this->controllerFor($declaring)
+            ->index(new Request('GET', '/config/settings', [], [], [], []), [])
+            ->getBody();
+        $this->assertStringContainsString(
+            'data-options=\'[&quot;c&quot;,&quot;d&quot;,&quot;a&quot;,&quot;b&quot;]\'',
+            $page
+        );
+
+        $request = $this->createJsonRequest(['key' => 'mode', 'value' => 'd', '_csrf_token' => $token]);
+        $decoded = json_decode($this->controllerFor($declaring)->update($request, [])->getBody(), true);
+
+        $this->assertTrue($decoded['success']);
+        $stored = (new SettingRepository($this->pdo))->findByModuleAndKey(null, 'mode');
+        $this->assertSame('d', $stored['setting_value']);
+        $this->assertSame(['c', 'd'], json_decode((string) $stored['select_options'], true));
     }
 
     /**

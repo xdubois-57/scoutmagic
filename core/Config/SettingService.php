@@ -45,6 +45,30 @@ class SettingService
      */
     private ?array $rules = null;
 
+    /**
+     * The declared rule of a `select` whose stored value the new list does
+     * not offer, kept for this process only (issue #1660): what the Réglages
+     * screen needs in order to offer the new choices beside the stored ones,
+     * and what saving one of them needs in order to apply the list. Nothing
+     * is stored for it — every boot re-declares the rule, so a process that
+     * did not see the register() call has nothing to remember.
+     *
+     * @var array<string, array{0: string, 1: array<int, string>}>
+     */
+    private array $pendingSelects = [];
+
+    /**
+     * Lists written inside a caller's transaction that is not over yet:
+     * their pending entry stays (a rollback must leave the call retryable)
+     * and is settled once the outermost transaction has committed.
+     *
+     * @var array<int, array{0: ?string, 1: string}>
+     */
+    private array $unsettled = [];
+
+    /** How many transactionally() calls of this service are running (nested ones count). */
+    private int $transactionDepth = 0;
+
     private ?\Core\Journal\JournalService $journalService = null;
 
     public function __construct(private SettingRepository $repository)
@@ -78,9 +102,22 @@ class SettingService
      */
     public function set(string $key, string $value, ?string $moduleId = null): void
     {
-        $this->assertWritable($key, $value, $moduleId);
+        $pending = $this->assertWritable($key, $value, $moduleId);
+        if ($pending === null) {
+            $this->repository->updateValue($moduleId, $key, $value);
+            $this->clearCache();
 
-        $this->repository->updateValue($moduleId, $key, $value);
+            return;
+        }
+
+        // The value and the list it belongs to are one decision: both, or
+        // neither (a value left under the old list is what #1660 repairs).
+        $applied = false;
+        $this->repository->transactionally(function () use ($moduleId, $key, $value, $pending, &$applied): void {
+            $this->repository->updateValue($moduleId, $key, $value);
+            $applied = $this->applyPendingSelect($moduleId, $key, $value, $pending);
+        });
+        $this->settlePendingSelects($applied ? [[$moduleId, $key]] : []);
         $this->clearCache();
     }
 
@@ -107,15 +144,26 @@ class SettingService
         // failure here is a value a person typed, and refusing it without
         // having touched the database at all is both cheaper and easier
         // to reason about than rolling back.
+        $pendingRules = [];
         foreach ($values as $key => $value) {
-            $this->assertWritable($key, $value, $moduleId);
+            $pendingRules[$key] = $this->assertWritable($key, $value, $moduleId);
         }
 
-        $this->repository->transactionally(function () use ($values, $moduleId): void {
+        $applied = [];
+        $this->repository->transactionally(function () use ($values, $moduleId, $pendingRules, &$applied): void {
+            $applied = [];
             foreach ($values as $key => $value) {
                 $this->repository->updateValue($moduleId, $key, $value);
+                if ($pendingRules[$key] !== null
+                    && $this->applyPendingSelect($moduleId, $key, $value, $pendingRules[$key])
+                ) {
+                    $applied[] = [$moduleId, $key];
+                }
             }
         });
+        // Only once the batch is through: a rollback leaves the list pending
+        // and the call retryable (#1660).
+        $this->settlePendingSelects($applied);
 
         $this->clearCache();
     }
@@ -134,12 +182,32 @@ class SettingService
     public function transactionally(callable $writes): mixed
     {
         $result = null;
+        $mark = count($this->unsettled);
+        $this->transactionDepth++;
         try {
             $this->repository->transactionally(function () use ($writes, &$result): void {
                 $result = $writes();
             });
+        } catch (\Throwable $e) {
+            // Rolled back (or the caller's transaction will be): the lists
+            // written meanwhile stay pending, the call stays retryable.
+            array_splice($this->unsettled, $mark);
+
+            throw $e;
         } finally {
+            $this->transactionDepth--;
             $this->clearCache();
+        }
+
+        if ($this->transactionDepth === 0) {
+            // Committed, unless a transaction of the caller's own is still
+            // open around us: then nothing says it will, and the lists stay
+            // pending.
+            $queued = $this->unsettled;
+            $this->unsettled = [];
+            if (!$this->repository->inTransaction()) {
+                $this->settlePendingSelects($queued);
+            }
         }
 
         return $result;
@@ -162,9 +230,12 @@ class SettingService
      * The checks `set()` makes, without the write — so a batch can make
      * all of them before it writes any of it.
      *
+     * @return array<int, string>|null the pending list of a `select` this
+     *         value belongs to (see $pendingSelects): the caller applies it
+     *         together with the write
      * @throws SettingException
      */
-    private function assertWritable(string $key, string $value, ?string $moduleId): void
+    private function assertWritable(string $key, string $value, ?string $moduleId): ?array
     {
         $setting = $this->repository->findByModuleAndKey($moduleId, $key);
         if ($setting === null) {
@@ -174,9 +245,100 @@ class SettingService
         if (!(bool) $setting['editable']) {
             throw new SettingException("Le réglage « {$key} » n'est pas modifiable depuis cette page.");
         }
+
+        // A choice of the list the code now declares: saving it is what
+        // lets the list apply (#1660). Judged first, because a value both
+        // lists offer must apply it too.
+        // Against the WHOLE pending rule — its expression as well as its
+        // list — so a value is never saved under a rule it does not satisfy.
+        $pending = $this->pendingSelects[($moduleId ?? '_core_') . '::' . $key] ?? null;
+        if ($pending !== null && $this->validateValue($value, [
+            'setting_type' => 'select',
+            'validation_regex' => $pending[0] !== '' ? $pending[0] : null,
+            'select_options' => json_encode($pending[1]),
+        ])) {
+            return $pending[1];
+        }
+
         if (!$this->validateValue($value, $setting)) {
             throw new SettingException("La valeur saisie pour le réglage « {$key} » est invalide — vérifiez le "
                 . "format attendu.");
+        }
+
+        return null;
+    }
+
+    /**
+     * Writes the declared list of a `select` whose stored value did not
+     * offer it, now that the value saved is one of its choices (#1660).
+     * Conditional on the value being the one just written, like every rule
+     * write (SettingRepository::updateRule()).
+     *
+     * The pending list is NOT dropped here: this runs inside the caller's
+     * transaction, which may still roll back, and the call must stay
+     * retryable then. settlePendingSelects() does it, once the writes are
+     * through.
+     *
+     * @param array<int, string> $options
+     * @return bool whether the list was written (false: the value moved)
+     */
+    private function applyPendingSelect(?string $moduleId, string $key, string $value, array $options): bool
+    {
+        $pendingRegex = $this->pendingSelects[($moduleId ?? '_core_') . '::' . $key][0] ?? '';
+        $encoded = json_encode($options);
+
+        return $this->repository->updateRule(
+            $moduleId,
+            $key,
+            'select',
+            $pendingRegex !== '' ? $pendingRegex : null,
+            $encoded !== false ? $encoded : null,
+            $value
+        );
+    }
+
+    /**
+     * Forgets the pending lists that were written, and says so in the
+     * journal — after the transaction, never inside it, so that a rolled
+     * back write leaves neither a lost list nor a line about it. The
+     * setting is named, never its value.
+     *
+     * @param array<int, array{0: ?string, 1: string}> $applied module id and key of each list written
+     */
+    private function settlePendingSelects(array $applied): void
+    {
+        // Inside a transaction the write is not final: keep the entries
+        // pending. Under transactionally() they are queued and settled when
+        // it commits; under a transaction this service does not own nothing
+        // says when (or whether) it ends, so they stay pending.
+        if ($this->repository->inTransaction()) {
+            if ($this->transactionDepth > 0) {
+                foreach ($applied as $entry) {
+                    $this->unsettled[] = $entry;
+                }
+            }
+
+            return;
+        }
+
+        foreach ($applied as [$moduleId, $key]) {
+            unset($this->pendingSelects[($moduleId ?? '_core_') . '::' . $key]);
+            if ($this->journalService === null) {
+                continue;
+            }
+
+            $subject = ($moduleId ?? 'core') . '::' . $key;
+            try {
+                $this->journalService->log(
+                    'core',
+                    'setting_rule_applied',
+                    'info',
+                    'Le réglage « ' . $subject . ' » suit désormais sa nouvelle liste de choix.',
+                    ['setting' => $subject]
+                );
+            } catch (\Throwable) {
+                // The setting is saved; the journal is not a reason to refuse it.
+            }
         }
     }
 
@@ -426,10 +588,20 @@ class SettingService
         ]);
 
         if (!$accepted) {
-            $this->sayRuleNotApplied($moduleId, $key, $type);
+            // A list replaced by one the stored value does not offer: the
+            // screen offers the new choices before the old ones, and saving
+            // one applies the list (#1660). Only a row that already is a
+            // `select` has choices to offer.
+            $offered = $type === 'select' && $selectOptions !== null
+                && ($this->rules[$cacheKey][0] ?? '') === 'select';
+            if ($offered) {
+                $this->pendingSelects[$cacheKey] = [(string) $validationRegex, array_values($selectOptions)];
+            }
+            $this->sayRuleNotApplied($moduleId, $key, $type, $offered);
 
             return;
         }
+        unset($this->pendingSelects[$cacheKey]);
 
         // Conditional on the value still being the one that was checked: an
         // administrator saving in the meantime must not be left with a value
@@ -455,7 +627,7 @@ class SettingService
      * one per request: this runs at every boot, and the journal is its own
      * memory (a retention purge lets the line be written again).
      */
-    private function sayRuleNotApplied(?string $moduleId, string $key, string $type): void
+    private function sayRuleNotApplied(?string $moduleId, string $key, string $type, bool $offered): void
     {
         if ($this->journalService === null) {
             return;
@@ -466,9 +638,9 @@ class SettingService
         // (JournalRepository::existsEventWithDescription()).
         $subject = ($moduleId ?? 'core') . '::' . $key;
         $description = 'La valeur enregistrée du réglage « ' . $subject . ' » ne respecte pas sa nouvelle '
-            . ($type === 'select'
-                ? 'liste de choix : l\'ancienne liste reste proposée tant que cette valeur n\'est pas l\'un des '
-                    . 'nouveaux choix.'
+            . ($offered
+                ? 'liste de choix : les nouveaux choix sont proposés dans les Réglages avant les anciens, '
+                    . 'et en choisir un applique la nouvelle liste.'
                 : 'règle de saisie : corrigez-la dans les Réglages, la règle s\'appliquera ensuite.');
         try {
             if ($this->journalService->hasEventWithDescription('core', 'setting_rule_not_applied', $description)) {
@@ -515,7 +687,32 @@ class SettingService
      */
     public function getAllGrouped(): array
     {
-        return $this->repository->findAllGrouped();
+        $groups = $this->repository->findAllGrouped();
+        if ($this->pendingSelects === []) {
+            return $groups;
+        }
+
+        // A `select` whose declared list the stored value does not offer
+        // shows the new choices first, then the old ones (#1660).
+        foreach ($groups as &$group) {
+            foreach ($group['settings'] as &$row) {
+                $rowKey = ($row['module_id'] ?? '_core_') . '::' . $row['setting_key'];
+                $pending = $this->pendingSelects[$rowKey] ?? null;
+                if ($pending === null) {
+                    continue;
+                }
+                $stored = json_decode((string) ($row['select_options'] ?? '[]'), true);
+                $merged = array_values(array_unique(array_merge(
+                    $this->acceptedPendingChoices($pending),
+                    is_array($stored) ? $stored : []
+                )));
+                $row['select_options'] = json_encode($merged);
+            }
+            unset($row);
+        }
+        unset($group);
+
+        return $groups;
     }
 
     /**
@@ -621,6 +818,28 @@ class SettingService
         }
 
         return true;
+    }
+
+    /**
+     * The choices of a pending list the pending rule itself accepts — its
+     * expression as well as its list, the same judgement assertWritable()
+     * makes on a save — so the screen never offers a choice it would refuse.
+     *
+     * @param array{0: string, 1: array<int, string>} $pending
+     * @return array<int, string>
+     */
+    private function acceptedPendingChoices(array $pending): array
+    {
+        $rule = [
+            'setting_type' => 'select',
+            'validation_regex' => $pending[0] !== '' ? $pending[0] : null,
+            'select_options' => json_encode($pending[1]),
+        ];
+
+        return array_values(array_filter(
+            $pending[1],
+            fn (string $choice): bool => $this->validateValue($choice, $rule)
+        ));
     }
 
     private function validateSelect(string $value, ?string $optionsJson): bool

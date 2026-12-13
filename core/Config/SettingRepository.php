@@ -464,6 +464,15 @@ class SettingRepository
     }
 
     /**
+     * Whether a transaction is open on the connection — the caller's own,
+     * once transactionally() has returned.
+     */
+    public function inTransaction(): bool
+    {
+        return $this->pdo->inTransaction();
+    }
+
+    /**
      * Run a set of writes as one, so a failure half-way leaves nothing.
      *
      * Nested-transaction aware: a caller that already opened one keeps

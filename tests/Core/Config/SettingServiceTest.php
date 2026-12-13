@@ -1068,4 +1068,388 @@ class SettingServiceTest extends TestCase
         $this->assertStringContainsString('liste de choix', $line);
         $this->assertStringNotContainsString('corrigez-la dans les Réglages', $line);
     }
+
+    // ---- Issue #1660: a select list replaced with no common choice ----
+
+    /** @return array<string, mixed> the row as the Réglages screen gets it */
+    private function screenRow(SettingService $service, string $key, ?string $moduleId = null): array
+    {
+        foreach ($service->getAllGrouped() as $group) {
+            foreach ($group['settings'] as $row) {
+                if ($row['setting_key'] === $key && ($row['module_id'] ?? null) === $moduleId) {
+                    return $row;
+                }
+            }
+        }
+        $this->fail('setting not listed: ' . $key);
+    }
+
+    private function disjointSelect(?string $moduleId = null): SettingService
+    {
+        $this->service->register('mode', 'a', 'select', 'L', 'D', $moduleId, null, ['a', 'b']);
+        $service = $this->freshService();
+        $service->register('mode', 'c', 'select', 'L', 'D', $moduleId, null, ['c', 'd']);
+
+        return $service;
+    }
+
+    public function testTheScreenOffersTheNewChoicesBesideTheStoredOnesWhenTheListsShareNone(): void
+    {
+        $service = $this->disjointSelect();
+
+        $this->assertSame(
+            ['c', 'd', 'a', 'b'],
+            json_decode((string) $this->screenRow($service, 'mode')['select_options'], true)
+        );
+        $this->assertSame(
+            ['a', 'b'],
+            json_decode((string) $this->ruleOf('mode')['select_options'], true),
+            'nothing is written until somebody chooses'
+        );
+    }
+
+    public function testChoosingANewChoiceAppliesTheNewListAndSaysSoWithoutTheValue(): void
+    {
+        $service = $this->disjointSelect();
+
+        $service->set('mode', 'd');
+
+        $row = $this->ruleOf('mode');
+        $this->assertSame('d', $row['setting_value']);
+        $this->assertSame(['c', 'd'], json_decode((string) $row['select_options'], true));
+        $line = (string) $this->pdo->query(
+            "SELECT description FROM event_log WHERE event_type = 'setting_rule_applied'"
+        )->fetchColumn();
+        $this->assertStringContainsString('mode', $line);
+        $this->assertStringNotContainsString("'d'", $line);
+        $this->assertSame(
+            ['c', 'd'],
+            json_decode((string) $this->screenRow($service, 'mode')['select_options'], true),
+            'the old choices are gone once the list applies'
+        );
+        // Applied: the old list is refused like on a new installation.
+        $this->expectException(SettingException::class);
+        $service->set('mode', 'a');
+    }
+
+    public function testKeepingAnOldChoiceLeavesTheNewListPending(): void
+    {
+        $service = $this->disjointSelect();
+
+        $service->set('mode', 'b');
+
+        $row = $this->ruleOf('mode');
+        $this->assertSame('b', $row['setting_value']);
+        $this->assertSame(['a', 'b'], json_decode((string) $row['select_options'], true));
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'setting_rule_applied'"
+        )->fetchColumn());
+        $this->assertSame(
+            ['c', 'd', 'a', 'b'],
+            json_decode((string) $this->screenRow($service, 'mode')['select_options'], true)
+        );
+    }
+
+    public function testAValueOfNeitherListIsStillRefused(): void
+    {
+        $service = $this->disjointSelect();
+
+        $this->expectException(SettingException::class);
+        $service->set('mode', 'z');
+    }
+
+    public function testSavingSeveralSettingsAppliesThePendingListInTheSameBatch(): void
+    {
+        $service = $this->disjointSelect();
+        $service->register('other', 'x', 'text', 'L', 'D');
+
+        $service->setMany(['mode' => 'c', 'other' => 'y']);
+
+        $this->assertSame(['c', 'd'], json_decode((string) $this->ruleOf('mode')['select_options'], true));
+        $this->assertSame('y', $this->ruleOf('other')['setting_value']);
+    }
+
+    public function testARefusedBatchLeavesThePendingListUntouched(): void
+    {
+        $service = $this->disjointSelect();
+        $service->register('other', '5', 'number', 'L', 'D');
+
+        try {
+            $service->setMany(['mode' => 'c', 'other' => 'cinq']);
+            $this->fail('the batch must be refused');
+        } catch (SettingException) {
+            // expected
+        }
+
+        $this->assertSame('a', $this->ruleOf('mode')['setting_value']);
+        $this->assertSame(['a', 'b'], json_decode((string) $this->ruleOf('mode')['select_options'], true));
+    }
+
+    public function testAModuleSettingFollowsTheSameRule(): void
+    {
+        $service = $this->disjointSelect('mod');
+
+        $this->assertSame(
+            ['c', 'd', 'a', 'b'],
+            json_decode((string) $this->screenRow($service, 'mode', 'mod')['select_options'], true)
+        );
+        $service->set('mode', 'c', 'mod');
+
+        $row = $this->repo->findByModuleAndKey('mod', 'mode');
+        $this->assertSame(['c', 'd'], json_decode((string) $row['select_options'], true));
+    }
+
+    /**
+     * The pending rule is judged whole: a list kept as it was, with only a
+     * stricter expression the stored value fails, must not let that same
+     * value be saved under the new expression.
+     */
+    public function testAPendingRuleIsNotAppliedToAValueItsExpressionRefuses(): void
+    {
+        $this->service->register('mode', 'a', 'select', 'L', 'D', null, null, ['a', 'b']);
+        $service = $this->freshService();
+        $service->register('mode', 'a', 'select', 'L', 'D', null, '^b$', ['a', 'b']);
+
+        // 'a' is a choice of the pending list but fails its expression: it
+        // is saved under the rule the row still has, which accepts it.
+        $service->set('mode', 'a');
+
+        $row = $this->ruleOf('mode');
+        $this->assertSame('a', $row['setting_value']);
+        $this->assertNull($row['validation_regex'] ?? null);
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'setting_rule_applied'"
+        )->fetchColumn());
+
+        // 'b' satisfies both: the rule applies.
+        $service->set('mode', 'b');
+        $this->assertSame('^b$', $this->ruleOf('mode')['validation_regex']);
+    }
+
+    public function testTheWarningPromisesChoicesBeforeTheOldOnesOnlyWhenTheyAreOffered(): void
+    {
+        $this->disjointSelect();
+        $offered = (string) $this->pdo->query(
+            "SELECT description FROM event_log WHERE event_type = 'setting_rule_not_applied'"
+        )->fetchColumn();
+        $this->assertStringContainsString('avant les anciens', $offered);
+
+        // A text row made a select has no choices to offer: it is told to
+        // correct the value instead.
+        $this->service->register('legacy', 'x', 'text', 'L', 'D');
+        $this->freshService()->register('legacy', 'c', 'select', 'L', 'D', null, null, ['c', 'd']);
+        $lines = $this->pdo->query(
+            "SELECT description FROM event_log WHERE event_type = 'setting_rule_not_applied'"
+            . " AND description LIKE '%legacy%'"
+        )->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertCount(1, $lines);
+        $this->assertStringContainsString('corrigez-la dans les Réglages', (string) $lines[0]);
+        $this->assertStringNotContainsString('proposés', (string) $lines[0]);
+    }
+
+    /**
+     * The value and the list it belongs to are one write: a failing rule
+     * write leaves neither, and the list stays pending so the same save can
+     * be tried again.
+     */
+    public function testAFailingRuleWriteLeavesNeitherTheValueNorTheLostList(): void
+    {
+        $this->service->register('mode', 'a', 'select', 'L', 'D', null, null, ['a', 'b']);
+        $failing = new class ($this->pdo) extends SettingRepository {
+            public bool $fail = true;
+
+            public function updateRule(
+                ?string $moduleId,
+                string $key,
+                string $type,
+                ?string $validationRegex,
+                ?string $selectOptionsJson,
+                string $expectedValue
+            ): bool {
+                if ($this->fail && $expectedValue === 'c') {
+                    throw new \RuntimeException('the rule write failed');
+                }
+
+                return parent::updateRule(
+                    $moduleId,
+                    $key,
+                    $type,
+                    $validationRegex,
+                    $selectOptionsJson,
+                    $expectedValue
+                );
+            }
+        };
+        $service = new SettingService($failing);
+        $service->register('mode', 'c', 'select', 'L', 'D', null, null, ['c', 'd']);
+
+        try {
+            $service->set('mode', 'c');
+            $this->fail('the rule write must fail');
+        } catch (\RuntimeException) {
+            // expected
+        }
+        $this->assertSame('a', $this->ruleOf('mode')['setting_value'], 'rolled back with the rule write');
+
+        // Still pending: the same save goes through once the write can.
+        $failing->fail = false;
+        $service->set('mode', 'c');
+        $this->assertSame(['c', 'd'], json_decode((string) $this->ruleOf('mode')['select_options'], true));
+    }
+
+    public function testARolledBackBatchLeavesTheListPendingAndTheCallRetryable(): void
+    {
+        $this->service->register('mode', 'a', 'select', 'L', 'D', null, null, ['a', 'b']);
+        $this->service->register('other', 'x', 'text', 'L', 'D');
+        $failing = new class ($this->pdo) extends SettingRepository {
+            public bool $fail = true;
+
+            public function updateValue(?string $moduleId, string $key, string $value): void
+            {
+                if ($this->fail && $key === 'other') {
+                    throw new \RuntimeException('the second write failed');
+                }
+                parent::updateValue($moduleId, $key, $value);
+            }
+        };
+        $service = new SettingService($failing);
+        $service->register('mode', 'c', 'select', 'L', 'D', null, null, ['c', 'd']);
+
+        try {
+            $service->setMany(['mode' => 'c', 'other' => 'y']);
+            $this->fail('the batch must fail');
+        } catch (\RuntimeException) {
+            // expected
+        }
+        $this->assertSame('a', $this->ruleOf('mode')['setting_value']);
+
+        $failing->fail = false;
+        $service->setMany(['mode' => 'c', 'other' => 'y']);
+        $this->assertSame(['c', 'd'], json_decode((string) $this->ruleOf('mode')['select_options'], true));
+        $this->assertSame('y', $this->ruleOf('other')['setting_value']);
+    }
+
+    /**
+     * set() inside the caller's transaction (PrivacyPolicyService does it):
+     * the list stays pending until that transaction commits, so a rollback
+     * and a second try on the same instance still apply it.
+     */
+    public function testAnEnclosingTransactionThatRollsBackLeavesTheCallRetryable(): void
+    {
+        $this->disjointSelect();
+        $service = $this->freshService();
+        $service->register('mode', 'c', 'select', 'L', 'D', null, null, ['c', 'd']);
+
+        try {
+            $service->transactionally(function () use ($service): void {
+                $service->set('mode', 'c');
+                throw new \RuntimeException('the caller gives up');
+            });
+            $this->fail('the transaction must roll back');
+        } catch (\RuntimeException) {
+            // expected
+        }
+        $this->assertSame('a', $this->ruleOf('mode')['setting_value']);
+        $this->assertSame(0, $this->appliedLines());
+
+        $service->set('mode', 'c');
+        $this->assertSame(['c', 'd'], json_decode((string) $this->ruleOf('mode')['select_options'], true));
+        $this->assertSame(1, $this->appliedLines());
+    }
+
+    public function testAnEnclosingTransactionThatCommitsSettlesTheListOnce(): void
+    {
+        $this->disjointSelect();
+        $service = $this->freshService();
+        $service->register('mode', 'c', 'select', 'L', 'D', null, null, ['c', 'd']);
+
+        $service->transactionally(function () use ($service): void {
+            $service->set('mode', 'c');
+            $this->assertSame(0, $this->appliedLines(), 'nothing journalled before the commit');
+        });
+
+        $this->assertSame(1, $this->appliedLines());
+        $service->set('mode', 'd');
+        $this->assertSame(1, $this->appliedLines(), 'the list is settled: no second line');
+    }
+
+    /**
+     * A transaction opened on the connection directly, not through the
+     * service: nothing says it commits, so an unrelated save afterwards must
+     * neither settle the list nor lose it.
+     */
+    public function testARolledBackPdoTransactionLeavesTheListPendingAfterAnUnrelatedSave(): void
+    {
+        $this->disjointSelect();
+        $this->service->register('other', 'x', 'text', 'L', 'D');
+        $service = $this->freshService();
+        $service->register('mode', 'c', 'select', 'L', 'D', null, null, ['c', 'd']);
+
+        $this->pdo->beginTransaction();
+        $service->set('mode', 'c');
+        $this->pdo->rollBack();
+        $this->assertSame('a', $this->ruleOf('mode')['setting_value']);
+
+        $service->setMany(['other' => 'y']);
+        $this->assertSame(0, $this->appliedLines(), 'nothing was applied, nothing is said');
+
+        $service->set('mode', 'c');
+        $this->assertSame(['c', 'd'], json_decode((string) $this->ruleOf('mode')['select_options'], true));
+        $this->assertSame(1, $this->appliedLines());
+    }
+
+    /**
+     * The screen offers only what a save would accept: a new choice the
+     * pending rule's own expression excludes is not listed.
+     */
+    public function testAPendingChoiceItsOwnRegexExcludesIsNotOffered(): void
+    {
+        $this->disjointSelect();
+        $service = $this->freshService();
+        $service->register('mode', 'c', 'select', 'L', 'D', null, '^c$', ['c', 'd']);
+
+        $this->assertSame(
+            ['c', 'a', 'b'],
+            json_decode((string) $this->screenRow($service, 'mode')['select_options'], true)
+        );
+        $this->expectException(SettingException::class);
+        $service->set('mode', 'd');
+    }
+
+    private function appliedLines(): int
+    {
+        return (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'setting_rule_applied'"
+        )->fetchColumn();
+    }
+
+    public function testAProcessThatDidNotSeeTheDeclarationOffersNothingExtra(): void
+    {
+        $this->disjointSelect();
+
+        // A process that booted without the register() call (a script): the
+        // list stays as stored, and a new choice is refused as before.
+        $bare = $this->freshService();
+        $this->assertSame(
+            ['a', 'b'],
+            json_decode((string) $this->screenRow($bare, 'mode')['select_options'], true)
+        );
+        $this->expectException(SettingException::class);
+        $bare->set('mode', 'c');
+    }
+
+    public function testTheListAppliesAtTheNextBootOnceTheStoredValueIsOneOfItsChoices(): void
+    {
+        $this->disjointSelect();
+        $this->repo->updateValue(null, 'mode', 'c');
+
+        $next = $this->freshService();
+        $next->register('mode', 'c', 'select', 'L', 'D', null, null, ['c', 'd']);
+
+        $this->assertSame(['c', 'd'], json_decode((string) $this->ruleOf('mode')['select_options'], true));
+        $this->assertSame(
+            ['c', 'd'],
+            json_decode((string) $this->screenRow($next, 'mode')['select_options'], true)
+        );
+    }
 }
