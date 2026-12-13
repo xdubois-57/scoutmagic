@@ -1329,6 +1329,57 @@ class SettingServiceTest extends TestCase
         $this->assertSame('y', $this->ruleOf('other')['setting_value']);
     }
 
+    /**
+     * set() inside the caller's transaction (PrivacyPolicyService does it):
+     * the list stays pending until that transaction commits, so a rollback
+     * and a second try on the same instance still apply it.
+     */
+    public function testAnEnclosingTransactionThatRollsBackLeavesTheCallRetryable(): void
+    {
+        $this->disjointSelect();
+        $service = $this->freshService();
+        $service->register('mode', 'c', 'select', 'L', 'D', null, null, ['c', 'd']);
+
+        try {
+            $service->transactionally(function () use ($service): void {
+                $service->set('mode', 'c');
+                throw new \RuntimeException('the caller gives up');
+            });
+            $this->fail('the transaction must roll back');
+        } catch (\RuntimeException) {
+            // expected
+        }
+        $this->assertSame('a', $this->ruleOf('mode')['setting_value']);
+        $this->assertSame(0, $this->appliedLines());
+
+        $service->set('mode', 'c');
+        $this->assertSame(['c', 'd'], json_decode((string) $this->ruleOf('mode')['select_options'], true));
+        $this->assertSame(1, $this->appliedLines());
+    }
+
+    public function testAnEnclosingTransactionThatCommitsSettlesTheListOnce(): void
+    {
+        $this->disjointSelect();
+        $service = $this->freshService();
+        $service->register('mode', 'c', 'select', 'L', 'D', null, null, ['c', 'd']);
+
+        $service->transactionally(function () use ($service): void {
+            $service->set('mode', 'c');
+            $this->assertSame(0, $this->appliedLines(), 'nothing journalled before the commit');
+        });
+
+        $this->assertSame(1, $this->appliedLines());
+        $service->set('mode', 'd');
+        $this->assertSame(1, $this->appliedLines(), 'the list is settled: no second line');
+    }
+
+    private function appliedLines(): int
+    {
+        return (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'setting_rule_applied'"
+        )->fetchColumn();
+    }
+
     public function testAProcessThatDidNotSeeTheDeclarationOffersNothingExtra(): void
     {
         $this->disjointSelect();

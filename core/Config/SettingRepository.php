@@ -472,6 +472,15 @@ class SettingRepository
      *
      * @param callable(): void $writes
      */
+    /**
+     * Whether a transaction is open on the connection — the caller's own,
+     * once transactionally() has returned.
+     */
+    public function inTransaction(): bool
+    {
+        return $this->pdo->inTransaction();
+    }
+
     public function transactionally(callable $writes): void
     {
         if ($this->pdo->inTransaction()) {

@@ -57,6 +57,15 @@ class SettingService
      */
     private array $pendingSelects = [];
 
+    /**
+     * Lists written inside a caller's transaction that is not over yet:
+     * their pending entry stays (a rollback must leave the call retryable)
+     * and is settled once the outermost transaction has committed.
+     *
+     * @var array<int, array{0: ?string, 1: string}>
+     */
+    private array $unsettled = [];
+
     private ?\Core\Journal\JournalService $journalService = null;
 
     public function __construct(private SettingRepository $repository)
@@ -170,13 +179,23 @@ class SettingService
     public function transactionally(callable $writes): mixed
     {
         $result = null;
+        $mark = count($this->unsettled);
         try {
             $this->repository->transactionally(function () use ($writes, &$result): void {
                 $result = $writes();
             });
+        } catch (\Throwable $e) {
+            // Rolled back (or the caller's transaction will be): the lists
+            // written meanwhile stay pending, the call stays retryable.
+            array_splice($this->unsettled, $mark);
+
+            throw $e;
         } finally {
             $this->clearCache();
         }
+
+        // Committed: the lists written inside it are now the stored ones.
+        $this->settlePendingSelects([]);
 
         return $result;
     }
@@ -275,6 +294,18 @@ class SettingService
      */
     private function settlePendingSelects(array $applied): void
     {
+        // Inside a caller's transaction the write is not final: keep the
+        // entries and settle them when that transaction commits.
+        if ($this->repository->inTransaction()) {
+            foreach ($applied as $entry) {
+                $this->unsettled[] = $entry;
+            }
+
+            return;
+        }
+
+        $applied = array_merge($this->unsettled, $applied);
+        $this->unsettled = [];
         foreach ($applied as [$moduleId, $key]) {
             unset($this->pendingSelects[($moduleId ?? '_core_') . '::' . $key]);
             if ($this->journalService === null) {
