@@ -99,11 +99,31 @@ class TicketQrControllerTest extends TestCase
         $this->assertSame(404, $this->png($this->reference, str_repeat('0', 64))->getStatusCode());
     }
 
-    public function testAnUnknownReferenceIsNotFoundEvenWithItsOwnToken(): void
+    public function testAWithdrawnTicketShowsThatItIsCancelled(): void
     {
+        // Only the site can mint a valid token, so a valid token with no
+        // row is a ticket whose response was deleted. The e-mail that
+        // points here is already in a mailbox: the image it fetches says
+        // the ticket is void instead of failing (issue #1765).
         $unknown = 'X7K29QMFA3';
+        $response = $this->png($unknown, $this->tokens->tokenFor($unknown));
 
-        $this->assertSame(404, $this->png($unknown, $this->tokens->tokenFor($unknown))->getStatusCode());
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('image/png', $response->getHeaders()['Content-Type'] ?? null);
+        $this->assertNotSame(TicketService::qrPng($unknown), $response->getBody());
+        // Not cached: a client that cached the notice must not keep
+        // it should the same reference ever answer differently.
+        $this->assertSame('no-store', $response->getHeaders()['Cache-Control'] ?? null);
+    }
+
+    public function testDeletingTheResponseTurnsTheQrIntoTheNotice(): void
+    {
+        $before = $this->png($this->reference, $this->tokens->tokenFor($this->reference))->getBody();
+        $this->pdo->exec('DELETE FROM news_form_responses');
+        $after = $this->png($this->reference, $this->tokens->tokenFor($this->reference))->getBody();
+
+        $this->assertSame(TicketService::qrPng($this->reference), $before);
+        $this->assertNotSame($before, $after);
     }
 
     public function testWhatIsNotAReferenceAtAllIsNotFound(): void

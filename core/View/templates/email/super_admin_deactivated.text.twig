@@ -1,11 +1,11 @@
-Votre accès au site a été suspendu
+Votre compte est mis en pause
 
 Bonjour,
 
-Votre compte sur {{ site_name }} vient d'être désactivé : vous ne pouvez plus vous connecter, et la session que vous aviez éventuellement ouverte a pris fin.
+Un administrateur de {{ site_name }} vient de mettre votre compte en pause : vous ne pouvez plus vous connecter, et la session que vous aviez éventuellement ouverte a pris fin.
 
-Votre compte n'est pas supprimé, il est mis en pause. Tout est conservé, et un administrateur du site peut le réactiver à tout moment — vous retrouverez alors votre accès tel qu'il était.
+Votre compte n'est pas supprimé. Tout est conservé, et un administrateur du site peut le réactiver à tout moment — vous retrouverez alors votre accès tel qu'il était.
 
-Si cette suspension vous surprend, parlez-en à l'équipe de votre unité.
+Pour en savoir plus, adressez-vous à l'équipe de votre unité{% if site_contact is defined and site_contact %}, par exemple en écrivant à {{ site_contact }}{% endif %}.
 
 {% include 'email/signature.text.twig' %}

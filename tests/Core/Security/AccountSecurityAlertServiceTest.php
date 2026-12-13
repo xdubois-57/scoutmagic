@@ -109,21 +109,54 @@ final class AccountSecurityAlertServiceTest extends TestCase
         $this->assertCount(1, $this->sent);
         $email = $this->sent[0];
         $this->assertSame(self::ADDRESS, $email['to']);
-        $this->assertSame('Alerte de sécurité sur votre compte', $email['subject']);
+        // Issue #1765: the subject says what changed, never an alarm.
+        $this->assertSame($change->subject(), $email['subject']);
+        $this->assertStringNotContainsString('Alerte', $email['subject']);
 
         foreach (['html' => $email['html'], 'text' => $email['text']] as $half => $body) {
             $body = html_entity_decode($body, ENT_QUOTES | ENT_HTML5, 'UTF-8');
             $this->assertStringContainsString($change->label(), $body, "The {$half} half must name what changed.");
-            $this->assertStringContainsString('Mot de passe oublié', $body, "The {$half} half must say what to do.");
-            $this->assertStringContainsString('https://unite.example/login', $body);
+            $this->assertStringContainsString('avis de sécurité', $body, "The {$half} half says what it is.");
+            // Where to reset the password is written out, never linked.
+            $this->assertStringContainsString('unite.example, page de connexion, « Mot de passe oublié ? »', $body);
+            $this->assertStringNotContainsString('https://unite.example/login', $body);
             $this->assertStringContainsString('https://unite.example/account', $body);
             $this->assertMatchesRegularExpression('#\d{2}/\d{2}/\d{4} à \d{2}:\d{2}#', $body);
+            $this->assertStringNotContainsString('Nom indiqué', $body);
             if ($label !== null) {
-                $this->assertStringContainsString($label, $body, "The {$half} half must name the key or device.");
-            } else {
-                $this->assertStringNotContainsString('Nom indiqué', $body);
+                $this->assertStringContainsString(
+                    $change->detailLabel() . ' : ' . $label,
+                    strip_tags($body),
+                    "The {$half} half must name the key or device."
+                );
             }
         }
+
+        // One link only, to the page where the reader checks.
+        preg_match_all('#href="([^"]+)"#', $email['html'], $links);
+        $this->assertSame(['https://unite.example/account'], array_values(array_filter(
+            $links[1],
+            static fn (string $href): bool => !str_contains($href, '/rgpd') && !str_contains($href, 'unsubscribe')
+        )));
+    }
+
+    /**
+     * Issue #1765: one subject per change, each saying what happened —
+     * never the « Alerte de sécurité » of account phishing — and an
+     * address is called an address, not a « nom ».
+     */
+    public function testEveryChangeHasItsOwnPlainSubjectAndTheRightDetailLabel(): void
+    {
+        $subjects = array_map(static fn (AccountSecurityChange $c): string => $c->subject(), AccountSecurityChange::cases());
+
+        $this->assertSame($subjects, array_values(array_unique($subjects)));
+        foreach ($subjects as $subject) {
+            $this->assertDoesNotMatchRegularExpression('/alerte|sécurité|urgent|suspendu/iu', $subject);
+        }
+        $this->assertSame('Adresse', AccountSecurityChange::SecondaryEmailAdded->detailLabel());
+        $this->assertSame('Nom de la clé', AccountSecurityChange::PasskeyAdded->detailLabel());
+        $this->assertSame('Appareil', AccountSecurityChange::PushDeviceAdded->detailLabel());
+        $this->assertNull(AccountSecurityChange::PasswordChanged->detailLabel());
     }
 
     #[DataProvider('changes')]
@@ -189,7 +222,7 @@ final class AccountSecurityAlertServiceTest extends TestCase
             ->method('notify')
             ->with(
                 $this->identicalTo($this->accountId),
-                $this->identicalTo('Alerte de sécurité'),
+                $this->identicalTo(AccountSecurityChange::PasskeyAdded->subject()),
                 $this->stringContains(AccountSecurityChange::PasskeyAdded->label()),
                 $this->identicalTo('/account')
             );
@@ -260,7 +293,12 @@ final class AccountSecurityAlertServiceTest extends TestCase
         $notifications = $this->createMock(NotificationService::class);
         $notifications->expects($this->once())
             ->method('notify')
-            ->with($this->identicalTo($this->accountId), 'Alerte de sécurité', $this->anything(), '/account');
+            ->with(
+                $this->identicalTo($this->accountId),
+                AccountSecurityChange::PasswordChanged->subject(),
+                $this->anything(),
+                '/account'
+            );
 
         $this->service($mailService, $notifications)->report($this->accountId, AccountSecurityChange::PasswordChanged);
     }
@@ -288,7 +326,7 @@ final class AccountSecurityAlertServiceTest extends TestCase
             ->method('notify')
             ->with(
                 $this->identicalTo($this->accountId),
-                'Alerte de sécurité',
+                AccountSecurityChange::SecondaryEmailAdded->subject(),
                 $this->logicalAnd(
                     $this->stringContains(AccountSecurityChange::SecondaryEmailAdded->label()),
                     $this->logicalNot($this->stringContains('nouvelle@example.com'))

@@ -386,7 +386,9 @@ class AccountSecurityAlertService
         try {
             $this->notifications->notify(
                 $userAccountId,
-                'Alerte de sécurité',
+                // What changed, not an alarm (issue #1765): a member who
+                // turned on e-mail for this type gets it as the subject.
+                $change->subject(),
                 $change->label() . '. ' . $change->advice(),
                 $change->reviewPath()
             );
@@ -415,14 +417,21 @@ class AccountSecurityAlertService
     private function sendEmailTo(string $to, AccountSecurityChange $change, ?string $credentialLabel): void
     {
         $baseUrl = rtrim($this->baseUrl, '/');
+        $detail = trim((string) $credentialLabel);
         $email = $this->renderer->render(self::TEMPLATE_ID, [
             'site_name' => $this->siteName,
+            // One subject per change, never an alarm (issue #1765).
+            'change_subject' => $change->subject(),
             'change_label' => $change->label(),
             // The site's own time zone, whatever the server's: the holder
             // compares it with what they were doing at that moment.
             'changed_at' => AppClock::now()->format('d/m/Y à H:i'),
-            'credential_label' => trim((string) $credentialLabel),
-            'login_url' => $baseUrl . '/login',
+            'credential_label' => $detail,
+            'detail_label' => $detail !== '' ? ($change->detailLabel() ?? '') : '',
+            // Written out, never a link (issue #1765): a security message
+            // that sends the reader to reset a password through a link is
+            // the shape of account phishing. They go to the site themselves.
+            'site_address' => \Core\Mail\Template\EmailFrame::displayAddress($baseUrl),
             'account_url' => $baseUrl . $change->reviewPath(),
             'review_page' => $change->concernsSuperAdmins() ? 'la page « Comptes superadmin »' : '« Mon compte »',
         ]);

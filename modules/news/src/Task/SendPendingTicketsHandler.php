@@ -117,13 +117,18 @@ class SendPendingTicketsHandler implements TaskHandlerInterface
                 $twig,
                 $registry,
                 new \Core\Mail\Template\EmailTemplateOverrideRepository($pdo),
-                $context->journal
+                $context->journal,
+                frame: \Core\Mail\Template\EmailFrame::fromSettings($context->settings)
             ),
             (string) ($context->settings->get('site_name') ?: 'Unité scoute'),
             // The ICS is the calendar module's to render, and the module
             // may be off. The e-mail then carries no attachment and says
             // everything it said before.
-            $context->getOptional(\Modules\Calendar\Api\IcsFeedBuilderInterface::class)
+            $context->getOptional(\Modules\Calendar\Api\IcsFeedBuilderInterface::class),
+            // The QR is an image on the site, not inside the message
+            // (issue #1765): the same token the reminder's image uses.
+            new \Modules\News\Service\TicketQrTokenService($context->encryption),
+            (string) ($context->settings->get('base_url') ?: '')
         );
 
         $responseRepository = new FormResponseRepository($pdo, $context->encryption);

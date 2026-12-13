@@ -2631,7 +2631,8 @@ $emailTemplateRenderer = new \Core\Mail\Template\EmailTemplateRenderer(
     $twig,
     $emailTemplateRegistry,
     $emailTemplateOverrideRepository,
-    $journalService
+    $journalService,
+    frame: \Core\Mail\Template\EmailFrame::fromSettings($settingService)
 );
 
 // Create NotificationService (Web Push, Core\Notification) — VAPID subject
@@ -10646,7 +10647,9 @@ if ($isEnabled('news')) {
         $mailService,
         $emailTemplateRenderer,
         (string) ($settingService->get('site_name') ?: 'Unité scoute'),
-        $calendarIcsBuilderForOthers
+        $calendarIcsBuilderForOthers,
+        $newsTicketQrTokenService,
+        (string) ($settingService->get('base_url') ?: '')
     );
     $newsResponseService = new \Modules\News\Service\ResponseService(
         $newsResponseRepo,

@@ -141,6 +141,17 @@ interface ExpectedReceivableInterface
     public function paymentQrUrl(string $sourceModule, int $receivableId, string $baseUrl): ?string;
 
     /**
+     * The absolute address of this receivable's payment PAGE (issue
+     * #1765, `/finance/paiement/{id}/{token}`): what is still owed when it
+     * is opened, the QR, a copy button for the IBAN and the communication,
+     * and « Paiement reçu — merci » once settled. What a payment e-mail
+     * links to — « Voir le QR code et l'état du paiement » — under the
+     * transfer details written in text: no payment QR travels inside an
+     * e-mail. Null when the receivable is unknown or another module's.
+     */
+    public function paymentPageUrl(string $sourceModule, int $receivableId, string $baseUrl): ?string;
+
+    /**
      * The movements reconciled with one receivable — the payments it
      * absorbed and the refunds of its surplus — oldest first. Read-only:
      * nothing is matched or written by asking, so a caller wanting the

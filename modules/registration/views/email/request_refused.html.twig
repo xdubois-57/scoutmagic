@@ -7,4 +7,5 @@
     <p style="margin:0 0 16px;">Bonjour,</p>
     <p style="margin:0 0 16px;">Nous sommes au regret de vous informer que votre demande d'inscription pour {{ prenom_enfant }}, pour l'année scoute {{ annee_scoute }}, n'a pas été retenue.</p>
     <p style="margin:0 0 16px;">Vous pouvez consulter le suivi de cette demande à l'aide de ce lien, tant qu'il est valide : <a href="{{ lien_suivi }}">{{ lien_suivi }}</a>.</p>
+    <p style="margin:0;">Pour en parler, ou pour savoir si une place pourrait se libérer, adressez-vous à l'équipe de l'unité{% if site_contact is defined and site_contact %} en écrivant à {{ site_contact }}{% endif %}.</p>
 {% endblock %}

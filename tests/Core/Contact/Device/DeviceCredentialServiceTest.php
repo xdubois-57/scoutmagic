@@ -212,7 +212,7 @@ class DeviceCredentialServiceTest extends TestCase
             ->method('send')
             ->with(
                 $this->equalTo('titulaire@example.com'),
-                $this->equalTo('Alerte de sécurité sur votre compte'),
+                $this->equalTo('Nouvel identifiant d\'appareil pour la synchronisation des contacts'),
                 $this->anything(),
                 $this->stringContains('Thunderbird')
             );

@@ -81,6 +81,40 @@ class SuperAdminMailerTest extends TestCase
         $this->service->grant('nouveau@example.com', $actor->id);
     }
 
+    /**
+     * Review of PR #1791: the site's address is written out without its
+     * scheme, as EmailFrame does, so no mail client turns it into a link.
+     */
+    public function testTheGrantNamesTheSiteWithoutAClickableAddress(): void
+    {
+        $contexts = [];
+        $twig = $this->createStub(Environment::class);
+        $twig->method('render')->willReturnCallback(
+            static function (string $name, array $context) use (&$contexts): string {
+                $contexts[] = $context;
+
+                return 'corps du message';
+            }
+        );
+        $mailer = new SuperAdminMailer(
+            $this->createStub(MailService::class),
+            new \Core\Mail\Template\EmailTemplateRenderer(
+                $twig,
+                new \Core\Mail\Template\EmailTemplateRegistry(),
+                new \Core\Mail\Template\EmailTemplateOverrideRepository($this->pdo)
+            ),
+            'Unité Test',
+            'https://unite.example/'
+        );
+
+        $mailer->sendGranted('nouveau@example.com', 'Akela');
+
+        $this->assertNotSame([], $contexts);
+        foreach ($contexts as $context) {
+            $this->assertSame('unite.example', $context['login_url'] ?? null);
+        }
+    }
+
     public function testWithdrawingTheRightSendsTheNotification(): void
     {
         $me = $this->userRepo->create('moi@example.com', true);
@@ -100,7 +134,7 @@ class SuperAdminMailerTest extends TestCase
 
         $this->mailService->expects($this->once())
             ->method('send')
-            ->with($this->equalTo('autre@example.com'), $this->stringContains('suspendu'));
+            ->with($this->equalTo('autre@example.com'), $this->stringContains('mis en pause'));
 
         $this->service->deactivate($other->id, $me->id);
     }

@@ -40,7 +40,8 @@ final class TaskEmailRenderer
             ),
             $registry,
             new EmailTemplateOverrideRepository($context->connection->getPdo()),
-            $context->journal
+            $context->journal,
+            frame: \Core\Mail\Template\EmailFrame::fromSettings($context->settings)
         );
     }
 }

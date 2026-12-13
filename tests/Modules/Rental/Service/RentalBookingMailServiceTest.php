@@ -721,6 +721,51 @@ final class RentalBookingMailServiceTest extends TestCase
         $this->assertStringContainsString('À vous : réglez la facture', $this->onlyMail()['text']);
     }
 
+    /**
+     * Issue #1765, E: an attachment is named after the booking and what it
+     * is — never `document.pdf` from an address the reader does not know —
+     * and the e-mail says in one sentence what it holds.
+     */
+    public function testAnAttachmentIsNamedAfterTheBookingAndWhatItIs(): void
+    {
+        $booking = $this->booking();
+
+        $this->assertSame(
+            $booking->reference . '-contrat.pdf',
+            RentalBookingMailService::attachmentName($booking, 'Contrat', 'contrat-LOC-v1.pdf')
+        );
+        $this->assertSame(
+            $booking->reference . '-etat-des-lieux.pdf',
+            RentalBookingMailService::attachmentName($booking, 'État des lieux', 'scan')
+        );
+        $this->assertSame(
+            $booking->reference . '-facture-v1.pdf',
+            RentalBookingMailService::attachmentName($booking, 'Facture v1', 'x.exe.pdf')
+        );
+    }
+
+    public function testADocumentSaysWhatItHolds(): void
+    {
+        $this->sent = [];
+        $this->service->sendDocument(
+            $this->booking(),
+            $this->asset(),
+            'Facture v1',
+            '/tmp/invoice.pdf',
+            'facture.pdf',
+            false,
+            \Modules\Rental\Document\DocumentType::INVOICE
+        );
+
+        $mail = $this->onlyMail();
+        $this->assertStringContainsString('joint à ce message en PDF', $mail['text']);
+        $this->assertStringContainsString(
+            RentalBookingMailService::documentDescription(\Modules\Rental\Document\DocumentType::INVOICE),
+            $mail['text']
+        );
+        $this->assertStringNotContainsString('Vous trouverez en pièce jointe', $mail['text']);
+    }
+
     /** No link is invented for a step that is not done on the tracking page. */
     public function testNoLinkGoesWithAStepDoneElsewhere(): void
     {
@@ -729,6 +774,34 @@ final class RentalBookingMailServiceTest extends TestCase
         ($this->everySender()['decision'])();
 
         $this->assertStringNotContainsString('Ouvrir ma page de suivi', $this->onlyMail()['html']);
+    }
+
+    /**
+     * Issue #1765: a transfer is written out in text under the sentence,
+     * then linked to the tracking page, which shows the QR — never a QR in
+     * the e-mail, never a link alone.
+     */
+    public function testAPaymentStepWritesItsDetailsThenLinksToTheQr(): void
+    {
+        $this->service = $this->serviceWithNextStep(
+            (new \Modules\Rental\Booking\RenterNextStep(
+                'À vous : pour votre réservation LOC-A2B3C4, versez le solde.',
+                isPayment: true
+            ))->withPaymentDetails("Montant : 120,00 €\nBénéficiaire : Unité\nIBAN : BE68 5390 0754 7034\nCommunication : +++123/4567/89012+++")
+        );
+        $this->sent = [];
+        ($this->everySender()['decision'])();
+        $mail = $this->onlyMail();
+
+        foreach (['html' => $mail['html'], 'text' => $mail['text']] as $half => $body) {
+            $iban = strpos($body, 'BE68 5390 0754 7034');
+            $link = strpos($body, 'Voir le QR code et l');
+            $this->assertNotFalse($iban, $half);
+            $this->assertNotFalse($link, $half);
+            $this->assertLessThan($link, $iban, $half . ': the details come before the link');
+        }
+        $this->assertStringContainsString('/locations/suivi/', $mail['html']);
+        $this->assertStringNotContainsString('<img', $mail['html']);
     }
 
     /** A customised body cannot drop it: it is the frame's. */

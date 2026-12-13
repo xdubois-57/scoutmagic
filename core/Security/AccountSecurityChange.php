@@ -67,6 +67,50 @@ enum AccountSecurityChange: string
     }
 
     /**
+     * The e-mail's subject: what changed, said plainly (issue #1765).
+     *
+     * Never an alarm. « Alerte de sécurité sur votre compte » is the
+     * subject line of account phishing, and Gmail filed the real one with
+     * it. A subject that says what happened is also what people are taught
+     * to expect from a genuine security notice; the word « sécurité » stays
+     * in the body.
+     */
+    public function subject(): string
+    {
+        return match ($this) {
+            self::PasswordSet => 'Un mot de passe a été défini pour votre compte',
+            self::PasswordChanged => 'Le mot de passe de votre compte a été modifié',
+            self::PasskeyAdded => 'Nouvelle clé d\'accès sur votre compte',
+            self::PasskeyRemoved => 'Une clé d\'accès a été retirée de votre compte',
+            self::DeviceCredentialCreated => 'Nouvel identifiant d\'appareil pour la synchronisation des contacts',
+            self::SecondaryEmailAdded => 'Une adresse e-mail a été ajoutée à une fiche de membre',
+            self::SecondaryEmailConfirmed => 'Une adresse e-mail a été confirmée sur une fiche de membre',
+            self::SecondaryEmailReactivated => 'Une adresse e-mail a été réactivée sur une fiche de membre',
+            self::PushDeviceAdded => 'Nouvel appareil pour les notifications de votre compte',
+            self::SuperAdminGranted => 'Le droit superadmin a été accordé à un compte',
+            self::SuperAdminRevoked => 'Le droit superadmin a été retiré à un compte',
+            self::SuperAdminReactivated => 'Un compte superadmin a été réactivé',
+        };
+    }
+
+    /**
+     * What the detail line names, or null when the change carries none
+     * (issue #1765): an address is not a « nom », and « Nom indiqué :
+     * xavier@… » under an added address read like a mistake — the kind
+     * a reader distrusts.
+     */
+    public function detailLabel(): ?string
+    {
+        return match ($this) {
+            self::PasskeyAdded, self::PasskeyRemoved => 'Nom de la clé',
+            self::DeviceCredentialCreated, self::PushDeviceAdded => 'Appareil',
+            self::SecondaryEmailAdded, self::SecondaryEmailConfirmed, self::SecondaryEmailReactivated => 'Adresse',
+            self::SuperAdminGranted, self::SuperAdminRevoked, self::SuperAdminReactivated => 'Compte',
+            self::PasswordSet, self::PasswordChanged => null,
+        };
+    }
+
+    /**
      * Whether the change is about the site's operators rather than about
      * the reader's own account: what to check, and where, is then the
      * « Comptes superadmin » page, not « Mon compte ».

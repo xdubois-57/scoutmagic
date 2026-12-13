@@ -11,6 +11,7 @@ namespace Core\Notification;
 use Core\Config\SettingService;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
+use Core\Mail\Template\EmailFrame;
 use Core\Mail\Template\EmailTemplateOverrideRepository;
 use Core\Mail\Template\EmailTemplateRegistry;
 use Core\Mail\Template\EmailTemplateRenderer;
@@ -75,7 +76,8 @@ class NotificationMailerFactory
                 TwigFactory::create(dirname(__DIR__, 2) . '/core/View/templates'),
                 new EmailTemplateRegistry(),
                 new EmailTemplateOverrideRepository($this->pdo),
-                $this->journal
+                $this->journal,
+                frame: EmailFrame::fromSettings($this->settings)
             ),
             (string) ($this->settings->get('site_name') ?: 'Unité scoute'),
             (string) ($this->settings->get('base_url') ?? '')

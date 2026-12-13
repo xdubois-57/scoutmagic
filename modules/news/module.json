@@ -2,7 +2,7 @@
   "id": "news",
   "name": "Actualités",
   "description": "Articles publics, avec formulaire d'inscription et paiement.",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "privacy": {
     "declarations": "Modules\\News\\Privacy\\NewsProcessingDeclarations",
     "data_provider": "Modules\\News\\Privacy\\NewsPersonalDataProvider"
@@ -441,7 +441,7 @@
       "id": "news.confirmation",
       "label": "Confirmation d'inscription à une activité",
       "description": "Envoyé à qui vient de répondre au formulaire d'un article, avec le récapitulatif de sa réponse.",
-      "default_subject": "Confirmation — {{ article_title }}",
+      "default_subject": "Inscription à {{ article_title }} enregistrée",
       "template": "@news/email/confirmation.html.twig",
       "variables": [
         {
@@ -458,6 +458,11 @@
           "name": "payment_summary",
           "label": "Détails du paiement",
           "example": "Montant à payer : 45,00 €\nCompte : Unité Saint-Georges\nIBAN : BE68 5390 0754 7034\nCommunication structurée : +++123/4567/89012+++"
+        },
+        {
+          "name": "payment_url",
+          "label": "Lien de paiement",
+          "example": "https://exemple.be/finance/paiement/42/3f9c2a7b"
         },
         {
           "name": "edit_url",

@@ -1844,11 +1844,14 @@ class NewsIntegrationTest extends TestCase
 
         $this->assertSame('Rappel de paiement — Souper', $captured['subject']);
         $body = (string) $captured['body'];
-        $this->assertStringContainsString('Il reste {{Reste à payer}} à régler pour Souper.', $body);
-        $this->assertStringContainsString('<img src="{{QR de paiement}}"', $body);
+        $this->assertStringContainsString('Pour finaliser votre inscription à Souper, il reste {{Reste à payer}} à régler.', $body);
         $this->assertStringContainsString('IBAN : {{IBAN}}', $body);
         $this->assertStringContainsString('Communication : {{Communication structurée}}', $body);
-        $this->assertStringContainsString("Si le code ne s'affiche pas", $body);
+        // Issue #1765: the page with the QR, after the details, and no
+        // QR image in the mail.
+        $this->assertStringContainsString('<a href="{{Lien de paiement}}">', $body);
+        $this->assertLessThan(strpos($body, '{{Lien de paiement}}'), strpos($body, 'IBAN : {{IBAN}}'));
+        $this->assertStringNotContainsString('<img', $body);
         $this->assertStringNotContainsString('QR du billet', $body);
         $this->assertStringNotContainsString('Référence du billet', $body);
     }
@@ -1905,6 +1908,9 @@ class NewsIntegrationTest extends TestCase
         $receivables->method('paymentQrUrl')->willReturnCallback(
             static fn (string $source, int $id, string $base): string => $base . '/finance/qr/' . $id . '/jeton'
         );
+        $receivables->method('paymentPageUrl')->willReturnCallback(
+            static fn (string $source, int $id, string $base): string => $base . '/finance/paiement/' . $id . '/jeton'
+        );
 
         $captured = [];
         $controller = $this->formControllerWithMassMail($this->recordingDraftProvider($captured), $receivables);
@@ -1920,6 +1926,7 @@ class NewsIntegrationTest extends TestCase
         // Somebody who paid a third is asked for the rest, not the whole.
         $this->assertSame('20,00 €', $captured['rows'][0]['values']['Reste à payer']);
         $this->assertSame('https://example.be/finance/qr/12/jeton', $captured['rows'][0]['values']['QR de paiement']);
+        $this->assertSame('https://example.be/finance/paiement/12/jeton', $captured['rows'][0]['values']['Lien de paiement']);
 
         $body = (string) $controller
             ->responses(

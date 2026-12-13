@@ -782,6 +782,53 @@ reworded one included, and no template signs itself. Its plain-text twin is
 customised e-mail has one body and gets its text half derived from the HTML,
 signature and link addresses included.
 
+**No e-mail carries an image inside itself** (issue #1765). Gmail strips a
+`data:` image and shows a broken square, Outlook turns a `cid:` one into an
+attachment nobody asked for, and either is one more reason for a filter to
+distrust the message. Every image a message shows is an absolute URL on the
+site — the ticket QR (`/news/qr/{ref}/{jeton}`, §8.88), the payment QR
+(`/finance/qr/{id}/{jeton}`, §8.84). `Core\Mail\InlineImageGuard` is the net
+under that rule, at the one point every sender goes through: the top of
+`MailService::send()`, before the deferral payload is built, removes each
+`<img>` whose `src` is `data:` or `cid:` and journals
+`mail_inline_image_removed` at `warning` with the calling class and the count
+— never the body. A mail-merge body reaches it after substitution, a
+customised template after rendering. `ShippedEmailTemplateTest` renders every
+declared e-mail with its examples and fails if the guard would strip
+anything, and reads every e-mail template's source for an embedded image.
+
+**The writing rule every shipped e-mail follows** (issue #1765). With a weak
+sending reputation, the *shape* of a message is enough to file it as
+phishing, whatever it says. So:
+
+- the subject says **what the message is about** (the activity, the
+  reference, the year, the child's first name), never an alarm on its own —
+  no subject opens with « Alerte », « Dernier rappel » or « Nouvelle
+  notification », and none says « suspendu »;
+- the body says **why the person receives it** and what they did to set it
+  off (« depuis la page de suivi de cette demande », « parce que cette
+  adresse est l'adresse d'alerte des inscriptions »);
+- a link is never the only content, and an attachment is named after what it
+  is (`LOC-K7Q2M4-facture.pdf`) with one sentence on what it holds;
+- no login or password-reset link the person did not ask for: the site's
+  address is written as text (`super_admin_granted`, the security notice).
+
+`ShippedEmailSubjectTest` renders every declared subject with its examples
+and refuses the alarm words. **The frame says who sent it**:
+`Core\Mail\Template\EmailFrame` — the unit's name, the site's address as text
+(`EmailFrame::displayAddress()`), the contact address (`contact_email`, else
+`mail_from_address`) — is handed to `EmailTemplateRenderer` by every
+composition root, the web front controller and each scheduled task that
+builds its own renderer, and fills in whatever the caller's context left
+empty. `email/base.html.twig` and `signature.text.twig` print all three under
+every message, shipped or customised (`frameContext()` carries them, like
+`next_step_details`). A task that never passed `site_name` — the multi-day
+event reminder, the SOS alert from a task — no longer signs « Bien à vous, »
+and nothing else. Only the shipped texts changed: a declared variable is
+never renamed or removed (`super_admin_granted` keeps `login_url`, which now
+holds the site's home rather than its login page), so a reworded copy still
+renders.
+
 **Rendering, and the two paths through it.** `EmailTemplateRenderer` answers
 for a declared e-mail with a subject and both bodies. With no row in
 `email_template_overrides` it renders the Twig files shipped with the
@@ -4439,6 +4486,8 @@ The route is `role_min: public` and **the token is the whole authorization** —
 
 **Two mail-merge mechanics this needed, both fixed in `mass_mail` rather than worked around.** When a household's mail carried one block per child, a personalised body was not the same *length* for everybody, so `MergeRenderer` gained sections — `{{#Colonne}} … {{/Colonne}}`, kept only for rows whose value is filled. The reminder no longer uses them (one row per receivable has nothing conditional), and they stay a general mechanism of the mail merge. Historical templates can carry percent-encoded tokens in an `href` or a `src`, such as `%7B%7BQR%7D%7D`. `MergeRenderer` still decodes those and partially encoded forms. Since #1014 the HTML5 sanitizer preserves literal braces in newly saved templates; no stored template needs rewriting.
 
+**Since #1765 no payment QR travels inside an e-mail: the e-mail writes the payment out and links to a page.** A payment QR in a message — bulk above all — is the strongest « quishing » signal a filter knows, and it cannot be scanned on the phone the e-mail is read on anyway. Every payment e-mail now says, in this order, what the payment is for (« Pour la participation de {{Prénom}} », « Pour finaliser votre inscription à … », « Pour votre réservation LOC-… »), everything needed to pay in text (amount, beneficiary, IBAN, communication), then one plain link, « Voir le QR code et l'état du paiement ». Never a link alone: that is the shape of phishing itself. The page is `GET /finance/paiement/{id}/{token}` (`ReceivableQrController::page()`, `@finance/payment_page`, `role_min: public`), **the image's own token**, so a link a family received keeps naming one receivable: what is still due at the moment it is opened (`refreshAndSettle()`), the QR, « Copier l'IBAN » and « Copier la communication » (`payment-copy.js`, hidden without the Clipboard API), « Paiement reçu — merci » once settled, nothing for a closed campaign. It shows nothing the e-mail does not already say — no name, no other receivable — and answers `private, no-store` with `X-Robots-Tag: noindex, nofollow`. Its address is `ReceivableQrTokenService::pageUrlFor()`, and `ExpectedReceivableInterface::paymentPageUrl()` for another module (news' « Lien de paiement » column and the confirmation's `payment_url`). Rental has no receivable page of its own to point at: its « Et maintenant ? » block writes the transfer out (`RentalJourneyService::paymentDetails()`) and links to the tracking page, which already shows the QR. **The image stays where it was**, because saved drafts and mails already sent point their `<img>` at it — the campaign's `QR` and news' « QR de paiement » columns are still filled — and it no longer fails: once settled it answers a « Paiement reçu — merci » picture, for a closed campaign « Paiement clôturé » (`Core\Mail\NoticeImage`, `200`, `no-store`) instead of a 404 a mail client draws as a broken square. A wrong token is still a 404.
+
 ### 8.84bis The sheet of payment labels (`Modules\Finance\Service\PaymentLabelService`)
 
 The third way a campaign's payment request reaches a family, next to the QR a treasurer holds out on a phone (§8.83) and the reminder draft (§8.84): an A4 sheet of **3 × 9 = 27 labels to cut out**, one per receivable that still asks for something, at `GET /finance/campaigns/{id}/labels`. A unit meeting is where a treasurer actually catches the families; a sheet cut up at the door goes home in a coat pocket and is paid the same evening from a phone. The mail reaches the parent who reads their mail, the label reaches the other one.
@@ -4634,7 +4683,7 @@ Two features that look like one, built in an order that is itself the design: an
 
 **The reminder before the event is the existing mail merge, plus two variables.** `FormController` already had `MassMailDraftInterface`; a ticketed form's audience now also carries « Référence du billet » and « QR du billet », so a rappel can give the ticket back to whoever lost it. **It is not a payment campaign and must not become one**: a campaign exists to *create* receivables from an imported list, these already exist, and the respondents are a query rather than a list — it recomputes, it does not freeze into a spreadsheet.
 
-**The QR travels as an image URL, which is why this feature has one public route after all.** A mail-merge body goes through `Core\Security\HtmlSanitizer`, whose URL allowlist is `http`, `https`, `mailto`, `tel` — `data:` is refused, so the inline QR the confirmation e-mail embeds cannot be reused. `Service\TicketQrTokenService` and `Controller\TicketQrController` are finance's own mechanism (§8.84) applied unchanged: an HMAC of the reference under the installation's blind-index key, derived rather than stored, compared in constant time, serving a PNG at `role_min: public`. **It is an image, never a page** — there is still no `/billets/{jeton}`. What a valid link exposes is the reference the same mail prints in text underneath, and nothing else: no name, no amount, no event. The token's job is to stop the route being an oracle about which references exist.
+**The QR travels as an image URL, which is why this feature has one public route after all.** A mail-merge body goes through `Core\Security\HtmlSanitizer`, whose URL allowlist is `http`, `https`, `mailto`, `tel` — `data:` is refused. **Since #1765 the confirmation and the « voici votre billet » e-mail use the same URL** (`TicketMailService::ticketVariables()`, given the token service and `base_url`): Gmail strips a `data:` image and shows a broken square, so no e-mail carries an image inside itself any more. `Service\TicketQrTokenService` and `Controller\TicketQrController` are finance's own mechanism (§8.84) applied unchanged: an HMAC of the reference under the installation's blind-index key, derived rather than stored, compared in constant time, serving a PNG at `role_min: public`. **It is an image, never a page** — there is still no `/billets/{jeton}`. What a valid link exposes is the reference the same mail prints in text underneath, and nothing else: no name, no amount, no event. The token's job is to stop the route being an oracle about which references exist. **A valid token whose response is gone answers « Billet annulé »** (#1765): only the site mints a token, so a valid one with no row is a withdrawn response, and the e-mail that points here cannot be recalled — `Core\Mail\NoticeImage` draws the words, served `200` and `no-store`, where a 404 would be a broken square that tells the family nothing. A wrong token is still a 404.
 
 **The draft opens on a ticket block rather than empty**, only for a ticketed form, and wrapped in a merge section so a response with no reference yet gets the message without an empty frame. That block exists for the QR specifically: a chief cannot insert it by hand, since the composer's image button takes a URL and this one is a merge variable that only resolves per recipient. The rest of the message is still theirs to write, and the block can be deleted.
 

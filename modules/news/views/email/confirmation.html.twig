@@ -8,20 +8,20 @@
   over a list would not survive that — a customised body substitutes
   strings and has no notion of a list.
 
-  The SEPA QR code is the one thing a customised body cannot carry (it is
-  an image, and the editor stores none), so it is shipped-only and written
-  `|default('')`. Everything needed to pay — amount, IBAN, structured
-  communication — is in `payment_summary` and therefore survives. The
-  ticket's own QR is shipped-only for the same reason, and its reference
-  is a declared variable for the opposite one: most mail clients block
-  images by default, and a buyer whose ticket did not render must not be
-  left with nothing to show at the door.
+  No payment QR in this e-mail (issue #1765): it is the strongest
+  « quishing » signal a filter knows, and it cannot be scanned on the
+  phone the e-mail is read on. The payment block says what it is for, gives
+  everything needed to pay in `payment_summary` (amount, account, IBAN,
+  structured communication — declared, so it survives a reworded body),
+  then links to the payment page with the QR (`payment_url`, declared
+  too). Never a link alone.
 
-  TWO CODES, AND THE TICKET COMES FIRST — it is the one needed first in
-  time. Each carries its own heading, but the readability of this e-mail
-  is not what makes it safe: the door's scanner accepts an EPC transfer
-  payload as readily as a bare reference, and answers with the right
-  ticket either way, so handing over the wrong code costs nothing.
+  The ticket's QR stays: it is used at the door, often without network,
+  and asks for no money. It is a URL on the site (`ticket_qr`, shipped-only
+  and written `|default('')`, an image the editor cannot store), and its
+  reference is a declared variable: most mail clients block images by
+  default, and a buyer whose ticket did not render must not be left with
+  nothing to show at the door.
 #}
 {% extends 'email/base.html.twig' %}
 {% block content %}
@@ -55,15 +55,13 @@
         </div>
     {% endif %}
     {% if payment_summary %}
-        <p style="margin:0 0 8px;"><strong>Paiement</strong></p>
+        {# Issue #1765: what the payment is for, then the transfer details in
+           text, then a plain link to the page with the QR — never a QR
+           inside the e-mail, never a link alone. #}
+        <p style="margin:0 0 8px;">Pour finaliser votre inscription à <strong>{{ article_title }}</strong> :</p>
         <p style="margin:0 0 12px;padding:12px 16px;background-color:#f8f9fa;border-radius:6px;">{{ payment_summary|nl2br }}</p>
-        {% if payment_qr|default('') %}
-            <p style="margin:0 0 8px;text-align:center;">
-                <img src="{{ payment_qr }}" alt="QR code de paiement SEPA" width="180" height="180">
-            </p>
-            <p style="margin:0 0 16px;font-size:13px;color:#6c757d;text-align:center;">
-                Scannez ce QR code avec votre application bancaire pour payer.
-            </p>
+        {% if payment_url|default('') %}
+            <p style="margin:0 0 16px;"><a href="{{ payment_url }}">Voir le QR code et l'état du paiement</a></p>
         {% endif %}
     {% endif %}
     {% if edit_url %}

@@ -1,19 +1,17 @@
-Alerte de sécurité sur votre compte
+{{ change_subject }}
 
 Bonjour,
 
 {{ change_label }} sur {{ site_name }}, le {{ changed_at }}.
-{% if credential_label %}
+{% if credential_label and detail_label %}
 
-Nom indiqué : {{ credential_label }}
+{{ detail_label }} : {{ credential_label }}
 {% endif %}
 
-Si c'est bien vous, il n'y a rien à faire : ce message est une simple information.
+Ce message est un avis de sécurité. Si c'est bien vous, il n'y a rien à faire.
 
-Si ce n'est pas vous, quelqu'un d'autre a peut-être accès à votre compte :
-
-1. réinitialisez votre mot de passe avec le lien « Mot de passe oublié ? » de la page de connexion : {{ login_url }}
-2. dans {{ review_page }}, retirez tout ce que vous ne reconnaissez pas : clé d'accès (passkey), appareil, adresse e-mail ou compte superadmin : {{ account_url }}
+Si ce n'est pas vous, vérifiez ce qui a changé dans {{ review_page }} et retirez ce que vous ne reconnaissez pas : {{ account_url }}
+Changez aussi votre mot de passe : rendez-vous vous-même sur {{ site_address }}, page de connexion, « Mot de passe oublié ? ».
 
 Prévenez aussi l'équipe de votre unité, pour qu'elle puisse vérifier ce qui s'est passé.
 

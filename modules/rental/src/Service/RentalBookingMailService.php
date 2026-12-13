@@ -547,13 +547,18 @@ class RentalBookingMailService
         $email = $this->renderFor($booking, $asset, 'rental.document', [
             'document_subject' => ($isResend ? 'À nouveau : ' : '') . $documentLabel,
             'document_label' => $documentLabel,
+            'document_description' => self::documentDescription($type),
         ], $type === \Modules\Rental\Document\DocumentType::INVOICE ? RenterNextStep::payInvoice() : null);
 
         $this->deliver(
             $booking,
             'rental.document',
             $email,
-            [['path' => $absolutePath, 'name' => $fileName, 'document_id' => $documentId]],
+            [[
+                'path' => $absolutePath,
+                'name' => self::attachmentName($booking, $documentLabel, $fileName),
+                'document_id' => $documentId,
+            ]],
             $messageId,
             null
         );
@@ -569,6 +574,44 @@ class RentalBookingMailService
         );
 
         return $messageId;
+    }
+
+    /**
+     * `LOC-K7Q2M4-facture.pdf` (issue #1765, E): the reference and what the
+     * document is, whatever the file was called on disk. An attachment
+     * named `document.pdf` from an address the reader does not know is the
+     * classic shape of a malicious one; a name that repeats the booking's
+     * reference is one a person — and a filter — can place. The extension
+     * is the original file's, `pdf` when it has none worth keeping.
+     */
+    public static function attachmentName(RentalBooking $booking, string $nature, string $originalName): string
+    {
+        $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
+        if (preg_match('/^[a-z0-9]{1,5}$/', $extension) !== 1) {
+            $extension = 'pdf';
+        }
+
+        return $booking->reference . '-' . RentalSlugGenerator::slugify($nature) . '.' . $extension;
+    }
+
+    /**
+     * One sentence on what the attached document holds (issue #1765, E), so
+     * the message says why it carries a file rather than « vous trouverez en
+     * pièce jointe » and nothing else.
+     */
+    public static function documentDescription(?\Modules\Rental\Document\DocumentType $type): string
+    {
+        return match ($type) {
+            \Modules\Rental\Document\DocumentType::INVOICE
+                => 'Elle détaille le montant de votre location et ce qu\'il reste à payer.',
+            \Modules\Rental\Document\DocumentType::SUPPLEMENTARY_INVOICE
+                => 'Elle détaille les frais constatés après votre séjour, en plus de la première facture.',
+            \Modules\Rental\Document\DocumentType::INVENTORY
+                => 'Il décrit l\'état des lieux et du matériel constaté avec vous, et les relevés de compteurs.',
+            \Modules\Rental\Document\DocumentType::CERTIFICATE
+                => 'Elle atteste votre location, par exemple pour votre employeur ou votre mutuelle.',
+            default => 'C\'est le document nommé dans l\'objet de ce message, à conserver avec votre réservation.',
+        };
     }
 
     /**
@@ -610,7 +653,11 @@ class RentalBookingMailService
             $booking,
             'rental.contract',
             $email,
-            [['path' => $absolutePath, 'name' => $fileName, 'document_id' => $documentId]],
+            [[
+                'path' => $absolutePath,
+                'name' => self::attachmentName($booking, $documentLabel, $fileName),
+                'document_id' => $documentId,
+            ]],
             $messageId,
             $trackingToken
         );
@@ -769,7 +816,11 @@ class RentalBookingMailService
             $booking,
             'rental.signed_contract',
             $email,
-            [['path' => $absolutePath, 'name' => $fileName, 'document_id' => $documentId]],
+            [[
+                'path' => $absolutePath,
+                'name' => self::attachmentName($booking, 'Contrat signé', $fileName),
+                'document_id' => $documentId,
+            ]],
             $messageId,
             $trackingToken
         );
@@ -1047,12 +1098,31 @@ class RentalBookingMailService
         }
 
         $trackingUrl = $context['tracking_url'] ?? null;
-        $link = $nextStep->onTrackingPage && is_string($trackingUrl) ? $trackingUrl : '';
+        $link = ($nextStep->onTrackingPage || $nextStep->isPayment) && is_string($trackingUrl) ? $trackingUrl : '';
+
+        // A transfer (issue #1765): the details in text under the
+        // sentence, then the tracking page, which has the QR — never a QR
+        // in the e-mail, and never a link alone.
+        $details = '';
+        if ($nextStep->isPayment) {
+            try {
+                $details = $nextStep->paymentDetails !== ''
+                    ? $nextStep->paymentDetails
+                    : (string) $this->journey?->paymentDetails($booking, $asset);
+            } catch (\Throwable) {
+                $details = '';
+            }
+        }
 
         return [
             'next_step' => $nextStep->sentence,
+            'next_step_details' => $details,
             'next_step_link' => $link,
-            'next_step_link_label' => $link !== '' ? 'Ouvrir ma page de suivi' : '',
+            'next_step_link_label' => match (true) {
+                $link === '' => '',
+                $nextStep->isPayment => "Voir le QR code et l'état du paiement",
+                default => 'Ouvrir ma page de suivi',
+            },
         ];
     }
 

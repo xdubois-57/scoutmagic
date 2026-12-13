@@ -101,7 +101,11 @@ class SuperAdminMailer
     {
         $context += [
             'site_name' => $this->siteName,
-            'login_url' => rtrim($this->baseUrl, '/') . '/login',
+            // The site's home, not its login page: the grant says where to
+            // go and lets the person sign in as usual (issue #1765, D).
+            // Written out without its scheme, never something a mail client
+            // turns into a link (issue #1765) — EmailFrame's rule.
+            'login_url' => \Core\Mail\Template\EmailFrame::displayAddress($this->baseUrl),
         ];
 
         $email = $this->renderer->render($templateId, $context);

@@ -951,7 +951,8 @@ class SendBatchHandler implements TaskHandlerInterface
             $twig,
             new \Core\Mail\Template\EmailTemplateRegistry(),
             new \Core\Mail\Template\EmailTemplateOverrideRepository($pdo),
-            $context->journal
+            $context->journal,
+            frame: \Core\Mail\Template\EmailFrame::fromSettings($context->settings)
         );
         $memberEmailService = new \Core\Member\MemberEmailService(
             new \Core\Member\MemberEmailRepository($pdo, $context->encryption),

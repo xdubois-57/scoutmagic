@@ -57,7 +57,7 @@ class ResponseColumnsTest extends TestCase
         $this->assertSame(
             [
                 'Contact', 'Repas adulte', 'Montant attendu', 'Montant reçu', 'Communication structurée',
-                'Statut paiement', 'Reste à payer', 'Bénéficiaire', 'IBAN', 'QR de paiement',
+                'Statut paiement', 'Reste à payer', 'Bénéficiaire', 'IBAN', 'QR de paiement', 'Lien de paiement',
             ],
             $this->labels($columns)
         );
@@ -83,7 +83,7 @@ class ResponseColumnsTest extends TestCase
             [
                 'Contact', 'Repas adulte',
                 'Montant attendu', 'Montant reçu', 'Communication structurée', 'Statut paiement',
-                'Reste à payer', 'Bénéficiaire', 'IBAN', 'QR de paiement',
+                'Reste à payer', 'Bénéficiaire', 'IBAN', 'QR de paiement', 'Lien de paiement',
                 'Référence du billet', 'État du billet', "Heure d'entrée", 'QR du billet',
             ],
             $this->labels($columns)
@@ -143,6 +143,8 @@ class ResponseColumnsTest extends TestCase
             'Bénéficiaire' => 'Unité Saint-Jean',
             'IBAN' => 'BE68 5390 0754 7034',
             'QR de paiement' => 'https://example.be/finance/qr/11/token',
+            // The page with the QR (issue #1765), what a mail links to.
+            'Lien de paiement' => 'https://example.be/finance/paiement/11/token',
         ], $values);
     }
 
@@ -163,6 +165,8 @@ class ResponseColumnsTest extends TestCase
         $this->assertSame('0,00 €', $values['Reste à payer']);
         // A QR that would only answer 404 is no QR at all.
         $this->assertSame('', $values['QR de paiement']);
+        // The page stays: once paid it says « Paiement reçu — merci ».
+        $this->assertSame('https://example.be/finance/paiement/11/token', $values['Lien de paiement']);
         $this->assertSame('Unité Saint-Jean', $values['Bénéficiaire']);
     }
 
@@ -257,6 +261,9 @@ class ResponseColumnsTest extends TestCase
         );
         $receivables->method('paymentQrUrl')->willReturnCallback(
             static fn(string $source, int $id, string $base): string => $base . '/finance/qr/' . $id . '/token'
+        );
+        $receivables->method('paymentPageUrl')->willReturnCallback(
+            static fn(string $source, int $id, string $base): string => $base . '/finance/paiement/' . $id . '/token'
         );
 
         return new ResponseColumns($receivables, null, 'https://example.be', $this->accounts());

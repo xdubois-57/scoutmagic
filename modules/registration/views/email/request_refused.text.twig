@@ -4,4 +4,6 @@ Nous sommes au regret de vous informer que votre demande d'inscription pour {{ p
 
 Vous pouvez consulter le suivi de cette demande à l'aide de ce lien, tant qu'il est valide : {{ lien_suivi }}
 
+Pour en parler, ou pour savoir si une place pourrait se libérer, adressez-vous à l'équipe de l'unité{% if site_contact is defined and site_contact %} en écrivant à {{ site_contact }}{% endif %}.
+
 {% include 'email/signature.text.twig' %}

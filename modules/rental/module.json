@@ -2,7 +2,7 @@
   "id": "rental",
   "name": "Locations",
   "description": "Location des biens de l'unité : locaux, terrains, tentes, remorques.",
-  "version": "1.56.0",
+  "version": "1.57.0",
   "privacy": {
     "declarations": "Modules\\Rental\\Privacy\\RentalProcessingDeclarations",
     "data_provider": "Modules\\Rental\\Privacy\\RentalPersonalDataProvider"
@@ -1729,6 +1729,11 @@
       "template": "@rental/email/document.html.twig",
       "variables": [
         {
+          "name": "document_description",
+          "label": "Ce que contient le document",
+          "example": "Elle détaille le montant de votre location et ce qu'il reste à payer."
+        },
+        {
           "name": "document_subject",
           "label": "Sujet selon le document envoyé",
           "example": "Contrat de location"
@@ -2033,7 +2038,7 @@
       "id": "rental.tracking_link",
       "label": "Nouveau lien de suivi",
       "description": "Envoyé au demandeur quand son lien de suivi est régénéré, l'ancien cessant alors de fonctionner. Un bloc « Et maintenant ? », ajouté automatiquement selon la réservation, lui dit ce qu'il doit faire ensuite.",
-      "default_subject": "Votre nouveau lien de suivi",
+      "default_subject": "{{ asset_name }} : nouveau lien de suivi de votre réservation",
       "template": "@rental/email/tracking_link.html.twig",
       "variables": [
         {

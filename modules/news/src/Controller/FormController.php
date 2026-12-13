@@ -733,32 +733,33 @@ class FormController extends AbstractController
 
     /**
      * The starting body of a payment reminder, for « ceux qui n'ont pas
-     * payé » (issue #1630) — the shape of finance's own campaign reminder
-     * (CampaignReminderService::draftBody()): what is still owed, the QR,
-     * the same details in text under it for a mail client that blocks
-     * images, one transfer per booking with its communication.
+     * payé » (issue #1630), in the shape issue #1765 set for every payment
+     * e-mail: what the payment is for, then everything needed to pay in
+     * text — amount, beneficiary, IBAN, communication — then a plain link
+     * to the page with the QR. **No QR image**: in a bulk mailing it is the
+     * strongest « quishing » signal a filter knows, and it cannot be
+     * scanned on the phone the e-mail is read on. Never a link alone
+     * either — that is the shape of phishing itself.
      *
      * **Payment only.** Never the ticket block, even on a form that
-     * delivers tickets: the ticket went out with the confirmation, and two
-     * QR codes in one message is the risk of a banking app scanning the
-     * wrong one. The text is a starting point the staff can change.
+     * delivers tickets: the ticket went out with the confirmation. The
+     * text is a starting point the staff can change.
      */
     public static function paymentReminderDraftBody(string $eventTitle): string
     {
         $remaining = '{{' . ResponseColumns::AMOUNT_REMAINING . '}}';
 
         return '<p>Bonjour,</p>'
-            . '<p>Il reste ' . $remaining . ' à régler pour '
-            . htmlspecialchars($eventTitle, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '.</p>'
-            . '<p><img src="{{' . ResponseColumns::PAYMENT_QR . '}}" alt="QR de paiement" width="200" height="200"></p>'
+            . '<p>Pour finaliser votre inscription à '
+            . htmlspecialchars($eventTitle, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
+            . ', il reste ' . $remaining . ' à régler.</p>'
             . '<p>Bénéficiaire : {{' . ResponseColumns::BENEFICIARY . '}}<br>'
             . 'IBAN : {{' . ResponseColumns::IBAN . '}}<br>'
             . 'Communication : {{' . ResponseColumns::STRUCTURED_COMMUNICATION . '}}<br>'
             . 'Montant : ' . $remaining . '</p>'
             . '<p><strong>Un virement par réservation, s\'il vous plaît</strong>, avec cette communication : '
             . "c'est ce qui nous permet d'identifier chaque paiement à son arrivée.</p>"
-            . "<p>Si le code ne s'affiche pas, votre logiciel de messagerie bloque les images : les "
-            . 'informations sous le code suffisent pour faire le virement à la main.</p>'
+            . '<p><a href="{{' . ResponseColumns::PAYMENT_LINK . '}}">Voir le QR code et l\'état du paiement</a></p>'
             . '<p>Merci !</p>';
     }
 

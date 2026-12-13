@@ -60,7 +60,12 @@ class EmailTemplateRenderer
         private EmailTemplateRegistry $registry,
         private EmailTemplateOverrideRepository $overrides,
         private ?JournalService $journal = null,
-        private HtmlSanitizer $sanitizer = new HtmlSanitizer()
+        private HtmlSanitizer $sanitizer = new HtmlSanitizer(),
+        // Who sent it: the unit's name, the site's address, a contact. The
+        // frame prints them under every message (issue #1765, F). Optional
+        // only so a test can build a renderer without settings; every
+        // composition root passes one.
+        private ?EmailFrame $frame = null
     ) {
     }
 
@@ -88,12 +93,36 @@ class EmailTemplateRenderer
             throw new \InvalidArgumentException("Unknown e-mail template '{$templateId}'");
         }
 
+        $context = $this->withFrame($context);
         $override = $this->overrides->find($templateId);
         if ($override === null) {
             return $this->renderShipped($template, $context);
         }
 
         return $this->renderCustomised($template, $override, $context);
+    }
+
+    /**
+     * The frame's values under whatever the caller passed: a value the
+     * caller gives wins, a missing or empty one is filled from the frame —
+     * so a task that never thought of `site_name` still signs its messages.
+     *
+     * @param array<string, mixed> $context
+     * @return array<string, mixed>
+     */
+    private function withFrame(array $context): array
+    {
+        if ($this->frame === null) {
+            return $context;
+        }
+
+        foreach ($this->frame->toContext() as $key => $value) {
+            if (!isset($context[$key]) || $context[$key] === '') {
+                $context[$key] = $value;
+            }
+        }
+
+        return $context;
     }
 
     /**
@@ -192,9 +221,12 @@ class EmailTemplateRenderer
      * @param array<string, mixed> $context
      * @return array{
      *     site_name: string,
+     *     site_address: string,
+     *     site_contact: string,
      *     footer_note: string,
      *     footer_link: string,
      *     next_step: string,
+     *     next_step_details: string,
      *     next_step_link: string,
      *     next_step_link_label: string
      * }
@@ -205,9 +237,12 @@ class EmailTemplateRenderer
 
         return [
             'site_name' => $text('site_name'),
+            'site_address' => $text('site_address'),
+            'site_contact' => $text('site_contact'),
             'footer_note' => $text('footer_note'),
             'footer_link' => $text('footer_link'),
             'next_step' => $text('next_step'),
+            'next_step_details' => $text('next_step_details'),
             'next_step_link' => $text('next_step_link'),
             'next_step_link_label' => $text('next_step_link_label'),
         ];

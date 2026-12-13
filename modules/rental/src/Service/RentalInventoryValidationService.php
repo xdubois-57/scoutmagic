@@ -426,7 +426,7 @@ class RentalInventoryValidationService
                     $path,
                     $document->originalName ?? 'etat-des-lieux.pdf',
                     false,
-                    null,
+                    $document->type,
                     $document->id
                 );
                 $sent = true;

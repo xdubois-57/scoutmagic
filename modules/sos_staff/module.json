@@ -2,7 +2,7 @@
   "id": "sos_staff",
   "name": "Téléphone d'urgence",
   "description": "Dévie le numéro d'urgence de l'unité vers le staff de garde.",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "privacy": {
     "declarations": "Modules\\SosStaff\\Privacy\\SosStaffProcessingDeclarations",
     "data_provider": "Modules\\SosStaff\\Privacy\\SosStaffPersonalDataProvider"
@@ -287,7 +287,7 @@
       "id": "sos_staff.admin_alert",
       "label": "Alerte de redirection SOS Staff d'U",
       "description": "Envoyé à chaque chef d'unité et à chaque superadmin quand la redirection du numéro SOS échoue — une fois par panne, jusqu'à ce qu'une redirection réussisse.",
-      "default_subject": "Alerte — Redirection SOS Staff d'U",
+      "default_subject": "Redirection SOS : erreur du fournisseur de téléphonie",
       "template": "@sos_staff/email/admin_alert.html.twig",
       "variables": [
         {

@@ -65,9 +65,12 @@
                 </p>
             {% elseif provider.is_local %}
                 <div class="alert alert-warning small mt-3 mb-0">
-                    Aucun quota journalier connu. Les messages partent directement depuis le serveur, sans relais :
-                    la délivrabilité dépend de la réputation de son adresse IP, et beaucoup d'hébergeurs bloquent
-                    le port 25 sortant. À garder en dernier recours.
+                    Aucun quota journalier connu. Les messages partent par l'envoi local de l'hébergement, sans
+                    relais : sur un hébergement mutualisé, l'adresse IP est partagée avec d'autres clients, et
+                    l'hébergeur peut remplacer l'adresse de retour des rebonds par la sienne. La délivrabilité
+                    n'est donc pas maîtrisée. À garder en dernier recours : ajoutez un relais SMTP authentifié
+                    avec l'adresse d'expédition — celui de votre messagerie, ou un service d'envoi dédié (Brevo,
+                    Mailjet, Postmark, Amazon SES…) si l'unité envoie des publipostages.
                 </div>
             {% else %}
                 <p class="small text-body-secondary mt-3 mb-0">

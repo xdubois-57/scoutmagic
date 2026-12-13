@@ -7,11 +7,13 @@
 #}
 {% extends 'email/base.html.twig' %}
 {% block content %}
-    <h2 style="margin:0 0 20px;font-size:20px;line-height:1.3;color:#212529;">Votre nouveau lien de suivi</h2>
+    <h2 style="margin:0 0 20px;font-size:20px;line-height:1.3;color:#212529;">Réservation {{ reference }} : nouveau lien de suivi</h2>
     <p style="margin:0 0 16px;">Bonjour {{ renter_name }},</p>
     <p style="margin:0 0 16px;">
-        Le lien de suivi de votre demande a été remplacé : l'ancien ne fonctionne plus, voici le
-        nouveau.
+        Nos gestionnaires des locations viennent de remplacer le lien de suivi de votre
+        réservation, à votre demande ou parce qu'ils ont jugé que l'ancien avait pu circuler.
+        L'ancien lien est désactivé pour votre sécurité : personne ne peut plus ouvrir votre
+        réservation avec lui. Voici le nouveau.
     </p>
     <p style="margin:0 0 16px;">
         <strong>{{ asset_name }}</strong>, du {{ arrival_date }} au {{ departure_date }}<br>

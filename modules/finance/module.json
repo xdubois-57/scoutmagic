@@ -2,7 +2,7 @@
   "id": "finance",
   "name": "Finances",
   "description": "Comptes, mouvements et justificatifs.",
-  "version": "1.32.0",
+  "version": "1.33.0",
   "privacy": {
     "declarations": "Modules\\Finance\\Privacy\\FinanceProcessingDeclarations",
     "data_provider": "Modules\\Finance\\Privacy\\FinancePersonalDataProvider"
@@ -203,6 +203,21 @@
       "menu": "notre_unite",
       "role_min": "public",
       "label": ""
+    },
+    {
+      "path": "/finance/paiement/{id}/{token}",
+      "method": "GET",
+      "controller": "Modules\\Finance\\Controller\\ReceivableQrController",
+      "action": "page",
+      "menu": "notre_unite",
+      "role_min": "public",
+      "label": "",
+      "breadcrumb": {
+        "label": "Paiement à effectuer",
+        "parents": [
+          "Notre unité"
+        ]
+      }
     },
     {
       "path": "/finance/reconciliation",

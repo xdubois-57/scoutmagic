@@ -1365,7 +1365,11 @@ class NotificationServiceTest extends TestCase
         $this->service->sendEmailsForNotifications([$notificationId], static fn(): bool => true, $mailer);
 
         $this->assertCount(1, $sent);
-        $this->assertSame('Nouvelle notification', $sent[0]['subject']);
+        // A subject that says where, not « Nouvelle notification » — the
+        // bare alarm a phishing kit sends — and the rubric, never the
+        // content (issue #1765, D).
+        $this->assertSame('Un message vous attend dans votre espace', $sent[0]['subject']);
+        $this->assertStringContainsString('rubrique « Test »', $sent[0]['text']);
         $this->assertStringNotContainsString('Kaa', $sent[0]['html']);
         $this->assertStringNotContainsString('Détail sensible', $sent[0]['html']);
         $this->assertStringNotContainsString('Détail sensible', $sent[0]['text']);

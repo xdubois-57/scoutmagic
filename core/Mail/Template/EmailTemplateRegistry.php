@@ -99,27 +99,41 @@ class EmailTemplateRegistry
             ),
             new EmailTemplate(
                 id: 'account_security_change',
-                label: 'Alerte de sécurité du compte',
+                label: 'Avis de changement sur le compte',
                 description: "Envoyé au titulaire d'un compte quand un mot de passe y est défini ou modifié, "
                     . "quand une clé d'accès (passkey) y est ajoutée ou retirée, quand un identifiant "
                     . "d'appareil ou un appareil de notification y est enregistré ; aux adresses d'un membre "
                     . "quand une adresse secondaire est ajoutée à sa fiche puis confirmée ; et à chaque "
-                    . "superadmin quand le droit superadmin est accordé ou retiré.",
-                defaultSubject: 'Alerte de sécurité sur votre compte',
+                    . "superadmin quand le droit superadmin est accordé ou retiré. L'objet dit ce qui a "
+                    . "changé.",
+                // One subject per change (AccountSecurityChange::subject(),
+                // issue #1765): never « Alerte de sécurité », the subject
+                // line of account phishing.
+                defaultSubject: '{{ change_subject }}',
                 template: 'email/account_security_change.html.twig',
                 variables: [
+                    new EmailTemplateVariable(
+                        'change_subject',
+                        'Objet : ce qui a changé, en bref',
+                        "Nouvelle clé d'accès sur votre compte"
+                    ),
                     new EmailTemplateVariable(
                         'change_label',
                         'Ce qui a changé',
                         "Une clé d'accès (passkey) a été ajoutée à votre compte"
                     ),
                     new EmailTemplateVariable('changed_at', 'Date et heure du changement', '11/11/2026 à 14:32'),
-                    new EmailTemplateVariable('credential_label', "Nom de la clé ou de l'appareil", 'iPhone'),
                     new EmailTemplateVariable(
-                        'login_url',
-                        'Lien vers la page de connexion',
-                        'https://exemple.be/login'
+                        'detail_label',
+                        'Nature du détail (clé, appareil, adresse)',
+                        'Nom de la clé'
                     ),
+                    new EmailTemplateVariable(
+                        'credential_label',
+                        'Détail : nom de la clé, appareil ou adresse',
+                        'iPhone'
+                    ),
+                    new EmailTemplateVariable('site_address', 'Adresse du site, en texte', 'exemple.be'),
                     new EmailTemplateVariable(
                         'account_url',
                         'Lien vers la page où vérifier',
@@ -133,9 +147,10 @@ class EmailTemplateRegistry
                 id: 'member_email_confirmation',
                 label: "Confirmation d'une adresse secondaire",
                 description: "Envoyé à une adresse qu'un membre vient d'ajouter à sa fiche, pour qu'il la confirme.",
-                defaultSubject: 'Confirmez votre adresse email',
+                defaultSubject: "Confirmez l'adresse ajoutée pour {{ member_name }}",
                 template: 'email/member_email_confirmation.html.twig',
                 variables: [
+                    new EmailTemplateVariable('member_name', 'Prénom du membre', 'Camille'),
                     new EmailTemplateVariable(
                         'confirm_url',
                         'Lien de confirmation',
@@ -173,7 +188,7 @@ class EmailTemplateRegistry
                 id: 'notification',
                 label: 'Notification par email',
                 description: "Envoyé pour une notification dont le destinataire a laissé le canal « email » actif.",
-                defaultSubject: 'Nouvelle notification',
+                defaultSubject: '{{ title }}',
                 template: 'email/notification.html.twig',
                 variables: [
                     new EmailTemplateVariable('title', 'Titre de la notification', 'Sauvegarde terminée'),
@@ -202,7 +217,11 @@ class EmailTemplateRegistry
                 template: 'email/super_admin_granted.html.twig',
                 variables: [
                     new EmailTemplateVariable('granted_by', "Qui a accordé l'accès", 'akela@exemple.be'),
-                    new EmailTemplateVariable('login_url', 'Lien de connexion', 'https://exemple.be/login'),
+                    // Kept under its old name so a reworded copy still
+                    // renders, but it is the site's address now, written
+                    // as text: an unexpected grant arrives with no login
+                    // link to click (issue #1765, D).
+                    new EmailTemplateVariable('login_url', 'Adresse du site, en texte', 'exemple.be'),
                 ]
             ),
             new EmailTemplate(
@@ -214,9 +233,9 @@ class EmailTemplateRegistry
             ),
             new EmailTemplate(
                 id: 'super_admin_deactivated',
-                label: 'Compte suspendu',
-                description: "Envoyé à la personne dont le compte vient d'être suspendu.",
-                defaultSubject: 'Votre accès au site a été suspendu',
+                label: 'Compte mis en pause',
+                description: "Envoyé à la personne dont le compte vient d'être mis en pause par un administrateur.",
+                defaultSubject: 'Votre compte est mis en pause',
                 template: 'email/super_admin_deactivated.html.twig'
             ),
         ];
