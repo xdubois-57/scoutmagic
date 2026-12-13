@@ -1618,24 +1618,38 @@ class MassMailService
      */
     public function checkAndMarkSentIfComplete(int $emailId, ?int $actorId = null): void
     {
-        $email = $this->emailRepository->findById($emailId);
-        if ($email === null || $email->status !== Email::STATUS_SENDING) {
-            return;
-        }
-        if ($this->deliveryRepository->hasUnsettled($emailId)) {
-            return;
-        }
+        // One transaction under the email's row lock (issue #1684): « Renvoyer »
+        // takes the same lock before it puts a message back to 'pending'.
+        // Without it, a resend landing between « nothing is unsettled » and
+        // the flip to 'sent' left a mailing shown as sent with a message
+        // pending — which, once processed, found the status no longer
+        // 'sending' and never wrote its end line — and counts that
+        // described the resend rather than the pass that just ended.
+        $counts = $this->emailRepository->atomically(function () use ($emailId): ?array {
+            $email = $this->emailRepository->findByIdForUpdate($emailId);
+            if ($email === null || $email->status !== Email::STATUS_SENDING) {
+                return null;
+            }
+            if ($this->deliveryRepository->hasUnsettled($emailId)) {
+                return null;
+            }
 
-        // What the pass came to, not only that it ended (issue #1495): « envoi
-        // terminé » used to be written whether all the messages left or none
-        // did. Counts, never an address; a `warning` when a message failed.
-        // Read BEFORE the mailing is shown as sent: once it is, « Renvoyer »
-        // is offered and can put a message back to pending, so counts read
-        // after would describe the resend, not the pass that just ended.
-        $counts = $this->deliveryRepository->countGroupedByStatus($emailId);
+            // What the pass came to, not only that it ended (issue #1495):
+            // « envoi terminé » used to be written whether all the messages
+            // left or none did. Counts, never an address; a `warning` when a
+            // message failed. Read BEFORE the mailing is shown as sent: once
+            // it is, « Renvoyer » is offered and can put a message back to
+            // pending, so counts read after would describe the resend, not
+            // the pass that just ended.
+            $counts = $this->deliveryRepository->countGroupedByStatus($emailId);
+            $this->emailRepository->updateStatus($emailId, Email::STATUS_SENT, true);
+
+            return $counts;
+        });
+        if ($counts === null) {
+            return;
+        }
         $errors = $counts['error'];
-
-        $this->emailRepository->updateStatus($emailId, Email::STATUS_SENT, true);
 
         $this->journalService->log(
             'mass_mail',
@@ -1703,13 +1717,26 @@ class MassMailService
         // deferred this very message since it was read; the UPDATE refuses
         // a 'deferred' row itself, and nothing else — the mailing's status,
         // the batch chain, the journal — moves unless it did.
-        if (!$this->deliveryRepository->resend($deliveryId, $lostDeferred, $delivery->attempts)) {
-            throw new MassMailException(self::RESEND_REFUSED_DEFERRED);
-        }
+        //
+        // **And the mailing's row decides the mailing** (issue #1684): the
+        // message is put back and the mailing's status read in one
+        // transaction under the same lock as the flip to 'sent'
+        // ({@see checkAndMarkSentIfComplete()}). Whichever comes second reads
+        // what the first left: a flip that already happened is undone here,
+        // and a flip that has not yet happened finds the message pending.
+        $resent = $this->emailRepository->atomically(function () use ($deliveryId, $delivery, $lostDeferred): bool {
+            $email = $this->emailRepository->findByIdForUpdate($delivery->emailId);
+            if (!$this->deliveryRepository->resend($deliveryId, $lostDeferred, $delivery->attempts)) {
+                return false;
+            }
+            if ($email !== null && $email->status === Email::STATUS_SENT) {
+                $this->emailRepository->updateStatus($delivery->emailId, Email::STATUS_SENDING);
+            }
 
-        $email = $this->emailRepository->findById($delivery->emailId);
-        if ($email !== null && $email->status === Email::STATUS_SENT) {
-            $this->emailRepository->updateStatus($delivery->emailId, Email::STATUS_SENDING);
+            return true;
+        });
+        if (!$resent) {
+            throw new MassMailException(self::RESEND_REFUSED_DEFERRED);
         }
 
         $this->ensureBatchTaskScheduled(true);
