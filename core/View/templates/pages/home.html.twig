@@ -129,6 +129,16 @@
             {% endif %}
             </div>
 
+            {#
+              « Bien démarrer dans votre unité » (#1812) — outside the band
+              above and outside its priority rule: a card of its own, under
+              whatever the band says, for a signed-in account that still has
+              a step to take. Null for everyone else (GettingStartedService).
+            #}
+            {% if getting_started|default(null) is not null %}
+                {% include 'partials/getting_started_card.html.twig' with { card: getting_started } only %}
+            {% endif %}
+
             <div class="mb-4">
                 {{ editable_image('home.hero', 'Photo d\'accueil', 'img-fluid rounded w-100') }}
             </div>
@@ -162,6 +172,11 @@
 {% endblock %}
 
 {% block scripts %}
+    {% if getting_started|default(null) is not null %}
+        {# Keeps or removes the card's device lines (§8.131). Only a page
+           carrying the card needs it. #}
+        <script src="{{ asset('/assets/js/getting-started.js') }}" defer></script>
+    {% endif %}
     {% if group_activity|default(null) is not null %}
         {# The band is the server's answer at the moment of the request, and
            the back button restores it from the browser's cache without

@@ -113,7 +113,9 @@
     </div>
 
     {# Passkey section #}
-    <div class="card mb-3">
+    {# The id is the target of the home page's « Configurer une clé
+       numérique » shortcut (#1812). #}
+    <div class="card mb-3" id="account-passkeys">
         <div class="card-body">
             <h2 class="h5 mb-3">Clés numériques</h2>
 
@@ -202,7 +204,9 @@
     {% endif %}
 
     {# Push notifications section #}
-    <div class="card mb-3">
+    {# The id is the target of the home page's « Activer les
+       notifications » shortcut (#1812). #}
+    <div class="card mb-3" id="account-notifications">
         <div class="card-body">
             <h2 class="h5 mb-3">Notifications</h2>
             <div class="form-check form-switch">

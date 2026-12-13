@@ -118,7 +118,6 @@ final class HelpLabelDriftTest extends TestCase
         // The browser's own menu, and a print dialog's option.
         'installer-application' => [
             "Ajouter à l'écran d'accueil",
-            "Installer l'application",
             "Sur l'écran d'accueil",
         ],
         'etiquettes-paiement' => ['ajuster à la page'],

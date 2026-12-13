@@ -325,6 +325,9 @@
     "/mass-mail/{id}": {
       "id": "1"
     },
+    "/getting-started/steps/{step}": {
+      "step": "calendar"
+    },
     "/members/emails/confirm/{id}": {
       "id": "1"
     },

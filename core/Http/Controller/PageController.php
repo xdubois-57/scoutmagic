@@ -11,6 +11,7 @@ namespace Core\Http\Controller;
 use Core\Config\ScoutYearService;
 use Core\Cookie\CookieConsentService;
 use Core\ExternalSource\ExternalSources;
+use Core\GettingStarted\GettingStartedService;
 use Core\Http\Request;
 use Core\Http\Response;
 use Core\Member\SectionService;
@@ -47,7 +48,11 @@ class PageController extends AbstractController
         private SectionService $sectionService,
         private UnitStaffSectionService $unitStaffSectionService,
         private ScoutYearService $scoutYearService,
-        private ?HookRegistry $hooks = null
+        private ?HookRegistry $hooks = null,
+        // « Bien démarrer dans votre unité » (§8.131, #1812). Optional only
+        // so the tests that never look at it keep their construction; the
+        // composition root always passes it.
+        private ?GettingStartedService $gettingStarted = null
     ) {
     }
 
@@ -94,6 +99,10 @@ class PageController extends AbstractController
             ) ?? [],
             'group_activity' => $groupActivity,
             'payment_due' => $paymentDue,
+            // Not part of the band above and not in its priority order: a
+            // card of its own, under the band, that never pushes aside what
+            // the family owes or what happened in their groups.
+            'getting_started' => $this->gettingStarted?->cardForCurrentUser(),
         ]);
     }
 

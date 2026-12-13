@@ -49,6 +49,9 @@ class PreviewYearIsDisplayOnlyTest extends TestCase
             1,
             'the staff listing; which sections may be edited is decided in the authorization year',
         ],
+        // The family's pages the home card links to (#1812); each page
+        // re-checks access when opened, like the line just below.
+        'core/GettingStarted/GettingStartedService.php' => [1, 'the member pages a home-page shortcut links to; each page re-checks access'],
         'core/Member/Controller/MemberSearchController.php' => [3, 'admin search, record and export of the year shown'],
         'core/Offline/LinkedMemberPages.php' => [1, 'the URLs to precache; each page re-checks access when fetched'],
         'modules/calendar/src/Controller/CalendarChiefController.php' => [

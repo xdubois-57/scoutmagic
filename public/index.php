@@ -4858,6 +4858,27 @@ $router->addRoute(
     'answer',
     'identified'
 );
+// The home page's « Bien démarrer dans votre unité » card (ARCHITECTURE.md
+// §8.131, #1812): « Ne plus afficher », and « C'est fait » / « Pas utile »
+// on the two steps the site cannot see the end of. Plain form POSTs that
+// redirect to the home page. role_min: identified — the account is the
+// session's, never a value in the form — and the CSRF token is mandatory
+// (SECURITY.md §4). {step} is checked against the closed list
+// (Core\GettingStarted\GettingStartedStep): anything else is a 404.
+$router->addRoute(
+    'POST',
+    '/getting-started/hide',
+    \Core\Http\Controller\GettingStartedController::class,
+    'hide',
+    'identified'
+);
+$router->addRoute(
+    'POST',
+    '/getting-started/steps/{step}',
+    \Core\Http\Controller\GettingStartedController::class,
+    'settle',
+    'identified'
+);
 
 // Notification centre (Core\Notification, Lot 2)
 $router->addRoute(
@@ -7453,6 +7474,13 @@ $memberPageService = new \Core\Member\MemberPageService(
 );
 
 // Register controllers with dependencies
+// « Bien démarrer dans votre unité » (Core\GettingStarted, ARCHITECTURE.md
+// §8.131, #1812): the home page's card, and the controller recording its
+// answers, share one repository. The card reads the welcome dialog's two
+// refusals (§8.111) — a « Plus tard » there settles the same step here —
+// and asks the calendar module through $moduleHooks at request time, so it
+// sees that hook whichever later block registers it.
+$gettingStartedRepository = new \Core\GettingStarted\GettingStartedRepository($pdo);
 $frontController->registerController(
     PageController::class,
     new PageController(
@@ -7462,8 +7490,25 @@ $frontController->registerController(
         $sectionService,
         $unitStaffSectionService,
         $scoutYearService,
-        $moduleHooks
+        $moduleHooks,
+        new \Core\GettingStarted\GettingStartedService(
+            $gettingStartedRepository,
+            $pushInvitationRepository,
+            $passkeyInvitationRepository,
+            new \Core\Security\WebAuthnCredentialRepository($pdo),
+            $memberService,
+            (string) ($secrets['vapid_public_key'] ?? ''),
+            $moduleHooks,
+            $temporaryMemberProvider,
+            $userAccountRepo,
+            $scoutYearResolver,
+            $cookieConsentService
+        )
     )
+);
+$frontController->registerController(
+    \Core\Http\Controller\GettingStartedController::class,
+    new \Core\Http\Controller\GettingStartedController($twig, $gettingStartedRepository)
 );
 $frontController->registerController(CookieController::class, new CookieController($twig, $cookieConsentService));
 $setupController = new SetupController($twig, $secretManager, $dkimManager, $schemaPath, __DIR__);
@@ -8413,6 +8458,14 @@ if ($isEnabled('calendar')) {
             $journalService,
             $calendarNotificationService
         )
+    );
+
+    // « Abonner mon calendrier » on the home page's getting-started card
+    // (§7.4 hook, §8.131, #1812) — resolved per request through
+    // $moduleHooks, so with the module off the card has no calendar line.
+    $moduleHooks->register(
+        \Core\Module\GettingStartedCalendarProvider::class,
+        new \Modules\Calendar\Service\GettingStartedCalendarStep()
     );
 }
 

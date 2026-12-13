@@ -7332,6 +7332,30 @@ A family excuses its child for a section's meeting and leaves a word for the sta
 
 **Journal (D16)**: one `info` line per excuse, withdrawal, word saved or deleted, and per refusal for a deadline — ids, action and reason, never a name nor the text.
 
+### 8.131 « Bien démarrer dans votre unité » — the home page's getting-started card (`Core\GettingStarted`, #1812)
+
+A parent who has just received the site's address has five things to set up, and they live on four different screens: installing the application (`docs/help/installer-application.md`), a digital key and the notifications (« Mon compte », and the installed application's welcome dialog, §8.111), the personal agenda feed (the calendar's « S'abonner au calendrier » block) and the family's extra addresses (a member's page, `MemberEmailService`). Nothing told them those screens existed. **The card is a set of shortcuts to them, and deliberately nothing more**: no wizard, no chain of dialogs, no progress figure, no new address flow. It opens nothing by itself — the welcome dialog (§8.111) and the tips (§8.95) keep the only two modal slots — and every action is a link or a button the reader presses.
+
+**Where it sits.** `pages/home.html.twig`, under the `data-home-band` slot and outside its if/elseif priority rule (payments, then group activity, then the editorial banner): the band keeps its order and its single slot, and the card is a `card`, not a fourth band. `PageController::home()` asks `GettingStartedService::cardForCurrentUser()`, which — like the band's providers — resolves the caller from the session and answers null for anybody it has nothing to say to: an anonymous visitor, a cookie banner not answered yet, a profile without its names (`ProfileCompletionGate`, #1777), an account that chose « Ne plus afficher ». Those are the same obligations, in the same order, the welcome dialog waits behind.
+
+**Each line is decided in two halves, as the welcome dialog's proposals are.** The server keeps what the ACCOUNT still needs (`GettingStartedCard`); the browser (`public/assets/js/getting-started.js`) keeps what the DEVICE can carry out, and removes the rest — absent, never greyed out:
+
+| Line | Server | Device |
+|---|---|---|
+| Installer l'application | always shipped | removed in the installed application; shown with the browser's own prompt once `beforeinstallprompt` announced one (`prompt()` only on the click), or with the help page on iOS Safari (`navigator.standalone === false`), whose installation is manual; otherwise left hidden — the site cannot tell, so it does not promise |
+| Configurer une clé numérique | no `webauthn_credentials` row and no « Plus tard » in `passkey_invitation_dismissed_at` | `ScoutMagicPasskeys.isSupported()`, then `hasPlatformAuthenticator()` |
+| Activer les notifications | a VAPID pair and no « Plus tard » in `push_invitation_dismissed_at` | Web Push available and `Notification.permission === 'default'` |
+| Abonner mon calendrier | `Core\Module\GettingStartedCalendarProvider` registered (the `calendar` module enabled) and not settled | — |
+| Ajouter une adresse e-mail familiale | the account's address is linked to at least one member this year (`MemberService::getLinkedMembers()`, the temporary member left out as in `Core\Offline\LinkedMemberPages`) and not settled | — |
+
+**A refusal in the welcome dialog settles the same step here.** The card reads the two `*_invitation_dismissed_at` columns rather than keeping its own: a parent who said « Plus tard » to a key in the installed application is not offered it again on the home page by a shortcut. The settings themselves stay one click away in « Mon compte », where they always were. The key line does not wait for a recent sign-in, unlike the dialog: it is a link to « Mon compte », which asks for one itself (`RecentAuthentication`).
+
+**Lines ship `hidden` when they depend on the device**, and the card itself ships hidden when no other line is left (`GettingStartedCard::hasAccountSteps()`), so a phone that can do none of them never flashes an empty card; the script shows the card exactly while a line is visible. The targets are anchors on the existing screens — `/account#account-passkeys`, `/account#account-notifications`, `/calendar#calendar-subscribe`, `/members/{id}#member-emails` — never the personal feed URL itself, which is a secret (`calendar_personal_tokens`). Several children give one button per member page, named after the child; the address flow on that page is untouched (confirmation, recent sign-in, security alerts, `canAccess()` with no role bypass).
+
+**Two pieces of state, on the account, and only for what the site cannot know.** `user_accounts.getting_started_hidden_at` (« Ne plus afficher », the whole card, every device) and `getting_started_settled_steps` (« C'est fait » / « Pas utile » on the calendar and the family address — `GettingStartedStep`, a closed list). Both answers settle a step the same way and neither is stored: the row says « do not show this again », nothing about what the person did. Copying the feed link or opening an agenda proves no subscription, so the site never claims one; the person says so. Installing, a key and the notifications offer no mark — the site reads them every time, and a mark could only contradict it. **No cookie, no `localStorage`, no device identity**: two accounts using one browser in turn never inherit each other's choices, and one parent finds the same card on the family computer and on their phone, less what each device has already done. No journaling: display preferences, §8.95's footing.
+
+**`POST /getting-started/hide` and `POST /getting-started/steps/{step}`** (`Core\Http\Controller\GettingStartedController`, `role_min: identified`, CSRF token mandatory — SECURITY.md §4) are plain form posts that redirect to `/`, so the card works with a keyboard and without a script. The account is the session's, never a form value; `{step}` outside `GettingStartedStep` is a 404, so the three deduced steps cannot be marked. Tests: `Tests\Core\GettingStarted\*` (the decision, the repository on SQLite and on the production engine), `GettingStartedControllerTest` and `GettingStartedRbacTest`, `Tests\Core\View\GettingStartedCardTest`, `PageControllerTest` (the band untouched), `tests/js/getting-started.test.js`, `tests/e2e/specs/getting-started.spec.js` (a new parent, end to end).
+
 ## 9. Installation / bootstrap
 
 ### 9.1 First install: bootstrap.php
@@ -7425,7 +7449,7 @@ core/
                  QueryCounter — the PDO every request runs on counts and times its statements
   View/          Twig bootstrap, helpers, partials, SectionRepository, EditableContentService
   Mail/          MailService, DkimManager, DnsVerifier
-  Module/        ModuleManager, module-into-core hook interfaces (BadgeUsageProvider, FunctionFlagsProvider, HomeBannerProvider, HomeNewsProvider, HomePaymentDueProvider, MemberPaymentProvider, SectionResponsableProvider — §7.4)
+  Module/        ModuleManager, module-into-core hook interfaces (BadgeUsageProvider, FunctionFlagsProvider, GettingStartedCalendarProvider, HomeBannerProvider, HomeNewsProvider, HomePaymentDueProvider, MemberPaymentProvider, SectionResponsableProvider — §7.4)
   Config/        SettingService, ScoutYearService
   Scheduler/     SchedulerService, SchedulerRunner, TaskContext, TaskHandlerInterface
   Journal/       JournalService
@@ -7439,6 +7463,7 @@ core/
   ScoutYear/     ScoutYearResolver, ScoutYearAdminService, ScoutYearSession,
                  ScoutYearTransitionService + ScoutYearTransitionStepRepository (§8.26)
   Notification/  NotificationService, NotificationRegistry, notification centre + Web Push (§8.24)
+  GettingStarted/ GettingStartedService, GettingStartedRepository — the home page's « Bien démarrer » card (§8.131)
   Maintenance/   BackupService, VersionFile, GitHubReleaseClient, GitHubWebhookService (§8.15–§8.18)
   Import/        Desk CSV import pipeline (§8.1)
   Pdf/           PosterPdfService, PdfCompressor (A4 poster generation, Ghostscript compression)

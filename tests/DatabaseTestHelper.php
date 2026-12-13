@@ -224,9 +224,18 @@ class DatabaseTestHelper
             help_discovery_snoozed_until TEXT,
             push_invitation_dismissed_at TEXT,
             passkey_invitation_dismissed_at TEXT,
+            getting_started_hidden_at TEXT,
             webauthn_user_handle BLOB UNIQUE,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             last_login_at TEXT
+        )');
+
+        $pdo->exec('CREATE TABLE getting_started_settled_steps (
+            user_account_id INTEGER NOT NULL,
+            step TEXT NOT NULL,
+            settled_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (user_account_id, step),
+            FOREIGN KEY (user_account_id) REFERENCES user_accounts(id) ON DELETE CASCADE
         )');
 
         $pdo->exec('CREATE TABLE help_topics_seen (

@@ -48,6 +48,7 @@ class LogTokenRedactionTest extends TestCase
         'document' => 'a rental template document key',
         'reference' => 'a support ticket reference (authenticated by a header) or a news id',
         'entity_type' => 'a closed list of entity types',
+        'step' => 'a getting-started step, from a closed list (GettingStartedStep)',
     ];
 
     /**

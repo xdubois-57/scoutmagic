@@ -108,6 +108,13 @@ CREATE TABLE user_accounts (
     -- the dialog only ever offers the account's FIRST key. NULL means
     -- never answered, which is every row predating this column.
     passkey_invitation_dismissed_at DATETIME,
+    -- When this account chose « Ne plus afficher » on the home page's
+    -- « Bien démarrer dans votre unité » card (ARCHITECTURE.md §8.131,
+    -- #1812). The whole card, for the account, on every device: the card
+    -- is a set of shortcuts, not a task list, and once its owner has said
+    -- so there is nothing left for it to do. NULL means the card may show,
+    -- which is every row predating this column.
+    getting_started_hidden_at DATETIME,
     -- The account's WebAuthn user handle (`user.id` of every passkey it
     -- registers, issue #1131): 32 random bytes minted by
     -- Core\Security\WebAuthnService the first time the account asks to
@@ -1696,6 +1703,29 @@ CREATE TABLE geocoding_lookups (
     user_account_id INT UNSIGNED NOT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_geocoding_lookups_lookup (user_account_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+
+-- getting_started_settled_steps: the steps of the home page's « Bien
+-- démarrer dans votre unité » card (ARCHITECTURE.md §8.131, #1812) that
+-- this account marked « C'est fait » or « Pas utile ».
+--
+-- Only the steps whose state the site cannot know are ever written here —
+-- subscribing an agenda to the personal feed, adding a family address —
+-- and both answers settle a step the same way, so neither is stored: the
+-- row says « do not show this step again » and nothing about what the
+-- person did. The steps the site CAN read (the app installed, a key, the
+-- notifications) are deduced every time and never written.
+--
+-- step is a code (Core\GettingStarted\GettingStartedStep), never a foreign
+-- key; one row per account and step, deleted with the account.
+CREATE TABLE getting_started_settled_steps (
+    user_account_id INT UNSIGNED NOT NULL,
+    step VARCHAR(32) NOT NULL,
+    settled_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_account_id, step),
+    CONSTRAINT fk_gsss_user FOREIGN KEY (user_account_id)
+        REFERENCES user_accounts(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 

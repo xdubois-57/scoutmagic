@@ -1510,3 +1510,46 @@ The rental journey's discs (`modules/rental/views/management/
 _journey_steps.html.twig`) predate this rule and ask first, because there
 a tick stops the site from checking the step ever again; that is the
 exception, and the reason is written there.
+
+### 7.16 « Bien démarrer dans votre unité »
+
+La carte de la page d'accueil qui rassemble les réglages qu'un parent
+arrivant ne sait pas forcément exister (ARCHITECTURE.md §8.131, #1812) :
+installer l'application, configurer une clé numérique, activer les
+notifications, abonner son agenda, ajouter une adresse e-mail familiale.
+**Des raccourcis, jamais un assistant** : chaque ligne mène à l'écran qui
+le fait déjà (« Mon compte », le bloc d'abonnement du calendrier, la fiche
+de l'animé, l'aide à l'installation), et la carte n'ouvre rien d'elle-même.
+Ce n'est pas une seconde fenêtre de bienvenue (§7.14), et elle ne passe
+qu'après les obligations — bandeau cookies répondu, prénom et nom donnés.
+
+**Sa place** : sous le bandeau de l'accueil (paiements, activité des
+groupes, annonce), jamais à sa place ni dans son ordre — la carte n'est
+pas un quatrième bandeau, c'est une `card` à part entière, au-dessus de la
+photo et du texte d'accueil. Titre `h5`, une phrase d'introduction en
+`small`, puis une ligne par étape : icône, intitulé en gras, une phrase
+qui dit à quoi ça sert, et l'action en `btn-sm` cible tactile
+(`tap-target`).
+
+**Seules les étapes utiles apparaissent** — absentes, jamais grisées, et
+sans progression chiffrée : une étape inutile ne compte pas. Le serveur
+retire ce que le compte a déjà (une clé) ou a refusé dans la fenêtre de
+bienvenue (« Plus tard » sur la clé ou les notifications vaut ici aussi) ;
+le navigateur retire ce que l'appareil ne sait pas faire. Installer ne se
+propose ni dans l'application déjà ouverte, ni là où rien ne permet de
+l'affirmer : avec l'invite du navigateur quand il en annonce une
+(« Installer », qui ne s'ouvre qu'au clic), ou avec l'aide pas à pas sur
+iPhone, où l'installation est manuelle. La carte se masque seule quand il
+ne reste aucune ligne.
+
+**Deux étapes seulement se marquent** : l'abonnement au calendrier et
+l'adresse familiale, les deux dont le site ne peut pas voir la fin —
+copier un lien ne prouve pas qu'un agenda s'est abonné. **« C'est fait »**
+et **« Pas utile »** en `btn-link`, à côté de l'action, retirent l'étape de
+la même façon ; aucun ne demande de confirmation, c'est un choix
+d'affichage. Plusieurs animés : un bouton par fiche, au prénom
+(« Fiche de Léa ») ; un seul : « Ouvrir la fiche ».
+
+**« Ne plus afficher »**, en pied de carte, en lien discret : la carte
+disparaît pour le compte, sur tous ses appareils. Les réglages restent
+dans « Mon compte », le calendrier et les fiches.
