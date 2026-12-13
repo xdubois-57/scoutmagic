@@ -14,6 +14,10 @@ set -euo pipefail
 # Retain the operation name so tests can distinguish add from update.
 printf '%s' "$*" | tr '\n' ' ' >> "$GH_TEST_CALLS"
 printf '\n' >> "$GH_TEST_CALLS"
+if [[ -n "${GH_TEST_FAIL:-}" ]]; then
+  printf '%s\n' "$GH_TEST_FAIL" >&2
+  exit 1
+fi
 case "$*" in
   *addProjectV2ItemById*) printf 'ITEM\n' ;;
   *updateProjectV2ItemFieldValue*) printf 'ITEM\n' ;;
@@ -99,6 +103,25 @@ if run_writer "$(snapshot yes no no)" > "$tmp/out" 2>&1; then
 fi
 [[ "$(wc -l < "$tmp/calls")" -eq 1 ]]
 grep -q 'Effort field missing' "$tmp/out"
+
+# A deleted issue exits 3 — nothing to write, and distinguishable from a
+# failure — while any other GraphQL error still fails with status 1.
+run_failing() {
+  : > "$tmp/calls"
+  set +e
+  PATH="$tmp:$PATH" GH_TOKEN=fixture GITHUB_REPOSITORY=xdubois-57/scoutmagic \
+    GH_TEST_FAIL="$1" GH_TEST_CALLS="$tmp/calls" \
+    bash "$root/scripts/project-effort.sh" 909 M > "$tmp/out" 2>&1
+  rc=$?
+  set -e
+}
+run_failing 'gh: Could not resolve to an Issue with the number of 909.'
+[[ "$rc" -eq 3 ]] || { echo "A deleted issue did not exit 3." >&2; exit 1; }
+grep -q 'no longer exists' "$tmp/out"
+[[ "$(wc -l < "$tmp/calls")" -eq 1 ]]
+run_failing 'gh: HTTP 502: Bad Gateway'
+[[ "$rc" -eq 1 ]] || { echo "A GraphQL failure was not reported as one." >&2; exit 1; }
+grep -q 'Bad Gateway' "$tmp/out"
 
 # Agent output is always a closed enum; shell validation is the last gate.
 : > "$tmp/calls"
