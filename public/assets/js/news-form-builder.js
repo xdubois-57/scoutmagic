@@ -755,7 +755,7 @@
     // (FormService forces the limit to « Illimité » for a public form) are
     // untouched: this is feedback, not the protection.
     var LOGIN_VISIBILITIES = '« Membres connectés », « Animateurs » ou « Chefs d\'Unité »';
-    var SELECT_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'F4'];
+    var SELECT_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'F4']);
     var UNAVAILABLE_WITHOUT_LOGIN = {
         members: {
             title: 'Connexion requise',
@@ -879,7 +879,7 @@
         function opensOrStepsSelect(e) {
             if (e.ctrlKey || e.metaKey) return false;
             if (e.altKey) return e.key === 'ArrowDown' || e.key === 'ArrowUp';
-            return SELECT_KEYS.includes(e.key) || e.key.length === 1;
+            return SELECT_KEYS.has(e.key) || e.key.length === 1;
         }
         responseLimitSelect.addEventListener('mousedown', function (e) {
             if (!isPublicAccess()) return;
