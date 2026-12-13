@@ -101,6 +101,26 @@ class TaskContext
     }
 
     /**
+     * Another module's capability for ERASING what that module still holds
+     * about a business object of the caller's — available whether or not
+     * the module is enabled (null only when it was never registered, or
+     * this context carries no capabilities).
+     *
+     * A disabled module keeps its data and its schema, so a retention
+     * purge that stops at « the module is off » leaves the rows and the
+     * files behind with no deadline (#1682). Never a way to make a
+     * disabled module do anything else: use {@see getOptional()}.
+     *
+     * @template T of object
+     * @param class-string<T> $interface
+     * @return T|null
+     */
+    public function getForErasure(string $interface): ?object
+    {
+        return $this->capabilities?->resolveForErasure($interface);
+    }
+
+    /**
      * Whether a module is enabled right now — re-read on every call, since
      * the enabled set can change mid-request on the Modules page. False
      * when this context carries no capabilities (a test double): a handler

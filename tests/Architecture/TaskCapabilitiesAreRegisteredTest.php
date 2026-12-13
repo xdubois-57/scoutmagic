@@ -68,7 +68,9 @@ final class TaskCapabilitiesAreRegisteredTest extends TestCase
         }
 
         $found = [];
-        preg_match_all('/\$context->getOptional\(\s*([\\\\\w]+)::class/', $source, $calls);
+        // getForErasure() answers for a disabled module too, but it is just as
+        // null for an interface nobody registered (#1682).
+        preg_match_all('/\$context->(?:getOptional|getForErasure)\(\s*([\\\\\w]+)::class/', $source, $calls);
         foreach ($calls[1] as $reference) {
             $found[self::qualify($reference, $namespace, $imports)][] = $file;
         }
@@ -117,7 +119,7 @@ final class TaskCapabilitiesAreRegisteredTest extends TestCase
                     continue;
                 }
                 $source = (string) file_get_contents($file->getPathname());
-                if (!str_contains($source, 'getOptional(')) {
+                if (!str_contains($source, 'getOptional(') && !str_contains($source, 'getForErasure(')) {
                     continue;
                 }
                 $relative = substr($file->getPathname(), strlen(self::root()) + 1);
@@ -194,13 +196,15 @@ final class TaskCapabilitiesAreRegisteredTest extends TestCase
         $source = "<?php\nnamespace Modules\\Foo\\Task;\nuse Modules\\Bar\\Api\\BarInterface;\n"
             . "\$a = \$context->getOptional(BarInterface::class);\n"
             . "\$b = \$context->getOptional(\\Modules\\Baz\\Api\\BazInterface::class);\n"
-            . "\$c = \$context->getOptional(LocalInterface::class);\n";
+            . "\$c = \$context->getOptional(LocalInterface::class);\n"
+            . "\$d = \$context->getForErasure(\\Modules\\Qux\\Api\\QuxInterface::class);\n";
 
         $this->assertSame(
             [
                 'Modules\\Bar\\Api\\BarInterface' => ['x.php'],
                 'Modules\\Baz\\Api\\BazInterface' => ['x.php'],
                 'Modules\\Foo\\Task\\LocalInterface' => ['x.php'],
+                'Modules\\Qux\\Api\\QuxInterface' => ['x.php'],
             ],
             self::requested($source, 'x.php')
         );

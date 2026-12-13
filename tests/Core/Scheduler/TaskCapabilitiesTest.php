@@ -51,6 +51,49 @@ class TaskCapabilitiesTest extends TestCase
         $this->assertFalse($built, 'The factory must never run for a disabled module.');
     }
 
+    public function testResolvesForErasureWhateverTheProvidersEnablement(): void
+    {
+        $capabilities = $this->capabilities([]);
+        $capabilities->register(
+            FakeCapabilityInterface::class,
+            'some_module',
+            static fn (): object => new FakeCapability()
+        );
+
+        $this->assertNull($capabilities->resolve(FakeCapabilityInterface::class), 'a disabled module does nothing');
+        $this->assertInstanceOf(
+            FakeCapability::class,
+            $capabilities->resolveForErasure(FakeCapabilityInterface::class),
+            'but what it still holds can be erased'
+        );
+    }
+
+    public function testResolvesForErasureToNullForAnInterfaceNobodyRegistered(): void
+    {
+        $this->assertNull($this->capabilities([])->resolveForErasure(FakeCapabilityInterface::class));
+    }
+
+    public function testResolveAndResolveForErasureShareOneInstance(): void
+    {
+        $capabilities = $this->capabilities(['some_module']);
+        $built = 0;
+        $capabilities->register(
+            FakeCapabilityInterface::class,
+            'some_module',
+            static function () use (&$built): object {
+                $built++;
+
+                return new FakeCapability();
+            }
+        );
+
+        $this->assertSame(
+            $capabilities->resolve(FakeCapabilityInterface::class),
+            $capabilities->resolveForErasure(FakeCapabilityInterface::class)
+        );
+        $this->assertSame(1, $built);
+    }
+
     public function testResolvesToNullForAnInterfaceNobodyRegistered(): void
     {
         $this->assertNull($this->capabilities(['some_module'])->resolve(FakeCapabilityInterface::class));

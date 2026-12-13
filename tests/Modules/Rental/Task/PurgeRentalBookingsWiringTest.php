@@ -83,12 +83,15 @@ class PurgeRentalBookingsWiringTest extends TestCase
         );
         $this->assertNotFalse($handler);
 
+        // Finance is a feature of an enabled module; the mail is ERASED
+        // whether or not its module is enabled (#1682), which is a
+        // different call on the context.
         foreach ([
-            'Modules\\Finance\\Api\\ExpectedReceivableInterface::class',
-            'Modules\\InboundMail\\Api\\InboundMailInterface::class',
-        ] as $capability) {
+            'getOptional' => 'Modules\\Finance\\Api\\ExpectedReceivableInterface::class',
+            'getForErasure' => 'Modules\\InboundMail\\Api\\InboundMailInterface::class',
+        ] as $call => $capability) {
             $this->assertStringContainsString(
-                '$context->getOptional(\\' . $capability . ')',
+                '$context->' . $call . '(\\' . $capability . ')',
                 $handler,
                 'The self-built service must read ' . $capability . ' off the context.'
             );
