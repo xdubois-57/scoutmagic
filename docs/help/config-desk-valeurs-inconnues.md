@@ -4,7 +4,6 @@ title: Les valeurs Desk que le site ne connaît pas
 summary: Une fonction Desk inconnue arrive au rôle « Animé » : ses porteurs ne voient rien de plus. L'encadré en tête de « Correspondances Desk » la signale et mène là où lui donner un rôle.
 category: Configuration
 role_min: superadmin
-discovery: 1
 question: Pourquoi des animateurs ne voient-ils plus rien après un import Desk ?
 question: Que veut dire « valeurs que le site ne connaît pas » ?
 question: Pourquoi une branche importée n'a-t-elle pas de logo ?
