@@ -1,0 +1,24 @@
+{#
+ ScoutMagic — Copyright (C) 2026 Xavier Dubois and contributors
+ Licensed under AGPL-3.0-or-later. See LICENSE and NOTICE.
+#}
+{#
+  The keyboard and screen-reader way into a row's detail
+  (public/assets/js/reveal-details.js, issue #1513).
+
+  A table row that opens on click is a mouse-only control: it is not in the
+  tab order and a screen reader announces nothing to press. This real button
+  goes inside the row (the one carrying `data-reveal`) and does the same
+  thing, with `aria-expanded` kept in step by the script however the detail
+  was opened — the row's own click stays, as a convenience.
+
+  The name is the same open or closed — `aria-expanded` says which — so it is
+  not reworded from the script.
+
+  Optional: `label` (default « Détail technique »).
+#}
+<button type="button" class="btn btn-link btn-sm p-0 me-1 align-baseline text-body-secondary"
+        data-reveal-toggle aria-expanded="false">
+    <i class="bi bi-chevron-expand" aria-hidden="true"></i>
+    <span class="visually-hidden">{{ label|default('Détail technique') }}</span>
+</button>

@@ -25,7 +25,10 @@
                     {% for action in actions %}
                     <tr class="action-row" data-error="{{ action.last_error|default('')|e('html_attr') }}"
                         data-reveal="next:.error-row">
-                        <td class="small">{{ action.module_id }}</td>
+                        <td class="small">
+                            {% if action.last_error %}{% include 'partials/reveal_toggle.html.twig' with { label: 'Détail de l\'erreur' } only %}{% endif %}
+                            {{ action.module_id }}
+                        </td>
                         <td class="small">{{ action.task_key }}</td>
                         <td class="small">{{ action.reference ?? '—' }}</td>
                         <td class="small text-nowrap">{{ action.run_at }}</td>

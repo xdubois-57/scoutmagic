@@ -20,6 +20,18 @@
 // One delegated listener on the document, so rows added after load work
 // too, and a control inside a revealing row (a link, a button) still
 // does its own job — the handler ignores a click that landed on one.
+//
+// A click on a table row is a mouse-only gesture: a row is not in the
+// keyboard's tab order and a screen reader announces no control at all
+// (issue #1513). So the row also carries a real button, which is the
+// accessible way in and the one a keyboard or a screen reader uses:
+//
+//   <button type="button" data-reveal-toggle aria-expanded="false">…</button>
+//
+// Clicking it — Enter and Space on a button are clicks — does what
+// clicking the row does, and either way the button's `aria-expanded`
+// follows the detail, so a screen reader hears the real state however
+// it was opened. The row's own click stays, as a convenience.
 (function () {
     /** @param {HTMLElement} trigger */
     function targetOf(trigger) {
@@ -30,6 +42,26 @@
             return next?.matches(selector) ? next : null;
         }
         return trigger.querySelector(spec);
+    }
+
+    /**
+     * Opens or closes the detail of a trigger, and tells every toggle button
+     * inside it which of the two it now is.
+     *
+     * @param {HTMLElement} trigger
+     */
+    function toggle(trigger) {
+        var detail = targetOf(trigger);
+        if (!detail) {
+            return;
+        }
+
+        detail.classList.toggle('d-none');
+
+        var expanded = String(!detail.classList.contains('d-none'));
+        trigger.querySelectorAll('[data-reveal-toggle]').forEach(function (button) {
+            button.setAttribute('aria-expanded', expanded);
+        });
     }
 
     document.addEventListener('click', function (event) {
@@ -43,14 +75,13 @@
             return;
         }
 
-        // A link or a button inside the row keeps its own meaning.
-        if (target.closest('a, button, input, select, textarea, label')) {
+        // The toggle button is the one control inside the row whose meaning
+        // IS « reveal ». Any other link or button keeps its own.
+        if (!target.closest('[data-reveal-toggle]')
+            && target.closest('a, button, input, select, textarea, label')) {
             return;
         }
 
-        var detail = targetOf(trigger);
-        if (detail) {
-            detail.classList.toggle('d-none');
-        }
+        toggle(trigger);
     });
 })();

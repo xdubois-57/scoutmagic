@@ -225,6 +225,33 @@ class JournalControllerTest extends TestCase
     }
 
     /**
+     * Issue #1513: the detail of a line opened on a click on the row alone — a
+     * mouse-only gesture. A line that has one now carries a real button, in
+     * the table and in the cards, closed to begin with.
+     */
+    public function testALineWithADetailOffersARealButtonToOpenIt(): void
+    {
+        $this->journalService->log('core', 'uncaught_error', 'error', 'Une erreur', ['file' => 'x.php']);
+
+        $body = $this->controller->index(new Request('GET', '/admin/journal', [], [], [], []), [])->getBody();
+
+        $this->assertSame(2, substr_count($body, 'data-reveal-toggle aria-expanded="false"'));
+        $this->assertSame(2, substr_count($body, '<button type="button" class="btn btn-link btn-sm p-0'));
+        $this->assertStringContainsString('reveal-details.js', $body);
+    }
+
+    /** A line with no detail has nothing to open, so no button promising one. */
+    public function testALineWithoutADetailOffersNoButton(): void
+    {
+        $this->journalService->log('core', 'plain_event', 'info', 'Rien de plus');
+
+        $body = $this->controller->index(new Request('GET', '/admin/journal', [], [], [], []), [])->getBody();
+
+        $this->assertStringContainsString('Rien de plus', $body);
+        $this->assertStringNotContainsString('data-reveal-toggle', $body);
+    }
+
+    /**
      * The event key is shown, and a « Type » filter built from the keys the
      * journal holds isolates one of them.
      */
