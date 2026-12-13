@@ -1199,7 +1199,7 @@ fait à la rédaction :
 - **`discovery: 1`** — le sujet décrit une capacité qu'une personne peut
   ignorer et qui lui fait gagner du temps. C'est la première carte qu'on
   lui montrera. Exemples du corpus : `presences-feuille`, `publipostage`,
-  `camps-encoder`, `mes-paiements`, `envoyer-une-photo`,
+  `camps-encoder`, `mes-paiements`, `reinscription`,
   `attestations-couverture`, `points-attention`.
 - **`discovery: 2`** — le défaut : utile, mais on le trouve en arrivant
   sur la page. **Ne l'écrivez pas.** L'absence de clé vaut 2, et cent

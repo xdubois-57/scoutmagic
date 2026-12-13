@@ -4,7 +4,6 @@ title: Envoyer une photo au site
 summary: Partout où le site demande une photo, « Prendre une photo » ouvre l'appareil photo du téléphone. JPEG, PNG, GIF ou WebP jusqu'à 10 Mo ; le site recadre lui-même, gardez le sujet au centre.
 category: Espace membres
 role_min: identified
-discovery: 1
 question: Comment prendre une photo directement depuis le site ?
 question: Quelle taille de photo le site accepte-t-il ?
 question: Pourquoi ma photo est-elle refusée à l'envoi ?
