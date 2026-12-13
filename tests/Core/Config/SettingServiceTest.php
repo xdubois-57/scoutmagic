@@ -1226,6 +1226,109 @@ class SettingServiceTest extends TestCase
         $this->assertSame('^b$', $this->ruleOf('mode')['validation_regex']);
     }
 
+    public function testTheWarningPromisesChoicesBeforeTheOldOnesOnlyWhenTheyAreOffered(): void
+    {
+        $this->disjointSelect();
+        $offered = (string) $this->pdo->query(
+            "SELECT description FROM event_log WHERE event_type = 'setting_rule_not_applied'"
+        )->fetchColumn();
+        $this->assertStringContainsString('avant les anciens', $offered);
+
+        // A text row made a select has no choices to offer: it is told to
+        // correct the value instead.
+        $this->service->register('legacy', 'x', 'text', 'L', 'D');
+        $this->freshService()->register('legacy', 'c', 'select', 'L', 'D', null, null, ['c', 'd']);
+        $lines = $this->pdo->query(
+            "SELECT description FROM event_log WHERE event_type = 'setting_rule_not_applied'"
+            . " AND description LIKE '%legacy%'"
+        )->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertCount(1, $lines);
+        $this->assertStringContainsString('corrigez-la dans les Réglages', (string) $lines[0]);
+        $this->assertStringNotContainsString('proposés', (string) $lines[0]);
+    }
+
+    /**
+     * The value and the list it belongs to are one write: a failing rule
+     * write leaves neither, and the list stays pending so the same save can
+     * be tried again.
+     */
+    public function testAFailingRuleWriteLeavesNeitherTheValueNorTheLostList(): void
+    {
+        $this->service->register('mode', 'a', 'select', 'L', 'D', null, null, ['a', 'b']);
+        $failing = new class ($this->pdo) extends SettingRepository {
+            public bool $fail = true;
+
+            public function updateRule(
+                ?string $moduleId,
+                string $key,
+                string $type,
+                ?string $validationRegex,
+                ?string $selectOptionsJson,
+                string $expectedValue
+            ): bool {
+                if ($this->fail && $expectedValue === 'c') {
+                    throw new \RuntimeException('the rule write failed');
+                }
+
+                return parent::updateRule(
+                    $moduleId,
+                    $key,
+                    $type,
+                    $validationRegex,
+                    $selectOptionsJson,
+                    $expectedValue
+                );
+            }
+        };
+        $service = new SettingService($failing);
+        $service->register('mode', 'c', 'select', 'L', 'D', null, null, ['c', 'd']);
+
+        try {
+            $service->set('mode', 'c');
+            $this->fail('the rule write must fail');
+        } catch (\RuntimeException) {
+            // expected
+        }
+        $this->assertSame('a', $this->ruleOf('mode')['setting_value'], 'rolled back with the rule write');
+
+        // Still pending: the same save goes through once the write can.
+        $failing->fail = false;
+        $service->set('mode', 'c');
+        $this->assertSame(['c', 'd'], json_decode((string) $this->ruleOf('mode')['select_options'], true));
+    }
+
+    public function testARolledBackBatchLeavesTheListPendingAndTheCallRetryable(): void
+    {
+        $this->service->register('mode', 'a', 'select', 'L', 'D', null, null, ['a', 'b']);
+        $this->service->register('other', 'x', 'text', 'L', 'D');
+        $failing = new class ($this->pdo) extends SettingRepository {
+            public bool $fail = true;
+
+            public function updateValue(?string $moduleId, string $key, string $value): void
+            {
+                if ($this->fail && $key === 'other') {
+                    throw new \RuntimeException('the second write failed');
+                }
+                parent::updateValue($moduleId, $key, $value);
+            }
+        };
+        $service = new SettingService($failing);
+        $service->register('mode', 'c', 'select', 'L', 'D', null, null, ['c', 'd']);
+
+        try {
+            $service->setMany(['mode' => 'c', 'other' => 'y']);
+            $this->fail('the batch must fail');
+        } catch (\RuntimeException) {
+            // expected
+        }
+        $this->assertSame('a', $this->ruleOf('mode')['setting_value']);
+
+        $failing->fail = false;
+        $service->setMany(['mode' => 'c', 'other' => 'y']);
+        $this->assertSame(['c', 'd'], json_decode((string) $this->ruleOf('mode')['select_options'], true));
+        $this->assertSame('y', $this->ruleOf('other')['setting_value']);
+    }
+
     public function testAProcessThatDidNotSeeTheDeclarationOffersNothingExtra(): void
     {
         $this->disjointSelect();
