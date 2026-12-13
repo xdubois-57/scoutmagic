@@ -155,10 +155,17 @@ describe('« Réponses par personne » without a login', () => {
         expect(arrow.defaultPrevented).toBe(true);
         closeDialog();
 
-        const tab = new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-        limit().dispatchEvent(tab);
-        expect(tab.defaultPrevented).toBe(false);
-        expect(dialog()).toBeNull();
+        for (const init of [{ key: 'Tab' }, { key: 'Enter' }, { key: 'Control' }, { key: 'F5' }, { key: 'r', ctrlKey: true }]) {
+            const key = new window.KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true });
+            limit().dispatchEvent(key);
+            expect(key.defaultPrevented, init.key).toBe(false);
+            expect(dialog()).toBeNull();
+        }
+
+        const space = new window.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+        limit().dispatchEvent(space);
+        expect(space.defaultPrevented).toBe(true);
+        closeDialog();
     });
 
     it('puts a value chosen anyway back to « Illimité »', async () => {

@@ -232,7 +232,7 @@
          */
         function report(controls) {
             if (controls.length === 0) return;
-            const key = intent === 'save' && form.dataset.articleState !== 'published' ? 'save_draft' : intent;
+            const key = intent === 'save' && form.dataset.articleState === 'draft' ? 'save_draft' : intent;
             const action = ACTIONS[key] || ACTIONS.save;
             const lines = controls.map(describe);
             const anyInvalid = lines.some(function (line) { return line.invalid; });

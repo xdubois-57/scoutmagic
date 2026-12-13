@@ -755,6 +755,7 @@
     // (FormService forces the limit to « Illimité » for a public form) are
     // untouched: this is feedback, not the protection.
     var LOGIN_VISIBILITIES = '« Membres connectés », « Animateurs » ou « Chefs d\'Unité »';
+    var SELECT_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'F4'];
     var UNAVAILABLE_WITHOUT_LOGIN = {
         members: {
             title: 'Connexion requise',
@@ -864,10 +865,22 @@
     if (responseLimitSelect) {
         // A select cannot be told « not now » once it is open, so the
         // gesture that would open it is the one refused: the pointer press,
-        // and the keys that open or step through it. Tab and Escape still
-        // pass, so the keyboard is never trapped on it. A picker that opens
+        // and the keys that open or step through it (arrows, Home/End,
+        // Page Up/Down, Space, F4, a typed letter). Every other key passes —
+        // Tab, Escape, Enter, shortcuts — so the keyboard is never trapped
+        // on it and the form still submits from it. A picker that opens
         // anyway (some touch browsers open it on focus) is caught by the
         // change: the value goes back to « Illimité ».
+        /**
+         * Whether a key press would open a closed select or change its value.
+         * @param {KeyboardEvent} e
+         * @returns {boolean}
+         */
+        function opensOrStepsSelect(e) {
+            if (e.ctrlKey || e.metaKey) return false;
+            if (e.altKey) return e.key === 'ArrowDown' || e.key === 'ArrowUp';
+            return SELECT_KEYS.indexOf(e.key) !== -1 || e.key.length === 1;
+        }
         responseLimitSelect.addEventListener('mousedown', function (e) {
             if (!isPublicAccess()) return;
             e.preventDefault();
@@ -875,7 +888,7 @@
             explainUnavailable('responseLimit');
         });
         responseLimitSelect.addEventListener('keydown', function (e) {
-            if (!isPublicAccess() || e.key === 'Tab' || e.key === 'Escape' || e.key === 'Shift') return;
+            if (!isPublicAccess() || !opensOrStepsSelect(e)) return;
             e.preventDefault();
             explainUnavailable('responseLimit');
         });

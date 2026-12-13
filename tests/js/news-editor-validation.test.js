@@ -140,6 +140,13 @@ describe('a save refused before it leaves the browser', () => {
         await loadEditor({ state: 'published' });
         await press('save');
         expect(dialog().textContent).toContain('Pour enregistrer l\'article,');
+        await complete();
+
+        // A scheduled article is no draft either.
+        await loadEditor({ state: 'scheduled' });
+        await press('save');
+        expect(dialog().textContent).toContain('Pour enregistrer l\'article,');
+        expect(dialog().textContent).not.toContain('brouillon');
     });
 
     it('marks the fields, focuses the first one, and keeps everything typed', async () => {
