@@ -42,51 +42,81 @@ final class ServerConfigScrubber
     /** An Apache argument: a quoted string or a run of non-blank characters. */
     private const ARG = '(?:"(?:[^"\\\\]|\\\\.)*"|\'[^\']*\'|\S+)';
 
+    /** Blanks between two arguments, a backslash-newline continuation included. */
+    private const SEP = '(?:[ \t]+|\\\\\r?\n)+';
+
+    /** The rest of a LOGICAL directive: every line that ends in a backslash continues it. */
+    private const REST = '(?:[^\n]*\\\\\r?\n)*[^\n]*';
+
+    /** One `SetEnvIf` / `BrowserMatch` argument; an assignment's value may be quoted. */
+    private const ASSIGNMENT_ARG = '(?:"(?:[^"\\\\]|\\\\.)*"|\'[^\']*\''
+        . '|[^\s"\'=]*=(?:"(?:[^"\\\\]|\\\\.)*"|\'[^\']*\'|\S*)|\S+)';
+
     public static function scrub(string $text, TriageExtractScrubber $tokens): string
     {
         $text = (string) preg_replace(
-            '/^([ \t]*SetEnv[ \t]+\S+[ \t]+).*$/mi',
+            '/^([ \t]*SetEnv' . self::SEP . '\S+' . self::SEP . ')' . self::REST . '$/mi',
             '$1' . self::MARKER,
             $text
         );
         $text = (string) preg_replace_callback(
-            '/^([ \t]*(?:SetEnvIf|SetEnvIfNoCase)[ \t]+\S+[ \t]+' . self::ARG . '[ \t]+)(.*)$/mi',
+            '/^([ \t]*(?:SetEnvIf|SetEnvIfNoCase)' . self::SEP . '\S+' . self::SEP . self::ARG . self::SEP . ')'
+                . '(' . self::REST . ')$/mi',
             static fn (array $m): string => $m[1] . self::maskAssignments($m[2]),
             $text
         );
         $text = (string) preg_replace_callback(
-            '/^([ \t]*(?:BrowserMatch|BrowserMatchNoCase)[ \t]+' . self::ARG . '[ \t]+)(.*)$/mi',
+            '/^([ \t]*(?:BrowserMatch|BrowserMatchNoCase)' . self::SEP . self::ARG . self::SEP . ')'
+                . '(' . self::REST . ')$/mi',
             static fn (array $m): string => $m[1] . self::maskAssignments($m[2]),
             $text
         );
         $text = (string) preg_replace(
-            '/^([ \t]*RequestHeader[ \t]+(?:set|add|append|merge)[ \t]+\S+[ \t]+).*$/mi',
+            '/^([ \t]*RequestHeader' . self::SEP . '(?:set|add|append|merge|setifempty|edit\*?)' . self::SEP
+                . '\S+' . self::SEP . ')' . self::REST . '$/mi',
             '$1' . self::MARKER,
             $text
         );
         $text = (string) preg_replace(
-            '/^([ \t]*Auth(?:DBM)?(?:User|Group)File[ \t]+).*$/mi',
+            '/^([ \t]*Auth(?:DBM)?(?:User|Group)File' . self::SEP . ')' . self::REST . '$/mi',
             '$1' . self::MARKER,
             $text
         );
 
         return (string) preg_replace_callback(
-            '/^([ \t]*Require[ \t]+(?:not[ \t]+)?user[ \t]+)(.*)$/mi',
+            '/^([ \t]*Require' . self::SEP . '(?:not' . self::SEP . ')?user' . self::SEP . ')(' . self::REST . ')$/mi',
             static function (array $m) use ($tokens): string {
-                $names = preg_split('/[ \t]+/', trim($m[2])) ?: [];
+                $names = preg_split('/(?:[ \t]|\\\\\r?\n)+/', trim($m[2])) ?: [];
 
                 return $m[1] . implode(' ', array_map(
                     static fn (string $name): string => $tokens->token('user', $name),
-                    $names
+                    array_filter($names, static fn (string $name): bool => $name !== '' && $name !== '\\')
                 ));
             },
             $text
         );
     }
 
-    /** `ENV=value other=value2 flag` → `ENV=[retiré] other=[retiré] flag`. */
+    /**
+     * `ENV=value other="v w" "quoted=value with blanks" flag`
+     * → `ENV=[retiré] other=[retiré] "quoted=[retiré]" flag`.
+     */
     private static function maskAssignments(string $arguments): string
     {
-        return (string) preg_replace('/(=)' . self::ARG . '/', '$1' . self::MARKER, $arguments);
+        return (string) preg_replace_callback(
+            '/' . self::ASSIGNMENT_ARG . '/',
+            static function (array $m): string {
+                $arg = $m[0];
+                $quote = $arg[0] === '"' || $arg[0] === "'" ? $arg[0] : '';
+                $inner = $quote === '' ? $arg : substr($arg, 1, -1);
+                $equals = strpos($inner, '=');
+                if ($equals === false) {
+                    return $arg;
+                }
+
+                return $quote . substr($inner, 0, $equals + 1) . self::MARKER . $quote;
+            },
+            $arguments
+        );
     }
 }

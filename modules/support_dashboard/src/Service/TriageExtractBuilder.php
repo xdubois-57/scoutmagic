@@ -232,20 +232,22 @@ final class TriageExtractBuilder
                     continue;
                 }
 
+                $label = self::omittedLabel($name, $scrubber);
+
                 if (isset(self::EXCLUDED_ENTRIES[$name])) {
-                    $omitted[$name] = self::EXCLUDED_ENTRIES[$name] . ' (retirée par décision)';
+                    $omitted[$label] = self::EXCLUDED_ENTRIES[$name] . ' (retirée par décision)';
                     continue;
                 }
 
                 $spreadsheet = self::SPREADSHEET_ENTRIES[$name] ?? null;
                 if ($spreadsheet === null && !self::isTextEntry($name)) {
-                    $omitted[$name] = 'rubrique inconnue de cette version du site, non copiée par précaution';
+                    $omitted[$label] = 'rubrique inconnue de cette version du site, non copiée par précaution';
                     continue;
                 }
 
                 $content = self::readBounded($source, $name);
                 if ($content === null) {
-                    $omitted[$name] = 'entrée trop volumineuse (plus de ' . self::MAX_ENTRY_BYTES . ' octets)';
+                    $omitted[$label] = 'entrée trop volumineuse (plus de ' . self::MAX_ENTRY_BYTES . ' octets)';
                     continue;
                 }
 
@@ -253,7 +255,7 @@ final class TriageExtractBuilder
                     $outputName = $spreadsheet['csv'];
                     $output = self::spreadsheetToCsv($content, $spreadsheet['tokenise'], $scrubber);
                     if ($output === null) {
-                        $omitted[$name] = 'feuille de calcul illisible ou trop volumineuse une fois décompressée,'
+                        $omitted[$label] = 'feuille de calcul illisible ou trop volumineuse une fois décompressée,'
                             . ' non copiée';
                         continue;
                     }
@@ -372,6 +374,30 @@ final class TriageExtractBuilder
         }
 
         return 'webserver/' . $scrubber->token('file', $name) . '.txt';
+    }
+
+    /**
+     * How an entry that is NOT copied is named in the README: the same
+     * anonymised name it would have had, so the list of what was left out
+     * never writes down a person's file name.
+     */
+    private static function omittedLabel(string $name, TriageExtractScrubber $scrubber): string
+    {
+        if (
+            isset(self::EXCLUDED_ENTRIES[$name]) || isset(self::SPREADSHEET_ENTRIES[$name])
+            || in_array($name, self::TEXT_ENTRIES, true) || in_array($name, self::FIXED_NAMES, true)
+        ) {
+            return $name;
+        }
+
+        if (
+            str_starts_with($name, 'logs/') || str_starts_with($name, self::HTACCESS_PREFIX)
+            || str_starts_with($name, self::CONFIG_PREFIX)
+        ) {
+            return self::outputName($name, $scrubber);
+        }
+
+        return 'entrée ' . $scrubber->token('unknown', $name);
     }
 
     private static function isTextEntry(string $name): bool

@@ -181,10 +181,11 @@ final class TriageExtractScrubber
     private const LONG_NUMBER_VALUE = '/([?&][^=&\s"\'<>]+=)(\d{9,})(?=[&\s"\'<>]|$)/';
 
     /**
-     * The remote user a combined access log writes after the client and
-     * the identd field — `203.0.113.7 - jdupont [06/Sep/2026:…`.
+     * The remote user an access log writes right before its date, after the
+     * identd field — `203.0.113.7 - jdupont [06/Sep/2026:…`, and the same
+     * with the virtual host in front (`vhost_combined`).
      */
-    private const REMOTE_USER = '~^(\S+ \S+ )(?!-(?: |$))(\S+)(?= \[\d{1,2}/[A-Za-z]{3}/\d{4}:)~m';
+    private const REMOTE_USER = '~^((?:\S+ )+)(?!-(?= \[))(\S+)(?= \[\d{1,2}/[A-Za-z]{3}/\d{4}:)~m';
 
     /**
      * A web server's configuration — a `.htaccess`, an `apache2.conf` —
@@ -245,7 +246,9 @@ final class TriageExtractScrubber
         );
         $text = (string) preg_replace_callback(
             self::CLIENT_FIELD,
-            fn (array $m): string => str_contains($m[2], ':')
+            // The last `:N` is a port only when what precedes it is an address
+            // by itself: `2001:db8::1` has no port, `2001:db8::1:443` has one.
+            fn (array $m): string => filter_var($m[2], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false
                 ? $m[1] . $this->ipv6Token($m[2]) . ':' . $m[3]
                 : $m[0],
             $text

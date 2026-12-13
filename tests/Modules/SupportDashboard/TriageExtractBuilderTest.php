@@ -50,7 +50,8 @@ class TriageExtractBuilderTest extends TestCase
         $readme = $entries[TriageExtractBuilder::README_ENTRY];
         $this->assertStringContainsString('phpinfo.html', $readme);
         $this->assertStringContainsString('configuration-parameters.xlsx', $readme);
-        $this->assertStringContainsString('new-collector.txt : rubrique inconnue', $readme);
+        $this->assertStringContainsString('entrée unknown-1 : rubrique inconnue', $readme);
+        $this->assertStringNotContainsString('new-collector', $readme);
         $this->assertStringContainsString('issue GitHub n°181', $readme);
     }
 
@@ -116,7 +117,10 @@ class TriageExtractBuilderTest extends TestCase
         $entries = $this->extract($archive);
 
         $this->assertArrayNotHasKey('logs/huge.log', $entries);
-        $this->assertStringContainsString('logs/huge.log : entrée trop volumineuse', $entries[TriageExtractBuilder::README_ENTRY]);
+        $this->assertStringContainsString(
+            'logs/log-2-log.log : entrée trop volumineuse',
+            $entries[TriageExtractBuilder::README_ENTRY]
+        );
         $this->assertArrayHasKey('logs/log-1-error.log', $entries, 'the other entries still travel');
     }
 
@@ -236,6 +240,22 @@ class TriageExtractBuilderTest extends TestCase
         $this->assertStringContainsString('entrée refused-3 : nom refusé', $readme);
         $this->assertStringNotContainsString('.github', $readme);
         $this->assertArrayHasKey('logs/log-1-error.log', $entries, 'the other entries still travel');
+    }
+
+    public function testTheListOfWhatWasLeftOutNeverWritesDownAPersonsFileName(): void
+    {
+        $archive = $this->archive([
+            'logs/Jean-Dupont-error.log' => str_repeat('x', TriageExtractBuilder::MAX_ENTRY_BYTES + 1),
+            'Jean-Dupont-notes.pdf' => 'binary',
+            'webserver/htaccess/Jean-Dupont/.htaccess' => str_repeat('#', TriageExtractBuilder::MAX_ENTRY_BYTES + 1),
+        ]);
+        $entries = $this->extract($archive);
+
+        $readme = $entries[TriageExtractBuilder::README_ENTRY];
+        $this->assertStringNotContainsString('Dupont', $readme);
+        $this->assertStringContainsString('entrée trop volumineuse', $readme);
+        $this->assertStringContainsString('rubrique inconnue', $readme);
+        $this->assertStringContainsString('phpinfo.html', $readme, 'a fixed name stays readable');
     }
 
     /**

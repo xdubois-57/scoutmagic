@@ -275,4 +275,31 @@ class TriageExtractScrubberTest extends TestCase
             $this->scrubber->scrubConfiguration('AuthUserFile /home/jdupont/.htpasswd a@example.org')
         );
     }
+
+    public function testAnIpv6ClientWithoutAPortIsTheWholeAddress(): void
+    {
+        $out = $this->scrubber->scrub(
+            "[client 2001:db8::1] AH01630: denied\n[client 2001:db8::2] denied\n"
+            . "[client 2001:db8:0:0:0:0:0:6789] denied\n"
+        );
+
+        $this->assertStringNotContainsString('2001', $out);
+        $this->assertStringNotContainsString(':1]', $out);
+        $this->assertStringNotContainsString('6789', $out);
+        $this->assertStringContainsString('[client ip-1]', $out);
+        $this->assertStringContainsString('[client ip-2]', $out, 'two clients stay two tokens');
+        $this->assertStringContainsString('[client ip-3]', $out);
+    }
+
+    public function testTheAuthenticatedUserIsFoundWhateverPrecedesTheClientField(): void
+    {
+        $out = $this->scrubber->scrub(
+            'example.org:443 203.0.113.7 - jdupont [06/Sep/2026:10:00:00 +0200] "GET / HTTP/1.1" 200 12' . "\n"
+            . 'example.org:443 203.0.113.7 - - [06/Sep/2026:10:00:01 +0200] "GET / HTTP/1.1" 200 12'
+        );
+
+        $this->assertStringNotContainsString('jdupont', $out);
+        $this->assertStringContainsString('ip-1 - remote-user-1 [', $out);
+        $this->assertStringContainsString('ip-1 - - [', $out);
+    }
 }

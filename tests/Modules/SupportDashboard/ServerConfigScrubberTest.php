@@ -99,4 +99,49 @@ class ServerConfigScrubberTest extends TestCase
 
         $this->assertSame($text, $this->scrub($text));
     }
+
+    public function testAContinuedDirectiveIsMaskedToItsLastLine(): void
+    {
+        $out = $this->scrub(
+            "SetEnv API_KEY \\\n    s3cr3t\\\n    more\nAuthUserFile \\\n  /srv/x/.htpasswd\n"
+            . "RequestHeader set X-Token \\\n  abc\nRequire user \\\n  marie paul\nRewriteEngine On\n"
+        );
+
+        $this->assertStringNotContainsString('s3cr3t', $out);
+        $this->assertStringNotContainsString('more', $out);
+        $this->assertStringNotContainsString('htpasswd', $out);
+        $this->assertStringNotContainsString('abc', $out);
+        $this->assertStringNotContainsString('marie', $out);
+        $this->assertStringContainsString("SetEnv API_KEY \\\n    [retiré]\n", $out);
+        $this->assertStringContainsString("Require user \\\n  user-1 user-2\n", $out);
+        $this->assertStringEndsWith("RewriteEngine On\n", $out);
+    }
+
+    public function testEveryValueSettingRequestHeaderActionIsMaskedAndUnsetIsKept(): void
+    {
+        $out = $this->scrub(
+            "RequestHeader setifempty X-Token secret1\nRequestHeader edit X-Token secret2 hidden\n"
+            . "RequestHeader edit* X-Token secret3 hidden\nRequestHeader append X-A secret4\n"
+            . "RequestHeader unset X-Token\n"
+        );
+
+        $this->assertStringNotContainsString('secret', $out);
+        $this->assertStringNotContainsString('hidden', $out);
+        $this->assertStringContainsString("RequestHeader unset X-Token\n", $out);
+        $this->assertSame(4, substr_count($out, ServerConfigScrubber::MARKER));
+    }
+
+    public function testAQuotedAssignmentWithBlanksIsMaskedWholeAndItsNameKept(): void
+    {
+        $out = $this->scrub(
+            "SetEnvIf Request_URI x \"API_KEY=Bearer credential\"\n"
+            . "SetEnvIf Request_URI x TOKEN=\"two words\" other='a b' flag\n"
+        );
+
+        $this->assertStringNotContainsString('credential', $out);
+        $this->assertStringNotContainsString('words', $out);
+        $this->assertStringNotContainsString('a b', $out);
+        $this->assertStringContainsString("\"API_KEY=[retiré]\"\n", $out);
+        $this->assertStringContainsString("TOKEN=[retiré] other=[retiré] flag\n", $out);
+    }
 }
