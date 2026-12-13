@@ -117,6 +117,18 @@ class ServerConfigScrubberTest extends TestCase
         );
     }
 
+    public function testABareKeyNameIsASecretToo(): void
+    {
+        $out = $this->scrub(
+            "Define APP_KEY hunter2\nfastcgi_param APP_KEY \"hunter3\";\nset \$app_key hunter4;\n"
+        );
+
+        $this->assertSame(
+            "Define APP_KEY [retiré]\nfastcgi_param APP_KEY [retiré];\nset \$app_key [retiré];\n",
+            $out
+        );
+    }
+
     public function testALongRunOfBlanksNeverEmptiesTheFile(): void
     {
         $text = "SetEnv" . str_repeat(' ', 80) . "\nOptions -Indexes\n";

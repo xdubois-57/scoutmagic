@@ -116,7 +116,7 @@ final class ServerConfigScrubber
      */
     private static function maskSecretDirectives(string $text): string
     {
-        $secret = '(?:pass(?:word|wd)|secret|token|api[_-]?key|credential|authorization|cookie|bearer|dsn|salt)';
+        $secret = '(?:pass(?:word|wd)|secret|token|key|credential|authorization|cookie|bearer|dsn|salt)';
         // A value stops at `;` or at the end of its LOGICAL line: a backslash continues it.
         $value = '("(?:[^"\\\\\n]|\\\\(?:\r?\n|.))*"|\'[^\'\n]*\'|(?:[^;\n\\\\]|\\\\(?:\r?\n|.))*?)'
             . '(?=[ \t]*(?:;|$))';
