@@ -1373,6 +1373,31 @@ class SettingServiceTest extends TestCase
         $this->assertSame(1, $this->appliedLines(), 'the list is settled: no second line');
     }
 
+    /**
+     * A transaction opened on the connection directly, not through the
+     * service: nothing says it commits, so an unrelated save afterwards must
+     * neither settle the list nor lose it.
+     */
+    public function testARolledBackPdoTransactionLeavesTheListPendingAfterAnUnrelatedSave(): void
+    {
+        $this->disjointSelect();
+        $this->service->register('other', 'x', 'text', 'L', 'D');
+        $service = $this->freshService();
+        $service->register('mode', 'c', 'select', 'L', 'D', null, null, ['c', 'd']);
+
+        $this->pdo->beginTransaction();
+        $service->set('mode', 'c');
+        $this->pdo->rollBack();
+        $this->assertSame('a', $this->ruleOf('mode')['setting_value']);
+
+        $service->setMany(['other' => 'y']);
+        $this->assertSame(0, $this->appliedLines(), 'nothing was applied, nothing is said');
+
+        $service->set('mode', 'c');
+        $this->assertSame(['c', 'd'], json_decode((string) $this->ruleOf('mode')['select_options'], true));
+        $this->assertSame(1, $this->appliedLines());
+    }
+
     private function appliedLines(): int
     {
         return (int) $this->pdo->query(

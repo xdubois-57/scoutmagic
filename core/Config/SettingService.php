@@ -66,6 +66,9 @@ class SettingService
      */
     private array $unsettled = [];
 
+    /** How many transactionally() calls of this service are running (nested ones count). */
+    private int $transactionDepth = 0;
+
     private ?\Core\Journal\JournalService $journalService = null;
 
     public function __construct(private SettingRepository $repository)
@@ -180,6 +183,7 @@ class SettingService
     {
         $result = null;
         $mark = count($this->unsettled);
+        $this->transactionDepth++;
         try {
             $this->repository->transactionally(function () use ($writes, &$result): void {
                 $result = $writes();
@@ -191,11 +195,20 @@ class SettingService
 
             throw $e;
         } finally {
+            $this->transactionDepth--;
             $this->clearCache();
         }
 
-        // Committed: the lists written inside it are now the stored ones.
-        $this->settlePendingSelects([]);
+        if ($this->transactionDepth === 0) {
+            // Committed, unless a transaction of the caller's own is still
+            // open around us: then nothing says it will, and the lists stay
+            // pending.
+            $queued = $this->unsettled;
+            $this->unsettled = [];
+            if (!$this->repository->inTransaction()) {
+                $this->settlePendingSelects($queued);
+            }
+        }
 
         return $result;
     }
@@ -294,18 +307,20 @@ class SettingService
      */
     private function settlePendingSelects(array $applied): void
     {
-        // Inside a caller's transaction the write is not final: keep the
-        // entries and settle them when that transaction commits.
+        // Inside a transaction the write is not final: keep the entries
+        // pending. Under transactionally() they are queued and settled when
+        // it commits; under a transaction this service does not own nothing
+        // says when (or whether) it ends, so they stay pending.
         if ($this->repository->inTransaction()) {
-            foreach ($applied as $entry) {
-                $this->unsettled[] = $entry;
+            if ($this->transactionDepth > 0) {
+                foreach ($applied as $entry) {
+                    $this->unsettled[] = $entry;
+                }
             }
 
             return;
         }
 
-        $applied = array_merge($this->unsettled, $applied);
-        $this->unsettled = [];
         foreach ($applied as [$moduleId, $key]) {
             unset($this->pendingSelects[($moduleId ?? '_core_') . '::' . $key]);
             if ($this->journalService === null) {
