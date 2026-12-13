@@ -227,6 +227,8 @@
      */
     function init(form) {
         let intent = 'save';
+        /** @type {HTMLElement|null} */
+        let submitter = null;
         /** @type {Array<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>} */
         let refused = [];
         let reporting = false;
@@ -239,8 +241,10 @@
             if (!button) return;
             if (button.matches('[data-news-schedule]')) {
                 intent = 'schedule';
+                submitter = button;
             } else if (button.type === 'submit' && /** @type {HTMLButtonElement} */ (button).form === form) {
                 intent = /** @type {HTMLButtonElement} */ (button).value || 'save';
+                submitter = button;
             }
         }, true);
 
@@ -268,6 +272,15 @@
             }
         }, true);
 
+        /** Makes the refused attempt again, with the same button. */
+        function retry() {
+            if (submitter) {
+                submitter.click();
+            } else {
+                form.requestSubmit();
+            }
+        }
+
         /**
          * @param {Array<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>} controls
          * @returns {void}
@@ -277,7 +290,13 @@
             // report (a cover image whose preparation ends meanwhile): it
             // is no longer listed nor marked.
             controls = controls.filter(function (control) { return !control.validity.valid; });
-            if (controls.length === 0) return;
+            if (controls.length === 0) {
+                // Everything turned valid meanwhile: the attempt was
+                // refused for nothing, so it is made again rather than
+                // left without an answer.
+                retry();
+                return;
+            }
             const key = intent === 'save' && form.dataset.articleState === 'draft' ? 'save_draft' : intent;
             const action = ACTIONS[key] || ACTIONS.save;
             const lines = controls.map(describe);

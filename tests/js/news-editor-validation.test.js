@@ -223,7 +223,7 @@ describe('a save refused before it leaves the browser', () => {
         expect(title.hasAttribute('aria-invalid')).toBe(false);
     });
 
-    it('drops a field that turned valid before the report, unmarked', async () => {
+    it('drops a field that turned valid before the report, and makes the attempt again', async () => {
         await loadEditor({ title: 'Camp', summary: 'Venez !' });
         const image = /** @type {HTMLInputElement} */ (document.getElementById('image'));
         image.setCustomValidity('en préparation');
@@ -235,6 +235,7 @@ describe('a save refused before it leaves the browser', () => {
 
         expect(dialog()).toBeNull();
         expect(image.hasAttribute('aria-invalid')).toBe(false);
+        expect(submitted).toBe(1);
     });
 
         it('keeps the cover marked until the chosen image is settled, and after a refusal', async () => {
