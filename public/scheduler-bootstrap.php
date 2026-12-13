@@ -467,7 +467,8 @@ function scoutmagicBootstrapScheduler(
                     },
                     $settingService,
                     $schedulerService,
-                    $journalService
+                    $journalService,
+                    new \Core\Privacy\PrivacyPolicyDraftService($settingService)
                 )
             );
         }

@@ -11,6 +11,7 @@ use Core\Journal\JournalService;
 use Core\Module\ModuleManager;
 use Core\Privacy\Policy\PolicyAcknowledgementRepository;
 use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
+use Core\Privacy\PrivacyPolicyDraftService;
 use Core\Privacy\PrivacyPolicyService;
 use Core\Security\AuthSession;
 use Core\View\EditableContentService;
@@ -33,6 +34,12 @@ class RgpdConfigControllerAvailabilityTest extends TestCase
         bool $moduleEnabled = true,
         ?string $storedContent = null
     ): RgpdConfigController {
+        // save() writes the one draft (issue #1756); what it ANSWERS is the
+        // behaviour under test in testSaveAnswersWithTheStoredContent below:
+        // the string it stored, which the sanitizer may have pruned.
+        $drafts = $this->createStub(PrivacyPolicyDraftService::class);
+        $drafts->method('save')->willReturn(['content' => $storedContent ?? '', 'token' => str_repeat('d', 64)]);
+
         $moduleManager = $this->createStub(ModuleManager::class);
         $moduleManager->method('getEnabledModuleIds')
             ->willReturn($moduleEnabled ? ['llm_connector'] : []);
@@ -67,7 +74,8 @@ class RgpdConfigControllerAvailabilityTest extends TestCase
                 $rgpdContentService,
                 $versions,
                 $this->createStub(PolicyAcknowledgementRepository::class)
-            )
+            ),
+            $drafts
         );
     }
 

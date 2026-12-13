@@ -15,6 +15,7 @@ use Core\Journal\JournalService;
 use Core\Module\ModuleManager;
 use Core\Privacy\Policy\PolicyAcknowledgementRepository;
 use Core\Privacy\Policy\PrivacyPolicyVersionRepository;
+use Core\Privacy\PrivacyPolicyDraftService;
 use Core\Privacy\PrivacyPolicyService;
 use Core\Security\AuthSession;
 use Core\Security\RbacGuard;
@@ -251,7 +252,8 @@ final class RgpdConfigDpoTest extends TestCase
                 $content,
                 $this->createStub(PrivacyPolicyVersionRepository::class),
                 $this->createStub(PolicyAcknowledgementRepository::class)
-            )
+            ),
+            $this->createStub(PrivacyPolicyDraftService::class)
         );
     }
 

@@ -42,7 +42,12 @@ class GenerateRgpdContentHandler implements TaskHandlerInterface
 
         $this->runner->runInBackground(
             is_string($payload['prompt'] ?? null) ? $payload['prompt'] : '',
-            is_int($requestedBy) ? $requestedBy : null
+            is_int($requestedBy) ? $requestedBy : null,
+            // The draft the run was queued against (issue #1756): its
+            // result replaces that one or nothing. A payload from before
+            // carries none, which reads as « no draft » — and then never
+            // overwrites one written since.
+            is_string($payload['base_draft_token'] ?? null) ? $payload['base_draft_token'] : ''
         );
     }
 }
