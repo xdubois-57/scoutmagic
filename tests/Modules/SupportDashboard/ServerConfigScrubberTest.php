@@ -231,6 +231,18 @@ class ServerConfigScrubberTest extends TestCase
         $this->assertStringContainsString("TOKEN=[retiré] other=[retiré] flag\n", $out);
     }
 
+    public function testAnIndentedContinuationAfterAnAssignmentDoesNotLeaveTheValue(): void
+    {
+        $out = $this->scrub(
+            "SetEnvIf Request_URI \"x\" TOKEN=\\\n    s3cr3t\nBrowserMatch Firefox KEY=\\\n\thunter2 flag\n"
+        );
+
+        $this->assertStringNotContainsString('s3cr3t', $out);
+        $this->assertStringNotContainsString('hunter2', $out);
+        $this->assertStringContainsString('TOKEN=[retiré]', $out);
+        $this->assertStringContainsString('KEY=[retiré]', $out);
+    }
+
     public function testAValueBrokenByAContinuationInsideItsArgumentIsMaskedWhole(): void
     {
         $out = $this->scrub(
