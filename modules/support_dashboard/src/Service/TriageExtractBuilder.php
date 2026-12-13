@@ -127,6 +127,11 @@ final class TriageExtractBuilder
     /** What the collectors write under their own, fixed names — kept as they are. */
     private const FIXED_NAMES = ['logs/summary.txt', 'logs/errors-resume.txt', 'webserver/summary.txt'];
 
+    /** The two summaries that list, one line per file, the names the host gave. */
+    private const SUMMARY_ENTRIES = ['logs/summary.txt', 'webserver/summary.txt'];
+
+    private const STATUS_ENTRY = 'collection-status.json';
+
     private const HTACCESS_PREFIX = 'webserver/htaccess/';
     private const CONFIG_PREFIX = 'webserver/config/';
 
@@ -213,6 +218,8 @@ final class TriageExtractBuilder
             $copied = [];
             $omitted = [];
             $written = [];
+            $renames = [];
+            $deferred = [];
             $totalBytes = 0;
 
             for ($i = 0; $i < $source->numFiles; $i++) {
@@ -261,6 +268,17 @@ final class TriageExtractBuilder
                     }
                 } else {
                     $outputName = self::outputName($name, $scrubber);
+                    if (in_array($name, self::SUMMARY_ENTRIES, true)) {
+                        // Written once every other entry has its new name:
+                        // these two files list the host's original ones.
+                        $deferred[$name] = $content;
+                        continue;
+                    }
+                    if (str_starts_with($name, 'logs/')) {
+                        $content = self::withoutSourcePath($content, $outputName);
+                    } elseif ($name === self::STATUS_ENTRY) {
+                        $content = self::withoutNotePaths($content, $scrubber);
+                    }
                     if (str_starts_with($name, self::HTACCESS_PREFIX) || str_starts_with($name, self::CONFIG_PREFIX)) {
                         // A configuration is not a visitor's log: only what
                         // identifies somebody changes (issue #1535).
@@ -284,8 +302,21 @@ final class TriageExtractBuilder
                 }
 
                 $written[$outputName] = true;
+                $renames[$name] = $outputName;
                 $target->addFromString($outputName, $output);
                 $copied[] = $outputName;
+                $totalBytes += strlen($output);
+            }
+
+            foreach ($deferred as $name => $content) {
+                $output = $scrubber->scrub(self::withoutListedNames($name, $content, $renames, $scrubber));
+                if ($totalBytes + strlen($output) > self::MAX_TOTAL_BYTES) {
+                    $omitted[$name] = 'volume total de l\'extrait atteint, non copiée';
+                    continue;
+                }
+
+                $target->addFromString($name, $output);
+                $copied[] = $name;
                 $totalBytes += strlen($output);
             }
 
@@ -374,6 +405,76 @@ final class TriageExtractBuilder
         }
 
         return 'webserver/' . $scrubber->token('file', $name) . '.txt';
+    }
+
+    /**
+     * A copied log opens with `# Source : <path on the host>`: the path is
+     * replaced by the anonymised name the file now has.
+     */
+    private static function withoutSourcePath(string $content, string $outputName): string
+    {
+        return (string) preg_replace('/\A# Source : [^\n]*/', '# Source : ' . $outputName, $content, 1);
+    }
+
+    /**
+     * A note such as « /var/log/x.log tronqué à N octets » of
+     * `collection-status.json` names a host file: the path becomes a token.
+     */
+    private static function withoutNotePaths(string $json, TriageExtractScrubber $scrubber): string
+    {
+        return (string) preg_replace_callback(
+            '~"((?:[^"\\\\]|\\\\.)+) (tronqu(?:é|\\\\u00e9) (?:à|\\\\u00e0) \d+ octets)"~u',
+            static fn (array $m): string => '"' . $scrubber->token('file', $m[1]) . ' ' . $m[2] . '"',
+            $json
+        );
+    }
+
+    /**
+     * `logs/summary.txt` and `webserver/summary.txt` list every file by the
+     * name the host gave it. Each line is rewritten with the anonymised name
+     * of the entry it describes, or a token when that entry was not copied;
+     * the lines about the server's own configuration paths are kept.
+     *
+     * @param array<string, string> $renames original entry name => anonymised name
+     */
+    private static function withoutListedNames(
+        string $entry,
+        string $text,
+        array $renames,
+        TriageExtractScrubber $scrubber
+    ): string {
+        $lines = explode("\n", $text);
+        foreach ($lines as $index => $line) {
+            if ($entry === 'logs/summary.txt') {
+                $lines[$index] = self::logSummaryLine($line, $renames, $scrubber);
+            } elseif (preg_match('/^- ([^\/].*?)( \(illisible\))?$/', $line, $m) === 1) {
+                $key = self::HTACCESS_PREFIX . $m[1];
+                $new = isset($renames[$key])
+                    ? substr($renames[$key], strlen(self::HTACCESS_PREFIX))
+                    : $scrubber->token('file', $m[1]);
+                $lines[$index] = '- ' . $new . ($m[2] ?? '');
+            }
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * @param array<string, string> $renames
+     */
+    private static function logSummaryLine(string $line, array $renames, TriageExtractScrubber $scrubber): string
+    {
+        if (preg_match('/^- (.+) : copié sous logs\/(.+?) (\(.*)$/', $line, $m) === 1) {
+            $new = $renames['logs/' . $m[2]] ?? $scrubber->token('file', $m[1]);
+
+            return '- ' . $new . ' : copié sous ' . $new . ' ' . $m[3];
+        }
+
+        if (preg_match('/^- (.+) : (indisponible|illisible|non copié.*)$/', $line, $m) === 1) {
+            return '- ' . $scrubber->token('file', $m[1]) . ' : ' . $m[2];
+        }
+
+        return $line;
     }
 
     /**

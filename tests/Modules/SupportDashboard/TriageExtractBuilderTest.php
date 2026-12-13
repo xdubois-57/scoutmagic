@@ -218,6 +218,47 @@ class TriageExtractBuilderTest extends TestCase
         $this->assertStringContainsString('- logs/log-2-error.log', $readme);
     }
 
+    /**
+     * The collectors' own summaries, the `# Source :` line of a log and the
+     * notes of `collection-status.json` list the host's file names: the
+     * entry was renamed, so they must say the new name or nothing.
+     */
+    public function testTheSummariesAndNotesNeverRepeatTheNamesTheHostGaveTheFiles(): void
+    {
+        $entries = $this->extract($this->archive([
+            'logs/dupont-error.log' => "# Source : /var/log/apache2/dupont-error.log\n# Fenêtre : 48\n\nboom\n",
+            'logs/summary.txt' => "# Journaux serveur\n"
+                . "- /var/log/apache2/dupont-error.log : copié sous logs/dupont-error.log (1 ligne(s), tronqué)\n"
+                . "- /var/log/apache2/martin-access.log : illisible\n"
+                . "- /var/log/apache2/durand.log : non copié (budget global atteint)\n",
+            'webserver/htaccess/Jean-Dupont/.htaccess' => "Options -Indexes\n",
+            'webserver/htaccess/.htaccess' => "Options -Indexes\n",
+            'webserver/summary.txt' => "## Fichiers .htaccess copiés\n- Jean-Dupont/.htaccess\n- .htaccess\n"
+                . "- Martin/.htaccess (illisible)\n## Configuration serveur (meilleur effort)\n"
+                . "- /etc/apache2/apache2.conf : copié\n",
+            'collection-status.json' => (string) json_encode([
+                'collectors' => [['notes' => ['/var/log/apache2/dupont-error.log tronqué à 262144 octets']]],
+            ]),
+        ]));
+
+        $all = implode("\n", $entries);
+        $this->assertSame(0, preg_match('/dupont|martin|durand/i', $all), 'a name chosen by somebody else survived');
+
+        $this->assertStringContainsString(
+            '- logs/log-2-error.log : copié sous logs/log-2-error.log (1 ligne(s), tronqué)',
+            $entries['logs/summary.txt']
+        );
+        $this->assertStringContainsString('# Source : logs/log-2-error.log', $entries['logs/log-2-error.log']);
+        $this->assertStringContainsString(' : illisible', $entries['logs/summary.txt']);
+        $this->assertStringContainsString('non copié (budget global atteint)', $entries['logs/summary.txt']);
+        $this->assertStringContainsString('- dir-1/.htaccess', $entries['webserver/summary.txt']);
+        $this->assertStringContainsString("\n- .htaccess\n", $entries['webserver/summary.txt']);
+        $this->assertStringContainsString('(illisible)', $entries['webserver/summary.txt']);
+        $this->assertStringContainsString('- /etc/apache2/apache2.conf : copié', $entries['webserver/summary.txt']);
+        $this->assertStringContainsString('file-1 tronqu', $entries['collection-status.json']);
+        $this->assertStringContainsString('262144 octets', $entries['collection-status.json']);
+    }
+
     public function testAnEntryNamedOutsideTheTreeIsRefusedAndNeverWritten(): void
     {
         $archive = $this->archive([
