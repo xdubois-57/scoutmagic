@@ -187,9 +187,12 @@ final class TriageExtractScrubber
     /**
      * The remote user an access log writes right before its date, after the
      * identd field — `203.0.113.7 - jdupont [06/Sep/2026:…`, and the same
-     * with the virtual host in front (`vhost_combined`).
+     * with the virtual host in front (`vhost_combined`). No field before the
+     * user starts with `[`: the real date does, so a date-shaped text a
+     * visitor puts in the Referer or the User-Agent, further right, can never
+     * be taken for the anchor.
      */
-    private const REMOTE_USER = '~^((?:\S+ )+)(?!-(?= \[))(\S+)(?= \[\d{1,2}/[A-Za-z]{3}/\d{4}:)~m';
+    private const REMOTE_USER = '~^((?:[^\s\[]\S* )+)(?!-(?= \[))([^\s\[]\S*)(?= \[\d{1,2}/[A-Za-z]{3}/\d{4}:)~m';
 
     /**
      * A web server's configuration — a `.htaccess`, an `apache2.conf` —

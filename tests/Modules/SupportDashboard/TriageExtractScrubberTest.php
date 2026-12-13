@@ -310,6 +310,21 @@ class TriageExtractScrubberTest extends TestCase
         $this->assertStringContainsString('[client ip-3]', $out);
     }
 
+    public function testADateShapedTextInTheUserAgentDoesNotMoveTheUserAnchor(): void
+    {
+        $out = $this->scrubber->scrub(
+            '203.0.113.7 - realuser [06/Sep/2026:10:00:00 +0200] "GET / HTTP/1.1" 200 1234 "-" '
+            . '"Mozilla/5.0 [06/Sep/2026:1"' . "\n"
+            . '203.0.113.7 - - [06/Sep/2026:10:00:01 +0200] "GET / HTTP/1.1" 200 12 "-" "UA [06/Sep/2026:1"'
+        );
+
+        $this->assertStringNotContainsString('realuser', $out);
+        $this->assertStringContainsString('ip-1 - remote-user-1 [06/Sep/2026:10:00:00', $out);
+        $this->assertStringContainsString('"Mozilla/5.0 [06/Sep/2026:1"', $out, 'the user agent is left alone');
+        $this->assertStringContainsString('ip-1 - - [06/Sep/2026:10:00:01', $out, 'an anonymous line stays anonymous');
+        $this->assertStringContainsString('"UA [06/Sep/2026:1"', $out);
+    }
+
     public function testTheAuthenticatedUserIsFoundWhateverPrecedesTheClientField(): void
     {
         $out = $this->scrubber->scrub(
