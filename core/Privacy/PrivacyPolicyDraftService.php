@@ -86,8 +86,9 @@ class PrivacyPolicyDraftService
      * for none) becomes $html — never published. A correction of an AI
      * draft says so in its origin.
      *
-     * @return array{content: string, token: string} what was stored, which
-     *         the sanitiser may have pruned, and its new token
+     * @return array{content: string, origin: string, token: string} what
+     *         was stored, which the sanitiser may have pruned, its origin
+     *         and its new token
      * @throws \InvalidArgumentException when nothing is left once sanitised
      * @throws RgpdDraftChangedException when the draft is no longer the one
      *         named — nothing is then written
@@ -109,7 +110,7 @@ class PrivacyPolicyDraftService
             throw new RgpdDraftChangedException('The draft changed while it was being saved.');
         }
 
-        return ['content' => $content, 'token' => $stored];
+        return ['content' => $content, 'origin' => $origin, 'token' => $stored];
     }
 
     /**
@@ -175,6 +176,13 @@ class PrivacyPolicyDraftService
             'origin' => $origin,
             'saved_at' => time(),
             'saved_by' => $authorId,
+            // Every write differs from the one it replaces, even the same
+            // text saved twice in one second: a compare-and-swap that finds
+            // its new value equal to the old one succeeds without asking
+            // the database (SettingRepository::replaceIfUnchanged()), and
+            // would hand back a token for a draft another save had already
+            // replaced.
+            'revision' => bin2hex(random_bytes(8)),
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
         return $this->settings->replaceIfUnchanged(self::SETTING_KEY, $expectedRaw, $raw)

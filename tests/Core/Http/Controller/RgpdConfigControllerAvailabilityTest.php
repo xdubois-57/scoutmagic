@@ -38,7 +38,7 @@ class RgpdConfigControllerAvailabilityTest extends TestCase
         // behaviour under test in testSaveAnswersWithTheStoredContent below:
         // the string it stored, which the sanitizer may have pruned.
         $drafts = $this->createStub(PrivacyPolicyDraftService::class);
-        $drafts->method('save')->willReturn(['content' => $storedContent ?? '', 'token' => str_repeat('d', 64)]);
+        $drafts->method('save')->willReturn(['content' => $storedContent ?? '', 'origin' => 'edit', 'token' => str_repeat('d', 64)]);
 
         $moduleManager = $this->createStub(ModuleManager::class);
         $moduleManager->method('getEnabledModuleIds')

@@ -47,7 +47,9 @@ sont conservés et défilent sur un téléphone.
 Un point d'attention « La politique de protection des données est à
 revoir » signale qu'un module ou un prestataire a changé. « Comparer
 avec la notice remplie par le site » l'affiche sans la publier.
-Corrigez avec « Modifier », ou « Confirmer la relecture ».
+Si le texte n'est plus exact, corrigez-le avec « Modifier », puis
+« Publier » ; « Confirmer la relecture » ne convient que s'il reste
+exact.
 
 ## Personnaliser avec l'IA
 

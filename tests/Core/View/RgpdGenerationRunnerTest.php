@@ -200,6 +200,77 @@ class RgpdGenerationRunnerTest extends TestCase
         $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM privacy_policy_versions')->fetchColumn());
     }
 
+    /**
+     * The journal counts what the page will show, not what the model wrote
+     * around it: a <style> block's text is gone once sanitised.
+     */
+    public function testTheJournalCountsTheWordsOfTheStoredDraft(): void
+    {
+        $content = $this->createStub(RgpdContentService::class);
+        $content->method('generateWithAi')->willReturn(
+            '<style>un deux trois quatre cinq six sept</style><p>Trois mots ici</p>'
+        );
+
+        $this->runner($content)->runInBackground('', 7);
+
+        $context = json_decode((string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'rgpd_content_generated'"
+        )->fetchColumn(), true);
+        $this->assertSame(3, $context['words']);
+        $this->assertSame(3, $this->drafts()->current()['words'] ?? null);
+    }
+
+    /**
+     * A proposal the runner of before issue #1756 left in its outcome row,
+     * unread when the site was upgraded, becomes the draft — once.
+     */
+    public function testAProposalLeftByTheFormerRunnerBecomesTheDraft(): void
+    {
+        $this->storeFormerOutcome('<p>Proposition en attente</p>');
+
+        $this->runner()->adoptPendingDraft();
+        $this->runner()->adoptPendingDraft();
+
+        $draft = $this->drafts()->current();
+        $this->assertSame('<p>Proposition en attente</p>', $draft['content'] ?? null);
+        $this->assertSame(PrivacyPolicyDraftService::ORIGIN_AI, $draft['origin'] ?? null);
+        $this->settings->clearCache();
+        $this->assertSame(
+            ['status' => 'done'],
+            json_decode((string) $this->settings->get(RgpdGenerationRunner::OUTCOME_SETTING_KEY), true)
+        );
+        $this->assertFalse($this->runner()->status()['running']);
+    }
+
+    public function testAFormerProposalNeverReplacesADraft(): void
+    {
+        $this->drafts()->save('<p>Ma version</p>', '', 7);
+        $this->storeFormerOutcome('<p>Ancienne proposition</p>');
+
+        $this->runner()->adoptPendingDraft();
+
+        $this->assertSame('<p>Ma version</p>', $this->drafts()->current()['content'] ?? null);
+    }
+
+    public function testAnOutcomeWithoutContentAdoptsNothing(): void
+    {
+        $this->settings->register(RgpdGenerationRunner::OUTCOME_SETTING_KEY, '', 'text', 'x', 'x', null, null, null, false);
+        $this->settings->setInternal(RgpdGenerationRunner::OUTCOME_SETTING_KEY, (string) json_encode(['status' => 'failed', 'error' => 'boum']));
+
+        $this->runner()->adoptPendingDraft();
+
+        $this->assertNull($this->drafts()->current());
+    }
+
+    private function storeFormerOutcome(string $content): void
+    {
+        $this->settings->register(RgpdGenerationRunner::OUTCOME_SETTING_KEY, '', 'text', 'x', 'x', null, null, null, false);
+        $this->settings->setInternal(
+            RgpdGenerationRunner::OUTCOME_SETTING_KEY,
+            (string) json_encode(['status' => 'done', 'content' => $content])
+        );
+    }
+
     public function testADraftLeftEmptyBySanitisingIsAFailureNotADraft(): void
     {
         $content = $this->createStub(RgpdContentService::class);

@@ -1131,7 +1131,19 @@
 
             wordList = null;
             if (element.querySelector('td, th') === null) {
-                element.remove();
+                // No cell, so no table — but a caption's text is still
+                // text the server kept, and an untouched save must not
+                // lose it: it becomes the paragraph it reads as.
+                var caption = element.querySelector('caption');
+                if (caption !== null && caption.textContent.trim() !== '') {
+                    var paragraph = doc.createElement('p');
+                    while (caption.firstChild !== null) {
+                        paragraph.appendChild(caption.firstChild);
+                    }
+                    element.replaceWith(paragraph);
+                } else {
+                    element.remove();
+                }
             }
         }
 

@@ -294,6 +294,9 @@ class HtmlSanitizerTest extends TestCase
         yield 'a huge span' => ['<table><tr><td colspan="9999">x</td></tr></table>', 'colspan'];
         yield 'a span past the ceiling' => ['<table><tr><td rowspan="51">x</td></tr></table>', 'rowspan'];
         yield 'a zero span' => ['<table><tr><td colspan="0">x</td></tr></table>', 'colspan'];
+        // `$` would accept it before a final newline; the editor would not,
+        // and the cell would lose its span on reopening.
+        yield 'a span with a trailing newline' => ["<table><tr><td colspan=\"2\n\">x</td></tr></table>", 'colspan'];
         yield 'a span that is not a number' => ['<table><tr><td colspan="2x">x</td></tr></table>', 'colspan'];
         yield 'an unknown scope' => ['<table><tr><th scope="javascript:alert(1)">x</th></tr></table>', 'scope'];
         yield 'a scope on a data cell' => ['<table><tr><td scope="col">x</td></tr></table>', 'scope'];

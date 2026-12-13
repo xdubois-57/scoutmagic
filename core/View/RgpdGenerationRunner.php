@@ -186,7 +186,10 @@ class RgpdGenerationRunner
 
         try {
             $generated = ($this->rgpdContentService)()->generateWithAi($prompt);
-            $words = RgpdContentService::wordCount($generated);
+            // Counted on what was STORED, once the sanitiser has removed
+            // what the model wrote around the policy (a <style> block's
+            // text included): the journal says what the page will show.
+            $words = 0;
 
             // A draft only: nothing is published until « Publier » (issue
             // #1756). Sanitised by the draft store BEFORE it is stored: the
@@ -197,7 +200,8 @@ class RgpdGenerationRunner
                 $generated,
                 $prompt,
                 $userAccountId,
-                $baseDraftToken
+                $baseDraftToken,
+                &$words
             ): void {
                 try {
                     $proposed = $this->drafts->propose($generated, $baseDraftToken, $userAccountId);
@@ -213,6 +217,7 @@ class RgpdGenerationRunner
                         . 'si vous voulez une nouvelle proposition.'
                     );
                 }
+                $words = $this->drafts->current()['words'] ?? 0;
                 // Declared by public/index.php on every web request, like
                 // before: re-declaring it from a task would rewrite the
                 // page's own label and description of it.
@@ -272,6 +277,43 @@ class RgpdGenerationRunner
             $this->settingService->setInternal(self::RUNNING_SETTING_KEY, '0');
             @set_time_limit($previousLimit);
         }
+    }
+
+    /**
+     * A proposal the runner of before issue #1756 left waiting in its
+     * outcome row becomes the draft — once, and never over a draft that
+     * exists. That runner sanitised it before storing it (IT-07), and
+     * GenerationModeRetirement already cleared anything older, so a `done`
+     * outcome still carrying content can only be such a proposal. Without
+     * this, an installation upgraded with one unread would lose it from
+     * the page, and the next run would overwrite it.
+     */
+    public function adoptPendingDraft(): void
+    {
+        $this->settingService->clearCache();
+        $raw = (string) ($this->settingService->get(self::OUTCOME_SETTING_KEY) ?? '');
+        $outcome = $this->lastOutcome();
+        $content = $outcome['content'] ?? null;
+        if ($outcome['status'] !== 'done' || !is_string($content) || trim($content) === '') {
+            return;
+        }
+
+        $this->settingService->transactionally(function () use ($raw, $content): void {
+            if ($this->drafts->currentToken() === '') {
+                try {
+                    $this->drafts->propose($content, '', null);
+                } catch (\InvalidArgumentException) {
+                    // Nothing left once sanitised: nothing to adopt.
+                }
+            }
+            // The content leaves the outcome either way: it is the draft
+            // now, or a newer draft was there first.
+            $this->settingService->replaceIfUnchanged(
+                self::OUTCOME_SETTING_KEY,
+                $raw,
+                (string) json_encode(['status' => 'done'])
+            );
+        });
     }
 
     /**

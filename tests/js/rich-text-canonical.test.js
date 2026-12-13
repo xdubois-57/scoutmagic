@@ -244,10 +244,13 @@ describe('ScoutMagicRichText.canonicalHtml() — a stored text keeps what the se
         expect(rt.canonicalHtml(once, { stored: true })).toBe(once);
     });
 
-    it('drops a stored table with no cell at all', async () => {
+    // The server keeps the caption's text; an untouched save must too.
+    it('reads a stored table with no cell as its caption\'s text', async () => {
         const rt = await loadHelper();
 
-        expect(rt.canonicalHtml('<table><caption>Vide</caption></table><p>Fin</p>', { stored: true })).toBe('<p>Fin</p>');
+        expect(rt.canonicalHtml('<table><caption>Conservation : cinq ans</caption></table><p>Fin</p>', { stored: true }))
+            .toBe('<p>Conservation : cinq ans</p><p>Fin</p>');
+        expect(rt.canonicalHtml('<table><caption> </caption></table><p>Fin</p>', { stored: true })).toBe('<p>Fin</p>');
     });
 
     it('keeps a link\'s target, rel and title, which no button makes, but a paste drops them', async () => {

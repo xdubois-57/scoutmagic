@@ -55,6 +55,32 @@ final class PrivacyPolicyDraftServiceTest extends TestCase
         $this->assertSame(PrivacyPolicyDraftService::ORIGIN_EDIT, $draft['origin']);
     }
 
+    /**
+     * The same text saved twice in one second is still a new write: a
+     * compare-and-swap whose new value equals the old one succeeds without
+     * asking the database, and would hand back a token for a draft another
+     * save had replaced meanwhile.
+     */
+    public function testEverySaveIsANewRevisionEvenForTheSameText(): void
+    {
+        $first = $this->drafts()->save('<p>Même texte</p>', '', 7);
+        $second = $this->drafts()->save('<p>Même texte</p>', $first['token'], 7);
+
+        $this->assertNotSame($first['token'], $second['token']);
+        $this->assertSame($second['token'], $this->drafts()->currentToken());
+    }
+
+    public function testASaveSaysWhichOriginItStored(): void
+    {
+        $this->assertSame(PrivacyPolicyDraftService::ORIGIN_EDIT, $this->drafts()->save('<p>Un</p>', '', 7)['origin']);
+
+        $this->assertTrue($this->drafts()->propose('<p>IA</p>', $this->drafts()->currentToken(), 7));
+        $this->assertSame(
+            PrivacyPolicyDraftService::ORIGIN_AI_EDITED,
+            $this->drafts()->save('<p>Corrigé</p>', $this->drafts()->currentToken(), 7)['origin']
+        );
+    }
+
     public function testAnEmptyDraftIsRefusedAndNothingIsWritten(): void
     {
         $this->expectException(\InvalidArgumentException::class);

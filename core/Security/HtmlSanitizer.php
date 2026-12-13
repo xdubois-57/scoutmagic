@@ -271,7 +271,7 @@ class HtmlSanitizer
     private function isSafeTableValue(string $attrName, string $value): bool
     {
         return match ($attrName) {
-            'colspan', 'rowspan' => preg_match('/^[1-9]\d{0,1}$/', $value) === 1
+            'colspan', 'rowspan' => preg_match('/^[1-9]\d?\z/', $value) === 1
                 && (int) $value <= self::MAX_CELL_SPAN,
             'scope' => in_array($value, self::HEADER_SCOPES, true),
             default => true,

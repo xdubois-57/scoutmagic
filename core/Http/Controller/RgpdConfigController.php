@@ -87,6 +87,9 @@ class RgpdConfigController extends AbstractController
         // CAPABLE tier this document is generated on) used to still show the
         // "Générer" button, and only fail after the click.
         $llmAvailable = $this->rgpdContentService->isAvailable();
+        // A proposal left by the runner of before issue #1756 is shown as
+        // the draft it is, not lost with the upgrade.
+        $this->generationRunner?->adoptPendingDraft();
         $draft = $this->drafts->current();
 
         return $this->render('config/rgpd.html.twig', [
@@ -165,7 +168,7 @@ class RgpdConfigController extends AbstractController
             'rgpd_draft_saved',
             'info',
             'Brouillon de politique de protection des données enregistré (non publié)',
-            ['origin' => $this->drafts->current()['origin'] ?? PrivacyPolicyDraftService::ORIGIN_EDIT],
+            ['origin' => $stored['origin']],
             $userId
         );
 
