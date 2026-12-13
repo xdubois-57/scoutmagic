@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Core\Database;
 
+use Core\Journal\JournalService;
+
 /**
  * The deployment-time migration: the whole declared schema, in one pass.
  *
@@ -37,18 +39,24 @@ final class DeploymentMigration
     /**
      * @param string $basePath the installation root, the directory holding
      *                         `schema/` and `modules/`
+     * @param JournalService|null $journal the cron's own journal, so what a
+     *   migration records (an abandonment, a drop, a duplicate year removed
+     *   ahead of a unique key) is not lost on the one path that runs it
+     *   unattended (#1509)
      */
     public static function run(
         Connection $connection,
         string $basePath,
-        int $budgetSeconds = self::CRON_BUDGET_SECONDS
+        int $budgetSeconds = self::CRON_BUDGET_SECONDS,
+        ?JournalService $journal = null
     ): MigrationResult {
         return (new MigrationRunner(
             $connection,
             new SchemaIntrospector($connection->getPdo()),
             new SchemaComparator(),
             new SqlParser(),
-            $budgetSeconds
+            $budgetSeconds,
+            $journal
         ))->migrate(SchemaFiles::all($basePath));
     }
 }

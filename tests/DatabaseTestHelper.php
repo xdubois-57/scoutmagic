@@ -171,6 +171,9 @@ class DatabaseTestHelper
             is_current INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )');
+        // No uq_scout_years_label here, unlike schema/core.sql (#1509): a dozen tests
+        // seed a fixed label that collides with the year ensureYear() creates for
+        // today. A test that is about the key adds it itself (ScoutYearServiceTest).
 
         $pdo->exec('CREATE TABLE members (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

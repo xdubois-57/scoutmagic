@@ -173,7 +173,17 @@ final class RosterMembershipFactsTest extends TestCase
     {
         $this->pdo = $this->productionEngine();
         $this->seed();
-        $this->assertDuplicatePreviousSeasonFacts(true);
+        // What this test builds is the state of an installation from before
+        // scout_years.label was UNIQUE (#1509): the key is lifted for its
+        // duration and put back, since the schema outlives the test.
+        $this->pdo->exec('ALTER TABLE scout_years DROP INDEX uq_scout_years_label');
+        try {
+            $this->assertDuplicatePreviousSeasonFacts(true);
+        } finally {
+            // Renamed rather than deleted: member_years rows already point at it.
+            $this->pdo->exec("UPDATE scout_years SET label = '2025-2026-duplicate' WHERE id = 13");
+            $this->pdo->exec('ALTER TABLE scout_years ADD UNIQUE INDEX uq_scout_years_label (label)');
+        }
     }
 
     private function assertDuplicatePreviousSeasonFacts(?bool $previous): void

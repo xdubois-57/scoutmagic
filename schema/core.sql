@@ -9,7 +9,13 @@ CREATE TABLE scout_years (
     start_date DATE NOT NULL,
     end_date DATE NOT NULL,
     is_current BOOLEAN NOT NULL DEFAULT FALSE,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- ensureYear() creates the current year on demand, from whichever request
+    -- or cron pass needs it first: without this, two of them at the stroke of
+    -- midnight on 1 September insert the same label twice (#1509).
+    -- Core\Database\ScoutYearLabelDuplicates clears an existing duplicate
+    -- before the migration adds the key.
+    UNIQUE INDEX uq_scout_years_label (label)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE members (

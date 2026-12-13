@@ -247,6 +247,13 @@ class MigrationRunner
         // three per table.
         $pending = $this->diffAgainstLiveSchema($declaredByName, $progress);
 
+        // Ahead of the DDL: a duplicated scout-year label would make the
+        // unique key it adds fail on every pass (#1509). Only while that
+        // key is still missing, so a migrated database never pays for it.
+        if ($this->scoutYearLabelKeyIsPending()) {
+            array_push($progress->warnings, ...ScoutYearLabelDuplicates::resolve($pdo, $this->journal));
+        }
+
         if ($progress->totalStatementCount === 0) {
             $progress->totalStatementCount = count($pending);
         }
@@ -928,6 +935,25 @@ class MigrationRunner
         return in_array($drop['constraint'], $present, true)
             ? "ALTER TABLE `{$table}` DROP FOREIGN KEY `{$drop['constraint']}`"
             : null;
+    }
+
+    /**
+     * Whether `scout_years` exists live without a unique key on `label` —
+     * the one situation where ScoutYearLabelDuplicates has work to do.
+     */
+    private function scoutYearLabelKeyIsPending(): bool
+    {
+        $table = $this->introspectedTables()['scout_years'] ?? null;
+        if ($table === null) {
+            return false;
+        }
+        foreach ($table->indexes as $index) {
+            if ($index->unique && $index->columns === ['label']) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
