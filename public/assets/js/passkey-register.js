@@ -106,6 +106,29 @@
     }
 
     /**
+     * Whether this device has a built-in authenticator — the only kind the
+     * registration asks for (WebAuthnService sets `authenticatorAttachment:
+     * 'platform'`). Asynchronous, so a caller that must decide on load
+     * (welcome-dialog.js) asks isSupported() first and this afterwards.
+     * Never rejects: an answer it cannot get reads as « yes », leaving the
+     * device's own prompt to say otherwise rather than hiding a proposal
+     * that may work.
+     *
+     * @returns {Promise<boolean>}
+     */
+    async function hasPlatformAuthenticator() {
+        var check = window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable;
+        if (typeof check !== 'function') {
+            return true;
+        }
+        try {
+            return await check.call(window.PublicKeyCredential);
+        } catch {
+            return true;
+        }
+    }
+
+    /**
      * @param {string} deviceLabel the key's name; « Clé sans nom » if empty
      * @returns {Promise<PasskeyRegistrationResult>}
      */
@@ -157,5 +180,9 @@
             || { status: 'error', message: res.data?.error || 'L\'enregistrement a échoué.' };
     }
 
-    window.ScoutMagicPasskeys = { isSupported: isSupported, register: register };
+    window.ScoutMagicPasskeys = {
+        isSupported: isSupported,
+        hasPlatformAuthenticator: hasPlatformAuthenticator,
+        register: register,
+    };
 }());

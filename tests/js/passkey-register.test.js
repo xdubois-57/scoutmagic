@@ -145,4 +145,19 @@ describe('passkey-register.js — the shared registration ceremony', () => {
 
         expect(result).toEqual({ status: 'error', message: 'Clé déjà connue.' });
     });
+    it('asks the device whether it has a built-in authenticator', async () => {
+        window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = () => Promise.resolve(false);
+        expect(await window.ScoutMagicPasskeys.hasPlatformAuthenticator()).toBe(false);
+
+        window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = () => Promise.resolve(true);
+        expect(await window.ScoutMagicPasskeys.hasPlatformAuthenticator()).toBe(true);
+    });
+
+    it('reads an answer it cannot get as « yes » rather than hide a proposal that may work', async () => {
+        delete window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable;
+        expect(await window.ScoutMagicPasskeys.hasPlatformAuthenticator()).toBe(true);
+
+        window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = () => Promise.reject(new Error('x'));
+        expect(await window.ScoutMagicPasskeys.hasPlatformAuthenticator()).toBe(true);
+    });
 });

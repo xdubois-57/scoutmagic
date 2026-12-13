@@ -24,9 +24,11 @@
 // `Notification.permission === 'default'` rather than "does this device
 // have a subscription" (the second is a promise, and the first implies
 // it), and the key test is `PublicKeyCredential` being there rather than
-// `isUserVerifyingPlatformAuthenticatorAvailable()`, a promise too — and a
-// device with no built-in authenticator can still use a security key or a
-// phone nearby, which the device's own prompt offers.
+// `isUserVerifyingPlatformAuthenticatorAvailable()`, a promise too. The
+// registration asks for a built-in authenticator (WebAuthnService sets
+// `authenticatorAttachment: 'platform'`), so that promise is still asked
+// once the dialog is open: a device that has none loses the proposal
+// before the reader can try it, and it is never sent as declined.
 //
 // One network call, at the close: the proposals the reader declined.
 // Configured is not declined; a technical failure (network, server, a
@@ -88,6 +90,9 @@
      *
      * - offered:  shown, not configured — includes a key prompt the reader
      *             closed (« annulé »), since that is the reader's choice
+     * - pending:  a ceremony or a permission request is under way; closing
+     *             now is not a refusal, whatever it later turns into
+     * - absent:   the device turned out not to carry it out
      * - done:     configured on this device
      * - device:   the device refused the permission; it remembers that
      * - failed:   a technical failure — nothing to record, retry possible
@@ -163,6 +168,7 @@
 
         /** @returns {Promise<void>} */
         var addKey = async function () {
+            state.passkey = 'pending';
             var result = await registrar.register(labelInput?.value || '');
             switch (result.status) {
                 case 'registered':
@@ -198,6 +204,20 @@
                 run(keyButton, addKey);
             });
         }
+
+        // The asynchronous half of the key test (see the header): no
+        // built-in authenticator, no proposal. With nothing left in the
+        // dialog it closes, and nothing is sent as declined.
+        void registrar.hasPlatformAuthenticator().then(function (available) {
+            if (available || state.passkey !== 'offered') return;
+            state.passkey = 'absent';
+            section.remove();
+            if (!Object.values(state).some(function (s) { return s !== 'absent'; }) && window.bootstrap) {
+                window.bootstrap.Modal.getOrCreateInstance(modal).hide();
+                return;
+            }
+            refreshFooter();
+        });
     }
 
     // --- Notifications push ---------------------------------------------
@@ -209,6 +229,7 @@
 
         /** @returns {Promise<void>} */
         var enablePush = async function () {
+            state.push = 'pending';
             var status = await subscriber.enable(vapidPublicKey);
             if (status === 'enabled') {
                 state.push = 'done';
@@ -238,8 +259,27 @@
 
     // --- The close ------------------------------------------------------
 
-    // One call and one only: « Plus tard », « Terminé », the close cross,
-    // Escape and a click on the backdrop all arrive here.
+    /**
+     * Sends the answer, and once more if it did not arrive: a « Plus
+     * tard » lost on the way would only bring the proposal back, which is
+     * safe, but the reader was told it was recorded. The same payload both
+     * times, so a duplicate is harmless (the server's writes are
+     * idempotent).
+     *
+     * @param {{declined: string[]}} payload
+     * @param {number} attemptsLeft
+     * @returns {Promise<void>}
+     */
+    async function sendAnswer(payload, attemptsLeft) {
+        if (!api) return;
+        var res = await api.postJson(ENDPOINT, payload);
+        if (!res.ok && attemptsLeft > 1) {
+            await sendAnswer(payload, attemptsLeft - 1);
+        }
+    }
+
+    // One answer and one only: « Plus tard », « Terminé », the close
+    // cross, Escape and a click on the backdrop all arrive here.
     var settled = false;
     modal.addEventListener('hidden.bs.modal', function () {
         if (settled) return;
@@ -248,9 +288,7 @@
         var declined = Object.keys(state).filter(function (key) {
             return state[/** @type {'push'|'passkey'} */ (key)] === 'offered';
         });
-        if (api) {
-            void api.postJson(ENDPOINT, { declined: declined });
-        }
+        void sendAnswer({ declined: declined }, 2);
     });
 
     if (window.bootstrap) {

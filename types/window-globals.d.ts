@@ -537,6 +537,7 @@ interface Window {
     // rather than throwing, for ScoutMagicPush's reason.
     ScoutMagicPasskeys?: {
         isSupported: () => boolean;
+        hasPlatformAuthenticator: () => Promise<boolean>;
         register: (deviceLabel: string) => Promise<PasskeyRegistrationResult>;
     };
     // public/assets/js/welcome-dialog.js — « Bienvenue dans votre

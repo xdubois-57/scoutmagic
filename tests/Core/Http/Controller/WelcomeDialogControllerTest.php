@@ -255,6 +255,36 @@ final class WelcomeDialogControllerTest extends TestCase
         $this->assertNull($this->seenTopics->snoozedUntil($this->accountId));
     }
 
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function objectsInsteadOfLists(): array
+    {
+        return [
+            'un objet vide' => ['{}'],
+            'un objet aux clés numériques' => ['{"0":"passkey"}'],
+        ];
+    }
+
+    /**
+     * A JSON object where the list belongs is refused, even one PHP's
+     * associative decoding would turn into a perfectly good list — while
+     * an empty JSON array stays a valid « nothing declined » (above).
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('objectsInsteadOfLists')]
+    public function testAJsonObjectIsNotAList(string $declined): void
+    {
+        $token = (string) json_encode(CsrfGuard::generateToken());
+        $response = $this->controller()->answer(
+            $this->rawRequest('{"_csrf_token":' . $token . ',"declined":' . $declined . '}'),
+            []
+        );
+
+        $this->assertSame(400, $response->getStatusCode());
+        $this->assertNull($this->passkeyInvitations->dismissedAt($this->accountId));
+        $this->assertNull($this->seenTopics->snoozedUntil($this->accountId));
+    }
+
     public function testWithoutAValidTokenNothingIsRecorded(): void
     {
         $response = $this->controller()->answer($this->request(['declined' => ['push', 'passkey']], withToken: false), []);
@@ -297,7 +327,16 @@ final class WelcomeDialogControllerTest extends TestCase
             $payload['_csrf_token'] = CsrfGuard::generateToken();
         }
 
-        return new class ('POST', '/api/welcome/answer', [], [], [], [], (string) json_encode($payload)) extends Request
+        return $this->rawRequest((string) json_encode($payload));
+    }
+
+    /**
+     * The same request from a body written by hand — the only way to send
+     * a JSON object where PHP's encoder would write an array.
+     */
+    private function rawRequest(string $raw): Request
+    {
+        return new class ('POST', '/api/welcome/answer', [], [], [], [], $raw) extends Request
         {
             /**
              * @param array<string, mixed> $query

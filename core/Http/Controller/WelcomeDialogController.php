@@ -87,7 +87,7 @@ class WelcomeDialogController extends AbstractController
             return $this->json(['success' => false, 'error' => self::SESSION_EXPIRED_MESSAGE], 403);
         }
 
-        $declined = $this->declinedProposals($body);
+        $declined = $this->declinedProposals((string) $request->getRawBody());
         if ($declined === null) {
             // Nothing is recorded, not even the tips' delay: a payload this
             // endpoint cannot read is not an answer to the dialog.
@@ -115,16 +115,20 @@ class WelcomeDialogController extends AbstractController
     }
 
     /**
-     * The `declined` list, or null when it is missing, not a list, or
-     * names something that is not a proposal of this dialog. Duplicates
+     * The `declined` list, or null when it is missing, not a JSON array,
+     * or names something that is not a proposal of this dialog. Duplicates
      * are harmless and kept as they are.
      *
-     * @param array<mixed> $body
+     * Decoded again, objects as objects: the associative decoding above
+     * turns `{}` into `[]` and `{"0":"passkey"}` into a list, so it cannot
+     * tell a JSON array from an object — and only an array is an answer.
+     *
      * @return list<string>|null
      */
-    private function declinedProposals(array $body): ?array
+    private function declinedProposals(string $rawBody): ?array
     {
-        $declined = $body['declined'] ?? null;
+        $body = json_decode($rawBody, false);
+        $declined = $body instanceof \stdClass ? ($body->declined ?? null) : null;
         if (!is_array($declined) || !array_is_list($declined)) {
             return null;
         }

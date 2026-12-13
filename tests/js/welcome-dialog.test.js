@@ -239,7 +239,63 @@ describe('welcome-dialog.js — « Bienvenue dans votre application ! »', () =>
         await vi.waitFor(() => expect(answerCount()).toBe(1));
     });
 
+    it('sends the same answer once more when it did not arrive', async () => {
+        let calls = 0;
+        answers['/api/welcome/answer'] = () => (++calls === 1 ? jsonResponse({}, 503) : jsonResponse({ success: true }));
+        renderDialog({ push: false });
+        await load();
+        close();
+
+        await vi.waitFor(() => expect(answerCount()).toBe(2));
+        const bodies = global.fetch.mock.calls
+            .filter(([url]) => url === '/api/welcome/answer')
+            .map(([, init]) => JSON.parse(init.body).declined);
+        expect(bodies).toEqual([['passkey'], ['passkey']]);
+    });
+
     // --- Connexion simplifiée ------------------------------------------
+
+    it('does not decline a key whose ceremony is still under way when the dialog closes', async () => {
+        /** @type {(value: unknown) => void} */
+        let releaseOptions = () => {};
+        answers['/account/passkey/register-options'] = () => new Promise((resolve) => {
+            releaseOptions = () => resolve(jsonResponse({ error: 'Le serveur ne répond pas.' }, 500));
+        });
+        renderDialog({ push: false });
+        await load();
+        click('[data-welcome-passkey-action]');
+        await vi.waitFor(() => expect(global.fetch.mock.calls.some(([url]) => url === '/account/passkey/register-options')).toBe(true));
+
+        close();
+        await vi.waitFor(() => expect(declined()).toEqual([]));
+
+        releaseOptions(undefined);
+        await vi.waitFor(() => expect(visible('[data-welcome-passkey-error]')).toBe(true));
+        expect(answerCount()).toBe(1);
+    });
+
+    it('drops the key proposal on a device with no built-in authenticator, and never declines it', async () => {
+        window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = () => Promise.resolve(false);
+        await load();
+
+        await vi.waitFor(() => expect($('[data-welcome-proposal="passkey"]')).toBeNull());
+        expect($('[data-welcome-proposal="push"]')).not.toBeNull();
+
+        close();
+        await vi.waitFor(() => expect(declined()).toEqual(['push']));
+    });
+
+    it('closes itself when the key was its only proposal and the device has no built-in authenticator', async () => {
+        const hide = vi.fn(() => close());
+        window.bootstrap.Modal.getOrCreateInstance = () => ({ show: modalShow, hide });
+        window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = () => Promise.resolve(false);
+        renderDialog({ push: false });
+        await load();
+
+        await vi.waitFor(() => expect(hide).toHaveBeenCalled());
+        await vi.waitFor(() => expect(declined()).toEqual([]));
+    });
+
 
     it('registers the key with its name and does not decline it', async () => {
         await load();
