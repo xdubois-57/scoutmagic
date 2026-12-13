@@ -394,4 +394,87 @@ final class HelpDiscoveryInvariantsTest extends TestCase
             . "role's help has gone. Either is a deliberate change; update this list with it."
         );
     }
+
+    /**
+     * A card is the topic's first question, its title and its summary, and
+     * nothing else — read on an unrelated page by someone who has not seen
+     * the topic's own (design.md §7.11 « Une carte se lit hors de sa page »,
+     * #1802). Three fields that say the same thing leave that reader with
+     * one sentence where the card has room for three.
+     *
+     * Only the mechanical half of the charter is here: whether a card names
+     * its feature and actually teaches something is editorial, and a test
+     * pretending to judge that would only teach people to satisfy the test.
+     */
+    public function testEveryOfferedCardSaysThreeDifferentThings(): void
+    {
+        $repeating = [];
+        foreach (self::offeredTopics() as $topic) {
+            $fields = [
+                'question' => self::fold($topic->questions[0] ?? ''),
+                'title' => self::fold($topic->title),
+                'summary' => self::fold($topic->summary),
+            ];
+            foreach ([['question', 'title'], ['question', 'summary'], ['title', 'summary']] as [$a, $b]) {
+                if ($fields[$a] === $fields[$b]) {
+                    $repeating[] = "{$topic->id}: its {$a} and its {$b} say the same thing";
+                }
+            }
+        }
+
+        $this->assertSame(
+            [],
+            $repeating,
+            "A discovery card shows the first question, the title and the summary one after the other.\n"
+            . "Make each of them carry something the others do not:\n  " . implode("\n  ", $repeating)
+        );
+    }
+
+    /**
+     * The question is the card's question; the summary is its answer. A
+     * summary written as a question — or one that only announces what the
+     * article explains — sends the reader to « En savoir plus » to learn
+     * what the tip is even about, which is the defect #1802 reported. The
+     * announcing kind cannot be told apart mechanically; the interrogative
+     * kind can.
+     */
+    public function testNoOfferedCardSummaryIsAQuestion(): void
+    {
+        $questions = [];
+        foreach (self::offeredTopics() as $topic) {
+            if (str_ends_with(rtrim($topic->summary), '?')) {
+                $questions[] = "{$topic->id}: « {$topic->summary} »";
+            }
+        }
+
+        $this->assertSame(
+            [],
+            $questions,
+            "A card's summary answers its question; it is never another question:\n  " . implode("\n  ", $questions)
+        );
+    }
+
+    /**
+     * @return HelpTopic[] every shipped topic the dialog may offer
+     */
+    private static function offeredTopics(): array
+    {
+        return array_values(array_filter(
+            self::shippedTopics(),
+            static fn (HelpTopic $t): bool => !$t->discovery->isOff()
+        ));
+    }
+
+    /**
+     * Case, accents, punctuation and spacing folded away, so that « Le
+     * numéro par défaut. » and « le numero par defaut » compare equal.
+     */
+    private static function fold(string $text): string
+    {
+        $text = mb_strtolower($text, 'UTF-8');
+        $ascii = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $text);
+        $text = $ascii === false ? $text : $ascii;
+
+        return trim((string) preg_replace('/[^a-z0-9]+/', ' ', $text));
+    }
 }
