@@ -918,15 +918,15 @@ class GalleryControllerTest extends TestCase
             ->getBody();
 
         $this->assertStringContainsString('title="Échec du traitement : Cette photo est trop lourde."', $html);
-        // The reason also reaches a screen reader — through the button's own accessible name (#1513),
-        // not a second, hidden copy of it inside the button (which that name overrides anyway).
-        $this->assertStringContainsString('échec du traitement : Cette photo est trop lourde."', $html);
+        // The reason also reaches a screen reader — inside the tile's one accessible name (#1513),
+        // not as a second, separate hidden copy of it.
+        $this->assertStringContainsString('échec du traitement : Cette photo est trop lourde.</span>', $html);
         $this->assertStringNotContainsString('<span class="visually-hidden">Échec du traitement', $html);
     }
 
     /**
      * Issue #1513: a tile is a button holding only a picture with an empty
-     * `alt`, so without its own accessible name a screen reader said « bouton »
+     * `alt`, so without a name of its own a screen reader said « bouton »
      * once per medium. The name says what it is and which one of how many.
      */
     public function testShowNamesEachTileByItsKindAndItsRank(): void
@@ -939,9 +939,9 @@ class GalleryControllerTest extends TestCase
         $html = $this->controller->show(new Request('GET', '/gallery/' . $id, [], [], [], []), ['id' => (string) $id])
             ->getBody();
 
-        $this->assertStringContainsString('aria-label="Photo 1 sur 3"', $html);
-        $this->assertStringContainsString('aria-label="Vidéo 2 sur 3"', $html);
-        $this->assertStringContainsString('aria-label="Photo 3 sur 3"', $html);
+        $this->assertStringContainsString('<span class="visually-hidden">Photo 1 sur 3</span>', $html);
+        $this->assertStringContainsString('<span class="visually-hidden">Vidéo 2 sur 3</span>', $html);
+        $this->assertStringContainsString('<span class="visually-hidden">Photo 3 sur 3</span>', $html);
     }
 
     /** A tile that is not simply ready says so in its name, and a failed one says why. */
@@ -956,10 +956,10 @@ class GalleryControllerTest extends TestCase
             ->getBody();
 
         $this->assertStringContainsString(
-            'aria-label="Photo 1 sur 2 — échec du traitement : Cette photo est trop lourde."',
+            '<span class="visually-hidden">Photo 1 sur 2 — échec du traitement : Cette photo est trop lourde.</span>',
             $html
         );
-        $this->assertStringContainsString('aria-label="Photo 2 sur 2 — traitement en cours"', $html);
+        $this->assertStringContainsString('<span class="visually-hidden">Photo 2 sur 2 — traitement en cours</span>', $html);
     }
 
     public function testShowRedirectsToExternalUrlForExternalAlbum(): void

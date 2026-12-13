@@ -27,7 +27,7 @@
     {% for row in rows %}
         {% set m = row.media %}
         {#
-          The tile's accessible name: what it is, which one of how many, and
+          The tile's accessible name (the hidden text below): what it is, which one of how many, and
           — only when it is not simply ready — what is wrong with it. The
           button holds nothing but a picture with an empty `alt` (the picture
           is decoration once the button is named), so without this a screen
@@ -47,7 +47,6 @@
         {% endif %}
         <div class="col-4 col-md-3 col-lg-2">
             <button type="button" class="btn p-0 border-0 w-100 position-relative gallery-lightbox-trigger"
-                    aria-label="{{ tile_label }}"
                     style="aspect-ratio:1/1;overflow:hidden;background:#eee;"
                     data-index="{{ loop.index0 }}"
                     data-type="{{ m.mediaType }}"
@@ -61,6 +60,14 @@
                       (Controller\GalleryController::downloadMedia()).
                     #}
                     data-download-url="/gallery/media/{{ m.id }}/download">
+                {#
+                  The name is the button's own content, hidden from the eye, and
+                  not an `aria-label`: a button whose label attribute is not the
+                  text it holds is what WCAG 2.5.3 (« Label in Name ») and
+                  SonarCloud's S7927 flag, and content needs no second source of
+                  truth to keep in step with.
+                #}
+                <span class="visually-hidden">{{ tile_label }}</span>
                 {% if m.processingStatus == 'done' %}
                     <img src="{{ row.thumb_url }}" alt="" class="w-100 h-100" style="object-fit:cover;" loading="lazy">
                     {% if m.mediaType == 'video' %}
