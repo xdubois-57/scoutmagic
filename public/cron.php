@@ -563,6 +563,18 @@ AbandonedInstallSweeper::sweep(
 // Process overdue tasks
 $runner->processOverdue();
 
+// A task replaced the code or the database this process stands on — an
+// update installed or rolled back, a backup restored, a full reset — and
+// ended the pass there (issue #1440). Everything below would run on that
+// ground: the probes and the purges with half the classes from the old
+// version, against a database that was restored or emptied. The next pass
+// starts on the new one. No end stamp either: this pass did not do its
+// work, the next one will. The lock goes with the connection, as it does
+// for any pass that ends (see the release at the bottom of this file).
+if ($runner->passStopped()) {
+    exit(0);
+}
+
 // What THIS PHP can execute (#700): the web PHP of a shared host is often
 // sandboxed without a shell while the CLI running this crontab is not, and
 // video transcoding runs here. Measured here, read by the web — the

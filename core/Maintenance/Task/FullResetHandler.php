@@ -13,6 +13,7 @@ use Core\Maintenance\BackupException;
 use Core\Maintenance\BackupPasswords;
 use Core\Maintenance\BackupService;
 use Core\Maintenance\BackupServiceInterface;
+use Core\Scheduler\PassEnd;
 use Core\Scheduler\TaskContext;
 use Core\Scheduler\TaskHandlerInterface;
 use Core\Storage\DiskBudget;
@@ -176,7 +177,10 @@ class FullResetHandler implements TaskHandlerInterface
             }
             rename($filesZipPath, $preservedZip);
 
-            // Step 2: wipe every table's data.
+            // Step 2: wipe every table's data. No task of this pass may
+            // run after this one on an emptied database, and the rows it
+            // claimed are about to be gone (issue #1440).
+            $context->endPass(PassEnd::AbandonRemaining);
             $erasing = true;
             $this->truncateAllTables($pdo);
 
