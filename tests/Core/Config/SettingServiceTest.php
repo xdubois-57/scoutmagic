@@ -1398,6 +1398,24 @@ class SettingServiceTest extends TestCase
         $this->assertSame(1, $this->appliedLines());
     }
 
+    /**
+     * The screen offers only what a save would accept: a new choice the
+     * pending rule's own expression excludes is not listed.
+     */
+    public function testAPendingChoiceItsOwnRegexExcludesIsNotOffered(): void
+    {
+        $this->disjointSelect();
+        $service = $this->freshService();
+        $service->register('mode', 'c', 'select', 'L', 'D', null, '^c$', ['c', 'd']);
+
+        $this->assertSame(
+            ['c', 'a', 'b'],
+            json_decode((string) $this->screenRow($service, 'mode')['select_options'], true)
+        );
+        $this->expectException(SettingException::class);
+        $service->set('mode', 'd');
+    }
+
     private function appliedLines(): int
     {
         return (int) $this->pdo->query(

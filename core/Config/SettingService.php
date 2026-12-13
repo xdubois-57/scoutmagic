@@ -703,7 +703,7 @@ class SettingService
                 }
                 $stored = json_decode((string) ($row['select_options'] ?? '[]'), true);
                 $merged = array_values(array_unique(array_merge(
-                    $pending[1],
+                    $this->acceptedPendingChoices($pending),
                     is_array($stored) ? $stored : []
                 )));
                 $row['select_options'] = json_encode($merged);
@@ -818,6 +818,28 @@ class SettingService
         }
 
         return true;
+    }
+
+    /**
+     * The choices of a pending list the pending rule itself accepts — its
+     * expression as well as its list, the same judgement assertWritable()
+     * makes on a save — so the screen never offers a choice it would refuse.
+     *
+     * @param array{0: string, 1: array<int, string>} $pending
+     * @return array<int, string>
+     */
+    private function acceptedPendingChoices(array $pending): array
+    {
+        $rule = [
+            'setting_type' => 'select',
+            'validation_regex' => $pending[0] !== '' ? $pending[0] : null,
+            'select_options' => json_encode($pending[1]),
+        ];
+
+        return array_values(array_filter(
+            $pending[1],
+            fn (string $choice): bool => $this->validateValue($choice, $rule)
+        ));
     }
 
     private function validateSelect(string $value, ?string $optionsJson): bool
