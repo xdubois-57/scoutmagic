@@ -12,6 +12,7 @@ namespace Tests\Core\Help;
 use Core\Help\DiscoveryPriority;
 use Core\Help\HelpRegistry;
 use Core\Help\HelpTopic;
+use Core\Service\TextNormalizerService;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -400,7 +401,9 @@ final class HelpDiscoveryInvariantsTest extends TestCase
      * nothing else — read on an unrelated page by someone who has not seen
      * the topic's own (design.md §7.11 « Une carte se lit hors de sa page »,
      * #1802). Three fields that say the same thing leave that reader with
-     * one sentence where the card has room for three.
+     * one sentence where the card has room for three. Compared through
+     * TextNormalizerService::fold(), so case, accents and punctuation do
+     * not hide a repetition.
      *
      * Only the mechanical half of the charter is here: whether a card names
      * its feature and actually teaches something is editorial, and a test
@@ -411,9 +414,9 @@ final class HelpDiscoveryInvariantsTest extends TestCase
         $repeating = [];
         foreach (self::offeredTopics() as $topic) {
             $fields = [
-                'question' => self::fold($topic->questions[0] ?? ''),
-                'title' => self::fold($topic->title),
-                'summary' => self::fold($topic->summary),
+                'question' => TextNormalizerService::fold($topic->questions[0] ?? ''),
+                'title' => TextNormalizerService::fold($topic->title),
+                'summary' => TextNormalizerService::fold($topic->summary),
             ];
             foreach ([['question', 'title'], ['question', 'summary'], ['title', 'summary']] as [$a, $b]) {
                 if ($fields[$a] === $fields[$b]) {
@@ -463,18 +466,5 @@ final class HelpDiscoveryInvariantsTest extends TestCase
             self::shippedTopics(),
             static fn (HelpTopic $t): bool => !$t->discovery->isOff()
         ));
-    }
-
-    /**
-     * Case, accents, punctuation and spacing folded away, so that « Le
-     * numéro par défaut. » and « le numero par defaut » compare equal.
-     */
-    private static function fold(string $text): string
-    {
-        $text = mb_strtolower($text, 'UTF-8');
-        $ascii = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $text);
-        $text = $ascii === false ? $text : $ascii;
-
-        return trim((string) preg_replace('/[^a-z0-9]+/', ' ', $text));
     }
 }
