@@ -4,6 +4,7 @@ title: Quand les e-mails du site arrivent en indésirables
 summary: Pourquoi l'envoi par l'hébergement pèse sur la délivrabilité, quel relais choisir, et comment suivre la réputation du domaine.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Pourquoi nos e-mails arrivent-ils en spam alors que SPF, DKIM et DMARC passent ?
 question: Faut-il un service d'envoi dédié pour nos publipostages ?
 question: Comment suivre la réputation de notre domaine chez Gmail ?

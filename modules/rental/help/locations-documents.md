@@ -4,6 +4,7 @@ title: Le contrat et la facture d'une réservation
 summary: La page Documents d'une réservation — rédiger le contrat et la facture, générer le PDF, l'envoyer, et ce que l'envoi verrouille.
 category: Espace membres
 role_min: identified
+discovery: off
 question: Comment modifier le contrat d'une location déjà envoyé ?
 question: Pourquoi ne puis-je plus modifier le texte de ma facture ?
 question: Comment envoyer le contrat de location au locataire ?

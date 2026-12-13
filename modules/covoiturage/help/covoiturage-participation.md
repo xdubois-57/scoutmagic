@@ -4,7 +4,7 @@ title: Ma participation et le jour du trajet
 summary: Voir d'un coup d'œil si vous conduisez ou si votre place est confirmée, et retrouver l'essentiel le jour du trajet.
 category: Espace membres
 role_min: identified
-question: Comment savoir si ma place est confirmée ?
+question: Covoiturage : comment savoir si ma place est confirmée ?
 question: Que montre la bannière le jour du covoiturage ?
 question: Mon agenda indique-t-il mon covoiturage ?
 paths: /covoiturage, /covoiturage/*

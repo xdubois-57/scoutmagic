@@ -1,7 +1,7 @@
 ---
 id: stockage-webdav
 title: Brancher un partage WebDAV
-summary: Nextcloud, kDrive, Koofr ou une Storage Box comme emplacement : ce qu'il faut saisir, et ce que ça change pour les visiteurs.
+summary: Une adresse https, un identifiant et un mot de passe d'application suffisent pour mettre les photos et vidéos des albums sur un Nextcloud, un kDrive, un Koofr ou une Storage Box.
 category: Configuration
 role_min: superadmin
 question: Comment brancher un Nextcloud ou un kDrive sur le site ?
@@ -42,8 +42,8 @@ mot de passe déjà enregistré. Ne le remplissez que pour le remplacer.
 
 ## Ce que ça change pour les visiteurs
 
-Les **vidéos fonctionnent** : on peut avancer dedans, contrairement à
-Google Drive. Et le partage sait dire **combien de place il reste**.
+Les **vidéos fonctionnent** : on peut avancer dedans. Et le partage
+sait dire **combien de place il reste**.
 
 En revanche, un partage ne sert jamais rien directement : **chaque photo
 et chaque vidéo est lue par le serveur du site, puis transmise au

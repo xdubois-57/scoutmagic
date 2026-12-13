@@ -4,6 +4,7 @@ title: Mises à jour et sécurité de l'hébergement
 summary: Le contrôle hebdomadaire des versions de PHP, de la base de données, d'OpenSSL et de cURL chez votre hébergeur, et des failles de sécurité connues qui les concernent.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Comment savoir si la version de PHP de mon hébergeur a une faille de sécurité ?
 question: Mon hébergeur est-il à jour ?
 question: Pourquoi ai-je reçu une alerte de sécurité sur l'hébergement ?

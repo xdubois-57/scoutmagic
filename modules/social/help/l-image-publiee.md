@@ -1,9 +1,10 @@
 ---
 id: l-image-publiee
 title: L'image publiée et son flou
-summary: Le curseur qui décide du flou d'une photo de la galerie avant qu'elle ne quitte le site.
+summary: Dans « Médias sociaux », un curseur règle le flou d'une photo de la galerie, de « Net » à « Très flou » : c'est à vous d'en décider, photo par photo, avant de publier.
 category: Espace animateurs
 role_min: chief
+question: Comment flouter une photo de la galerie avant de la publier sur Instagram ?
 question: Pourquoi la photo publiée est-elle floue ?
 question: Puis-je publier une photo de la galerie sans la flouter ?
 paths: /medias-sociaux/nouvelle, /medias-sociaux/nouvelle/*/*, /medias-sociaux/*

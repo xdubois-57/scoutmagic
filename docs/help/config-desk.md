@@ -1,7 +1,7 @@
 ---
 id: config-desk
 title: Correspondances Desk — fonctions, sections et branches
-summary: Donner leurs rôles aux fonctions Desk, et régler nom, e-mail, couleur et visibilité des sections.
+summary: C'est ici que se décident les accès : chaque fonction Desk reçoit un rôle sur le site. La page règle aussi le nom, l'e-mail, la couleur et la visibilité des sections.
 category: Configuration
 role_min: superadmin
 discovery: 1

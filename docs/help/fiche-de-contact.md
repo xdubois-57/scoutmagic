@@ -1,7 +1,7 @@
 ---
 id: fiche-de-contact
 title: Ajouter un membre à ses contacts
-summary: La fiche de contact d'un membre, à scanner ou à télécharger.
+summary: Sur la fiche d'un membre, « Ajouter à mes contacts » affiche un code QR à scanner avec votre téléphone, ou un fichier à télécharger. La copie ne se met pas à jour toute seule.
 category: Espace chefs d'U
 role_min: admin
 question: Comment enregistrer les coordonnées d'un membre dans mon téléphone ?

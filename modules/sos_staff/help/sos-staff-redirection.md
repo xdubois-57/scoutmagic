@@ -4,6 +4,7 @@ title: Vérifier et corriger le renvoi SOS
 summary: L'état réel du renvoi chez l'opérateur, et le bouton qui le remet d'aplomb.
 category: Espace chefs d'U
 role_min: admin
+discovery: off
 question: Le renvoi du numéro SOS ne va pas chez la bonne personne, que faire ?
 question: Où voir vers qui le numéro SOS est renvoyé en ce moment ?
 paths: /admin/sos, /admin/sos/transitions

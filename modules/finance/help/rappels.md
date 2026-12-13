@@ -1,7 +1,7 @@
 ---
 id: rappels
 title: Envoyer un rappel de paiement
-summary: Préparer le publipostage de rappel d'une campagne, et marquer les familles notifiées.
+summary: Sur une campagne, « Brouillon de rappel » prépare un e-mail par enfant avec ce qui reste dû et son code QR ; vous le relisez et l'envoyez, rien ne part tout seul.
 category: Espace animateurs
 role_min: intendant
 discovery: 1

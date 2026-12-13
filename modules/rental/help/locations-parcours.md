@@ -4,6 +4,7 @@ title: Le parcours d'une réservation
 summary: Ce qui bloque une réservation, l'action proposée, et comment chaque étape se coche.
 category: Espace membres
 role_min: identified
+discovery: off
 question: Comment savoir ce qu'il me reste à faire sur une réservation ?
 question: Comment marquer une étape faite en dehors du site ?
 question: Pourquoi le bouton proposé n'est-il jamais « Refuser la demande » ?

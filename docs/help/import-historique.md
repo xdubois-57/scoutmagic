@@ -1,7 +1,7 @@
 ---
 id: import-historique
 title: L'historique des imports Desk
-summary: Retrouver un import passé, son fichier conservé et sa durée de conservation.
+summary: Chaque import garde son rapport et le fichier CSV d'origine, chiffré, deux années scoutes par défaut. Seuls les chefs d'unité le téléchargent, et chaque téléchargement est noté au journal.
 category: Espace chefs d'U
 role_min: admin
 discovery: 3

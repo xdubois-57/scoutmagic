@@ -1,7 +1,7 @@
 ---
 id: reseaux-sociaux
 title: Relier la Page Facebook et le compte Instagram
-summary: Créer l'application Meta de l'unité, connecter ses comptes et garder la connexion en vie.
+summary: Une fois la Page Facebook et le compte Instagram professionnel reliés, les animateurs y publient depuis le site. Il faut d'abord créer l'application Meta de l'unité.
 category: Configuration
 role_min: superadmin
 discovery: 1

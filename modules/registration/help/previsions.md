@@ -1,7 +1,7 @@
 ---
 id: previsions
 title: Lire les prévisions d'effectifs
-summary: L'effectif projeté de l'année prochaine, entre certain et prévisionnel.
+summary: La page Prévisions part de l'effectif encodé dans Desk, retire les départs annoncés, ajoute les passages et les inscriptions acceptées, et sépare le certain du prévisionnel.
 category: Espace animateurs
 role_min: chief
 question: Combien serons-nous l'année prochaine dans chaque section ?

@@ -4,6 +4,7 @@ title: Qui envoie du courrier en votre nom
 summary: Ce que racontent les rapports DMARC, comment les recevoir, et le piège à éviter avant de durcir votre politique.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Qui envoie des messages avec l'adresse de mon unité ?
 question: Pourquoi je ne reçois aucun rapport DMARC ?
 question: Un serveur inconnu envoie en mon nom, est-ce grave ?

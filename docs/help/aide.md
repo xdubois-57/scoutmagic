@@ -1,7 +1,7 @@
 ---
 id: aide
 title: Trouver de l'aide sur le site
-summary: Le bouton d'aide, le panneau contextuel et la liste de tous les sujets.
+summary: Le bouton rond « ? », en haut de chaque page, ouvre l'aide de cette page sans la quitter. La page « Aide » rassemble tous les sujets accessibles à votre rôle.
 category: Premiers pas
 role_min: public
 question: Où trouver de l'aide sur la page que je consulte ?

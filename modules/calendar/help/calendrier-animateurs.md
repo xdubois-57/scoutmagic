@@ -1,7 +1,7 @@
 ---
 id: calendrier-animateurs
 title: Encoder les activités au calendrier
-summary: Créer, modifier et supprimer les évènements des sections.
+summary: Une activité encodée dans le calendrier de la section apparaît aussitôt pour les familles, qui peuvent en être notifiées et en recevoir un rappel la veille.
 category: Espace animateurs
 role_min: chief
 question: Comment ajouter une réunion au calendrier de ma section ?

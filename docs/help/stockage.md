@@ -1,11 +1,11 @@
 ---
 id: stockage
 title: Choisir un stockage, et savoir lequel convient à quoi
-summary: Où le site écrit ses fichiers, et ce que chaque type de stockage sait faire.
+summary: Le disque du serveur suffit tant que le volume reste raisonnable ; au-delà, un partage WebDAV ou un Google Drive. Aucune sauvegarde ne reprend le contenu d'un emplacement.
 category: Configuration
 role_min: superadmin
-question: Où sont stockés les fichiers du site ?
 question: Quel type de stockage choisir pour les photos ?
+question: Où sont stockés les fichiers du site ?
 paths: /config/stockage/emplacements, /config/stockage/emplacements/nouveau, /config/stockage/emplacements/*/modification
 related: stockage-dossier-local, stockage-cible, stockage-webdav, stockage-google-drive, stockage-copie-de-secours, stockage-espace, stockage-apres-un-sinistre
 ---

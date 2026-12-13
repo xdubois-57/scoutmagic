@@ -1,7 +1,7 @@
 ---
 id: groupes-de-contacts
 title: Écrire à quelqu'un qui n'est pas membre
-summary: Les groupes de contacts d'une liste de diffusion, leur fichier Excel et la désinscription.
+summary: Placez la commune, le propriétaire du terrain ou tout contact extérieur dans un groupe de contacts, rempli par fichier Excel, et ajoutez-le à une liste de diffusion.
 category: Espace chefs d'U
 role_min: admin
 question: Comment écrire à la commune ou au propriétaire du terrain de camp ?

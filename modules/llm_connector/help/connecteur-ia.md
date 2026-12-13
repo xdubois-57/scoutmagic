@@ -1,7 +1,7 @@
 ---
 id: connecteur-ia
 title: Activer l'intelligence artificielle
-summary: Choisir un fournisseur d'IA, sa clé, et ce que le site en fait.
+summary: Avec la clé d'un fournisseur d'IA, le site peut lire un reçu, suggérer une catégorie comptable ou résumer une rétrospective. Le fournisseur facture directement l'unité.
 category: Configuration
 role_min: superadmin
 discovery: 1

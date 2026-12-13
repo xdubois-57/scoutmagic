@@ -4,6 +4,7 @@ title: Ce que reçoit chaque destination
 summary: L'image qui part sur la Page Facebook, sur Instagram et dans les groupes de discussion — et pourquoi la Page reçoit un lien plutôt qu'une image.
 category: Espace animateurs
 role_min: chief
+discovery: off
 question: Que reçoit un groupe de discussion quand je publie ?
 question: Pourquoi Facebook n'affiche-t-il pas l'image que j'ai vue ?
 paths: /medias-sociaux/nouvelle, /medias-sociaux/nouvelle/*/*, /medias-sociaux/*

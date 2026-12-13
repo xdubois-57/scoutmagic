@@ -1,7 +1,7 @@
 ---
 id: fiche-membre-admin
 title: La fiche d'un membre
-summary: Ce que le site sait d'une personne, et les actions qu'on y trouve.
+summary: Son parcours section par section, ses attestations à renvoyer par e-mail, des notes internes que la famille ne voit jamais, « Voir le site à sa place » et, selon les modules, ses paiements.
 category: Espace chefs d'U
 role_min: admin
 question: Où voir tout ce que le site sait d'une personne ?

@@ -4,6 +4,7 @@ title: Faire passer un fournisseur par un autre relais
 summary: Quand les boîtes témoins montrent qu'un fournisseur écarte vos envois, vous pouvez router ses messages par un autre de vos relais — ou laisser le site le faire.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Un fournisseur met tous mes envois en indésirables, que faire ?
 question: Comment changer de relais pour Gmail seulement ?
 question: Qu'est-ce que le routage automatique par fournisseur ?

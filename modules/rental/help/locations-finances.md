@@ -4,7 +4,7 @@ title: Les finances d'une réservation
 summary: La page Finances d'une réservation — le résumé, les mouvements du compte, le QR de paiement et le remboursement de la caution.
 category: Espace membres
 role_min: identified
-discovery: 3
+discovery: off
 question: Où trouver les paiements d'une réservation ?
 question: Comment rembourser la caution au locataire ?
 paths: /mes-locations/*/reservations/*/finances

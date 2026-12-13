@@ -4,7 +4,7 @@ title: Modifier une réservation
 summary: Changer les dates, les participants, les unités ou le prix d'une réservation, avant et après l'envoi du contrat.
 category: Espace membres
 role_min: identified
-discovery: 3
+discovery: off
 question: Comment changer les dates d'une réservation déjà confirmée ?
 question: Comment accorder une remise sur une location ?
 question: Qu'est-ce qu'un contrat de remplacement ?

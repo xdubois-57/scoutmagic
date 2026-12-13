@@ -1,7 +1,7 @@
 ---
 id: departs
 title: Annoncer les départs
-summary: Marquer les animés qui ne reviendront pas l'année prochaine.
+summary: Sur la page Départs, cochez « Ne sera plus là l'année prochaine » pour chaque animé qui part : tout s'enregistre seul et nourrit les prévisions d'effectifs.
 category: Espace animateurs
 role_min: chief
 question: Comment signaler qu'un animé ne revient pas l'an prochain ?

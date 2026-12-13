@@ -1,7 +1,7 @@
 ---
 id: decouvrir-le-site
 title: Découvrir le site de l'unité
-summary: Ce que montrent l'accueil, la page Contact et la page Sections.
+summary: Sans connexion, la page Contact présente le Staff d'Unité, et la page Sections chaque section avec son ou sa responsable et son e-mail. L'Espace membres demande une connexion.
 category: Premiers pas
 role_min: public
 discovery: 3

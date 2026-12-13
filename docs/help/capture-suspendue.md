@@ -4,6 +4,7 @@ title: Quand une capture armée n'agit plus
 summary: Pourquoi le site bloque l'envoi quand le bac à sable e-mail ou la téléphonie simulée ne fonctionne plus, et comment en sortir.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Pourquoi les e-mails ne partent plus après une mise à jour ?
 question: Que veut dire « capture suspendue » ?
 question: Comment rouvrir l'envoi réel des e-mails ?

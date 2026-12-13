@@ -1,7 +1,7 @@
 ---
 id: courrier-sortant-temoins
 title: Savoir où vos publipostages atterrissent
-summary: Des boîtes aux lettres à vous qui reçoivent une copie de chaque envoi, pour voir s'il arrive en réception ou en indésirables.
+summary: Déclarez quelques boîtes témoins chez des fournisseurs différents : chacune reçoit une copie de chaque publipostage, et le site note si elle arrive en réception ou en indésirables.
 category: Configuration
 role_min: superadmin
 question: Comment savoir si mes emails tombent dans les indésirables ?

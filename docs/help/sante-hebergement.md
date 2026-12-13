@@ -1,7 +1,7 @@
 ---
 id: sante-hebergement
 title: Santé de l'hébergement
-summary: La page d'accueil de la maintenance : tout ce dont le site dépend chez l'hébergeur, ce qui cesse de marcher sans chaque élément, et quoi lui demander.
+summary: Configuration > Maintenance vérifie ce dont le site dépend chez l'hébergeur. Sans tâche cron, ni sauvegarde, ni rappel, ni notification, et aucune erreur ne le signale : la page dit quoi demander.
 category: Configuration
 role_min: superadmin
 question: Comment savoir si la tâche cron du site tourne ?

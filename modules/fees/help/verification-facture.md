@@ -1,7 +1,7 @@
 ---
 id: verification-facture
 title: Lire le rapport de vérification d'une facture
-summary: Ce que la fédération a compté, ce que Desk contenait le jour de l'émission, et nominativement où les deux divergent.
+summary: Le rapport compare la facture à Desk le jour de son émission et nomme les écarts : membre facturé mais parti, absent de la facture, mauvaise catégorie, réduction oubliée.
 category: Espace chefs d'U
 role_min: admin
 discovery: 3

@@ -4,6 +4,7 @@ title: Savoir où arrivent vos messages
 summary: Envoyer un message de test comme un vrai, noter où il est tombé, et comparer deux chemins.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Comment savoir si nos e-mails tombent dans les indésirables ?
 question: Comment comparer deux fournisseurs d'envoi ?
 question: À quoi sert une adresse témoin extérieure ?

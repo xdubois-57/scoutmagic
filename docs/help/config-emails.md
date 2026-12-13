@@ -1,7 +1,7 @@
 ---
 id: config-emails
 title: Réécrire les emails automatiques
-summary: La liste de tous les emails que le site envoie tout seul, et comment en changer le texte.
+summary: Accusés de réception, rappels, avis au Staff d'U : chaque e-mail automatique se réécrit depuis sa page, avec aperçu et envoi test. Seuls les e-mails de connexion restent non modifiables.
 category: Configuration
 role_min: superadmin
 discovery: 1

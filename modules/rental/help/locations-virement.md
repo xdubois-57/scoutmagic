@@ -4,6 +4,7 @@ title: Rapprocher un virement sans communication
 summary: Retrouver le paiement arrivé sans la communication de la réservation — celui de l'assurance du locataire — et le rapprocher, ou le détacher.
 category: Espace membres
 role_min: identified
+discovery: off
 question: Comment rapprocher le paiement de l'assurance du locataire ?
 question: Un virement est arrivé sans la communication, comment le retrouver ?
 question: Comment annuler un virement rapproché par erreur ?

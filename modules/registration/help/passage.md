@@ -1,7 +1,7 @@
 ---
 id: passage
 title: Répartir les passages et les arrivées
-summary: Donner une section aux nouveaux inscrits et aux animés qui changent de branche.
+summary: Sur la page Passages de branche, choisissez la section de l'an prochain des nouveaux inscrits et des animés qui changent de branche. Rien n'est écrit dans Desk : ces choix nourrissent les prévisions.
 category: Espace chefs d'U
 role_min: admin
 question: Comment répartir les animés dans les sections pour l'an prochain ?

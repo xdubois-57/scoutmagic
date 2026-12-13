@@ -1,7 +1,7 @@
 ---
 id: appeler-ou-ecrire
 title: Appeler ou écrire à un contact depuis son numéro
-summary: Un numéro du site ouvre l'appel, le SMS, WhatsApp ou Signal, ou se copie.
+summary: Sur téléphone, touchez un numéro affiché par le site : appel, SMS, WhatsApp, Signal ou copie, sans le recopier. Sur ordinateur, un bouton Copier le suit.
 category: Premiers pas
 role_min: public
 question: Comment envoyer un SMS ou un message WhatsApp depuis un numéro du site ?

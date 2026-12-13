@@ -1,11 +1,11 @@
 ---
 id: courrier-sortant-rebonds
 title: Quand une adresse refuse vos messages
-summary: Ce qu'est un rebond, pourquoi le site cesse d'écrire à une adresse, et comment la remettre en service.
+summary: Après deux refus définitifs, le site cesse d'écrire à une adresse pour protéger le courrier de toute l'unité. La famille la réactive depuis sa page, vous depuis « Rebonds ».
 category: Configuration
 role_min: superadmin
+question: Un parent ne reçoit plus aucun e-mail du site, que faire ?
 question: Pourquoi une adresse est-elle suspendue ?
-question: Un parent dit ne plus rien recevoir, que faire ?
 question: Est-ce que le site voit si un message tombe dans les indésirables ?
 question: Comment réactiver une adresse suspendue ?
 paths: /config/courrier-sortant/rebonds

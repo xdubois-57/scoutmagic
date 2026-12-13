@@ -1,7 +1,7 @@
 ---
 id: courrier-entrant
 title: Raccorder le courrier entrant
-summary: Ajouter une adresse e-mail de l'unité, en lecture seule, et choisir son usage.
+summary: Le site peut relever une adresse e-mail de l'unité, sans jamais rien y modifier, pour ranger les réponses d'un locataire, d'un parent ou d'un fournisseur dans le bon dossier.
 category: Configuration
 role_min: superadmin
 question: Comment brancher une boîte e-mail de l'unité sur le site ?

@@ -1,7 +1,7 @@
 ---
 id: locations-courrier
 title: Le courrier des locations
-summary: La page Courrier d'une réservation — les e-mails reçus et envoyés pour cette réservation, et « Détacher ».
+summary: Les e-mails du locataire, et ceux qu'on lui écrit depuis une boîte de l'unité ouverte aux Locations, se rangent d'eux-mêmes sur la page « Courrier » de sa réservation.
 category: Espace membres
 role_min: identified
 discovery: 3

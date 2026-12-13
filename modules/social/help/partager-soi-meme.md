@@ -1,9 +1,10 @@
 ---
 id: partager-soi-meme
 title: Partager soi-même depuis l'historique
-summary: L'icône de partage de chaque communication : feuille de partage du téléphone, ou lien copié — et ce que cela fige.
+summary: Dans « Ce qui est parti », l'icône de partage d'une communication l'envoie depuis le téléphone par WhatsApp ou par message, ou copie son lien public ; l'image et le texte sont alors figés.
 category: Espace animateurs
 role_min: chief
+question: Comment partager une publication des médias sociaux sur WhatsApp ?
 question: Comment envoyer une communication par WhatsApp ou par message ?
 question: Pourquoi je ne peux plus changer le texte après avoir copié le lien ?
 question: Pourquoi partager plusieurs fois le même album est-il permis ?

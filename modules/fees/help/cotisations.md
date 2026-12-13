@@ -1,11 +1,11 @@
 ---
 id: cotisations
 title: Vérifier les cotisations de la fédération
-summary: Ce que le module photographie à chaque import Desk, et pourquoi il faut l'activer tôt.
+summary: Dès le premier import Desk, le site garde une photographie de vos membres : c'est elle qui permet de comparer ligne par ligne une facture de la fédération à Desk.
 category: Espace chefs d'U
 role_min: admin
 question: Comment vérifier ce que la fédération va nous facturer ?
-question: Pourquoi faut-il activer le module des cotisations tôt ?
+question: Faut-il activer le module Cotisations tôt pour vérifier les factures ?
 paths: /admin/fees
 related: import-desk, annee-scoute, membres-admin
 ---

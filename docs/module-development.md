@@ -1522,6 +1522,18 @@ Corps en Markdown…
   decides which value a topic carries is design.md §7.11;
   `tests/Core/Help/HelpDiscoveryInvariantsTest` holds the floor (three
   promoted topics per role floor), the ceiling, and the single leader.
+- **Every topic that is not `discovery: off` is also a card**, and the
+  card is read away from its page (#1802): it is the FIRST `question:`,
+  then `title:`, then `summary:`, shown to someone visiting an unrelated
+  page who has not seen yours. So write those three to stand alone: the
+  feature's name as the interface writes it, ideally in that first
+  question (« Téléphone d'urgence : que se passe-t-il si… ? »); a summary
+  that answers or states the capability in one or two short sentences,
+  never one that only announces what the article explains; no field
+  repeating another. A breakdown diagnostic, an exceptional operation or a
+  detail nobody looks for outside that feature's help is `discovery: off`.
+  design.md §7.11 « Une carte se lit hors de sa page » has the full
+  charter; `HelpDiscoveryInvariantsTest` refuses the part a test can see.
 - **Quote a control exactly as the screen writes it.** A topic that says
   « à catégoriser » where the page shows « À catégoriser » is already
   drifting, and `tests/Core/Help/HelpLabelDriftTest` fails on a citation

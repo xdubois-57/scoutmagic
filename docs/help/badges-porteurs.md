@@ -1,7 +1,7 @@
 ---
 id: badges-porteurs
 title: Voir qui porte quel badge
-summary: Les badges portés cette année, groupés par badge, avec la section et la fonction de chacun.
+summary: La page Badges de l'Espace chefs d'U liste chaque badge porté cette année, avec ses porteurs, leur section et leur fonction. Un second onglet montre l'année précédente.
 category: Espace chefs d'U
 role_min: admin
 question: Qui porte le badge Infirmier cette année ?

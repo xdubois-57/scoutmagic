@@ -1,7 +1,7 @@
 ---
 id: appareils-synchronises
 title: Synchroniser mes contacts
-summary: Autoriser un téléphone à recopier le carnet d'adresses du staff.
+summary: Depuis Mon compte, créez un accès : les fiches des animateurs et du Staff d'U (téléphones, e-mails, photos) arrivent dans les contacts de votre téléphone. Aucun animé, aucun numéro de parent.
 category: Mon compte
 role_min: admin
 question: Comment retrouver les contacts du staff dans mon téléphone ?

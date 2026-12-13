@@ -1,10 +1,10 @@
 ---
 id: envoi-automatique-des-e-mails-de-decision
 title: Envoyer automatiquement les e-mails de décision
-summary: Faire partir l'e-mail d'acceptation ou de refus tout seul, quelques heures après la décision.
+summary: Une fois activé dans les réglages du formulaire d'inscription, l'e-mail d'acceptation ou de refus part seul après un délai (24 h par défaut) ; d'ici là, changer la décision n'envoie rien.
 category: Espace chefs d'U
 role_min: admin
-question: Comment envoyer automatiquement l'e-mail d'acceptation ou de refus ?
+question: Comment envoyer automatiquement l'acceptation ou le refus d'une inscription ?
 question: Combien de temps après la décision la famille reçoit-elle l'e-mail ?
 question: Que deviennent les e-mails prévus si je désactive l'envoi automatique ?
 paths: /config/inscriptions/reglages

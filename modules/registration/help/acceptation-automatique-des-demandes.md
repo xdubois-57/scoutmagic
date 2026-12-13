@@ -1,10 +1,10 @@
 ---
 id: acceptation-automatique-des-demandes
 title: Accepter automatiquement les demandes « Oui »
-summary: Laisser le site accepter lui-même, dans l'ordre de priorité, les demandes recommandées « Oui ».
+summary: Chaque heure, le site accepte lui-même les demandes d'inscription recommandées « Oui », dans l'ordre des priorités et sans dépasser les places. Il ne refuse jamais rien.
 category: Espace chefs d'U
 role_min: admin
-question: Comment faire accepter automatiquement les demandes recommandées « Oui » ?
+question: Comment accepter automatiquement les demandes d'inscription « Oui » ?
 question: Pourquoi l'acceptation automatique n'a-t-elle pas accepté cette demande ?
 question: Pourquoi ne puis-je pas activer l'acceptation automatique ?
 paths: /config/inscriptions/reglages

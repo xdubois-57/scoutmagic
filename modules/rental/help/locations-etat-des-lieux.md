@@ -4,6 +4,7 @@ title: L'état des lieux d'une réservation
 summary: La page État des lieux d'une réservation — saisir ce qu'on constate, relever les compteurs, puis passer à la signature.
 category: Espace membres
 role_min: identified
+discovery: off
 question: Comment faire l'état des lieux d'entrée d'une location ?
 question: Que veut dire « non vérifié » dans l'état des lieux ?
 question: Les photos des incidents sont-elles dans le PDF de l'état des lieux ?

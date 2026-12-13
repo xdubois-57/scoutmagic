@@ -4,6 +4,7 @@ title: Lire la place restante, volume par volume
 summary: Pourquoi l'espace se mesure par disque et non par dossier, et ce que veut dire le quota déclaré.
 category: Configuration
 role_min: superadmin
+discovery: off
 question: Combien reste-t-il de place sur le site ?
 question: Pourquoi le site annonce-t-il de la place alors que l'hébergement est plein ?
 question: À quoi sert le quota disque déclaré ?

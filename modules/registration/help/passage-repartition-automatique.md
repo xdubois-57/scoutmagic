@@ -1,11 +1,11 @@
 ---
 id: passage-repartition-automatique
 title: Répartir automatiquement les passages
-summary: Placer d'un seul geste tous ceux que personne n'a encore placés, et repartir de zéro.
+summary: « Optimiser la répartition » donne une section à tous ceux qui n'en ont pas encore, selon les souhaits des familles, les fratries et l'équilibre entre sections. Les choix déjà faits restent.
 category: Espace chefs d'U
 role_min: admin
 discovery: 3
-question: Comment placer d'un coup tous ceux qui restent à placer ?
+question: Passages de branche : comment placer d'un coup tous ceux qui restent ?
 question: Comment recommencer la répartition depuis le début ?
 paths: /passage
 related: passage, previsions, config-reinscription

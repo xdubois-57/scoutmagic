@@ -1,7 +1,7 @@
 ---
 id: suivi-apres-un-evenement
 title: Recouper les entrées et les paiements après un évènement
-summary: Croiser l'état du billet et l'état du paiement le lendemain d'une soirée, et relancer sans se tromper de personne.
+summary: Sur les réponses d'un évènement billetté, le filtre « Entrés sans paiement » liste qui est entré sans que son virement soit arrivé. Importez le dernier extrait avant de relancer.
 category: Espace animateurs
 role_min: intendant
 discovery: 3

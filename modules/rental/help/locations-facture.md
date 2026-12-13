@@ -4,6 +4,7 @@ title: La facture d'une réservation
 summary: La page Facture d'une réservation — le décompte final, les coordonnées de facturation, générer et envoyer la facture.
 category: Espace membres
 role_min: identified
+discovery: off
 question: Comment établir le décompte final d'une location ?
 question: Comment envoyer la facture au locataire ?
 question: Pourquoi ne puis-je pas encore générer la facture ?

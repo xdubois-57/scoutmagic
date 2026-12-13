@@ -1,7 +1,7 @@
 ---
 id: camps-documents
 title: Les documents et les photos d'un séjour
-summary: Joindre un contrat, une facture ou des photos, et qui peut les rouvrir ensuite.
+summary: Chaque séjour garde son contrat, sa facture, son plan d'accès et ses photos : le staff qui retournera sur ce terrain les retrouve, le public jamais.
 category: Espace animateurs
 role_min: chief
 discovery: 3

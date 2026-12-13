@@ -4,6 +4,7 @@ title: Résoudre un échec d'e-mail de décision
 summary: Comprendre les réessais automatiques et intervenir après une alerte d'échec.
 category: Espace chefs d'U
 role_min: admin
+discovery: off
 question: Que faire si l'e-mail de décision n'est pas envoyé ?
 question: Pourquoi ai-je reçu une alerte pour un e-mail d'inscription ?
 paths: /config/inscriptions/demandes/*, /config/inscriptions/reglages

@@ -1,10 +1,11 @@
 ---
 id: journal
 title: Consulter le journal du site
-summary: Retrouver qui a fait quoi, et quand.
+summary: La page Journal liste imports, changements de rôle, exports et erreurs, avec leur auteur et leur date. Le niveau « Erreur » montre d'abord ce qui n'a pas marché.
 category: Espace chefs d'U
 role_min: admin
 discovery: 3
+question: Comment savoir qui a modifié quelque chose sur le site, et quand ?
 question: Qui a changé cela, et quand ?
 question: Où voir les erreurs techniques qu'a rencontrées le site ?
 paths: /admin/journal

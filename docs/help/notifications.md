@@ -1,7 +1,7 @@
 ---
 id: notifications
 title: Lire ses notifications
-summary: La cloche, la liste des notifications et le marquage comme lu.
+summary: La cloche en haut de l'écran montre les cinq dernières non lues ; la page Notifications les garde toutes, regroupées par jour, avec « Tout marquer comme lu ».
 category: Espace membres
 role_min: identified
 question: Où voir les notifications que j'ai reçues ?

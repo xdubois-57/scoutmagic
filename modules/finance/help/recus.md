@@ -1,7 +1,7 @@
 ---
 id: recus
 title: Gérer les justificatifs de dépenses
-summary: Déposer des reçus, les associer aux mouvements, avec l'aide de l'IA.
+summary: Sur la page Reçus des Finances, déposez la photo d'un ticket ou une facture PDF et reliez-la à son mouvement bancaire ; si l'IA est active, elle lit le montant et propose le mouvement.
 category: Espace animateurs
 role_min: intendant
 question: Où déposer les tickets de caisse des achats de l'unité ?

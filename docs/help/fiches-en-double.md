@@ -1,7 +1,7 @@
 ---
 id: fiches-en-double
 title: Les fiches en double
-summary: Réunir deux fiches qui désignent la même personne recréée dans Desk.
+summary: Après chaque import Desk, la page « Fiches en double » propose les paires suspectes. « Fusionner les deux fiches » réunit photos, badges et historique ; une fusion ne se défait pas.
 category: Espace chefs d'U
 role_min: admin
 discovery: 3
