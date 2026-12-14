@@ -846,6 +846,31 @@ class SosAdminControllerTest extends TestCase
         $this->assertSame([], $this->onCallRepository->findForDate('2026-07-07'), 'never given a new duty');
     }
 
+    /**
+     * A day recorded « indisponible » for them is no way in either: posted
+     * back as « de garde », the cell is dropped, not turned into a duty.
+     */
+    public function testAnUnavailableDayOfAMemberWhoLeftTheListIsNotTurnedIntoADuty(): void
+    {
+        $this->now = new \DateTimeImmutable('2026-06-15 08:00:00');
+        $this->createStaffduMember('Akela', '+32470000001');
+        $baloo = $this->createStaffduMember('Baloo', '');
+        $this->onCallRepository->replaceRange('2026-07-01', '2026-07-31', [
+            new OnCallAssignment($baloo, '2026-07-06', OnCallAssignment::STATE_UNAVAILABLE),
+            new OnCallAssignment($baloo, '2026-07-07', OnCallAssignment::STATE_UNAVAILABLE),
+        ]);
+
+        $this->saveJuly([
+            ['member_id' => $baloo, 'date' => '2026-07-06', 'state' => OnCallAssignment::STATE_ONCALL],
+            ['member_id' => $baloo, 'date' => '2026-07-07', 'state' => OnCallAssignment::STATE_UNAVAILABLE],
+        ]);
+
+        $this->assertSame([], $this->onCallRepository->findForDate('2026-07-06'), 'never given a duty');
+        $kept = $this->onCallRepository->findForDate('2026-07-07');
+        $this->assertCount(1, $kept);
+        $this->assertSame(OnCallAssignment::STATE_UNAVAILABLE, $kept[0]->state);
+    }
+
     /** …and the duty is removed when the page no longer posts it — the chief's explicit choice. */
     public function testTheDutyOfAMemberWhoLeftTheListCanBeRemoved(): void
     {

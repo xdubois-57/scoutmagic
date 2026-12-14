@@ -841,7 +841,11 @@ class SosAdminController extends AbstractController
                 continue;
             }
 
-            if (!in_array($memberId, $listedMemberIds, true) && !isset($recordedStates[$date][$memberId])) {
+            // Kept only exactly as recorded: an « indisponible » turned
+            // into « de garde » would be a duty given all the same.
+            if (!in_array($memberId, $listedMemberIds, true)
+                && ($recordedStates[$date][$memberId] ?? null) !== (string) $cell['state']
+            ) {
                 continue;
             }
 
