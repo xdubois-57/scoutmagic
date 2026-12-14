@@ -449,6 +449,19 @@ expect "A ${M} B" 'A [](/page(v1)(v2) texte libre) B'
 # in proportion to its size, not to a power of it.
 slow="$(python3 -c "import sys; sys.stdout.write('[](' + 'a(b' * 20000 + chr(10) + '[x](' + '((' * 20000 + chr(10) + '![a](' + 'q(r' * 20000)")"
 piles="$(python3 -c "import sys; sys.stdout.write('<span title=1>' * 4000 + chr(10) + '<span title=2><b>' * 2000)")"
+# An empty element nested deeper than a few dozen levels still shows nothing
+# (CodeRabbit on #1825): the title goes at 40 and at 400 levels.
+for depth in 40 400; do
+    deep="$(python3 -c "import sys; d=${depth}; sys.stdout.write('<span title=\"cache\">' + '<span>' * d + '</span>' * d + '</span>')")"
+    out="$(timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${deep}")" || fail "nesting of ${depth} levels failed"
+    [[ "${out}" == *"${M}"* && "${out}" != *cache* ]] || fail "an empty element nested ${depth} levels deep kept its title: ${out:0:80}"
+done
+# A pile too large to read in the time allowed is never trusted: its titles go.
+out="$(timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${piles//title=1/title=cache}")" || fail "a pile of unclosed tags failed"
+# The first candidates are read in full (an unclosed element may still hold text),
+# the ones the budget cannot read are not trusted: not every title survives.
+[[ "$(grep -o 'title=cache' <<<"${out}" | wc -l)" -lt 4000 ]] || fail "a pile of unclosed titled tags kept every title"
+[[ "${out}" == *"${M}"* ]] || fail "a pile of unclosed titled tags left no marker"
 timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${piles}" >/dev/null || fail "a pile of unclosed tags took too long (or failed)"
 timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${slow}" >/dev/null || fail "an unbalanced destination took too long (or failed)"
 # Formulas: a macro swallows its argument, a negative space pushes text out.

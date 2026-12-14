@@ -261,8 +261,8 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                 : join(" ", $tag, map { defined $_->[1] ? "$_->[0]=$_->[1]" : $_->[0] } @kept) . ">"
         }gie;
         # An element with nothing to show — blanks, or elements that hold only
-        # such, `<span><span></span></span>`, up to 64 tokens deep (an `<img>`
-        # or text shows, so stops the search) — shows nothing: an anchor then
+        # such, `<span><span></span></span>`, up to 1024 tokens deep (an
+        # `<img>` or text shows, so stops the search) — shows nothing: an anchor then
         # goes whatever it carries, a `name`, an `href`, a `data-*`; any other
         # element goes when it carries a title, shown only on hovering its
         # text. Read as a loop over a bounded number of tokens, never a
@@ -270,13 +270,19 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # proportion to its size, not to its square.
         {
             my ($out, $copied, $at) = ("", 0, 0);
+            # A budget for the whole text, so a pile of candidates that never
+            # close costs a bounded time; a candidate the budget cannot read to
+            # its end is treated as empty (its title goes), never trusted.
+            my $budget = 100000;
             pos($_) = 0;
             while (/<($known)(?=[\s\/>])($attrs)>/gi) {
                 my ($tag, $text, $start, $after) = ($1, $2, $-[0], $+[0]);
                 next if $tag =~ /\A(?:br|hr|wbr|img|source)\z/i;
                 next unless lc($tag) eq "a" || $has->($text, "title");
                 my ($q, $end, @stack) = ($after);
-                for my $step (1 .. 64) {
+                my $unread = 0;
+                for my $step (1 .. 1024) {
+                    if ($budget-- <= 0) { $unread = 1; last; }
                     pos($_) = $q;
                     if (/\G(?:$blank)+/gc) { $q = pos($_); next; }
                     if (/\G<(?!(?:br|hr|wbr|img|source)[\s\/>])($known)(?=[\s\/>])$attrs>/gci) {
@@ -294,6 +300,12 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                     $out .= substr($_, $copied, $start - $copied) . $m;
                     $copied = $end;
                     pos($_) = $end;
+                } elsif ($unread) {
+                    # Out of budget: only this opening tag goes, so a title it
+                    # carries is never read as visible.
+                    $out .= substr($_, $copied, $start - $copied) . $m;
+                    $copied = $after;
+                    pos($_) = $after;
                 } else {
                     pos($_) = $after;
                 }
