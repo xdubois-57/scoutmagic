@@ -291,10 +291,10 @@ function bindDialog(){
     return;
   }
   f.querySelectorAll('input[name=kind]').forEach(function(rb){rb.onchange=function(){dialog.rule.kind=rb.value;dialog.rule.target=rb.value==='family'?firstFreeFamily():'';dialog.rule.lanes={};refreshDialog()}});
-  var fam=document.getElementById('fam');if(fam){if(dialog.rule.kind==='family'&&!dialog.rule.target)dialog.rule.target=fam.value;fam.onchange=function(){dialog.rule.target=fam.value;var ex=familyRule(fam.value);dialog.rule.seed=ex&&ex.seed;refreshDialog()}}
-  var dom=document.getElementById('dom');if(dom){dom.oninput=function(){dialog.rule.target=dom.value.trim().toLowerCase();var hint=document.getElementById('domhint');var v=dialog.rule.target;var fa=aliases[v];var mx=mxCache[v];
+  var fam=document.getElementById('fam');if(fam){if(dialog.rule.kind==='family'&&!dialog.rule.target)dialog.rule.target=familyKeyFor(fam.value);fam.onchange=function(){dialog.rule.target=familyKeyFor(fam.value);var ex=familyRule(fam.value);dialog.rule.seed=ex&&ex.seed;refreshDialog()}}
+  var dom=document.getElementById('dom');if(dom){dom.oninput=function(){dialog.rule.target=safeDomain(dom.value);var hint=document.getElementById('domhint');var v=dialog.rule.target;var fa=aliases[v];var mx=mxCache[v];
     hint.textContent=fa?'⚠ '+v+' fait déjà partie de la famille '+families[fa].label+'. Une exception exacte remplacera la règle '+families[fa].label+' pour ce seul domaine, sur les trois voies.':(mx?'Ce domaine est hébergé chez '+families[mx].label+'. Sans exception, il suit la règle '+families[mx].label+' ; avec une exception, ses voies sans relais choisi suivent l’ordre habituel.':(v&&rules.some(function(r){return r.kind==='domain'&&r.target===v})?'⚠ Une exception existe déjà pour ce domaine : modifiez-la plutôt.':''))}}
-  lanes.forEach(function(l){var s=document.getElementById('sel-'+l.key);if(s)s.onchange=function(){if(s.value==='')delete dialog.rule.lanes[l.key];else dialog.rule.lanes[l.key]=+s.value}});
+  lanes.forEach(function(l){var s=document.getElementById('sel-'+l.key);if(s)s.onchange=function(){var id=relayIdFor(s.value);if(id===null)delete dialog.rule.lanes[l.key];else dialog.rule.lanes[l.key]=id}});
   var del=document.getElementById('del');if(del)del.onclick=function(){rules=rules.filter(function(x){return x.id!==dialog.rule.id});closeDialog();toast('Exception supprimée.');render()};
   f.onsubmit=function(e){e.preventDefault();var r=dialog.rule;
     if(r.kind==='domain'&&!/^(?!-)[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})+$/.test(r.target||'')){var h=document.getElementById('domhint');if(h){h.innerHTML='<span class="cell-warn">Saisissez un domaine, par exemple <code>ecole-exemple.be</code> (sans « @ »). Un domaine accentué s’écrit sous sa forme <code>xn--…</code>.</span>';document.getElementById('dom').focus()}return}
@@ -364,6 +364,10 @@ function bind(){
   document.querySelectorAll('[data-edit]').forEach(function(b){b.onclick=function(){var r=rules.find(function(x){return x.id===+b.dataset.edit});openDialog({type:'rule',isNew:false,rule:JSON.parse(JSON.stringify(r))})}});
   var df=document.getElementById('diagf');if(df)df.onsubmit=function(e){e.preventDefault();runDiag(document.getElementById('dq').value)};
 }
+/* Whitelist lookups: what is stored comes from the page's own constants, never from the control's value. */
+function safeDomain(value){var out='',v=String(value).trim().toLowerCase(),ok='abcdefghijklmnopqrstuvwxyz0123456789.-';for(var i=0;i<v.length&&i<253;i++){var k=ok.indexOf(v.charAt(i));if(k>=0)out+=ok.charAt(k)}return out}
+function relayIdFor(value){var keys=Object.keys(relays);for(var i=0;i<keys.length;i++){if(keys[i]===value)return Number(keys[i])}return null}
+function familyKeyFor(value){var keys=Object.keys(families);for(var i=0;i<keys.length;i++){if(keys[i]===value)return keys[i]}return 'microsoft'}
 function firstFreeFamily(){var k=Object.keys(families).find(function(f){var r=familyRule(f);return !(r&&r.by)});return k||'microsoft'}
 document.getElementById('state').onchange=function(){render();var q=document.getElementById('dq');};
 document.querySelectorAll('.seg button').forEach(function(b){b.onclick=function(){document.querySelectorAll('.seg button').forEach(function(x){x.setAttribute('aria-pressed',String(x===b))});document.getElementById('frame').classList.toggle('phone',b.dataset.w==='phone')}});
