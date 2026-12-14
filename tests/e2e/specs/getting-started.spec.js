@@ -128,7 +128,10 @@ test('a new parent finds the card after the obligations, follows a shortcut, set
     await page.getByRole('button', { name: 'Revoir les astuces' }).click();
     await answerConfirmation(page);
     await page.waitForURL('**/account', { waitUntil: 'load' });
-    await expect(page.getByText(/la carte « Bien démarrer » revient sur l'accueil/)).toBeVisible();
+    // The flash message, not the page's help text, which may say the same.
+    await expect(
+        page.getByRole('alert').filter({ hasText: /la carte « Bien démarrer » revient sur l'accueil/ })
+    ).toBeVisible();
 
     // Back on the home page, under the unit's photo and above its welcome
     // text, with the step settled by hand offered again.
