@@ -1150,6 +1150,16 @@ class InboundMessageRepository
         }
     }
 
+    /** Which way a stored message went: as sent from the box, or as received by it. */
+    public function directionOf(int $messageId): ?MessageDirection
+    {
+        $stmt = $this->pdo->prepare('SELECT direction FROM inbound_messages WHERE id = ?');
+        $stmt->execute([$messageId]);
+        $direction = $stmt->fetchColumn();
+
+        return $direction === false ? null : MessageDirection::tryFrom((string) $direction);
+    }
+
     /**
      * A message stored from the box's « Envoyés » that the box turns out to
      * have received as well: kept once, as received (#720). No-op on a row

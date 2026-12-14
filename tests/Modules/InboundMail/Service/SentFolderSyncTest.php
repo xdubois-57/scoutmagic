@@ -126,6 +126,42 @@ class SentFolderSyncTest extends TestCase
         $this->assertSame(0, $outcome->messagesStored);
     }
 
+    /**
+     * A message the unit sent to its own box, whose received copy a stopped
+     * pass left with attachments pending (#1466 review): reading the sent
+     * copy, filed by nobody, neither claims those attachments nor gives them
+     * up — they are the received copy's, and the inbox read finishes them.
+     */
+    public function testAnUnfiledSentCopyLeavesTheReceivedCopysPendingAttachmentsAlone(): void
+    {
+        $received = $this->messages->create(
+            mailboxId: $this->mailboxId,
+            folder: 'INBOX',
+            uidValidity: 0,
+            imapUid: 4,
+            messageId: 'sent-1@unite.be',
+            inReplyTo: null,
+            subject: 'Votre séjour',
+            fromEmail: 'locations@unite.be',
+            fromName: null,
+            bodyText: 'Bonjour',
+            bodyHtml: '',
+            sentAt: new \DateTimeImmutable('2027-07-12 09:30:00'),
+            attachmentsPending: true,
+            claimedAt: new \DateTimeImmutable('2027-07-12 08:00:00')
+        );
+        $this->client->markSent('Envoyés');
+        $this->addMessage('Envoyés', 1, 'sent-1@unite.be', from: 'locations@unite.be', to: 'locations@unite.be');
+        $this->outbound();
+
+        $this->sync();
+
+        $this->assertTrue($this->messages->attachmentsPending($received));
+        $this->assertSame('2027-07-12 08:00:00', (string) $this->pdo->query(
+            'SELECT attachments_claimed_at FROM inbound_messages WHERE id = ' . $received
+        )->fetchColumn(), 'nor claimed, which would hold the inbox read off for ten minutes');
+    }
+
     public function testAConsumerThatDoesNotDeclareSentMailIsNeverOfferedAny(): void
     {
         $this->client->markSent('Envoyés');

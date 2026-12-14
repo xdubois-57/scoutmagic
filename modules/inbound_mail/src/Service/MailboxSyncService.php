@@ -755,6 +755,17 @@ class MailboxSyncService
         // the server while another pass held its claim could never be read
         // again to take it, and its mark would stay up for good.
         $resuming = $existingId !== null && $this->messageRepository->attachmentsPending($existingId);
+
+        // A sent copy nobody files, of a message the box also received and
+        // left pending (#1466 review): those attachments are the received
+        // copy's, which the inbox read finishes. This copy neither claims
+        // nor gives them up — it is not stored, as any unfiled sent copy.
+        if ($resuming && $isSent && !self::filesSomething($results)
+            && $this->messageRepository->directionOf($existingId) !== MessageDirection::SENT
+        ) {
+            return false;
+        }
+
         if ($resuming && !$this->claimAttachments($existingId, $now)) {
             throw new AttachmentsBeingWrittenElsewhere();
         }
