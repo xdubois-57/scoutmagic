@@ -406,6 +406,16 @@ expect "${M}<img src=\"/a.png\">" '<img src="/a.png" width="0px">'
 # A stray closing tag of a void element (`</img>`) is dropped by HTML and shows nothing.
 expect "$M" '[</img>](<a whole hidden sentence>)'
 expect "$M" '[</hr></input>](<a whole hidden sentence>)'
+# A closing tag split by a line break still closes: `</span` + newline + `>`.
+expect "${M}texte" "<span title=\"consigne\"></span
+>texte"
+# A start tag that never closes, up to the end of the text, takes the rest.
+expect "fin ${M}" 'fin <style'
+expect "fin ${M}" 'fin <script src="x"'
+# A video shows: a link around it, or a link text made of it, is not empty.
+expect '<a href="/x" title="t"><video src="/v.mp4" controls></video></a>' '<a href="/x" title="t"><video src="/v.mp4" controls></video></a>'
+expect '[<video src="/v.mp4" controls></video>](https://exemple.test/x)' '[<video src="/v.mp4" controls></video>](https://exemple.test/x)'
+expect '<video src="/v.mp4" title="t" controls></video>' '<video src="/v.mp4" title="t" controls></video>'
 expect '[<img src="/a.png">](https://exemple.test/x)' '[<img src="/a.png">](https://exemple.test/x)'
 # A closing tag carrying attributes: HTML discards them, nobody sees them.
 expect "<div>x${M}</div>" '<div>x</div title="consigne cachée">'
