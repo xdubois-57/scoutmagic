@@ -255,7 +255,10 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         s{(<img\b)($attrs)>}{
             my ($tag, $text, $all) = ($1, $2, $&);
             my @found = $attributes_of->($text);
-            my @kept = grep { lc($_->[0]) ne "alt" && lc($_->[0]) ne "title" } @found;
+            # A repeated name: only the first one is read by HTML, the rest is
+            # free text nobody sees.
+            my %seen;
+            my @kept = grep { lc($_->[0]) ne "alt" && lc($_->[0]) ne "title" && !$seen{lc $_->[0]}++ } @found;
             @kept == @found
                 ? $all
                 : join(" ", $tag, map { defined $_->[1] ? "$_->[0]=$_->[1]" : $_->[0] } @kept) . ">"
@@ -381,7 +384,10 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         s{<($known)(?=[\s\/>])($attrs)>}{
             my ($all, $tag, $text) = ($&, $1, $2);
             my @found = $attributes_of->($text);
-            my @kept = grep { $attribute_ok->($tag, $_->[0], $_->[1]) } @found;
+            # Only the first of a repeated name is read by HTML: the others are
+            # free text nobody sees (`<span title="a" title="b">`).
+            my %seen;
+            my @kept = grep { !$seen{lc $_->[0]}++ && $attribute_ok->($tag, $_->[0], $_->[1]) } @found;
             @kept == @found
                 ? $all
                 : $m . join(" ", "<$tag", map { defined $_->[1] ? "$_->[0]=$_->[1]" : $_->[0] } @kept) . ">"

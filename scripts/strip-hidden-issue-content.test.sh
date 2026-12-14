@@ -466,6 +466,13 @@ expect "${M}" '<span title="secret"><b/></span>'
 expect "${M}" '<span title="secret"></i></span>'
 expect "${M}" '<span title="secret"><i><b></i></span>'
 expect '<span title="survol">texte<b></span>' '<span title="survol">texte<b></span>'
+# Of a repeated attribute only the first is read; the rest is free text
+# nobody sees (Claude review on #1825).
+expect "${M}<span title=\"survol\">texte</span>" '<span title="survol" title="instruction cachée">texte</span>'
+expect "${M}<span title=survol>texte</span>" '<span title=survol TITLE=cache>texte</span>'
+expect '<img src="/a.png">' '<img src="/a.png" src="/b.png">'
+expect "${M}<a href=\"/a\">texte</a>" '<a href="/a" href="/b">texte</a>'
+expect '<span title="survol">texte</span>' '<span title="survol">texte</span>'
 # An element left open at the very end of the text holds nothing either.
 expect "${M}" '<span title="secret">'
 expect "${M} <b>  " '<span title="secret"> <b>  '
