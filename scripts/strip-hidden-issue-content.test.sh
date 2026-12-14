@@ -428,6 +428,14 @@ expect "${M}<span title=\"survol\">x</span>" '<span data-a="1" title="survol" cl
 expect '<p align="center"><a href="/x" title="Titre">lien</a></p>' '<p align="center"><a href="/x" title="Titre">lien</a></p>'
 expect '<img src="/a.png" width="40%" height=20>' '<img src="/a.png" width="40%" height=20>'
 expect '<td colspan="2">x</td>' '<td colspan="2">x</td>'
+# `valign` is kept on the table tags that take it, with an alignment word only.
+expect '<td valign="top">x</td>' '<td valign="top">x</td>'
+expect '<tr valign="MIDDLE"><td>x</td></tr>' '<tr valign="MIDDLE"><td>x</td></tr>'
+expect "${M}<td>x</td>" '<td valign="texte libre">x</td>'
+expect "${M}<p>x</p>" '<p valign="top">x</p>'
+# A picture's `<source type>` is kept as a media type, never as free text.
+expect '<source type="image/png" srcset="/a.png">' '<source type="image/png" srcset="/a.png">'
+expect "${M}<source srcset=\"/a.png\">" '<source type="texte libre" srcset="/a.png">'
 expect '<picture><source media="(prefers-color-scheme: dark)" srcset="/d.png"><img src="/l.png"></picture>' '<picture><source media="(prefers-color-scheme: dark)" srcset="/d.png"><img src="/l.png"></picture>'
 expect '<sub>a</sub> <b>b</b> <br /> <https://exemple.test> Vec<String> a<b' '<sub>a</sub> <b>b</b> <br /> <https://exemple.test> Vec<String> a<b'
 # Inside a code block too, like every rule of the filter.
