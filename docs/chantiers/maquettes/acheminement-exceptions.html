@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Acheminement — exceptions par destinataire</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600;700&display=swap">
+<style>
+/* Mockup of /config/courrier-sortant/acheminement (#1831): default lanes (compact, expandable), recipient exceptions, "Tester une adresse". Bootstrap-like ScoutMagic look. */
+:root{
+  --bg:#f3f4f7;--surface:#fff;--surface-2:#f6f7fa;--fg:#1f2430;--muted:#5d6574;--line:#dde1e8;
+  --primary:#2f5bd3;--primary-fg:#fff;--ok:#1d7745;--ok-bg:#e2f3e9;--warn:#865700;--warn-bg:#fff2d3;
+  --danger:#b3232c;--danger-bg:#fde6e7;--info-bg:#e7edfc;--seed:#5b4bb5;--seed-bg:#ece9fb;
+  --font:"Source Sans 3","Segoe UI",system-ui,sans-serif;--mono:ui-monospace,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#14161b;--surface:#1d2027;--surface-2:#23262e;--fg:#e7e9ee;--muted:#a3a9b6;--line:#353945;
+  --primary:#7196f3;--primary-fg:#0e1220;--ok:#72d39d;--ok-bg:#173225;--warn:#f1c35f;--warn-bg:#3a2f12;
+  --danger:#ff8b91;--danger-bg:#3d1c20;--info-bg:#1f2a45;--seed:#b7a9ff;--seed-bg:#2a2545;color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#14161b;--surface:#1d2027;--surface-2:#23262e;--fg:#e7e9ee;--muted:#a3a9b6;--line:#353945;
+  --primary:#7196f3;--primary-fg:#0e1220;--ok:#72d39d;--ok-bg:#173225;--warn:#f1c35f;--warn-bg:#3a2f12;
+  --danger:#ff8b91;--danger-bg:#3d1c20;--info-bg:#1f2a45;--seed:#b7a9ff;--seed-bg:#2a2545;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--font);font-size:15px;line-height:1.45;margin:0;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px}
+h1,h2,h3{margin:0;line-height:1.2;text-wrap:balance}h1{font-size:24px}h2{font-size:18px}h3{font-size:15px}
+p{margin:0}button,select,input{font:inherit;color:inherit}button{cursor:pointer}
+:focus-visible{outline:3px solid var(--primary);outline-offset:2px}
+.muted{color:var(--muted)}.small{font-size:13px}code{font-family:var(--mono);font-size:13px}
+.mock-bar{max-width:1120px;margin:0 auto 14px;background:var(--surface-2);border:1px dashed var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;font-size:13px}
+.mock-bar b{color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-size:11px}
+.mock-bar label{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}
+.mock-bar select{padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:var(--surface);padding:4px 10px;font-size:13px}
+.seg button[aria-pressed="true"]{background:var(--primary);color:var(--primary-fg)}
+.frame{max-width:1120px;margin:0 auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.frame.phone{max-width:400px}
+.topnav{display:flex;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--surface-2);font-size:14px}
+.topnav .crumbs{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.page{padding:18px 16px 28px;display:flex;flex-direction:column;gap:18px}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.tabs a{padding:6px 10px;border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0;color:var(--primary);text-decoration:none;font-size:14px}
+.tabs a[aria-current]{border-color:var(--line);background:var(--surface);color:var(--fg);margin-bottom:-1px}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.card-body{padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.section-head{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:baseline;justify-content:space-between}
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:6px 12px;min-height:38px}
+.btn-primary{background:var(--primary);border-color:var(--primary);color:var(--primary-fg)}
+.btn-link{border:0;background:none;color:var(--primary);padding:4px 6px;min-height:auto}
+.btn-danger{color:var(--danger);border-color:var(--danger)}
+.badge{display:inline-block;font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--surface-2);border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.badge.manual{background:var(--info-bg);border-color:transparent;color:var(--fg)}
+.badge.seed{background:var(--seed-bg);border-color:transparent;color:var(--seed)}
+.badge.warn{background:var(--warn-bg);border-color:transparent;color:var(--warn)}
+.badge.ok{background:var(--ok-bg);border-color:transparent;color:var(--ok)}
+/* lanes */
+.lane{border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.lane-top{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between}
+.chain{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:14px}
+.chain .arrow{color:var(--muted)}
+.pill{border:1px solid var(--line);border-radius:6px;padding:2px 8px;background:var(--surface-2)}
+.pill.off{opacity:.55;text-decoration:line-through}
+.editor{display:flex;flex-direction:column;gap:6px}
+.editor .row{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:8px;padding:6px 8px;flex-wrap:wrap}
+.editor .row .name{flex:1 1 160px;min-width:0}
+.editor .row button{border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:2px 8px}
+.switch{display:inline-flex;align-items:center;gap:6px}
+.switch input{appearance:none;width:38px;height:22px;border-radius:999px;background:var(--line);position:relative;margin:0;cursor:pointer}
+.switch input::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+.switch input:checked{background:var(--ok)}.switch input:checked::after{left:19px}
+/* exceptions table */
+.tablewrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:760px;font-size:14px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:700}
+td .sub{display:block;font-size:12px;color:var(--muted)}
+.cell-inherit{color:var(--muted)}
+.cell-warn{color:var(--warn)}
+.cards{display:none;flex-direction:column;gap:10px}
+.frame.phone .tablewrap{display:none}.frame.phone .cards{display:flex}
+.xcard{border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.xcard dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;font-size:14px}
+.xcard dt{color:var(--muted)}.xcard dd{margin:0}
+/* form */
+.form{border:2px solid var(--primary);border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:12px;background:var(--surface)}
+fieldset{border:0;padding:0;margin:0;display:flex;flex-direction:column;gap:6px}
+legend{font-weight:700;font-size:14px;margin-bottom:4px}
+.radio{display:flex;gap:8px;align-items:flex-start}
+.radio input{margin-top:4px}
+.lanegrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.frame.phone .lanegrid{grid-template-columns:minmax(0,1fr)}
+.lanegrid label{font-weight:600;font-size:14px;display:block;margin-bottom:4px}
+select.fc,input.fc{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.hint{font-size:13px;color:var(--muted)}
+.alert{border-radius:8px;padding:8px 10px;font-size:14px}
+.alert.warn{background:var(--warn-bg)}.alert.info{background:var(--info-bg)}.alert.danger{background:var(--danger-bg)}
+/* diag */
+.diag{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.frame.phone .diag{grid-template-columns:minmax(0,1fr)}
+.diag .box{border:1px solid var(--line);border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:4px;font-size:14px}
+.toasts{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px;z-index:50}
+.toast{background:var(--fg);color:var(--bg);padding:10px 14px;border-radius:8px;font-size:14px;max-width:320px}
+.vh{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+dialog{border:1px solid var(--line);border-radius:12px;padding:0;background:var(--surface);color:var(--fg);width:min(760px,calc(100vw - 32px));max-height:calc(100vh - 48px)}
+dialog::backdrop{background:rgb(0 0 0 / .45)}
+dialog form{padding:18px 18px 16px;display:flex;flex-direction:column;gap:14px;max-height:calc(100vh - 50px);overflow:auto}
+.dlg-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.dlg-actions .btn-danger{margin-left:auto}
+.dlane{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.default-row td{background:var(--surface-2)}.xcard.default-row{background:var(--surface-2)}
+.ord{display:inline}.ord .arrow{color:var(--muted)}
+td .btn{min-height:34px;padding:4px 10px}
+.group th{background:none;border-bottom:2px solid var(--line);padding-top:14px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.cardgroup{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-top:6px}
+.icon-btn{border:1px solid transparent;background:none;border-radius:6px;width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;color:var(--primary)}
+.icon-btn:hover{border-color:var(--line);background:var(--surface-2)}
+td.act{width:44px;text-align:right}
+tbody th[scope=row]{font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+td.changed .ord{font-weight:600}
+.ord.muted{color:var(--muted)}
+.warnico{color:var(--warn);cursor:help}
+table{min-width:640px}
+.xhead{display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:600}
+</style>
+</head>
+<body>
+
+
+<div class="mock-bar" role="region" aria-label="Commandes de la maquette">
+  <b>Maquette #1831</b>
+  <label>Disponibilité
+    <select id="state">
+      <option value="ok">Tous les relais disponibles</option>
+      <option value="mjfull">Mailjet : quota du jour épuisé</option>
+    </select>
+  </label>
+  <span class="seg" role="group" aria-label="Largeur">
+    <button type="button" data-w="desk" aria-pressed="true">Ordinateur</button>
+    <button type="button" data-w="phone" aria-pressed="false">Téléphone</button>
+  </span>
+</div>
+
+<div class="frame" id="frame">
+  <div class="topnav"><strong>25 SV</strong><span class="crumbs">Configuration › Courrier sortant › Acheminement</span></div>
+  <main class="page" id="page"></main>
+</div>
+<dialog id="dlg" aria-labelledby="dlg-title"><form method="dialog" novalidate></form></dialog>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script>
+(function(){
+'use strict';
+var relays={1:{name:'Brevo',host:'smtp-relay.brevo.com'},2:{name:'Mailjet',host:'in-v3.mailjet.com'},0:{name:'Envoi local',host:'mail() du serveur',local:true}};
+var lanes=[
+ {key:'authentication',label:'Authentification',detail:'Liens de connexion, réinitialisation du mot de passe, confirmations d’adresse',chain:[{id:1,on:true},{id:2,on:true},{id:0,on:true}],open:false},
+ {key:'transactional',label:'Transactionnel',detail:'Notifications, alertes, accusés de réception',chain:[{id:1,on:true},{id:2,on:true},{id:0,on:true}],open:false},
+ {key:'bulk',label:'Masse',detail:'Publipostages uniquement',chain:[{id:1,on:true},{id:2,on:true},{id:0,on:false}],open:false}
+];
+var families={microsoft:{label:'Microsoft',aka:'Outlook, Hotmail, Live, MSN et domaines hébergés reconnus'},google:{label:'Google',aka:'Gmail, Google Workspace'},apple:{label:'Apple',aka:'iCloud, me.com, mac.com'},yahoo:{label:'Yahoo',aka:'Yahoo, AOL'},proton:{label:'Proton',aka:'Proton Mail'}};
+var aliases={'hotmail.com':'microsoft','hotmail.be':'microsoft','outlook.com':'microsoft','outlook.be':'microsoft','live.be':'microsoft','live.com':'microsoft','msn.com':'microsoft','gmail.com':'google','googlemail.com':'google','icloud.com':'apple','yahoo.fr':'yahoo','yahoo.com':'yahoo','aol.com':'yahoo','proton.me':'proton'};
+var mxCache={'entreprise-exemple.be':'microsoft','dupont-famille.be':'google','skynet.be':null};
+// rule: lanes values: undefined=inherit, 'default'=force order, number=relay ; seed: {bulk:{relay, superseded}}
+var rules=[
+ {id:1,kind:'family',target:'microsoft',lanes:{authentication:2,transactional:2,bulk:2},by:'Xavier Dubois',at:'14/12/2026 18:02'},
+ {id:2,kind:'family',target:'google',lanes:{},by:null,at:null,seed:{relay:2,label:'Boîtes témoins — proposition appliquée le 16/12/2026'}},
+ {id:3,kind:'domain',target:'domaine-exemple.be',lanes:{transactional:2},by:'Xavier Dubois',at:'10/12/2026 21:40'},
+ {id:4,kind:'domain',target:'entreprise-exemple.be',lanes:{},by:'Xavier Dubois',at:'11/12/2026 09:15',note:'Hébergé chez Microsoft, mais ne suit pas la règle Microsoft : ordre habituel partout.'},
+ {id:5,kind:'family',target:'yahoo',lanes:{bulk:0},by:'Xavier Dubois',at:'01/12/2026 12:00'}
+];
+var dialog=null, nextId=6, width='desk';
+
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function toast(m){var t=document.createElement('div');t.className='toast';t.textContent=m;document.getElementById('toasts').appendChild(t);setTimeout(function(){t.remove()},3000)}
+function laneOf(k){return lanes.find(function(l){return l.key===k})}
+function full(id){return document.getElementById('state').value==='mjfull'&&id===2}
+function inLane(laneKey,id){var e=laneOf(laneKey).chain.find(function(x){return x.id===id});return e&&e.on}
+function targetLabel(r){return r.kind==='family'?families[r.target].label:r.target}
+function familyRule(fam){return rules.find(function(r){return r.kind==='family'&&r.target===fam})}
+
+function orderIds(laneKey){return laneOf(laneKey).chain.filter(function(e){return e.on}).map(function(e){return e.id})}
+function orderText(ids){return ids.map(function(id,i){return (i+1)+'. '+esc(relays[id].name)}).join(' <span class="arrow" aria-hidden="true">→</span> ')}
+function defaultCell(laneKey){return {html:'<span class="ord">'+orderText(orderIds(laneKey))+'</span>',cls:''}}
+function cellText(r,laneKey){
+  var v=r.by?r.lanes[laneKey]:(laneKey==='bulk'&&r.seed?r.seed.relay:undefined);
+  if(typeof v!=='number') return {html:'<span class="ord muted">'+orderText(orderIds(laneKey))+'</span>',cls:'',title:'Ordre habituel'};
+  if(!relays[v]||!inLane(laneKey,v)) return {html:'<span class="ord muted">'+orderText(orderIds(laneKey))+'</span> <span class="warnico" role="img" aria-label="Exception inapplicable : '+esc(relays[v]?relays[v].name:'relais supprimé')+' désactivé dans cette voie" title="'+esc(relays[v]?relays[v].name:'Relais supprimé')+' est désactivé dans cette voie : ordre habituel">⚠</span>',cls:''};
+  var rest=orderIds(laneKey).filter(function(x){return x!==v});
+  return {html:'<span class="ord">'+orderText([v].concat(rest))+'</span>',cls:'changed'};
+}
+function valName(v){return v==='default'?'ordre habituel':relays[v].name}
+
+function tableHtml(){
+  var LK=['authentication','transactional','bulk'];
+  var head='<thead><tr><th scope="col">Destinataires</th>'+lanes.map(function(l){return '<th scope="col">'+l.label+'</th>'}).join('')+'<th scope="col"><span class="vh">Modifier</span></th></tr></thead>';
+  var rows=[],cards=[];
+  function rank(r){return r.kind==='domain'?0:(r.by?1:2)}
+  var sorted=rules.slice().sort(function(a,b){return rank(a)-rank(b)||targetLabel(a).localeCompare(targetLabel(b),'fr')});
+  var groups={0:'Domaines exacts',1:'Familles',2:'Proposé par les boîtes témoins'};
+  var last=-1;
+  function editBtn(attr,label){return '<button type="button" class="icon-btn" '+attr+' aria-label="Modifier — '+esc(label)+'" title="Modifier"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12.15 1.15a1.5 1.5 0 0 1 2.12 0l.58.58a1.5 1.5 0 0 1 0 2.12L5.6 13.1l-3.3.85a.5.5 0 0 1-.61-.61l.85-3.3zM11.4 3.3 3.33 11.37l-.4 1.6 1.6-.4L12.6 4.5z"/></svg></button>'}
+  sorted.forEach(function(r){
+    var g=rank(r);
+    if(g!==last){rows.push('<tr class="group"><th scope="rowgroup" colspan="5">'+groups[g]+'</th></tr>');cards.push('<h3 class="cardgroup">'+groups[g]+'</h3>');last=g}
+    var name=targetLabel(r);
+    var t='<span class="tname" '+(r.kind==='family'?'title="'+esc(families[r.target].aka)+'"':'')+'>'+esc(name)+'</span>';
+    var cells=LK.map(function(k){return cellText(r,k)});
+    var act=editBtn('data-edit="'+r.id+'"',name);
+    rows.push('<tr><th scope="row">'+t+'</th>'+cells.map(function(x){return '<td class="'+x.cls+'">'+x.html+'</td>'}).join('')+'<td class="act">'+act+'</td></tr>');
+    cards.push(cardHtml(t,cells,'',act,false));
+  });
+  var dLabel='<span class="tname">Tous les autres</span>';
+  var dCells=LK.map(defaultCell);
+  var dAct=editBtn('data-edit-default','ordre par défaut');
+  rows.push('<tr class="group"><th scope="rowgroup" colspan="5">Ordre par défaut</th></tr>');
+  cards.push('<h3 class="cardgroup">Ordre par défaut</h3>');
+  rows.push('<tr class="default-row"><th scope="row">'+dLabel+'</th>'+dCells.map(function(c){return '<td>'+c.html+'</td>'}).join('')+'<td class="act">'+dAct+'</td></tr>');
+  cards.push(cardHtml(dLabel,dCells,'',dAct,true));
+  return '<div class="tablewrap"><table><caption class="vh">Ordre des relais par destinataire</caption>'+head+'<tbody>'+rows.join('')+'</tbody></table></div><div class="cards">'+cards.join('')+'</div>';
+}
+function cardHtml(t,cells,who,act,isDefault){
+  return '<div class="xcard'+(isDefault?' default-row':'')+'"><div class="xhead">'+t+act+'</div><dl><dt>Authentification</dt><dd class="'+cells[0].cls+'">'+cells[0].html+'</dd><dt>Transactionnel</dt><dd class="'+cells[1].cls+'">'+cells[1].html+'</dd><dt>Masse</dt><dd class="'+cells[2].cls+'">'+cells[2].html+'</dd></dl></div>';
+}
+
+/* ---- dialogs ---- */
+function defaultDialogHtml(){
+  var d=dialog.draft;
+  var h='<h2 id="dlg-title">Ordre par défaut</h2><p class="hint">Pour chaque voie, l’ordre est la chaîne de repli : on essaie le premier actif, puis le suivant s’il échoue ou atteint son quota.</p>';
+  d.forEach(function(l,li){
+    h+='<fieldset class="dlane"><legend>'+l.label+' <span class="hint" style="font-weight:400">— '+l.detail+'</span></legend><div class="editor">';
+    l.chain.forEach(function(e,i){
+      var r=relays[e.id];
+      h+='<div class="row"><span class="muted small">'+(i+1)+'.</span><span class="name">'+esc(r.name)+' <span class="small muted">'+esc(r.host)+'</span>'+(r.local?' <span class="badge">Toujours présent</span>':'')+(r.local&&l.key==='bulk'&&e.on?' <span class="badge warn">Déconseillé ici</span>':'')+'</span><button type="button" aria-label="Monter '+esc(r.name)+'" data-up="'+li+':'+i+'" '+(i===0?'disabled':'')+'>↑</button><button type="button" aria-label="Descendre '+esc(r.name)+'" data-down="'+li+':'+i+'" '+(i===l.chain.length-1?'disabled':'')+'>↓</button><label class="switch"><input type="checkbox" '+(e.on?'checked':'')+' data-on="'+li+':'+i+'"><span class="small">Actif</span></label></div>';
+    });
+    h+='</div>';
+    if(l.key==='authentication') h+='<p class="hint">🔒 <strong>Brevo</strong> — 20 % de son quota réservés aux voies Authentification et Transactionnel.</p>';
+    if(!l.chain.some(function(e){return e.on})) h+='<p class="alert danger">Cette voie doit garder au moins un fournisseur actif.</p>';
+    h+='</fieldset>';
+  });
+  h+='<p class="hint">L’envoi local reste en dernier recours partout ; il ne peut pas être retiré, seulement désactivé. Les exceptions par destinataire ne changent que l’ordre : elles ne réactivent jamais un relais désactivé ici.</p>';
+  h+='<div class="dlg-actions"><button type="submit" class="btn btn-primary">Enregistrer</button><button type="button" class="btn" data-close>Annuler</button></div>';
+  return h;
+}
+function ruleDialogHtml(){
+  var r=dialog.rule, isNew=dialog.isNew;
+  var h='<h2 id="dlg-title">'+(isNew?'Nouvelle exception':'Exception — '+esc(targetLabel(r)))+'</h2>'+(!isNew?'<p class="hint">'+(r.by?'Modifiée par '+esc(r.by)+' le '+r.at:esc(r.seed.label))+(r.kind==='family'?' · '+esc(families[r.target].aka):'')+'</p>':'');
+  if(isNew){
+    h+='<fieldset><legend>Destinataires</legend>';
+    h+='<label class="radio"><input type="radio" name="kind" value="family" '+(r.kind==='family'?'checked':'')+'><span>Une famille de messagerie<span class="hint" style="display:block">Ses domaines publics (ex. hotmail.com, live.be) et les domaines hébergés chez elle, reconnus automatiquement.</span></span></label>';
+    h+='<div style="padding-left:24px"><label class="vh" for="fam">Famille</label><select class="fc" id="fam" '+(r.kind==='family'?'':'disabled')+'>';
+    Object.keys(families).forEach(function(k){var used=familyRule(k);h+='<option value="'+k+'" '+(r.target===k?'selected':'')+(used&&used.by?' disabled':'')+'>'+families[k].label+' — '+families[k].aka+(used&&used.by?' (déjà configurée)':'')+'</option>'});
+    h+='</select></div>';
+    h+='<label class="radio"><input type="radio" name="kind" value="domain" '+(r.kind==='domain'?'checked':'')+'><span>Un domaine exact<span class="hint" style="display:block">La partie après « @ », par exemple <code>ecole-exemple.be</code>. Ni sous-domaines ni approximations.</span></span></label>';
+    h+='<div style="padding-left:24px"><label class="vh" for="dom">Domaine</label><input class="fc" id="dom" autocomplete="off" placeholder="ecole-exemple.be" value="'+(r.kind==='domain'?esc(r.target||''):'')+'" '+(r.kind==='domain'?'':'disabled')+'><div id="domhint" class="hint" aria-live="polite"></div></div>';
+    h+='</fieldset>';
+  }
+  h+='<fieldset><legend>Relais à essayer en premier</legend><p class="hint">Prioritaire, pas exclusif : si ce relais est indisponible ou refuse, les autres prennent le relais dans l’ordre par défaut. Une voie laissée sur « Ordre habituel » ignore la règle de la famille et les témoins pour ces destinataires.</p><div class="lanegrid">';
+  lanes.forEach(function(l){
+    var v=r.lanes[l.key];
+    h+='<div><label for="sel-'+l.key+'">'+l.label+'</label><select class="fc" id="sel-'+l.key+'" data-lane="'+l.key+'">';
+    h+='<option value="" '+(v===undefined||v==='default'?'selected':'')+'>Ordre habituel ('+orderIds(l.key).map(function(id){return relays[id].name}).join(', ')+')</option>';
+    l.chain.forEach(function(e){if(!e.on)return;h+='<option value="'+e.id+'" '+(v===e.id?'selected':'')+'>'+esc(relays[e.id].name)+' d’abord</option>'});
+    if(typeof v==='number'&&!inLane(l.key,v)) h+='<option value="'+v+'" selected>'+esc(relays[v]?relays[v].name:'relais supprimé')+' — désactivé dans cette voie</option>';
+    h+='</select>';
+    if(l.key==='bulk'&&r.seed&&!r.by) h+='<p class="hint">Les boîtes témoins proposent <strong>'+esc(relays[r.seed.relay].name)+'</strong>. Enregistrer remplace leur proposition ; l’automatisme n’y touchera plus.</p>';
+    h+='</div>';
+  });
+  h+='</div></fieldset>';
+  h+='<div class="dlg-actions"><button type="submit" class="btn btn-primary">Enregistrer</button><button type="button" class="btn" data-close>Annuler</button>'+(isNew||!r.by?'':'<button type="button" class="btn btn-danger" id="del">Supprimer l’exception</button>')+(!r.by&&r.seed?'<a href="#" class="btn btn-link">Retirer la proposition (page Boîtes témoins)</a>':'')+'</div>';
+  h+='<p class="hint">Supprimer l’exception : ces destinataires suivent de nouveau leur famille (puis les témoins sur Masse), ou l’ordre par défaut.</p>';
+  return h;
+}
+function openDialog(d){
+  dialog=d;var dlg=document.getElementById('dlg');
+  dlg.querySelector('form').innerHTML=d.type==='default'?defaultDialogHtml():ruleDialogHtml();
+  bindDialog();
+  if(!dlg.open){if(dlg.showModal)dlg.showModal();else dlg.setAttribute('open','')}
+}
+function refreshDialog(){var f=document.getElementById('dlg').querySelector('form');var y=f.scrollTop;f.innerHTML=dialog.type==='default'?defaultDialogHtml():ruleDialogHtml();bindDialog();f.scrollTop=y}
+function closeDialog(){var dlg=document.getElementById('dlg');if(dlg.close&&dlg.open)dlg.close();else dlg.removeAttribute('open');dialog=null}
+function bindDialog(){
+  var f=document.getElementById('dlg').querySelector('form');
+  f.querySelectorAll('[data-close]').forEach(function(b){b.onclick=closeDialog});
+  if(dialog.type==='default'){
+    f.querySelectorAll('[data-up],[data-down]').forEach(function(b){b.onclick=function(){var s=(b.dataset.up||b.dataset.down).split(':');var l=dialog.draft[+s[0]];var i=+s[1];var j=b.dataset.up?i-1:i+1;if(j<0||j>=l.chain.length)return;var t=l.chain[i];l.chain[i]=l.chain[j];l.chain[j]=t;refreshDialog();var nb=f.querySelector('[data-'+(b.dataset.up?'up':'down')+'="'+s[0]+':'+j+'"]')||f.querySelector('[data-up="'+s[0]+':'+j+'"]');if(nb)nb.focus()}});
+    f.querySelectorAll('[data-on]').forEach(function(c){c.onchange=function(){var s=c.dataset.on.split(':');dialog.draft[+s[0]].chain[+s[1]].on=c.checked;refreshDialog()}});
+    f.onsubmit=function(e){e.preventDefault();if(dialog.draft.some(function(l){return !l.chain.some(function(x){return x.on})})){toast('Chaque voie doit garder au moins un fournisseur actif.');return}
+      dialog.draft.forEach(function(dl){laneOf(dl.key).chain=dl.chain});closeDialog();toast('Ordre par défaut enregistré.');render()};
+    return;
+  }
+  f.querySelectorAll('input[name=kind]').forEach(function(rb){rb.onchange=function(){dialog.rule.kind=rb.value;dialog.rule.target=rb.value==='family'?firstFreeFamily():'';dialog.rule.lanes={};refreshDialog()}});
+  var fam=document.getElementById('fam');if(fam){if(dialog.rule.kind==='family'&&!dialog.rule.target)dialog.rule.target=fam.value;fam.onchange=function(){dialog.rule.target=fam.value;var ex=familyRule(fam.value);dialog.rule.seed=ex&&ex.seed;refreshDialog()}}
+  var dom=document.getElementById('dom');if(dom){dom.oninput=function(){dialog.rule.target=dom.value.trim().toLowerCase();var hint=document.getElementById('domhint');var v=dialog.rule.target;var fa=aliases[v];var mx=mxCache[v];
+    hint.innerHTML=fa?'⚠ <strong>'+esc(v)+'</strong> fait déjà partie de la famille '+families[fa].label+'. Une exception exacte remplacera la règle '+families[fa].label+' pour ce seul domaine, sur les trois voies.':(mx?'Ce domaine est hébergé chez '+families[mx].label+'. Sans exception, il suit la règle '+families[mx].label+' ; avec une exception, ses voies sans relais choisi suivent l’ordre habituel.':(v&&rules.some(function(r){return r.kind==='domain'&&r.target===v})?'⚠ Une exception existe déjà pour ce domaine : modifiez-la plutôt.':''))}}
+  lanes.forEach(function(l){var s=document.getElementById('sel-'+l.key);if(s)s.onchange=function(){if(s.value==='')delete dialog.rule.lanes[l.key];else dialog.rule.lanes[l.key]=+s.value}});
+  var del=document.getElementById('del');if(del)del.onclick=function(){rules=rules.filter(function(x){return x.id!==dialog.rule.id});closeDialog();toast('Exception supprimée.');render()};
+  f.onsubmit=function(e){e.preventDefault();var r=dialog.rule;
+    if(r.kind==='domain'&&!/^(?!-)[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})+$/.test(r.target||'')){var h=document.getElementById('domhint');if(h){h.innerHTML='<span class="cell-warn">Saisissez un domaine, par exemple <code>ecole-exemple.be</code> (sans « @ »). Un domaine accentué s’écrit sous sa forme <code>xn--…</code>.</span>';document.getElementById('dom').focus()}return}
+    if(dialog.isNew&&r.kind==='domain'&&rules.some(function(x){return x.kind==='domain'&&x.target===r.target})){toast('Une exception existe déjà pour ce domaine.');return}
+    r.by='Xavier Dubois';r.at='15/12/2026 19:40';delete r.seed;
+    if(dialog.isNew){var ex=r.kind==='family'?familyRule(r.target):null;if(ex)rules=rules.filter(function(x){return x!==ex});rules.push(r);nextId++}else{rules=rules.map(function(x){return x.id===r.id?r:x})}
+    closeDialog();toast('Exception enregistrée.');render()};
+}
+function diagHtml(){
+  return '<div class="card"><div class="card-body"><div class="section-head"><h2>Tester une adresse</h2><span class="small muted">Rien n’est envoyé ni enregistré.</span></div><form id="diagf" style="display:flex;gap:8px;flex-wrap:wrap"><label class="vh" for="dq">Adresse ou domaine</label><input class="fc" id="dq" style="flex:1 1 240px" placeholder="prenom@hotmail.be ou domaine-exemple.be"><button class="btn btn-primary" type="submit">Tester</button></form><div id="diagout"></div></div></div>';
+}
+function resolve(domain,laneKey){
+  var fam=aliases[domain]||mxCache[domain]||null;
+  var src=aliases[domain]?'domaine public connu':(mxCache[domain]?'reconnu par ses serveurs de messagerie (MX, vérifié le 13/12)':(domain in mxCache?'fournisseur non reconnu':'pas encore identifié — vérification prévue'));
+  var exact=rules.find(function(r){return r.kind==='domain'&&r.target===domain&&r.by});
+  var fr=fam?familyRule(fam):null;
+  var rule,wanted;
+  if(exact){rule='Exception manuelle : domaine exact';wanted=exact.lanes[laneKey]}
+  else if(fr&&fr.by){rule='Exception manuelle : famille '+families[fam].label;wanted=fr.lanes[laneKey]}
+  else if(laneKey==='bulk'&&fr&&fr.seed){rule='Boîtes témoins : famille '+families[fam].label;wanted=fr.seed.relay}
+  else rule='Aucune exception';
+  if((exact||(fr&&fr.by))&&wanted===undefined) rule+=' — ordre habituel';
+  var l=laneOf(laneKey);
+  var cands=l.chain.filter(function(e){return e.on&&!full(e.id)}).map(function(e){return e.id});
+  var order=cands.slice();var note='';
+  if(typeof wanted==='number'){if(cands.indexOf(wanted)>=0){order=[wanted].concat(cands.filter(function(x){return x!==wanted}))}else{note=relays[wanted].name+' indisponible '+(full(wanted)?'(quota du jour épuisé)':'(désactivé dans cette voie)')+' : ordre habituel.'}}
+  return {fam:fam,src:src,rule:rule,order:order,note:note};
+}
+function runDiag(q){
+  q=q.trim().toLowerCase();var dom=q.indexOf('@')>=0?q.split('@').pop():q;
+  var out=document.getElementById('diagout');
+  if(!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(dom)){out.innerHTML='<p class="alert danger">Saisissez une adresse e-mail ou un domaine.</p>';return}
+  var r0=resolve(dom,'bulk');
+  var h='<p class="small" style="margin-top:6px">Domaine <code>'+esc(dom)+'</code> — '+(r0.fam?'famille <strong>'+families[r0.fam].label+'</strong> ('+r0.src+')':esc(r0.src))+'.</p><div class="diag">';
+  lanes.forEach(function(l){var r=resolve(dom,l.key);
+    h+='<div class="box"><strong>'+l.label+'</strong><span class="small">'+esc(r.rule)+'</span><span class="small muted">Ordre prévu maintenant :</span><span>'+r.order.map(function(id,i){return (i+1)+'. '+esc(relays[id].name)}).join(' → ')+'</span>'+(r.note?'<span class="small cell-warn">'+esc(r.note)+'</span>':'')+'</div>'});
+  h+='</div><p class="small muted">Un relais qui accepte le message ne garantit pas qu’il arrive en boîte de réception.</p>';
+  out.innerHTML=h;
+}
+
+function render(){
+  var p=document.getElementById('page');
+  var inap=rules.filter(function(r){return r.by&&Object.keys(r.lanes).some(function(k){var v=r.lanes[k];return typeof v==='number'&&!inLane(k,v)})}).length;
+  var h='<div><h1>Acheminement</h1><p class="muted">Par quel relais part chaque message. Un relais qui accepte un message ne garantit pas sa remise en boîte de réception.</p></div>';
+  h+='<nav class="tabs" aria-label="Courrier sortant"><a href="#">Fournisseurs</a><a href="#" aria-current="page">Acheminement</a><a href="#">Santé</a><a href="#">Boîtes témoins</a><a href="#">DMARC</a></nav>';
+  if(inap) h+='<div class="alert warn">'+inap+' exception'+(inap>1?'s désignent':' désigne')+' un relais désactivé dans sa voie. Elle'+(inap>1?'s sont ignorées':' est ignorée')+' jusqu’à sa réactivation.</div>';
+  h+='<div class="card"><div class="card-body"><div class="section-head"><h2>Ordre des relais</h2><button type="button" class="btn btn-primary" id="add">Ajouter une exception</button></div>';
+  h+='<p class="small muted">Pour chaque destinataire, la première ligne qui correspond s\u2019applique, de haut en bas. Le premier relais est essayé d\u2019abord, les suivants servent de secours. <span class="legend"><strong>Gras</strong> : ordre modifié par l\u2019exception.</span></p>';
+  h+=tableHtml();
+  h+='<p class="small muted">Les propositions des <a href="#">boîtes témoins</a> ne concernent que la voie Masse. 🔒 Brevo réserve 20 % de son quota aux voies Authentification et Transactionnel.</p></div></div>';
+  h+=diagHtml();
+  p.innerHTML=h;
+  bind();
+}
+function bind(){
+  document.getElementById('add').onclick=function(){openDialog({type:'rule',isNew:true,rule:{id:nextId,kind:'domain',target:'',lanes:{}}});var d=document.getElementById('dom');if(d)d.focus()};
+  var de=document.querySelectorAll('[data-edit-default]');de.forEach(function(b){b.onclick=function(){openDialog({type:'default',draft:JSON.parse(JSON.stringify(lanes))})}});
+  document.querySelectorAll('[data-edit]').forEach(function(b){b.onclick=function(){var r=rules.find(function(x){return x.id===+b.dataset.edit});openDialog({type:'rule',isNew:false,rule:JSON.parse(JSON.stringify(r))})}});
+  var df=document.getElementById('diagf');if(df)df.onsubmit=function(e){e.preventDefault();runDiag(document.getElementById('dq').value)};
+}
+function firstFreeFamily(){var k=Object.keys(families).find(function(f){var r=familyRule(f);return !(r&&r.by)});return k||'microsoft'}
+document.getElementById('state').onchange=function(){render();var q=document.getElementById('dq');};
+document.querySelectorAll('.seg button').forEach(function(b){b.onclick=function(){document.querySelectorAll('.seg button').forEach(function(x){x.setAttribute('aria-pressed',String(x===b))});document.getElementById('frame').classList.toggle('phone',b.dataset.w==='phone')}});
+render();
+})();
+</script>
+
+</body>
+</html>
