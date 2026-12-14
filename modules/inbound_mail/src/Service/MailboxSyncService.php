@@ -747,9 +747,22 @@ class MailboxSyncService
         // reset made the folder be re-read, or because it arrived in two
         // watched folders. The message is written once; only the
         // associations may be new, and applying them is idempotent.
-        $existingId = $message->messageId !== ''
-            ? $this->messageRepository->findIdByMessageId($mailbox->id, $message->messageId)
-            : null;
+        $storageMessageId = self::storageMessageId($message);
+        $existingId = $this->messageRepository->findIdByMessageId($mailbox->id, $storageMessageId);
+
+        // A message whose attachments a stopped pass never finished (issue
+        // #1466): the ones not yet recorded are written now, whichever copy
+        // of it is being read again.
+        if ($existingId !== null && $this->messageRepository->attachmentsPending($existingId)) {
+            $this->resumeAttachments(
+                $message,
+                $existingId,
+                $mailbox->id,
+                $candidate->bodyHtml,
+                !$isSent && !$firstReadHistory,
+                $now
+            );
+        }
 
         // A message the unit sent to its own box is in both folders under
         // one Message-ID. It is kept once, as the box received it: the
@@ -794,7 +807,7 @@ class MailboxSyncService
             folder: $message->folder,
             uidValidity: 0,
             imapUid: $message->uid,
-            messageId: $message->messageId,
+            messageId: $storageMessageId,
             inReplyTo: $message->inReplyTo,
             subject: $message->subject,
             fromEmail: $message->fromEmail,
@@ -810,7 +823,10 @@ class MailboxSyncService
             isBulk: $message->isBulk,
             rawHeaders: $keepHeaders ? $message->rawHeaders : null,
             direction: $direction,
-            senderVerified: $senderVerified
+            senderVerified: $senderVerified,
+            // Until every attachment is recorded (issue #1466): a pass
+            // stopped before that leaves the flag up for the next one.
+            attachmentsPending: $this->writesAttachmentsOf($message)
         );
 
         $applied = $this->applier->applyAndReport($storedId, $results);
@@ -844,6 +860,9 @@ class MailboxSyncService
             !$isSent && !$firstReadHistory,
             $now
         );
+        if ($this->writesAttachmentsOf($message)) {
+            $this->messageRepository->markAttachmentsStored($storedId);
+        }
 
         $this->notifyApplied($storedId, $applied);
 
@@ -931,7 +950,57 @@ class MailboxSyncService
         ))->notify($messageId, $applied->links, $applied->candidates);
     }
 
-    private function storeAttachments(
+    /**
+     * Whether `store()` writes this message's attachments at all — the
+     * condition the pending flag is raised and cleared under (issue #1466).
+     */
+    private function writesAttachmentsOf(FetchedMessage $message): bool
+    {
+        return $this->uploadHandler !== null && $message->attachments !== [];
+    }
+
+    /**
+     * The key a message is stored and found again under: its Message-ID,
+     * or, for a message that carries none, one derived from what it is.
+     *
+     * Every message without a Message-ID used to be stored under the same
+     * empty one (issue #1466). The box's unique key on it then kept the
+     * first such message and refused every later one — each journalled as
+     * `inbound_message_store_failed` and skipped — and a pass stopped
+     * between such a message and its attachments could never find it
+     * again to finish them. Derived from the sender, the date, the subject
+     * and the content — never from the folder, the UID or the header
+     * block, whose `Received:` lines differ between the copy in the inbox
+     * and the one in « Envoyés »: the same message read again, after a
+     * UIDVALIDITY reset or from another folder, has the same key. `.invalid` (RFC 2606) can name no real host.
+     */
+    private static function storageMessageId(FetchedMessage $message): string
+    {
+        if ($message->messageId !== '') {
+            return $message->messageId;
+        }
+
+        $attachmentHashes = array_map(
+            static fn(FetchedAttachment $attachment): string => $attachment->contentHash(),
+            $message->attachments
+        );
+
+        return '<no-message-id.' . hash('sha256', implode("\0", [
+            $message->fromEmail,
+            $message->sentAt->format(\DateTimeInterface::ATOM),
+            $message->subject,
+            hash('sha256', $message->bodyText),
+            hash('sha256', $message->bodyHtml),
+            implode(',', $attachmentHashes),
+        ])) . '@scoutmagic.invalid>';
+    }
+
+    /**
+     * The attachments a stopped pass left unwritten (issue #1466), then the
+     * flag down, and one journal line saying what the resumption did. Never
+     * a file name or a subject (§8.6).
+     */
+    private function resumeAttachments(
         FetchedMessage $message,
         int $messageId,
         int $mailboxId,
@@ -939,9 +1008,56 @@ class MailboxSyncService
         bool $heldToIntakeBudget,
         \DateTimeImmutable $now
     ): void {
-        if ($this->uploadHandler === null || $message->attachments === []) {
-            return;
+        $counts = $this->storeAttachments(
+            $message,
+            $messageId,
+            $mailboxId,
+            $sanitizedHtml,
+            $heldToIntakeBudget,
+            $now,
+            $this->messageRepository->recordedAttachmentHashes($messageId)
+        );
+        $this->messageRepository->markAttachmentsStored($messageId);
+
+        try {
+            $this->journal?->log(
+                'inbound_mail',
+                'inbound_attachments_resumed',
+                'warning',
+                'Pièces jointes du message n° ' . $messageId . ' reprises après une relève interrompue : '
+                    . $counts['stored'] . ' enregistrée(s), ' . $counts['omitted'] . ' non conservée(s).',
+                [
+                    'message_id' => $messageId,
+                    'mailbox_id' => $mailboxId,
+                    'stored' => $counts['stored'],
+                    'omitted' => $counts['omitted'],
+                ]
+            );
+        } catch (\Throwable) {
+            // A journal that fails must not fail the synchronisation.
         }
+    }
+
+    /**
+     * @param list<string> $alreadyRecorded content hashes already recorded
+     *   for this message, once per row — skipped, one occurrence each, by
+     *   a pass resuming what a stopped one began (issue #1466)
+     * @return array{stored: int, omitted: int} what this call recorded
+     */
+    private function storeAttachments(
+        FetchedMessage $message,
+        int $messageId,
+        int $mailboxId,
+        string $sanitizedHtml,
+        bool $heldToIntakeBudget,
+        \DateTimeImmutable $now,
+        array $alreadyRecorded = []
+    ): array {
+        $counts = ['stored' => 0, 'omitted' => 0];
+        if ($this->uploadHandler === null || $message->attachments === []) {
+            return $counts;
+        }
+        $remaining = array_count_values($alreadyRecorded);
 
         foreach ($message->attachments as $attachment) {
             // A signature logo or a spacer: dropped, and never mentioned.
@@ -953,10 +1069,15 @@ class MailboxSyncService
             }
 
             $hash = $attachment->contentHash();
+            if (($remaining[$hash] ?? 0) > 0) {
+                $remaining[$hash]--;
+                continue;
+            }
             $mimeType = (string) $this->attachmentPolicy->detectMimeType($attachment->bytes);
 
             $omission = $this->attachmentPolicy->omissionFor($attachment);
             if ($omission !== null) {
+                $counts['omitted']++;
                 $this->recordOmission($messageId, $attachment, $mimeType, $hash, $omission);
                 continue;
             }
@@ -976,12 +1097,14 @@ class MailboxSyncService
                     $existing['size_bytes'],
                     $hash
                 );
+                $counts['stored']++;
                 continue;
             }
 
             try {
                 $prepared = $this->prepareAttachment($attachment, $mimeType);
             } catch (PhotoNormalizationException) {
+                $counts['omitted']++;
                 $this->recordOmission($messageId, $attachment, $mimeType, $hash, AttachmentOmission::IMAGE_UNREADABLE);
                 continue;
             }
@@ -999,6 +1122,7 @@ class MailboxSyncService
                 strlen($prepared['bytes']),
                 $now
             )) {
+                $counts['omitted']++;
                 $this->recordOmission($messageId, $attachment, $mimeType, $hash, AttachmentOmission::INTAKE_BUDGET);
                 $this->intakeBudgetRefusals[$mailboxId] = ($this->intakeBudgetRefusals[$mailboxId] ?? 0) + 1;
                 continue;
@@ -1010,6 +1134,7 @@ class MailboxSyncService
             // (issue #1534): once per refusal, one message carrying twenty
             // files used to purge a thousand.
             if ($this->quotaService !== null && !$this->quotaService->accepts(strlen($prepared['bytes']))) {
+                $counts['omitted']++;
                 $this->recordOmission(
                     $messageId,
                     $attachment,
@@ -1021,8 +1146,9 @@ class MailboxSyncService
                 continue;
             }
 
-            $fileId = $this->writeAttachment($prepared['bytes'], $prepared['filename'], $messageId);
+            $fileId = $this->writeAttachment($prepared['bytes'], $prepared['filename'], $messageId, $mailboxId);
             if ($fileId === null) {
+                $counts['omitted']++;
                 $this->recordOmission($messageId, $attachment, $mimeType, $hash, AttachmentOmission::STORAGE_ERROR);
                 continue;
             }
@@ -1038,7 +1164,10 @@ class MailboxSyncService
                 // new arrival only (issue #1534).
                 $heldToIntakeBudget ? $now : null
             );
+            $counts['stored']++;
         }
+
+        return $counts;
     }
 
     /**
@@ -1275,6 +1404,23 @@ class MailboxSyncService
         }
     }
 
+    /** Never the file's name nor the exception's text, which may quote it (§8.6). */
+    private function journalAttachmentStoreFailed(int $messageId, int $mailboxId, \Throwable $e): void
+    {
+        try {
+            $this->journal?->log(
+                'inbound_mail',
+                'inbound_attachment_store_failed',
+                'warning',
+                'Une pièce jointe du message n° ' . $messageId . ' n\'a pas pu être enregistrée ; '
+                    . 'elle est notée comme non conservée.',
+                ['message_id' => $messageId, 'mailbox_id' => $mailboxId, 'error_class' => $e::class]
+            );
+        } catch (\Throwable) {
+            // A journal that fails must not fail the synchronisation.
+        }
+    }
+
     /**
      * Through `UploadHandler` rather than writing the file here.
      *
@@ -1293,7 +1439,7 @@ class MailboxSyncService
      * `FileAccessGuard` to `Service\InboundMessageAccessRegistry`, which
      * asks the consumers actually associated with the message.
      */
-    private function writeAttachment(string $bytes, string $filename, int $messageId): ?int
+    private function writeAttachment(string $bytes, string $filename, int $messageId, int $mailboxId): ?int
     {
         $temporary = tempnam(sys_get_temp_dir(), 'inbound-mail-');
         if ($temporary === false) {
@@ -1331,6 +1477,20 @@ class MailboxSyncService
             // A rejected attachment is a dropped attachment, never a failed
             // synchronisation: the message itself is already stored, and
             // one unusable file must not cost the unit the mail around it.
+            return null;
+        } catch (\Throwable $e) {
+            // Anything else on the way to storage/ or to the `files` row —
+            // a row the database refuses, a disk that fails half-way (issue
+            // #1466) — is the same dropped attachment, recorded by the
+            // caller as STORAGE_ERROR; UploadHandler has already removed
+            // the bytes it moved. Only a database that is down or busy for
+            // every message stops the folder, so the pass that reads the
+            // message again finishes it.
+            if (self::isTransientDatabaseFailure($e)) {
+                throw $e;
+            }
+            $this->journalAttachmentStoreFailed($messageId, $mailboxId, $e);
+
             return null;
         } finally {
             if (is_file($temporary)) {

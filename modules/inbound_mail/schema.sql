@@ -267,6 +267,16 @@ CREATE TABLE IF NOT EXISTS inbound_messages (
     -- « Réanalyser » clears both.
     stored_analysis_not_before DATETIME NULL,
     stored_analysis_deferrals TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    -- Its attachments are still to be written (issue #1466). Set when the
+    -- message row is created and cleared once every attachment is stored
+    -- or recorded as omitted. A pass that stops in between (time or
+    -- memory limit, a database error) used to leave the message for good
+    -- without its files and without a word: the next pass found it by
+    -- Message-ID and took it for complete. While the flag is set, the pass
+    -- that reads the message again resumes the attachments not yet
+    -- recorded. 0 by default, so every row from before the column reads as
+    -- complete, which it was as far as anybody can tell.
+    attachments_pending TINYINT(1) NOT NULL DEFAULT 0,
 
     -- A message exists **once per mailbox**, whatever UID it now carries
     -- after a renumbering and however many objects it ends up associated

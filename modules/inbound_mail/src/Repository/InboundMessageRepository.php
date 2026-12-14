@@ -111,7 +111,8 @@ class InboundMessageRepository
         ?string $rawHeaders = null,
         MessageDirection $direction = MessageDirection::RECEIVED,
         bool $senderVerified = false,
-        ?\DateTimeImmutable $receivedAt = null
+        ?\DateTimeImmutable $receivedAt = null,
+        bool $attachmentsPending = false
     ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO inbound_messages
@@ -119,8 +120,9 @@ class InboundMessageRepository
                  message_id_blind_index, in_reply_to_blind_index, from_email_blind_index,
                  subject_encrypted, from_email_encrypted, from_name_encrypted, message_id_encrypted,
                  in_reply_to_encrypted, to_emails_encrypted, body_text_encrypted, body_html_encrypted,
-                 raw_headers_encrypted, sent_at, received_at, is_bulk, direction, sender_verified)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                 raw_headers_encrypted, sent_at, received_at, is_bulk, direction, sender_verified,
+                 attachments_pending)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $mailboxId,
@@ -150,9 +152,44 @@ class InboundMessageRepository
             $isBulk ? 1 : 0,
             $direction->value,
             $senderVerified ? 1 : 0,
+            $attachmentsPending ? 1 : 0,
         ]);
 
         return (int) $this->pdo->lastInsertId();
+    }
+
+    /**
+     * Whether this message's attachments are still to be written (issue
+     * #1466) — see `attachments_pending` in schema.sql.
+     */
+    public function attachmentsPending(int $messageId): bool
+    {
+        $stmt = $this->pdo->prepare('SELECT attachments_pending FROM inbound_messages WHERE id = ?');
+        $stmt->execute([$messageId]);
+
+        return (int) $stmt->fetchColumn() === 1;
+    }
+
+    /** Every attachment of this message is now stored or recorded as omitted (issue #1466). */
+    public function markAttachmentsStored(int $messageId): void
+    {
+        $this->pdo->prepare('UPDATE inbound_messages SET attachments_pending = 0 WHERE id = ?')
+            ->execute([$messageId]);
+    }
+
+    /**
+     * The content hash of every attachment already recorded for this
+     * message, stored or omitted, once per row — what a resumed pass must
+     * not record a second time (issue #1466).
+     *
+     * @return list<string>
+     */
+    public function recordedAttachmentHashes(int $messageId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT content_hash FROM inbound_message_attachments WHERE message_id = ?');
+        $stmt->execute([$messageId]);
+
+        return array_map('strval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
     }
 
     // ── Associations ────────────────────────────────────────────────────

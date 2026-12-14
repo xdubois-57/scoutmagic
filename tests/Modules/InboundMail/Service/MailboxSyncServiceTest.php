@@ -94,8 +94,11 @@ class MailboxSyncServiceTest extends TestCase
         );
     }
 
-    private function createSyncService(?PhotoNormalizer $normalizer = null, ?JournalService $journal = null): MailboxSyncService
-    {
+    private function createSyncService(
+        ?PhotoNormalizer $normalizer = null,
+        ?JournalService $journal = null,
+        ?UploadHandler $uploadHandler = null
+    ): MailboxSyncService {
         $factory = new MailboxClientFactory();
         $factory->register(ProviderType::FAKE, $this->client);
 
@@ -108,7 +111,7 @@ class MailboxSyncServiceTest extends TestCase
             new MailboxErrorFormatter(),
             $factory,
             new AnalysisResultApplier($this->messageRepository),
-            new UploadHandler(new FileRepository($this->pdo), $this->storagePath),
+            $uploadHandler ?? new UploadHandler(new FileRepository($this->pdo), $this->storagePath),
             photoNormalizer: $normalizer,
             journal: $journal
         );
@@ -503,7 +506,8 @@ class MailboxSyncServiceTest extends TestCase
                 ?string $rawHeaders = null,
                 MessageDirection $direction = MessageDirection::RECEIVED,
                 bool $senderVerified = false,
-                ?\DateTimeImmutable $receivedAt = null
+                ?\DateTimeImmutable $receivedAt = null,
+                bool $attachmentsPending = false
             ): int {
                 if ($messageId === 'refuse@example.be') {
                     throw new \PDOException(
@@ -514,7 +518,7 @@ class MailboxSyncServiceTest extends TestCase
                 return parent::create(
                     $mailboxId, $folder, $uidValidity, $imapUid, $messageId, $inReplyTo, $subject, $fromEmail,
                     $fromName, $bodyText, $bodyHtml, $sentAt, $toEmails, $isBulk, $rawHeaders, $direction,
-                    $senderVerified, $receivedAt
+                    $senderVerified, $receivedAt, $attachmentsPending
                 );
             }
         };
@@ -588,7 +592,8 @@ class MailboxSyncServiceTest extends TestCase
                 ?string $rawHeaders = null,
                 MessageDirection $direction = MessageDirection::RECEIVED,
                 bool $senderVerified = false,
-                ?\DateTimeImmutable $receivedAt = null
+                ?\DateTimeImmutable $receivedAt = null,
+                bool $attachmentsPending = false
             ): int {
                 if ($this->busy) {
                     $e = new \PDOException('SQLSTATE[' . $this->errorInfo[0] . ']: ' . $this->errorInfo[2]);
@@ -599,7 +604,7 @@ class MailboxSyncServiceTest extends TestCase
                 return parent::create(
                     $mailboxId, $folder, $uidValidity, $imapUid, $messageId, $inReplyTo, $subject, $fromEmail,
                     $fromName, $bodyText, $bodyHtml, $sentAt, $toEmails, $isBulk, $rawHeaders, $direction,
-                    $senderVerified, $receivedAt
+                    $senderVerified, $receivedAt, $attachmentsPending
                 );
             }
         };
@@ -1134,6 +1139,244 @@ class MailboxSyncServiceTest extends TestCase
     private static function pdfBytes(): string
     {
         return "%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n";
+    }
+
+    /**
+     * A pass stopped between a message and its attachments (issue #1466):
+     * the database went away on the second file, so the folder stopped
+     * with its cursor unsaved. The next pass finds the message by its
+     * Message-ID, sees its attachments unfinished, and writes the one that
+     * is missing — not the one already there a second time.
+     */
+    public function testAPassStoppedBetweenAMessageAndItsAttachmentsIsFinishedByTheNext(): void
+    {
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        $this->registry->register($this->claimEverything());
+        $this->addMessageWithAttachments(10, 'coupe@example.be', 2);
+        $this->service = $this->createSyncService(
+            journal: $journal,
+            uploadHandler: $this->uploadHandlerFailingOnCall(2, self::serverGoneAway())
+        );
+
+        $this->assertTrue($this->sync()->isFailure(), 'a database gone away stops the folder');
+        $id = (int) $this->messageRepository->findIdByMessageId($this->mailboxId, 'coupe@example.be');
+        $this->assertTrue($this->messageRepository->attachmentsPending($id));
+        $this->assertSame(1, $this->attachmentRows($id));
+
+        $this->service = $this->createSyncService(journal: $journal);
+        $this->sync();
+
+        $this->assertFalse($this->messageRepository->attachmentsPending($id));
+        $this->assertSame(1, $this->countMessages());
+        $this->assertSame(2, $this->attachmentRows($id));
+        $this->assertSame(2, (int) $this->pdo->query('SELECT COUNT(*) FROM files')->fetchColumn());
+        $this->assertSame(
+            [['message_id' => $id, 'mailbox_id' => $this->mailboxId, 'stored' => 1, 'omitted' => 0]],
+            $this->journalContexts('inbound_attachments_resumed')
+        );
+    }
+
+    /** A message whose attachments were all written is complete, and a re-read resumes nothing. */
+    public function testAMessageWhoseAttachmentsAreAllWrittenIsNotResumed(): void
+    {
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        $this->registry->register($this->claimEverything());
+        $this->service = $this->createSyncService(journal: $journal);
+        $this->addMessageWithAttachment(10, 'entier@example.be', self::pdfBytes(), 'contrat.pdf');
+        $this->sync();
+        $id = (int) $this->messageRepository->findIdByMessageId($this->mailboxId, 'entier@example.be');
+
+        $this->addMessageWithAttachment(11, 'entier@example.be', self::pdfBytes(), 'contrat.pdf');
+        $this->sync();
+
+        $this->assertFalse($this->messageRepository->attachmentsPending($id));
+        $this->assertSame(1, $this->attachmentRows($id));
+        $this->assertSame([], $this->journalContexts('inbound_attachments_resumed'));
+    }
+
+    /**
+     * Any failure writing an attachment is an omission the message shows
+     * (issue #1466) — here the `files` row the database refuses — with a
+     * journal line that names no file, and no bytes left in storage/.
+     */
+    public function testAnAttachmentThatCannotBeWrittenIsRecordedAsOmittedAndLeavesNoFile(): void
+    {
+        $files = new class ($this->pdo) extends FileRepository {
+            public function create(
+                string $relativePath,
+                string $originalName,
+                string $mimeType,
+                int $sizeBytes,
+                string $roleMin,
+                ?string $moduleId,
+                ?int $createdBy,
+                bool $encrypted = false,
+                ?int $ownerMemberId = null,
+                ?string $ownerType = null,
+                ?int $ownerId = null
+            ): int {
+                $e = new \PDOException('SQLSTATE[22001]: Data too long for column original_name of facture.pdf');
+                $e->errorInfo = ['22001', 1406, 'Data too long for column original_name'];
+                throw $e;
+            }
+        };
+        $this->registry->register($this->claimEverything());
+        $this->service = $this->createSyncService(
+            journal: new JournalService(new JournalRepository($this->pdo)),
+            uploadHandler: new UploadHandler($files, $this->storagePath)
+        );
+        $this->addMessageWithAttachment(10, 'refus@example.be', self::pdfBytes(), 'facture.pdf');
+
+        $this->assertFalse($this->sync()->isFailure());
+
+        $id = (int) $this->messageRepository->findIdByMessageId($this->mailboxId, 'refus@example.be');
+        $this->assertSame(
+            [AttachmentOmission::STORAGE_ERROR->value],
+            $this->pdo->query("SELECT omission_reason FROM inbound_message_attachments WHERE message_id = {$id}")
+                ->fetchAll(\PDO::FETCH_COLUMN)
+        );
+        $this->assertFalse($this->messageRepository->attachmentsPending($id));
+        $this->assertSame([], $this->storedFiles());
+        $contexts = $this->journalContexts('inbound_attachment_store_failed');
+        $this->assertSame(
+            [['message_id' => $id, 'mailbox_id' => $this->mailboxId, 'error_class' => \PDOException::class]],
+            $contexts
+        );
+        $this->assertStringNotContainsString('facture', (string) $this->pdo->query(
+            "SELECT description FROM event_log WHERE event_type = 'inbound_attachment_store_failed'"
+        )->fetchColumn());
+    }
+
+    /**
+     * A name of 300 characters is stored, cut to what `files.original_name`
+     * holds (issue #1466). The class runs again on MariaDB/MySQL
+     * (`MailboxSyncServiceOnMysqlTest`), whose VARCHAR(255) refused it.
+     */
+    public function testAnAttachmentWithAVeryLongNameIsStoredUnderABoundedName(): void
+    {
+        $this->registry->register($this->claimEverything());
+        $this->addMessageWithAttachment(10, 'long@example.be', self::pdfBytes(), str_repeat('a', 296) . '.pdf');
+
+        $this->sync();
+
+        $name = (string) $this->pdo->query('SELECT original_name FROM files')->fetchColumn();
+        $this->assertSame(UploadHandler::MAX_ORIGINAL_NAME, strlen($name));
+        $this->assertStringEndsWith('.pdf', $name);
+        $id = (int) $this->messageRepository->findIdByMessageId($this->mailboxId, 'long@example.be');
+        $this->assertSame(
+            [null],
+            $this->pdo->query("SELECT omission_reason FROM inbound_message_attachments WHERE message_id = {$id}")
+                ->fetchAll(\PDO::FETCH_COLUMN)
+        );
+    }
+
+    /**
+     * Messages without a Message-ID (issue #1466): all used to be stored
+     * under the same empty one, so the box's unique key kept the first and
+     * refused every later one. Each is kept now, and the same one read
+     * again is still found rather than stored twice.
+     */
+    public function testMessagesWithoutAMessageIdAreEachKeptAndFoundAgain(): void
+    {
+        $this->registry->register($this->claimEverything());
+        foreach ([10 => 'Premier', 11 => 'Second', 12 => 'Premier'] as $uid => $subject) {
+            $this->client->addRawMessage('INBOX', $uid, InboundMailTestHelper::rawMessage([
+                'From' => 'Jeanne Martin <jeanne@example.be>',
+                'Subject' => $subject,
+                'Date' => 'Mon, 12 Jul 2027 09:30:00 +0200',
+                'Content-Type' => 'text/plain; charset=UTF-8',
+            ], 'Sans identifiant.'));
+        }
+
+        $this->assertFalse($this->sync()->isFailure());
+
+        $this->assertSame(2, $this->countMessages(), 'two messages, the first one read twice');
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'inbound_message_store_failed'"
+        )->fetchColumn());
+        $this->assertSame(12, $this->mailboxRepository->findCursor($this->mailboxId, 'INBOX')->lastUid);
+    }
+
+    /** An UploadHandler that throws $failure on its $call-th file, and stores every other. */
+    private function uploadHandlerFailingOnCall(int $call, \Throwable $failure): UploadHandler
+    {
+        return new class (new FileRepository($this->pdo), $this->storagePath, $call, $failure) extends UploadHandler {
+            private int $calls = 0;
+
+            public function __construct(
+                FileRepository $files,
+                string $storagePath,
+                private readonly int $failOn,
+                private readonly \Throwable $failure
+            ) {
+                parent::__construct($files, $storagePath);
+            }
+
+            public function handle(
+                array $uploadedFile,
+                string $subDirectory,
+                array $allowedMimes,
+                int $maxSizeBytes,
+                string $roleMin,
+                ?string $moduleId = null,
+                ?int $createdBy = null,
+                ?string $ownerType = null,
+                ?int $ownerId = null,
+                bool $reencodeImages = true
+            ): int {
+                if (++$this->calls === $this->failOn) {
+                    throw $this->failure;
+                }
+
+                return parent::handle(
+                    $uploadedFile, $subDirectory, $allowedMimes, $maxSizeBytes, $roleMin,
+                    $moduleId, $createdBy, $ownerType, $ownerId, $reencodeImages
+                );
+            }
+        };
+    }
+
+    private static function serverGoneAway(): \PDOException
+    {
+        $e = new \PDOException('SQLSTATE[HY000]: General error: 2006 MySQL server has gone away');
+        $e->errorInfo = ['HY000', 2006, 'MySQL server has gone away'];
+
+        return $e;
+    }
+
+    private function attachmentRows(int $messageId): int
+    {
+        return (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM inbound_message_attachments WHERE message_id = {$messageId}"
+        )->fetchColumn();
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function journalContexts(string $type): array
+    {
+        $stmt = $this->pdo->prepare('SELECT context FROM event_log WHERE event_type = ? ORDER BY id');
+        $stmt->execute([$type]);
+
+        return array_map(
+            static fn (string $json): array => (array) json_decode($json, true),
+            $stmt->fetchAll(\PDO::FETCH_COLUMN)
+        );
+    }
+
+    /** @return list<string> every file left under storage/ */
+    private function storedFiles(): array
+    {
+        if (!is_dir($this->storagePath)) {
+            return [];
+        }
+        $found = [];
+        foreach (new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($this->storagePath, \FilesystemIterator::SKIP_DOTS)
+        ) as $entry) {
+            $found[] = $entry->getPathname();
+        }
+
+        return $found;
     }
 
     public function testAnAcceptedAttachmentBecomesAStoredFile(): void
