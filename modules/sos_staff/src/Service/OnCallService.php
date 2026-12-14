@@ -76,6 +76,19 @@ class OnCallService
     }
 
     /**
+     * The version of a month's planning as it is stored now (issue #1520).
+     */
+    public function monthVersion(int $year, int $month): string
+    {
+        $firstOfMonth = DateInput::firstOfMonth($year, $month);
+
+        return self::versionOf($this->repository->findForRange(
+            $firstOfMonth->format('Y-m-d'),
+            $firstOfMonth->modify('last day of this month')->format('Y-m-d')
+        ));
+    }
+
+    /**
      * The version of a month's planning (issue #1520): a digest of what is
      * stored, in an order that does not depend on how it was read. The page
      * sends back the version it was drawn from, and a save is refused once

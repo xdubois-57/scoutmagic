@@ -1087,6 +1087,38 @@ class SosAdminControllerTest extends TestCase
     }
 
     /**
+     * A month reaching back more than a year loses its oldest days to the
+     * cleanup that follows the save: the version answered is the one of what
+     * is left, so the page's next save goes through.
+     */
+    public function testAMonthPartlyPastTheRetentionAnswersWithTheVersionOfWhatIsLeft(): void
+    {
+        $akela = $this->createStaffduMember('Akela', '+32470000001');
+        $cutoff = new \DateTimeImmutable('-1 year');
+        $expired = $cutoff->modify('-1 day');
+        $year = (int) $expired->format('Y');
+        $month = (int) $expired->format('n');
+
+        $first = json_decode($this->controller->saveOnCall($this->jsonRequest([
+            'year' => $year,
+            'month' => $month,
+            'cells' => [['member_id' => $akela, 'date' => $expired->format('Y-m-d'), 'state' => OnCallAssignment::STATE_ONCALL]],
+            '_csrf_token' => $this->csrfToken(),
+        ]), [])->getBody(), true);
+        self::assertSame([], $this->onCallRepository->findForDate($expired->format('Y-m-d')));
+        self::assertSame($this->monthVersion($year, $month), $first['version']);
+
+        $second = $this->controller->saveOnCall($this->jsonRequest([
+            'year' => $year,
+            'month' => $month,
+            'version' => $first['version'],
+            'cells' => [],
+            '_csrf_token' => $this->csrfToken(),
+        ]), []);
+        self::assertSame(200, $second->getStatusCode());
+    }
+
+    /**
      * The journal says, for each day a save changed, who was on call before
      * and after — member ids only, never a name or a number.
      */

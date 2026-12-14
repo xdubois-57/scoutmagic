@@ -883,7 +883,12 @@ class SosAdminController extends AbstractController
             return $this->json(['success' => false, 'stale' => true, 'error' => $e->getMessage()], 409);
         }
 
-        $this->onCallService->cleanupOlderThanOneYear();
+        // A month that reaches back more than a year loses its oldest days
+        // right here, so the version answered is the one of what remains —
+        // the saved one would refuse the page's next save (issue #1520).
+        $savedVersion = $this->onCallService->cleanupOlderThanOneYear() > 0
+            ? $this->onCallService->monthVersion($year, $month)
+            : $result['version'];
 
         // Whatever the save changed, the line is put where the planning now
         // says it should be at this moment — read from the operator first
@@ -908,7 +913,7 @@ class SosAdminController extends AbstractController
 
         return $this->json([
             'success' => true,
-            'version' => $result['version'],
+            'version' => $savedVersion,
             'transitions' => count($result['transitions']),
             'message' => $this->destinationMessage($reconciled, $effectiveYear->id),
             'line_ok' => in_array(
