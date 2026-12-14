@@ -78,7 +78,8 @@ comments="$(gh api --paginate "${repo}/issues/${number}/comments" --jq '.[] | @j
 
 # The last person who edited the body, the bot's own rewrites aside (the
 # sanitizing workflow edits as github-actions[bot], and would otherwise hide
-# whoever edited before it). Only GraphQL names an editor. The editor must
+# whoever edited before it). Only GraphQL names an editor, and the latest one
+# is found by sorting on `createdAt`, never by the order the nodes come in. The editor must
 # describe the body that is printed, not a later one: the body is read, then
 # the editors, then the body again, and the three must agree — otherwise
 # (somebody edited in between) again, up to three times, and when it never
@@ -90,9 +91,9 @@ title_editor="?"
 for _ in 1 2 3; do
   issue="$(gh api "${repo}/issues/${number}")"
   editor="$(gh api graphql \
-    -f query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){userContentEdits(first:100){nodes{editor{login}}} timelineItems(last:100,itemTypes:[RENAMED_TITLE_EVENT]){nodes{... on RenamedTitleEvent{actor{login}}}}}}}' \
+    -f query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){userContentEdits(first:100){nodes{createdAt editor{login}}} timelineItems(last:100,itemTypes:[RENAMED_TITLE_EVENT]){nodes{... on RenamedTitleEvent{createdAt actor{login}}}}}}}' \
     -f owner="${owner}" -f name="${GITHUB_REPOSITORY#*/}" -F number="${number}" \
-    --jq '([.data.repository.issue.userContentEdits.nodes[] | .editor.login // "unknown"] | map(select(. != "github-actions[bot]")) | .[0] // "") + "|" + ([(.data.repository.issue.timelineItems.nodes // [])[] | .actor.login // "unknown"] | map(select(. != "github-actions[bot]")) | last // "")' \
+    --jq '([.data.repository.issue.userContentEdits.nodes | sort_by(.createdAt) | reverse | .[] | .editor.login // "unknown"] | map(select(. != "github-actions[bot]")) | .[0] // "") + "|" + ([(.data.repository.issue.timelineItems.nodes // []) | sort_by(.createdAt) | reverse | .[] | .actor.login // "unknown"] | map(select(. != "github-actions[bot]")) | .[0] // "")' \
     2>/dev/null)" || break
   again="$(gh api "${repo}/issues/${number}")"
   if [[ "$(jq -c '[.body, .title]' <<<"${issue}")" == "$(jq -c '[.body, .title]' <<<"${again}")" ]]; then

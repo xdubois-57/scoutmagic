@@ -48,14 +48,16 @@ fixture() { # fixture <api path> <json>
   printf '%s' "$2" >"${tmp}/fixtures/${1//\//_}.json"
 }
 # The default: nobody ever edited the body. editors <login…> lists the editors
-# of the body, the latest first, as GraphQL names them.
+# of the body, the latest first; renamed <login…> lists who renamed the title,
+# the oldest first. Each login may carry its own date, `login@2026-01-05`,
+# which then wins over the position: the reader sorts on `createdAt` and never
+# relies on the order GraphQL returns the nodes in (Claude review, issue #1583).
 editors() {
-  jq -n '{data:{repository:{issue:{userContentEdits:{nodes:[$ARGS.positional[] | {editor:{login:.}}]}}}}}' --args "$@" \
+  jq -n '{data:{repository:{issue:{userContentEdits:{nodes:[$ARGS.positional | to_entries[] | (.value | split("@")) as $p | {editor:{login:$p[0]}, createdAt:($p[1] // ("2026-02-" + ((30 - .key) | tostring | if length < 2 then "0" + . else . end)) + "T00:00:00Z")}]}}}}}' --args "$@" \
     >"${tmp}/fixtures/graphql.json"
 }
-# renamed <login…> lists who renamed the title, the oldest first, as GraphQL names them.
 renamed() {
-  jq '.data.repository.issue.timelineItems = {nodes:[$ARGS.positional[] | {actor:{login:.}}]}' "${tmp}/fixtures/graphql.json" --args "$@" \
+  jq '.data.repository.issue.timelineItems = {nodes:[$ARGS.positional | to_entries[] | (.value | split("@")) as $p | {actor:{login:$p[0]}, createdAt:($p[1] // ("2026-01-" + ((1 + .key) | tostring | if length < 2 then "0" + . else . end)) + "T00:00:00Z")}]}' "${tmp}/fixtures/graphql.json" --args "$@" \
     >"${tmp}/fixtures/graphql.new" && mv "${tmp}/fixtures/graphql.new" "${tmp}/fixtures/graphql.json"
 }
 reset() { rm -rf "${tmp}/fixtures"; mkdir -p "${tmp}/fixtures"; editors; }
@@ -205,6 +207,18 @@ out="$(cat "${tmp}/out")"
 [[ "${out}" == *"Le texte du ticket."* ]] && [[ "${out%%${warning}*}" != *"Le texte du ticket."* ]] \
   || fail "the warning must head the body: ${out}"
 
+# The order of the nodes is never trusted: the latest edit decides, whichever
+# way GraphQL lists them (the maintainer first, the third party later, in
+# both orders).
+[[ "$(body_case 21 xdubois-57@2026-01-01T00:00:00Z intrus@2026-01-02T00:00:00Z)" == 0 ]]
+[[ "$(cat "${tmp}/out")" == *"${warning}"* ]] || fail "a later third-party edit must warn, oldest listed first"
+[[ "$(body_case 22 intrus@2026-01-02T00:00:00Z xdubois-57@2026-01-01T00:00:00Z)" == 0 ]]
+[[ "$(cat "${tmp}/out")" == *"${warning}"* ]] || fail "a later third-party edit must warn, latest listed first"
+[[ "$(body_case 23 intrus@2026-01-01T00:00:00Z xdubois-57@2026-01-02T00:00:00Z)" == 0 ]]
+[[ "$(cat "${tmp}/out")" != *"${warning}"* ]] || fail "a later maintainer edit is a reviewed body, oldest listed first"
+[[ "$(body_case 24 xdubois-57@2026-01-02T00:00:00Z intrus@2026-01-01T00:00:00Z)" == 0 ]]
+[[ "$(cat "${tmp}/out")" != *"${warning}"* ]] || fail "a later maintainer edit is a reviewed body, latest listed first"
+
 # The title: renamed last by the maintainer, by the bot, or never — no warning.
 # Renamed by somebody else after the maintainer — printed, with a warning on
 # both streams (CodeRabbit, issue #1583: the author can rename after Ready).
@@ -229,6 +243,8 @@ out="$(cat "${tmp}/out")"
 [[ "$(cat "${tmp}/err")" == *"${title_warn}: intrus"* ]] || fail "the title warning must reach stderr: $(cat "${tmp}/err")"
 [[ "$(title_case 33 intrus xdubois-57)" == 0 ]]
 [[ "$(cat "${tmp}/out")" != *"${title_warn}"* ]] || fail "a maintainer's rename after a third party's is a reviewed title"
+[[ "$(title_case 35 intrus@2026-01-02T00:00:00Z xdubois-57@2026-01-01T00:00:00Z)" == 0 ]]
+[[ "$(cat "${tmp}/out")" == *"${title_warn}"* ]] || fail "a later third-party rename must warn whatever the order of the nodes"
 
 # A lookup that fails says so for the title too, never a clean title.
 reset
