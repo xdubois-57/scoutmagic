@@ -499,6 +499,16 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         my $more  = qr/(?:\r?\n(?![ \t]*\r?$)$line)*/m;
         s/^($cont)\[\^[^\]\r\n]+\]:$line$more(?:(?:\r?\n[ \t]*)*\r?\n(?:[ ]{4}|\t)$line$more)*/$1$m/gm;
         s/^($cont)$label:[ \t]*(?:\r?\n)?[ \t]*(?:$dest)(?:(?:[ \t]+|[ \t]*\r?\n[ \t]*)(?:$title))?[ \t]*(?=\r?$)/$1$m/gm;
+        # Last, so a link reference definition with an address in angle
+        # brackets (`[x]: <a b c>`) is read as one first. A tag GitHub does
+        # not render is removed by its sanitizer, whatever it
+        # carries: its attributes show nowhere, so none survives. The name is
+        # letters, digits and hyphens followed by a space, a slash or the
+        # end of the tag: `<https://…>` and `<me@example.org>` are autolinks.
+        s{<(?!(?:$known)(?=[\s\/>]))([A-Za-z][A-Za-z0-9-]*)(?=[\s\/>])($attrs)>}{
+            my ($all, $tag, $text) = ($&, $1, $2);
+            $attributes_of->($text) ? $m . "<$tag>" : $all
+        }gie;
     }
     last if $_ eq $was_pass;
   }

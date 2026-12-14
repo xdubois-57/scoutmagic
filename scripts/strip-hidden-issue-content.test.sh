@@ -491,6 +491,13 @@ expect '<span title="survol"><img src="/a.png"></span>' '<span title="survol"><i
 expect '<span title="survol">texte<sometag></span>' '<span title="survol">texte<sometag></span>'
 expect "${M}" '[<sometag>](https://example.org/secret-instruction)'
 expect '[<https://example.org>](https://example.org/lien)' '[<https://example.org>](https://example.org/lien)'
+# An unlisted tag carries no attribute either (Claude review on #1825): GitHub
+# removes the tag whatever it holds. An autolink and a bare tag stay.
+expect "${M}<foo>texte</foo>" '<foo data-x="instruction cachée">texte</foo>'
+expect "${M}<T>" '<T extends instruction cachée>'
+expect '<foo>texte</foo>' '<foo>texte</foo>'
+expect '<https://example.org/a> <me@example.org>' '<https://example.org/a> <me@example.org>'
+expect 'Array<string>' 'Array<string>'
 # What an earlier pass already replaced by the marker shows nothing either
 # (Claude review on #1825): the element it sat in is still empty.
 expect "${M}" '<span title="secret"><!-- c --></span>'
@@ -533,6 +540,8 @@ timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${slow}" >/d
 # Formulas: a macro swallows its argument, a negative space pushes text out.
 expect '$\x#1{}\x{texte}$' '$\def\x#1{}\x{texte}$'
 expect '${\x}[1]{}\x{texte}$' '$\newcommand{\x}[1]{}\x{texte}$'
+expect '$\x\relax\x{texte}$' '$\futurelet\x\relax\x{texte}$'
+expect '${\x}{}{}\x{texte}$' '$\renewenvironment{\x}{}{}\x{texte}$'
 expect '$\x\relax\x{texte}$' '$\let\x\relax\x{texte}$'
 expect "${FORMULA}" '$\hspace{-9999em}texte$'
 expect "${FORMULA}" '$\hspace*{ -9999em }texte$'
