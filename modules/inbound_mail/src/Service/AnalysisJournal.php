@@ -138,8 +138,9 @@ class AnalysisJournal
      *
      * An hourly task that finds nothing to do says nothing: the interesting
      * fact is « il reste du courrier à analyser » or « rien n'a été
-     * reconnu », not « la tâche a tourné », which `scheduler_task_done`
-     * already records.
+     * reconnu », not « la tâche a tourné », which Configuration > Actions
+     * planifiées already shows and the journal no longer carries for a
+     * routine run (issue #1451).
      */
     public function storedPassDone(
         int $examined,

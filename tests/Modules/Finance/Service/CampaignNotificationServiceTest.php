@@ -250,7 +250,7 @@ class CampaignNotificationServiceTest extends TestCase
 
     /**
      * « Notifier les familles » leaves one line that names the campaign —
-     * core's per-account `notification_sent` lines do not — with the count
+     * core's per-send `notification_sent` line does not — with the count
      * of accounts and nobody's name (issue #1455).
      */
     public function testNotifyingTheFamiliesIsJournaledWithTheCampaignAndTheCount(): void

@@ -199,8 +199,8 @@ class FinanceJournal
 
     /**
      * « Notifier les familles », done: the campaign and how many accounts
-     * heard about it. The per-account `notification_sent` lines core writes
-     * carry no campaign; this one ties them to it.
+     * heard about it. The per-send `notification_sent` line core writes
+     * carries no campaign; this one ties it to it.
      */
     public function campaignFamiliesNotified(int $campaignId, int $accounts, ?int $actorUserAccountId): void
     {

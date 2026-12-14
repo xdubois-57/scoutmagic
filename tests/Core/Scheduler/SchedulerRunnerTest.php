@@ -462,7 +462,11 @@ class SchedulerRunnerTest extends TestCase
         $this->assertTrue($handler->called);
     }
 
-    public function testJournalEntriesAreCreatedOnCompletion(): void
+    /**
+     * A task someone asked for keeps its « terminée » line (issue #1451):
+     * that person comes to the journal to see it went through.
+     */
+    public function testARequestedTaskIsJournaledOnCompletion(): void
     {
         $handler = new class implements TaskHandlerInterface {
             public function handle(array $payload, TaskContext $context): void
@@ -474,14 +478,64 @@ class SchedulerRunnerTest extends TestCase
         $this->runner->registerHandler('core', 'logged_task', $handler);
 
         $pastTime = (new \DateTimeImmutable('-1 minute'))->format('Y-m-d H:i:s');
-        $this->repo->create('core', 'logged_task', $pastTime, null, null);
+        $this->repo->create('core', 'logged_task', $pastTime, null, null, 42);
 
         $this->runner->processOverdue();
 
         $journalRepo = new JournalRepository($this->pdo);
         $entries = $journalRepo->search();
-        $this->assertGreaterThan(0, count($entries));
+        $this->assertCount(1, $entries);
         $this->assertSame('scheduler_task_done', $entries[0]['event_type']);
+        $this->assertSame('info', $entries[0]['level']);
+    }
+
+    /**
+     * A pass of ten recurring runs that all succeed writes nothing (issue
+     * #1451). One line per run made an idle installation's journal some
+     * 700 « tâche planifiée terminée » a day; the finished rows are on
+     * Configuration > Actions planifiées.
+     */
+    public function testAPassOfTenRoutineSuccessesWritesNoJournalLine(): void
+    {
+        $handler = new class implements TaskHandlerInterface {
+            public int $calls = 0;
+
+            public function handle(array $payload, TaskContext $context): void
+            {
+                $this->calls++;
+            }
+        };
+        $this->runner->registerHandler('core', 'routine_task', $handler);
+        for ($i = 0; $i < 10; $i++) {
+            $at = (new \DateTimeImmutable('-' . (10 - $i) . ' minutes'))->format('Y-m-d H:i:s');
+            $this->repo->create('core', 'routine_task', $at, null, 'chain-' . $i);
+        }
+
+        $processed = $this->runner->processOverdue();
+
+        $this->assertSame(10, $processed);
+        $this->assertSame(10, $handler->calls);
+        $this->assertSame(0, (int) $this->pdo->query('SELECT COUNT(*) FROM event_log')->fetchColumn());
+    }
+
+    /**
+     * Silence is for a routine SUCCESS only: a recurring run that fails is
+     * still an error line, whoever scheduled it.
+     */
+    public function testARoutineTaskThatFailsIsStillJournaled(): void
+    {
+        $this->runner->registerHandler('core', 'routine_failing', new class implements TaskHandlerInterface {
+            public function handle(array $payload, TaskContext $context): void
+            {
+                throw new \RuntimeException('remote down');
+            }
+        });
+        $this->repo->create('core', 'routine_failing', (new \DateTimeImmutable('-1 minute'))->format('Y-m-d H:i:s'), null, 'chain');
+
+        $this->runner->processOverdue();
+
+        $rows = $this->pdo->query('SELECT event_type, level FROM event_log')->fetchAll(\PDO::FETCH_ASSOC);
+        $this->assertSame([['event_type' => 'scheduler_task_failed', 'level' => 'error']], $rows);
     }
 
     /**
@@ -717,7 +771,7 @@ class SchedulerRunnerTest extends TestCase
             }
         };
         $runner->registerHandler('core', 'fine_task', $handler);
-        $first = $this->repo->create('core', 'fine_task', (new \DateTimeImmutable('-2 minutes'))->format('Y-m-d H:i:s'), null, null);
+        $first = $this->repo->create('core', 'fine_task', (new \DateTimeImmutable('-2 minutes'))->format('Y-m-d H:i:s'), null, null, 42);
         $second = $this->repo->create('core', 'fine_task', (new \DateTimeImmutable('-1 minute'))->format('Y-m-d H:i:s'), null, null);
         $logFile = (string) tempnam(sys_get_temp_dir(), 'scheduler-log');
         $log = ini_set('error_log', $logFile);

@@ -239,6 +239,28 @@ class NotificationService
     }
 
     /**
+     * One line per send, carrying how many ACCOUNTS it reached (issue
+     * #1451): a line per recipient turned an announcement to 150 accounts
+     * into 150 identical « Notification envoyée ». Accounts, not rows — a
+     * parent notified for three children is one account. The count only,
+     * never a name or an address; a send that reached nobody says nothing.
+     */
+    private function journalSent(string $typeId, int $accounts, ?int $actorUserAccountId): void
+    {
+        if ($accounts === 0) {
+            return;
+        }
+        $this->journalService->log(
+            'core',
+            'notification_sent',
+            'info',
+            sprintf('Notification envoyée à %d compte(s)', $accounts),
+            ['type_id' => $typeId, 'recipients' => $accounts],
+            $actorUserAccountId
+        );
+    }
+
+    /**
      * The spec-compliant multi-recipient send. Rejects an undeclared type
      * outright — same fail-safe spirit as a route with no role_min.
      *
@@ -326,105 +348,114 @@ class NotificationService
         $pushBuckets = [];
         /** @var int[] $emailIds */
         $emailIds = [];
+        /** @var array<int, true> $reached accounts that got a row, by id */
+        $reached = [];
 
-        foreach ($recipients as $recipient) {
-            $userAccountId = (int) $recipient['userAccountId'];
-            $memberId = isset($recipient['memberId'])
-                ? (int) $recipient['memberId']
-                : null;
+        // Journaled after the loop, as one line, but a recipient that
+        // throws half-way leaves the rows already written in place (no
+        // transaction): those are still journaled, the rest never was.
+        try {
+            foreach ($recipients as $recipient) {
+                $userAccountId = (int) $recipient['userAccountId'];
+                $memberId = isset($recipient['memberId'])
+                    ? (int) $recipient['memberId']
+                    : null;
 
-            // One role resolution per recipient, used twice: the role_min
-            // re-check below and, further down, whether a type declaring
-            // default_on_role_min counts this recipient as one of the
-            // audiences its "default_on" channels are on for.
-            // Fetched once, whatever this service was built with: whether
-            // the account is still active, whether it has an address for a
-            // type that must leave the site, and the role resolution below
-            // all read it.
-            $account = $this->findAccountSafely($userAccountId);
-            // A deactivated account (issue #1537) cannot pass the login
-            // gate, and gets nothing: no row, no push, no e-mail. The
-            // super-admin shortcut of RoleResolver does not read is_active,
-            // so the role check below would have let one through.
-            if ($account !== null && !$account->isActive) {
-                continue;
-            }
-            $role = $this->resolveRole($userAccountId, $authorizationYears, $account);
-            if (!$this->isRoleAllowed($role, $type->roleMin)) {
-                continue;
-            }
-
-            // Unknown role — the documented degradation for a service
-            // built without RoleResolver/ScoutYearService. It already
-            // means "skip the role_min check" rather than "reject
-            // everybody", so per-role defaults follow the same reading and
-            // apply as declared.
-            $defaultsOn = $role === null || $type->defaultsOnForRole($role);
-            $isActor = $actorUserAccountId !== null && $userAccountId === $actorUserAccountId;
-
-            // A type that must leave the site (issue #1579) writes its
-            // centre row only when « Site » is on; with it off, the row
-            // still exists to carry the push and the e-mail, hidden from
-            // the centre — and when neither can actually arrive (no
-            // device, no address), nothing is written: a hidden row with
-            // nothing to carry would be an alert that pretends it left.
-            // Every other type keeps point 2 above exactly as it was.
-            $preference = null;
-            $preferenceLoaded = false;
-            $shownInCentre = true;
-            if ($type->mustLeaveSite) {
-                $preference = $this->preferenceRepository->find($userAccountId, $type->id);
-                $preferenceLoaded = true;
-                $shownInCentre = $this->resolveChannel($type, 'in_app', $preference, $defaultsOn);
-                $leaves = !$isActor
-                    && $this->outboundPathOpen($type, $account, $preference, $defaultsOn, $withDevice);
-                if (!$shownInCentre && !$leaves) {
+                // One role resolution per recipient, used twice: the role_min
+                // re-check below and, further down, whether a type declaring
+                // default_on_role_min counts this recipient as one of the
+                // audiences its "default_on" channels are on for.
+                // Fetched once, whatever this service was built with: whether
+                // the account is still active, whether it has an address for a
+                // type that must leave the site, and the role resolution below
+                // all read it.
+                $account = $this->findAccountSafely($userAccountId);
+                // A deactivated account (issue #1537) cannot pass the login
+                // gate, and gets nothing: no row, no push, no e-mail. The
+                // super-admin shortcut of RoleResolver does not read is_active,
+                // so the role check below would have let one through.
+                if ($account !== null && !$account->isActive) {
                     continue;
                 }
+                $role = $this->resolveRole($userAccountId, $authorizationYears, $account);
+                if (!$this->isRoleAllowed($role, $type->roleMin)) {
+                    continue;
+                }
+
+                // Unknown role — the documented degradation for a service
+                // built without RoleResolver/ScoutYearService. It already
+                // means "skip the role_min check" rather than "reject
+                // everybody", so per-role defaults follow the same reading and
+                // apply as declared.
+                $defaultsOn = $role === null || $type->defaultsOnForRole($role);
+                $isActor = $actorUserAccountId !== null && $userAccountId === $actorUserAccountId;
+
+                // A type that must leave the site (issue #1579) writes its
+                // centre row only when « Site » is on; with it off, the row
+                // still exists to carry the push and the e-mail, hidden from
+                // the centre — and when neither can actually arrive (no
+                // device, no address), nothing is written: a hidden row with
+                // nothing to carry would be an alert that pretends it left.
+                // Every other type keeps point 2 above exactly as it was.
+                $preference = null;
+                $preferenceLoaded = false;
+                $shownInCentre = true;
+                if ($type->mustLeaveSite) {
+                    $preference = $this->preferenceRepository->find($userAccountId, $type->id);
+                    $preferenceLoaded = true;
+                    $shownInCentre = $this->resolveChannel($type, 'in_app', $preference, $defaultsOn);
+                    $leaves = !$isActor
+                        && $this->outboundPathOpen($type, $account, $preference, $defaultsOn, $withDevice);
+                    if (!$shownInCentre && !$leaves) {
+                        continue;
+                    }
+                }
+
+                $notificationId = $this->notificationRepository->create(
+                    $userAccountId,
+                    $memberId,
+                    $typeId,
+                    $title,
+                    $body,
+                    $url,
+                    $shownInCentre
+                );
+
+                $reached[$userAccountId] = true;
+
+                // The actor never gets a push or an email for their own
+                // action — the row above still exists, only the outbound
+                // copies are skipped.
+                if ($isActor) {
+                    continue;
+                }
+
+                // One lookup, both channels — see resolveChannel().
+                if (!$preferenceLoaded) {
+                    $preference = $this->preferenceRepository->find($userAccountId, $type->id);
+                }
+
+                if ($this->resolveChannel($type, 'push', $preference, $defaultsOn)) {
+                    $runAt = $this->resolvePushRunAt($userAccountId);
+                    $bucketKey = $runAt->format('YmdHi');
+                    $pushBuckets[$bucketKey]['runAt'] ??= $runAt;
+                    $pushBuckets[$bucketKey]['ids'][] = $notificationId;
+                }
+
+                if ($this->resolveChannel($type, 'email', $preference, $defaultsOn)) {
+                    $emailIds[] = $notificationId;
+                }
             }
-
-            $notificationId = $this->notificationRepository->create(
-                $userAccountId,
-                $memberId,
-                $typeId,
-                $title,
-                $body,
-                $url,
-                $shownInCentre
-            );
-
-            $this->journalService->log(
-                'core',
-                'notification_sent',
-                'info',
-                'Notification envoyée',
-                ['type_id' => $typeId],
-                $actorUserAccountId
-            );
-
-            // The actor never gets a push or an email for their own
-            // action — the row above still exists, only the outbound
-            // copies are skipped.
-            if ($isActor) {
-                continue;
+        } catch (\Throwable $e) {
+            try {
+                $this->journalSent($typeId, count($reached), $actorUserAccountId);
+            } catch (\Throwable) {
+                // The send's own failure is what the caller must see.
             }
-
-            // One lookup, both channels — see resolveChannel().
-            if (!$preferenceLoaded) {
-                $preference = $this->preferenceRepository->find($userAccountId, $type->id);
-            }
-
-            if ($this->resolveChannel($type, 'push', $preference, $defaultsOn)) {
-                $runAt = $this->resolvePushRunAt($userAccountId);
-                $bucketKey = $runAt->format('YmdHi');
-                $pushBuckets[$bucketKey]['runAt'] ??= $runAt;
-                $pushBuckets[$bucketKey]['ids'][] = $notificationId;
-            }
-
-            if ($this->resolveChannel($type, 'email', $preference, $defaultsOn)) {
-                $emailIds[] = $notificationId;
-            }
+            throw $e;
         }
+
+        $this->journalSent($typeId, count($reached), $actorUserAccountId);
 
         foreach ($pushBuckets as $bucket) {
             $delaySeconds = max(0, $bucket['runAt']->getTimestamp() - time());
