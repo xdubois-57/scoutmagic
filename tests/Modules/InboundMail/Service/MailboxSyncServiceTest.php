@@ -1297,6 +1297,33 @@ class MailboxSyncServiceTest extends TestCase
         $this->assertSame(12, $this->mailboxRepository->findCursor($this->mailboxId, 'INBOX')->lastUid);
     }
 
+    /**
+     * A message with neither a Message-ID nor a Date: its key must not move
+     * with the moment it is read, or a stopped pass is never finished and
+     * every re-read stores it again (#1466 review).
+     */
+    public function testAMessageWithoutMessageIdOrDateIsFinishedByTheNextPass(): void
+    {
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        $this->registry->register($this->claimEverything());
+        $this->addMessageWithAttachments(10, null, 2, dated: false);
+        $this->service = $this->createSyncService(
+            journal: $journal,
+            uploadHandler: $this->uploadHandlerFailingOnCall(2, self::serverGoneAway())
+        );
+        $this->assertTrue($this->sync()->isFailure());
+        $id = (int) $this->pdo->query('SELECT id FROM inbound_messages')->fetchColumn();
+        $this->assertTrue($this->messageRepository->attachmentsPending($id));
+
+        usleep(1_100_000); // a missing Date: reads as "now", to the second
+        $this->service = $this->createSyncService(journal: $journal);
+        $this->sync();
+
+        $this->assertSame(1, $this->countMessages());
+        $this->assertFalse($this->messageRepository->attachmentsPending($id));
+        $this->assertSame(2, $this->attachmentRows($id));
+    }
+
     /** An UploadHandler that throws $failure on its $call-th file, and stores every other. */
     private function uploadHandlerFailingOnCall(int $call, \Throwable $failure): UploadHandler
     {
@@ -2019,20 +2046,22 @@ class MailboxSyncServiceTest extends TestCase
         ], 'Bonjour'), $receivedAt);
     }
 
-    private function addMessageWithAttachments(int $uid, string $messageId, int $count): void
+    private function addMessageWithAttachments(int $uid, ?string $messageId, int $count, bool $dated = true): void
     {
-        $lines = [
-            'From: Jeanne Martin <jeanne@example.be>',
-            'Subject: Documents',
-            'Message-ID: <' . $messageId . '>',
-            'Date: Mon, 12 Jul 2027 09:30:00 +0200',
+        $lines = array_merge(
+            ['From: Jeanne Martin <jeanne@example.be>', 'Subject: Documents'],
+            $messageId === null ? [] : ['Message-ID: <' . $messageId . '>'],
+            $dated ? ['Date: Mon, 12 Jul 2027 09:30:00 +0200'] : []
+        );
+        array_push(
+            $lines,
             'Content-Type: multipart/mixed; boundary="frontier"',
             '',
             '--frontier',
             'Content-Type: text/plain',
             '',
-            'Voici les documents.',
-        ];
+            'Voici les documents.'
+        );
         for ($i = 1; $i <= $count; $i++) {
             array_push(
                 $lines,

@@ -968,11 +968,14 @@ class MailboxSyncService
      * first such message and refused every later one — each journalled as
      * `inbound_message_store_failed` and skipped — and a pass stopped
      * between such a message and its attachments could never find it
-     * again to finish them. Derived from the sender, the date, the subject
-     * and the content — never from the folder, the UID or the header
-     * block, whose `Received:` lines differ between the copy in the inbox
-     * and the one in « Envoyés »: the same message read again, after a
-     * UIDVALIDITY reset or from another folder, has the same key. `.invalid` (RFC 2606) can name no real host.
+     * again to finish them. Derived from the sender, the subject and the
+     * content — never from the folder, the UID or the header block, whose
+     * `Received:` lines differ between the copy in the inbox and the one in
+     * « Envoyés », and never from the date either: a missing or unreadable
+     * `Date:` is read as the moment of reading, so it would give the same
+     * message a new key on every pass. The same message read again, after a
+     * stopped pass, a UIDVALIDITY reset or from another folder, has the same
+     * key. `.invalid` (RFC 2606) can name no real host.
      */
     private static function storageMessageId(FetchedMessage $message): string
     {
@@ -987,7 +990,6 @@ class MailboxSyncService
 
         return '<no-message-id.' . hash('sha256', implode("\0", [
             $message->fromEmail,
-            $message->sentAt->format(\DateTimeInterface::ATOM),
             $message->subject,
             hash('sha256', $message->bodyText),
             hash('sha256', $message->bodyHtml),
