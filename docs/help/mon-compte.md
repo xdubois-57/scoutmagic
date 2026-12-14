@@ -57,15 +57,14 @@ De temps en temps, une petite fenêtre « Le saviez-vous ? » vous propose
 un sujet d'aide que vous n'avez encore jamais vu — pour vous faire
 découvrir ce que le site sait faire, sans que vous ayez rien demandé.
 « Pas avant une semaine » la met en pause, « Ne plus me proposer » vide
-ce qui reste à vous montrer. Si l'enregistrement échoue, un message
-propose « Réessayer » : la fenêtre ne se ferme qu'une fois votre choix
-enregistré, et ce choix vaut pour toutes les astuces.
+ce qui reste ; ce choix vaut pour toutes les astuces. S'il n'est pas
+enregistré, « Réessayer » apparaît et la fenêtre reste ouverte. Fermée à
+la main, elle revient une fois, puis un message signale l'échec.
 
-« Revoir les astuces » repart de zéro : les astuces vous seront
-reproposées, et la carte « Bien démarrer » revient sur l'accueil avec
-les étapes qu'il vous reste. Vos réglages restent inchangés. Le bouton
-apparaît si vous avez vu une astuce, masqué cette carte ou marqué une
-de ses étapes.
+« Revoir les astuces » repart de zéro : astuces reproposées, et carte
+« Bien démarrer » de retour sur l'accueil s'il vous reste une étape. Vos
+réglages restent inchangés. Le bouton apparaît si vous avez vu une
+astuce, masqué cette carte ou marqué une de ses étapes.
 
 ## Notifications et cookies
 
