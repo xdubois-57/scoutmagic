@@ -1086,13 +1086,15 @@ class MailboxSyncService
             $message->attachments
         );
 
-        return '<no-message-id.' . hash('sha256', implode("\0", [
+        $content = implode("\0", [
             $message->fromEmail,
             $message->subject,
             hash('sha256', $message->bodyText),
             hash('sha256', $message->bodyHtml),
             implode(',', $attachmentHashes),
-        ])) . '@scoutmagic.invalid>';
+        ]);
+
+        return '<no-message-id.' . hash('sha256', $content) . '@scoutmagic.invalid>';
     }
 
     /**
