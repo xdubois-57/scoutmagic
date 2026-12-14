@@ -194,10 +194,15 @@ class ModuleManifestTest extends TestCase
      * (#1765): the new tracking link says why, an attached document is
      * named after the booking and says what it holds, a payment is written
      * in the e-mail and its QR is on the tracking page.
+     *
+     * 1.58.0 files a message by the renter's address alone only on the box
+     * the unit reserved to rentals, and only inside the booking's window
+     * (#1523): on the unit's general box it takes a reply to the signed
+     * address, the thread or the reference the renter quotes.
      */
     public function testTheVersionIncludesPortableUnicodePdfs(): void
     {
-        $this->assertSame('1.57.0', $this->manifest->version);
+        $this->assertSame('1.58.0', $this->manifest->version);
     }
 
     /**
