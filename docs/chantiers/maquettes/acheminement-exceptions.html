@@ -199,14 +199,14 @@ function tableHtml(){
   var sorted=rules.slice().sort(function(a,b){return rank(a)-rank(b)||targetLabel(a).localeCompare(targetLabel(b),'fr')});
   var groups={0:'Domaines exacts',1:'Familles',2:'Proposé par les boîtes témoins'};
   var last=-1;
-  function editBtn(attr,label){return '<button type="button" class="icon-btn" '+attr+' aria-label="Modifier — '+esc(label)+'" title="Modifier"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12.15 1.15a1.5 1.5 0 0 1 2.12 0l.58.58a1.5 1.5 0 0 1 0 2.12L5.6 13.1l-3.3.85a.5.5 0 0 1-.61-.61l.85-3.3zM11.4 3.3 3.33 11.37l-.4 1.6 1.6-.4L12.6 4.5z"/></svg></button>'}
+  function editBtn(attr,label){return '<button type="button" class="icon-btn" '+attr+' aria-label="Modifier'+(label?' — '+esc(label):'')+'" title="Modifier"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12.15 1.15a1.5 1.5 0 0 1 2.12 0l.58.58a1.5 1.5 0 0 1 0 2.12L5.6 13.1l-3.3.85a.5.5 0 0 1-.61-.61l.85-3.3zM11.4 3.3 3.33 11.37l-.4 1.6 1.6-.4L12.6 4.5z"/></svg></button>'}
   sorted.forEach(function(r){
     var g=rank(r);
     if(g!==last){rows.push('<tr class="group"><th scope="rowgroup" colspan="5">'+groups[g]+'</th></tr>');cards.push('<h3 class="cardgroup">'+groups[g]+'</h3>');last=g}
-    var name=targetLabel(r);
-    var t='<span class="tname" '+(r.kind==='family'?'title="'+esc(families[r.target].aka)+'"':'')+'>'+esc(name)+'</span>';
+    var t=r.kind==='family'?'<span class="tname" title="'+esc(families[r.target].aka)+'">'+esc(families[r.target].label)+'</span>':'<span class="tname" data-name="'+r.id+'"></span>';
+    var name=r.kind==='family'?families[r.target].label:'domaine';
     var cells=LK.map(function(k){return cellText(r,k)});
-    var act=editBtn('data-edit="'+r.id+'"',name);
+    var act=editBtn('data-edit="'+r.id+'"',r.kind==='family'?name:'');
     rows.push('<tr><th scope="row">'+t+'</th>'+cells.map(function(x){return '<td class="'+x.cls+'">'+x.html+'</td>'}).join('')+'<td class="act">'+act+'</td></tr>');
     cards.push(cardHtml(t,cells,'',act,false));
   });
@@ -244,7 +244,7 @@ function defaultDialogHtml(){
 }
 function ruleDialogHtml(){
   var r=dialog.rule, isNew=dialog.isNew;
-  var h='<h2 id="dlg-title">'+(isNew?'Nouvelle exception':'Exception — '+esc(targetLabel(r)))+'</h2>'+(!isNew?'<p class="hint">'+(r.by?'Modifiée par '+esc(r.by)+' le '+r.at:esc(r.seed.label))+(r.kind==='family'?' · '+esc(families[r.target].aka):'')+'</p>':'');
+  var h='<h2 id="dlg-title">'+(isNew?'Nouvelle exception':'Exception — <span id="dlg-name"></span>')+'</h2>'+(!isNew?'<p class="hint">'+(r.by?'Modifiée par '+esc(r.by)+' le '+r.at:esc(r.seed.label))+(r.kind==='family'?' · '+esc(families[r.target].aka):'')+'</p>':'');
   if(isNew){
     h+='<fieldset><legend>Destinataires</legend>';
     h+='<label class="radio"><input type="radio" name="kind" value="family" '+(r.kind==='family'?'checked':'')+'><span>Une famille de messagerie<span class="hint" style="display:block">Ses domaines publics (ex. hotmail.com, live.be) et les domaines hébergés chez elle, reconnus automatiquement.</span></span></label>';
@@ -252,7 +252,7 @@ function ruleDialogHtml(){
     Object.keys(families).forEach(function(k){var used=familyRule(k);h+='<option value="'+k+'" '+(r.target===k?'selected':'')+(used&&used.by?' disabled':'')+'>'+families[k].label+' — '+families[k].aka+(used&&used.by?' (déjà configurée)':'')+'</option>'});
     h+='</select></div>';
     h+='<label class="radio"><input type="radio" name="kind" value="domain" '+(r.kind==='domain'?'checked':'')+'><span>Un domaine exact<span class="hint" style="display:block">La partie après « @ », par exemple <code>ecole-exemple.be</code>. Ni sous-domaines ni approximations.</span></span></label>';
-    h+='<div style="padding-left:24px"><label class="vh" for="dom">Domaine</label><input class="fc" id="dom" autocomplete="off" placeholder="ecole-exemple.be" value="'+(r.kind==='domain'?esc(r.target||''):'')+'" '+(r.kind==='domain'?'':'disabled')+'><div id="domhint" class="hint" aria-live="polite"></div></div>';
+    h+='<div style="padding-left:24px"><label class="vh" for="dom">Domaine</label><input class="fc" id="dom" autocomplete="off" placeholder="ecole-exemple.be" '+(r.kind==='domain'?'':'disabled')+'><div id="domhint" class="hint" aria-live="polite"></div></div>';
     h+='</fieldset>';
   }
   h+='<fieldset><legend>Relais à essayer en premier</legend><p class="hint">Prioritaire, pas exclusif : si ce relais est indisponible ou refuse, les autres prennent le relais dans l’ordre par défaut. Une voie laissée sur « Ordre habituel » ignore la règle de la famille et les témoins pour ces destinataires.</p><div class="lanegrid">';
@@ -281,6 +281,7 @@ function refreshDialog(){var f=document.getElementById('dlg').querySelector('for
 function closeDialog(){var dlg=document.getElementById('dlg');if(dlg.close&&dlg.open)dlg.close();else dlg.removeAttribute('open');dialog=null}
 function bindDialog(){
   var f=document.getElementById('dlg').querySelector('form');
+  if(dialog.type==='rule'){var dn=document.getElementById('dlg-name');if(dn)dn.textContent=targetLabel(dialog.rule);var di=document.getElementById('dom');if(di&&dialog.rule.kind==='domain')di.value=dialog.rule.target||''}
   f.querySelectorAll('[data-close]').forEach(function(b){b.onclick=closeDialog});
   if(dialog.type==='default'){
     f.querySelectorAll('[data-up],[data-down]').forEach(function(b){b.onclick=function(){var s=(b.dataset.up||b.dataset.down).split(':');var l=dialog.draft[+s[0]];var i=+s[1];var j=b.dataset.up?i-1:i+1;if(j<0||j>=l.chain.length)return;var t=l.chain[i];l.chain[i]=l.chain[j];l.chain[j]=t;refreshDialog();var nb=f.querySelector('[data-'+(b.dataset.up?'up':'down')+'="'+s[0]+':'+j+'"]')||f.querySelector('[data-up="'+s[0]+':'+j+'"]');if(nb)nb.focus()}});
@@ -292,7 +293,7 @@ function bindDialog(){
   f.querySelectorAll('input[name=kind]').forEach(function(rb){rb.onchange=function(){dialog.rule.kind=rb.value;dialog.rule.target=rb.value==='family'?firstFreeFamily():'';dialog.rule.lanes={};refreshDialog()}});
   var fam=document.getElementById('fam');if(fam){if(dialog.rule.kind==='family'&&!dialog.rule.target)dialog.rule.target=fam.value;fam.onchange=function(){dialog.rule.target=fam.value;var ex=familyRule(fam.value);dialog.rule.seed=ex&&ex.seed;refreshDialog()}}
   var dom=document.getElementById('dom');if(dom){dom.oninput=function(){dialog.rule.target=dom.value.trim().toLowerCase();var hint=document.getElementById('domhint');var v=dialog.rule.target;var fa=aliases[v];var mx=mxCache[v];
-    hint.innerHTML=fa?'⚠ <strong>'+esc(v)+'</strong> fait déjà partie de la famille '+families[fa].label+'. Une exception exacte remplacera la règle '+families[fa].label+' pour ce seul domaine, sur les trois voies.':(mx?'Ce domaine est hébergé chez '+families[mx].label+'. Sans exception, il suit la règle '+families[mx].label+' ; avec une exception, ses voies sans relais choisi suivent l’ordre habituel.':(v&&rules.some(function(r){return r.kind==='domain'&&r.target===v})?'⚠ Une exception existe déjà pour ce domaine : modifiez-la plutôt.':''))}}
+    hint.textContent=fa?'⚠ '+v+' fait déjà partie de la famille '+families[fa].label+'. Une exception exacte remplacera la règle '+families[fa].label+' pour ce seul domaine, sur les trois voies.':(mx?'Ce domaine est hébergé chez '+families[mx].label+'. Sans exception, il suit la règle '+families[mx].label+' ; avec une exception, ses voies sans relais choisi suivent l’ordre habituel.':(v&&rules.some(function(r){return r.kind==='domain'&&r.target===v})?'⚠ Une exception existe déjà pour ce domaine : modifiez-la plutôt.':''))}}
   lanes.forEach(function(l){var s=document.getElementById('sel-'+l.key);if(s)s.onchange=function(){if(s.value==='')delete dialog.rule.lanes[l.key];else dialog.rule.lanes[l.key]=+s.value}});
   var del=document.getElementById('del');if(del)del.onclick=function(){rules=rules.filter(function(x){return x.id!==dialog.rule.id});closeDialog();toast('Exception supprimée.');render()};
   f.onsubmit=function(e){e.preventDefault();var r=dialog.rule;
@@ -327,11 +328,12 @@ function runDiag(q){
   var out=document.getElementById('diagout');
   if(!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(dom)){out.innerHTML='<p class="alert danger">Saisissez une adresse e-mail ou un domaine.</p>';return}
   var r0=resolve(dom,'bulk');
-  var h='<p class="small" style="margin-top:6px">Domaine <code>'+esc(dom)+'</code> — '+(r0.fam?'famille <strong>'+families[r0.fam].label+'</strong> ('+r0.src+')':esc(r0.src))+'.</p><div class="diag">';
+  var h='<p class="small" style="margin-top:6px">Domaine <code id="dq-dom"></code> — '+(r0.fam?'famille <strong>'+families[r0.fam].label+'</strong> ('+r0.src+')':esc(r0.src))+'.</p><div class="diag">';
   lanes.forEach(function(l){var r=resolve(dom,l.key);
     h+='<div class="box"><strong>'+l.label+'</strong><span class="small">'+esc(r.rule)+'</span><span class="small muted">Ordre prévu maintenant :</span><span>'+r.order.map(function(id,i){return (i+1)+'. '+esc(relays[id].name)}).join(' → ')+'</span>'+(r.note?'<span class="small cell-warn">'+esc(r.note)+'</span>':'')+'</div>'});
   h+='</div><p class="small muted">Un relais qui accepte le message ne garantit pas qu’il arrive en boîte de réception.</p>';
   out.innerHTML=h;
+  document.getElementById('dq-dom').textContent=dom;
 }
 
 function render(){
@@ -346,7 +348,15 @@ function render(){
   h+='<p class="small muted">Les propositions des <a href="#">boîtes témoins</a> ne concernent que la voie Masse. 🔒 Brevo réserve 20 % de son quota aux voies Authentification et Transactionnel.</p></div></div>';
   h+=diagHtml();
   p.innerHTML=h;
+  fillNames(p);
   bind();
+}
+function fillNames(root){
+  rules.forEach(function(r){
+    if(r.kind!=='domain')return;
+    root.querySelectorAll('[data-name="'+r.id+'"]').forEach(function(el){el.textContent=r.target});
+    root.querySelectorAll('[data-edit="'+r.id+'"]').forEach(function(el){el.setAttribute('aria-label','Modifier — '+r.target)});
+  });
 }
 function bind(){
   document.getElementById('add').onclick=function(){openDialog({type:'rule',isNew:true,rule:{id:nextId,kind:'domain',target:'',lanes:{}}});var d=document.getElementById('dom');if(d)d.focus()};
