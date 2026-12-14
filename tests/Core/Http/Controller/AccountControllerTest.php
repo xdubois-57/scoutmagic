@@ -1354,7 +1354,8 @@ class AccountControllerTest extends TestCase
      */
     private function controllerWithPush(
         array &$contexts,
-        ?\Core\Member\AccountSecondaryEmailService $secondaryEmails = null
+        ?\Core\Member\AccountSecondaryEmailService $secondaryEmails = null,
+        ?\Core\GettingStarted\GettingStartedRepository $gettingStarted = null
     ): AccountController {
         $twig = $this->createStub(Environment::class);
         $twig->method('render')->willReturnCallback(function (string $name, array $context) use (&$contexts): string {
@@ -1383,8 +1384,24 @@ class AccountControllerTest extends TestCase
                 $notifications
             ),
             $secondaryEmails,
-            $notifications
+            $notifications,
+            $gettingStarted
         );
+    }
+
+    /** « Revoir les astuces » is offered for a hidden « Bien démarrer » card too (#1829). */
+    public function testTheAccountPageSaysWhetherTheGettingStartedCardHasAnythingToGiveBack(): void
+    {
+        $gettingStarted = new \Core\GettingStarted\GettingStartedRepository($this->pdo);
+        $contexts = [];
+        $controller = $this->controllerWithPush($contexts, null, $gettingStarted);
+
+        $controller->index(new Request('GET', '/account', [], [], [], []), []);
+        $gettingStarted->hide($this->userId);
+        $controller->index(new Request('GET', '/account', [], [], [], []), []);
+
+        $this->assertFalse($contexts[0]['getting_started_resettable']);
+        $this->assertTrue($contexts[1]['getting_started_resettable']);
     }
 
     private function pushSubscriptions(): \Core\Notification\PushSubscriptionRepository

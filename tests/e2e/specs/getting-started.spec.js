@@ -25,6 +25,7 @@
 import { test, expect } from '@playwright/test';
 import { loginWithCredentials, logoutControl } from '../support/admin-login.js';
 import { answerCookieBanner } from '../support/cookie-banner.js';
+import { answerConfirmation, waitForConfirmReady } from '../support/confirm-dialog.js';
 import { seedIncompleteProfileAccount } from '../support/incomplete-profile.js';
 
 const TITLE = 'Bien démarrer dans votre unité';
@@ -110,6 +111,34 @@ test('a new parent finds the card after the obligations, follows a shortcut, set
     await loginWithCredentials(page, account.email, account.password);
     await page.goto('/', { waitUntil: 'load' });
     await expect(page.getByRole('heading', { name: TITLE })).toHaveCount(0);
+
+    // ---- « Revoir les astuces » gives the card back (#1829) ----------------
+    // This account has seen no tip: the hidden card alone is reason enough
+    // to offer the button. Cancelling changes nothing.
+    await page.goto('/account', { waitUntil: 'load' });
+    await waitForConfirmReady(page);
+    await page.getByRole('button', { name: 'Revoir les astuces' }).click();
+    const question = await answerConfirmation(page, { accept: false });
+    expect(question).toContain('Vos réglages restent inchangés');
+    await page.goto('/', { waitUntil: 'load' });
+    await expect(page.getByRole('heading', { name: TITLE }), 'a cancelled reset leaves the card hidden').toHaveCount(0);
+
+    await page.goto('/account', { waitUntil: 'load' });
+    await waitForConfirmReady(page);
+    await page.getByRole('button', { name: 'Revoir les astuces' }).click();
+    await answerConfirmation(page);
+    await page.waitForURL('**/account', { waitUntil: 'load' });
+    // The flash message, not the page's help text, which may say the same.
+    await expect(
+        page.getByRole('alert').filter({ hasText: /la carte « Bien démarrer » revient sur l'accueil/ })
+    ).toBeVisible();
+
+    // Back on the home page, under the unit's photo and above its welcome
+    // text, with the step settled by hand offered again.
+    await page.goto('/', { waitUntil: 'load' });
+    await expect(card(page)).toBeVisible();
+    await expect(line(page, 'Abonner mon calendrier')).toBeVisible();
+    await expect(line(page, 'Ajouter une adresse e-mail familiale')).toBeVisible();
 
     expect(failures, 'a server error or an uncaught error in the browser').toEqual([]);
 });

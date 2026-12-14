@@ -150,7 +150,9 @@ test('a tip is offered, walked and closed — and then leaves the reader alone',
         await revoir.click();
         await answerConfirmation(page);
     });
-    await expect(page.getByText('Les astuces vous seront proposées à nouveau.')).toBeVisible();
+    await expect(
+        page.getByRole('alert').filter({ hasText: 'Les astuces vous seront proposées à nouveau' })
+    ).toBeVisible();
 
     // A failed snooze is visible and retryable; only the acknowledged
     // HTTP/application success may dismiss it and persist seven days.

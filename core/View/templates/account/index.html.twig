@@ -278,19 +278,29 @@
         </div>
     </div>
 
-    {# « Revoir les astuces » (ARCHITECTURE.md §8.95). Offered only to an
-       account that has actually been shown something, so the button never
-       stands there proposing to undo nothing. #}
-    {% if discovery_tips_seen is defined and discovery_tips_seen > 0 %}
+    {# « Revoir les astuces » (ARCHITECTURE.md §8.95, §8.131). Offered only
+       to an account that has something to get back — a tip already shown,
+       or the « Bien démarrer » card hidden or a step of it settled by hand
+       (#1829) — so the button never stands there proposing to undo
+       nothing. One button for both: the person asks to see the guidance
+       again, not to pick which. #}
+    {% set _tips_seen = discovery_tips_seen|default(0) %}
+    {% if _tips_seen > 0 or getting_started_resettable|default(false) %}
     <div class="card mb-3">
         <div class="card-body">
             <h2 class="h5 mb-3">Astuces</h2>
             <p class="text-body-secondary small mb-3">
-                Le site vous propose de temps en temps une astuce dans une petite fenêtre. Vous en avez déjà vu
-                {{ discovery_tips_seen }} — vous pouvez repartir de zéro et les revoir toutes.
+                {% if _tips_seen > 0 %}
+                    Le site vous propose de temps en temps une astuce dans une petite fenêtre. Vous en avez déjà vu
+                    {{ _tips_seen }}.
+                {% else %}
+                    Le site vous propose de temps en temps une astuce dans une petite fenêtre.
+                {% endif %}
+                Vous pouvez repartir de zéro : vous reverrez les astuces et retrouverez sur l'accueil les étapes
+                de la carte « Bien démarrer » qu'il vous reste à faire. Vos réglages restent inchangés.
             </p>
             <form method="post" action="/account/discovery/reset"
-                  data-confirm="Vous reverrez toutes les astuces depuis le début. Continuer ?">
+                  data-confirm="Vous reverrez les astuces depuis le début et pourrez retrouver les étapes de la carte « Bien démarrer ». Vos réglages restent inchangés. Continuer ?">
                 {{ csrf_field()|raw }}
                 <button type="submit" class="btn btn-outline-secondary">Revoir les astuces</button>
             </form>
