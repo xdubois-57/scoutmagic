@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Finance\Controller;
 
+use Core\Config\ScoutYearService;
 use Core\Http\Controller\AbstractController;
 use Core\Http\Request;
 use Core\Http\Response;
@@ -337,19 +338,42 @@ class MovementController extends AbstractController
         $fiscalYearId = $transaction->fiscalYearId;
         if (array_key_exists('fiscal_year_id', $data)) {
             $fiscalYearId = (int) $data['fiscal_year_id'];
-            if ($this->fiscalYearRepository->findById($fiscalYearId) === null) {
+            $fiscalYear = $this->fiscalYearRepository->findById($fiscalYearId);
+            if ($fiscalYear === null) {
                 return $this->json(['success' => false, 'error' => 'Exercice invalide.'], 400);
+            }
+            // The fiscal year is what the movements' purge reads (#1533): a
+            // movement moved into a year long closed went, with its
+            // receipts, at the next monthly run. A movement may keep the
+            // year it has, whatever it is; it may move to the previous
+            // year, the current one or a later one — never further back,
+            // where the retention could already have run out.
+            if ($fiscalYearId !== $transaction->fiscalYearId
+                && $fiscalYear->startDate < ScoutYearService::previousYearStart(new \DateTimeImmutable())
+            ) {
+                return $this->json([
+                    'success' => false,
+                    'error' => 'Un mouvement ne peut être rattaché qu\'à l\'exercice précédent, à l\'exercice '
+                        . 'en cours ou à un exercice suivant.',
+                ], 400);
             }
         }
 
         $this->transactionRepository->updateEditableFields($id, $categoryId, $comment, $fiscalYearId);
 
+        // The fiscal year before and after when it changes: the one edit
+        // that decides when the movement is purged (#1533).
+        $context = ['transaction_id' => $id];
+        if ($fiscalYearId !== $transaction->fiscalYearId) {
+            $context['from_fiscal_year_id'] = $transaction->fiscalYearId;
+            $context['to_fiscal_year_id'] = $fiscalYearId;
+        }
         $this->journalService->log(
             'finance',
             'movement_updated',
             'info',
             'Mouvement modifié',
-            ['transaction_id' => $id],
+            $context,
             AuthSession::getUserAccountId()
         );
 

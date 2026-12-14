@@ -525,6 +525,76 @@ class MovementControllerTest extends TestCase
         $this->assertSame(400, $response->getStatusCode());
     }
 
+    /**
+     * A movement moved into a long-closed fiscal year went at the next
+     * monthly purge, its receipts with it (#1533): further back than the
+     * previous year is refused, and a change of year is journaled.
+     */
+    public function testUpdateRefusesAFiscalYearBeforeThePreviousOne(): void
+    {
+        $id = $this->createTransaction('2026-10-01', -20.0, 'Achat');
+        $oldYearId = FinanceTestHelper::createScoutYear($this->pdo, '2010-2011', '2010-09-01', '2011-08-31');
+
+        $response = $this->controller->update(
+            $this->jsonRequest('PATCH', ['fiscal_year_id' => $oldYearId, '_csrf_token' => $this->csrfToken()]),
+            ['id' => (string) $id]
+        );
+
+        $this->assertSame(400, $response->getStatusCode());
+        $this->assertSame($this->fiscalYearId, $this->transactionRepository->findById($id)?->fiscalYearId);
+    }
+
+    public function testUpdateMovesAMovementToThePreviousFiscalYearAndJournalsIt(): void
+    {
+        $id = $this->createTransaction('2026-10-01', -20.0, 'Achat');
+        $previousLabel = \Core\Config\ScoutYearService::previousLabel(
+            \Core\Config\ScoutYearService::labelForDate(new \DateTimeImmutable())
+        );
+        $previousId = (new \Core\Config\ScoutYearService($this->pdo))->ensureYear($previousLabel);
+
+        $response = $this->controller->update(
+            $this->jsonRequest('PATCH', ['fiscal_year_id' => $previousId, '_csrf_token' => $this->csrfToken()]),
+            ['id' => (string) $id]
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+        $context = $this->pdo->query("SELECT context FROM event_log WHERE event_type = 'movement_updated'")
+            ->fetchColumn();
+        $this->assertSame(
+            ['transaction_id' => $id, 'from_fiscal_year_id' => $this->fiscalYearId, 'to_fiscal_year_id' => $previousId],
+            json_decode((string) $context, true)
+        );
+    }
+
+    public function testUpdateKeepsAnOlderMovementInTheYearItAlreadyHas(): void
+    {
+        $oldYearId = FinanceTestHelper::createScoutYear($this->pdo, '2010-2011', '2010-09-01', '2011-08-31');
+        $id = $this->transactionRepository->create(
+            $this->accountId,
+            $oldYearId,
+            'ref-old',
+            '2010-10-01',
+            'Ancien',
+            -5.0,
+            null,
+            null,
+            Transaction::SOURCE_MANUAL,
+            null
+        );
+
+        $response = $this->controller->update(
+            $this->jsonRequest('PATCH', [
+                'comment' => 'Vérifié',
+                'fiscal_year_id' => $oldYearId,
+                '_csrf_token' => $this->csrfToken(),
+            ]),
+            ['id' => (string) $id]
+        );
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('Vérifié', $this->transactionRepository->findById($id)?->comment);
+    }
+
     public function testUpdateRejectsInvalidCsrfToken(): void
     {
         $this->csrfToken();
