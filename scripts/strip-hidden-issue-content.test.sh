@@ -474,6 +474,12 @@ expect "${M}<img src=\"/a.png\">" '<img src="/a.png" src="/b.png">'
 expect '<img src="/a.png">' '<img src="/a.png" alt="x">'
 expect "${M}<img src=\"/a.png\">" '<img src="/a.png" alt="x" src="instruction cachée">'
 expect "${M}<a href=\"/a\">texte</a>" '<a href="/a" href="/b">texte</a>'
+# What an earlier pass already replaced by the marker shows nothing either
+# (Claude review on #1825): the element it sat in is still empty.
+expect "${M}" '<span title="secret"><!-- c --></span>'
+expect "${M}" "<a href=\"/secret\">$(codepoints 200b)</a>"
+expect "${M}" '<span title="secret">&zwj;</span>'
+expect "${M}" '[<!-- c -->](https://example.org/secret-instruction)'
 expect '<span title="survol">texte</span>' '<span title="survol">texte</span>'
 # `open` opens a <details> whatever its flag-like value; a sentence there is
 # free text (Claude review on #1825).

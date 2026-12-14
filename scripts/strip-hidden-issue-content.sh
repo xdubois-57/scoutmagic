@@ -295,6 +295,10 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                     if ($budget-- <= 0) { last; }
                     pos($_) = $q;
                     if (/\G(?:$blank)+/gc) { $q = pos($_); next; }
+                    # The marker an earlier pass left where it removed hidden
+                    # content: nothing the reader sees, so not a reason to
+                    # trust the title (`<span title="x"><!-- c --></span>`).
+                    if (/\G\Q$m\E/gc) { $q = pos($_); next; }
                     # A line break, a word break or a <source> shows nothing.
                     if (/\G<(?:br|wbr|source)(?=[\s\/>])$attrs>/gci) { $q = pos($_); next; }
                     if (/\G<(?!(?:br|hr|wbr|img|source)[\s\/>])($known)(?=[\s\/>])$attrs>/gci) {
@@ -344,7 +348,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # holding nothing — `[<wbr>](…)`, `[<span></span>](…)` — shows no text
         # either, whatever its destination. Every alternative starts with its
         # own character, so the run is read one way only.
-        my $nothing = qr/(?>(?:$blank|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<(?!(?i:hr|img)[\s\/>])$known(?=[\s\/>])$attrs>|<\/$known[ \t]*>)*)/;
+        my $nothing = qr/(?>(?:$blank|\Q$m\E|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<(?!(?i:hr|img)[\s\/>])$known(?=[\s\/>])$attrs>|<\/$known[ \t]*>)*)/;
         s{(?<!!)\[$nothing\]\($anydest\)}{$m}g;
         # Issue #1583: any attribute GitHub removes or never shows carries free
         # text nobody sees — `data-*`, `align="…"`, `name`, `id`, `class`,
