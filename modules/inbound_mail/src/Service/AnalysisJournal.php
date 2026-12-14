@@ -210,6 +210,26 @@ class AnalysisJournal
         );
     }
 
+    /**
+     * Attachments a stopped pass never finished, and no pass came back for
+     * (#1466 review): the message was no longer on the server to be read
+     * again. Given up, so the message is at least analysed and linked.
+     */
+    public function attachmentsAbandoned(int $messageId): void
+    {
+        $this->journal?->log(
+            self::CATEGORY,
+            'inbound_attachments_abandoned',
+            'warning',
+            sprintf(
+                'Message #%d : pièces jointes jamais terminées par une relève interrompue, '
+                . 'le message n\'étant plus sur le serveur — elles ne seront pas conservées.',
+                $messageId
+            ),
+            ['message_id' => $messageId]
+        );
+    }
+
     /** A message a consumer asked about again later, as many times as it may (issue #1519). */
     public function deferralGivenUp(int $messageId, int $deferrals): void
     {

@@ -218,6 +218,45 @@ final class InboundMessageRepositoryOnMysqlTest extends TestCase
         $this->assertFalse($this->messages->claimAttachmentResume($this->messageId, $muchLater, $muchLater->sub($ttl)));
     }
 
+    /**
+     * Giving up a message's pending attachments (#1466 review) rests on the
+     * same `rowCount()`: here it changes the row whenever it matches, so a
+     * true means this call cleared the mark — and never under a claim taken
+     * since the cut-off, nor twice.
+     */
+    public function testPendingAttachmentsAreAbandonedOnlyOnceAndOnlyUnclaimed(): void
+    {
+        $claimed = new \DateTimeImmutable('2027-07-12 10:00:00');
+        $mailboxId = (int) $this->pdo->query('SELECT mailbox_id FROM inbound_messages LIMIT 1')->fetchColumn();
+        $pending = $this->messages->create(
+            mailboxId: $mailboxId,
+            folder: 'INBOX',
+            uidValidity: 1,
+            imapUid: 9,
+            messageId: 'abandon@example.be',
+            inReplyTo: null,
+            subject: 'Sujet',
+            fromEmail: 'jeanne@example.be',
+            fromName: null,
+            bodyText: 'Bonjour',
+            bodyHtml: '',
+            sentAt: $claimed,
+            attachmentsPending: true,
+            claimedAt: $claimed
+        );
+
+        $this->assertFalse($this->messages->abandonAttachments($pending, $claimed), 'claimed at the cut-off itself');
+        $this->assertTrue($this->messages->attachmentsPending($pending));
+
+        $this->assertTrue($this->messages->abandonAttachments($pending, $claimed->modify('+1 second')));
+        $this->assertFalse($this->messages->attachmentsPending($pending));
+        $this->assertFalse(
+            $this->messages->abandonAttachments($pending, $claimed->modify('+1 second')),
+            'given up once'
+        );
+        $this->assertFalse($this->messages->abandonAttachments($this->messageId, $claimed->modify('+1 day')));
+    }
+
     private function openSnapshot(): void
     {
         $this->pdo->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');

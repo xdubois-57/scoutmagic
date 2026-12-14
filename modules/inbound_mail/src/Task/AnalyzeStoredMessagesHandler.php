@@ -164,6 +164,21 @@ class AnalyzeStoredMessagesHandler implements TaskHandlerInterface
             // cursor advances past a message it could not use.
             $messages->markStoredAnalysisDone($messageId, $now);
 
+            // Pending attachments no pass has come back for in a day (#1466
+            // review): the message was deleted from the server after a pass
+            // died on it, so none ever will. They are given up, and the
+            // message is analysed and linked on what it has. A pass that
+            // claimed them in the meantime keeps them, and links it itself.
+            if ($messages->attachmentsPending($messageId)) {
+                if (!$messages->abandonAttachments(
+                    $messageId,
+                    $now->modify('-' . InboundMessageRepository::ABANDONED_ATTACHMENTS_AFTER_SECONDS . ' seconds')
+                )) {
+                    continue;
+                }
+                $this->analysisJournal?->attachmentsAbandoned($messageId);
+            }
+
             $stored = $messages->findAnyForAnalysis($messageId);
             if ($stored === null) {
                 continue;
