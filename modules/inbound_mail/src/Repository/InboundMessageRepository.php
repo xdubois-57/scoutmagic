@@ -55,6 +55,16 @@ class InboundMessageRepository
     public const UNLINK_GRACE_DAYS = 30;
 
     /**
+     * How long a message's pending attachments wait for a pass to read it
+     * again before the deferred analysis gives them up (#1466 review): a
+     * message deleted from the server by someone else after a pass died on
+     * it is never read again, and would otherwise stay unlinked for good.
+     * A day is far past any claim (10 min) and any ordinary gap between
+     * passes, so a message a pass will still read is never taken from it.
+     */
+    public const ABANDONED_ATTACHMENTS_AFTER_SECONDS = 86400;
+
+    /**
      * How much of a raw header block is kept. A message that crossed
      * several relays carries a long chain of `Received` lines, and there
      * is no useful ceiling on how long — one crossing a mailing list and
@@ -111,7 +121,9 @@ class InboundMessageRepository
         ?string $rawHeaders = null,
         MessageDirection $direction = MessageDirection::RECEIVED,
         bool $senderVerified = false,
-        ?\DateTimeImmutable $receivedAt = null
+        ?\DateTimeImmutable $receivedAt = null,
+        bool $attachmentsPending = false,
+        ?\DateTimeImmutable $claimedAt = null
     ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO inbound_messages
@@ -119,8 +131,9 @@ class InboundMessageRepository
                  message_id_blind_index, in_reply_to_blind_index, from_email_blind_index,
                  subject_encrypted, from_email_encrypted, from_name_encrypted, message_id_encrypted,
                  in_reply_to_encrypted, to_emails_encrypted, body_text_encrypted, body_html_encrypted,
-                 raw_headers_encrypted, sent_at, received_at, is_bulk, direction, sender_verified)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                 raw_headers_encrypted, sent_at, received_at, is_bulk, direction, sender_verified,
+                 attachments_pending, attachments_claimed_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $mailboxId,
@@ -150,9 +163,102 @@ class InboundMessageRepository
             $isBulk ? 1 : 0,
             $direction->value,
             $senderVerified ? 1 : 0,
+            $attachmentsPending ? 1 : 0,
+            // Claimed by the pass creating it, which writes them next, at
+            // the moment it creates it (`MailboxSyncService::claimTime()`).
+            $attachmentsPending ? ($claimedAt ?? new \DateTimeImmutable())->format('Y-m-d H:i:s') : null,
         ]);
 
         return (int) $this->pdo->lastInsertId();
+    }
+
+    /**
+     * Whether this message's attachments are still to be written (issue
+     * #1466) — see `attachments_pending` in schema.sql.
+     */
+    public function attachmentsPending(int $messageId): bool
+    {
+        $stmt = $this->pdo->prepare('SELECT attachments_pending FROM inbound_messages WHERE id = ?');
+        $stmt->execute([$messageId]);
+
+        return (int) $stmt->fetchColumn() === 1;
+    }
+
+    /** Every attachment of this message is now stored or recorded as omitted (issue #1466). */
+    public function markAttachmentsStored(int $messageId): void
+    {
+        $this->pdo->prepare(
+            'UPDATE inbound_messages SET attachments_pending = 0, attachments_claimed_at = NULL WHERE id = ?'
+        )->execute([$messageId]);
+    }
+
+    /**
+     * Take on finishing this message's attachments, unless another pass is
+     * on it (issue #1466): true when the attachments are still pending and
+     * their last claim is older than $staleBefore — a pass that died —
+     * and this one now holds it. One statement, so of two passes asking at
+     * once only one gets true. Each one taken counts as an attempt.
+     */
+    public function claimAttachmentResume(
+        int $messageId,
+        \DateTimeImmutable $now,
+        \DateTimeImmutable $staleBefore
+    ): bool {
+        $stmt = $this->pdo->prepare(
+            'UPDATE inbound_messages
+                SET attachments_claimed_at = ?, attachments_resume_attempts = attachments_resume_attempts + 1
+              WHERE id = ? AND attachments_pending = 1
+                AND (attachments_claimed_at IS NULL OR attachments_claimed_at < ?)'
+        );
+        $stmt->execute([$now->format('Y-m-d H:i:s'), $messageId, $staleBefore->format('Y-m-d H:i:s')]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    /**
+     * How many passes have taken over this message's pending attachments to
+     * resume them (#1466 review): what bounds a message whose attachments
+     * kill the process every time.
+     */
+    public function attachmentResumeAttempts(int $messageId): int
+    {
+        $stmt = $this->pdo->prepare('SELECT attachments_resume_attempts FROM inbound_messages WHERE id = ?');
+        $stmt->execute([$messageId]);
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    /**
+     * Give up this message's pending attachments if no pass has claimed
+     * them since $claimedBefore (#1466 review): true when this call cleared
+     * the mark. One statement, so a pass that claims them meanwhile keeps
+     * them.
+     */
+    public function abandonAttachments(int $messageId, \DateTimeImmutable $claimedBefore): bool
+    {
+        $stmt = $this->pdo->prepare(
+            'UPDATE inbound_messages SET attachments_pending = 0, attachments_claimed_at = NULL
+              WHERE id = ? AND attachments_pending = 1
+                AND (attachments_claimed_at IS NULL OR attachments_claimed_at < ?)'
+        );
+        $stmt->execute([$messageId, $claimedBefore->format('Y-m-d H:i:s')]);
+
+        return $stmt->rowCount() === 1;
+    }
+
+    /**
+     * The content hash of every attachment already recorded for this
+     * message, stored or omitted, once per row — what a resumed pass must
+     * not record a second time (issue #1466).
+     *
+     * @return list<string>
+     */
+    public function recordedAttachmentHashes(int $messageId): array
+    {
+        $stmt = $this->pdo->prepare('SELECT content_hash FROM inbound_message_attachments WHERE message_id = ?');
+        $stmt->execute([$messageId]);
+
+        return array_map('strval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
     }
 
     // ── Associations ────────────────────────────────────────────────────
@@ -676,6 +782,12 @@ class InboundMessageRepository
      * five-year-old mailbox would be killed by `max_execution_time`, and
      * the task would come back to the same doomed batch on every tick.
      *
+     * Never a message whose attachments a stopped pass has not finished
+     * (issue #1466): it would be read, and linked, on part of them, and
+     * the sync that finishes them is what associates it — unless no pass
+     * has claimed them for `ABANDONED_ATTACHMENTS_AFTER_SECONDS`: then no
+     * pass is coming, and the deferred pass gives them up and links it.
+     *
      * @return int[]
      */
     public function findMessagesAwaitingStoredAnalysis(int $limit): array
@@ -683,11 +795,15 @@ class InboundMessageRepository
         $stmt = $this->pdo->prepare(
             'SELECT id FROM inbound_messages
               WHERE stored_analysis_at IS NULL
+                AND (attachments_pending = 0 OR attachments_claimed_at IS NULL OR attachments_claimed_at < ?)
                 AND (stored_analysis_not_before IS NULL OR stored_analysis_not_before <= ?)
            ORDER BY id ASC
               LIMIT ' . max(1, $limit)
         );
-        $stmt->execute([date('Y-m-d H:i:s')]);
+        $stmt->execute([
+            date('Y-m-d H:i:s', time() - self::ABANDONED_ATTACHMENTS_AFTER_SECONDS),
+            date('Y-m-d H:i:s'),
+        ]);
 
         return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
     }
@@ -1079,6 +1195,16 @@ class InboundMessageRepository
                 throw $e;
             }
         }
+    }
+
+    /** Which way a stored message went: as sent from the box, or as received by it. */
+    public function directionOf(int $messageId): ?MessageDirection
+    {
+        $stmt = $this->pdo->prepare('SELECT direction FROM inbound_messages WHERE id = ?');
+        $stmt->execute([$messageId]);
+        $direction = $stmt->fetchColumn();
+
+        return $direction === false ? null : MessageDirection::tryFrom((string) $direction);
     }
 
     /**

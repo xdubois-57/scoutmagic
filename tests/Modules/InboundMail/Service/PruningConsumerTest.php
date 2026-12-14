@@ -103,8 +103,15 @@ class PruningConsumerTest extends TestCase
         };
     }
 
-    private function syncWith(FakeMailboxClient $client, string $reservedTo = 'core_mail_seed'): void
-    {
+    /**
+     * @param (\Closure(int, InboundMessageRepository): void)|null $before run once the box exists, before
+     *   the pass
+     */
+    private function syncWith(
+        FakeMailboxClient $client,
+        string $reservedTo = 'core_mail_seed',
+        ?\Closure $before = null
+    ): void {
         $encryption = new EncryptionService(str_repeat('a', 32), str_repeat('b', 32));
         $mailboxRepository = new InboundMailboxRepository($this->pdo, $encryption);
         $messageRepository = new InboundMessageRepository($this->pdo, $encryption);
@@ -122,6 +129,9 @@ class PruningConsumerTest extends TestCase
         // A seed box: reserved to the seed consumer, the only kind of box it
         // reads (Api\MailboxPurpose::RESERVED_ONLY_CONSUMERS).
         $mailboxRepository->setPurpose($this->mailboxId, MailboxPurpose::DEDICATED, $reservedTo);
+        if ($before !== null) {
+            $before($this->mailboxId, $messageRepository);
+        }
 
         $client->addRawMessage('INBOX', 7, InboundMailTestHelper::rawMessage([
             'From' => 'expediteur@exemple.be',
@@ -254,6 +264,86 @@ class PruningConsumerTest extends TestCase
             $this->countMessages(),
             'the copy was removed from the mailbox and kept in the database — the worst of both.'
         );
+    }
+
+    /**
+     * Stored by an earlier pass that died before its attachments, and
+     * pruned when read again (#1466 review): it is not stored again, so the
+     * resumption never reaches it — but its pending mark must not outlive
+     * the pass, or it stays out of the deferred analysis for good.
+     */
+    public function testAPrunedMessageLeftPendingByADeadPassIsReleased(): void
+    {
+        $this->registry->register($this->pruningConsumer(true));
+        $pending = 0;
+
+        $this->syncWith(
+            new PruningFakeMailboxClient(),
+            before: function (int $mailboxId, InboundMessageRepository $messages) use (&$pending): void {
+                $pending = $messages->create(
+                    mailboxId: $mailboxId,
+                    folder: 'INBOX',
+                    uidValidity: 0,
+                    imapUid: 7,
+                    messageId: 'copie@unite.be',
+                    inReplyTo: null,
+                    subject: 'Le camp de cet été',
+                    fromEmail: 'expediteur@exemple.be',
+                    fromName: null,
+                    bodyText: 'Bonjour',
+                    bodyHtml: '',
+                    sentAt: new \DateTimeImmutable('2026-09-19 10:00:00'),
+                    attachmentsPending: true,
+                    claimedAt: new \DateTimeImmutable('2026-09-19 10:00:00')
+                );
+            }
+        );
+
+        $this->assertFalse((new InboundMessageRepository(
+            $this->pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        ))->attachmentsPending($pending));
+    }
+
+    /**
+     * The same message while another pass still holds its claim (#1466
+     * review): it is not deleted, since once gone from the server it could
+     * never be read again to take the claim — its mark would stay up for
+     * good. It is left on the server, pending, for a later pass.
+     */
+    public function testAPendingMessageAnotherPassIsWritingIsNotPruned(): void
+    {
+        $this->registry->register($this->pruningConsumer(true));
+        $client = new PruningFakeMailboxClient();
+        $pending = 0;
+
+        $this->syncWith(
+            $client,
+            before: function (int $mailboxId, InboundMessageRepository $messages) use (&$pending): void {
+                $pending = $messages->create(
+                    mailboxId: $mailboxId,
+                    folder: 'INBOX',
+                    uidValidity: 0,
+                    imapUid: 7,
+                    messageId: 'copie@unite.be',
+                    inReplyTo: null,
+                    subject: 'Le camp de cet été',
+                    fromEmail: 'expediteur@exemple.be',
+                    fromName: null,
+                    bodyText: 'Bonjour',
+                    bodyHtml: '',
+                    sentAt: new \DateTimeImmutable('2026-09-20 09:59:00'),
+                    attachmentsPending: true,
+                    claimedAt: new \DateTimeImmutable('2026-09-20 09:59:00')
+                );
+            }
+        );
+
+        $this->assertSame([], $client->deleted);
+        $this->assertTrue((new InboundMessageRepository(
+            $this->pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        ))->attachmentsPending($pending));
     }
 
     /** A message nobody pruned is stored exactly as it always was. */

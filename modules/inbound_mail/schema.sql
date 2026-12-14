@@ -267,6 +267,33 @@ CREATE TABLE IF NOT EXISTS inbound_messages (
     -- « Réanalyser » clears both.
     stored_analysis_not_before DATETIME NULL,
     stored_analysis_deferrals TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    -- Its attachments are still to be written (issue #1466). Set when the
+    -- message row is created and cleared once every attachment is stored
+    -- or recorded as omitted. A pass that stops in between (time or
+    -- memory limit, a database error) used to leave the message for good
+    -- without its files and without a word: the next pass found it by
+    -- Message-ID and took it for complete. While the flag is set, the pass
+    -- that reads the message again resumes the attachments not yet
+    -- recorded. 0 by default, so every row from before the column reads as
+    -- complete, which it was as far as anybody can tell.
+    attachments_pending TINYINT(1) NOT NULL DEFAULT 0,
+
+    -- When a pass took on writing this message's attachments (issue
+    -- #1466): the pass that created the row, or one resuming it. The
+    -- scheduled relève and « Relever le courrier maintenant » can read the
+    -- same box at once; without a claim, the second would see the flag
+    -- above while the first is still writing and write the same files
+    -- again. A pass resumes only a claim older than
+    -- MailboxSyncService::ATTACHMENT_CLAIM_TTL_SECONDS, which is a pass
+    -- that died. NULL once the attachments are all recorded.
+    attachments_claimed_at DATETIME NULL,
+
+    -- How many passes have taken that claim over to resume them. Bounded
+    -- (MailboxSyncService::MAX_ATTACHMENT_RESUMES): a message whose
+    -- attachments kill the process every time would otherwise be resumed
+    -- forever and hold its folder behind it; past the bound they are given
+    -- up and the message is linked on what it has.
+    attachments_resume_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
 
     -- A message exists **once per mailbox**, whatever UID it now carries
     -- after a renumbering and however many objects it ends up associated

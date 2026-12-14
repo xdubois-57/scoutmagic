@@ -165,6 +165,99 @@ final class InboundMessageRepositoryOnMysqlTest extends TestCase
     }
 
     /** A consistent snapshot, taken now, that this session reads from until it commits. */
+    /**
+     * `claimAttachmentResume()` decides on `rowCount()` after an UPDATE
+     * (issue #1466), which this engine reports as rows CHANGED where SQLite
+     * reports rows MATCHED. Its premise first: an UPDATE writing a value the
+     * row already holds changes nothing here. Then the claim itself: a
+     * fresh claim refused, a stale one taken once, nothing on a message
+     * whose attachments are all recorded.
+     */
+    public function testAnAttachmentClaimIsTakenOnlyOnceAndOnlyWhenStale(): void
+    {
+        $unchanged = $this->pdo->prepare('UPDATE inbound_messages SET folder = folder WHERE id = ?');
+        $unchanged->execute([$this->messageId]);
+        $this->assertSame(0, $unchanged->rowCount(), 'premise: this engine counts changed rows, not matched ones');
+
+        $created = new \DateTimeImmutable('2027-07-12 10:00:00');
+        $mailboxId = (int) $this->pdo->query('SELECT mailbox_id FROM inbound_messages LIMIT 1')->fetchColumn();
+        $pending = $this->messages->create(
+            mailboxId: $mailboxId,
+            folder: 'INBOX',
+            uidValidity: 1,
+            imapUid: 8,
+            messageId: 'pieces@example.be',
+            inReplyTo: null,
+            subject: 'Sujet',
+            fromEmail: 'jeanne@example.be',
+            fromName: null,
+            bodyText: 'Bonjour',
+            bodyHtml: '',
+            sentAt: $created,
+            attachmentsPending: true,
+            claimedAt: $created
+        );
+        $ttl = new \DateInterval('PT600S');
+
+        $soon = $created->modify('+60 seconds');
+        $this->assertFalse(
+            $this->messages->claimAttachmentResume($pending, $soon, $soon->sub($ttl)),
+            'the creating pass still holds it'
+        );
+
+        $later = $created->modify('+700 seconds');
+        $this->assertTrue($this->messages->claimAttachmentResume($pending, $later, $later->sub($ttl)));
+        $this->assertFalse(
+            $this->messages->claimAttachmentResume($pending, $later, $later->sub($ttl)),
+            'taken once: the second pass asking at the same instant is refused'
+        );
+        $this->assertSame(1, $this->messages->attachmentResumeAttempts($pending), 'a refused claim is no attempt');
+
+        $this->messages->markAttachmentsStored($pending);
+        $muchLater = $created->modify('+1 day');
+        $this->assertFalse($this->messages->claimAttachmentResume($pending, $muchLater, $muchLater->sub($ttl)));
+        $this->assertFalse($this->messages->claimAttachmentResume($this->messageId, $muchLater, $muchLater->sub($ttl)));
+    }
+
+    /**
+     * Giving up a message's pending attachments (#1466 review) rests on the
+     * same `rowCount()`: here it changes the row whenever it matches, so a
+     * true means this call cleared the mark — and never under a claim taken
+     * since the cut-off, nor twice.
+     */
+    public function testPendingAttachmentsAreAbandonedOnlyOnceAndOnlyUnclaimed(): void
+    {
+        $claimed = new \DateTimeImmutable('2027-07-12 10:00:00');
+        $mailboxId = (int) $this->pdo->query('SELECT mailbox_id FROM inbound_messages LIMIT 1')->fetchColumn();
+        $pending = $this->messages->create(
+            mailboxId: $mailboxId,
+            folder: 'INBOX',
+            uidValidity: 1,
+            imapUid: 9,
+            messageId: 'abandon@example.be',
+            inReplyTo: null,
+            subject: 'Sujet',
+            fromEmail: 'jeanne@example.be',
+            fromName: null,
+            bodyText: 'Bonjour',
+            bodyHtml: '',
+            sentAt: $claimed,
+            attachmentsPending: true,
+            claimedAt: $claimed
+        );
+
+        $this->assertFalse($this->messages->abandonAttachments($pending, $claimed), 'claimed at the cut-off itself');
+        $this->assertTrue($this->messages->attachmentsPending($pending));
+
+        $this->assertTrue($this->messages->abandonAttachments($pending, $claimed->modify('+1 second')));
+        $this->assertFalse($this->messages->attachmentsPending($pending));
+        $this->assertFalse(
+            $this->messages->abandonAttachments($pending, $claimed->modify('+1 second')),
+            'given up once'
+        );
+        $this->assertFalse($this->messages->abandonAttachments($this->messageId, $claimed->modify('+1 day')));
+    }
+
     private function openSnapshot(): void
     {
         $this->pdo->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');

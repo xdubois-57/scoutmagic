@@ -437,6 +437,74 @@ class AnalyzeStoredMessagesHandlerTest extends TestCase
         );
     }
 
+    /**
+     * Pending attachments no pass came back for (#1466 review): a pass died
+     * on the message, then someone deleted it from the server, so no pass
+     * reads it again. Past a day without a claim the deferred pass gives
+     * them up, says so, and links the message — while one claimed within
+     * the day is left to the pass that will finish it.
+     */
+    public function testPendingAttachmentsNoPassCameBackForAreGivenUpAndTheMessageLinked(): void
+    {
+        $abandoned = $this->storeMessage('abandonne@mail', claimedAt: new \DateTimeImmutable('-2 days'));
+        $waiting = $this->storeMessage('en-attente@mail', claimedAt: new \DateTimeImmutable('-1 hour'));
+        $consumer = new FakeMessageConsumer(
+            'rental',
+            null,
+            fn(): AnalysisResult => new AnalysisResult(
+                [new MessageLink('rental', 'LOC-K7Q2M4', LinkOrigin::AI)]
+            )
+        );
+
+        $this->runPass($consumer);
+
+        $this->assertFalse($this->messages->attachmentsPending($abandoned));
+        $this->assertCount(1, $this->messages->findLinksForMessage($abandoned));
+        $this->assertSame(
+            ['message_id' => $abandoned],
+            json_decode((string) $this->pdo->query(
+                "SELECT context FROM event_log WHERE event_type = 'inbound_attachments_abandoned'"
+            )->fetchColumn(), true)
+        );
+
+        $this->assertTrue($this->messages->attachmentsPending($waiting));
+        $this->assertSame([], $this->messages->findLinksForMessage($waiting));
+        $this->assertNull(
+            $this->pdo->query('SELECT stored_analysis_at FROM inbound_messages WHERE id = ' . $waiting)->fetchColumn(),
+            'not even taken by the pass: it still has its deferred analysis to come'
+        );
+    }
+
+    /**
+     * The same message claimed by a sync pass between this pass's query and
+     * its turn (#1466 review): the attachments stay that pass's, and the
+     * message is not marked as read — the sync links it, but only this pass
+     * reads its content, so it must still come back here once finished.
+     */
+    public function testAMessageAPassClaimedMeanwhileIsLeftForALaterDeferredPass(): void
+    {
+        $claimed = $this->storeMessage('reprise@mail', claimedAt: new \DateTimeImmutable('-2 days'));
+        // The concurrent claim: the release finds nothing left to clear.
+        $this->pdo->exec(
+            'CREATE TRIGGER concurrent_claim BEFORE UPDATE OF attachments_pending ON inbound_messages
+             BEGIN SELECT RAISE(IGNORE); END'
+        );
+        $asked = false;
+        $consumer = new FakeMessageConsumer('rental', null, function () use (&$asked): AnalysisResult {
+            $asked = true;
+
+            return new AnalysisResult([]);
+        });
+
+        $this->runPass($consumer);
+
+        $this->assertFalse($asked, 'its attachments are not finished');
+        $this->assertNull(
+            $this->pdo->query('SELECT stored_analysis_at FROM inbound_messages WHERE id = ' . $claimed)->fetchColumn(),
+            'still owed its deferred analysis once the sync finishes it'
+        );
+    }
+
     private function runPass(?FakeMessageConsumer $consumer): void
     {
         $registry = new MessageConsumerRegistry();
@@ -460,7 +528,7 @@ class AnalyzeStoredMessagesHandlerTest extends TestCase
         ));
     }
 
-    private function storeMessage(string $messageId): int
+    private function storeMessage(string $messageId, ?\DateTimeImmutable $claimedAt = null): int
     {
         static $uid = 200;
 
@@ -476,7 +544,9 @@ class AnalyzeStoredMessagesHandlerTest extends TestCase
             fromName: 'Jeanne Martin',
             bodyText: 'Bonjour',
             bodyHtml: '',
-            sentAt: new \DateTimeImmutable('2027-07-12 09:30:00')
+            sentAt: new \DateTimeImmutable('2027-07-12 09:30:00'),
+            attachmentsPending: $claimedAt !== null,
+            claimedAt: $claimedAt
         );
     }
 }
