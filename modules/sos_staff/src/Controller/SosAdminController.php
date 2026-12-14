@@ -165,6 +165,19 @@ class SosAdminController extends AbstractController
             ],
             $this->onCallService->unlistedMemberIdsForMonth($year, $month, $orderedStaffMemberIds)
         );
+        // The warning names only those who hold a duty nobody of the list
+        // covers: a member with « indisponible » days alone has a column, to
+        // empty it, but nothing to hand over.
+        $firstOfMonth = sprintf('%04d-%02d-01', $year, $month);
+        $uncoveredMemberIds = array_flip(array_column($this->onCallService->uncoveredDuties(
+            $firstOfMonth,
+            DateInput::requireFromStorage($firstOfMonth, 'planning month')->format('Y-m-t'),
+            $orderedStaffMemberIds
+        ), 'member_id'));
+        $uncoveredMembers = array_values(array_filter(
+            $unlistedMembers,
+            static fn(array $member): bool => isset($uncoveredMemberIds[$member['member_id']])
+        ));
 
         $today = $now->format('Y-m-d');
 
@@ -201,6 +214,7 @@ class SosAdminController extends AbstractController
             ),
             'ordered_staff_member_ids' => array_map('intval', $orderedStaffMemberIds),
             'unlisted_members' => $unlistedMembers,
+            'uncovered_members' => $uncoveredMembers,
         ]);
     }
 

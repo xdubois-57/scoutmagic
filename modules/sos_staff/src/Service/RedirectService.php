@@ -367,8 +367,9 @@ class RedirectService
             static fn(array $duty): bool => !isset($known[$duty['date'] . '#' . $duty['member_id']])
         ));
 
-        $this->settingsService->recordUncoveredDuties($duties);
         if ($new === []) {
+            $this->settingsService->recordUncoveredDuties($duties);
+
             return;
         }
 
@@ -396,6 +397,9 @@ class RedirectService
             "Garde SOS non assurée",
             "Une garde du planning SOS est confiée à quelqu'un qui ne peut plus la recevoir. Vérifiez le planning."
         );
+        // Only once reported: a journal that failed leaves the duties new,
+        // and the next pass reports them again rather than never.
+        $this->settingsService->recordUncoveredDuties($duties);
     }
 
     private static function frenchDate(string $isoDate): string

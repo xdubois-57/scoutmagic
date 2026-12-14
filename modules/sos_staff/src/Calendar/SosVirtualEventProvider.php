@@ -107,14 +107,28 @@ class SosVirtualEventProvider implements VirtualEventProviderInterface
         $listed = $this->listedMemberIds !== null
             ? array_flip(array_map('intval', ($this->listedMemberIds)($viewer->scoutYearId)))
             : null;
+        // Days a listed member holds: there the line follows them, so a
+        // member no longer in the list who is also marked that day leaves
+        // nothing uncovered (OnCallService::uncoveredDuties(), same rule).
+        $coveredDates = [];
+        if ($listed !== null) {
+            foreach ($onCallDatesByMember as $memberId => $dates) {
+                if (isset($listed[$memberId])) {
+                    foreach ($dates as $date) {
+                        $coveredDates[$date] = true;
+                    }
+                }
+            }
+        }
         $events = [];
         foreach ($onCallDatesByMember as $memberId => $dates) {
             // findForRange() already returns dates ascending, but the
             // grouping below silently mis-merges on unsorted input, so it
             // never relies on that.
             sort($dates);
+            $unlisted = $listed !== null && !isset($listed[$memberId]);
             $label = null;
-            foreach ($this->groupConsecutiveDates($dates) as [$start, $end]) {
+            foreach ($this->groupConsecutiveDates($dates, $unlisted ? $coveredDates : []) as [$start, $end]) {
                 if ($start > $to || $end < $from) {
                     continue;
                 }
@@ -128,9 +142,9 @@ class SosVirtualEventProvider implements VirtualEventProviderInterface
                     calendarId: $calendarId,
                     // Somebody no longer in the list (issue #1520): the
                     // planning still names them, the line does not follow.
-                    title: ($listed === null || isset($listed[$memberId])
-                        ? self::EVENT_TITLE_PREFIX
-                        : self::UNCOVERED_TITLE_PREFIX) . $label,
+                    title: ($unlisted && !isset($coveredDates[$start])
+                        ? self::UNCOVERED_TITLE_PREFIX
+                        : self::EVENT_TITLE_PREFIX) . $label,
                     startDate: $start,
                     endDate: $end
                 );
@@ -164,9 +178,12 @@ class SosVirtualEventProvider implements VirtualEventProviderInterface
 
     /**
      * @param string[] $sortedDates
+     * @param array<string, true> $splitWhereIn a streak is also cut where a
+     *        day enters or leaves this set — the days a listed member covers,
+     *        for a member no longer in the list (issue #1520)
      * @return array<int, array{0: string, 1: string}>
      */
-    private function groupConsecutiveDates(array $sortedDates): array
+    private function groupConsecutiveDates(array $sortedDates, array $splitWhereIn = []): array
     {
         $streaks = [];
         $start = $sortedDates[0];
@@ -176,7 +193,7 @@ class SosVirtualEventProvider implements VirtualEventProviderInterface
             $expectedNext = DateInput::requireFromStorage($prev, 'an on-call day')
                 ->modify('+1 day')
                 ->format('Y-m-d');
-            if ($date !== $expectedNext) {
+            if ($date !== $expectedNext || isset($splitWhereIn[$date]) !== isset($splitWhereIn[$prev])) {
                 $streaks[] = [$start, $prev];
                 $start = $date;
             }

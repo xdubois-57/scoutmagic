@@ -26,8 +26,9 @@ use Modules\SosStaff\Task\ReconcileRedirectHandler;
  *    (SosSettingsService::lastLineCheckAt()), stale once it is older than
  *    STALE_AFTER_HOURS — two hourly runs missed;
  *  - before any check was ever recorded (a new installation, or one updated
- *    to this version), the hourly run still waiting although it was due
- *    more than STALE_AFTER_HOURS - 1 hours ago.
+ *    to this version), the hourly run still waiting — or left `processing`
+ *    by a killed pass — although it was due more than
+ *    STALE_AFTER_HOURS - 1 hours ago.
  */
 class LineCheckWatch
 {
@@ -55,18 +56,25 @@ class LineCheckWatch
      */
     public function isStale(): bool
     {
-        $now = $this->now();
+        // Elapsed seconds, not `modify('-3 hours')`: that subtracts on the
+        // wall clock, and across a change of time it would be an hour off.
+        $now = $this->now()->getTimestamp();
         $lastCheck = $this->lastCheckAt();
         if ($lastCheck !== null) {
-            return $lastCheck < $now->modify('-' . self::STALE_AFTER_HOURS . ' hours');
+            return $now - $lastCheck->getTimestamp() > self::STALE_AFTER_HOURS * 3600;
         }
 
-        $due = $this->oldestPendingHourlyRun();
+        $due = $this->oldestWaitingHourlyRun();
 
-        return $due !== null && $due < $now->modify('-' . (self::STALE_AFTER_HOURS - 1) . ' hours');
+        return $due !== null && $now - $due->getTimestamp() > (self::STALE_AFTER_HOURS - 1) * 3600;
     }
 
-    private function oldestPendingHourlyRun(): ?\DateTimeImmutable
+    /**
+     * The hourly run still waiting — or claimed by a pass that was killed
+     * and that only a later pass would recover: with the cron stopped, that
+     * row stays `processing`, and it is just as overdue.
+     */
+    private function oldestWaitingHourlyRun(): ?\DateTimeImmutable
     {
         if ($this->scheduler === null) {
             return null;
@@ -80,7 +88,9 @@ class LineCheckWatch
                 100
             ) as $row
         ) {
-            if ($row['status'] !== 'pending' || $row['reference'] !== ReconcileRedirectHandler::REFERENCE_HOURLY) {
+            if (!in_array($row['status'], ['pending', 'processing'], true)
+                || $row['reference'] !== ReconcileRedirectHandler::REFERENCE_HOURLY
+            ) {
                 continue;
             }
             $runAt = DateInput::fromStorage((string) $row['run_at']);

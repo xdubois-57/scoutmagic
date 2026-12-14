@@ -57,12 +57,12 @@
        the Staff d'U of the year, or Desk no longer holds their GSM — is no
        duty at all: the calls go to the default number. Shown, never
        silently dropped by the next save, and removable here. #}
-    {% if unlisted_members|default([]) is not empty %}
+    {% if uncovered_members|default([]) is not empty %}
         <div class="alert alert-warning small" role="alert" id="sos-planning-unlisted">
             <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
-            {{ unlisted_members|map(member => member.label)|join(', ') }}
-            {{ unlisted_members|length > 1 ? 'ont' : 'a' }} encore des gardes ce mois-ci, mais
-            {{ unlisted_members|length > 1 ? 'ne font' : 'ne fait' }} plus partie du Staff d'U avec un GSM dans Desk :
+            {{ uncovered_members|map(member => member.label)|join(', ') }}
+            {{ uncovered_members|length > 1 ? 'ont' : 'a' }} encore des gardes ce mois-ci, mais
+            {{ uncovered_members|length > 1 ? 'ne font' : 'ne fait' }} plus partie du Staff d'U avec un GSM dans Desk :
             ces gardes ne sont pas assurées, les appels vont au numéro par défaut.
             Confiez-les à quelqu'un d'autre, puis retirez-les (colonnes « hors liste »).
         </div>

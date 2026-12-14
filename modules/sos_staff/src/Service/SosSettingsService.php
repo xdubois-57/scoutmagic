@@ -381,7 +381,9 @@ class SosSettingsService
 
     private static function isTransitionHour(string $hour): bool
     {
-        return preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $hour) === 1;
+        // \z, not $: `$` also matches before a final newline, and « 10:00\n »
+        // would pass, then break every `{date} {hour}:00` built from it.
+        return preg_match('/^([01]\d|2[0-3]):[0-5]\d\z/', $hour) === 1;
     }
 
     /**

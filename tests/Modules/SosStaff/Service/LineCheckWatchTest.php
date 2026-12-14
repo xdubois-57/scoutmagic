@@ -78,6 +78,31 @@ class LineCheckWatchTest extends TestCase
         self::assertFalse($watch->isStale());
     }
 
+    /** A run a killed pass left « processing » is still waiting, with the cron stopped. */
+    public function testWithNoCheckYetAnHourlyRunLeftProcessingCounts(): void
+    {
+        $watch = $this->watch(null, [
+            ['status' => 'processing', 'reference' => 'hourly', 'run_at' => '2026-12-14 09:30:00'],
+        ]);
+
+        self::assertTrue($watch->isStale());
+    }
+
+    /**
+     * Elapsed time, not the wall clock: the night clocks go forward, 04:30
+     * summer time is only 2h45 after 00:45 winter time — not stale yet.
+     */
+    public function testTheThresholdIsElapsedTimeAcrossAChangeOfTime(): void
+    {
+        $zone = new \DateTimeZone('Europe/Brussels');
+        $settings = $this->createStub(SosSettingsService::class);
+        $settings->method('lastLineCheckAt')->willReturn(new \DateTimeImmutable('2026-03-29 00:45:00', $zone));
+
+        $at = static fn(string $time): \Closure => static fn() => new \DateTimeImmutable($time, $zone);
+        self::assertFalse((new LineCheckWatch($settings, null, $at('2026-03-29 04:30:00')))->isStale());
+        self::assertTrue((new LineCheckWatch($settings, null, $at('2026-03-29 04:50:00')))->isStale());
+    }
+
     /** Only the hourly run that is still waiting counts — not a done one, not a transition. */
     public function testWithNoCheckYetOnlyAWaitingHourlyRunCounts(): void
     {

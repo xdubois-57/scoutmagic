@@ -917,6 +917,24 @@ class SosAdminControllerTest extends TestCase
         $this->assertStringContainsString('"unlistedMemberIds":[' . $baloo . ']', $body);
     }
 
+    /**
+     * A member who left the list with « indisponible » days only has a
+     * column, to empty it, but no duty to hand over: no warning names them.
+     */
+    public function testAMemberWhoLeftTheListWithUnavailableDaysOnlyIsNotWarnedAbout(): void
+    {
+        $this->createStaffduMember('Akela', '+32470000001');
+        $baloo = $this->createStaffduMember('Baloo', '', 'Paul', 'Martin');
+        $this->onCallRepository->replaceRange('2026-07-01', '2026-07-31', [
+            new OnCallAssignment($baloo, '2026-07-06', OnCallAssignment::STATE_UNAVAILABLE),
+        ]);
+
+        $body = $this->planning(['month' => '2026-07']);
+
+        $this->assertStringNotContainsString('id="sos-planning-unlisted"', $body);
+        $this->assertStringContainsString('Baloo (Paul Martin) (hors liste)', $body, 'the column stays, to empty it');
+    }
+
     /** @param list<array{member_id: int, date: string, state: string}> $cells */
     private function saveJuly(array $cells): \Core\Http\Response
     {

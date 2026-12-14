@@ -131,6 +131,35 @@ class SosVirtualEventProviderTest extends TestCase
         $this->assertSame([self::SCOUT_YEAR_ID], $askedYears);
     }
 
+    /**
+     * A day a listed member also holds is covered — the line follows them —
+     * so the streak of the member no longer in the list is cut there and
+     * only the days nobody of the list holds say « non assurée ».
+     */
+    public function testOnlyTheDaysNobodyOfTheListHoldsArePublishedAsNotCovered(): void
+    {
+        $this->oncall(42, '2026-09-06');
+        $this->oncall(43, '2026-09-05', '2026-09-06', '2026-09-07');
+        $provider = $this->provider(
+            profilesByMemberId: [42 => $this->profile(42, 'Akela'), 43 => $this->profile(43, 'Baloo')],
+            listedMemberIds: static fn(int $scoutYearId): array => [42]
+        );
+
+        $events = [];
+        foreach ($this->collect($provider, '2026-09-01', '2026-09-30') as $event) {
+            if (str_contains($event->title, 'Baloo')) {
+                $events[] = [$event->startDate, $event->endDate, $event->title];
+            }
+        }
+
+        $uncovered = "SOS Staff d'U — garde non assurée : Baloo (Jean Dupont)";
+        $this->assertSame([
+            ['2026-09-05', '2026-09-05', $uncovered],
+            ['2026-09-06', '2026-09-06', "SOS Staff d'U : Baloo (Jean Dupont)"],
+            ['2026-09-07', '2026-09-07', $uncovered],
+        ], $events);
+    }
+
     public function testConsecutiveOncallDaysMergeIntoOneStreakEvent(): void
     {
         $this->oncall(42, '2026-09-04', '2026-09-05', '2026-09-06');

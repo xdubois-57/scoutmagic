@@ -100,6 +100,27 @@ class RedirectServiceTest extends TestCase
         );
     }
 
+    /**
+     * Issue #1520: the uncovered duties are recorded as known only once
+     * reported — a journal that failed leaves them new, so the next pass
+     * reports them instead of never.
+     */
+    public function testUncoveredDutiesAreRecordedOnlyOnceReported(): void
+    {
+        $settings = $this->createMock(SosSettingsService::class);
+        $settings->method('uncoveredDuties')->willReturn([]);
+        $settings->expects($this->never())->method('recordUncoveredDuties');
+        $this->settingsService = $settings;
+        $this->journalService->method('log')->willThrowException(new \RuntimeException('journal down'));
+
+        try {
+            $this->service()->noteUncoveredDuties([['date' => '2026-12-20', 'member_id' => 7]], 1);
+            $this->fail('the journal failure was swallowed');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('journal down', $e->getMessage());
+        }
+    }
+
     public function testApplyThrowsWhenNoProviderConfigured(): void
     {
         $this->providerConfigService->method('getActiveProvider')->willReturn(null);

@@ -478,6 +478,11 @@ class SosSettingsServiceTest extends TestCase
         $this->service->setTransitionHour('09:30');
         $this->assertSame('09:30', $this->service->getTransitionHour());
         $this->assertNull($this->service->invalidStoredTransitionHour());
+
+        // `$` would let a final newline through, and every `{date} {hour}:00`
+        // built from it would throw.
+        $this->settingService->setInternal('transition_hour', "10:30\n", 'sos_staff');
+        $this->assertSame('10:00', $this->service->getTransitionHour());
     }
 
     /**
@@ -502,7 +507,7 @@ class SosSettingsServiceTest extends TestCase
             );
         }
 
-        foreach (['10h', '25:00', '9:30', '10:60', '10:00 '] as $notAnHour) {
+        foreach (['10h', '25:00', '9:30', '10:60', '10:00 ', "10:00\n"] as $notAnHour) {
             try {
                 $settings->set('transition_hour', $notAnHour, 'sos_staff');
                 $this->fail("« {$notAnHour} » was accepted");
