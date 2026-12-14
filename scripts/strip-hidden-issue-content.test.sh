@@ -473,6 +473,11 @@ expect "${M}<span title=survol>texte</span>" '<span title=survol TITLE=cache>tex
 expect '<img src="/a.png">' '<img src="/a.png" src="/b.png">'
 expect "${M}<a href=\"/a\">texte</a>" '<a href="/a" href="/b">texte</a>'
 expect '<span title="survol">texte</span>' '<span title="survol">texte</span>'
+# `open` opens a <details> whatever its flag-like value; a sentence there is
+# free text (Claude review on #1825).
+expect '<details open="true">texte</details>' '<details open="true">texte</details>'
+expect '<details open=open>texte</details>' '<details open=open>texte</details>'
+expect '<details open="1">texte</details>' '<details open="1">texte</details>'
 # An element left open at the very end of the text holds nothing either.
 expect "${M}" '<span title="secret">'
 expect "${M} <b>  " '<span title="secret"> <b>  '

@@ -366,7 +366,10 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             return 1 if $name eq "title" && $tag !~ /\A(?:br|wbr|hr|source)\z/;
             return 1 if $name eq "href" && $tag eq "a" && $v =~ /\A\S+\z/;
             return 1 if $name eq "src" && $tag eq "img" && $v =~ /\A\S+\z/;
-            return 1 if $name eq "open" && $tag eq "details" && $v =~ /\A(?:open)?\z/i;
+            # `open` is a boolean attribute: its presence opens the block, whatever
+            # its value (`open="true"`). Only a value that reads as a flag is
+            # kept; a sentence there is free text nobody sees.
+            return 1 if $name eq "open" && $tag eq "details" && $v =~ /\A(?:open|true|false|yes|no|on|off|[01])?\z/i;
             return 1 if $name =~ /\A(?:width|height)\z/ && $tag =~ /\A(?:img|table|td|th)\z/ && $v =~ /\A[0-9]{1,5}(?:%|px)?\z/;
             return 1 if $name =~ /\A(?:colspan|rowspan)\z/ && $tag =~ /\A(?:td|th)\z/ && $v =~ /\A[0-9]{1,4}\z/;
             return 1 if $name eq "start" && $tag eq "ol" && $v =~ /\A-?[0-9]{1,9}\z/;
