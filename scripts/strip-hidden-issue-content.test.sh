@@ -423,6 +423,11 @@ expect "$M" '<video title="consigne cachée"></video>'
 expect "$M" '<span title="consigne cachée"><video></video></span>'
 expect "$M" '[<video></video>](<a whole hidden sentence>)'
 expect '[<video poster="/p.png"></video>](https://exemple.test/x)' '[<video poster="/p.png"></video>](https://exemple.test/x)'
+# Headings go from h1 to h6: `<h7>` and `<h8>` are no element, which the
+# sanitizer of GitHub removes, so what they carry is free text nobody sees.
+expect '<h6 title="survol">texte</h6>' '<h6 title="survol">texte</h6>'
+expect "${M}<h7>texte</h7>" '<h7 title="consigne cachée">texte</h7>'
+expect "${M}<h8>texte</h8>" '<h8 align="center">texte</h8>'
 # An image with no address, or an empty one, paints nothing either, the same
 # way: its wrapper, or the link around it, is empty.
 expect '<img>' '<img>'

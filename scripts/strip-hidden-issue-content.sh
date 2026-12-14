@@ -272,7 +272,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # Case-insensitive on its own: a flagless qr// resets the `i` of the
         # substitution around it, and GitHub renders `<SPAN>` like `<span>`.
         my $void  = qr/br|hr|wbr|img|input|source/i;
-        my $known = qr/$void|a|abbr|b|bdo|blockquote|caption|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|h[1-8]|i|ins|kbd|li|mark|ol|p|picture|pre|q|rp|rt|ruby|s|samp|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|ul|var|video/i;
+        my $known = qr/$void|a|abbr|b|bdo|blockquote|caption|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|h[1-6]|i|ins|kbd|li|mark|ol|p|picture|pre|q|rp|rt|ruby|s|samp|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|ul|var|video/i;
         # The alternative text of an image and title show only when it fails to
         # load, or on hover: a transparent pixel can carry a whole
         # instruction there. Both are emptied, for every image — the image
@@ -443,7 +443,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             return 1 if $name =~ /\A(?:width|height)\z/ && $tag =~ /\A(?:img|video|table|td|th)\z/ && $v =~ /\A[0-9]{1,5}(?:%|px)?\z/ && $v !~ /\A0+(?:%|px)?\z/;
             return 1 if $name =~ /\A(?:colspan|rowspan)\z/ && $tag =~ /\A(?:td|th)\z/ && $v =~ /\A[0-9]{1,4}\z/;
             return 1 if $name eq "start" && $tag eq "ol" && $v =~ /\A-?[0-9]{1,9}\z/;
-            return 1 if $name eq "align" && $tag =~ /\A(?:p|div|h[1-8]|img|caption|table|tbody|thead|tfoot|tr|td|th)\z/
+            return 1 if $name eq "align" && $tag =~ /\A(?:p|div|h[1-6]|img|caption|table|tbody|thead|tfoot|tr|td|th)\z/
                 && $v =~ /\A(?:left|right|center|justify|top|middle|bottom)\z/i;
             return 1 if $name eq "valign" && $tag =~ /\A(?:tbody|thead|tfoot|tr|td|th)\z/
                 && $v =~ /\A(?:top|middle|bottom|baseline)\z/i;
