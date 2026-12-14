@@ -475,6 +475,36 @@ class AnalyzeStoredMessagesHandlerTest extends TestCase
         );
     }
 
+    /**
+     * The same message claimed by a sync pass between this pass's query and
+     * its turn (#1466 review): the attachments stay that pass's, and the
+     * message is not marked as read — the sync links it, but only this pass
+     * reads its content, so it must still come back here once finished.
+     */
+    public function testAMessageAPassClaimedMeanwhileIsLeftForALaterDeferredPass(): void
+    {
+        $claimed = $this->storeMessage('reprise@mail', claimedAt: new \DateTimeImmutable('-2 days'));
+        // The concurrent claim: the release finds nothing left to clear.
+        $this->pdo->exec(
+            'CREATE TRIGGER concurrent_claim BEFORE UPDATE OF attachments_pending ON inbound_messages
+             BEGIN SELECT RAISE(IGNORE); END'
+        );
+        $asked = false;
+        $consumer = new FakeMessageConsumer('rental', null, function () use (&$asked): AnalysisResult {
+            $asked = true;
+
+            return new AnalysisResult([]);
+        });
+
+        $this->runPass($consumer);
+
+        $this->assertFalse($asked, 'its attachments are not finished');
+        $this->assertNull(
+            $this->pdo->query('SELECT stored_analysis_at FROM inbound_messages WHERE id = ' . $claimed)->fetchColumn(),
+            'still owed its deferred analysis once the sync finishes it'
+        );
+    }
+
     private function runPass(?FakeMessageConsumer $consumer): void
     {
         $registry = new MessageConsumerRegistry();

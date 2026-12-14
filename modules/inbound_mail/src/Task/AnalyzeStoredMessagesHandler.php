@@ -158,17 +158,13 @@ class AnalyzeStoredMessagesHandler implements TaskHandlerInterface
         $filed = 0;
 
         foreach ($messages->findMessagesAwaitingStoredAnalysis(self::BATCH_SIZE) as $messageId) {
-            // Marked before the work, not after. A message whose analysis
-            // throws must not be retried forever at the head of the queue,
-            // blocking everything behind it — the same reason the sync
-            // cursor advances past a message it could not use.
-            $messages->markStoredAnalysisDone($messageId, $now);
-
             // Pending attachments no pass has come back for in a day (#1466
             // review): the message was deleted from the server after a pass
             // died on it, so none ever will. They are given up, and the
             // message is analysed and linked on what it has. A pass that
-            // claimed them in the meantime keeps them, and links it itself.
+            // claimed them in the meantime keeps them — and the message is
+            // left unmarked, so this pass reads it once that one is done:
+            // the sync links it, but only this pass reads its content.
             if ($messages->attachmentsPending($messageId)) {
                 if (!$messages->abandonAttachments(
                     $messageId,
@@ -178,6 +174,12 @@ class AnalyzeStoredMessagesHandler implements TaskHandlerInterface
                 }
                 $this->analysisJournal?->attachmentsAbandoned($messageId);
             }
+
+            // Marked before the work, not after. A message whose analysis
+            // throws must not be retried forever at the head of the queue,
+            // blocking everything behind it — the same reason the sync
+            // cursor advances past a message it could not use.
+            $messages->markStoredAnalysisDone($messageId, $now);
 
             $stored = $messages->findAnyForAnalysis($messageId);
             if ($stored === null) {
