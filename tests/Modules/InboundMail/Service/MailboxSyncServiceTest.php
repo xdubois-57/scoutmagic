@@ -507,7 +507,8 @@ class MailboxSyncServiceTest extends TestCase
                 MessageDirection $direction = MessageDirection::RECEIVED,
                 bool $senderVerified = false,
                 ?\DateTimeImmutable $receivedAt = null,
-                bool $attachmentsPending = false
+                bool $attachmentsPending = false,
+                ?\DateTimeImmutable $claimedAt = null
             ): int {
                 if ($messageId === 'refuse@example.be') {
                     throw new \PDOException(
@@ -518,7 +519,7 @@ class MailboxSyncServiceTest extends TestCase
                 return parent::create(
                     $mailboxId, $folder, $uidValidity, $imapUid, $messageId, $inReplyTo, $subject, $fromEmail,
                     $fromName, $bodyText, $bodyHtml, $sentAt, $toEmails, $isBulk, $rawHeaders, $direction,
-                    $senderVerified, $receivedAt, $attachmentsPending
+                    $senderVerified, $receivedAt, $attachmentsPending, $claimedAt
                 );
             }
         };
@@ -593,7 +594,8 @@ class MailboxSyncServiceTest extends TestCase
                 MessageDirection $direction = MessageDirection::RECEIVED,
                 bool $senderVerified = false,
                 ?\DateTimeImmutable $receivedAt = null,
-                bool $attachmentsPending = false
+                bool $attachmentsPending = false,
+                ?\DateTimeImmutable $claimedAt = null
             ): int {
                 if ($this->busy) {
                     $e = new \PDOException('SQLSTATE[' . $this->errorInfo[0] . ']: ' . $this->errorInfo[2]);
@@ -604,7 +606,7 @@ class MailboxSyncServiceTest extends TestCase
                 return parent::create(
                     $mailboxId, $folder, $uidValidity, $imapUid, $messageId, $inReplyTo, $subject, $fromEmail,
                     $fromName, $bodyText, $bodyHtml, $sentAt, $toEmails, $isBulk, $rawHeaders, $direction,
-                    $senderVerified, $receivedAt, $attachmentsPending
+                    $senderVerified, $receivedAt, $attachmentsPending, $claimedAt
                 );
             }
         };
@@ -1167,6 +1169,7 @@ class MailboxSyncServiceTest extends TestCase
         $this->assertSame([], $consumer->linked);
         $this->assertSame([], $this->messageRepository->findMessagesAwaitingStoredAnalysis(10), 'not analysed half-written');
 
+        $this->abandonAttachmentClaims();
         $this->service = $this->createSyncService(journal: $journal);
         $this->sync();
 
@@ -1323,12 +1326,123 @@ class MailboxSyncServiceTest extends TestCase
         $this->assertTrue($this->messageRepository->attachmentsPending($id));
 
         usleep(1_100_000); // a missing Date: reads as "now", to the second
+        $this->abandonAttachmentClaims();
         $this->service = $this->createSyncService(journal: $journal);
         $this->sync();
 
         $this->assertSame(1, $this->countMessages());
         $this->assertFalse($this->messageRepository->attachmentsPending($id));
         $this->assertSame(2, $this->attachmentRows($id));
+    }
+
+    /**
+     * The scheduled relève and « Relever le courrier maintenant » reading the
+     * same box at once (#1466 review): while one pass holds a fresh claim on
+     * a message's attachments, the other writes none of them and stops the
+     * folder short of it, without failing the box; once the claim is
+     * abandoned, a pass finishes it.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('readPaths')]
+    public function testAPassLeavesAMessageWhoseAttachmentsAnotherPassIsWriting(bool $firstRead): void
+    {
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        $this->registry->register($this->claimEverything());
+        $this->addMessageWithAttachments(10, 'en-cours@example.be', 2);
+        $this->addMessage(11, messageId: 'suivant@example.be');
+        if (!$firstRead) {
+            // A box already read up to UID 5: both arrive as new mail.
+            $this->mailboxRepository->saveCursor(new \Modules\InboundMail\Mailbox\FolderCursor(
+                $this->mailboxId,
+                'INBOX',
+                $this->client->folderState('INBOX')->uidValidity,
+                5
+            ));
+        }
+        $this->service = $this->createSyncService(
+            journal: $journal,
+            uploadHandler: $this->uploadHandlerFailingOnCall(2, self::serverGoneAway())
+        );
+        $this->sync();
+        $id = (int) $this->messageRepository->findIdByMessageId($this->mailboxId, 'en-cours@example.be');
+
+        // The claim of the pass that created it is still fresh: a live pass.
+        $this->service = $this->createSyncService(journal: $journal);
+        $this->assertFalse($this->sync()->isFailure(), 'two passes meeting is not a failure');
+
+        $this->assertSame(1, $this->attachmentRows($id), 'nothing written over the other pass');
+        $this->assertTrue($this->messageRepository->attachmentsPending($id));
+        $cursor = $this->mailboxRepository->findCursor($this->mailboxId, 'INBOX');
+        if ($firstRead) {
+            $this->assertSame([10, 11], $cursor->nextPending(10), 'both stay on the first read\'s list');
+        } else {
+            $this->assertSame(5, $cursor->lastUid, 'the cursor stays short of it');
+        }
+        $this->assertNull($this->messageRepository->findIdByMessageId($this->mailboxId, 'suivant@example.be'));
+        $this->assertSame(0, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'inbound_message_store_failed'"
+        )->fetchColumn());
+
+        $this->abandonAttachmentClaims();
+        $this->sync();
+
+        $this->assertSame(2, $this->attachmentRows($id));
+        $this->assertFalse($this->messageRepository->attachmentsPending($id));
+        $this->assertNotNull($this->messageRepository->findIdByMessageId($this->mailboxId, 'suivant@example.be'));
+        $this->assertFalse($this->mailboxRepository->findCursor($this->mailboxId, 'INBOX')->hasPending());
+    }
+
+    /** @return array<string, array{bool}> */
+    public static function readPaths(): array
+    {
+        return ['new mail above the cursor' => [false], 'a first read\'s retained messages' => [true]];
+    }
+
+    /**
+     * Something that is not a failing database server, thrown while the
+     * attachments are written (#1466 review): the message is skipped for
+     * good, so it must not stay pending — unlinked and out of the deferred
+     * analysis. Its associations are made and called back, and the failure
+     * is journalled as any other.
+     */
+    public function testAFailureWhileWritingAttachmentsLeavesTheMessageLinkedAndComplete(): void
+    {
+        $this->messageRepository = new class ($this->pdo, $this->encryption) extends InboundMessageRepository {
+            public function addAttachment(
+                int $messageId,
+                int $fileId,
+                string $filename,
+                string $mimeType,
+                int $sizeBytes,
+                string $contentHash,
+                ?\DateTimeImmutable $intakeChargedAt = null
+            ): int {
+                throw new \RuntimeException('bug');
+            }
+        };
+        $consumer = $this->claimEverything();
+        $this->registry->register($consumer);
+        $this->service = $this->createSyncService(journal: new JournalService(new JournalRepository($this->pdo)));
+        $this->addMessageWithAttachments(10, 'panne@example.be', 2);
+
+        $this->assertFalse($this->sync()->isFailure());
+
+        $id = (int) $this->messageRepository->findIdByMessageId($this->mailboxId, 'panne@example.be');
+        $this->assertFalse($this->messageRepository->attachmentsPending($id));
+        $this->assertSame(1, $this->messageRepository->countLinks($id));
+        $this->assertCount(1, $consumer->linked);
+        $this->assertSame([$id], $this->messageRepository->findMessagesAwaitingStoredAnalysis(10));
+        $this->assertSame(1, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'inbound_message_store_failed'"
+        )->fetchColumn());
+    }
+
+    /** Every claim on attachments made older than any pass can live: the pass that made it died. */
+    private function abandonAttachmentClaims(): void
+    {
+        $this->pdo->exec(
+            "UPDATE inbound_messages SET attachments_claimed_at = '2027-07-12 09:00:00'"
+            . ' WHERE attachments_claimed_at IS NOT NULL'
+        );
     }
 
     /** An UploadHandler that throws $failure on its $call-th file, and stores every other. */

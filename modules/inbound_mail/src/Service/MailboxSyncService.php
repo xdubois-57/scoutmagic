@@ -82,6 +82,14 @@ class MailboxSyncService
      */
     public const BATCH_SIZE = 50;
 
+    /**
+     * How long a claim on a message's attachments holds (issue #1466): a
+     * pass that has held one longer is taken for dead and its message
+     * resumed. The manual refresh's own lock lasts as long, for the same
+     * reason — `max_execution_time` kills a pass long before.
+     */
+    public const ATTACHMENT_CLAIM_TTL_SECONDS = ManualRefreshService::LOCK_TTL_SECONDS;
+
     /** MySQL/MariaDB error codes that are the server's, not one message's (isTransientDatabaseFailure()). */
     private const SERVER_FAILURE_CODES = [1021, 1030, 1114, 1142, 1205, 1290, 2002, 2006, 2013];
     public const ORIGIN_MANUAL = 'manual';
@@ -391,10 +399,19 @@ class MailboxSyncService
         // above the cursor: a `*` range on an empty tail hands back the
         // last message, body and all, for nothing.
         if (!$cursor->hasPending() || $folderState->highestUid > $cursor->lastUid) {
+            $stoppedShort = false;
             foreach ($client->fetchSince($folder, $cursor->lastUid, self::BATCH_SIZE) as $message) {
                 $seen++;
-                if ($this->storeAlone($mailbox, $folder, $message, $consumers, $client, $direction, $now)) {
-                    $stored++;
+                try {
+                    if ($this->storeAlone($mailbox, $folder, $message, $consumers, $client, $direction, $now)) {
+                        $stored++;
+                    }
+                } catch (AttachmentsBeingWrittenElsewhere) {
+                    // Another pass is on this message (issue #1466): the
+                    // cursor stays short of it and the next pass reads it
+                    // again, finished or abandoned by then.
+                    $stoppedShort = true;
+                    break;
                 }
 
                 // Advanced for every message, claimed or not — see the
@@ -404,7 +421,9 @@ class MailboxSyncService
             // And past what the client read but could not hand back: it is
             // not in the loop above, and a cursor left below it would fetch
             // it again on every pass.
-            $cursor = $cursor->advancedTo($client->lastSkippedUid());
+            if (!$stoppedShort) {
+                $cursor = $cursor->advancedTo($client->lastSkippedUid());
+            }
         }
 
         // Then the retained messages of a first read, by name, with what is
@@ -413,13 +432,24 @@ class MailboxSyncService
         // rest. They are all at or below the cursor: it does not move.
         $batch = $cursor->nextPending(self::BATCH_SIZE - $seen);
         if ($batch !== []) {
+            $done = $batch;
             foreach ($client->fetchUids($folder, $batch) as $message) {
                 $seen++;
-                if ($this->storeAlone($mailbox, $folder, $message, $consumers, $client, $direction, $now, true)) {
-                    $stored++;
+                try {
+                    if ($this->storeAlone($mailbox, $folder, $message, $consumers, $client, $direction, $now, true)) {
+                        $stored++;
+                    }
+                } catch (AttachmentsBeingWrittenElsewhere) {
+                    // As above: this one, and what was not reached yet,
+                    // stay on the list for the next pass.
+                    $done = array_values(array_filter(
+                        $batch,
+                        static fn(int $uid): bool => $uid < $message->uid
+                    ));
+                    break;
                 }
             }
-            $cursor = $cursor->withoutPending($batch);
+            $cursor = $cursor->withoutPending($done);
         }
 
         $this->mailboxRepository->saveCursor($cursor);
@@ -454,6 +484,8 @@ class MailboxSyncService
     ): bool {
         try {
             return $this->store($mailbox, $message, $consumers, $client, $direction, $now, $firstReadHistory);
+        } catch (AttachmentsBeingWrittenElsewhere $e) {
+            throw $e;
         } catch (\Throwable $e) {
             // A database that is only busy or briefly gone fails the same
             // way for every message, and succeeds on the next pass: that
@@ -754,13 +786,27 @@ class MailboxSyncService
         // #1466): the ones not yet recorded are written now, whichever copy
         // of it is being read again.
         if ($existingId !== null && $this->messageRepository->attachmentsPending($existingId)) {
+            // Taken on only if no live pass is on it: the scheduled relève
+            // and « Relever le courrier maintenant » can read the same box at
+            // once, and the second must not write the first one's files
+            // again. A claim that does not go through is that other pass at
+            // work — or one that finished an instant ago, which the next
+            // pass finds complete.
+            if (!$this->messageRepository->claimAttachmentResume(
+                $existingId,
+                $now,
+                $now->modify('-' . self::ATTACHMENT_CLAIM_TTL_SECONDS . ' seconds')
+            )) {
+                throw new AttachmentsBeingWrittenElsewhere();
+            }
             $this->resumeAttachments(
                 $message,
                 $existingId,
                 $mailbox->id,
                 $candidate->bodyHtml,
                 !$isSent && !$firstReadHistory,
-                $now
+                $now,
+                $results
             );
 
             // Its associations are written only once its attachments are
@@ -837,23 +883,29 @@ class MailboxSyncService
             senderVerified: $senderVerified,
             // Until every attachment is recorded (issue #1466): a pass
             // stopped before that leaves the flag up for the next one.
-            attachmentsPending: $this->writesAttachmentsOf($message)
+            attachmentsPending: $this->writesAttachmentsOf($message),
+            claimedAt: $now
         );
 
         // One line per message, whatever came of it — « personne ne l'a
         // reconnu » included, which is the answer a unit most often needs
         // and the one that was hardest to get. Never the subject, never the
         // sender: an internal id and what each module answered (§8.6).
-        $this->analysisJournal?->analysed(
-            $storedId,
-            $mailbox->id,
-            array_map(
-                static fn(MessageConsumerInterface $consumer): string => $consumer->consumerId(),
-                $consumers
-            ),
-            $results,
-            AnalysisJournal::PASS_ARRIVAL
-        );
+        try {
+            $this->analysisJournal?->analysed(
+                $storedId,
+                $mailbox->id,
+                array_map(
+                    static fn(MessageConsumerInterface $consumer): string => $consumer->consumerId(),
+                    $consumers
+                ),
+                $results,
+                AnalysisJournal::PASS_ARRIVAL
+            );
+        } catch (\Throwable) {
+            // A journal that fails must not fail the message: from here on
+            // a failure would leave it without its associations (#1466).
+        }
 
         // Attachments before the associations and their callbacks,
         // deliberately: a consumer's `onLinked()` is where it turns them
@@ -862,17 +914,21 @@ class MailboxSyncService
         // no association behind (issue #1466): `applyAndReport()` reports
         // only the links it creates, so links already there would never be
         // called back once the resumed attachments are in.
-        $this->storeAttachments(
-            $message,
-            $storedId,
-            $mailbox->id,
-            $candidate->bodyHtml,
-            // Mail the box sent is the unit's own, and a first read's
-            // retained messages are its history (issue #1534): neither is
-            // held to the intake budget.
-            !$isSent && !$firstReadHistory,
-            $now
-        );
+        try {
+            $this->storeAttachments(
+                $message,
+                $storedId,
+                $mailbox->id,
+                $candidate->bodyHtml,
+                // Mail the box sent is the unit's own, and a first read's
+                // retained messages are its history (issue #1534): neither
+                // is held to the intake budget.
+                !$isSent && !$firstReadHistory,
+                $now
+            );
+        } catch (\Throwable $e) {
+            $this->settleAfterAttachmentFailure($e, $storedId, $results);
+        }
         if ($this->writesAttachmentsOf($message)) {
             $this->messageRepository->markAttachmentsStored($storedId);
         }
@@ -964,6 +1020,35 @@ class MailboxSyncService
     }
 
     /**
+     * Something failed while this message's attachments were written, and
+     * it is not a failing database server (issue #1466). `storeAlone()`
+     * will journal it and skip the message for good — the cursor moves on,
+     * so no pass resumes it. Left as it is, it would stay pending, without
+     * its associations and out of the deferred analysis: lost in its own
+     * way. So the attachments not written are given up, its associations
+     * made and called back, and the failure goes on to be journalled. A
+     * failing database server stops the folder instead, the message read
+     * again and resumed.
+     *
+     * @param array<string, \Modules\InboundMail\Api\AnalysisResult> $results
+     */
+    private function settleAfterAttachmentFailure(\Throwable $e, int $messageId, array $results): never
+    {
+        if (self::isTransientDatabaseFailure($e)) {
+            throw $e;
+        }
+
+        try {
+            $this->messageRepository->markAttachmentsStored($messageId);
+            $this->notifyApplied($messageId, $this->applier->applyAndReport($messageId, $results));
+        } catch (\Throwable $settling) {
+            error_log('ScoutMagic: inbound message settling failed (' . $settling::class . ').');
+        }
+
+        throw $e;
+    }
+
+    /**
      * Whether `store()` writes this message's attachments at all — the
      * condition the pending flag is raised and cleared under (issue #1466).
      */
@@ -1014,6 +1099,9 @@ class MailboxSyncService
      * The attachments a stopped pass left unwritten (issue #1466), then the
      * flag down, and one journal line saying what the resumption did. Never
      * a file name or a subject (§8.6).
+     *
+     * @param array<string, \Modules\InboundMail\Api\AnalysisResult> $results what the consumers
+     *   answered, applied if the resumption itself fails
      */
     private function resumeAttachments(
         FetchedMessage $message,
@@ -1021,17 +1109,22 @@ class MailboxSyncService
         int $mailboxId,
         string $sanitizedHtml,
         bool $heldToIntakeBudget,
-        \DateTimeImmutable $now
+        \DateTimeImmutable $now,
+        array $results
     ): void {
-        $counts = $this->storeAttachments(
-            $message,
-            $messageId,
-            $mailboxId,
-            $sanitizedHtml,
-            $heldToIntakeBudget,
-            $now,
-            $this->messageRepository->recordedAttachmentHashes($messageId)
-        );
+        try {
+            $counts = $this->storeAttachments(
+                $message,
+                $messageId,
+                $mailboxId,
+                $sanitizedHtml,
+                $heldToIntakeBudget,
+                $now,
+                $this->messageRepository->recordedAttachmentHashes($messageId)
+            );
+        } catch (\Throwable $e) {
+            $this->settleAfterAttachmentFailure($e, $messageId, $results);
+        }
         $this->messageRepository->markAttachmentsStored($messageId);
 
         try {

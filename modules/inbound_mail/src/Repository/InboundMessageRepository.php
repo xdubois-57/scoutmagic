@@ -112,7 +112,8 @@ class InboundMessageRepository
         MessageDirection $direction = MessageDirection::RECEIVED,
         bool $senderVerified = false,
         ?\DateTimeImmutable $receivedAt = null,
-        bool $attachmentsPending = false
+        bool $attachmentsPending = false,
+        ?\DateTimeImmutable $claimedAt = null
     ): int {
         $stmt = $this->pdo->prepare(
             'INSERT INTO inbound_messages
@@ -121,8 +122,8 @@ class InboundMessageRepository
                  subject_encrypted, from_email_encrypted, from_name_encrypted, message_id_encrypted,
                  in_reply_to_encrypted, to_emails_encrypted, body_text_encrypted, body_html_encrypted,
                  raw_headers_encrypted, sent_at, received_at, is_bulk, direction, sender_verified,
-                 attachments_pending)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                 attachments_pending, attachments_claimed_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $stmt->execute([
             $mailboxId,
@@ -153,6 +154,9 @@ class InboundMessageRepository
             $direction->value,
             $senderVerified ? 1 : 0,
             $attachmentsPending ? 1 : 0,
+            // Claimed by the pass creating it, which writes them next, at
+            // that pass's clock.
+            $attachmentsPending ? ($claimedAt ?? new \DateTimeImmutable())->format('Y-m-d H:i:s') : null,
         ]);
 
         return (int) $this->pdo->lastInsertId();
@@ -173,8 +177,31 @@ class InboundMessageRepository
     /** Every attachment of this message is now stored or recorded as omitted (issue #1466). */
     public function markAttachmentsStored(int $messageId): void
     {
-        $this->pdo->prepare('UPDATE inbound_messages SET attachments_pending = 0 WHERE id = ?')
-            ->execute([$messageId]);
+        $this->pdo->prepare(
+            'UPDATE inbound_messages SET attachments_pending = 0, attachments_claimed_at = NULL WHERE id = ?'
+        )->execute([$messageId]);
+    }
+
+    /**
+     * Take on finishing this message's attachments, unless another pass is
+     * on it (issue #1466): true when the attachments are still pending and
+     * their last claim is older than $staleBefore — a pass that died —
+     * and this one now holds it. One statement, so of two passes asking at
+     * once only one gets true.
+     */
+    public function claimAttachmentResume(
+        int $messageId,
+        \DateTimeImmutable $now,
+        \DateTimeImmutable $staleBefore
+    ): bool {
+        $stmt = $this->pdo->prepare(
+            'UPDATE inbound_messages SET attachments_claimed_at = ?
+              WHERE id = ? AND attachments_pending = 1
+                AND (attachments_claimed_at IS NULL OR attachments_claimed_at < ?)'
+        );
+        $stmt->execute([$now->format('Y-m-d H:i:s'), $messageId, $staleBefore->format('Y-m-d H:i:s')]);
+
+        return $stmt->rowCount() === 1;
     }
 
     /**

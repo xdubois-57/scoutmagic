@@ -278,6 +278,16 @@ CREATE TABLE IF NOT EXISTS inbound_messages (
     -- complete, which it was as far as anybody can tell.
     attachments_pending TINYINT(1) NOT NULL DEFAULT 0,
 
+    -- When a pass took on writing this message's attachments (issue
+    -- #1466): the pass that created the row, or one resuming it. The
+    -- scheduled relève and « Relever le courrier maintenant » can read the
+    -- same box at once; without a claim, the second would see the flag
+    -- above while the first is still writing and write the same files
+    -- again. A pass resumes only a claim older than
+    -- MailboxSyncService::ATTACHMENT_CLAIM_TTL_SECONDS, which is a pass
+    -- that died. NULL once the attachments are all recorded.
+    attachments_claimed_at DATETIME NULL,
+
     -- A message exists **once per mailbox**, whatever UID it now carries
     -- after a renumbering and however many objects it ends up associated
     -- with. Under a new name because SchemaComparator matches an index by
