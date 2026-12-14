@@ -243,8 +243,8 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # The tags GitHub renders, void ones included (`<br data-x>`).
         # Case-insensitive on its own: a flagless qr// resets the `i` of the
         # substitution around it, and GitHub renders `<SPAN>` like `<span>`.
-        my $void  = qr/br|hr|wbr|img|source/i;
-        my $known = qr/$void|a|abbr|b|bdo|blockquote|caption|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|h[1-8]|i|ins|kbd|li|mark|ol|p|picture|pre|q|rp|rt|ruby|s|samp|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|ul|var/i;
+        my $void  = qr/br|hr|wbr|img|input|source/i;
+        my $known = qr/$void|a|abbr|b|bdo|blockquote|caption|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|h[1-8]|i|ins|kbd|li|mark|ol|p|picture|pre|q|rp|rt|ruby|s|samp|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|ul|var|video/i;
         # The alternative text of an image and title show only when it fails to
         # load, or on hover: a transparent pixel can carry a whole
         # instruction there. Both are emptied, for every image — the image
@@ -285,7 +285,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             pos($_) = 0;
             while (/<($known)(?=[\s\/>])($attrs)>/gi) {
                 my ($tag, $text, $start, $after) = ($1, $2, $-[0], $+[0]);
-                next if $tag =~ /\A(?:br|hr|wbr|img|source)\z/i;
+                next if $tag =~ /\A(?:br|hr|wbr|img|input|source)\z/i;
                 next unless lc($tag) eq "a" || $has->($text, "title");
                 my ($q, $end, @stack) = ($after);
                 # Unread unless the walk ends on something it can judge: out of
@@ -301,7 +301,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                     if (/\G\Q$m\E/gc) { $q = pos($_); next; }
                     # A line break, a word break or a <source> shows nothing.
                     if (/\G<(?:br|wbr|source)(?=[\s\/>])$attrs>/gci) { $q = pos($_); next; }
-                    if (/\G<(?!(?:br|hr|wbr|img|source)[\s\/>])($known)(?=[\s\/>])$attrs>/gci) {
+                    if (/\G<(?!(?:br|hr|wbr|img|input|source)[\s\/>])($known)(?=[\s\/>])$attrs>/gci) {
                         push @stack, lc $1;
                         $q = pos($_);
                         next;
@@ -348,7 +348,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # holding nothing — `[<wbr>](…)`, `[<span></span>](…)` — shows no text
         # either, whatever its destination. Every alternative starts with its
         # own character, so the run is read one way only.
-        my $nothing = qr/(?>(?:$blank|\Q$m\E|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<(?!(?i:hr|img)[\s\/>])$known(?=[\s\/>])$attrs>|<\/$known[ \t]*>)*)/;
+        my $nothing = qr/(?>(?:$blank|\Q$m\E|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<(?!(?i:hr|img|input)[\s\/>])$known(?=[\s\/>])$attrs>|<\/$known[ \t]*>)*)/;
         s{(?<!!)\[$nothing\]\($anydest\)}{$m}g;
         # Issue #1583: any attribute GitHub removes or never shows carries free
         # text nobody sees — `data-*`, `align="…"`, `name`, `id`, `class`,
@@ -379,13 +379,20 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # its value (`open="true"`). Only a value that reads as a flag is
             # kept; a sentence there is free text nobody sees.
             return 1 if $name eq "open" && $tag eq "details" && $v =~ /\A(?:open|true|false|yes|no|on|off|[01])?\z/i;
-            return 1 if $name =~ /\A(?:width|height)\z/ && $tag =~ /\A(?:img|table|td|th)\z/ && $v =~ /\A[0-9]{1,5}(?:%|px)?\z/;
+            return 1 if $name =~ /\A(?:width|height)\z/ && $tag =~ /\A(?:img|video|table|td|th)\z/ && $v =~ /\A[0-9]{1,5}(?:%|px)?\z/;
             return 1 if $name =~ /\A(?:colspan|rowspan)\z/ && $tag =~ /\A(?:td|th)\z/ && $v =~ /\A[0-9]{1,4}\z/;
             return 1 if $name eq "start" && $tag eq "ol" && $v =~ /\A-?[0-9]{1,9}\z/;
             return 1 if $name eq "align" && $tag =~ /\A(?:p|div|h[1-8]|img|caption|table|tbody|thead|tfoot|tr|td|th)\z/
                 && $v =~ /\A(?:left|right|center|justify|top|middle|bottom)\z/i;
             return 1 if $name eq "valign" && $tag =~ /\A(?:tbody|thead|tfoot|tr|td|th)\z/
                 && $v =~ /\A(?:top|middle|bottom|baseline)\z/i;
+            # The checkbox of a task list and a video: an address without a
+            # space, a few boolean flags, a type that is `checkbox`.
+            return 1 if $name eq "src" && $tag eq "video" && $v =~ /\A\S+\z/;
+            return 1 if $name eq "poster" && $tag eq "video" && $v =~ /\A\S+\z/;
+            return 1 if $name eq "type" && $tag eq "input" && $v =~ /\Acheckbox\z/i;
+            return 1 if $name =~ /\A(?:checked|disabled)\z/ && $tag eq "input" && $v =~ /\A(?:checked|disabled|true|false|yes|no|on|off|[01])?\z/i;
+            return 1 if $name =~ /\A(?:controls|loop|muted|playsinline)\z/ && $tag eq "video" && $v =~ /\A(?:controls|loop|muted|playsinline|true|false|yes|no|on|off|[01])?\z/i;
             if ($tag eq "source") {
                 return 1 if $name eq "srcset" && $v =~ /\A\S+(?:[ ]+[0-9.]+[wx])?\z/;
                 return 1 if $name eq "media" && $v =~ /\A\([a-z-]+:[ ]*[a-z0-9-]+\)\z/i;

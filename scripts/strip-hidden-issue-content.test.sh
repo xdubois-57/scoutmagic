@@ -476,6 +476,13 @@ expect "${M}<img src=\"/a.png\">" '<img src="/a.png" src="/b.png">'
 expect '<img src="/a.png">' '<img src="/a.png" alt="x">'
 expect "${M}<img src=\"/a.png\">" '<img src="/a.png" alt="x" src="instruction cachée">'
 expect "${M}<a href=\"/a\">texte</a>" '<a href="/a" href="/b">texte</a>'
+# Two more tags GitHub renders, a task-list checkbox and a video (Claude
+# review on #1825): free text on them is removed like on any other tag.
+expect "${M}<input type=\"checkbox\" disabled>" '<input type="checkbox" data-note="instruction cachée" disabled>'
+expect '<input type="checkbox" checked disabled>' '<input type="checkbox" checked disabled>'
+expect '<span title="survol"><input type="checkbox"></span>' '<span title="survol"><input type="checkbox"></span>'
+expect "${M}<video src=\"/a.mp4\" controls></video>" '<video src="/a.mp4" controls data-x="instruction cachée"></video>'
+expect '<video src="/a.mp4" poster="/p.png" controls width="320"></video>' '<video src="/a.mp4" poster="/p.png" controls width="320"></video>'
 # What an earlier pass already replaced by the marker shows nothing either
 # (Claude review on #1825): the element it sat in is still empty.
 expect "${M}" '<span title="secret"><!-- c --></span>'
