@@ -201,7 +201,7 @@
       "key": "transition_hour",
       "default_value": "10:00",
       "type": "text",
-      "validation_regex": "^([01]\\d|2[0-3]):[0-5]\\d\\z",
+      "validation_regex": "^([01]\\d|2[0-3]):[0-5]\\d(?![\\s\\S])",
       "label": "Heure de changement de garde",
       "description": "Heure à laquelle les transitions de redirection sont exécutées chaque jour (format HH:MM)."
     },
