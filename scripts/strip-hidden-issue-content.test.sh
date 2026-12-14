@@ -498,6 +498,14 @@ expect "${M}<T>" '<T extends instruction cachée>'
 expect '<foo>texte</foo>' '<foo>texte</foo>'
 expect '<https://example.org/a> <me@example.org>' '<https://example.org/a> <me@example.org>'
 expect 'Array<string>' 'Array<string>'
+# An element whose contents GitHub removes with it hides them too (Claude
+# review on #1825): replaced whole, closed or not, whatever the case.
+expect "${M}" '<span title="secret"><script>x</script></span>'
+expect "${M}" '<script>instruction cachée</script>'
+expect "a${M}b" 'a<STYLE type="text/css">.x { color: white }</STYLE>b'
+expect "${M}" '<iframe src="/a">instruction cachée</iframe>'
+expect "avant ${M}" 'avant <script>instruction cachée sans fin'
+expect '<scripted>texte</scripted>' '<scripted>texte</scripted>'
 # What an earlier pass already replaced by the marker shows nothing either
 # (Claude review on #1825): the element it sat in is still empty.
 expect "${M}" '<span title="secret"><!-- c --></span>'

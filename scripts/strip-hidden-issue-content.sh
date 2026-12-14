@@ -156,7 +156,13 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
     # HTML comments, and the sibling constructs GitHub renders as nothing:
     # declarations, CDATA sections, processing instructions — closed, or
     # unclosed to the end of the text, as an HTML block runs.
-    my $html = qr/<!--.*?(?:-->|\z)|<!\[CDATA\[.*?(?:\]\]>|\z)|<![A-Za-z][^>]*(?:>|\z)|<\?.*?(?:\?>|\z)/s;
+    # An element whose contents the sanitizer of GitHub removes with it
+    # (`<script>`, `<style>`, `<iframe>` and the like): text nobody sees,
+    # closed by its own end tag or unclosed to the end of the text, as the
+    # HTML parser reads it. The first unclosed one takes the rest, so a pile
+    # of them costs one pass.
+    my $removed = qr/<(?<rt>(?i:script|style|iframe|noscript|noembed|noframes))(?=[\s\/>])[^>]*>.*?(?:<\/(?i:\k<rt>)[ \t\r\n]*>|\z)/s;
+    my $html = qr/<!--.*?(?:-->|\z)|<!\[CDATA\[.*?(?:\]\]>|\z)|<![A-Za-z][^>]*(?:>|\z)|<\?.*?(?:\?>|\z)|$removed/s;
     s{($html)}{ my $c = $1; $ENV{BOT} && $c =~ m{\A$own\z} ? $c : $m }gse;
     # Invisible on their own. U+FE0E/U+FE0F choose text or emoji style, and
     # one alone after a character is ordinary (the ⚠️ of the marker ends in
