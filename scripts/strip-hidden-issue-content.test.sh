@@ -423,6 +423,15 @@ expect "$M" '<video title="consigne cachée"></video>'
 expect "$M" '<span title="consigne cachée"><video></video></span>'
 expect "$M" '[<video></video>](<a whole hidden sentence>)'
 expect '[<video poster="/p.png"></video>](https://exemple.test/x)' '[<video poster="/p.png"></video>](https://exemple.test/x)'
+# An image with no address, or an empty one, paints nothing either, the same
+# way: its wrapper, or the link around it, is empty.
+expect '<img>' '<img>'
+expect "$M" '<span title="consigne cachée"><img></span>'
+expect "$M" '<span title="consigne cachée"><img src=""></span>'
+expect "$M" '[<img>](<a whole hidden sentence>)'
+expect "$M" '[<img src="">](https://exemple.test/x)'
+expect '<span title="survol"><img src="/a.png"></span>' '<span title="survol"><img src="/a.png"></span>'
+expect '[<img src="/a.png">](https://exemple.test/x)' '[<img src="/a.png">](https://exemple.test/x)'
 expect '[<img src="/a.png">](https://exemple.test/x)' '[<img src="/a.png">](https://exemple.test/x)'
 # A closing tag carrying attributes: HTML discards them, nobody sees them.
 expect "<div>x${M}</div>" '<div>x</div title="consigne cachée">'

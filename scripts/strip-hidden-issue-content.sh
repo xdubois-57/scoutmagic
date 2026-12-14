@@ -256,6 +256,18 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             my ($text, $wanted) = @_;
             return scalar grep { lc($_->[0]) eq $wanted } $attributes_of->($text);
         };
+        # An image paints something only with an address: the first `src` is the
+        # one HTML reads, and an empty one is none.
+        my $img_shows = sub {
+            my ($text) = @_;
+            for my $attr ($attributes_of->($text)) {
+                next unless lc($attr->[0]) eq "src";
+                my $v = defined $attr->[1] ? $attr->[1] : "";
+                $v =~ s/\A(["\x27])(.*)\1\z/$2/s;
+                return $v =~ /\A\S+\z/ ? 1 : 0;
+            }
+            return 0;
+        };
         # The tags GitHub renders, void ones included (`<br data-x>`).
         # Case-insensitive on its own: a flagless qr// resets the `i` of the
         # substitution around it, and GitHub renders `<SPAN>` like `<span>`.
@@ -320,6 +332,13 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                     if (/\G\Q$m\E/gc) { $q = pos($_); next; }
                     # A line break, a word break or a <source> shows nothing.
                     if (/\G<(?:br|wbr|source)(?=[\s\/>])$attrs>/gci) { $q = pos($_); next; }
+                    # An image with no address shows nothing; one with an address
+                    # shows, and falls through to the end of the walk.
+                    if (/\G<img(?=[\s\/>])($attrs)>/gci) {
+                        my $image_attrs = $1;
+                        if (!$img_shows->($image_attrs)) { $q = pos($_); next; }
+                        pos($_) = $q;
+                    }
                     # A video that has a source or a poster shows: not empty.
                     my $video_shows = /\G<video(?=[\s\/>])($attrs)>/i && ($has->($1, "src") || $has->($1, "poster"));
                     if (!$video_shows && /\G<(?!(?:br|hr|wbr|img|input|source)[\s\/>])($known)(?=[\s\/>])$attrs>/gci) {
@@ -375,13 +394,18 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # holding nothing — `[<wbr>](…)`, `[<span></span>](…)` — shows no text
         # either, whatever its destination. Every alternative starts with its
         # own character, so the run is read one way only.
-        my $nothing = qr/(?>(?:$blank|\Q$m\E|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<(?:\/|(?!(?i:hr|img|input)[\s\/>]))[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>)*)/;
-        # A video with a source or a poster in the text shows: the link is kept.
+        my $nothing = qr/(?>(?:$blank|\Q$m\E|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<(?:\/|(?!(?i:hr|input)[\s\/>]))[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>)*)/;
+        # A video with a source or a poster, or an image with an address, in the
+        # text shows: the link is kept.
         s{(?<!!)\[($nothing)\]\($anydest\)}{
             my ($all, $text, $keep) = ($&, $1, 0);
             while ($text =~ /<video(?=[\s\/>])($attrs)>/gi) {
                 my $text_attrs = $1;
                 $keep = 1 if $has->($text_attrs, "src") || $has->($text_attrs, "poster");
+            }
+            while ($text =~ /<img(?=[\s\/>])($attrs)>/gi) {
+                my $image_attrs = $1;
+                $keep = 1 if $img_shows->($image_attrs);
             }
             $keep ? $all : $m
         }ge;
