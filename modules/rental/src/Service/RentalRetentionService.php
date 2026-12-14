@@ -13,6 +13,7 @@ use Core\File\FileRepository;
 use Core\Journal\JournalService;
 use Core\Photo\ImageVariantService;
 use Core\Service\DateInput;
+use Modules\Finance\Api\ReceivableMovement;
 use Modules\InboundMail\Api\InboundMailInterface;
 use Modules\Rental\Audit\BookingAudit;
 use Modules\Rental\Booking\RentalBooking;
@@ -185,17 +186,34 @@ class RentalRetentionService
             return true;
         }
 
+        $lastPayment = self::lastPaymentDate($movements);
+
+        return $lastPayment !== null && $lastPayment > $cutoff;
+    }
+
+    /**
+     * The last payment fact among a receivable's movements (`Y-m-d`), or
+     * null when there is none: each movement's booking date, or the day a
+     * person reconciled it, whichever is later. The entry standing for
+     * movements Finance already purged has no date and counts for nothing.
+     * The erasure preview reads the same date (#1533), so the day it
+     * announces is the day this purge acts.
+     *
+     * @param list<ReceivableMovement> $movements
+     */
+    public static function lastPaymentDate(array $movements): ?string
+    {
+        $last = null;
         foreach ($movements as $movement) {
             if ($movement->purged) {
                 continue;
             }
             $reconciled = $movement->reconciledAt !== null ? substr($movement->reconciledAt, 0, 10) : '';
-            if (max($movement->date, $reconciled) > $cutoff) {
-                return true;
-            }
+            $fact = max($movement->date, $reconciled);
+            $last = $last === null ? $fact : max($last, $fact);
         }
 
-        return false;
+        return $last;
     }
 
     /**

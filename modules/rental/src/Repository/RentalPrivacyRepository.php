@@ -154,16 +154,17 @@ class RentalPrivacyRepository
      * The last fact is what the retention purge reads (#1533): the most
      * recent of the departure, the request's receipt, its passage to a
      * final state and the last entry of its history. The last payment,
-     * which lives in Finance, is not read here; closing a booking needs its
-     * money settled, so its final state is normally the later date anyway.
+     * which lives in Finance, is not read here: the caller adds it through
+     * the receivable this returns, and asks yearEndOf() again when it is
+     * the later date.
      *
      * @param list<int> $bookingIds
-     * @return list<array{id: int, last_fact: string, year_end: ?string}>
+     * @return list<array{id: int, last_fact: string, year_end: ?string, receivable_id: ?int}>
      */
     public function keptBookings(array $bookingIds): array
     {
         $rows = $this->rows->fetchAll(
-            "SELECT b.id, b.departure_date, b.received_at, b.final_at,
+            "SELECT b.id, b.departure_date, b.received_at, b.final_at, b.rental_receivable_id,
                 (SELECT MAX(c.created_at) FROM entity_changes c
                  WHERE c.entity_type = 'rental_booking' AND c.entity_id = b.id) AS last_history
              FROM rental_bookings b
@@ -172,10 +173,6 @@ class RentalPrivacyRepository
              ORDER BY b.id",
             $bookingIds
         );
-        $yearEnd = $this->pdo->prepare(
-            'SELECT MAX(end_date) FROM scout_years WHERE start_date <= ? AND end_date >= ?'
-        );
-
         $kept = [];
         foreach ($rows as $row) {
             $lastFact = max(array_map(
@@ -185,16 +182,25 @@ class RentalPrivacyRepository
                     static fn(mixed $date): bool => $date !== null && $date !== ''
                 )
             ));
-            $yearEnd->execute([$lastFact, $lastFact]);
-            $end = $yearEnd->fetchColumn();
             $kept[] = [
                 'id' => (int) $row['id'],
                 'last_fact' => $lastFact,
-                'year_end' => $end !== false && $end !== null ? (string) $end : null,
+                'year_end' => $this->yearEndOf($lastFact),
+                'receivable_id' => $row['rental_receivable_id'] !== null ? (int) $row['rental_receivable_id'] : null,
             ];
         }
 
         return $kept;
+    }
+
+    /** The end of the scout year $date (`Y-m-d`) falls in; null when no year covers it. */
+    public function yearEndOf(string $date): ?string
+    {
+        $stmt = $this->pdo->prepare('SELECT MAX(end_date) FROM scout_years WHERE start_date <= ? AND end_date >= ?');
+        $stmt->execute([$date, $date]);
+        $end = $stmt->fetchColumn();
+
+        return $end !== false && $end !== null ? (string) $end : null;
     }
 
     /**
