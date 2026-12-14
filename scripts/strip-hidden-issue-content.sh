@@ -280,9 +280,11 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                 next if $tag =~ /\A(?:br|hr|wbr|img|source)\z/i;
                 next unless lc($tag) eq "a" || $has->($text, "title");
                 my ($q, $end, @stack) = ($after);
-                my $unread = 0;
+                # Unread unless the walk ends on something it can judge: out of
+                # steps or out of budget, the title is never trusted.
+                my $unread = 1;
                 for my $step (1 .. 1024) {
-                    if ($budget-- <= 0) { $unread = 1; last; }
+                    if ($budget-- <= 0) { last; }
                     pos($_) = $q;
                     if (/\G(?:$blank)+/gc) { $q = pos($_); next; }
                     # A line break, a word break or a <source> shows nothing.
@@ -293,9 +295,22 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                         next;
                     }
                     if (/\G<\/($known)[ \t]*>/gci) {
-                        if (@stack) { pop @stack; $q = pos($_); next; }
-                        $end = pos($_) if lc($1) eq lc($tag);
+                        my $name = lc $1;
+                        # The innermost open element of that name, and what it
+                        # held, closes (a tag left open inside is closed with it,
+                        # as HTML does); the candidate itself ends the walk; a
+                        # closing tag that matches nothing shows nothing.
+                        my $open;
+                        for my $i (reverse 0 .. $#stack) {
+                            if ($stack[$i] eq $name) { $open = $i; last; }
+                        }
+                        if (defined $open) { splice @stack, $open; $q = pos($_); next; }
+                        if ($name eq lc $tag) { $end = pos($_); last; }
+                        $q = pos($_);
+                        next;
                     }
+                    # Something that shows (text, an image, a rule): not empty.
+                    $unread = 0;
                     last;
                 }
                 if (defined $end) {
@@ -314,6 +329,12 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             }
             $_ = $out . substr($_, $copied) if $copied;
         }
+        # Issue #1583: a link whose text is only blanks, line breaks or tags
+        # holding nothing — `[<wbr>](…)`, `[<span></span>](…)` — shows no text
+        # either, whatever its destination. Every alternative starts with its
+        # own character, so the run is read one way only.
+        my $nothing = qr/(?>(?:$blank|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<(?!(?i:hr|img)[\s\/>])$known(?=[\s\/>])$attrs>|<\/$known[ \t]*>)*)/;
+        s{(?<!!)\[$nothing\]\($anydest\)}{$m}g;
         # Issue #1583: any attribute GitHub removes or never shows carries free
         # text nobody sees — `data-*`, `align="…"`, `name`, `id`, `class`,
         # `headers`, `srcset`. A list of the hidden forms never converged

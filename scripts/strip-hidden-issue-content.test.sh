@@ -459,9 +459,23 @@ expect "${M}" '<span title="secret"><wbr></span>'
 expect "${M}" '<span title="secret"><br><br> </span>'
 expect '<span title="survol">texte<br></span>' '<span title="survol">texte<br></span>'
 expect '<br>' '<br>'
+# An unbalanced tag inside, or a closing tag that matches nothing, changes
+# nothing about what shows (Claude review on #1825).
+expect "${M}" '<span title="secret"><b></span>'
+expect "${M}" '<span title="secret"><b/></span>'
+expect "${M}" '<span title="secret"></i></span>'
+expect "${M}" '<span title="secret"><i><b></i></span>'
+expect '<span title="survol">texte<b></span>' '<span title="survol">texte<b></span>'
+# A link whose text is only tags holding nothing shows no text either.
+expect "${M}" '[<wbr>](https://exemple.test/une-phrase-entiere)'
+expect "${M}" '[<span></span>](https://exemple.test/une-phrase-entiere)'
+expect "${M}" '[ <b> </b> <br> ](https://exemple.test/une-phrase-entiere)'
+expect "${M}" '[<span title="x">](https://exemple.test/une-phrase-entiere)'
+expect '[<b>texte</b>](https://exemple.test/)' '[<b>texte</b>](https://exemple.test/)'
+expect '[<img src="/a.png">](https://exemple.test/)' '[<img src="/a.png">](https://exemple.test/)'
 # An empty element nested deeper than a few dozen levels still shows nothing
-# (CodeRabbit on #1825): the title goes at 40 and at 400 levels.
-for depth in 40 400; do
+# (CodeRabbit on #1825): the title goes at 40, 400 and 700 levels (the last past the step cap: never trusted).
+for depth in 40 400 700; do
     deep="$(python3 -c "import sys; d=${depth}; sys.stdout.write('<span title=\"cache\">' + '<span>' * d + '</span>' * d + '</span>')")"
     out="$(timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${deep}")" || fail "nesting of ${depth} levels failed"
     [[ "${out}" == *"${M}"* && "${out}" != *cache* ]] || fail "an empty element nested ${depth} levels deep kept its title: ${out:0:80}"
