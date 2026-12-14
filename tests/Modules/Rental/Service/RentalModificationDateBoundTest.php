@@ -90,7 +90,13 @@ final class RentalModificationDateBoundTest extends TestCase
         $booking = $this->booking('2027-07-01', '2027-07-04');
 
         try {
-            $this->service->applyDirectly($booking, $this->asset, $this->terms('2010-01-01', '2010-01-02'), 7, $this->now());
+            $this->service->applyDirectly(
+                $booking,
+                $this->asset,
+                $this->terms('2010-01-01', '2010-01-02'),
+                7,
+                $this->now()
+            );
             $this->fail('a stay moved to 2010 was accepted');
         } catch (RentalException $e) {
             $this->assertStringContainsString('01/09/2025', $e->getMessage());
@@ -119,7 +125,13 @@ final class RentalModificationDateBoundTest extends TestCase
         $booking = $this->booking('2027-07-01', '2027-07-04');
 
         // Departing on the first day of the previous scout year: the bound itself.
-        $this->service->applyDirectly($booking, $this->asset, $this->terms('2025-08-31', '2025-09-01'), 7, $this->now());
+        $this->service->applyDirectly(
+            $booking,
+            $this->asset,
+            $this->terms('2025-08-31', '2025-09-01'),
+            7,
+            $this->now()
+        );
 
         $this->assertSame('2025-09-01', $this->reload($booking)->departureDate);
     }
@@ -144,7 +156,13 @@ final class RentalModificationDateBoundTest extends TestCase
     {
         $booking = $this->booking('2027-07-01', '2027-07-04');
 
-        $this->service->applyDirectly($booking, $this->asset, $this->terms('2026-11-01', '2026-11-03'), 7, $this->now());
+        $this->service->applyDirectly(
+            $booking,
+            $this->asset,
+            $this->terms('2026-11-01', '2026-11-03'),
+            7,
+            $this->now()
+        );
 
         $lines = $this->journalLines();
         $this->assertCount(1, $lines);
@@ -166,7 +184,13 @@ final class RentalModificationDateBoundTest extends TestCase
     {
         $booking = $this->booking('2027-07-01', '2027-07-04');
 
-        $this->service->applyDirectly($booking, $this->asset, $this->terms('2027-08-01', '2027-08-04'), 7, $this->now());
+        $this->service->applyDirectly(
+            $booking,
+            $this->asset,
+            $this->terms('2027-08-01', '2027-08-04'),
+            7,
+            $this->now()
+        );
 
         $this->assertSame([], $this->journalLines());
     }

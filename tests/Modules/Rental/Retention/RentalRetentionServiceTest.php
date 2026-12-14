@@ -548,7 +548,7 @@ class RentalRetentionServiceTest extends TestCase
         }
     }
 
-    // ── The last fact, not the departure (#1533) ───────────────────────
+    // ── The last fact, not the departure (#1533) ────────────────────────
 
     public function testABookingReceivedRecentlyAndMovedTo2010Survives(): void
     {
@@ -580,7 +580,11 @@ class RentalRetentionServiceTest extends TestCase
     public function testAnOldBookingWithARecentFinalStateSurvives(): void
     {
         $booking = $this->createBooking('LOC-2A3B4C', '2018-07-01', '2018-07-04', BookingStatus::CONFIRMED);
-        $this->bookingRepository->setStatus($booking->id, BookingStatus::CLOSED, new \DateTimeImmutable('2023-05-02 08:00'));
+        $this->bookingRepository->setStatus(
+            $booking->id,
+            BookingStatus::CLOSED,
+            new \DateTimeImmutable('2023-05-02 08:00')
+        );
 
         $this->assertSame(0, $this->service->purge(new \DateTimeImmutable('2026-01-01')));
     }
@@ -636,8 +640,8 @@ class RentalRetentionServiceTest extends TestCase
             . $booking->id . ' ORDER BY id LIMIT 1'
         )->fetchColumn();
         $stmt = $this->pdo->prepare(
-            "INSERT INTO finance_receivable_allocations (transaction_id, receivable_id, amount_cents, source, created_at)
-             VALUES (?, ?, 45000, 'auto', ?)"
+            'INSERT INTO finance_receivable_allocations'
+            . " (transaction_id, receivable_id, amount_cents, source, created_at) VALUES (?, ?, 45000, 'auto', ?)"
         );
         $stmt->execute([$transactionId, $receivableId, $date . ' 06:00:00']);
     }
