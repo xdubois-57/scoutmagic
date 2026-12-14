@@ -1535,8 +1535,9 @@ qu'après les obligations — bandeau cookies répondu, prénom et nom donnés.
 
 **Sa place** : sous le bandeau de l'accueil (paiements, activité des
 groupes, annonce), jamais à sa place ni dans son ordre — la carte n'est
-pas un quatrième bandeau, c'est une `card` à part entière, au-dessus de la
-photo et du texte d'accueil. Titre `h5`, une phrase d'introduction en
+pas un quatrième bandeau, c'est une `card` à part entière, **sous la photo
+d'accueil et au-dessus du texte de bienvenue** (#1829) : la photo reste ce qui
+présente l'unité en premier. Titre `h5`, une phrase d'introduction en
 `small`, puis une ligne par étape : icône, intitulé en gras, une phrase
 qui dit à quoi ça sert, et l'action en `btn-sm` cible tactile
 (`tap-target`).
@@ -1562,4 +1563,8 @@ d'affichage. Plusieurs animés : un bouton par fiche, au prénom
 
 **« Ne plus afficher »**, en pied de carte, en lien discret : la carte
 disparaît pour le compte, sur tous ses appareils. Les réglages restent
-dans « Mon compte », le calendrier et les fiches.
+dans « Mon compte », le calendrier et les fiches. **« Revoir les astuces »**
+(« Mon compte ») la rend, avec les étapes marquées « C'est fait » ou « Pas
+utile » : un seul bouton pour les astuces et la carte, offert dès que l'une
+des deux a quelque chose à rendre (#1829). Il ne défait aucun réglage réel et
+ne rouvre pas la fenêtre de bienvenue.
