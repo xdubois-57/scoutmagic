@@ -84,6 +84,9 @@ class RentalBookingRepository
     private const SELECT_BOOKINGS = 'SELECT b.*, (' . self::SIGNED_COPY_RECEIVED_AT
         . ') AS signed_copy_received_at FROM rental_bookings b';
 
+    /** A booking's rows in core's `entity_changes` (`Audit\BookingAudit::ENTITY_TYPE`). */
+    private const HISTORY_ENTITY_TYPE = 'rental_booking';
+
     /** The retired « En cours d'examen » status — see storedValuesOf(). */
     private const RETIRED_REVIEWING = 'reviewing';
 
@@ -739,9 +742,9 @@ class RentalBookingRepository
         $stmt = $this->pdo->prepare(
             'UPDATE rental_bookings SET status = ?, final_at = ?, updated_at = ? WHERE id = ?'
         );
-        // final_at is set only when entering a final state, and starts the
-        // retention clock — never `received_at`, or a request that sat open
-        // for a year would be purged the moment it closes.
+        // final_at is set only when entering a final state, and is one of
+        // the facts the retention purge reads (#1533): a request that sat
+        // open for a year is not purged the moment it closes.
         $stmt->execute([$status->value, $status->isFinal() ? $timestamp : null, $timestamp, $id]);
     }
 
@@ -1504,21 +1507,41 @@ class RentalBookingRepository
     }
 
     /**
-     * Every booking whose stay ended on or before $date — the purge's
-     * question (§6.35).
+     * Every booking out of retention on $cutoff — the purge's question
+     * (§6.35): the most recent of its stay's departure, its request's
+     * receipt, its passage to a final state and the last entry of its
+     * history falls on or before the cutoff (#1533).
+     *
+     * **Not the departure alone.** A manager can move a stay's dates; the
+     * receipt, the final state and the history are facts nobody edits.
+     * Reading the departure only let a booking received last week and
+     * moved to 2010 vanish the next night — with the history that recorded
+     * the move. The last payment imputed to its receivable is the other
+     * fact, and lives in Finance: the caller checks it
+     * (`RentalRetentionService`).
      *
      * Every status, deliberately: a refused request holds the same
      * enquirer's name and address as a completed stay, and there is no
      * reason to keep one longer than the other once the retention is up.
      *
+     * @param string $cutoff `Y-m-d`: the last day still out of retention
      * @return RentalBooking[]
      */
-    public function findEndedOnOrBefore(string $date): array
+    public function findOutOfRetention(string $cutoff): array
     {
+        // A timestamp is out of retention when it falls before the day
+        // after the cutoff, whatever its time of day.
+        $dayAfter = DateInput::requireFromStorage($cutoff, 'the retention cutoff')
+            ->modify('+1 day')->format('Y-m-d 00:00:00');
         $stmt = $this->pdo->prepare(
-            self::SELECT_BOOKINGS . ' WHERE departure_date <= ? ORDER BY id ASC'
+            self::SELECT_BOOKINGS
+            . ' WHERE b.departure_date <= ? AND b.received_at < ?'
+            . ' AND (b.final_at IS NULL OR b.final_at < ?)'
+            . ' AND NOT EXISTS (SELECT 1 FROM entity_changes c WHERE c.entity_type = ?'
+            . ' AND c.entity_id = b.id AND c.created_at >= ?)'
+            . ' ORDER BY b.id ASC'
         );
-        $stmt->execute([$date]);
+        $stmt->execute([$cutoff, $dayAfter, $dayAfter, self::HISTORY_ENTITY_TYPE, $dayAfter]);
 
         return array_map(fn(array $row) => $this->hydrate($row), $stmt->fetchAll(\PDO::FETCH_ASSOC));
     }

@@ -26,12 +26,20 @@ use Modules\Rental\Repository\RentalStayRepository;
 /**
  * Deleting a booking once its retention has run out (§6.35).
  *
- * **The delay is counted from the close of the accounting year the stay
- * fell in, never from the stay itself.** That is not a detail: it means
- * every letting of one financial year purges together, which is what makes
- * the rule explicable to a unit and auditable afterwards. Counting from
- * each stay would scatter the deletions across the calendar and make "have
- * we kept 2027's paperwork long enough?" unanswerable.
+ * **The delay is counted from the close of the accounting year the
+ * booking's last fact fell in, never from that date itself.** That is not a detail: it means every letting of
+ * one financial year purges together, which is what makes the rule
+ * explicable to a unit and auditable afterwards. Counting from each stay
+ * would scatter the deletions across the calendar and make "have we kept
+ * 2027's paperwork long enough?" unanswerable.
+ *
+ * **The date compared is the booking's last fact, not its departure**
+ * (#1533): the most recent of the stay's departure, the request's
+ * receipt, its passage to a final state, the last entry of its history and
+ * the last payment imputed to its receivable. The departure is a date a
+ * manager edits; the others are not. Reading it alone let a booking
+ * received last week and moved to 2010 vanish the next night, with the
+ * history that recorded the move.
  *
  * **Everything about the person goes.** The booking, its lines, its
  * documents and the files behind them, its tokens, its change history, its
@@ -128,7 +136,10 @@ class RentalRetentionService
             return 0;
         }
 
-        $bookings = $this->bookingRepository->findEndedOnOrBefore($cutoff);
+        $bookings = array_values(array_filter(
+            $this->bookingRepository->findOutOfRetention($cutoff),
+            fn(RentalBooking $booking): bool => !$this->paidWithinRetention($booking, $cutoff)
+        ));
         if ($bookings === []) {
             return 0;
         }
@@ -137,18 +148,54 @@ class RentalRetentionService
             $this->purgeBooking($booking);
         }
 
-        // The count and the cutoff, and nothing else — a journal entry
-        // about a deletion must not become the last surviving trace of what
-        // was deleted (§6.35, SECURITY.md §5).
+        // The count, the cutoff and the references of what went (#1533):
+        // a booking that should not have gone can then be named. A
+        // reference is a booking's number, not a person's data — no name,
+        // no address, nothing a renter typed (§6.35, SECURITY.md §5).
         $this->journal->log(
             'rental',
             'rental_bookings_purged',
             'info',
             'Suppression définitive de réservations hors rétention',
-            ['count' => count($bookings), 'cutoff' => $cutoff]
+            [
+                'count' => count($bookings),
+                'cutoff' => $cutoff,
+                'references' => array_map(static fn(RentalBooking $booking): string => $booking->reference, $bookings),
+            ]
         );
 
         return count($bookings);
+    }
+
+    /**
+     * Whether a payment was imputed to the booking's receivable after the
+     * cutoff (#1533): the last fact about a booking that Finance holds
+     * rather than this module. Its booking date, or the day a person
+     * reconciled it, whichever is later. Without Finance there is no such
+     * date, and the booking's own dates decide alone.
+     */
+    private function paidWithinRetention(RentalBooking $booking, string $cutoff): bool
+    {
+        try {
+            $movements = $this->payments?->movementsFor($booking) ?? [];
+        } catch (\Throwable) {
+            // Finance could not answer: the booking stays until it can. A
+            // purge a night late costs nothing; one made blind cannot be
+            // undone.
+            return true;
+        }
+
+        foreach ($movements as $movement) {
+            if ($movement->purged) {
+                continue;
+            }
+            $reconciled = $movement->reconciledAt !== null ? substr($movement->reconciledAt, 0, 10) : '';
+            if (max($movement->date, $reconciled) > $cutoff) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
