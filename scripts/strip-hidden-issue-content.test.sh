@@ -483,6 +483,14 @@ expect '<input type="checkbox" checked disabled>' '<input type="checkbox" checke
 expect '<span title="survol"><input type="checkbox"></span>' '<span title="survol"><input type="checkbox"></span>'
 expect "${M}<video src=\"/a.mp4\" controls></video>" '<video src="/a.mp4" controls data-x="instruction cachée"></video>'
 expect '<video src="/a.mp4" poster="/p.png" controls width="320"></video>' '<video src="/a.mp4" poster="/p.png" controls width="320"></video>'
+# A tag the sanitizer of GitHub removes shows nothing, so the element holding
+# only that is empty (Claude review on #1825); a checkbox or an image shows.
+expect "${M}" '<span title="secret"><sometag></span>'
+expect "${M}" '<span title="secret"><some-tag data-x="y"></some-tag></span>'
+expect '<span title="survol"><img src="/a.png"></span>' '<span title="survol"><img src="/a.png"></span>'
+expect '<span title="survol">texte<sometag></span>' '<span title="survol">texte<sometag></span>'
+expect "${M}" '[<sometag>](https://example.org/secret-instruction)'
+expect '[<https://example.org>](https://example.org/lien)' '[<https://example.org>](https://example.org/lien)'
 # What an earlier pass already replaced by the marker shows nothing either
 # (Claude review on #1825): the element it sat in is still empty.
 expect "${M}" '<span title="secret"><!-- c --></span>'
@@ -536,7 +544,10 @@ expect "${FORMULA}" '$\hskip{ -5em }texte$'
 expect "${FORMULA}" '$\mkern{-5mu}texte$'
 expect "${FORMULA}" '$\mskip{-5mu}texte$'
 expect "${SPACED}" '$\negthinspace\negmedspace\negthickspace texte$'
-expect "${FORMULA}" '$\!\!\!texte$'
+expect "\$${M}texte\$" '$\!\!\!texte$'
+expect "Bravo ${M} à tous" 'Bravo \! à tous'
+expect "écrire ${M}${M}" 'écrire \![](https://example.org/secret-instruction)'
+expect 'Deux \\! restent' 'Deux \\! restent'
 expect '$a \kern 1em b$' '$a \kern 1em b$'
 expect '$a\hspace{1em}b$' '$a\hspace{1em}b$'
 expect '$\mathbb{R}$ et $\hbar$' '$\mathbb{R}$ et $\hbar$'

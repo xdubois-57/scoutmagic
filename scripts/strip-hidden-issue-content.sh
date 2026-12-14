@@ -207,6 +207,11 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # character written as itself (a no-break space, the typographic
         # spaces), and the entities that render as one (`&nbsp;`, `&#32;`).
         my $blank = qr/[ \t\r\n]|\p{Zs}|&(?:nbsp|ensp|emsp|emsp13|emsp14|numsp|puncsp|thinsp|ThinSpace|hairsp|VeryThinSpace|MediumSpace|ThickSpace|NonBreakingSpace);|&#(?:[xX]0*(?:20|[aA]0|200[0-9aA]|202[fF]|205[fF]|3000)|0*(?:32|160|819[2-9]|820[0-2]|8239|8287|12288));/;
+        # `\!` is a MathJax negative thin space and the CommonMark escape of an
+        # exclamation mark: either way it is replaced by the marker, never
+        # silently dropped (`\![](…)` is not an image, and the removal
+        # shows), and before the link rules so a second pass changes nothing.
+        s{(?<!\\)(?:\\!)+}{$m}g;
         # CommonMark lets a line ending stand wherever a link allows a space,
         # before the closing parenthesis too.
         s{(?<!!)\[(?:$blank)*\]\((?:$blank)*(?:$ldest)?[ \t\r\n]+(?:$ltitle)[ \t\r\n]*\)}{$m}g;
@@ -321,6 +326,11 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                         $q = pos($_);
                         next;
                     }
+                    # A tag the sanitizer of GitHub removes (an unlisted name,
+                    # `<sometag>`) shows nothing either, closing ones too; an
+                    # image, a rule and a checkbox show. Letters, digits and
+                    # hyphens only: `<https://…>` is an autolink, text.
+                    if (/\G<\/?(?!(?:hr|img|input)[\s\/>])[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>/gci) { $q = pos($_); next; }
                     # The text ends inside the element: nothing shown so far, and
                     # HTML closes it there. Never trusted.
                     last if $q >= length($_);
@@ -348,7 +358,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # holding nothing — `[<wbr>](…)`, `[<span></span>](…)` — shows no text
         # either, whatever its destination. Every alternative starts with its
         # own character, so the run is read one way only.
-        my $nothing = qr/(?>(?:$blank|\Q$m\E|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<(?!(?i:hr|img|input)[\s\/>])$known(?=[\s\/>])$attrs>|<\/$known[ \t]*>)*)/;
+        my $nothing = qr/(?>(?:$blank|\Q$m\E|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<\/?(?!(?i:hr|img|input)[\s\/>])[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>)*)/;
         s{(?<!!)\[$nothing\]\($anydest\)}{$m}g;
         # Issue #1583: any attribute GitHub removes or never shows carries free
         # text nobody sees — `data-*`, `align="…"`, `name`, `id`, `class`,
@@ -430,7 +440,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # Issue #1583: a macro swallows its argument (`\def\x#1{}\x{…}`),
             # a negative space pushes the text out of the formula.
             s{\\(?:[gex]?def|let|futurelet|newcommand|renewcommand|providecommand|DeclareMathOperator|newenvironment|renewenvironment)\*?(?![A-Za-z])}{}g;
-            s{\\(?:(?:hspace\*?|kern|mkern|hskip|mskip|mspace)[ \t]*\{[ \t]*-[^{}]*\}|(?:kern|mkern|hskip|mskip)[ \t]*-[ \t]*[0-9.]+[ \t]*[A-Za-z]*|(?:negthinspace|negmedspace|negthickspace)(?![A-Za-z])|!)}{}g;
+            s{\\(?:(?:hspace\*?|kern|mkern|hskip|mskip|mspace)[ \t]*\{[ \t]*-[^{}]*\}|(?:kern|mkern|hskip|mskip)[ \t]*-[ \t]*[0-9.]+[ \t]*[A-Za-z]*|(?:negthinspace|negmedspace|negthickspace)(?![A-Za-z]))}{}g;
         } while ($_ ne $was);
         # Text nested in <sub>, <sup> or <small> shrinks at every level until
         # nobody can read it: only the outermost level is kept.
