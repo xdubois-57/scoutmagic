@@ -2523,6 +2523,23 @@ class RentalMessageConsumerTest extends TestCase
         $this->assertNotSame('', $consumer->triageAudienceLabel());
     }
 
+    public function testWhatItSaysOfTheAddressHoldsOnTheRentalsOwnBoxOnly(): void
+    {
+        // Read by a superadmin deciding to open a general box to the module
+        // (issue #1523): the address files nothing there, and must not
+        // read as if it did.
+        $byAddress = array_values(array_filter(
+            $this->consumerFor(null)->describeEvidence(),
+            static fn(string $line): bool => str_contains($line, 'adresse du locataire')
+                || str_contains($line, 'même locataire')
+        ));
+
+        $this->assertCount(2, $byAddress);
+        foreach ($byAddress as $line) {
+            $this->assertStringContainsString('réservée', $line);
+        }
+    }
+
     public function testTheAudienceIsCountedRatherThanEstimated(): void
     {
         // The figure guards the decision to open a shared mailbox, so it is

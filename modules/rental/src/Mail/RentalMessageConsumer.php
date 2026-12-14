@@ -661,10 +661,13 @@ class RentalMessageConsumer implements
         return [
             'référence de location explicite dans l\'objet ou le corps',
             'réponse dans une conversation déjà rattachée à une location',
-            'adresse du locataire, entre la demande et quelques semaines après le départ',
-            'plusieurs réservations du même locataire dans la période, ou une référence citée par une '
-                . 'adresse inconnue : l\'IA tranche parmi elles si elle est disponible, '
-                . 'sinon le message n\'est rattaché à aucune',
+            // Read before a box is opened to the module: the address entries
+            // say they hold on the rentals' own box only (issue #1523).
+            'sur une adresse réservée aux locations uniquement : adresse du locataire, '
+                . 'entre la demande et quelques semaines après le départ',
+            'plusieurs réservations du même locataire dans la période (adresse réservée uniquement), '
+                . 'ou une référence citée par une adresse inconnue : l\'IA tranche parmi elles si elle '
+                . 'est disponible, sinon le message n\'est rattaché à aucune',
         ];
     }
 
