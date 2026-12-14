@@ -764,6 +764,8 @@ class MailboxSyncService
         // point at nothing, could never be re-read, and would only ever
         // be a copy of a mailing the unit already has.
         if (!$isSent && $this->pruneIfAsked($client, $message, $candidate, $consumers)) {
+            $this->releaseStrandedAttachments($mailbox->id, $message, $now);
+
             return false;
         }
 
@@ -772,6 +774,8 @@ class MailboxSyncService
         // The unit's sent mail is the unit's business; only what concerns
         // one of a module's objects has any reason to be on this site.
         if ($isSent && !self::filesSomething($results)) {
+            $this->releaseStrandedAttachments($mailbox->id, $message, $now);
+
             return false;
         }
 
@@ -1017,6 +1021,30 @@ class MailboxSyncService
             $this->consumerRegistry,
             $this->analysisJournal
         ))->notify($messageId, $applied->links, $applied->candidates);
+    }
+
+    /**
+     * A message this pass does not store, but an earlier one did and left
+     * with attachments pending (issue #1466): its verdict changed in
+     * between — pruned now, or a sent copy nobody files any more. The
+     * resumption below is never reached for it, so without this its mark
+     * would stay up for good and keep it out of the deferred analysis. The
+     * attachments not written are given up, as for a failure, unless a
+     * live pass still holds the claim and will finish them itself.
+     */
+    private function releaseStrandedAttachments(int $mailboxId, FetchedMessage $message, \DateTimeImmutable $now): void
+    {
+        $existingId = $this->messageRepository->findIdByMessageId($mailboxId, self::storageMessageId($message));
+        if ($existingId === null || !$this->messageRepository->attachmentsPending($existingId)) {
+            return;
+        }
+        if ($this->messageRepository->claimAttachmentResume(
+            $existingId,
+            $now,
+            $now->modify('-' . self::ATTACHMENT_CLAIM_TTL_SECONDS . ' seconds')
+        )) {
+            $this->messageRepository->markAttachmentsStored($existingId);
+        }
     }
 
     /**
