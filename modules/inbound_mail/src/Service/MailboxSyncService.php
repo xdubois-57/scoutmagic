@@ -90,6 +90,17 @@ class MailboxSyncService
      */
     public const ATTACHMENT_CLAIM_TTL_SECONDS = ManualRefreshService::LOCK_TTL_SECONDS;
 
+    /**
+     * How many passes may take over a message's pending attachments before
+     * they are given up (#1466 review). A message whose attachments kill
+     * the process every time — out of memory, out of time — would otherwise
+     * be resumed forever, its folder held behind it; past this the message
+     * is linked on what it has and the folder moves on, as before #1466.
+     * A few, not one: a failing database server stops the folder too, and
+     * an attachment it interrupted deserves another try.
+     */
+    public const MAX_ATTACHMENT_RESUMES = 5;
+
     /** MySQL/MariaDB error codes that are the server's, not one message's (isTransientDatabaseFailure()). */
     private const SERVER_FAILURE_CODES = [1021, 1030, 1114, 1142, 1205, 1290, 2002, 2006, 2013];
     public const ORIGIN_MANUAL = 'manual';
@@ -766,7 +777,11 @@ class MailboxSyncService
             return false;
         }
 
-        if ($resuming && !$this->claimAttachments($existingId, $now)) {
+        $resumesSpent = $resuming
+            && $this->messageRepository->attachmentResumeAttempts($existingId) >= self::MAX_ATTACHMENT_RESUMES;
+        if ($resumesSpent) {
+            $this->abandonAttachmentsAfterResumes($existingId, $mailbox->id, $now);
+        } elseif ($resuming && !$this->claimAttachments($existingId, $now)) {
             throw new AttachmentsBeingWrittenElsewhere();
         }
 
@@ -829,15 +844,17 @@ class MailboxSyncService
         // The attachments not yet recorded are written now, whichever copy
         // of it is being read again.
         if ($resuming) {
-            $this->resumeAttachments(
-                $message,
-                $existingId,
-                $mailbox->id,
-                $candidate->bodyHtml,
-                !$isSent && !$firstReadHistory,
-                $now,
-                $results
-            );
+            if (!$resumesSpent) {
+                $this->resumeAttachments(
+                    $message,
+                    $existingId,
+                    $mailbox->id,
+                    $candidate->bodyHtml,
+                    !$isSent && !$firstReadHistory,
+                    $now,
+                    $results
+                );
+            }
 
             // Its associations are written only once its attachments are
             // (below), so the stopped pass left none: they are made now and
@@ -1062,6 +1079,30 @@ class MailboxSyncService
     {
         if ($claimedId !== null) {
             $this->messageRepository->markAttachmentsStored($claimedId);
+        }
+    }
+
+    /**
+     * Gives up the attachments of a message that has been resumed as often
+     * as it may (#1466 review), unless a live pass is still on its last try.
+     */
+    private function abandonAttachmentsAfterResumes(int $messageId, int $mailboxId, \DateTimeImmutable $now): void
+    {
+        $staleBefore = $this->claimTime($now)->modify('-' . self::ATTACHMENT_CLAIM_TTL_SECONDS . ' seconds');
+        if (!$this->messageRepository->abandonAttachments($messageId, $staleBefore)) {
+            throw new AttachmentsBeingWrittenElsewhere();
+        }
+        try {
+            $this->journal?->log(
+                'inbound_mail',
+                'inbound_attachments_abandoned',
+                'warning',
+                'Pièces jointes du message n° ' . $messageId . ' abandonnées après '
+                    . self::MAX_ATTACHMENT_RESUMES . ' relèves interrompues sur elles.',
+                ['message_id' => $messageId, 'mailbox_id' => $mailboxId, 'attempts' => self::MAX_ATTACHMENT_RESUMES]
+            );
+        } catch (\Throwable) {
+            // A journal that fails must not fail the synchronisation.
         }
     }
 

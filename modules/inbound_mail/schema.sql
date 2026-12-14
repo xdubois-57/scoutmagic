@@ -288,6 +288,13 @@ CREATE TABLE IF NOT EXISTS inbound_messages (
     -- that died. NULL once the attachments are all recorded.
     attachments_claimed_at DATETIME NULL,
 
+    -- How many passes have taken that claim over to resume them. Bounded
+    -- (MailboxSyncService::MAX_ATTACHMENT_RESUMES): a message whose
+    -- attachments kill the process every time would otherwise be resumed
+    -- forever and hold its folder behind it; past the bound they are given
+    -- up and the message is linked on what it has.
+    attachments_resume_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+
     -- A message exists **once per mailbox**, whatever UID it now carries
     -- after a renumbering and however many objects it ends up associated
     -- with. Under a new name because SchemaComparator matches an index by

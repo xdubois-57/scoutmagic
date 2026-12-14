@@ -197,7 +197,7 @@ class InboundMessageRepository
      * on it (issue #1466): true when the attachments are still pending and
      * their last claim is older than $staleBefore — a pass that died —
      * and this one now holds it. One statement, so of two passes asking at
-     * once only one gets true.
+     * once only one gets true. Each one taken counts as an attempt.
      */
     public function claimAttachmentResume(
         int $messageId,
@@ -205,13 +205,27 @@ class InboundMessageRepository
         \DateTimeImmutable $staleBefore
     ): bool {
         $stmt = $this->pdo->prepare(
-            'UPDATE inbound_messages SET attachments_claimed_at = ?
+            'UPDATE inbound_messages
+                SET attachments_claimed_at = ?, attachments_resume_attempts = attachments_resume_attempts + 1
               WHERE id = ? AND attachments_pending = 1
                 AND (attachments_claimed_at IS NULL OR attachments_claimed_at < ?)'
         );
         $stmt->execute([$now->format('Y-m-d H:i:s'), $messageId, $staleBefore->format('Y-m-d H:i:s')]);
 
         return $stmt->rowCount() === 1;
+    }
+
+    /**
+     * How many passes have taken over this message's pending attachments to
+     * resume them (#1466 review): what bounds a message whose attachments
+     * kill the process every time.
+     */
+    public function attachmentResumeAttempts(int $messageId): int
+    {
+        $stmt = $this->pdo->prepare('SELECT attachments_resume_attempts FROM inbound_messages WHERE id = ?');
+        $stmt->execute([$messageId]);
+
+        return (int) $stmt->fetchColumn();
     }
 
     /**

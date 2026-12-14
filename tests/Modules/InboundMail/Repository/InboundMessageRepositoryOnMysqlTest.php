@@ -211,6 +211,7 @@ final class InboundMessageRepositoryOnMysqlTest extends TestCase
             $this->messages->claimAttachmentResume($pending, $later, $later->sub($ttl)),
             'taken once: the second pass asking at the same instant is refused'
         );
+        $this->assertSame(1, $this->messages->attachmentResumeAttempts($pending), 'a refused claim is no attempt');
 
         $this->messages->markAttachmentsStored($pending);
         $muchLater = $created->modify('+1 day');

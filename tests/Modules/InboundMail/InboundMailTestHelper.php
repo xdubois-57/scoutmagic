@@ -80,6 +80,7 @@ class InboundMailTestHelper
             stored_analysis_deferrals INTEGER NOT NULL DEFAULT 0,
             attachments_pending INTEGER NOT NULL DEFAULT 0,
             attachments_claimed_at TEXT NULL,
+            attachments_resume_attempts INTEGER NOT NULL DEFAULT 0,
             is_bulk INTEGER NOT NULL DEFAULT 0,
             direction TEXT NOT NULL DEFAULT \'received\',
             sender_verified INTEGER NOT NULL DEFAULT 0,

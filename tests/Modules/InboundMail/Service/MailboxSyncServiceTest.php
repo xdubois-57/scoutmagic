@@ -1187,6 +1187,67 @@ class MailboxSyncServiceTest extends TestCase
         );
     }
 
+    /**
+     * A message whose attachments stop every pass that resumes them (#1466
+     * review) — a process killed on them each time, or a server that fails
+     * on them each time. Every resume takes the claim afresh, so it never
+     * grows old enough for anything else to give up; resumed forever, it
+     * would hold its folder behind it. After `MAX_ATTACHMENT_RESUMES` the
+     * pass gives them up, says so, links the message and reads on.
+     */
+    public function testAMessageWhoseAttachmentsStopEveryResumeIsGivenUpAndTheFolderReadOn(): void
+    {
+        $journal = new JournalService(new JournalRepository($this->pdo));
+        $consumer = $this->claimEverything();
+        $this->registry->register($consumer);
+        $this->addMessageWithAttachments(10, 'poison@example.be', 2);
+        $this->addMessage(11, messageId: 'derriere@example.be');
+        // A box already read up to UID 5: both arrive as new mail, in order.
+        $this->mailboxRepository->saveCursor(new \Modules\InboundMail\Mailbox\FolderCursor(
+            $this->mailboxId,
+            'INBOX',
+            $this->client->folderState('INBOX')->uidValidity,
+            5
+        ));
+        $this->service = $this->createSyncService(
+            journal: $journal,
+            uploadHandler: $this->uploadHandlerFailingOnCall(2, self::serverGoneAway())
+        );
+        $this->sync();
+        $id = (int) $this->messageRepository->findIdByMessageId($this->mailboxId, 'poison@example.be');
+
+        for ($pass = 1; $pass <= MailboxSyncService::MAX_ATTACHMENT_RESUMES; $pass++) {
+            $this->abandonAttachmentClaims();
+            $this->service = $this->createSyncService(
+                journal: $journal,
+                uploadHandler: $this->uploadHandlerFailingOnCall(1, self::serverGoneAway())
+            );
+            $this->assertTrue($this->sync()->isFailure(), 'resume ' . $pass . ' stops the folder');
+            $this->assertTrue($this->messageRepository->attachmentsPending($id));
+        }
+        $this->assertNull($this->messageRepository->findIdByMessageId($this->mailboxId, 'derriere@example.be'));
+
+        $this->abandonAttachmentClaims();
+        $this->service = $this->createSyncService(
+            journal: $journal,
+            uploadHandler: $this->uploadHandlerFailingOnCall(1, self::serverGoneAway())
+        );
+        $this->assertFalse($this->sync()->isFailure(), 'no write is tried any more');
+
+        $this->assertFalse($this->messageRepository->attachmentsPending($id));
+        $this->assertSame(1, $this->attachmentRows($id));
+        $this->assertSame(1, $this->messageRepository->countLinks($id));
+        $this->assertCount(2, $consumer->linked, 'called back for it, then for the one behind it');
+        $this->assertNotNull(
+            $this->messageRepository->findIdByMessageId($this->mailboxId, 'derriere@example.be'),
+            'the folder reads on past it'
+        );
+        $this->assertJournalContexts(
+            [['message_id' => $id, 'mailbox_id' => $this->mailboxId, 'attempts' => MailboxSyncService::MAX_ATTACHMENT_RESUMES]],
+            'inbound_attachments_abandoned'
+        );
+    }
+
     /** A message whose attachments were all written is complete, and a re-read resumes nothing. */
     public function testAMessageWhoseAttachmentsAreAllWrittenIsNotResumed(): void
     {
