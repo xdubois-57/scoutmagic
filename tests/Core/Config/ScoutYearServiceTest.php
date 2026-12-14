@@ -136,6 +136,13 @@ class ScoutYearServiceTest extends TestCase
         $this->assertSame('2025-2026', ScoutYearService::labelForDate($date));
     }
 
+    public function testPreviousYearStartIsTheFirstOfSeptemberOfTheYearBefore(): void
+    {
+        $this->assertSame('2025-09-01', ScoutYearService::previousYearStart(new \DateTimeImmutable('2026-09-01')));
+        $this->assertSame('2024-09-01', ScoutYearService::previousYearStart(new \DateTimeImmutable('2026-08-31')));
+        $this->assertSame('2024-09-01', ScoutYearService::previousYearStart(new \DateTimeImmutable('2025-12-14')));
+    }
+
     public function testNextLabelComputesFollowingYear(): void
     {
         $this->assertSame('2026-2027', ScoutYearService::nextLabel('2025-2026'));

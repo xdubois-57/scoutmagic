@@ -8,6 +8,7 @@ declare(strict_types=1);
 
 namespace Modules\Rental\Service;
 
+use Core\Config\ScoutYearService;
 use Core\Journal\JournalService;
 use Core\Service\DateInput;
 use Modules\Rental\Audit\BookingAudit;
@@ -330,7 +331,7 @@ class RentalModificationService
             $id = $this->modifications->recordDirect($current, $terms, $actorMemberId, $now);
 
             $modification = $this->modifications->findById($id);
-            $this->recordApplied($current, $modification, 'Appliquée directement', $actorMemberId);
+            $this->recordApplied($current, $modification, 'Appliquée directement', $actorMemberId, $now);
             // Before the first send the amount follows the booking (§2.5).
             $this->moveReceivable($current, $asset, $terms->price->totalCents, false, $actorMemberId);
 
@@ -620,7 +621,13 @@ class RentalModificationService
         // are free again by themselves.
         $this->documentRepository->supersedeAllButModification($booking->id, $modification->id, $now);
 
-        $this->recordApplied($booking, $this->modifications->findById($modification->id), 'Appliquée', $actorMemberId);
+        $this->recordApplied(
+            $booking,
+            $this->modifications->findById($modification->id),
+            'Appliquée',
+            $actorMemberId,
+            $now
+        );
 
         if ($modification->totalCents !== null) {
             $this->moveReceivable($booking, $asset, $modification->totalCents, true, $actorMemberId);
@@ -672,6 +679,20 @@ class RentalModificationService
         ModificationTerms $terms,
         \DateTimeImmutable $now
     ): void {
+        // A stay entered after the fact is fine — a booking taken by
+        // phone, typed in the week after. One that ends before the scout
+        // year before this one is not a late entry, and it is the date the
+        // retention purge reads first (#1533). Bound only when the
+        // departure moves: an older booking whose dates stay put still
+        // takes a change of participants or price.
+        $floor = ScoutYearService::previousYearStart($now);
+        if ($terms->departureDate !== $booking->departureDate && $terms->departureDate < $floor) {
+            throw new RentalException(
+                'La date de départ ne peut pas précéder le début de l\'année scoute précédente, le '
+                . DateInput::requireFromStorage($floor, 'scout year start')->format('d/m/Y') . '.'
+            );
+        }
+
         if ($terms->persons !== $booking->estimatedPersons && $terms->persons !== null) {
             $errors = $this->availability->validatePersons($asset, $terms->persons);
             if ($errors !== []) {
@@ -699,11 +720,14 @@ class RentalModificationService
         RentalBooking $before,
         ?BookingModification $modification,
         string $how,
-        ?int $actorMemberId
+        ?int $actorMemberId,
+        \DateTimeImmutable $now
     ): void {
         if ($modification === null) {
             return;
         }
+
+        $this->journalMoveIntoThePast($before, $modification, $actorMemberId, $now);
 
         if ($modification->arrivalDate !== $before->arrivalDate
             || $modification->departureDate !== $before->departureDate
@@ -744,6 +768,42 @@ class RentalModificationService
             'info',
             'Modification appliquée à ' . $before->reference,
             ['booking_id' => $before->id, 'modification_id' => $modification->id]
+        );
+    }
+
+    /**
+     * A stay moved to a departure already past writes a line in the site
+     * journal (#1533): the booking's own history goes with the booking when
+     * the retention purge takes it, and this is the one trace of the move
+     * that does not. The reference, the dates and the author's member id —
+     * no name (SECURITY.md §5).
+     */
+    private function journalMoveIntoThePast(
+        RentalBooking $before,
+        BookingModification $modification,
+        ?int $actorMemberId,
+        \DateTimeImmutable $now
+    ): void {
+        if ($modification->departureDate === $before->departureDate
+            || $modification->departureDate >= $now->format('Y-m-d')
+        ) {
+            return;
+        }
+
+        $this->journal->log(
+            'rental',
+            'rental_booking_moved_to_past',
+            'security',
+            'Séjour de ' . $before->reference . ' déplacé dans le passé',
+            [
+                'booking_id' => $before->id,
+                'reference' => $before->reference,
+                'from_arrival' => $before->arrivalDate,
+                'from_departure' => $before->departureDate,
+                'to_arrival' => $modification->arrivalDate,
+                'to_departure' => $modification->departureDate,
+                'member_id' => $actorMemberId,
+            ]
         );
     }
 
