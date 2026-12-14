@@ -79,15 +79,17 @@ régler :
   sortant peuvent être plusieurs, et ne sont jamais le courrier général.
 
 **Ce que l'usage change au classement automatique.** Sur le courrier
-général, un module ne classe pas un message sur la seule adresse de son
-expéditeur : une adresse dit qui écrit, pas de quoi. Une réservation de
-salle n'attire donc que les réponses à ses e-mails, les messages de la
-même conversation et ceux qui citent sa référence ; un nouveau message du
-locataire reste dans « Courrier reçu », où le Chef d'Unité le rattache à
-la main. Les camps suivent la même règle avec leurs contacts. Une unité
-qui veut un classement entièrement automatique pour un module lui crée
-une **adresse réservée** : là, l'adresse de l'expéditeur suffit, dans les
-dates du dossier.
+général, les **Locations** ne classent pas un message sur la seule
+adresse de son expéditeur : une adresse dit qui écrit, pas de quoi. Une
+réservation de salle n'attire donc que les réponses à ses e-mails, les
+messages de la même conversation et ceux qui citent sa référence ; un
+nouveau message du locataire reste dans « Courrier reçu », où le Chef
+d'Unité le rattache à la main. Les **Camps** n'en font, sur le courrier
+général, qu'une proposition au Staff d'U. Les **Finances**, elles, y
+classent encore un reçu joint d'après l'animateur qui l'envoie, quand sa
+section n'a qu'un compte. Une unité qui veut un classement entièrement
+automatique pour les locations leur crée une **adresse réservée** : là,
+l'adresse de l'expéditeur suffit, dans les dates de la réservation.
 
 Il n'y a plus de réglage par module ni de page « Portée » : une adresse
 fonctionne dès qu'elle est enregistrée. Le formulaire propose « Courrier
