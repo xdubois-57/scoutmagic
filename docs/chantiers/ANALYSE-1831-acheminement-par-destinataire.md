@@ -16,7 +16,7 @@
 | D7 | Ordre de priorité et affichage | Ordre **fixe, non modifiable** : 1) domaines exacts, 2) familles, 3) propositions des boîtes témoins (Masse), 4) ordre par défaut. La page l'affiche dans cet ordre, avec un intertitre par groupe. |
 | D8 | Écran | Voir la maquette `docs/chantiers/maquettes/acheminement-exceptions.html` : **un seul tableau « Ordre des relais »** (colonnes Destinataires, Authentification, Transactionnel, Masse), une ligne par exception plus la ligne « Tous les autres » (ordre par défaut) en dernier ; **chaque case affiche toujours l'ordre complet** (« 1. Mailjet → 2. Brevo → 3. Envoi local »), en gras quand l'exception le modifie, en gris sinon ; une **icône crayon** par ligne ouvre un **dialogue** (ordre par défaut : réordonner et activer les relais des trois voies ; exception : un sélecteur par voie « Ordre habituel » ou « <relais> d'abord », suppression). Cartes sur téléphone. « Ajouter une exception » ouvre le même dialogue (famille ou domaine exact). « Tester une adresse » sous le tableau. Auteur, date et domaines couverts par une famille sont dans le dialogue, pas dans le tableau. |
 
-Conséquences sur la suite de ce document : le §2.1 perd la colonne `mode` et la valeur `default` (D2) ; le §2.2 est remplacé par D3 ; le §3.1 est tranché par D1 (sans les garde-fous proposés) ; le §3.2 par D2 ; le §3.3 par D4 ; C2 par D5 ; le §3.7 par D6.
+Conséquences sur la suite de ce document : le §2.1 tient compte de D2 (une ligne par cible, NULL = ordre habituel) ; le §2.2 suit D3 ; le §3.1 est tranché par D1 (sans les garde-fous proposés) ; le §3.2 par D2 ; le §3.3 par D4 ; C2 par D5 ; le §3.7 par D6.
 
 ## 1. Ce que fait le code aujourd'hui
 
@@ -52,7 +52,7 @@ Les trois états de `candidates()` sont préservés par tout ce qui suit : `null
 | C5 | Le domaine exact (`dupont-famille.be`) est une donnée personnelle (SECURITY.md §5 et §11), d'où le chiffrement de `mail_domain_providers`. Mais le réglage actuel et le journal (`journalRouting`, contexte `domain`) le gardent **en clair**. | Inoffensif tant que les clés ne sont que des fournisseurs. Avec une saisie libre de domaines, il faut le même traitement que le cache MX. |
 | C6 | `isPlausibleDomain()` refuse tout ce qui n'est pas ASCII. `ext-intl` n'est pas exigée par `composer.json`. | Un domaine IDN (`société.be`) doit être saisi en forme ASCII (`xn--…`), ou converti quand `intl` est présente. |
 | C7 | Les sondes à fournisseur imposé (`PinnedProviderTransport`) ne passent **pas** par la chaîne. | Elles restent intactes sans rien faire. À garder couvert par un test. |
-| C8 | Le repli ne voit que les erreurs **synchrones** du relais. Les refus de politique de Microsoft (`S3150`, `5.7.x`) arrivent presque toujours en **rebond asynchrone**, après acceptation par le relais. | Pas de risque nouveau pour le coupe-circuit : une règle ne fait pas confondre « Microsoft refuse » et « le relais est en panne ». On n'élargit pas la classification (hors périmètre, documenté). |
+| C8 | Le repli ne voit que les erreurs **synchrones** du relais. Les refus de politique de Microsoft (`S3150`, `5.7.x`) arrivent presque toujours en **rebond asynchrone**, après acceptation par le relais. **Cas existant à part :** un refus **synchrone** `5.7.x` renvoyé par le relais lui-même est classé `Provider` par `MailFailure::classify()` et compte contre ce relais pour le coupe-circuit (`MailTransportChain::recordFailure()`). | Pas de risque nouveau pour le coupe-circuit : une règle ne fait pas confondre « Microsoft refuse » et « le relais est en panne », puisque le rebond asynchrone n'atteint pas la chaîne. Le cas synchrone `5.7.x` reste tel qu'il est aujourd'hui : documenté, pas modifié (refonte de la classification hors périmètre). |
 | C9 | Le message n'a qu'un `To`. Les `Cc` voyagent dans le même message, et `PhpMailerTransport` protège déjà le refus partiel. Un message à plusieurs `To` n'a aucune préférence. | On garde cette règle telle quelle : une préférence ne découpe jamais un message. |
 | C10 | Les relances différées (`mail_deferred_messages`) rejouent `send()` avec sa finalité, donc la chaîne. | Une relance applique la règle **du moment de la relance**. C'est voulu et à documenter. |
 
@@ -65,48 +65,49 @@ On compare deux options :
 - **(a) Étendre la carte JSON.** Clés composites, origine en suffixe, plafond relevé. C'est peu coûteux, mais il faudrait relire et réécrire tout le JSON à chaque écriture : course entre une modification du superadmin (HTTP) et la tâche quotidienne (cron). La valeur reste en clair (C5), et l'éviction par plafond est incompatible avec « une règle manuelle n'est jamais évincée ». **Rejetée.**
 - **(b) Une table de règles et un résolveur unique.** Effort plus important (migration, dépôt, écran), mais les écritures sont atomiques par ligne, le chiffrement comme le cache MX est possible, le plafond est séparé par origine, et la règle est lisible par l'écran, le diagnostic, l'archive de support et la chaîne. **Recommandée.**
 
-**Table `mail_routing_rules`** (une ligne par cible, voie et origine) :
+**Table `mail_routing_rules`** — **une ligne par cible et par origine**, les trois voies en colonnes. L'exception existe donc en tant que telle, même quand ses trois voies suivent l'ordre habituel (D2) :
 
 | Colonne | Rôle |
 |---|---|
 | `id` | |
-| `target_kind` | `family` ou `domain` |
+| `target_key` | **clé de cible non nulle**, seule colonne de l'unicité : `family:microsoft`, `family:google`… ou `domain:` suivi de l'index aveugle du domaine |
+| `target_kind` | `family` ou `domain` (redondant avec `target_key`, pour la lecture) |
 | `family` | clé de famille en clair (`microsoft`, `google`, `apple`, `yahoo`, `proton`), NULL pour un domaine |
-| `domain_encrypted`, `domain_blind_index` | domaine exact chiffré, avec index aveugle (même `CONTEXT` et même finalité que le cache MX, pour une jointure en PHP) ; NULL pour une famille |
-| `lane` | `authentication`, `transactional` ou `bulk` |
-| `mode` | `relay` (relais prioritaire) ou `default` (ordre par défaut explicite, voir [Q2]) |
-| `provider_id` | relais prioritaire, NULL si `mode = default` |
-| `origin` | `manual` ou `seed` |
+| `domain_encrypted`, `domain_blind_index` | domaine exact chiffré, avec index aveugle ; NULL pour une famille. **Contexte de chiffrement propre** à cette colonne (`mail_routing_rules.domain_encrypted`), pour garder la protection contre le déplacement d'un chiffré d'une table à l'autre (SECURITY.md §30) ; **finalité d'index aveugle partagée** avec le cache MX (`mail_domain`), pour la jointure en PHP |
+| `authentication_provider_id`, `transactional_provider_id`, `bulk_provider_id` | relais prioritaire de chaque voie ; **NULL = ordre habituel** de cette voie (D2) |
+| `origin` | `manual` ou `seed` (une ligne `seed` n'a que `bulk_provider_id`) |
 | `updated_at`, `updated_by` | id de compte, NULL pour la tâche |
 
-- **Unicité** sur (`target_kind`, `family`, `domain_blind_index`, `lane`, `origin`). Une règle manuelle et une règle des témoins peuvent coexister sur la même cible : la manuelle prime à la lecture, et la ligne des témoins reste visible, grisée « supplantée ».
-- **Pas de clé étrangère vers `mail_providers`.** Un relais supprimé laisse une règle lisible « relais supprimé » (même posture que `nameOf()` aujourd'hui) **[Q6]**.
-- **Plafonds.** 50 règles d'origine `seed` (inchangé, éviction de la plus ancienne). 200 règles `manual`, avec refus explicite à l'écran au-delà, **jamais d'éviction**.
+- **Unicité** sur (`target_key`, `origin`), deux colonnes **non nulles** : MySQL et MariaDB l'appliquent vraiment, ce qui ne serait pas le cas d'un index composé de colonnes qui peuvent valoir NULL. Il y a donc au plus une exception manuelle et une proposition des témoins par cible.
+- **Pas de clé étrangère vers `mail_providers`.** Un relais supprimé laisse une exception lisible « relais supprimé », signalée comme inapplicable (D6).
+- **Plafonds.** 50 propositions `seed` (éviction de la plus ancienne). 200 exceptions `manual`, avec refus explicite à l'écran au-delà, **jamais d'éviction**.
 
 **Résolveur.** `DomainPreferences` reste le seul point de lecture du chemin d'envoi. Sa signature `reorder($candidates, $lane, $recipient)` ne change pas. Il lit la table **une fois par processus et par minute** (mémoire), pour qu'un publipostage de 400 messages ne fasse pas 400 lectures. Ordre de résolution pour une voie donnée :
 
-1. règle `manual` sur le **domaine exact** ;
-2. règle `manual` sur la **famille** du domaine (§3.4) ;
-3. sur **Masse seulement**, règle `seed` (domaine exact, puis famille) ;
+1. exception `manual` sur le **domaine exact** ;
+2. sinon, exception `manual` sur la **famille** du domaine (§3.4) ;
+3. sinon, sur **Masse seulement**, proposition `seed` (domaine exact, puis famille) ;
 4. sinon, l'ordre de la voie.
 
-Une règle `mode = default` arrête la résolution à son niveau (voir [Q2]). Ensuite, comme aujourd'hui, le relais voulu passe en tête **s'il fait partie des candidats**, et sinon rien ne bouge.
+**La première ligne trouvée décide pour la voie** : si sa colonne de voie est NULL, c'est l'ordre habituel, sans descendre au niveau suivant (D2). Ensuite, comme aujourd'hui, le relais voulu passe en tête **s'il fait partie des candidats**, et sinon rien ne bouge.
 
 **Garanties inchangées.** `preferred()` attrape toute exception de lecture et rend l'ordre tel quel. Aucune requête DNS. Rien ne dépend d'`inbound_mail` ni des témoins. Les trois états de `candidates()`, la règle du dernier candidat, quotas, réserve, capture et suspension s'appliquent **avant** la préférence.
 
-### 2.2 Migration
+### 2.2 Migration (D3)
 
-- Chaque entrée de `mail_seed_routing_overrides` devient une ligne `lane = bulk`. Une clé de fournisseur connue devient `target_kind = family` (`gmail.com` → `google`, `outlook.com` → `microsoft`, etc.). Toute autre clé devient un domaine exact chiffré. **Aucune extension aux deux autres voies.**
-- **Origine des entrées historiques [Q3].** Le stockage ne dit pas si une entrée vient du bouton ou de l'automatisme. Proposition : toutes en `seed`, sans inventer d'historique. Le libellé à l'écran est « Boîtes témoins (avant le 15/12/2026) ».
-- Le réglage est vidé, puis retiré du registre au lot suivant. La migration est **réversible** : un script inverse réécrit la carte depuis les lignes `bulk` et `seed`.
-- La migration est idempotente : elle relance sans doublon grâce à l'unicité.
+- La migration crée la table et **supprime** le réglage `mail_seed_routing_overrides`, sans rien reprendre ni prévoir de script inverse. Elle écrit une ligne `info` dans le journal avec le **nombre** de préférences supprimées, jamais les domaines (SECURITY.md §11).
+- Elle est idempotente : relancée, elle ne trouve plus de réglage et ne fait rien.
+- Le réglage est retiré du registre des réglages dans le même lot.
 
 ### 2.3 Témoins
 
 - `DomainRouting::apply()`, `clear()` et le mode automatique n'écrivent et n'effacent **que des lignes `seed`** sur Masse.
 - L'automatisme **ne crée pas** de ligne `seed` sur une cible qui a une règle `manual` sur Masse : il la lit et s'abstient. La page des témoins dit alors « Choix manuel en place — voir Acheminement ».
 - La page des témoins garde ses mesures et ses recommandations, et renvoie vers Acheminement pour toute règle manuelle. Il n'y a pas de second écran de configuration.
-- **C4, honnêteté des mesures.** On ajoute `relay_id` à `mail_seed_copies`, renseigné au moment de l'envoi par le relais qui a réellement accepté la copie. La page des témoins peut alors dire « mesuré via Mailjet » au lieu de supposer. Le coût est faible : une colonne nullable, et le relais est connu dans `deliver()`, à passer par `SendTracking`.
+- **C4, honnêteté des mesures.** On ajoute `relay_id` à `mail_seed_copies`, renseigné au moment de l'envoi par le relais qui a réellement accepté la copie (connu dans `deliver()`, à passer par `SendTracking`). Les lignes de la page restent **par fournisseur de boîte** (pas de nouveau découpage des verdicts ni des seuils) :
+  - `SeedCopyRepository::tallyByProviderSince()` renvoie en plus, par fournisseur, le **nombre de copies par relais** ;
+  - `DomainRouting::readings()` ajoute ce mélange à chaque ligne, et la page l'affiche en une phrase : « mesuré via Mailjet (12), Brevo (3) » ;
+  - les copies sans `relay_id` (antérieures au lot) comptent sous « relais inconnu ».
 
 ## 3. Points de conception
 
@@ -171,8 +172,8 @@ Le résultat n'est pas journalisé, et l'adresse saisie n'est ni stockée ni éc
 ### 3.6 Confidentialité, droits et traçabilité
 
 - **Droits.** Superadmin seulement (comme la page Acheminement), CSRF comme les routes `…/ordre` et `…/activation`, validation serveur (relais présent dans **cette** voie au moment de l'écriture, cible plausible).
-- **Journal.** Une ligne `info` par création, modification ou suppression (`mail_routing_rule_changed`), avec la voie, la famille ou « domaine exact », le relais, l'origine et l'auteur. Le **domaine exact n'y figure pas en clair** : seulement ses premiers caractères et sa longueur (`du…be (14)`), comme pour les adresses ailleurs. Le contexte de `journalRouting` existant passe à la même règle.
-- **Archive de support.** `OutboundMailCollector` exporte le nombre de règles par voie et par origine, les familles en clair, et les domaines exacts **masqués**.
+- **Journal.** Une ligne `info` par création, modification ou suppression (`mail_routing_rule_changed`), avec la voie, la famille ou « domaine exact », le relais, l'origine et l'auteur. Le **domaine exact n'y figure jamais**, ni en clair ni en partie : seulement l'**id de l'exception** et « domaine exact » (SECURITY.md §8 et §11 : « the journal gets counters, never a domain »). Le contexte de `journalRouting` existant, qui écrit aujourd'hui la clé en clair, passe à la même règle pour les domaines ; les clés de famille (`microsoft`) restent en clair.
+- **Archive de support.** `OutboundMailCollector` exporte le nombre d'exceptions par origine et par voie, et les exceptions de famille en clair. Les exceptions sur un domaine exact n'y apparaissent que **comptées**, jamais nommées.
 - **Sauvegarde et restauration.** La table suit les sauvegardes ordinaires. Restaurer une base ne fait que restaurer des préférences, sans risque.
 
 ### 3.7 Règles devenues inapplicables [Q6]
@@ -185,7 +186,7 @@ Proposition : **on la garde**, avec un badge « Inapplicable : relais désactiv�
 
 | Lot | Contenu | Effort |
 |---|---|---|
-| 1 | Table, dépôt, migration et réversibilité, résolveur (manuel → témoins → voie), alias de familles, normalisation et IDN, `note()` sur les trois voies, `preferred()` étendu aux trois voies selon [Q1], journal du relais et de la règle sur les envois | M |
+| 1 | Table, dépôt, migration qui supprime l'ancien réglage (D3), résolveur (manuel → témoins → voie), alias de familles, normalisation et IDN, `note()` sur les trois voies, `preferred()` étendu aux trois voies selon [Q1], journal du relais et de la règle sur les envois | M |
 | 2 | Écran Acheminement : synthèse des voies, exceptions (liste, ajout, modification, suppression, mobile en cartes, clavier), états inapplicables, origine visible, liens depuis et vers les témoins | M |
 | 3 | « Tester une adresse » | S |
 | 4 | Cadence selon [Q4] et `relay_id` des copies témoins | S à M |
@@ -193,7 +194,7 @@ Proposition : **on la garde**, avec un badge « Inapplicable : relais désactiv�
 
 **Ordre.** Le lot 1 d'abord. Ensuite, 2, 3 et 4 peuvent avancer en parallèle. Le lot 5 vient en dernier. Effort total estimé : **M à L**.
 
-**Tests à adapter.** `DomainPreferencesTest`, `MailTransportChainTest` (trois voies, règle sur un relais filtré, dernier candidat, préférence illisible), `BulkCadenceTest`, `DomainRoutingTest`, `PurgeSeedCopiesHandlerTest` (l'automatisme s'abstient devant une règle manuelle), `OutboundMailControllerTest` (CSRF, rôles, validation), `SendBatchHandlerTest` (lot mixte, repli en cours de lot), `SendPathResolvesNothingTest` (étendu aux trois voies), tests de migration (aller-retour), sondes épinglées inchangées, refus partiel en `Cc` inchangé.
+**Tests à adapter.** `DomainPreferencesTest`, `MailTransportChainTest` (trois voies, règle sur un relais filtré, dernier candidat, préférence illisible), `BulkCadenceTest`, `DomainRoutingTest`, `PurgeSeedCopiesHandlerTest` (l'automatisme s'abstient devant une règle manuelle), `OutboundMailControllerTest` (CSRF, rôles, validation), `SendBatchHandlerTest` (lot mixte, repli en cours de lot), `SendPathResolvesNothingTest` (étendu aux trois voies), test de migration (suppression journalisée de l'ancien réglage, migration idempotente), sondes épinglées inchangées, refus partiel en `Cc` inchangé.
 
 ## 5. Compatibilité avec #423
 

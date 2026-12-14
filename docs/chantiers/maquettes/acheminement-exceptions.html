@@ -118,7 +118,7 @@ td .btn{min-height:34px;padding:4px 10px}
 .icon-btn:hover{border-color:var(--line);background:var(--surface-2)}
 td.act{width:44px;text-align:right}
 tbody th[scope=row]{font-weight:600;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
-td.changed .ord{font-weight:600}
+.changed .ord{font-weight:600}
 .ord.muted{color:var(--muted)}
 .warnico{color:var(--warn);cursor:help}
 table{min-width:640px}
@@ -159,7 +159,7 @@ var lanes=[
  {key:'bulk',label:'Masse',detail:'Publipostages uniquement',chain:[{id:1,on:true},{id:2,on:true},{id:0,on:false}],open:false}
 ];
 var families={microsoft:{label:'Microsoft',aka:'Outlook, Hotmail, Live, MSN et domaines hébergés reconnus'},google:{label:'Google',aka:'Gmail, Google Workspace'},apple:{label:'Apple',aka:'iCloud, me.com, mac.com'},yahoo:{label:'Yahoo',aka:'Yahoo, AOL'},proton:{label:'Proton',aka:'Proton Mail'}};
-var aliases={'hotmail.com':'microsoft','hotmail.be':'microsoft','outlook.com':'microsoft','outlook.be':'microsoft','live.be':'microsoft','live.com':'microsoft','msn.com':'microsoft','gmail.com':'google','googlemail.com':'google','icloud.com':'apple','yahoo.fr':'yahoo','yahoo.com':'yahoo','aol.com':'yahoo','proton.me':'proton'};
+var aliases={'outlook.com':'microsoft','outlook.be':'microsoft','outlook.fr':'microsoft','hotmail.com':'microsoft','hotmail.be':'microsoft','hotmail.fr':'microsoft','live.com':'microsoft','live.be':'microsoft','live.fr':'microsoft','msn.com':'microsoft','windowslive.com':'microsoft','gmail.com':'google','googlemail.com':'google','icloud.com':'apple','me.com':'apple','mac.com':'apple','yahoo.com':'yahoo','yahoo.fr':'yahoo','yahoo.be':'yahoo','ymail.com':'yahoo','rocketmail.com':'yahoo','aol.com':'yahoo','proton.me':'proton','protonmail.com':'proton','protonmail.ch':'proton','pm.me':'proton'};
 var mxCache={'entreprise-exemple.be':'microsoft','dupont-famille.be':'google','skynet.be':null};
 // rule: lanes values: undefined=inherit, 'default'=force order, number=relay ; seed: {bulk:{relay, superseded}}
 var rules=[
@@ -250,7 +250,7 @@ function ruleDialogHtml(){
     h+='<label class="radio"><input type="radio" name="kind" value="family" '+(r.kind==='family'?'checked':'')+'><span>Une famille de messagerie<span class="hint" style="display:block">Ses domaines publics (ex. hotmail.com, live.be) et les domaines hébergés chez elle, reconnus automatiquement.</span></span></label>';
     h+='<div style="padding-left:24px"><label class="vh" for="fam">Famille</label><select class="fc" id="fam" '+(r.kind==='family'?'':'disabled')+'>';
     Object.keys(families).forEach(function(k){var used=familyRule(k);h+='<option value="'+k+'" '+(r.target===k?'selected':'')+(used&&used.by?' disabled':'')+'>'+families[k].label+' — '+families[k].aka+(used&&used.by?' (déjà configurée)':'')+'</option>'});
-    h+='</select></div>';
+    h+='</select>'+(r.kind==='family'&&!r.target?'<p class="hint cell-warn">Toutes les familles ont déjà une exception : modifiez celle qui existe.</p>':'')+'</div>';
     h+='<label class="radio"><input type="radio" name="kind" value="domain" '+(r.kind==='domain'?'checked':'')+'><span>Un domaine exact<span class="hint" style="display:block">La partie après « @ », par exemple <code>ecole-exemple.be</code>. Ni sous-domaines ni approximations.</span></span></label>';
     h+='<div style="padding-left:24px"><label class="vh" for="dom">Domaine</label><input class="fc" id="dom" autocomplete="off" placeholder="ecole-exemple.be" '+(r.kind==='domain'?'':'disabled')+'><div id="domhint" class="hint" aria-live="polite"></div></div>';
     h+='</fieldset>';
@@ -277,34 +277,35 @@ function openDialog(d){
   bindDialog();
   if(!dlg.open){if(dlg.showModal)dlg.showModal();else dlg.setAttribute('open','')}
 }
-function refreshDialog(){var f=document.getElementById('dlg').querySelector('form');var y=f.scrollTop;f.innerHTML=dialog.type==='default'?defaultDialogHtml():ruleDialogHtml();bindDialog();f.scrollTop=y}
+function refreshDialog(){var f=document.getElementById('dlg').querySelector('form');var y=f.scrollTop;var a=document.activeElement,sel=null;if(a&&f.contains(a)){if(a.id)sel='#'+a.id;else if(a.dataset&&a.dataset.on)sel='[data-on="'+a.dataset.on+'"]';else if(a.name==='kind')sel='input[name=kind][value="'+(a.value==='family'?'family':'domain')+'"]'}f.innerHTML=dialog.type==='default'?defaultDialogHtml():ruleDialogHtml();bindDialog();f.scrollTop=y;if(sel){var n=f.querySelector(sel);if(n)n.focus()}}
 function closeDialog(){var dlg=document.getElementById('dlg');if(dlg.close&&dlg.open)dlg.close();else dlg.removeAttribute('open');dialog=null}
 function bindDialog(){
   var f=document.getElementById('dlg').querySelector('form');
   if(dialog.type==='rule'){var dn=document.getElementById('dlg-name');if(dn)dn.textContent=targetLabel(dialog.rule);var di=document.getElementById('dom');if(di&&dialog.rule.kind==='domain')di.value=dialog.rule.target||''}
   f.querySelectorAll('[data-close]').forEach(function(b){b.onclick=closeDialog});
   if(dialog.type==='default'){
-    f.querySelectorAll('[data-up],[data-down]').forEach(function(b){b.onclick=function(){var s=(b.dataset.up||b.dataset.down).split(':');var l=dialog.draft[+s[0]];var i=+s[1];var j=b.dataset.up?i-1:i+1;if(j<0||j>=l.chain.length)return;var t=l.chain[i];l.chain[i]=l.chain[j];l.chain[j]=t;refreshDialog();var nb=f.querySelector('[data-'+(b.dataset.up?'up':'down')+'="'+s[0]+':'+j+'"]')||f.querySelector('[data-up="'+s[0]+':'+j+'"]');if(nb)nb.focus()}});
+    f.querySelectorAll('[data-up],[data-down]').forEach(function(b){b.onclick=function(){var s=(b.dataset.up||b.dataset.down).split(':');var l=dialog.draft[+s[0]];var i=+s[1];var j=b.dataset.up?i-1:i+1;if(j<0||j>=l.chain.length)return;var t=l.chain[i];l.chain[i]=l.chain[j];l.chain[j]=t;refreshDialog();var dir=b.dataset.up?'up':'down',other=dir==='up'?'down':'up';var nb=f.querySelector('[data-'+dir+'="'+s[0]+':'+j+'"]:not([disabled])')||f.querySelector('[data-'+other+'="'+s[0]+':'+j+'"]:not([disabled])');if(nb)nb.focus()}});
     f.querySelectorAll('[data-on]').forEach(function(c){c.onchange=function(){var s=c.dataset.on.split(':');dialog.draft[+s[0]].chain[+s[1]].on=c.checked;refreshDialog()}});
     f.onsubmit=function(e){e.preventDefault();if(dialog.draft.some(function(l){return !l.chain.some(function(x){return x.on})})){toast('Chaque voie doit garder au moins un fournisseur actif.');return}
       dialog.draft.forEach(function(dl){laneOf(dl.key).chain=dl.chain});closeDialog();toast('Ordre par défaut enregistré.');render()};
     return;
   }
   f.querySelectorAll('input[name=kind]').forEach(function(rb){rb.onchange=function(){var isFamily=rb.value==='family';dialog.rule.kind=isFamily?'family':'domain';dialog.rule.target=isFamily?firstFreeFamily():'';dialog.rule.lanes={};refreshDialog()}});
-  var fam=document.getElementById('fam');if(fam){if(dialog.rule.kind==='family'&&!dialog.rule.target)dialog.rule.target=familyKeyFor(fam.value);fam.onchange=function(){dialog.rule.target=familyKeyFor(fam.value);var ex=familyRule(dialog.rule.target);dialog.rule.seed=ex&&ex.seed;refreshDialog()}}
+  var fam=document.getElementById('fam');if(fam){fam.onchange=function(){dialog.rule.target=familyKeyFor(fam.value);var ex=familyRule(dialog.rule.target);dialog.rule.seed=ex&&ex.seed;refreshDialog()}}
   var dom=document.getElementById('dom');if(dom){dom.oninput=function(){dialog.rule.target=safeDomain(dom.value);var hint=document.getElementById('domhint');var v=dialog.rule.target;var fa=aliases[v];var mx=mxCache[v];
     hint.textContent=fa?'⚠ '+v+' fait déjà partie de la famille '+families[fa].label+'. Une exception exacte remplacera la règle '+families[fa].label+' pour ce seul domaine, sur les trois voies.':(mx?'Ce domaine est hébergé chez '+families[mx].label+'. Sans exception, il suit la règle '+families[mx].label+' ; avec une exception, ses voies sans relais choisi suivent l’ordre habituel.':(v&&rules.some(function(r){return r.kind==='domain'&&r.target===v})?'⚠ Une exception existe déjà pour ce domaine : modifiez-la plutôt.':''))}}
   lanes.forEach(function(l){var s=document.getElementById('sel-'+l.key);if(s)s.onchange=function(){var id=relayIdFor(s.value);if(id===null)delete dialog.rule.lanes[l.key];else dialog.rule.lanes[l.key]=id}});
   var del=document.getElementById('del');if(del)del.onclick=function(){rules=rules.filter(function(x){return x.id!==dialog.rule.id});closeDialog();toast('Exception supprimée.');render()};
   f.onsubmit=function(e){e.preventDefault();var r=dialog.rule;
-    if(r.kind==='domain'&&!/^(?!-)[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})+$/.test(r.target||'')){var h=document.getElementById('domhint');if(h){h.innerHTML='<span class="cell-warn">Saisissez un domaine, par exemple <code>ecole-exemple.be</code> (sans « @ »). Un domaine accentué s’écrit sous sa forme <code>xn--…</code>.</span>';document.getElementById('dom').focus()}return}
+    if(r.kind==='domain'&&!DOMAIN_RE.test(r.target||'')){var h=document.getElementById('domhint');if(h){h.innerHTML='<span class="cell-warn">Saisissez un domaine, par exemple <code>ecole-exemple.be</code> (sans « @ »). Un domaine accentué s’écrit sous sa forme <code>xn--…</code>.</span>';document.getElementById('dom').focus()}return}
     if(dialog.isNew&&r.kind==='domain'&&rules.some(function(x){return x.kind==='domain'&&x.target===r.target})){toast('Une exception existe déjà pour ce domaine.');return}
+    if(dialog.isNew&&r.kind==='family'){var ex0=r.target?familyRule(r.target):null;if(!r.target||(ex0&&ex0.by)){toast('Toutes les familles ont déjà une exception : modifiez celle qui existe.');return}}
     r.by='Xavier Dubois';r.at='15/12/2026 19:40';delete r.seed;
     if(dialog.isNew){var ex=r.kind==='family'?familyRule(r.target):null;if(ex)rules=rules.filter(function(x){return x!==ex});rules.push(r);nextId++}else{rules=rules.map(function(x){return x.id===r.id?r:x})}
     closeDialog();toast('Exception enregistrée.');render()};
 }
 function diagHtml(){
-  return '<div class="card"><div class="card-body"><div class="section-head"><h2>Tester une adresse</h2><span class="small muted">Rien n’est envoyé ni enregistré.</span></div><form id="diagf" style="display:flex;gap:8px;flex-wrap:wrap"><label class="vh" for="dq">Adresse ou domaine</label><input class="fc" id="dq" style="flex:1 1 240px" placeholder="prenom@hotmail.be ou domaine-exemple.be"><button class="btn btn-primary" type="submit">Tester</button></form><div id="diagout"></div></div></div>';
+  return '<div class="card"><div class="card-body"><div class="section-head"><h2>Tester une adresse</h2><span class="small muted">Rien n’est envoyé ni enregistré.</span></div><form id="diagf" style="display:flex;gap:8px;flex-wrap:wrap"><label class="vh" for="dq">Adresse ou domaine</label><input class="fc" id="dq" style="flex:1 1 240px" placeholder="prenom@hotmail.be ou domaine-exemple.be"><button class="btn btn-primary" type="submit">Tester</button></form><div id="diagout" role="status" aria-live="polite"></div></div></div>';
 }
 function resolve(domain,laneKey){
   var fam=aliases[domain]||mxCache[domain]||null;
@@ -326,7 +327,7 @@ function resolve(domain,laneKey){
 function runDiag(q){
   q=q.trim().toLowerCase();var dom=q.indexOf('@')>=0?q.split('@').pop():q;
   var out=document.getElementById('diagout');
-  if(!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(dom)){out.innerHTML='<p class="alert danger">Saisissez une adresse e-mail ou un domaine.</p>';return}
+  if(!DOMAIN_RE.test(dom)){out.innerHTML='<p class="alert danger">Saisissez une adresse e-mail ou un domaine.</p>';return}
   var r0=resolve(dom,'bulk');
   var h='<p class="small" style="margin-top:6px">Domaine <code id="dq-dom"></code> — '+(r0.fam?'famille <strong>'+families[r0.fam].label+'</strong> ('+r0.src+')':esc(r0.src))+'.</p><div class="diag">';
   lanes.forEach(function(l){var r=resolve(dom,l.key);
@@ -365,11 +366,12 @@ function bind(){
   var df=document.getElementById('diagf');if(df)df.onsubmit=function(e){e.preventDefault();runDiag(document.getElementById('dq').value)};
 }
 /* Whitelist lookups: what is stored comes from the page's own constants, never from the control's value. */
+var DOMAIN_RE=/^(?!-)[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})+$/;
 function safeDomain(value){var out='',v=String(value).trim().toLowerCase(),ok='abcdefghijklmnopqrstuvwxyz0123456789.-';for(var i=0;i<v.length&&i<253;i++){var k=ok.indexOf(v.charAt(i));if(k>=0)out+=ok.charAt(k)}return out}
 function relayIdFor(value){var keys=Object.keys(relays);for(var i=0;i<keys.length;i++){if(keys[i]===value)return Number(keys[i])}return null}
-function familyKeyFor(value){var keys=Object.keys(families);for(var i=0;i<keys.length;i++){if(keys[i]===value)return keys[i]}return 'microsoft'}
-function firstFreeFamily(){var k=Object.keys(families).find(function(f){var r=familyRule(f);return !(r&&r.by)});return k||'microsoft'}
-document.getElementById('state').onchange=function(){render();var q=document.getElementById('dq');};
+function familyKeyFor(value){var keys=Object.keys(families);for(var i=0;i<keys.length;i++){if(keys[i]===value)return keys[i]}return null}
+function firstFreeFamily(){var k=Object.keys(families).find(function(f){var r=familyRule(f);return !(r&&r.by)});return k||null}
+document.getElementById('state').onchange=function(){var q=document.getElementById('dq');var v=q?q.value:'';render();if(v){document.getElementById('dq').value=v;runDiag(v)}};
 document.querySelectorAll('.seg button').forEach(function(b){b.onclick=function(){document.querySelectorAll('.seg button').forEach(function(x){x.setAttribute('aria-pressed',String(x===b))});document.getElementById('frame').classList.toggle('phone',b.dataset.w==='phone')}});
 render();
 })();
