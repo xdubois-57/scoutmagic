@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 namespace Core\Http\Controller;
 
-use Core\GettingStarted\GettingStartedRepository;
+use Core\Help\Discovery\DiscoveryReset;
 use Core\Help\Discovery\DiscoveryService;
 use Core\Help\Discovery\SeenTopicRepository;
 use Core\Help\HelpTopic;
@@ -59,8 +59,9 @@ class HelpDiscoveryController extends AbstractController
         private readonly DiscoveryService $discovery,
         private readonly SeenTopicRepository $seenTopics,
         // « Revoir les astuces » also gives back the home page's « Bien
-        // démarrer » card (#1829). Null leaves the tips alone to reset.
-        private readonly ?GettingStartedRepository $gettingStarted = null,
+        // démarrer » card, in the same transaction (#1829). Null leaves
+        // the tips alone to reset.
+        private readonly ?DiscoveryReset $fullReset = null,
     ) {
         parent::__construct($twig);
     }
@@ -132,8 +133,9 @@ class HelpDiscoveryController extends AbstractController
      * dialog opens by itself because of this. Scoped to the session's own
      * account: there is no id in the request to get wrong.
      *
-     * Every write here can be repeated without harm, so a failure says so
-     * and asks for another try rather than claiming a half-done reset.
+     * The writes share one transaction (DiscoveryReset) and can be
+     * repeated without harm, so a failure changes nothing, says so and
+     * asks for another try rather than claiming a half-done reset.
      *
      * @param array<string, string> $params
      */
@@ -149,9 +151,12 @@ class HelpDiscoveryController extends AbstractController
         }
 
         try {
-            $this->gettingStarted?->reset($accountId);
-            $this->seenTopics->clear($accountId);
-            $this->seenTopics->snooze($accountId, null);
+            if ($this->fullReset !== null) {
+                $this->fullReset->reset($accountId);
+            } else {
+                $this->seenTopics->clear($accountId);
+                $this->seenTopics->snooze($accountId, null);
+            }
         } catch (\PDOException) {
             FlashMessage::set('error', 'Les astuces n\'ont pas pu être remises à zéro. Réessayez dans un instant.');
 
@@ -159,7 +164,7 @@ class HelpDiscoveryController extends AbstractController
         }
         FlashMessage::set(
             'success',
-            $this->gettingStarted !== null
+            $this->fullReset !== null
                 ? 'Les astuces vous seront proposées à nouveau, et la carte « Bien démarrer » revient sur '
                     . 'l\'accueil s\'il vous reste une étape.'
                 : 'Les astuces vous seront proposées à nouveau.'

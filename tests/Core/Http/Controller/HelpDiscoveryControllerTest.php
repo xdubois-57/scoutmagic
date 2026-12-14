@@ -14,6 +14,7 @@ use Core\Config\SettingRepository;
 use Core\Config\SettingService;
 use Core\GettingStarted\GettingStartedRepository;
 use Core\GettingStarted\GettingStartedStep;
+use Core\Help\Discovery\DiscoveryReset;
 use Core\Help\Discovery\DiscoveryService;
 use Core\Help\Discovery\SeenTopicRepository;
 use Core\Help\HelpRegistry;
@@ -283,27 +284,40 @@ final class HelpDiscoveryControllerTest extends TestCase
         $this->assertTrue($gettingStarted->isHidden($this->accountId));
     }
 
-    public function testAResetThatFailsSaysSoAndForgetsNoTip(): void
+    public function testAResetThatFailsOnItsLastWriteSaysSoAndChangesNothing(): void
     {
+        $gettingStarted = new GettingStartedRepository($this->pdo);
+        $gettingStarted->hide($this->accountId);
+        $gettingStarted->settle($this->accountId, GettingStartedStep::Calendar);
         $this->seenTopics->markSeen($this->accountId, ['publipostage']);
-        $failing = new class ($this->pdo) extends GettingStartedRepository {
-            public function reset(int $accountId): void
+        // The card and the tips are written first; the delay comes last
+        // and fails, so everything before it must be rolled back.
+        $failing = new class ($this->pdo) extends SeenTopicRepository {
+            public function snooze(int $accountId, ?\DateTimeImmutable $until): void
             {
                 throw new \PDOException('database gone');
             }
         };
+        $controller = $this->controller(new DiscoveryReset($this->pdo, $failing, $gettingStarted));
 
-        $response = $this->postReset($this->controller($failing));
+        $response = $this->postReset($controller);
 
         $this->assertSame('/account', $response->getHeaders()['Location'] ?? null);
         $this->assertSame('error', FlashMessage::get()['type'] ?? null);
         $this->assertSame(['publipostage'], $this->seenTopics->findSeenIds($this->accountId));
+        $this->assertTrue($gettingStarted->isHidden($this->accountId));
+        $this->assertSame([GettingStartedStep::Calendar], $gettingStarted->settledSteps($this->accountId));
+        $this->assertFalse($this->pdo->inTransaction());
     }
 
     // --- Plumbing ------------------------------------------------------
 
-    private function controller(?GettingStartedRepository $gettingStarted = null): HelpDiscoveryController
-    {
+    private function controller(
+        GettingStartedRepository|DiscoveryReset|null $gettingStarted = null
+    ): HelpDiscoveryController {
+        if ($gettingStarted instanceof GettingStartedRepository) {
+            $gettingStarted = new DiscoveryReset($this->pdo, $this->seenTopics, $gettingStarted);
+        }
         $twig = TestTwig::create();
 
         return new HelpDiscoveryController(

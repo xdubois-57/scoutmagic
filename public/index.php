@@ -7190,7 +7190,7 @@ $frontController->registerController(
         $twig,
         $helpDiscoveryService,
         $seenHelpTopicRepository,
-        $gettingStartedRepository
+        new \Core\Help\Discovery\DiscoveryReset($pdo, $seenHelpTopicRepository, $gettingStartedRepository)
     )
 );
 // The welcome dialog (§8.111). Here rather than next to the other
