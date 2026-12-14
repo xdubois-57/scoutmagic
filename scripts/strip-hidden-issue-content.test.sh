@@ -466,6 +466,11 @@ expect "${M}" '<span title="secret"><b/></span>'
 expect "${M}" '<span title="secret"></i></span>'
 expect "${M}" '<span title="secret"><i><b></i></span>'
 expect '<span title="survol">texte<b></span>' '<span title="survol">texte<b></span>'
+# An element left open at the very end of the text holds nothing either.
+expect "${M}" '<span title="secret">'
+expect "${M} <b>  " '<span title="secret"> <b>  '
+expect "A ${M}" 'A <span title="secret">'
+expect '<span title="survol">texte' '<span title="survol">texte'
 # A link whose text is only tags holding nothing shows no text either.
 expect "${M}" '[<wbr>](https://exemple.test/une-phrase-entiere)'
 expect "${M}" '[<span></span>](https://exemple.test/une-phrase-entiere)'

@@ -309,6 +309,9 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                         $q = pos($_);
                         next;
                     }
+                    # The text ends inside the element: nothing shown so far, and
+                    # HTML closes it there. Never trusted.
+                    last if $q >= length($_);
                     # Something that shows (text, an image, a rule): not empty.
                     $unread = 0;
                     last;
