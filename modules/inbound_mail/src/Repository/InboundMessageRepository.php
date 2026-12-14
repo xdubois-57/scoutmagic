@@ -155,7 +155,7 @@ class InboundMessageRepository
             $senderVerified ? 1 : 0,
             $attachmentsPending ? 1 : 0,
             // Claimed by the pass creating it, which writes them next, at
-            // that pass's clock.
+            // the moment it creates it (`MailboxSyncService::claimTime()`).
             $attachmentsPending ? ($claimedAt ?? new \DateTimeImmutable())->format('Y-m-d H:i:s') : null,
         ]);
 

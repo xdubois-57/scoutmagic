@@ -305,6 +305,47 @@ class PruningConsumerTest extends TestCase
         ))->attachmentsPending($pending));
     }
 
+    /**
+     * The same message while another pass still holds its claim (#1466
+     * review): it is not deleted, since once gone from the server it could
+     * never be read again to take the claim — its mark would stay up for
+     * good. It is left on the server, pending, for a later pass.
+     */
+    public function testAPendingMessageAnotherPassIsWritingIsNotPruned(): void
+    {
+        $this->registry->register($this->pruningConsumer(true));
+        $client = new PruningFakeMailboxClient();
+        $pending = 0;
+
+        $this->syncWith(
+            $client,
+            before: function (int $mailboxId, InboundMessageRepository $messages) use (&$pending): void {
+                $pending = $messages->create(
+                    mailboxId: $mailboxId,
+                    folder: 'INBOX',
+                    uidValidity: 0,
+                    imapUid: 7,
+                    messageId: 'copie@unite.be',
+                    inReplyTo: null,
+                    subject: 'Le camp de cet été',
+                    fromEmail: 'expediteur@exemple.be',
+                    fromName: null,
+                    bodyText: 'Bonjour',
+                    bodyHtml: '',
+                    sentAt: new \DateTimeImmutable('2026-09-20 09:59:00'),
+                    attachmentsPending: true,
+                    claimedAt: new \DateTimeImmutable('2026-09-20 09:59:00')
+                );
+            }
+        );
+
+        $this->assertSame([], $client->deleted);
+        $this->assertTrue((new InboundMessageRepository(
+            $this->pdo,
+            new EncryptionService(str_repeat('a', 32), str_repeat('b', 32))
+        ))->attachmentsPending($pending));
+    }
+
     /** A message nobody pruned is stored exactly as it always was. */
     public function testAMessageThatWasNotPrunedIsStillStored(): void
     {

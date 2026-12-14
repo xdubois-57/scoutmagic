@@ -1391,6 +1391,37 @@ class MailboxSyncServiceTest extends TestCase
         $this->assertFalse($this->mailboxRepository->findCursor($this->mailboxId, 'INBOX')->hasPending());
     }
 
+    /**
+     * A claim is dated when it is taken, not when the pass started (#1466
+     * review): one taken late in a long pass, stamped with the pass's start,
+     * would be born already old and a concurrent pass could take it over
+     * while it is still being written.
+     */
+    public function testAnAttachmentClaimIsDatedWhenItIsTaken(): void
+    {
+        $this->registry->register($this->claimEverything());
+        $this->addMessageWithAttachments(10, 'premier@example.be', 1);
+        $this->addMessageWithAttachments(11, 'second@example.be', 2);
+        $this->service = $this->createSyncService(
+            uploadHandler: $this->uploadHandlerFailingOnCall(2, self::serverGoneAway(), slowOn: 1)
+        );
+        $this->sync();
+
+        // The first message's file is slow; the second's first attachment
+        // is the same file, kept once, and its second one fails: the message
+        // left pending was created a second into the pass.
+        $claims = $this->pdo->query(
+            'SELECT attachments_claimed_at FROM inbound_messages WHERE attachments_pending = 1'
+        )->fetchAll(\PDO::FETCH_COLUMN);
+        $this->assertCount(1, $claims);
+        $claimedAt = (string) $claims[0];
+        $this->assertGreaterThan(
+            '2027-07-12 10:00:00',
+            $claimedAt,
+            'the pass\'s clock moved on by the second the first message took'
+        );
+    }
+
     /** @return array<string, array{bool}> */
     public static function readPaths(): array
     {
@@ -1445,17 +1476,21 @@ class MailboxSyncServiceTest extends TestCase
         );
     }
 
-    /** An UploadHandler that throws $failure on its $call-th file, and stores every other. */
-    private function uploadHandlerFailingOnCall(int $call, \Throwable $failure): UploadHandler
+    /**
+     * An UploadHandler that throws $failure on its $call-th file, and stores
+     * every other — its $slowOn-th one a little over a second late.
+     */
+    private function uploadHandlerFailingOnCall(int $call, \Throwable $failure, int $slowOn = 0): UploadHandler
     {
-        return new class (new FileRepository($this->pdo), $this->storagePath, $call, $failure) extends UploadHandler {
+        return new class (new FileRepository($this->pdo), $this->storagePath, $call, $failure, $slowOn) extends UploadHandler {
             private int $calls = 0;
 
             public function __construct(
                 FileRepository $files,
                 string $storagePath,
                 private readonly int $failOn,
-                private readonly \Throwable $failure
+                private readonly \Throwable $failure,
+                private readonly int $slowOn
             ) {
                 parent::__construct($files, $storagePath);
             }
@@ -1474,6 +1509,9 @@ class MailboxSyncServiceTest extends TestCase
             ): int {
                 if (++$this->calls === $this->failOn) {
                     throw $this->failure;
+                }
+                if ($this->calls === $this->slowOn) {
+                    usleep(1_100_000);
                 }
 
                 return parent::handle(

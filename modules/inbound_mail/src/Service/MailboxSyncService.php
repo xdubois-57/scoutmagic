@@ -113,6 +113,15 @@ class MailboxSyncService
     /** Inside `syncAll()`: the purge waits for the last box. */
     private bool $inPass = false;
 
+    /**
+     * When the running pass started, by `hrtime()`: an attachment claim is
+     * stamped with the pass's clock moved on by the time since, never with
+     * the pass's start (#1466 review) — a claim taken late in a long pass
+     * would otherwise be born already old, and a concurrent pass take it
+     * over while it is still being written.
+     */
+    private ?int $passStartedNs = null;
+
     /** @var array<int, int> attachments omitted for the intake budget, per box, this pass */
     private array $intakeBudgetRefusals = [];
 
@@ -169,6 +178,7 @@ class MailboxSyncService
         ?int $userId = null
     ): SyncReport {
         $report = new SyncReport();
+        $this->passStartedNs = hrtime(true);
 
         // One emergency purge for the whole pass, whatever number of boxes
         // and refusals it held (issue #1534).
@@ -198,6 +208,9 @@ class MailboxSyncService
         string $origin = self::ORIGIN_SCHEDULED,
         ?int $userId = null
     ): SyncOutcome {
+        if (!$this->inPass) {
+            $this->passStartedNs = hrtime(true);
+        }
         try {
             return $this->readMailbox($mailbox, $now, $origin, $userId);
         } finally {
@@ -723,6 +736,29 @@ class MailboxSyncService
                 : []
         );
 
+        // The message may already be in this box — after a UIDVALIDITY
+        // reset made the folder be re-read, or because it arrived in two
+        // watched folders. The message is written once; only the
+        // associations may be new, and applying them is idempotent.
+        $storageMessageId = self::storageMessageId($message);
+        $existingId = $this->messageRepository->findIdByMessageId($mailbox->id, $storageMessageId);
+
+        // A message whose attachments a stopped pass never finished (issue
+        // #1466). Taken on only if no live pass is on it: the scheduled
+        // relève and « Relever le courrier maintenant » can read the same
+        // box at once, and the second must not write the first one's files
+        // again. A claim that does not go through is that other pass at
+        // work — or one that finished an instant ago, which the next pass
+        // finds complete — and the message is left to be read again.
+        //
+        // Before the prune, not after (#1466 review): a message deleted from
+        // the server while another pass held its claim could never be read
+        // again to take it, and its mark would stay up for good.
+        $resuming = $existingId !== null && $this->messageRepository->attachmentsPending($existingId);
+        if ($resuming && !$this->claimAttachments($existingId, $now)) {
+            throw new AttachmentsBeingWrittenElsewhere();
+        }
+
         // **The second lock on deletion** (roadmap IT-07), and it is held
         // here rather than in the client because this is the only place
         // that knows WHO claimed the message.
@@ -764,7 +800,7 @@ class MailboxSyncService
         // point at nothing, could never be re-read, and would only ever
         // be a copy of a mailing the unit already has.
         if (!$isSent && $this->pruneIfAsked($client, $message, $candidate, $consumers)) {
-            $this->releaseStrandedAttachments($mailbox->id, $message, $now);
+            $this->releaseStrandedAttachments($resuming ? $existingId : null);
 
             return false;
         }
@@ -774,35 +810,14 @@ class MailboxSyncService
         // The unit's sent mail is the unit's business; only what concerns
         // one of a module's objects has any reason to be on this site.
         if ($isSent && !self::filesSomething($results)) {
-            $this->releaseStrandedAttachments($mailbox->id, $message, $now);
+            $this->releaseStrandedAttachments($resuming ? $existingId : null);
 
             return false;
         }
 
-        // The message may already be in this box — after a UIDVALIDITY
-        // reset made the folder be re-read, or because it arrived in two
-        // watched folders. The message is written once; only the
-        // associations may be new, and applying them is idempotent.
-        $storageMessageId = self::storageMessageId($message);
-        $existingId = $this->messageRepository->findIdByMessageId($mailbox->id, $storageMessageId);
-
-        // A message whose attachments a stopped pass never finished (issue
-        // #1466): the ones not yet recorded are written now, whichever copy
+        // The attachments not yet recorded are written now, whichever copy
         // of it is being read again.
-        if ($existingId !== null && $this->messageRepository->attachmentsPending($existingId)) {
-            // Taken on only if no live pass is on it: the scheduled relève
-            // and « Relever le courrier maintenant » can read the same box at
-            // once, and the second must not write the first one's files
-            // again. A claim that does not go through is that other pass at
-            // work — or one that finished an instant ago, which the next
-            // pass finds complete.
-            if (!$this->messageRepository->claimAttachmentResume(
-                $existingId,
-                $now,
-                $now->modify('-' . self::ATTACHMENT_CLAIM_TTL_SECONDS . ' seconds')
-            )) {
-                throw new AttachmentsBeingWrittenElsewhere();
-            }
+        if ($resuming) {
             $this->resumeAttachments(
                 $message,
                 $existingId,
@@ -888,7 +903,7 @@ class MailboxSyncService
             // Until every attachment is recorded (issue #1466): a pass
             // stopped before that leaves the flag up for the next one.
             attachmentsPending: $this->writesAttachmentsOf($message),
-            claimedAt: $now
+            claimedAt: $this->claimTime($now)
         );
 
         // One line per message, whatever came of it — « personne ne l'a
@@ -1027,24 +1042,42 @@ class MailboxSyncService
      * A message this pass does not store, but an earlier one did and left
      * with attachments pending (issue #1466): its verdict changed in
      * between — pruned now, or a sent copy nobody files any more. The
-     * resumption below is never reached for it, so without this its mark
-     * would stay up for good and keep it out of the deferred analysis. The
-     * attachments not written are given up, as for a failure, unless a
-     * live pass still holds the claim and will finish them itself.
+     * resumption is never reached for it, so without this its mark would
+     * stay up for good and keep it out of the deferred analysis. The
+     * attachments not written are given up, as for a failure; `store()`
+     * already holds the claim on it.
      */
-    private function releaseStrandedAttachments(int $mailboxId, FetchedMessage $message, \DateTimeImmutable $now): void
+    private function releaseStrandedAttachments(?int $claimedId): void
     {
-        $existingId = $this->messageRepository->findIdByMessageId($mailboxId, self::storageMessageId($message));
-        if ($existingId === null || !$this->messageRepository->attachmentsPending($existingId)) {
-            return;
+        if ($claimedId !== null) {
+            $this->messageRepository->markAttachmentsStored($claimedId);
         }
-        if ($this->messageRepository->claimAttachmentResume(
-            $existingId,
-            $now,
-            $now->modify('-' . self::ATTACHMENT_CLAIM_TTL_SECONDS . ' seconds')
-        )) {
-            $this->messageRepository->markAttachmentsStored($existingId);
+    }
+
+    /** Takes the claim on a message's pending attachments, unless a live pass holds it. */
+    private function claimAttachments(int $messageId, \DateTimeImmutable $now): bool
+    {
+        $at = $this->claimTime($now);
+
+        return $this->messageRepository->claimAttachmentResume(
+            $messageId,
+            $at,
+            $at->modify('-' . self::ATTACHMENT_CLAIM_TTL_SECONDS . ' seconds')
+        );
+    }
+
+    /**
+     * The pass's clock moved on by the time it has run: a claim is dated
+     * when it is taken, not when the pass started (#1466 review).
+     */
+    private function claimTime(\DateTimeImmutable $now): \DateTimeImmutable
+    {
+        if ($this->passStartedNs === null) {
+            return $now;
         }
+        $elapsed = intdiv(hrtime(true) - $this->passStartedNs, 1_000_000_000);
+
+        return $elapsed > 0 ? $now->modify('+' . $elapsed . ' seconds') : $now;
     }
 
     /**
