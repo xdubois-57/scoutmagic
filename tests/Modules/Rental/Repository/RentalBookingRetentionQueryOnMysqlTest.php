@@ -47,6 +47,25 @@ final class RentalBookingRetentionQueryOnMysqlTest extends TestCase
             ->create('Local', 'Local Saint-Georges', 'local', 60, 1, null, null, null, true);
     }
 
+    /**
+     * The premise, checked on its own (AGENTS.md): this engine compares a
+     * DATETIME column with the day after the cutoff as a point in time, so
+     * the last second of the cutoff day is before it and midnight is not.
+     * A test built on a premise nobody checked would fail, or pass, below
+     * without saying why.
+     */
+    public function testThisEngineComparesTheCutoffTemporally(): void
+    {
+        $lastSecond = $this->booking('LOC-8G9H2J', '2018-07-04', '2018-08-31 23:59:59', null);
+        $midnight = $this->booking('LOC-9H2J3K', '2018-07-04', '2018-09-01 00:00:00', null);
+        $stmt = $this->pdo->prepare(
+            "SELECT id FROM rental_bookings WHERE received_at < '2018-09-01 00:00:00' AND id IN (?, ?)"
+        );
+        $stmt->execute([$lastSecond, $midnight]);
+
+        $this->assertSame([$lastSecond], array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN)));
+    }
+
     public function testOnlyABookingWhoseEveryFactIsOutOfRetentionIsReturned(): void
     {
         $this->booking('LOC-2A3B4C', '2018-07-04', '2018-06-01 10:00:00', '2018-07-05 09:00:00');
