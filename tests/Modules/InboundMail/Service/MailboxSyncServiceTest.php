@@ -1151,7 +1151,8 @@ class MailboxSyncServiceTest extends TestCase
     public function testAPassStoppedBetweenAMessageAndItsAttachmentsIsFinishedByTheNext(): void
     {
         $journal = new JournalService(new JournalRepository($this->pdo));
-        $this->registry->register($this->claimEverything());
+        $consumer = $this->claimEverything();
+        $this->registry->register($consumer);
         $this->addMessageWithAttachments(10, 'coupe@example.be', 2);
         $this->service = $this->createSyncService(
             journal: $journal,
@@ -1162,6 +1163,9 @@ class MailboxSyncServiceTest extends TestCase
         $id = (int) $this->messageRepository->findIdByMessageId($this->mailboxId, 'coupe@example.be');
         $this->assertTrue($this->messageRepository->attachmentsPending($id));
         $this->assertSame(1, $this->attachmentRows($id));
+        $this->assertSame(0, $this->messageRepository->countLinks($id), 'no association before its attachments');
+        $this->assertSame([], $consumer->linked);
+        $this->assertSame([], $this->messageRepository->findMessagesAwaitingStoredAnalysis(10), 'not analysed half-written');
 
         $this->service = $this->createSyncService(journal: $journal);
         $this->sync();
@@ -1170,9 +1174,13 @@ class MailboxSyncServiceTest extends TestCase
         $this->assertSame(1, $this->countMessages());
         $this->assertSame(2, $this->attachmentRows($id));
         $this->assertSame(2, (int) $this->pdo->query('SELECT COUNT(*) FROM files')->fetchColumn());
-        $this->assertSame(
+        $this->assertSame(1, $this->messageRepository->countLinks($id));
+        $this->assertCount(1, $consumer->linked, 'the consumer files the message once, with every attachment');
+        $this->assertCount(2, $consumer->linked[0][0]->attachments);
+        $this->assertSame([$id], $this->messageRepository->findMessagesAwaitingStoredAnalysis(10));
+        $this->assertJournalContexts(
             [['message_id' => $id, 'mailbox_id' => $this->mailboxId, 'stored' => 1, 'omitted' => 0]],
-            $this->journalContexts('inbound_attachments_resumed')
+            'inbound_attachments_resumed'
         );
     }
 
@@ -1237,10 +1245,9 @@ class MailboxSyncServiceTest extends TestCase
         );
         $this->assertFalse($this->messageRepository->attachmentsPending($id));
         $this->assertSame([], $this->storedFiles());
-        $contexts = $this->journalContexts('inbound_attachment_store_failed');
-        $this->assertSame(
+        $this->assertJournalContexts(
             [['message_id' => $id, 'mailbox_id' => $this->mailboxId, 'error_class' => \PDOException::class]],
-            $contexts
+            'inbound_attachment_store_failed'
         );
         $this->assertStringNotContainsString('facture', (string) $this->pdo->query(
             "SELECT description FROM event_log WHERE event_type = 'inbound_attachment_store_failed'"
@@ -1378,15 +1385,44 @@ class MailboxSyncServiceTest extends TestCase
         )->fetchColumn();
     }
 
-    /** @return list<array<string, mixed>> */
+    /**
+     * The contexts journalled under $type, each with its keys sorted: MySQL
+     * stores a JSON column with its object keys reordered, so the order they
+     * were written in is not what comes back.
+     *
+     * @return list<array<string, mixed>>
+     */
     private function journalContexts(string $type): array
     {
         $stmt = $this->pdo->prepare('SELECT context FROM event_log WHERE event_type = ? ORDER BY id');
         $stmt->execute([$type]);
 
         return array_map(
-            static fn (string $json): array => (array) json_decode($json, true),
+            static function (string $json): array {
+                $context = (array) json_decode($json, true);
+                ksort($context);
+
+                return $context;
+            },
             $stmt->fetchAll(\PDO::FETCH_COLUMN)
+        );
+    }
+
+    /**
+     * $expected against the contexts journalled under $type, whatever the
+     * order of their keys and with their types compared strictly.
+     *
+     * @param list<array<string, mixed>> $expected
+     */
+    private function assertJournalContexts(array $expected, string $type): void
+    {
+        $this->assertSame(
+            array_map(static function (array $context): array {
+                ksort($context);
+
+                return $context;
+            }, $expected),
+            $this->journalContexts($type)
         );
     }
 

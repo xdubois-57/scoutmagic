@@ -713,6 +713,10 @@ class InboundMessageRepository
      * five-year-old mailbox would be killed by `max_execution_time`, and
      * the task would come back to the same doomed batch on every tick.
      *
+     * Never a message whose attachments a stopped pass has not finished
+     * (issue #1466): it would be read, and linked, on part of them, and
+     * the sync that finishes them is what associates it.
+     *
      * @return int[]
      */
     public function findMessagesAwaitingStoredAnalysis(int $limit): array
@@ -720,6 +724,7 @@ class InboundMessageRepository
         $stmt = $this->pdo->prepare(
             'SELECT id FROM inbound_messages
               WHERE stored_analysis_at IS NULL
+                AND attachments_pending = 0
                 AND (stored_analysis_not_before IS NULL OR stored_analysis_not_before <= ?)
            ORDER BY id ASC
               LIMIT ' . max(1, $limit)

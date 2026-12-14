@@ -762,6 +762,17 @@ class MailboxSyncService
                 !$isSent && !$firstReadHistory,
                 $now
             );
+
+            // Its associations are written only once its attachments are
+            // (below), so the stopped pass left none: they are made now and
+            // each consumer's `onLinked()` files the attachments it reads.
+            // The received copy goes on to the re-read path, which does that;
+            // a sent copy, which stops there, does it here.
+            if ($isSent) {
+                $this->notifyApplied($existingId, $this->applier->applyAndReport($existingId, $results));
+
+                return false;
+            }
         }
 
         // A message the unit sent to its own box is in both folders under
@@ -829,8 +840,6 @@ class MailboxSyncService
             attachmentsPending: $this->writesAttachmentsOf($message)
         );
 
-        $applied = $this->applier->applyAndReport($storedId, $results);
-
         // One line per message, whatever came of it — « personne ne l'a
         // reconnu » included, which is the answer a unit most often needs
         // and the one that was hardest to get. Never the subject, never the
@@ -846,9 +855,13 @@ class MailboxSyncService
             AnalysisJournal::PASS_ARRIVAL
         );
 
-        // Attachments before the callbacks, deliberately: a consumer's
-        // `onLinked()` is where it turns them into documents of its own,
-        // and it reads them off the stored message.
+        // Attachments before the associations and their callbacks,
+        // deliberately: a consumer's `onLinked()` is where it turns them
+        // into documents of its own, and it reads them off the stored
+        // message. And a pass stopped before the last attachment must leave
+        // no association behind (issue #1466): `applyAndReport()` reports
+        // only the links it creates, so links already there would never be
+        // called back once the resumed attachments are in.
         $this->storeAttachments(
             $message,
             $storedId,
@@ -864,7 +877,7 @@ class MailboxSyncService
             $this->messageRepository->markAttachmentsStored($storedId);
         }
 
-        $this->notifyApplied($storedId, $applied);
+        $this->notifyApplied($storedId, $this->applier->applyAndReport($storedId, $results));
 
         return true;
     }
