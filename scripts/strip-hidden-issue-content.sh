@@ -396,7 +396,9 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # its value (`open="true"`). Only a value that reads as a flag is
             # kept; a sentence there is free text nobody sees.
             return 1 if $name eq "open" && $tag eq "details" && $v =~ /\A(?:open|true|false|yes|no|on|off|[01])?\z/i;
-            return 1 if $name =~ /\A(?:width|height)\z/ && $tag =~ /\A(?:img|video|table|td|th)\z/ && $v =~ /\A[0-9]{1,5}(?:%|px)?\z/;
+            # A size of zero shows nothing (`<img width="0">`, a 0x0 image under a
+            # title), so it is no size worth keeping: the attribute goes.
+            return 1 if $name =~ /\A(?:width|height)\z/ && $tag =~ /\A(?:img|video|table|td|th)\z/ && $v =~ /\A[0-9]{1,5}(?:%|px)?\z/ && $v !~ /\A0+(?:%|px)?\z/;
             return 1 if $name =~ /\A(?:colspan|rowspan)\z/ && $tag =~ /\A(?:td|th)\z/ && $v =~ /\A[0-9]{1,4}\z/;
             return 1 if $name eq "start" && $tag eq "ol" && $v =~ /\A-?[0-9]{1,9}\z/;
             return 1 if $name eq "align" && $tag =~ /\A(?:p|div|h[1-8]|img|caption|table|tbody|thead|tfoot|tr|td|th)\z/

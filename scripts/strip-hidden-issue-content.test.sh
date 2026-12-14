@@ -396,6 +396,10 @@ expect "${M}<div>x</div>" '<div id="texte" class="texte">x</div>'
 expect "${M}<div>x</div>" '<div data-a>x</div>'
 expect "${M}<img src=\"/a.png\">" '<img src="/a.png" srcset="texte libre" data-x="y">'
 expect "${M}<img src=\"/a.png\">" '<img src="/a.png" width="texte libre">'
+# A size of zero shows nothing: an image of 0x0 under a title is no text to hover.
+expect "<span title=\"secret\">${M}<img src=\"/a.png\"></span>" '<span title="secret"><img src="/a.png" width="0" height="0"></span>'
+expect "${M}<img src=\"/a.png\" height=10>" '<img src="/a.png" width="00%" height=10>'
+expect "${M}<img src=\"/a.png\">" '<img src="/a.png" width="0px">'
 # A tag with several hidden attributes shows one marker, and one pass is enough.
 expect "${M}<span title=\"survol\">x</span>" '<span data-a="1" title="survol" class="c" data-b="2">x</span>'
 # What is shown stays: link, image, size, alignment, a picture's sources.
