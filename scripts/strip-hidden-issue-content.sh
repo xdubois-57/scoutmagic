@@ -330,6 +330,8 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                     # content: nothing the reader sees, so not a reason to
                     # trust the title (`<span title="x"><!-- c --></span>`).
                     if (/\G\Q$m\E/gc) { $q = pos($_); next; }
+                    # A comment the bot keeps (its own markers) shows nothing too.
+                    if (/\G$own/gc) { $q = pos($_); next; }
                     # A line break, a word break or a <source> shows nothing.
                     if (/\G<(?:br|wbr|source)(?=[\s\/>])$attrs>/gci) { $q = pos($_); next; }
                     # An image with no address shows nothing; one with an address
@@ -394,7 +396,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # holding nothing — `[<wbr>](…)`, `[<span></span>](…)` — shows no text
         # either, whatever its destination. Every alternative starts with its
         # own character, so the run is read one way only.
-        my $nothing = qr/(?>(?:$blank|\Q$m\E|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<(?:\/|(?!(?i:hr|input)[\s\/>]))[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>)*)/;
+        my $nothing = qr/(?>(?:$blank|\Q$m\E|$own|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<(?:\/|(?!(?i:hr|input)[\s\/>]))[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>)*)/;
         # A video with a source or a poster, or an image with an address, in the
         # text shows: the link is kept.
         s{(?<!!)\[($nothing)\]\($anydest\)}{
@@ -490,7 +492,9 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             s{\\(?:[hv]?phantom|tiny|Tiny|scriptsize|scriptscriptstyle)(?![A-Za-z])}{}g;
             # Issue #1583: a macro swallows its argument (`\def\x#1{}\x{…}`),
             # a negative space pushes the text out of the formula.
-            s{\\(?:[gex]?def|let|futurelet|newcommand|renewcommand|providecommand|DeclareMathOperator|newenvironment|renewenvironment)\*?(?![A-Za-z])}{}g;
+            # Behind the marker, not silently: without its keyword what is left
+            # does not parse, so the argument stays unread and the removal must show.
+            s{\\(?:[gex]?def|let|futurelet|newcommand|renewcommand|providecommand|DeclareMathOperator|newenvironment|renewenvironment)\*?(?![A-Za-z])}{$m}g;
             s{\\(?:(?:hspace\*?|kern|mkern|hskip|mskip|mspace)[ \t]*\{[ \t]*-[^{}]*\}|(?:kern|mkern|hskip|mskip)[ \t]*-[ \t]*[0-9.]+[ \t]*[A-Za-z]*|(?:negthinspace|negmedspace|negthickspace)(?![A-Za-z]))}{}g;
         } while ($_ ne $was);
         # Text nested in <sub>, <sup> or <small> shrinks at every level until
@@ -566,6 +570,10 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             $attributes_of->($text) ? $m . "</$tag>" : $all
         }gie;
     }
+    # The marker ends in `]`: right before a `(` it would be the text of a
+    # link whose destination is what was visible (`\!(…)`). A space keeps
+    # them apart; the destination then shows as the text it is.
+    s{(\Q$m\E)(?=\()}{$1 }g;
     last if $_ eq $was_pass;
   }
 '
