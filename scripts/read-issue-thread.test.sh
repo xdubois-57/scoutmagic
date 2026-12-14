@@ -53,12 +53,22 @@ fixture() { # fixture <api path> <json>
 # which then wins over the position: the reader sorts on `createdAt` and never
 # relies on the order GraphQL returns the nodes in (Claude review, issue #1583).
 editors() {
-  jq -n '{data:{repository:{issue:{userContentEdits:{nodes:[$ARGS.positional | to_entries[] | (.value | split("@")) as $p | {editor:{login:$p[0]}, createdAt:($p[1] // ("2026-02-" + ((30 - .key) | tostring | if length < 2 then "0" + . else . end)) + "T00:00:00Z")}]}}}}}' --args "$@" \
+  jq -n '{data:{repository:{issue:{timelineItems:{pageInfo:{hasPreviousPage:false},nodes:[]}, userContentEdits:{pageInfo:{hasNextPage:false},nodes:[$ARGS.positional | to_entries[] | (.value | split("@")) as $p | {editor:{login:$p[0]}, createdAt:($p[1] // ("2026-02-" + ((30 - .key) | tostring | if length < 2 then "0" + . else . end)) + "T00:00:00Z")}]}}}}}' --args "$@" \
     >"${tmp}/fixtures/graphql.json"
 }
 renamed() {
-  jq '.data.repository.issue.timelineItems = {nodes:[$ARGS.positional | to_entries[] | (.value | split("@")) as $p | {actor:{login:$p[0]}, createdAt:($p[1] // ("2026-01-" + ((1 + .key) | tostring | if length < 2 then "0" + . else . end)) + "T00:00:00Z")}]}' "${tmp}/fixtures/graphql.json" --args "$@" \
+  jq '.data.repository.issue.timelineItems = {pageInfo:{hasPreviousPage:false},nodes:[$ARGS.positional | to_entries[] | (.value | split("@")) as $p | {actor:{login:$p[0]}, createdAt:($p[1] // ("2026-01-" + ((1 + .key) | tostring | if length < 2 then "0" + . else . end)) + "T00:00:00Z")}]}' "${tmp}/fixtures/graphql.json" --args "$@" \
     >"${tmp}/fixtures/graphql.new" && mv "${tmp}/fixtures/graphql.new" "${tmp}/fixtures/graphql.json"
+}
+# A window the query could not read to its end: more edits than it fetched
+# (whichever end of the list they are at).
+truncated_edits() {
+  jq '.data.repository.issue.userContentEdits.pageInfo.hasNextPage = true' "${tmp}/fixtures/graphql.json" >"${tmp}/fixtures/graphql.new" \
+    && mv "${tmp}/fixtures/graphql.new" "${tmp}/fixtures/graphql.json"
+}
+truncated_renames() {
+  jq '.data.repository.issue.timelineItems.pageInfo.hasPreviousPage = true' "${tmp}/fixtures/graphql.json" >"${tmp}/fixtures/graphql.new" \
+    && mv "${tmp}/fixtures/graphql.new" "${tmp}/fixtures/graphql.json"
 }
 reset() { rm -rf "${tmp}/fixtures"; mkdir -p "${tmp}/fixtures"; editors; }
 # run <issue> → stdout in ${tmp}/out, stderr in ${tmp}/err, the exit code echoed.
@@ -219,6 +229,18 @@ out="$(cat "${tmp}/out")"
 [[ "$(body_case 24 xdubois-57@2026-01-02T00:00:00Z intrus@2026-01-01T00:00:00Z)" == 0 ]]
 [[ "$(cat "${tmp}/out")" != *"${warning}"* ]] || fail "a later maintainer edit is a reviewed body, latest listed first"
 
+# More edits than the query fetched: the latest may be out of the window, so
+# the body is unverifiable — never a clean body, even when every edit read is
+# the bot's (Claude review, issue #1583).
+reset
+editors github-actions\[bot\]
+truncated_edits
+fixture "${repo}/issues/26" '{"title":"t","state":"open","user":{"login":"chef","type":"User"},"created_at":"","body":"Le texte du ticket."}'
+fixture "${repo}/issues/26/comments" '[]'
+[[ "$(run 26)" == 0 ]]
+[[ "$(cat "${tmp}/out")" == *"could not be checked"* && "$(cat "${tmp}/err")" == *"${warning}: unverifiable"* ]] \
+  || fail "a body with more edits than fetched must be unverifiable: $(cat "${tmp}/out") $(cat "${tmp}/err")"
+
 # The title: renamed last by the maintainer, by the bot, or never — no warning.
 # Renamed by somebody else after the maintainer — printed, with a warning on
 # both streams (CodeRabbit, issue #1583: the author can rename after Ready).
@@ -245,6 +267,13 @@ out="$(cat "${tmp}/out")"
 [[ "$(cat "${tmp}/out")" != *"${title_warn}"* ]] || fail "a maintainer's rename after a third party's is a reviewed title"
 [[ "$(title_case 35 intrus@2026-01-02T00:00:00Z xdubois-57@2026-01-01T00:00:00Z)" == 0 ]]
 [[ "$(cat "${tmp}/out")" == *"${title_warn}"* ]] || fail "a later third-party rename must warn whatever the order of the nodes"
+reset
+renamed xdubois-57
+truncated_renames
+fixture "${repo}/issues/36" '{"title":"Titre du ticket","state":"open","user":{"login":"chef","type":"User"},"created_at":"","body":"Le texte."}'
+fixture "${repo}/issues/36/comments" '[]'
+[[ "$(run 36)" == 0 ]]
+[[ "$(cat "${tmp}/err")" == *"${title_warn}: unverifiable"* ]] || fail "a title with more renames than fetched must be unverifiable: $(cat "${tmp}/err")"
 
 # A lookup that fails says so for the title too, never a clean title.
 reset
