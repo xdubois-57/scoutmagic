@@ -6,6 +6,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FORMULA='$texte$'
+SPACED='$ texte$'
 M='⚠️ [contenu caché retiré automatiquement]'
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -520,14 +521,14 @@ expect '${\x}[1]{}\x{texte}$' '$\newcommand{\x}[1]{}\x{texte}$'
 expect '$\x\relax\x{texte}$' '$\let\x\relax\x{texte}$'
 expect "${FORMULA}" '$\hspace{-9999em}texte$'
 expect "${FORMULA}" '$\hspace*{ -9999em }texte$'
-expect '$ texte$' '$\kern-9999em texte$'
-expect '$ texte$' '$\mkern -5mu texte$'
+expect "${SPACED}" '$\kern-9999em texte$'
+expect "${SPACED}" '$\mkern -5mu texte$'
 expect "${FORMULA}" '$\mspace{-9999mu}texte$'
 expect "${FORMULA}" '$\kern{-5em}texte$'
 expect "${FORMULA}" '$\hskip{ -5em }texte$'
 expect "${FORMULA}" '$\mkern{-5mu}texte$'
 expect "${FORMULA}" '$\mskip{-5mu}texte$'
-expect '$ texte$' '$\negthinspace\negmedspace\negthickspace texte$'
+expect "${SPACED}" '$\negthinspace\negmedspace\negthickspace texte$'
 expect "${FORMULA}" '$\!\!\!texte$'
 expect '$a \kern 1em b$' '$a \kern 1em b$'
 expect '$a\hspace{1em}b$' '$a\hspace{1em}b$'
