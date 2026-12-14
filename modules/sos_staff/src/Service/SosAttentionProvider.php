@@ -29,6 +29,10 @@ use Core\Service\DateInput;
  *   as it is true — the line may be right, and nobody has the duty phone the
  *   planning promised. Names the member, never the number.
  *
+ * - **The checks have stopped** (issue #1520): the scheduler has not checked
+ *   the line for hours (LineCheckWatch), so no change of duty is applied
+ *   either. Urgent, judged on the web request that reads this page.
+ *
  * - **A duty nobody will hold** (issue #1520): the planning gives a day of
  *   the coming month to somebody no longer in the Staff d'U with a GSM.
  *   Urgent, named with the date, from what the last check of the line found.
@@ -43,9 +47,14 @@ use Core\Service\DateInput;
  */
 class SosAttentionProvider implements AttentionPointProvider
 {
+    /**
+     * $lineCheck: null skips the « checks have stopped » point (a narrow
+     * test, or a caller with no scheduler) — the composition root gives one.
+     */
     public function __construct(
         private ProviderConfigService $providerConfig,
-        private SosSettingsService $settings
+        private SosSettingsService $settings,
+        private ?LineCheckWatch $lineCheck = null
     ) {
     }
 
@@ -75,6 +84,23 @@ class SosAttentionProvider implements AttentionPointProvider
                 actionLabel: "Voir le téléphone d'urgence",
                 actionUrl: '/admin/sos',
                 severity: AttentionPoint::SEVERITY_ATTENTION
+            );
+        }
+
+        if ($this->lineCheck !== null && $this->lineCheck->isStale()) {
+            $lastCheck = $this->lineCheck->lastCheckAt();
+            $points[] = new AttentionPoint(
+                title: "Le numéro SOS n'est plus contrôlé automatiquement",
+                why: ($lastCheck !== null
+                        ? 'Le dernier contrôle automatique de la redirection date du '
+                            . $lastCheck->format('d/m/Y à H:i') . ' : '
+                        : "Aucun contrôle automatique de la redirection n'a encore eu lieu : ")
+                    . "les tâches planifiées du site ne tournent plus, et les changements de garde ne sont plus "
+                    . "appliqués. Le numéro SOS reste là où il était. Prévenez l'administration du site (tâche "
+                    . 'planifiée du serveur).',
+                actionLabel: "Voir le téléphone d'urgence",
+                actionUrl: '/admin/sos',
+                severity: AttentionPoint::SEVERITY_URGENT
             );
         }
 

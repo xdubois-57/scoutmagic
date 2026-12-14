@@ -43,8 +43,8 @@ bloc l'écrit et propose un bouton :
 Un seul clic suffit, sans confirmation : le site recalcule lui-même la
 destination, change le renvoi, **relit l'état chez l'opérateur** et ne
 dit « Redirection réactivée et vérifiée » (ou « resynchronisée ») qu'une
-fois la vérification faite. Si cela échoue, un message rouge l'explique,
-le bloc garde l'anomalie sous les yeux et vous pouvez réessayer. Les gardes
+fois la vérification faite. Si cela échoue, un message rouge l'explique
+et vous pouvez réessayer. Les gardes
 et les bascules déjà programmées ne bougent pas.
 
 Si le renvoi est déjà conforme, il n'y a pas de bouton. S'il est illisible
@@ -64,3 +64,8 @@ Un changement refusé par l'opérateur est retenté après 5, 15 et
 s'affiche, et chaque chef d'unité reçoit une alerte par e-mail et par
 notification, une seule fois par panne. Il suffit souvent d'attendre la
 prochaine tentative ; sinon, vérifiez la configuration de l'opérateur.
+
+Le tableau de bord donne l'heure du dernier contrôle automatique. Plus de
+trois heures sans contrôle : les tâches planifiées du site sont arrêtées et
+aucun changement de garde n'est appliqué. Un bandeau rouge et un point
+d'attention urgent le disent ; prévenez l'administration du site.

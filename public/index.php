@@ -8785,7 +8785,9 @@ if ($isEnabled('sos_staff')) {
     // point 9) — read from the stored outcome, never from the operator.
     $attentionProviders[] = new \Modules\SosStaff\Service\SosAttentionProvider(
         $sosProviderConfigService,
-        $sosSettingsService
+        $sosSettingsService,
+        // The scheduled checks of the line have stopped (issue #1520).
+        new \Modules\SosStaff\Service\LineCheckWatch($sosSettingsService, $schedulerService)
     );
     $sosOnCallService = new \Modules\SosStaff\Service\OnCallService(
         $sosOnCallRepo,

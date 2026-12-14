@@ -96,6 +96,7 @@ final class ReconcileRedirectHandlerTest extends TestCase
         $this->settings->register('redirect_unreachable_member_id', '', 'text', 'GSM', 'desc', 'sos_staff');
         // The coming duties nobody will hold (issue #1520).
         $this->settings->register('oncall_uncovered_duties', '', 'textarea', 'Gardes', 'desc', 'sos_staff');
+        $this->settings->register('redirect_last_check_at', '', 'text', 'Contrôle', 'desc', 'sos_staff');
         $this->year = (new ScoutYearService($this->pdo))->getCurrentYear()['id'];
         $journal = new JournalService(new JournalRepository($this->pdo));
         $this->tasks = new SchedulerRepository($this->pdo);
@@ -170,6 +171,33 @@ final class ReconcileRedirectHandlerTest extends TestCase
         self::assertCount(1, $next);
         self::assertGreaterThan(new \DateTimeImmutable('+50 minutes'), new \DateTimeImmutable($next[0]['run_at']));
         self::assertSame([], $this->pending(ReconcileRedirectHandler::REFERENCE_RETRY));
+    }
+
+    /**
+     * Issue #1520: each hourly check leaves its time behind — what tells
+     * the chefs d'unité, when it grows old, that the scheduler stopped.
+     */
+    public function testTheHourlyCheckRecordsWhenItRan(): void
+    {
+        self::assertSame('', $this->settings->get('redirect_last_check_at', 'sos_staff', ''));
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+        $before = new \DateTimeImmutable('-1 second');
+
+        $this->runner->processOverdue();
+
+        $recorded = new \DateTimeImmutable((string) $this->settings->get('redirect_last_check_at', 'sos_staff', ''));
+        self::assertGreaterThanOrEqual($before, $recorded);
+    }
+
+    /** A check that crashed records nothing: the line was not checked. */
+    public function testACrashedCheckRecordsNothing(): void
+    {
+        $this->crash = new \RuntimeException('boom');
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+
+        $this->runner->processOverdue();
+
+        self::assertSame('', $this->settings->get('redirect_last_check_at', 'sos_staff', ''));
     }
 
     public function testALineAlreadyWhereItShouldBeIsLeftAlone(): void

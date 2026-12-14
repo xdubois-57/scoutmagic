@@ -229,6 +229,14 @@
       "editable": false
     },
     {
+      "key": "redirect_last_check_at",
+      "default_value": "",
+      "type": "text",
+      "label": "Dernier contrôle automatique de la redirection",
+      "description": "Horodatage interne : le planificateur a contrôlé la redirection du numéro SOS pour la dernière fois à ce moment. Sert à prévenir quand les tâches planifiées ne tournent plus. Non modifiable.",
+      "editable": false
+    },
+    {
       "key": "oncall_uncovered_duties",
       "default_value": "",
       "type": "textarea",

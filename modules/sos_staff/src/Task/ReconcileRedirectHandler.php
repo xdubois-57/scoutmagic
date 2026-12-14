@@ -58,10 +58,15 @@ final class ReconcileRedirectHandler implements TaskHandlerInterface
         try {
             $scoutYearId = SosTaskServices::operationalYearId($context);
 
-            $result = SosTaskServices::build($context)->reconciler->reconcile(
+            $services = SosTaskServices::build($context);
+            $result = $services->reconciler->reconcile(
                 $scoutYearId,
                 $attempt > 0 ? 'retry' : 'hourly'
             );
+            // The scheduler is running and the line was checked, whatever
+            // it found (issue #1520): what LineCheckWatch reads to say the
+            // checks — and the changes of duty — have stopped.
+            $services->settings->recordLineCheck(new \DateTimeImmutable());
 
             if (in_array($result['status'], [RedirectReconciler::FAILED, RedirectReconciler::UNREADABLE], true)) {
                 self::scheduleRetry($scheduler, $attempt + 1);

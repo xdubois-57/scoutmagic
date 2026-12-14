@@ -25,6 +25,7 @@ use Core\Service\IntegerInput;
 use Modules\Calendar\Api\CalendarEventLookupInterface;
 use Modules\SosStaff\Api\ProviderException;
 use Modules\SosStaff\Repository\OnCallAssignment;
+use Modules\SosStaff\Service\LineCheckWatch;
 use Modules\SosStaff\Service\OnCallService;
 use Modules\SosStaff\Service\PhoneNumber;
 use Modules\SosStaff\Service\ProviderConfigService;
@@ -71,6 +72,7 @@ class SosAdminController extends AbstractController
     }
 
     private ?RedirectReconciler $reconciler = null;
+    private ?LineCheckWatch $lineCheckWatch = null;
 
     /**
      * Tableau de bord — where the calls go RIGHT NOW (as read from the
@@ -109,6 +111,11 @@ class SosAdminController extends AbstractController
             'planned_transitions' => $transitions['entries'],
             'planned_transitions_page' => $transitions['page'],
             'planned_transitions_total_pages' => $transitions['total_pages'],
+            // Issue #1520: when the scheduler last checked the line, and
+            // whether that is too long ago — every change of duty runs on
+            // the same scheduler.
+            'line_last_check_at' => $this->lineCheckWatch()->lastCheckAt(),
+            'line_check_stale' => $this->lineCheckWatch()->isStale(),
         ];
 
         return $this->render(
@@ -1220,6 +1227,15 @@ class SosAdminController extends AbstractController
         }
 
         return $reconciled;
+    }
+
+    private function lineCheckWatch(): LineCheckWatch
+    {
+        return $this->lineCheckWatch ??= new LineCheckWatch(
+            $this->settingsService,
+            $this->schedulerService,
+            $this->clock
+        );
     }
 
     private function reconciler(): RedirectReconciler

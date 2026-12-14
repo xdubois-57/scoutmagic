@@ -35,6 +35,7 @@ class SosSettingsService
     private const REDIRECT_LAST_FAILURE_KEY = 'redirect_last_failure_at';
     private const UNREACHABLE_MEMBER_KEY = 'redirect_unreachable_member_id';
     private const UNCOVERED_DUTIES_KEY = 'oncall_uncovered_duties';
+    private const LAST_LINE_CHECK_KEY = 'redirect_last_check_at';
 
     /**
      * age_branches.sort_order values for Baladins/Louveteaux/Éclaireurs/
@@ -491,6 +492,30 @@ class SosSettingsService
             if ((string) $this->coreSettingService->get(self::UNCOVERED_DUTIES_KEY, 'sos_staff', '') !== $value) {
                 $this->coreSettingService->setInternal(self::UNCOVERED_DUTIES_KEY, $value, 'sos_staff');
             }
+        } catch (\Throwable) {
+            // See recordRedirectOutcome().
+        }
+    }
+
+    /**
+     * When the scheduler last ran the hourly check of the line (issue
+     * #1520) — LineCheckWatch reads it to tell the chefs d'unité that the
+     * checks, and with them every change of duty, have stopped. Only the
+     * scheduled check writes it: a save on the page also checks the line,
+     * and must not pass for a running scheduler.
+     */
+    public function lastLineCheckAt(): ?\DateTimeImmutable
+    {
+        return DateInput::fromStorage(
+            (string) $this->coreSettingService->get(self::LAST_LINE_CHECK_KEY, 'sos_staff', '')
+        );
+    }
+
+    /** Best-effort, like recordRedirectOutcome(). */
+    public function recordLineCheck(\DateTimeImmutable $at): void
+    {
+        try {
+            $this->coreSettingService->setInternal(self::LAST_LINE_CHECK_KEY, $at->format('Y-m-d H:i:s'), 'sos_staff');
         } catch (\Throwable) {
             // See recordRedirectOutcome().
         }

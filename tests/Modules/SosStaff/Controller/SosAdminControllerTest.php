@@ -389,6 +389,31 @@ class SosAdminControllerTest extends TestCase
         $this->assertStringContainsString("Gérer le téléphone d&#039;urgence", $response->getBody());
     }
 
+    /**
+     * Issue #1520: the dashboard says when the scheduler last checked the
+     * line, and says loudly when it stopped.
+     */
+    public function testTheDashboardShowsTheLastCheckAndWhenItStopped(): void
+    {
+        $this->settingService->register('redirect_last_check_at', '', 'text', 'Contrôle', 'desc', 'sos_staff');
+        $this->now = new \DateTimeImmutable('2026-12-14 12:00:00');
+
+        $never = $this->controller->index(new Request('GET', '/admin/sos', [], [], [], []), [])->getBody();
+        self::assertStringContainsString("Aucun contrôle automatique de la redirection n'a encore eu lieu.", $never);
+        self::assertStringNotContainsString('sos-line-check-stale', $never, 'no hourly run is overdue');
+
+        $this->settingService->setInternal('redirect_last_check_at', '2026-12-14 11:15:00', 'sos_staff');
+        $fresh = $this->controller->index(new Request('GET', '/admin/sos', [], [], [], []), [])->getBody();
+        self::assertStringContainsString('Dernier contrôle automatique de la redirection : le 14/12/2026 à 11:15.', $fresh);
+        self::assertStringNotContainsString('sos-line-check-stale', $fresh);
+
+        $this->settingService->setInternal('redirect_last_check_at', '2026-12-14 07:00:00', 'sos_staff');
+        $stale = $this->controller->index(new Request('GET', '/admin/sos', [], [], [], []), [])->getBody();
+        self::assertStringContainsString('id="sos-line-check-stale"', $stale);
+        self::assertStringContainsString('Les changements de garde ne sont plus appliqués.', $stale);
+        self::assertStringContainsString('date du 14/12/2026 à 07:00', $stale);
+    }
+
     public function testWithoutAProviderEachSubPageIsOneWarningAndNothingElse(): void
     {
         $this->activeProvider = null;

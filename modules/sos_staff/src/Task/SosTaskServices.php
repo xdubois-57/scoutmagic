@@ -47,7 +47,8 @@ final class SosTaskServices
     private function __construct(
         public readonly RedirectService $redirectService,
         public readonly RedirectReconciler $reconciler,
-        public readonly OnCallService $onCall
+        public readonly OnCallService $onCall,
+        public readonly SosSettingsService $settings
     ) {
     }
 
@@ -216,7 +217,8 @@ final class SosTaskServices
                 $settingsService,
                 $context->journal
             ),
-            $onCallService
+            $onCallService,
+            $settingsService
         );
     }
 }
