@@ -422,6 +422,13 @@ expect "${M}<img src=\"/a.png\">" '<img src="/a.png" href="texte-libre">'
 expect "${M}<p>x</p>" '<p width="40" colspan="2">x</p>'
 expect "${M}<td>x</td>" '<td open>x</td>'
 expect '<a href="/x">x</a> <img src="/a.png"> <td colspan="2" align="right">x</td> <ol start="3"><li>a</li></ol>' '<a href="/x">x</a> <img src="/a.png"> <td colspan="2" align="right">x</td> <ol start="3"><li>a</li></ol>'
+# GitHub renders `<SPAN>` like `<span>`: the rules read the tag in any case.
+expect "${M}<SPAN>x</SPAN>" '<SPAN data-x="y">x</SPAN>'
+expect "${M}<Mark>m</Mark>" '<Mark class="c">m</Mark>'
+expect "${M}<BR>" '<BR data-x>'
+expect "${M}<TD>k</TD>" '<TD OPEN>k</TD>'
+expect '<TD COLSPAN="2" ALIGN="Center">k</TD>' '<TD COLSPAN="2" ALIGN="Center">k</TD>'
+expect "${M}" '<Span TITLE="texte"></Span>'
 # A title shows on hovering text: an element with none shows it to nobody.
 expect "${M}" '<span title="texte libre"></span>'
 expect "${M}" '<b title="texte libre">&nbsp;</b>'

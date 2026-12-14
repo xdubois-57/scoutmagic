@@ -267,8 +267,10 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # is replaced by the marker, written before the tag, which keeps
         # what it could show. In code too, like every rule here.
         # The tags GitHub renders, void ones included (`<br data-x>`).
-        my $void  = qr/br|hr|wbr|img|source/;
-        my $known = qr/$void|a|abbr|b|bdo|blockquote|caption|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|h[1-8]|i|ins|kbd|li|mark|ol|p|picture|pre|q|rp|rt|ruby|s|samp|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|ul|var/;
+        # Case-insensitive on its own: a flagless qr// resets the `i` of the
+        # substitution around it, and GitHub renders `<SPAN>` like `<span>`.
+        my $void  = qr/br|hr|wbr|img|source/i;
+        my $known = qr/$void|a|abbr|b|bdo|blockquote|caption|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|h[1-8]|i|ins|kbd|li|mark|ol|p|picture|pre|q|rp|rt|ruby|s|samp|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|ul|var/i;
         my $unquoted = sub {
             my ($v) = @_;
             return "" unless defined $v;
