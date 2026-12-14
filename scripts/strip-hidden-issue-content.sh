@@ -518,6 +518,12 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             my ($all, $tag, $text) = ($&, $1, $2);
             $attributes_of->($text) ? $m . "<$tag>" : $all
         }gie;
+        # A closing tag shows nothing and HTML discards whatever it carries
+        # (`</div title="x">`), so no attribute on one is worth keeping.
+        s{</([A-Za-z][A-Za-z0-9-]*)(?=[\s\/>])($attrs)>}{
+            my ($all, $tag, $text) = ($&, $1, $2);
+            $attributes_of->($text) ? $m . "</$tag>" : $all
+        }gie;
     }
     last if $_ eq $was_pass;
   }

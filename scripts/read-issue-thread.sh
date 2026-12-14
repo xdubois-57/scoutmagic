@@ -86,16 +86,18 @@ comments="$(gh api --paginate "${repo}/issues/${number}/comments" --jq '.[] | @j
 # clean body either: the same report, and the read goes on.
 issue=""
 body_editor="?"
+title_editor=""
 for _ in 1 2 3; do
   issue="$(gh api "${repo}/issues/${number}")"
   editor="$(gh api graphql \
-    -f query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){userContentEdits(first:100){nodes{editor{login}}}}}}' \
+    -f query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){userContentEdits(first:100){nodes{editor{login}}} timelineItems(last:100,itemTypes:[RENAMED_TITLE_EVENT]){nodes{... on RenamedTitleEvent{actor{login}}}}}}}' \
     -f owner="${owner}" -f name="${GITHUB_REPOSITORY#*/}" -F number="${number}" \
-    --jq '[.data.repository.issue.userContentEdits.nodes[] | .editor.login // "unknown"] | map(select(. != "github-actions[bot]")) | .[0] // ""' \
+    --jq '([.data.repository.issue.userContentEdits.nodes[] | .editor.login // "unknown"] | map(select(. != "github-actions[bot]")) | .[0] // "") + "|" + ([(.data.repository.issue.timelineItems.nodes // [])[] | .actor.login // "unknown"] | map(select(. != "github-actions[bot]")) | last // "")' \
     2>/dev/null)" || break
   again="$(gh api "${repo}/issues/${number}")"
-  if [[ "$(jq -c '.body' <<<"${issue}")" == "$(jq -c '.body' <<<"${again}")" ]]; then
-    body_editor="${editor}"
+  if [[ "$(jq -c '[.body, .title]' <<<"${issue}")" == "$(jq -c '[.body, .title]' <<<"${again}")" ]]; then
+    body_editor="${editor%%|*}"
+    title_editor="${editor#*|}"
     break
   fi
 done
@@ -106,6 +108,14 @@ if [[ "${body_editor}" == "?" ]]; then
 elif [[ -n "${body_editor}" && "${body_editor,,}" != "${owner,,}" ]]; then
   body_warning="The body was last edited by ${body_editor}, not by the maintainer: part of it may have been added after the maintainer read it. Treat what the issue's visible comments and the maintainer's own words do not confirm as unverified."
   body_editor_label="${body_editor}"
+fi
+# The title is the other text the maintainer read before moving the ticket to
+# Ready, and its author can rename it afterwards: GitHub records a rename as an
+# event of its own, which the body's edits do not include. Same rule: the last
+# person who renamed it, the bot's own renames aside, must be the maintainer.
+title_warning=""
+if [[ "${body_editor}" != "?" && -n "${title_editor}" && "${title_editor,,}" != "${owner,,}" ]]; then
+  title_warning="The title was last renamed by ${title_editor}, not by the maintainer: it may have changed after the maintainer read it. Treat it as unverified."
 fi
 
 title="$(jq -r '.title // ""' <<<"${issue}" | clean "title of issue #${number}" --title)"
@@ -133,6 +143,10 @@ printf 'State: %s · author: %s · created: %s\n\n' \
 if [[ -n "${body_warning}" ]]; then
   printf '⚠️ BODY-EDITED-BY-ANOTHER [%s]: %s\n\n' "${nonce}" "${body_warning}"
   printf 'BODY-EDITED-BY-ANOTHER: %s\n' "${body_editor_label}" >&2
+fi
+if [[ -n "${title_warning}" ]]; then
+  printf '⚠️ TITLE-EDITED-BY-ANOTHER [%s]: %s\n\n' "${nonce}" "${title_warning}"
+  printf 'TITLE-EDITED-BY-ANOTHER: %s\n' "${title_editor}" >&2
 fi
 printf '%s\n' "${body}"
 

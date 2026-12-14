@@ -627,7 +627,9 @@ wake-up, and do not confuse it with the release gates, which stay separate.
    maintainer nor the bot: you still work from the ticket, but whatever the
    maintainer's own comments do not confirm is unverified, and the pull
    request says so; `unverifiable` means the editor could not be looked up,
-   the same.
+   the same. A `TITLE-EDITED-BY-ANOTHER` warning does the same for the title:
+   its last rename was not the maintainer's, so it may have changed after the
+   maintainer read it.
 
    **A choice the ticket genuinely leaves open is asked in the
    conversation**, and you take the NEXT ticket while you wait rather than

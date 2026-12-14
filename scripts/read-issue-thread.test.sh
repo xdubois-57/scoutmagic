@@ -53,6 +53,11 @@ editors() {
   jq -n '{data:{repository:{issue:{userContentEdits:{nodes:[$ARGS.positional[] | {editor:{login:.}}]}}}}}' --args "$@" \
     >"${tmp}/fixtures/graphql.json"
 }
+# renamed <login…> lists who renamed the title, the oldest first, as GraphQL names them.
+renamed() {
+  jq '.data.repository.issue.timelineItems = {nodes:[$ARGS.positional[] | {actor:{login:.}}]}' "${tmp}/fixtures/graphql.json" --args "$@" \
+    >"${tmp}/fixtures/graphql.new" && mv "${tmp}/fixtures/graphql.new" "${tmp}/fixtures/graphql.json"
+}
 reset() { rm -rf "${tmp}/fixtures"; mkdir -p "${tmp}/fixtures"; editors; }
 # run <issue> → stdout in ${tmp}/out, stderr in ${tmp}/err, the exit code echoed.
 run() {
@@ -199,6 +204,31 @@ out="$(cat "${tmp}/out")"
 out="$(cat "${tmp}/out")"
 [[ "${out}" == *"Le texte du ticket."* ]] && [[ "${out%%${warning}*}" != *"Le texte du ticket."* ]] \
   || fail "the warning must head the body: ${out}"
+
+# The title: renamed last by the maintainer, by the bot, or never — no warning.
+# Renamed by somebody else after the maintainer — printed, with a warning on
+# both streams (CodeRabbit, issue #1583: the author can rename after Ready).
+title_case() { # title_case <issue> <renamers…>
+  local n="$1"
+  shift
+  reset
+  renamed "$@"
+  fixture "${repo}/issues/${n}" '{"title":"Titre du ticket","state":"open","user":{"login":"chef","type":"User"},"created_at":"","body":"Le texte."}'
+  fixture "${repo}/issues/${n}/comments" '[]'
+  run "${n}"
+}
+title_warn="TITLE-EDITED-BY-ANOTHER"
+[[ "$(title_case 30)" == 0 ]]
+[[ "$(cat "${tmp}/out")" != *"${title_warn}"* && ! -s "${tmp}/err" ]] || fail "a title never renamed is no warning"
+[[ "$(title_case 31 xdubois-57 github-actions\[bot\])" == 0 ]]
+[[ "$(cat "${tmp}/out")" != *"${title_warn}"* ]] || fail "the maintainer's rename, then the bot's, is no warning"
+[[ "$(title_case 32 xdubois-57 intrus)" == 0 ]]
+out="$(cat "${tmp}/out")"
+[[ "${out}" == *"${title_warn}"* && "${out}" == *"renamed by intrus"* && "${out}" == *"# Issue #32: Titre du ticket"* ]] \
+  || fail "a title renamed by a third party must warn and still print: ${out}"
+[[ "$(cat "${tmp}/err")" == *"${title_warn}: intrus"* ]] || fail "the title warning must reach stderr: $(cat "${tmp}/err")"
+[[ "$(title_case 33 intrus xdubois-57)" == 0 ]]
+[[ "$(cat "${tmp}/out")" != *"${title_warn}"* ]] || fail "a maintainer's rename after a third party's is a reviewed title"
 
 # The editor describes the body that is printed (CodeRabbit, issue #1583): the
 # body is read, then the editors, then the body again, and the three must
