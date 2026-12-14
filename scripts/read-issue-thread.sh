@@ -71,7 +71,6 @@ mode_of() {
   fi
 }
 
-issue="$(gh api "${repo}/issues/${number}")"
 owner="${GITHUB_REPOSITORY%%/*}"
 # Listed before anything is printed: a failed listing must fail the read,
 # never print the issue as if it had no comments.
@@ -79,13 +78,27 @@ comments="$(gh api --paginate "${repo}/issues/${number}/comments" --jq '.[] | @j
 
 # The last person who edited the body, the bot's own rewrites aside (the
 # sanitizing workflow edits as github-actions[bot], and would otherwise hide
-# whoever edited before it). Only GraphQL names an editor. A lookup that
-# fails is not a clean body: it is reported as unverified, and the read goes on.
-body_editor="$(gh api graphql \
-  -f query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){userContentEdits(first:100){nodes{editor{login}}}}}}' \
-  -f owner="${owner}" -f name="${GITHUB_REPOSITORY#*/}" -F number="${number}" \
-  --jq '[.data.repository.issue.userContentEdits.nodes[] | .editor.login // "unknown"] | map(select(. != "github-actions[bot]")) | .[0] // ""' \
-  2>/dev/null)" || body_editor="?"
+# whoever edited before it). Only GraphQL names an editor. The editor must
+# describe the body that is printed, not a later one: the body is read, then
+# the editors, then the body again, and the three must agree — otherwise
+# (somebody edited in between) again, up to three times, and when it never
+# settles the body is reported as unverifiable. A lookup that fails is not a
+# clean body either: the same report, and the read goes on.
+issue=""
+body_editor="?"
+for _ in 1 2 3; do
+  issue="$(gh api "${repo}/issues/${number}")"
+  editor="$(gh api graphql \
+    -f query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){userContentEdits(first:100){nodes{editor{login}}}}}}' \
+    -f owner="${owner}" -f name="${GITHUB_REPOSITORY#*/}" -F number="${number}" \
+    --jq '[.data.repository.issue.userContentEdits.nodes[] | .editor.login // "unknown"] | map(select(. != "github-actions[bot]")) | .[0] // ""' \
+    2>/dev/null)" || break
+  again="$(gh api "${repo}/issues/${number}")"
+  if [[ "$(jq -c '.body' <<<"${issue}")" == "$(jq -c '.body' <<<"${again}")" ]]; then
+    body_editor="${editor}"
+    break
+  fi
+done
 body_warning=""
 if [[ "${body_editor}" == "?" ]]; then
   body_warning="The last editor of this body could not be checked: treat the body as unverified."

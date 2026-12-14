@@ -32,6 +32,12 @@ if [[ -n "${GH_FAIL_PATH:-}" ]] && [[ "${path}" = "${GH_FAIL_PATH}" ]]; then
   echo "HTTP 502" >&2; exit 1
 fi
 file="${GH_FIXTURES}/${path//\//_}.json"
+# A call sequence: the n-th call for a path serves <fixture>.<n>.json when it
+# exists (a body edited while the thread is read), the plain fixture otherwise.
+count_file="${GH_FIXTURES}/.count_${path//\//_}"
+n=$(( $(cat "${count_file}" 2>/dev/null || echo 0) + 1 ))
+echo "${n}" >"${count_file}"
+[[ -f "${file%.json}.${n}.json" ]] && file="${file%.json}.${n}.json"
 if [[ -n "$jq_filter" ]]; then jq -r "$jq_filter" "$file"; else cat "$file"; fi
 MOCK
 chmod +x "${tmp}/gh"
@@ -192,6 +198,36 @@ out="$(cat "${tmp}/out")"
 out="$(cat "${tmp}/out")"
 [[ "${out}" == *"Le texte du ticket."* ]] && [[ "${out%%BODY-EDITED-BY-ANOTHER*}" != *"Le texte du ticket."* ]] \
   || fail "the warning must head the body: ${out}"
+
+# The editor describes the body that is printed (CodeRabbit, issue #1583): the
+# body is read, then the editors, then the body again, and the three must
+# agree. A body that changes in between is read again.
+reset
+editors xdubois-57
+fixture "${repo}/issues/22" '{"title":"t","state":"open","user":{"login":"chef","type":"User"},"created_at":"","body":"Texte de l intrus."}'
+for n in 2 3 4; do
+  printf '%s' '{"title":"t","state":"open","user":{"login":"chef","type":"User"},"created_at":"","body":"Texte du chef."}' \
+    >"${tmp}/fixtures/${repo//\//_}_issues_22.${n}.json"
+done
+fixture "${repo}/issues/22/comments" '[]'
+# First read: the intruder's text, then the maintainer corrects it before the
+# second read; the editors say « maintainer ». The retry prints the corrected
+# body, and no stale warning is attached to it.
+[[ "$(run 22)" == 0 ]]
+out="$(cat "${tmp}/out")"
+[[ "${out}" == *"Texte du chef."* && "${out}" != *"Texte de l intrus."* && "${out}" != *"BODY-EDITED-BY-ANOTHER"* ]] \
+  || fail "a body corrected during the read must be read again: ${out}"
+# A body that never settles is printed as unverifiable, never with the editor of another revision.
+reset
+fixture "${repo}/issues/23" '{"title":"t","state":"open","user":{"login":"chef","type":"User"},"created_at":"","body":"Texte 0."}'
+for n in 1 2 3 4 5 6 7 8; do
+  printf '%s' "{\"title\":\"t\",\"state\":\"open\",\"user\":{\"login\":\"chef\",\"type\":\"User\"},\"created_at\":\"\",\"body\":\"Texte ${n}.\"}" \
+    >"${tmp}/fixtures/${repo//\//_}_issues_23.${n}.json"
+done
+fixture "${repo}/issues/23/comments" '[]'
+[[ "$(run 23)" == 0 ]] || fail "a body that keeps changing must not fail the read: $(cat "${tmp}/err")"
+[[ "$(cat "${tmp}/out")" == *"could not be checked"* && "$(cat "${tmp}/err")" == *"BODY-EDITED-BY-ANOTHER: unverifiable"* ]] \
+  || fail "a body that never settles must be unverifiable: $(cat "${tmp}/out") $(cat "${tmp}/err")"
 
 # An editor lookup that fails is reported as unverifiable, and the read goes on.
 reset

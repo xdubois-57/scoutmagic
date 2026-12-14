@@ -198,7 +198,11 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         my $ltitle = qr/"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\((?:[^()\\]|\\.)*\)/;
         # A destination as CommonMark reads it: in angle brackets, or a run
         # of non-space characters whose parentheses balance.
-        my $ldest = qr/<[^<>\r\n]*>|(?<par>(?:[^\s()\\<]|\\.|\((?:[^\s()\\]|\\.|(?&par))*\))+)/;
+        # Each character is matched one way only (a run is possessive, a
+        # parenthesis group is its own alternative), so an unbalanced
+        # destination fails in linear time: the earlier form let a run be
+        # matched by the character class or by the group, 2^n ways.
+        my $ldest = qr/<[^<>\r\n]*>|(?>(?:[^\s()\\<]++|\\.|(?<par>\((?>(?:[^\s()\\]++|\\.|(?&par))*)\)))+)/;
         # What shows as nothing: spaces and line endings, every Unicode space
         # character written as itself (a no-break space, the typographic
         # spaces), and the entities that render as one (`&nbsp;`, `&#32;`).
@@ -208,9 +212,12 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         s{(?<!!)\[(?:$blank)*\]\((?:$blank)*(?:$ldest)?[ \t\r\n]+(?:$ltitle)[ \t\r\n]*\)}{$m}g;
         # Issue #1583: whatever it carries. Its destination shows nothing
         # either, and a destination can hold a whole sentence — in angle
-        # brackets, in a code span, or just hyphenated. One nesting level of
-        # parentheses, on one line, as a destination allows.
-        s{(?<!!)\[(?:$blank)*\]\((?:[^()\r\n]|\([^()\r\n]*\))*\)}{$m}g;
+        # brackets, in a code span, or just hyphenated — across lines (never
+        # a blank one) and with nested parentheses, `a(b(c))`. Linear time
+        # on an unbalanced one, like $ldest.
+        my $nb = qr/(?!\r?\n[ \t]*\r?\n)/;
+        my $anydest = qr/(?>(?:$nb[^()\\]|\\[^\r\n]?|(?<adest>\((?>(?:$nb[^()\\]|\\[^\r\n]?|(?&adest))*)\)))*)/;
+        s{(?<!!)\[(?:$blank)*\]\($anydest\)}{$m}g;
         # The attributes of a tag, read as the HTML tokenizer reads them:
         # a name runs to a space, `/`, `>` or `=` and needs no space before
         # it after a quoted value; a quoted value may hold a `>`; a quote
@@ -259,7 +266,9 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # and each value must look like what the attribute holds. The rest
         # is replaced by the marker, written before the tag, which keeps
         # what it could show. In code too, like every rule here.
-        my $known = qr/a|abbr|b|blockquote|code|dd|del|details|div|dl|dt|em|h[1-6]|i|img|ins|kbd|li|ol|p|picture|pre|q|rp|rt|ruby|s|samp|small|source|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|tt|ul|var/;
+        # The tags GitHub renders, void ones included (`<br data-x>`).
+        my $void  = qr/br|hr|wbr|img|source/;
+        my $known = qr/$void|a|abbr|b|bdo|blockquote|caption|cite|code|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|h[1-8]|i|ins|kbd|li|mark|ol|p|picture|pre|q|rp|rt|ruby|s|samp|small|span|strike|strong|sub|summary|sup|table|tbody|td|tfoot|th|thead|time|tr|tt|ul|var/;
         my $unquoted = sub {
             my ($v) = @_;
             return "" unless defined $v;
@@ -270,11 +279,19 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             my ($tag, $name, $value) = @_;
             ($name, $tag) = (lc $name, lc $tag);
             my $v = $unquoted->($value);
+            # An attribute counts only on the tags that use it: `href` on a
+            # `<span>` is shown nowhere, and can hold anything.
             return 1 if $name eq "title";
-            return 1 if ($name eq "href" || $name eq "src") && $v =~ /\A\S+\z/;
-            return 1 if $name eq "open" && $v =~ /\A(?:open)?\z/i;
-            return 1 if $name =~ /\A(?:width|height|colspan|rowspan|start)\z/ && $v =~ /\A[0-9]{1,5}(?:%|px)?\z/;
-            return 1 if $name =~ /\A(?:align|valign)\z/ && $v =~ /\A(?:left|right|center|justify|top|middle|bottom|baseline)\z/i;
+            return 1 if $name eq "href" && $tag eq "a" && $v =~ /\A\S+\z/;
+            return 1 if $name eq "src" && $tag eq "img" && $v =~ /\A\S+\z/;
+            return 1 if $name eq "open" && $tag eq "details" && $v =~ /\A(?:open)?\z/i;
+            return 1 if $name =~ /\A(?:width|height)\z/ && $tag =~ /\A(?:img|table|td|th)\z/ && $v =~ /\A[0-9]{1,5}(?:%|px)?\z/;
+            return 1 if $name =~ /\A(?:colspan|rowspan)\z/ && $tag =~ /\A(?:td|th)\z/ && $v =~ /\A[0-9]{1,4}\z/;
+            return 1 if $name eq "start" && $tag eq "ol" && $v =~ /\A-?[0-9]{1,9}\z/;
+            return 1 if $name eq "align" && $tag =~ /\A(?:p|div|h[1-8]|img|caption|table|tbody|thead|tfoot|tr|td|th)\z/
+                && $v =~ /\A(?:left|right|center|justify|top|middle|bottom)\z/i;
+            return 1 if $name eq "valign" && $tag =~ /\A(?:tbody|thead|tfoot|tr|td|th)\z/
+                && $v =~ /\A(?:top|middle|bottom|baseline)\z/i;
             if ($tag eq "source") {
                 return 1 if $name eq "srcset" && $v =~ /\A\S+(?:[ ]+[0-9.]+[wx])?\z/;
                 return 1 if $name eq "media" && $v =~ /\A\([a-z-]+:[ ]*[a-z0-9-]+\)\z/i;
@@ -289,6 +306,12 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             @kept == @found
                 ? $all
                 : $m . join(" ", "<$tag", map { defined $_->[1] ? "$_->[0]=$_->[1]" : $_->[0] } @kept) . ">"
+        }gie;
+        # A title shows on hovering the text of the element: an element with none
+        # shows it to nobody (`<span title="…"></span>`), as an empty link.
+        s{<((?:$known)(?<!br|hr|wbr|img|source))(?=[\s\/>])($attrs)>(?:$blank)*</\1[ \t]*>}{
+            my ($all, $text) = ($&, $2);
+            $has->($text, "title") ? $m : $all
         }gie;
         # Mathematics GitHub renders with MathJax: a colour (white on the
         # light theme, the background on the dark one), a phantom, a CSS

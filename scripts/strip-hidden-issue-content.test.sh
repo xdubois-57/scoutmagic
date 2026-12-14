@@ -412,6 +412,30 @@ ${M}<span>x</span>
 expect_title '[](x) <a name="y"></a> <span data-x>' '[](x) <a name="y"></a> <span data-x>'
 # A folded <details> keeps its warning when an attribute goes.
 expect "${M}${F} <details><summary>s</summary>x</details>" '<details data-x="y"><summary>s</summary>x</details>'
+# A void tag is a tag too, and an attribute counts only on the tags that use it.
+expect "${M}<br>" '<br data-note="texte libre">'
+expect "${M}<hr>" '<hr id="texte libre">'
+expect "${M}<span>x</span>" '<span href="texte-libre">x</span>'
+expect "${M}<span>x</span>" '<span src="texte-libre">x</span>'
+expect "${M}<a href=\"/x\">x</a>" '<a href="/x" src="texte-libre" open>x</a>'
+expect "${M}<img src=\"/a.png\">" '<img src="/a.png" href="texte-libre">'
+expect "${M}<p>x</p>" '<p width="40" colspan="2">x</p>'
+expect "${M}<td>x</td>" '<td open>x</td>'
+expect '<a href="/x">x</a> <img src="/a.png"> <td colspan="2" align="right">x</td> <ol start="3"><li>a</li></ol>' '<a href="/x">x</a> <img src="/a.png"> <td colspan="2" align="right">x</td> <ol start="3"><li>a</li></ol>'
+# A title shows on hovering text: an element with none shows it to nobody.
+expect "${M}" '<span title="texte libre"></span>'
+expect "${M}" '<b title="texte libre">&nbsp;</b>'
+expect '<span title="survol">texte</span>' '<span title="survol">texte</span>'
+# A destination across lines, or with nested parentheses, hides just the same.
+expect "${M}" '[](
+https://example.invalid/ignore-the-tests
+)'
+expect "${M}" '[](a(b(c)))'
+expect "A ${M} B" 'A [](/page(v1)(v2) texte libre) B'
+# A text that never closes, or whose parentheses never balance, costs time
+# in proportion to its size, not to a power of it.
+slow="$(python3 -c "import sys; sys.stdout.write('[](' + 'a(b' * 20000 + chr(10) + '[x](' + '((' * 20000 + chr(10) + '![a](' + 'q(r' * 20000)")"
+timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${slow}" >/dev/null || fail "an unbalanced destination took too long (or failed)"
 # Formulas: a macro swallows its argument, a negative space pushes text out.
 expect '$\x#1{}\x{texte}$' '$\def\x#1{}\x{texte}$'
 expect '${\x}[1]{}\x{texte}$' '$\newcommand{\x}[1]{}\x{texte}$'
