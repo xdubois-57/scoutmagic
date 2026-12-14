@@ -169,11 +169,12 @@ class SosAdminController extends AbstractController
         // covers: a member with « indisponible » days alone has a column, to
         // empty it, but nothing to hand over.
         $firstOfMonth = sprintf('%04d-%02d-01', $year, $month);
-        $uncoveredMemberIds = array_flip(array_column($this->onCallService->uncoveredDuties(
+        $uncoveredDuties = $this->onCallService->uncoveredDuties(
             $firstOfMonth,
             DateInput::requireFromStorage($firstOfMonth, 'planning month')->format('Y-m-t'),
             $orderedStaffMemberIds
-        ), 'member_id'));
+        );
+        $uncoveredMemberIds = array_flip(array_column($uncoveredDuties, 'member_id'));
         $uncoveredMembers = array_values(array_filter(
             $unlistedMembers,
             static fn(array $member): bool => isset($uncoveredMemberIds[$member['member_id']])
@@ -949,7 +950,11 @@ class SosAdminController extends AbstractController
             return $byDate;
         };
         $was = $onCall(array_map(
-            static fn(OnCallAssignment $a): array => ['date' => $a->date, 'member_id' => $a->memberId, 'state' => $a->state],
+            static fn(OnCallAssignment $a): array => [
+                'date' => $a->date,
+                'member_id' => $a->memberId,
+                'state' => $a->state,
+            ],
             $before
         ));
         $is = $onCall($after);
