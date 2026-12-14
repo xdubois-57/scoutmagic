@@ -5,6 +5,7 @@ set -euo pipefail
 # Run by tests/Security/BacklogProjectScriptsTest.php.
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+FORMULA='$texte$'
 M='⚠️ [contenu caché retiré automatiquement]'
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -517,17 +518,17 @@ timeout 30 bash "${root}/scripts/strip-hidden-issue-content.sh" <<<"${slow}" >/d
 expect '$\x#1{}\x{texte}$' '$\def\x#1{}\x{texte}$'
 expect '${\x}[1]{}\x{texte}$' '$\newcommand{\x}[1]{}\x{texte}$'
 expect '$\x\relax\x{texte}$' '$\let\x\relax\x{texte}$'
-expect '$texte$' '$\hspace{-9999em}texte$'
-expect '$texte$' '$\hspace*{ -9999em }texte$'
+expect "${FORMULA}" '$\hspace{-9999em}texte$'
+expect "${FORMULA}" '$\hspace*{ -9999em }texte$'
 expect '$ texte$' '$\kern-9999em texte$'
 expect '$ texte$' '$\mkern -5mu texte$'
-expect '$texte$' '$\mspace{-9999mu}texte$'
-expect '$texte$' '$\kern{-5em}texte$'
-expect '$texte$' '$\hskip{ -5em }texte$'
-expect '$texte$' '$\mkern{-5mu}texte$'
-expect '$texte$' '$\mskip{-5mu}texte$'
+expect "${FORMULA}" '$\mspace{-9999mu}texte$'
+expect "${FORMULA}" '$\kern{-5em}texte$'
+expect "${FORMULA}" '$\hskip{ -5em }texte$'
+expect "${FORMULA}" '$\mkern{-5mu}texte$'
+expect "${FORMULA}" '$\mskip{-5mu}texte$'
 expect '$ texte$' '$\negthinspace\negmedspace\negthickspace texte$'
-expect '$texte$' '$\!\!\!texte$'
+expect "${FORMULA}" '$\!\!\!texte$'
 expect '$a \kern 1em b$' '$a \kern 1em b$'
 expect '$a\hspace{1em}b$' '$a\hspace{1em}b$'
 expect '$\mathbb{R}$ et $\hbar$' '$\mathbb{R}$ et $\hbar$'
