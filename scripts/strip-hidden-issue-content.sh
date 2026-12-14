@@ -285,6 +285,8 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                     if ($budget-- <= 0) { $unread = 1; last; }
                     pos($_) = $q;
                     if (/\G(?:$blank)+/gc) { $q = pos($_); next; }
+                    # A line break, a word break or a <source> shows nothing.
+                    if (/\G<(?:br|wbr|source)(?=[\s\/>])$attrs>/gci) { $q = pos($_); next; }
                     if (/\G<(?!(?:br|hr|wbr|img|source)[\s\/>])($known)(?=[\s\/>])$attrs>/gci) {
                         push @stack, lc $1;
                         $q = pos($_);
@@ -332,7 +334,9 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             my $v = $unquoted->($value);
             # An attribute counts only on the tags that use it: `href` on a
             # `<span>` is shown nowhere, and can hold anything.
-            return 1 if $name eq "title";
+            # Shown on hovering something visible: a line break, a word break, a
+            # rule or a <source> has nothing to hover.
+            return 1 if $name eq "title" && $tag !~ /\A(?:br|wbr|hr|source)\z/;
             return 1 if $name eq "href" && $tag eq "a" && $v =~ /\A\S+\z/;
             return 1 if $name eq "src" && $tag eq "img" && $v =~ /\A\S+\z/;
             return 1 if $name eq "open" && $tag eq "details" && $v =~ /\A(?:open)?\z/i;

@@ -449,6 +449,16 @@ expect "A ${M} B" 'A [](/page(v1)(v2) texte libre) B'
 # in proportion to its size, not to a power of it.
 slow="$(python3 -c "import sys; sys.stdout.write('[](' + 'a(b' * 20000 + chr(10) + '[x](' + '((' * 20000 + chr(10) + '![a](' + 'q(r' * 20000)")"
 piles="$(python3 -c "import sys; sys.stdout.write('<span title=1>' * 4000 + chr(10) + '<span title=2><b>' * 2000)")"
+# A title on a tag with nothing to hover is free text nobody sees (Claude review
+# on #1825); an element holding only line breaks shows nothing either.
+expect "${M}<br>" '<br title="secret">'
+expect "${M}<wbr>" '<wbr title=secret>'
+expect "${M}<hr>" '<hr title="secret">'
+expect "${M}<source srcset=\"/a.png\">" '<source title="secret" srcset="/a.png">'
+expect "${M}" '<span title="secret"><wbr></span>'
+expect "${M}" '<span title="secret"><br><br> </span>'
+expect '<span title="survol">texte<br></span>' '<span title="survol">texte<br></span>'
+expect '<br>' '<br>'
 # An empty element nested deeper than a few dozen levels still shows nothing
 # (CodeRabbit on #1825): the title goes at 40 and at 400 levels.
 for depth in 40 400; do

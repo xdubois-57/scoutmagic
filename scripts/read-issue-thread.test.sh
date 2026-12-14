@@ -5,6 +5,7 @@ set -euo pipefail
 # fixture. Run by tests/Security/BacklogProjectScriptsTest.php.
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+warning="BODY-EDITED-BY-ANOTHER"
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -181,22 +182,22 @@ body_case() { # body_case <issue> <editors…>
   run "${n}"
 }
 [[ "$(body_case 15 xdubois-57)" == 0 ]]
-[[ "$(cat "${tmp}/out")" != *"BODY-EDITED-BY-ANOTHER"* && ! -s "${tmp}/err" ]] || fail "the maintainer's edit is no warning"
+[[ "$(cat "${tmp}/out")" != *"${warning}"* && ! -s "${tmp}/err" ]] || fail "the maintainer's edit is no warning"
 [[ "$(body_case 16 github-actions\[bot\] XDubois-57)" == 0 ]]
-[[ "$(cat "${tmp}/out")" != *"BODY-EDITED-BY-ANOTHER"* ]] || fail "the maintainer's edit, then the bot's rewrite, is no warning"
+[[ "$(cat "${tmp}/out")" != *"${warning}"* ]] || fail "the maintainer's edit, then the bot's rewrite, is no warning"
 [[ "$(body_case 17 github-actions\[bot\] intrus xdubois-57)" == 0 ]]
 out="$(cat "${tmp}/out")"
-[[ "${out}" == *"BODY-EDITED-BY-ANOTHER"* && "${out}" == *"edited by intrus"* && "${out}" == *"Le texte du ticket."* ]] \
+[[ "${out}" == *"${warning}"* && "${out}" == *"edited by intrus"* && "${out}" == *"Le texte du ticket."* ]] \
   || fail "a third party's edit, even under the bot's rewrite, must warn and still print the body: ${out}"
-[[ "$(cat "${tmp}/err")" == *"BODY-EDITED-BY-ANOTHER: intrus"* ]] || fail "the warning must reach stderr: $(cat "${tmp}/err")"
+[[ "$(cat "${tmp}/err")" == *"${warning}: intrus"* ]] || fail "the warning must reach stderr: $(cat "${tmp}/err")"
 [[ "$(body_case 18 xdubois-57 intrus)" == 0 ]]
-[[ "$(cat "${tmp}/out")" != *"BODY-EDITED-BY-ANOTHER"* ]] || fail "a maintainer's edit after a third party's is a reviewed body"
+[[ "$(cat "${tmp}/out")" != *"${warning}"* ]] || fail "a maintainer's edit after a third party's is a reviewed body"
 [[ "$(body_case 19)" == 0 ]]
-[[ "$(cat "${tmp}/out")" != *"BODY-EDITED-BY-ANOTHER"* ]] || fail "a body never edited is no warning"
+[[ "$(cat "${tmp}/out")" != *"${warning}"* ]] || fail "a body never edited is no warning"
 # The warning is written before the body and after the header, never inside the text.
 [[ "$(body_case 20 intrus)" == 0 ]]
 out="$(cat "${tmp}/out")"
-[[ "${out}" == *"Le texte du ticket."* ]] && [[ "${out%%BODY-EDITED-BY-ANOTHER*}" != *"Le texte du ticket."* ]] \
+[[ "${out}" == *"Le texte du ticket."* ]] && [[ "${out%%${warning}*}" != *"Le texte du ticket."* ]] \
   || fail "the warning must head the body: ${out}"
 
 # The editor describes the body that is printed (CodeRabbit, issue #1583): the
@@ -215,7 +216,7 @@ fixture "${repo}/issues/22/comments" '[]'
 # body, and no stale warning is attached to it.
 [[ "$(run 22)" == 0 ]]
 out="$(cat "${tmp}/out")"
-[[ "${out}" == *"Texte du chef."* && "${out}" != *"Texte de l intrus."* && "${out}" != *"BODY-EDITED-BY-ANOTHER"* ]] \
+[[ "${out}" == *"Texte du chef."* && "${out}" != *"Texte de l intrus."* && "${out}" != *"${warning}"* ]] \
   || fail "a body corrected during the read must be read again: ${out}"
 # A body that never settles is printed as unverifiable, never with the editor of another revision.
 reset
@@ -226,7 +227,7 @@ for n in 1 2 3 4 5 6 7 8; do
 done
 fixture "${repo}/issues/23/comments" '[]'
 [[ "$(run 23)" == 0 ]] || fail "a body that keeps changing must not fail the read: $(cat "${tmp}/err")"
-[[ "$(cat "${tmp}/out")" == *"could not be checked"* && "$(cat "${tmp}/err")" == *"BODY-EDITED-BY-ANOTHER: unverifiable"* ]] \
+[[ "$(cat "${tmp}/out")" == *"could not be checked"* && "$(cat "${tmp}/err")" == *"${warning}: unverifiable"* ]] \
   || fail "a body that never settles must be unverifiable: $(cat "${tmp}/out") $(cat "${tmp}/err")"
 
 # An editor lookup that fails is reported as unverifiable, and the read goes on.
@@ -235,7 +236,7 @@ fixture "${repo}/issues/21" '{"title":"t","state":"open","user":{"login":"chef",
 fixture "${repo}/issues/21/comments" '[]'
 [[ "$(GH_FAIL_PATH=graphql run 21)" == 0 ]] || fail "an unverifiable editor must not fail the read: $(cat "${tmp}/err")"
 [[ "$(cat "${tmp}/out")" == *"could not be checked"* && "$(cat "${tmp}/out")" == *"Le texte."* \
-  && "$(cat "${tmp}/err")" == *"BODY-EDITED-BY-ANOTHER: unverifiable"* ]] || fail "the unverifiable editor must be said: $(cat "${tmp}/out") $(cat "${tmp}/err")"
+  && "$(cat "${tmp}/err")" == *"${warning}: unverifiable"* ]] || fail "the unverifiable editor must be said: $(cat "${tmp}/out") $(cat "${tmp}/err")"
 
 # A failed listing fails the read: never an issue printed as if it had no comments.
 reset
