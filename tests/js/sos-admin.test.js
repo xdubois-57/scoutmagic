@@ -239,6 +239,7 @@ describe('sos-admin.js', () => {
             year: 2026,
             month: 3,
             monthParam: '2026-03',
+            version: 'v1',
             states: structuredClone(STATES),
             orderedMemberIds: [4, 7],
         });
@@ -596,73 +597,106 @@ describe('sos-admin.js', () => {
             expect(cell.className).toBe(before.className);
         });
 
-        it('never lets an older answer arriving late roll the saved month back', async () => {
-            // Two clicks in flight: the second answers first, then the first.
-            // A third, refused, save must put back the SECOND click's month —
-            // the newest the server confirmed — not the first's.
-            const pending = [];
-            global.fetch = vi.fn((url) => {
-                if (String(url).includes('/admin/sos/transitions')) {
-                    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('') });
-                }
-                return new Promise((resolve) => pending.push(resolve));
+        // Issue #1520: a save carries the month it replaces, and the server
+        // refuses one prepared from a month changed since — another tab,
+        // another chef.
+        describe('one save at a time, carrying the version of the month', () => {
+            /** @type {Array<(body: any, status?: number) => void>} */
+            let pending;
+
+            beforeEach(() => {
+                pending = [];
+                global.fetch = vi.fn((url) => {
+                    if (String(url).includes('/admin/sos/transitions')) {
+                        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('') });
+                    }
+                    return new Promise((resolve) => pending.push((body, status = 200) => resolve({
+                        ok: status < 400, status, json: () => Promise.resolve(body),
+                    })));
+                });
             });
-            await boot();
-            const answer = (index, body) =>
-                pending[index]({ ok: true, status: 200, json: () => Promise.resolve(body) });
+
             const cell = () => document.querySelector('td.sos-oncall-cell[data-member-id="7"]');
+            const oncallRequests = () => fetch.mock.calls
+                .filter(([url]) => String(url) === '/admin/sos/oncall')
+                .map(([, init]) => JSON.parse(init.body));
 
-            clickCell('td.sos-oncall-cell[data-member-id="7"]');
-            await vi.waitFor(() => expect(pending).toHaveLength(1));
-            clickCell('td.sos-oncall-cell[data-member-id="7"]');
-            await vi.waitFor(() => expect(pending).toHaveLength(2));
-            const afterSecond = { text: cell().textContent, className: cell().className };
+            it('sends the version it was drawn from, then the one each answer brings', async () => {
+                await boot();
 
-            answer(1, { success: true });
-            await new Promise((resolve) => setTimeout(resolve, 0));
-            answer(0, { success: true });
-            await new Promise((resolve) => setTimeout(resolve, 0));
+                clickCell('td.sos-oncall-cell[data-member-id="7"]');
+                await vi.waitFor(() => expect(pending).toHaveLength(1));
+                expect(oncallRequests()[0].version).toBe('v1');
+                pending[0]({ success: true, version: 'v2' });
+                await vi.waitFor(() => expect(window.ScoutMagicToast.show)
+                    .toHaveBeenCalledWith('Enregistré.', { variant: 'success' }));
 
-            clickCell('td.sos-oncall-cell[data-member-id="7"]');
-            await vi.waitFor(() => expect(pending).toHaveLength(3));
-            answer(2, { success: false, error: 'Non.' });
-
-            await vi.waitFor(() => expect(window.ScoutMagicToast.show).toHaveBeenCalledWith('Non.', { variant: 'error' }));
-            expect(cell().textContent).toBe(afterSecond.text);
-            expect(cell().className).toBe(afterSecond.className);
-        });
-
-        it('shows an older save confirmed AFTER the newest one was refused', async () => {
-            // Tap A, tap B; B is refused first (the grid goes back), then A
-            // is accepted: the grid must show A's month, which the server
-            // now holds — not the month from before both taps.
-            const pending = [];
-            global.fetch = vi.fn((url) => {
-                if (String(url).includes('/admin/sos/transitions')) {
-                    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('') });
-                }
-                return new Promise((resolve) => pending.push(resolve));
+                clickCell('td.sos-oncall-cell[data-member-id="7"]');
+                await vi.waitFor(() => expect(pending).toHaveLength(2));
+                expect(oncallRequests()[1].version).toBe('v2');
             });
-            await boot();
-            const answer = (index, body) =>
-                pending[index]({ ok: true, status: 200, json: () => Promise.resolve(body) });
-            const cell = () => document.querySelector('td.sos-oncall-cell[data-member-id="7"]');
 
-            clickCell('td.sos-oncall-cell[data-member-id="7"]');
-            await vi.waitFor(() => expect(pending).toHaveLength(1));
-            const afterFirst = { text: cell().textContent, className: cell().className };
-            clickCell('td.sos-oncall-cell[data-member-id="7"]');
-            await vi.waitFor(() => expect(pending).toHaveLength(2));
+            it('sends the taps made during a save together, once it is answered', async () => {
+                await boot();
 
-            answer(1, { success: false, error: 'Non.' });
-            await vi.waitFor(() => expect(window.ScoutMagicToast.show).toHaveBeenCalledWith('Non.', { variant: 'error' }));
-            answer(0, { success: true });
-            await new Promise((resolve) => setTimeout(resolve, 0));
+                clickCell('td.sos-oncall-cell[data-member-id="7"]');
+                await vi.waitFor(() => expect(pending).toHaveLength(1));
+                clickCell('td.sos-oncall-cell[data-member-id="7"]');
+                clickCell('td.sos-oncall-cell[data-member-id="7"]');
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                expect(pending).toHaveLength(1);
 
-            expect(cell().textContent).toBe(afterFirst.text);
-            expect(cell().className).toBe(afterFirst.className);
-            // The chief just read an error: the grid changing again says why.
-            expect(window.ScoutMagicToast.show).toHaveBeenLastCalledWith('Enregistré.', { variant: 'success' });
+                pending[0]({ success: true, version: 'v2' });
+                await vi.waitFor(() => expect(pending).toHaveLength(2));
+                const second = oncallRequests()[1];
+                expect(second.version).toBe('v2');
+                // Three taps: « de garde », « indisponible », then nothing.
+                expect(second.cells).not.toContainEqual(expect.objectContaining({ member_id: 7, date: '2026-03-01' }));
+                expect(window.ScoutMagicToast.show).not.toHaveBeenCalled();
+
+                pending[1]({ success: true, version: 'v3' });
+                await vi.waitFor(() => expect(window.ScoutMagicToast.show)
+                    .toHaveBeenCalledWith('Enregistré.', { variant: 'success' }));
+                expect(window.ScoutMagicToast.show).toHaveBeenCalledTimes(1);
+                expect(cell().textContent).toBe('');
+            });
+
+            it('puts the month back and says to reload when it was changed elsewhere', async () => {
+                await boot();
+                const before = { text: cell().textContent, className: cell().className };
+                const refusal = 'Le planning de ce mois a été modifié ailleurs entre-temps : rechargez la page.';
+
+                clickCell('td.sos-oncall-cell[data-member-id="7"]');
+                await vi.waitFor(() => expect(pending).toHaveLength(1));
+                clickCell('td.sos-oncall-cell[data-member-id="7"]');
+                pending[0]({ success: false, stale: true, error: refusal }, 409);
+
+                await vi.waitFor(() => expect(window.ScoutMagicToast.show)
+                    .toHaveBeenCalledWith(refusal, { variant: 'error' }));
+                // The tap that waited is not sent on a month the server refused.
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                expect(pending).toHaveLength(1);
+                expect(cell().textContent).toBe(before.text);
+                expect(cell().className).toBe(before.className);
+                expect(document.getElementById('oncall-save-status').textContent).toBe('');
+            });
+
+            it('keeps the month a first answer confirmed when the next save is refused', async () => {
+                await boot();
+
+                clickCell('td.sos-oncall-cell[data-member-id="7"]');
+                await vi.waitFor(() => expect(pending).toHaveLength(1));
+                const afterFirst = { text: cell().textContent, className: cell().className };
+                clickCell('td.sos-oncall-cell[data-member-id="7"]');
+                pending[0]({ success: true, version: 'v2' });
+                await vi.waitFor(() => expect(pending).toHaveLength(2));
+                pending[1]({ success: false, error: 'Non.' });
+
+                await vi.waitFor(() => expect(window.ScoutMagicToast.show)
+                    .toHaveBeenCalledWith('Non.', { variant: 'error' }));
+                expect(cell().textContent).toBe(afterFirst.text);
+                expect(cell().className).toBe(afterFirst.className);
+            });
         });
 
         it('reports an HTTP 500 error page instead of reading it as saved', async () => {
@@ -892,6 +926,83 @@ describe('sos-admin.js', () => {
             const target = dayRow('2026-03-01').querySelector('[data-day-target]');
             expect(target.textContent).toBe('Par défaut — Alice D.');
             expect(target.classList.contains('text-body-secondary')).toBe(true);
+        });
+    });
+
+    describe('a member no longer in the list (issue #1520)', () => {
+        /** Baloo (9) left the Staff d'U but still holds the 1st, beside Alice. */
+        function installUnlisted() {
+            installIsland('sos-admin-data', {
+                year: 2026,
+                month: 3,
+                monthParam: '2026-03',
+                states: { '2026-03-01': { 4: 'oncall', 9: 'oncall' }, '2026-03-02': { 7: 'unavailable' } },
+                orderedMemberIds: [4, 7],
+                unlistedMemberIds: [9],
+            });
+            document.getElementById('sos-day-sheet-status').insertAdjacentHTML('beforebegin', `
+                <div class="d-none" data-sheet-member-id="9" data-sheet-unlisted>
+                    <div data-member-name>Baloo M.</div>
+                    <button type="button" class="btn btn-sm sos-state-button btn-outline-secondary"
+                            data-member-id="9" data-date="" data-state="" aria-pressed="false">Retirer la garde</button>
+                </div>`);
+            document.querySelector('.sos-grid tr').insertAdjacentHTML(
+                'beforeend',
+                '<td class="sos-oncall-cell state-oncall" data-member-id="9" data-date="2026-03-01" data-unlisted>✓</td>'
+                    + '<td class="sos-oncall-cell" data-member-id="9" data-date="2026-03-02" data-unlisted></td>',
+            );
+        }
+
+        it('keeps posting their recorded duty with the rest of the month', async () => {
+            installUnlisted();
+            await boot();
+
+            clickCell('td.sos-oncall-cell[data-member-id="7"]');
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+
+            expect(lastRequest().body.cells).toContainEqual({ member_id: 9, date: '2026-03-01', state: 'oncall' });
+        });
+
+        it('says the day is not covered once nobody of the list holds it', async () => {
+            installUnlisted();
+            await boot();
+            openDay('2026-03-01');
+
+            pressStateButton('4', '');
+
+            const row = dayRow('2026-03-01');
+            expect(row.querySelector('[data-day-target]').textContent).toBe('Garde non assurée — Baloo M.');
+            const dot = row.querySelector('[data-day-dot]');
+            expect(dot.classList.contains('text-warning')).toBe(true);
+            expect(dot.classList.contains('text-body-secondary')).toBe(false);
+            expect(dot.classList.contains('text-success')).toBe(false);
+        });
+
+        it('removes their duty on a click of the desktop cell, and never gives one', async () => {
+            installUnlisted();
+            await boot();
+
+            clickCell('td.sos-oncall-cell[data-member-id="9"][data-date="2026-03-02"]');
+            expect(fetch).not.toHaveBeenCalled();
+
+            clickCell('td.sos-oncall-cell[data-member-id="9"][data-date="2026-03-01"]');
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+
+            const cells = lastRequest().body.cells;
+            expect(cells.some((cell) => cell.member_id === 9)).toBe(false);
+            expect(document.querySelector('td[data-member-id="9"][data-date="2026-03-01"]').textContent).toBe('');
+        });
+
+        it('shows them in the day sheet only on a day they hold something', async () => {
+            installUnlisted();
+            await boot();
+            const block = document.querySelector('[data-sheet-unlisted]');
+
+            openDay('2026-03-01');
+            expect(block.classList.contains('d-none')).toBe(false);
+
+            openDay('2026-03-02');
+            expect(block.classList.contains('d-none')).toBe(true);
         });
     });
 

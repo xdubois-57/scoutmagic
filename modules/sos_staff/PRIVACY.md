@@ -16,7 +16,7 @@ Les faits structurés — finalité, données, base légale, durée — sont dé
 - Numéro de téléphone de repli (chiffré au repos, utilisé si aucun chef n'est de garde)
 - Identifiants API du fournisseur de téléphonie (clé d'application, secret, consumer key — chiffrés au repos avec AES-256-GCM)
 - Numéro GSM du membre de garde (relu depuis la fiche membre chiffrée au moment du transfert d'appel, jamais copié dans les tables du module)
-- Journal des transferts (date, chef de garde, succès/échec)
+- Journal des transferts (date, chef de garde, succès/échec) et des enregistrements du planning (pour chaque jour modifié, l'identifiant interne des membres de garde avant et après — jamais un nom ni un numéro)
 
 **Transfert vers OVH Télécom** : Les identifiants API sont envoyés à l'API OVH (`https://eu.api.ovh.com`) pour configurer le renvoi d'appel. OVH traite les numéros de téléphone pour le routage. Politique de confidentialité : [OVH Cloud Privacy Policy](https://www.ovhcloud.com/fr/terms-and-conditions/privacy-policy/).
 

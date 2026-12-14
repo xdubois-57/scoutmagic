@@ -9,6 +9,29 @@
 
     {% include '@sos_staff/partials/redirect_status.html.twig' %}
 
+    {# Issue #1520: every change of duty and the hourly check run on the
+       site's scheduler; when it stops, the line stays where it is. #}
+    {% if line_check_stale|default(false) %}
+        <div class="alert alert-danger" role="alert" id="sos-line-check-stale">
+            <i class="bi bi-exclamation-octagon" aria-hidden="true"></i>
+            <strong>Les changements de garde ne sont plus appliqués.</strong>
+            {% if line_last_check_at %}
+                Le dernier contrôle automatique de la redirection date du {{ line_last_check_at|datetime_fr }} :
+            {% else %}
+                Aucun contrôle automatique de la redirection n'a encore eu lieu :
+            {% endif %}
+            les tâches planifiées du site ne tournent plus, et le numéro SOS reste là où il était.
+            Prévenez l'administration du site.
+        </div>
+    {% endif %}
+    <p class="small text-body-secondary mb-4" id="sos-line-last-check">
+        {% if line_last_check_at|default(null) %}
+            Dernier contrôle automatique de la redirection : le {{ line_last_check_at|datetime_fr }}.
+        {% else %}
+            Aucun contrôle automatique de la redirection n'a encore eu lieu.
+        {% endif %}
+    </p>
+
     <h2 class="h5 mb-3">Redirections planifiées</h2>
     {# `data-month` is the month the list is drawn for: this page has no
        month to browse, and sos-admin.js hands it back to the pagination

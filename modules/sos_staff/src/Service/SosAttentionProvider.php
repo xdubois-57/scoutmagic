@@ -10,6 +10,7 @@ namespace Modules\SosStaff\Service;
 
 use Core\Attention\AttentionPoint;
 use Core\Attention\AttentionPointProvider;
+use Core\Service\DateInput;
 
 /**
  * The telephony provider behind the SOS number, not configured or failing
@@ -28,6 +29,14 @@ use Core\Attention\AttentionPointProvider;
  *   as it is true — the line may be right, and nobody has the duty phone the
  *   planning promised. Names the member, never the number.
  *
+ * - **The checks have stopped** (issue #1520): the scheduler has not checked
+ *   the line for hours (LineCheckWatch), so no change of duty is applied
+ *   either. Urgent, judged on the web request that reads this page.
+ *
+ * - **A duty nobody will hold** (issue #1520): the planning gives a day of
+ *   the coming month to somebody no longer in the Staff d'U with a GSM.
+ *   Urgent, named with the date, from what the last check of the line found.
+ *
  * - **A default number that no longer holds**, or **Staff d'U GSMs that
  *   are no phone number** (issue #1125): read from the roster of the year,
  *   so a Desk import or a new scout year is taken into account at once.
@@ -38,9 +47,14 @@ use Core\Attention\AttentionPointProvider;
  */
 class SosAttentionProvider implements AttentionPointProvider
 {
+    /**
+     * $lineCheck: null skips the « checks have stopped » point (a narrow
+     * test, or a caller with no scheduler) — the composition root gives one.
+     */
     public function __construct(
         private ProviderConfigService $providerConfig,
-        private SosSettingsService $settings
+        private SosSettingsService $settings,
+        private ?LineCheckWatch $lineCheck = null
     ) {
     }
 
@@ -73,13 +87,30 @@ class SosAttentionProvider implements AttentionPointProvider
             );
         }
 
+        if ($this->lineCheck !== null && $this->lineCheck->isStale()) {
+            $lastCheck = $this->lineCheck->lastCheckAt();
+            $points[] = new AttentionPoint(
+                title: "Le numéro SOS n'est plus contrôlé automatiquement",
+                why: ($lastCheck !== null
+                        ? 'Le dernier contrôle automatique de la redirection date du '
+                            . $lastCheck->format('d/m/Y à H:i') . ' : '
+                        : "Aucun contrôle automatique de la redirection n'a encore eu lieu : ")
+                    . "les tâches planifiées du site ne tournent plus, et les changements de garde ne sont plus "
+                    . "appliqués. Le numéro SOS reste là où il était. Prévenez l'administration du site (tâche "
+                    . 'planifiée du serveur).',
+                actionLabel: "Voir le téléphone d'urgence",
+                actionUrl: '/admin/sos',
+                severity: AttentionPoint::SEVERITY_URGENT
+            );
+        }
+
         $failedAt = $this->settings->lastRedirectFailureAt();
         if ($failedAt !== null) {
             $points[] = new AttentionPoint(
                 title: 'Le dernier changement de redirection du numéro SOS a échoué',
                 why: 'Le ' . $failedAt->format('d/m/Y à H:i') . ", le site n'a pas pu rediriger le numéro vers la "
                     . "personne de garde, et aucun changement n'a réussi depuis : les appels arrivent peut-être "
-                    . "encore chez la précédente. Le journal du module donne l'erreur de l'opérateur.",
+                    . "encore chez la précédente. Le journal du module donne la cause.",
                 actionLabel: "Voir le téléphone d'urgence",
                 actionUrl: '/admin/sos',
                 severity: AttentionPoint::SEVERITY_URGENT
@@ -89,6 +120,23 @@ class SosAttentionProvider implements AttentionPointProvider
         $unreachable = $this->unreachableOnDutyPoint($scoutYearId);
         if ($unreachable !== null) {
             $points[] = $unreachable;
+        }
+
+        if ($this->settings->invalidStoredTransitionHour() !== null) {
+            $points[] = new AttentionPoint(
+                title: "L'heure de changement de garde enregistrée n'est pas une heure",
+                why: "Le réglage n'est pas au format HH:MM (par exemple 10:00) : les gardes changent à "
+                    . SosSettingsService::DEFAULT_TRANSITION_HOUR . ' en attendant. Enregistrez l\'heure voulue '
+                    . 'dans les réglages du téléphone d\'urgence.',
+                actionLabel: 'Régler l\'heure',
+                actionUrl: '/admin/sos/reglages',
+                severity: AttentionPoint::SEVERITY_ATTENTION
+            );
+        }
+
+        $uncovered = $this->uncoveredDutiesPoint($scoutYearId);
+        if ($uncovered !== null) {
+            $points[] = $uncovered;
         }
 
         $stale = $this->staleDefaultNumberPoint($scoutYearId);
@@ -140,6 +188,43 @@ class SosAttentionProvider implements AttentionPointProvider
                 . 'son précédent destinataire à défaut). Corrigez le GSM dans Desk, puis réimportez.',
             actionLabel: "Voir le téléphone d'urgence",
             actionUrl: '/admin/sos',
+            severity: AttentionPoint::SEVERITY_URGENT
+        );
+    }
+
+    /**
+     * Duties of the coming days given to somebody who is no longer in the
+     * Staff d'U of the year with a GSM (issue #1520): the planning still
+     * shows them, the line will go to the default number. Read from what
+     * the last check of the line found (SosSettingsService::
+     * uncoveredDuties()), and urgent: nobody has the duty phone the
+     * planning promised.
+     */
+    private function uncoveredDutiesPoint(int $scoutYearId): ?AttentionPoint
+    {
+        $duties = $this->settings->uncoveredDuties();
+        if ($duties === []) {
+            return null;
+        }
+
+        $labels = [];
+        $lines = [];
+        foreach ($duties as $duty) {
+            $labels[$duty['member_id']] ??= $this->settings->labelForMember($duty['member_id'], $scoutYearId)
+                ?? "un membre qui n'est plus inscrit cette année";
+            $lines[] = (DateInput::iso($duty['date'])?->format('d/m/Y') ?? $duty['date'])
+                . ' : ' . $labels[$duty['member_id']];
+        }
+
+        return new AttentionPoint(
+            title: count($duties) === 1
+                ? "Une garde SOS n'est pas assurée"
+                : count($duties) . ' gardes SOS ne sont pas assurées',
+            why: 'Le planning confie ces gardes à une personne qui ne fait plus partie du Staff d\'U avec un GSM '
+                . 'dans Desk (' . implode(' ; ', $lines) . ') : ces jours-là, le numéro SOS est redirigé vers le '
+                . "numéro par défaut. Confiez la garde à quelqu'un d'autre, ou corrigez Desk puis réimportez.",
+            actionLabel: 'Voir le planning',
+            actionUrl: '/admin/sos/planning?month=' . substr($duties[0]['date'], 0, 7),
             severity: AttentionPoint::SEVERITY_URGENT
         );
     }

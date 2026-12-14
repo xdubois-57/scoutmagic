@@ -88,12 +88,16 @@
     var cellStates = data.states || {};
     /** The month as the server last recorded it — what a refused save restores. */
     var savedStates = copyStates(cellStates);
-    /** Which save is the latest: an older answer must not undo a newer tap. */
-    var saveSequence = 0;
-    /** The newest save the server has confirmed — the one savedStates holds. */
-    var savedSequence = 0;
-    /** The newest save whose own answer has come back, accepted or not. */
-    var settledSequence = 0;
+    /**
+     * The version of the month savedStates holds (issue #1520). Every save
+     * sends it, and the server refuses one prepared from a month somebody
+     * else has changed since.
+     */
+    var monthVersion = typeof data.version === 'string' ? data.version : '';
+    /** A save is on its way: the next one waits for its answer. */
+    var saving = false;
+    /** The month changed while a save was on its way: it goes again after. */
+    var savePending = false;
     var currentYear = data.year;
     var currentMonth = data.month;
     // The planning's island carries the month it shows; the dashboard has no
@@ -102,6 +106,14 @@
     /** Roster order — decides who "wins" a day several people are marked on. */
     /** @type {number[]} */
     var orderedMemberIds = data.orderedMemberIds || [];
+    /**
+     * Members with a duty this month who are no longer in the list (issue
+     * #1520): their marks are kept and posted back, never followed by the
+     * line, and can only be removed.
+     *
+     * @type {number[]}
+     */
+    var unlistedMemberIds = data.unlistedMemberIds || [];
 
     /**
      * The business verdict of one envelope. HTTP `ok` is deliberately not
@@ -351,56 +363,71 @@
      * The line under the grid only says a save is under way; its outcome
      * is a toast, like every other save of the site (design.md §7.13,
      * issue #739).
+     *
+     * One save at a time (issue #1520). Each carries the version of the
+     * month it replaces, and only the answer brings the next version: two
+     * saves on their way together would carry the same one, and the second
+     * would be refused as if another tab had written. Taps made while a save
+     * is on its way are sent together, once it has been answered. A refusal
+     * puts the month back as the server last confirmed it — the taps made
+     * since included, since they were never recorded.
      */
     async function saveOnCall() {
+        if (saving) {
+            savePending = true;
+            return;
+        }
+        saving = true;
+        showSaveStatus('Enregistrement…');
+        try {
+            do {
+                savePending = false;
+                var sent = copyStates(cellStates);
+                var res = await postMonth(sent);
+                if (!succeeded(res)) {
+                    savePending = false;
+                    showSaveStatus('');
+                    restoreSavedStates();
+                    toastFailure(res);
+                    return;
+                }
+                savedStates = sent;
+                if (typeof res.data.version === 'string') {
+                    monthVersion = res.data.version;
+                }
+                if (!savePending) {
+                    showSaveStatus('');
+                    toastSaved('Enregistré.', res);
+                }
+            } while (savePending);
+        } finally {
+            saving = false;
+        }
+    }
+
+    /**
+     * @param {Object.<string, Object.<string, string>>} states
+     * @returns {Promise<{ok: boolean, status: number, data: any}>}
+     */
+    function postMonth(states) {
         /** @type {Array<{member_id: number, date: string, state: string}>} */
         var cells = [];
-        Object.keys(cellStates).forEach(function (date) {
-            Object.keys(cellStates[date]).forEach(function (memberId) {
+        Object.keys(states).forEach(function (date) {
+            Object.keys(states[date]).forEach(function (memberId) {
                 cells.push({
                     member_id: Number.parseInt(memberId, 10),
                     date: date,
-                    state: cellStates[date][memberId]
+                    state: states[date][memberId]
                 });
             });
         });
 
-        showSaveStatus('Enregistrement…');
-        var sent = copyStates(cellStates);
-        var sequence = ++saveSequence;
-
-        var res = await api.postJson('/admin/sos/oncall', {
+        return api.postJson('/admin/sos/oncall', {
             year: currentYear,
             month: currentMonth,
+            version: monthVersion,
             cells: cells
         });
-        if (succeeded(res) && sequence > savedSequence) {
-            // Even an answer overtaken by a newer tap is what the server
-            // held at that point: the newer save, if refused, goes back here.
-            // But never behind a NEWER confirmed save that answered first —
-            // that would put back a month older than the server's.
-            savedStates = sent;
-            savedSequence = sequence;
-            // The newest save already answered with a refusal and put the
-            // grid back — on what was confirmed THEN. This older answer is
-            // confirmed now: show it, or the screen lags the server.
-            if (sequence !== saveSequence && settledSequence === saveSequence) {
-                restoreSavedStates();
-                window.ScoutMagicToast.show('Enregistré.', { variant: 'success' });
-            }
-        }
-        if (sequence !== saveSequence) {
-            return;
-        }
-        settledSequence = sequence;
-
-        showSaveStatus('');
-        if (succeeded(res)) {
-            toastSaved('Enregistré.', res);
-            return;
-        }
-        restoreSavedStates();
-        toastFailure(res);
     }
 
     /**
@@ -464,6 +491,26 @@
     }
 
     /**
+     * The first member no longer in the list who is marked on call on a
+     * day nobody of the list holds (issue #1520) — the day is « non
+     * assurée ». Null otherwise.
+     *
+     * @param {string} date
+     * @returns {number|null}
+     */
+    function uncoveredMemberForDate(date) {
+        if (targetForDate(date) !== null) {
+            return null;
+        }
+        for (const memberId of unlistedMemberIds) {
+            if (stateOf(date, String(memberId)) === 'oncall') {
+                return memberId;
+            }
+        }
+        return null;
+    }
+
+    /**
      * How many people are marked on call on $date — one is the normal case,
      * more than one is what the row flags, since the extra marks change
      * nothing.
@@ -511,20 +558,31 @@
 
         var target = targetForDate(date);
         var name = target === null ? null : memberNameFor(target);
+        var uncovered = uncoveredMemberForDate(date);
+        var uncoveredName = uncovered === null ? null : memberNameFor(uncovered);
         var label = /** @type {HTMLElement|null} */ (row.querySelector('[data-day-target]'));
         if (label) {
-            label.textContent = name === null ? (dayList.dataset.defaultTarget || '') : name;
+            if (name !== null) {
+                label.textContent = name;
+            } else if (uncoveredName !== null) {
+                label.textContent = 'Garde non assurée — ' + uncoveredName;
+            } else {
+                label.textContent = dayList.dataset.defaultTarget || '';
+            }
             label.classList.toggle('text-body-secondary', name === null);
         }
 
         // The dot says the same as the words (issue #750): green, someone
-        // is on call; grey, the default number; red, nobody at all.
+        // is on call; amber, a duty nobody will hold (issue #1520); grey,
+        // the default number; red, nobody at all.
         var dot = /** @type {HTMLElement|null} */ (row.querySelector('[data-day-dot]'));
         if (dot) {
             var hasDefault = dayList.dataset.defaultHasMember === '1';
+            var isUncovered = name === null && uncoveredName !== null;
             dot.classList.toggle('text-success', name !== null);
-            dot.classList.toggle('text-body-secondary', name === null && hasDefault);
-            dot.classList.toggle('text-danger', name === null && !hasDefault);
+            dot.classList.toggle('text-warning', isUncovered);
+            dot.classList.toggle('text-body-secondary', name === null && !isUncovered && hasDefault);
+            dot.classList.toggle('text-danger', name === null && !isUncovered && !hasDefault);
         }
 
         var flag = /** @type {HTMLElement|null} */ (row.querySelector('[data-day-multiple]'));
@@ -554,7 +612,8 @@
      * Records one member/day state, repaints every rendering of it, keeps
      * the day row honest, and saves the month. The endpoint replaces the
      * whole month on every call (module spec §2.6) — there is no per-cell
-     * delta, and this is deliberately not batched.
+     * delta. Each tap saves at once; only taps made while a save is on its
+     * way go together, after it (saveOnCall(), issue #1520).
      *
      * @param {string} date
      * @param {string} memberId
@@ -582,6 +641,14 @@
             var date = cell.dataset.date || '';
             var memberId = cell.dataset.memberId || '';
             if (!date || !memberId) {
+                return;
+            }
+            // A member no longer in the list (issue #1520): a duty of theirs
+            // can be removed, never given.
+            if (cell.dataset.unlisted !== undefined) {
+                if (stateOf(date, memberId) !== null) {
+                    applyState(date, memberId, null);
+                }
                 return;
             }
             applyState(date, memberId, cycle(stateOf(date, memberId)));
@@ -653,8 +720,14 @@
             /** @type {HTMLElement} */ (node).dataset.date = date;
         });
         sheet.querySelectorAll('[data-sheet-member-id]').forEach(function (node) {
-            var memberId = /** @type {HTMLElement} */ (node).dataset.sheetMemberId || '';
+            var block = /** @type {HTMLElement} */ (node);
+            var memberId = block.dataset.sheetMemberId || '';
             repaintCells(date, memberId, stateOf(date, memberId));
+            // Somebody no longer in the list appears only on a day they
+            // still hold something (issue #1520).
+            if (block.dataset.sheetUnlisted !== undefined) {
+                block.classList.toggle('d-none', stateOf(date, memberId) === null);
+            }
         });
 
         // Guarded because Bootstrap's bundle is a separate <script>: with it

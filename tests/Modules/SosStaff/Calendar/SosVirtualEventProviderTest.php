@@ -27,7 +27,8 @@ class SosVirtualEventProviderTest extends TestCase
 
     private function provider(
         ?int $defaultCalendarId = self::DEFAULT_CALENDAR_ID,
-        array $profilesByMemberId = []
+        array $profilesByMemberId = [],
+        ?\Closure $listedMemberIds = null
     ): SosVirtualEventProvider {
         $onCallRepository = $this->createStub(OnCallRepository::class);
         $onCallRepository->method('findForRange')->willReturnCallback(
@@ -45,7 +46,7 @@ class SosVirtualEventProviderTest extends TestCase
         $directory = $this->createStub(CalendarDirectoryInterface::class);
         $directory->method('defaultCalendarId')->willReturn($defaultCalendarId);
 
-        return new SosVirtualEventProvider($onCallRepository, $memberService, $directory);
+        return new SosVirtualEventProvider($onCallRepository, $memberService, $directory, $listedMemberIds);
     }
 
     private function oncall(int $memberId, string ...$dates): void
@@ -100,6 +101,63 @@ class SosVirtualEventProviderTest extends TestCase
             new \DateTimeImmutable($to),
             $viewer ?? $this->viewer()
         );
+    }
+
+    /**
+     * Issue #1520: a duty of somebody the line can no longer follow — out of
+     * the Staff d'U of the year, or without a GSM — is published as not
+     * covered; the others as before. The list is asked for the viewer's year.
+     */
+    public function testADutyOfSomebodyOutsideTheListIsPublishedAsNotCovered(): void
+    {
+        $this->oncall(42, '2026-09-04');
+        $this->oncall(43, '2026-09-10');
+        $askedYears = [];
+        $provider = $this->provider(
+            profilesByMemberId: [42 => $this->profile(42, 'Akela'), 43 => $this->profile(43, 'Baloo')],
+            listedMemberIds: static function (int $scoutYearId) use (&$askedYears): array {
+                $askedYears[] = $scoutYearId;
+                return [42];
+            }
+        );
+
+        $titles = array_map(
+            static fn(VirtualEvent $event): string => $event->title,
+            $this->collect($provider, '2026-09-01', '2026-09-30')
+        );
+
+        $this->assertContains("SOS Staff d'U : Akela (Jean Dupont)", $titles);
+        $this->assertContains("SOS Staff d'U — garde non assurée : Baloo (Jean Dupont)", $titles);
+        $this->assertSame([self::SCOUT_YEAR_ID], $askedYears);
+    }
+
+    /**
+     * A day a listed member also holds is covered — the line follows them —
+     * so the streak of the member no longer in the list is cut there and
+     * only the days nobody of the list holds say « non assurée ».
+     */
+    public function testOnlyTheDaysNobodyOfTheListHoldsArePublishedAsNotCovered(): void
+    {
+        $this->oncall(42, '2026-09-06');
+        $this->oncall(43, '2026-09-05', '2026-09-06', '2026-09-07');
+        $provider = $this->provider(
+            profilesByMemberId: [42 => $this->profile(42, 'Akela'), 43 => $this->profile(43, 'Baloo')],
+            listedMemberIds: static fn(int $scoutYearId): array => [42]
+        );
+
+        $events = [];
+        foreach ($this->collect($provider, '2026-09-01', '2026-09-30') as $event) {
+            if (str_contains($event->title, 'Baloo')) {
+                $events[] = [$event->startDate, $event->endDate, $event->title];
+            }
+        }
+
+        $uncovered = "SOS Staff d'U — garde non assurée : Baloo (Jean Dupont)";
+        $this->assertSame([
+            ['2026-09-05', '2026-09-05', $uncovered],
+            ['2026-09-06', '2026-09-06', "SOS Staff d'U : Baloo (Jean Dupont)"],
+            ['2026-09-07', '2026-09-07', $uncovered],
+        ], $events);
     }
 
     public function testConsecutiveOncallDaysMergeIntoOneStreakEvent(): void

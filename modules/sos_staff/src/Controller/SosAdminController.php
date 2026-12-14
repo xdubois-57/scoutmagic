@@ -25,6 +25,7 @@ use Core\Service\IntegerInput;
 use Modules\Calendar\Api\CalendarEventLookupInterface;
 use Modules\SosStaff\Api\ProviderException;
 use Modules\SosStaff\Repository\OnCallAssignment;
+use Modules\SosStaff\Service\LineCheckWatch;
 use Modules\SosStaff\Service\OnCallService;
 use Modules\SosStaff\Service\PhoneNumber;
 use Modules\SosStaff\Service\ProviderConfigService;
@@ -32,6 +33,7 @@ use Modules\SosStaff\Service\RedirectReconciler;
 use Modules\SosStaff\Service\RedirectService;
 use Modules\SosStaff\Service\SosException;
 use Modules\SosStaff\Service\SosSettingsService;
+use Modules\SosStaff\Service\StalePlanningException;
 use Modules\SosStaff\Task\ReconcileRedirectHandler;
 use Twig\Environment;
 
@@ -52,6 +54,7 @@ class SosAdminController extends AbstractController
     private const PAGE_PLANNING = '/admin/sos/planning';
     private const PAGE_SETTINGS = '/admin/sos/reglages';
     private const SIMULATION_MESSAGE = "Opérateur simulé : la vraie ligne n'est pas pilotée.";
+    private const UNLISTED_MEMBER_FALLBACK_LABEL = "Membre qui n'est plus inscrit cette année";
 
     /** @param (\Closure(): \DateTimeImmutable)|null $clock */
     public function __construct(
@@ -70,6 +73,7 @@ class SosAdminController extends AbstractController
     }
 
     private ?RedirectReconciler $reconciler = null;
+    private ?LineCheckWatch $lineCheckWatch = null;
 
     /**
      * Tableau de bord — where the calls go RIGHT NOW (as read from the
@@ -108,6 +112,11 @@ class SosAdminController extends AbstractController
             'planned_transitions' => $transitions['entries'],
             'planned_transitions_page' => $transitions['page'],
             'planned_transitions_total_pages' => $transitions['total_pages'],
+            // Issue #1520: when the scheduler last checked the line, and
+            // whether that is too long ago — every change of duty runs on
+            // the same scheduler.
+            'line_last_check_at' => $this->lineCheckWatch()->lastCheckAt(),
+            'line_check_stale' => $this->lineCheckWatch()->isStale(),
         ];
 
         return $this->render(
@@ -145,6 +154,31 @@ class SosAdminController extends AbstractController
 
         $sectionActivity = $this->buildSectionActivity($year, $month, $role);
         $defaultMemberId = $this->settingsService->resolveDefaultNumberMemberId($effectiveYear->id);
+        // Issue #1520: members with a duty this month who are no longer in
+        // the list — shown apart, their duties marked « non assurée », and
+        // removable; never silently dropped by the next save.
+        $unlistedMembers = array_map(
+            fn(int $memberId): array => [
+                'member_id' => $memberId,
+                'label' => $this->settingsService->labelForMember($memberId, $effectiveYear->id)
+                    ?? self::UNLISTED_MEMBER_FALLBACK_LABEL,
+            ],
+            $this->onCallService->unlistedMemberIdsForMonth($year, $month, $orderedStaffMemberIds)
+        );
+        // The warning names only those who hold a duty nobody of the list
+        // covers: a member with « indisponible » days alone has a column, to
+        // empty it, but nothing to hand over.
+        $firstOfMonth = sprintf('%04d-%02d-01', $year, $month);
+        $uncoveredDuties = $this->onCallService->uncoveredDuties(
+            $firstOfMonth,
+            DateInput::requireFromStorage($firstOfMonth, 'planning month')->format('Y-m-t'),
+            $orderedStaffMemberIds
+        );
+        $uncoveredMemberIds = array_flip(array_column($uncoveredDuties, 'member_id'));
+        $uncoveredMembers = array_values(array_filter(
+            $unlistedMembers,
+            static fn(array $member): bool => isset($uncoveredMemberIds[$member['member_id']])
+        ));
 
         $today = $now->format('Y-m-d');
 
@@ -167,6 +201,7 @@ class SosAdminController extends AbstractController
             'next_month_param' => sprintf('%04d-%02d', $nextYear, $nextMonth),
             'days' => $grid['days'],
             'states' => $grid['states'],
+            'month_version' => $grid['version'],
             'section_activity' => $sectionActivity,
             // The phone layout only (the desktop .sos-grid still renders
             // `days` whole, and is not concerned by any of this).
@@ -175,9 +210,12 @@ class SosAdminController extends AbstractController
                 $sectionActivity,
                 $this->onCallService->resolveTargetsForMonth($year, $month, $orderedStaffMemberIds),
                 $staffOptions,
-                $today
+                $today,
+                $unlistedMembers
             ),
             'ordered_staff_member_ids' => array_map('intval', $orderedStaffMemberIds),
+            'unlisted_members' => $unlistedMembers,
+            'uncovered_members' => $uncoveredMembers,
         ]);
     }
 
@@ -509,12 +547,14 @@ class SosAdminController extends AbstractController
      * @param array<int, array{
      *   section_id: int, label: string, color: ?string, events_by_day: array<string, string[]>
      * }> $sectionActivity
-     * @param array<string, array{member_id: ?int, oncall_count: int}> $targets
+     * @param array<string, array{member_id: ?int, oncall_count: int, uncovered_member_ids: int[]}> $targets
      * @param array<int, array{member_id: int, label: string, mobile: string}> $staffOptions
+     * @param array<int, array{member_id: int, label: string}> $unlistedMembers
      * @return array<int, array{
      *   date: string, day_number: int, day_name: string, date_label: string,
      *   is_today: bool, is_weekend: bool, activity: string[],
-     *   target_member_id: ?int, target_label: ?string, oncall_count: int
+     *   target_member_id: ?int, target_label: ?string, oncall_count: int,
+     *   uncovered_label: ?string
      * }>
      */
     private function buildMobileDays(
@@ -522,7 +562,8 @@ class SosAdminController extends AbstractController
         array $sectionActivity,
         array $targets,
         array $staffOptions,
-        string $today
+        string $today,
+        array $unlistedMembers = []
     ): array {
         $rows = [];
         foreach ($grid['days'] as $day) {
@@ -535,7 +576,9 @@ class SosAdminController extends AbstractController
                 }
             }
 
-            $target = $targets[$day['date']] ?? ['member_id' => null, 'oncall_count' => 0];
+            $target = $targets[$day['date']]
+                ?? ['member_id' => null, 'oncall_count' => 0, 'uncovered_member_ids' => []];
+            $uncoveredIds = $target['uncovered_member_ids'];
 
             $rows[] = [
                 'date' => $day['date'],
@@ -548,6 +591,13 @@ class SosAdminController extends AbstractController
                 'target_member_id' => $target['member_id'],
                 'target_label' => $this->labelFromOptions($staffOptions, $target['member_id']),
                 'oncall_count' => $target['oncall_count'],
+                // « Garde non assurée — X » (issue #1520): the first member
+                // marked whom the line cannot follow, on a day nobody of the
+                // list holds.
+                'uncovered_label' => $uncoveredIds === []
+                    ? null
+                    : ($this->labelFromOptions($unlistedMembers, $uncoveredIds[0])
+                        ?? self::UNLISTED_MEMBER_FALLBACK_LABEL),
             ];
         }
 
@@ -563,7 +613,7 @@ class SosAdminController extends AbstractController
     }
 
     /**
-     * @param array<int, array{member_id: int, label: string, mobile: string}> $staffOptions
+     * @param array<int, array{member_id: int, label: string, mobile?: string}> $staffOptions
      */
     private function labelFromOptions(array $staffOptions, ?int $memberId): ?string
     {
@@ -758,6 +808,14 @@ class SosAdminController extends AbstractController
 
         $staffOptions = $this->settingsService->getStaffOptions($effectiveYear->id);
         $orderedStaffMemberIds = array_column($staffOptions, 'member_id');
+        $listedMemberIds = array_map('intval', $orderedStaffMemberIds);
+        // A member who left the list but still has a duty this month (issue
+        // #1520) is shown on the page apart, and the grid posts their cells
+        // back like any other: dropping them here is what used to delete
+        // their duties without a word at the next save. Only a day already
+        // recorded for them is kept — a duty can be taken from them, never
+        // given: the list stays the only way in.
+        $recordedStates = $this->onCallService->getMonthGrid($year, $month)['states'];
 
         // Every field of a cell is checked against something this request
         // already knows, not merely cast:
@@ -789,7 +847,7 @@ class SosAdminController extends AbstractController
             }
 
             $memberId = IntegerInput::unsigned($cell['member_id']);
-            if ($memberId === null || !in_array($memberId, array_map('intval', $orderedStaffMemberIds), true)) {
+            if ($memberId === null) {
                 continue;
             }
 
@@ -798,18 +856,40 @@ class SosAdminController extends AbstractController
                 continue;
             }
 
+            // Kept only exactly as recorded: an « indisponible » turned
+            // into « de garde » would be a duty given all the same.
+            if (!in_array($memberId, $listedMemberIds, true)
+                && ($recordedStates[$date][$memberId] ?? null) !== (string) $cell['state']
+            ) {
+                continue;
+            }
+
             $validCells[] = ['member_id' => $memberId, 'date' => $date, 'state' => (string) $cell['state']];
         }
 
-        $result = $this->onCallService->saveMonth(
-            $year,
-            $month,
-            $validCells,
-            $orderedStaffMemberIds,
-            $effectiveYear->id
-        );
+        // The month the page was drawn from (issue #1520). A page that
+        // sends none is one older than this check — stale by definition.
+        $version = is_string($data['version'] ?? null) ? $data['version'] : '';
+        try {
+            $result = $this->onCallService->saveMonth(
+                $year,
+                $month,
+                $validCells,
+                $orderedStaffMemberIds,
+                $effectiveYear->id,
+                $version
+            );
+        } catch (StalePlanningException $e) {
+            // Nothing was written, so the line is not touched either.
+            return $this->json(['success' => false, 'stale' => true, 'error' => $e->getMessage()], 409);
+        }
 
-        $this->onCallService->cleanupOlderThanOneYear();
+        // A month that reaches back more than a year loses its oldest days
+        // right here, so the version answered is the one of what remains —
+        // the saved one would refuse the page's next save (issue #1520).
+        $savedVersion = $this->onCallService->cleanupOlderThanOneYear() > 0
+            ? $this->onCallService->monthVersion($year, $month)
+            : $result['version'];
 
         // Whatever the save changed, the line is put where the planning now
         // says it should be at this moment — read from the operator first
@@ -824,12 +904,17 @@ class SosAdminController extends AbstractController
             'oncall_saved',
             'info',
             'Planning de garde SOS mis à jour',
-            ['year' => $year, 'month' => $month],
+            [
+                'year' => $year,
+                'month' => $month,
+                'changes' => self::dutyChanges($result['previous'], $validCells),
+            ],
             AuthSession::getUserAccountId()
         );
 
         return $this->json([
             'success' => true,
+            'version' => $savedVersion,
             'transitions' => count($result['transitions']),
             'message' => $this->destinationMessage($reconciled, $effectiveYear->id),
             'line_ok' => in_array(
@@ -838,6 +923,54 @@ class SosAdminController extends AbstractController
                 true
             ),
         ]);
+    }
+
+    /**
+     * Who was on call before and after a save, for each day that changed
+     * (issue #1520): member ids only — never a name or a number — so the
+     * journal can tell whose duty a save took away.
+     *
+     * @param OnCallAssignment[] $before
+     * @param array<int, array{member_id: int, date: string, state: string}> $after
+     * @return list<array{date: string, before: list<int>, after: list<int>}>
+     */
+    private static function dutyChanges(array $before, array $after): array
+    {
+        $onCall = static function (iterable $rows): array {
+            $byDate = [];
+            foreach ($rows as $row) {
+                if ($row['state'] === OnCallAssignment::STATE_ONCALL) {
+                    $byDate[$row['date']][] = $row['member_id'];
+                }
+            }
+            foreach ($byDate as &$memberIds) {
+                sort($memberIds);
+            }
+
+            return $byDate;
+        };
+        $was = $onCall(array_map(
+            static fn(OnCallAssignment $a): array => [
+                'date' => $a->date,
+                'member_id' => $a->memberId,
+                'state' => $a->state,
+            ],
+            $before
+        ));
+        $is = $onCall($after);
+
+        $dates = array_unique(array_merge(array_keys($was), array_keys($is)));
+        sort($dates);
+        $changes = [];
+        foreach ($dates as $date) {
+            $from = $was[$date] ?? [];
+            $to = $is[$date] ?? [];
+            if ($from !== $to) {
+                $changes[] = ['date' => (string) $date, 'before' => $from, 'after' => $to];
+            }
+        }
+
+        return $changes;
     }
 
     /**
@@ -1182,6 +1315,15 @@ class SosAdminController extends AbstractController
         }
 
         return $reconciled;
+    }
+
+    private function lineCheckWatch(): LineCheckWatch
+    {
+        return $this->lineCheckWatch ??= new LineCheckWatch(
+            $this->settingsService,
+            $this->schedulerService,
+            $this->clock
+        );
     }
 
     private function reconciler(): RedirectReconciler

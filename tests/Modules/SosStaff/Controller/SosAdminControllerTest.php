@@ -214,8 +214,26 @@ class SosAdminControllerTest extends TestCase
      */
     private function jsonRequest(array $data, string $path = '/admin/sos/x'): Request
     {
+        // A planning save carries the version of the month it replaces
+        // (issue #1520). Saves written as « the page as just loaded » get
+        // the month's current one; the tests of a stale page pass their own.
+        if (array_key_exists('cells', $data) && !array_key_exists('version', $data)
+            && is_int($data['month'] ?? null) && $data['month'] >= 1 && $data['month'] <= 12
+            && is_int($data['year'] ?? null) && $data['year'] >= 1 && $data['year'] <= 9999
+        ) {
+            $data['version'] = $this->monthVersion($data['year'], $data['month']);
+        }
         $request = new RequestWithInput('POST', $path, [], [], [], [], json_encode($data));
         return $request;
+    }
+
+    private function monthVersion(int $year, int $month): string
+    {
+        $first = sprintf('%04d-%02d-01', $year, $month);
+
+        return OnCallService::versionOf(
+            $this->onCallRepository->findForRange($first, (new \DateTimeImmutable($first))->format('Y-m-t'))
+        );
     }
 
     private function stubbedNumber(?int $memberId, int $scoutYearId): ?string
@@ -387,6 +405,31 @@ class SosAdminControllerTest extends TestCase
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertStringContainsString("Gérer le téléphone d&#039;urgence", $response->getBody());
+    }
+
+    /**
+     * Issue #1520: the dashboard says when the scheduler last checked the
+     * line, and says loudly when it stopped.
+     */
+    public function testTheDashboardShowsTheLastCheckAndWhenItStopped(): void
+    {
+        $this->settingService->register('redirect_last_check_at', '', 'text', 'Contrôle', 'desc', 'sos_staff');
+        $this->now = new \DateTimeImmutable('2026-12-14 12:00:00');
+
+        $never = $this->controller->index(new Request('GET', '/admin/sos', [], [], [], []), [])->getBody();
+        self::assertStringContainsString("Aucun contrôle automatique de la redirection n'a encore eu lieu.", $never);
+        self::assertStringNotContainsString('sos-line-check-stale', $never, 'no hourly run is overdue');
+
+        $this->settingService->setInternal('redirect_last_check_at', '2026-12-14 11:15:00', 'sos_staff');
+        $fresh = $this->controller->index(new Request('GET', '/admin/sos', [], [], [], []), [])->getBody();
+        self::assertStringContainsString('Dernier contrôle automatique de la redirection : le 14/12/2026 à 11:15.', $fresh);
+        self::assertStringNotContainsString('sos-line-check-stale', $fresh);
+
+        $this->settingService->setInternal('redirect_last_check_at', '2026-12-14 07:00:00', 'sos_staff');
+        $stale = $this->controller->index(new Request('GET', '/admin/sos', [], [], [], []), [])->getBody();
+        self::assertStringContainsString('id="sos-line-check-stale"', $stale);
+        self::assertStringContainsString('Les changements de garde ne sont plus appliqués.', $stale);
+        self::assertStringContainsString('date du 14/12/2026 à 07:00', $stale);
     }
 
     public function testWithoutAProviderEachSubPageIsOneWarningAndNothingElse(): void
@@ -775,6 +818,137 @@ class SosAdminControllerTest extends TestCase
         $this->assertSame($baloo, $kept[0]->memberId);
     }
 
+    /**
+     * Issue #1520: a member who left the list — here, Desk has no GSM for
+     * them any more — keeps the duty already recorded when the month is
+     * saved again; it used to be dropped from the posted cells and deleted
+     * without a word. A day never recorded for them is not given them.
+     */
+    public function testSavingTheMonthKeepsTheRecordedDutyOfAMemberWhoLeftTheList(): void
+    {
+        $this->now = new \DateTimeImmutable('2026-06-15 08:00:00');
+        $akela = $this->createStaffduMember('Akela', '+32470000001');
+        $baloo = $this->createStaffduMember('Baloo', '');
+        $this->onCallRepository->replaceRange('2026-07-01', '2026-07-31', [
+            new OnCallAssignment($baloo, '2026-07-06', OnCallAssignment::STATE_ONCALL),
+        ]);
+
+        $response = $this->saveJuly([
+            ['member_id' => $akela, 'date' => '2026-07-05', 'state' => OnCallAssignment::STATE_ONCALL],
+            ['member_id' => $baloo, 'date' => '2026-07-06', 'state' => OnCallAssignment::STATE_ONCALL],
+            ['member_id' => $baloo, 'date' => '2026-07-07', 'state' => OnCallAssignment::STATE_ONCALL],
+        ]);
+
+        $this->assertTrue(json_decode($response->getBody(), true)['success']);
+        $kept = $this->onCallRepository->findForDate('2026-07-06');
+        $this->assertCount(1, $kept);
+        $this->assertSame($baloo, $kept[0]->memberId);
+        $this->assertSame([], $this->onCallRepository->findForDate('2026-07-07'), 'never given a new duty');
+    }
+
+    /**
+     * A day recorded « indisponible » for them is no way in either: posted
+     * back as « de garde », the cell is dropped, not turned into a duty.
+     */
+    public function testAnUnavailableDayOfAMemberWhoLeftTheListIsNotTurnedIntoADuty(): void
+    {
+        $this->now = new \DateTimeImmutable('2026-06-15 08:00:00');
+        $this->createStaffduMember('Akela', '+32470000001');
+        $baloo = $this->createStaffduMember('Baloo', '');
+        $this->onCallRepository->replaceRange('2026-07-01', '2026-07-31', [
+            new OnCallAssignment($baloo, '2026-07-06', OnCallAssignment::STATE_UNAVAILABLE),
+            new OnCallAssignment($baloo, '2026-07-07', OnCallAssignment::STATE_UNAVAILABLE),
+        ]);
+
+        $this->saveJuly([
+            ['member_id' => $baloo, 'date' => '2026-07-06', 'state' => OnCallAssignment::STATE_ONCALL],
+            ['member_id' => $baloo, 'date' => '2026-07-07', 'state' => OnCallAssignment::STATE_UNAVAILABLE],
+        ]);
+
+        $this->assertSame([], $this->onCallRepository->findForDate('2026-07-06'), 'never given a duty');
+        $kept = $this->onCallRepository->findForDate('2026-07-07');
+        $this->assertCount(1, $kept);
+        $this->assertSame(OnCallAssignment::STATE_UNAVAILABLE, $kept[0]->state);
+    }
+
+    /** …and the duty is removed when the page no longer posts it — the chief's explicit choice. */
+    public function testTheDutyOfAMemberWhoLeftTheListCanBeRemoved(): void
+    {
+        $this->now = new \DateTimeImmutable('2026-06-15 08:00:00');
+        $akela = $this->createStaffduMember('Akela', '+32470000001');
+        $baloo = $this->createStaffduMember('Baloo', '');
+        $this->onCallRepository->replaceRange('2026-07-01', '2026-07-31', [
+            new OnCallAssignment($baloo, '2026-07-06', OnCallAssignment::STATE_ONCALL),
+        ]);
+
+        $this->saveJuly([
+            ['member_id' => $akela, 'date' => '2026-07-05', 'state' => OnCallAssignment::STATE_ONCALL],
+        ]);
+
+        $this->assertSame([], $this->onCallRepository->findForDate('2026-07-06'));
+    }
+
+    /**
+     * The planning shows the duty as not covered: a warning naming the
+     * member, a « hors liste » column whose cells can only be emptied, the
+     * day row says « Garde non assurée », and the island lists them — by id.
+     */
+    public function testThePlanningShowsTheDutyOfAMemberWhoLeftTheListAsNotCovered(): void
+    {
+        $this->now = new \DateTimeImmutable('2026-07-01 08:00:00');
+        $this->createStaffduMember('Akela', '+32470000001');
+        $baloo = $this->createStaffduMember('Baloo', '', 'Paul', 'Martin');
+        $this->onCallRepository->replaceRange('2026-07-01', '2026-07-31', [
+            new OnCallAssignment($baloo, '2026-07-06', OnCallAssignment::STATE_ONCALL),
+        ]);
+
+        $body = $this->planning(['month' => '2026-07']);
+
+        $this->assertMatchesRegularExpression('/id="sos-planning-unlisted"[^>]*>.*Baloo \(Paul Martin\)/s', $body);
+        $this->assertStringContainsString('Baloo (Paul Martin) (hors liste)', $body);
+        $this->assertMatchesRegularExpression(
+            '/data-member-id="' . $baloo . '" data-date="2026-07-06" data-unlisted/',
+            $body
+        );
+        $this->assertMatchesRegularExpression(
+            '/id="sos-day-2026-07-06".*?Garde non assurée — Baloo \(Paul Martin\)/s',
+            $body
+        );
+        $this->assertStringContainsString('"unlistedMemberIds":[' . $baloo . ']', $body);
+    }
+
+    /**
+     * A member who left the list with « indisponible » days only has a
+     * column, to empty it, but no duty to hand over: no warning names them.
+     */
+    public function testAMemberWhoLeftTheListWithUnavailableDaysOnlyIsNotWarnedAbout(): void
+    {
+        $this->createStaffduMember('Akela', '+32470000001');
+        $baloo = $this->createStaffduMember('Baloo', '', 'Paul', 'Martin');
+        $this->onCallRepository->replaceRange('2026-07-01', '2026-07-31', [
+            new OnCallAssignment($baloo, '2026-07-06', OnCallAssignment::STATE_UNAVAILABLE),
+        ]);
+
+        $body = $this->planning(['month' => '2026-07']);
+
+        $this->assertStringNotContainsString('id="sos-planning-unlisted"', $body);
+        $this->assertStringContainsString('Baloo (Paul Martin) (hors liste)', $body, 'the column stays, to empty it');
+    }
+
+    /** @param list<array{member_id: int, date: string, state: string}> $cells */
+    private function saveJuly(array $cells): \Core\Http\Response
+    {
+        return $this->controller->saveOnCall(
+            $this->jsonRequest([
+                'year' => 2026,
+                'month' => 7,
+                'cells' => $cells,
+                '_csrf_token' => $this->csrfToken(),
+            ]),
+            []
+        );
+    }
+
     public function testThePlanningNamesAMemberWhoseGsmIsNoNumber(): void
     {
         $this->createStaffduMember('Akela', '+32470000001');
@@ -822,6 +996,157 @@ class SosAdminControllerTest extends TestCase
         // Only one active pair of transitions (into Akela on the 5th, back
         // to default on the 6th) should be visible, not one pair per save.
         $this->assertSame(1, substr_count($body, 'Akela'));
+    }
+
+    /**
+     * Issue #1520: a page drawn before somebody else changed the month is
+     * refused, writes nothing and leaves the line alone — its month would
+     * have wiped the other change out.
+     */
+    public function testASaveFromAPageDrawnBeforeAnotherChangeIsRefused(): void
+    {
+        $this->now = new \DateTimeImmutable('2026-07-05 12:00:00');
+        $akela = $this->createStaffduMember('Akela', '+32470000001');
+        $baloo = $this->createStaffduMember('Baloo', '+32470000002');
+        $drawn = $this->monthVersion(2026, 7);
+
+        // Another tab gives the 5th to Akela.
+        $this->assertTrue(json_decode($this->saveJuly([
+            ['member_id' => $akela, 'date' => '2026-07-05', 'state' => OnCallAssignment::STATE_ONCALL],
+        ])->getBody(), true)['success']);
+        $this->applyCalls = [];
+        $journalLines = (int) $this->pdo->query("SELECT COUNT(*) FROM event_log WHERE event_type = 'oncall_saved'")
+            ->fetchColumn();
+
+        // The stale tab, which never saw it, gives the 6th to Baloo.
+        $response = $this->controller->saveOnCall($this->jsonRequest([
+            'year' => 2026,
+            'month' => 7,
+            'version' => $drawn,
+            'cells' => [['member_id' => $baloo, 'date' => '2026-07-06', 'state' => OnCallAssignment::STATE_ONCALL]],
+            '_csrf_token' => $this->csrfToken(),
+        ]), []);
+
+        self::assertSame(409, $response->getStatusCode());
+        $decoded = json_decode($response->getBody(), true);
+        self::assertFalse($decoded['success']);
+        self::assertTrue($decoded['stale']);
+        self::assertStringContainsString('modifié ailleurs entre-temps : rechargez la page', $decoded['error']);
+        self::assertSame($akela, $this->onCallRepository->findForDate('2026-07-05')[0]->memberId);
+        self::assertSame([], $this->onCallRepository->findForDate('2026-07-06'));
+        self::assertSame([], $this->applyCalls, 'a refused save never moves the line');
+        self::assertSame($journalLines, (int) $this->pdo->query(
+            "SELECT COUNT(*) FROM event_log WHERE event_type = 'oncall_saved'"
+        )->fetchColumn());
+    }
+
+    /** A page older than the check sends no version: it is stale too. */
+    public function testASaveWithoutAVersionIsRefused(): void
+    {
+        $akela = $this->createStaffduMember('Akela', '+32470000001');
+
+        $response = $this->controller->saveOnCall($this->jsonRequest([
+            'year' => 2026,
+            'month' => 7,
+            'version' => null,
+            'cells' => [['member_id' => $akela, 'date' => '2026-07-05', 'state' => OnCallAssignment::STATE_ONCALL]],
+            '_csrf_token' => $this->csrfToken(),
+        ]), []);
+
+        self::assertSame(409, $response->getStatusCode());
+        self::assertSame([], $this->onCallRepository->findForDate('2026-07-05'));
+    }
+
+    /**
+     * The answer brings the version of the month just saved — what the
+     * page sends with its next save — and the page itself carries the
+     * version it was drawn from.
+     */
+    public function testASavedMonthAnswersWithItsNewVersion(): void
+    {
+        $akela = $this->createStaffduMember('Akela', '+32470000001');
+        self::assertStringContainsString(
+            '"version":"' . $this->monthVersion(2026, 7) . '"',
+            $this->planning(['month' => '2026-07'])
+        );
+
+        $first = json_decode($this->saveJuly([
+            ['member_id' => $akela, 'date' => '2026-07-05', 'state' => OnCallAssignment::STATE_ONCALL],
+        ])->getBody(), true);
+        self::assertSame($this->monthVersion(2026, 7), $first['version']);
+
+        $second = $this->controller->saveOnCall($this->jsonRequest([
+            'year' => 2026,
+            'month' => 7,
+            'version' => $first['version'],
+            'cells' => [],
+            '_csrf_token' => $this->csrfToken(),
+        ]), []);
+        self::assertSame(200, $second->getStatusCode());
+        self::assertSame([], $this->onCallRepository->findForDate('2026-07-05'));
+    }
+
+    /**
+     * A month reaching back more than a year loses its oldest days to the
+     * cleanup that follows the save: the version answered is the one of what
+     * is left, so the page's next save goes through.
+     */
+    public function testAMonthPartlyPastTheRetentionAnswersWithTheVersionOfWhatIsLeft(): void
+    {
+        $akela = $this->createStaffduMember('Akela', '+32470000001');
+        $cutoff = new \DateTimeImmutable('-1 year');
+        $expired = $cutoff->modify('-1 day');
+        $year = (int) $expired->format('Y');
+        $month = (int) $expired->format('n');
+
+        $first = json_decode($this->controller->saveOnCall($this->jsonRequest([
+            'year' => $year,
+            'month' => $month,
+            'cells' => [['member_id' => $akela, 'date' => $expired->format('Y-m-d'), 'state' => OnCallAssignment::STATE_ONCALL]],
+            '_csrf_token' => $this->csrfToken(),
+        ]), [])->getBody(), true);
+        self::assertSame([], $this->onCallRepository->findForDate($expired->format('Y-m-d')));
+        self::assertSame($this->monthVersion($year, $month), $first['version']);
+
+        $second = $this->controller->saveOnCall($this->jsonRequest([
+            'year' => $year,
+            'month' => $month,
+            'version' => $first['version'],
+            'cells' => [],
+            '_csrf_token' => $this->csrfToken(),
+        ]), []);
+        self::assertSame(200, $second->getStatusCode());
+    }
+
+    /**
+     * The journal says, for each day a save changed, who was on call before
+     * and after — member ids only, never a name or a number.
+     */
+    public function testTheJournalKeepsWhoWasOnCallBeforeAndAfterEachChangedDay(): void
+    {
+        $this->now = new \DateTimeImmutable('2026-06-15 08:00:00');
+        $akela = $this->createStaffduMember('Akela', '+32470000001');
+        $baloo = $this->createStaffduMember('Baloo', '+32470000002');
+        $this->saveJuly([
+            ['member_id' => $akela, 'date' => '2026-07-05', 'state' => OnCallAssignment::STATE_ONCALL],
+            ['member_id' => $akela, 'date' => '2026-07-06', 'state' => OnCallAssignment::STATE_ONCALL],
+        ]);
+
+        $this->saveJuly([
+            ['member_id' => $baloo, 'date' => '2026-07-05', 'state' => OnCallAssignment::STATE_ONCALL],
+            ['member_id' => $akela, 'date' => '2026-07-06', 'state' => OnCallAssignment::STATE_ONCALL],
+            ['member_id' => $baloo, 'date' => '2026-07-07', 'state' => OnCallAssignment::STATE_UNAVAILABLE],
+        ]);
+
+        $context = json_decode((string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'oncall_saved' ORDER BY id DESC LIMIT 1"
+        )->fetchColumn(), true);
+        self::assertSame(
+            [['date' => '2026-07-05', 'before' => [$akela], 'after' => [$baloo]]],
+            $context['changes'],
+            'the 6th did not change, and a day marked unavailable is no duty'
+        );
+        self::assertStringNotContainsString('+3247', json_encode($context));
     }
 
     public function testSaveOnCallRejectsInvalidMonth(): void

@@ -8785,7 +8785,9 @@ if ($isEnabled('sos_staff')) {
     // point 9) — read from the stored outcome, never from the operator.
     $attentionProviders[] = new \Modules\SosStaff\Service\SosAttentionProvider(
         $sosProviderConfigService,
-        $sosSettingsService
+        $sosSettingsService,
+        // The scheduled checks of the line have stopped (issue #1520).
+        new \Modules\SosStaff\Service\LineCheckWatch($sosSettingsService, $schedulerService)
     );
     $sosOnCallService = new \Modules\SosStaff\Service\OnCallService(
         $sosOnCallRepo,
@@ -8847,7 +8849,13 @@ if ($isEnabled('sos_staff')) {
         $calendarVirtualEventRegistry->register(new \Modules\SosStaff\Calendar\SosVirtualEventProvider(
             $sosOnCallRepo,
             $memberService,
-            $calendarServiceForOthers
+            $calendarServiceForOthers,
+            // Issue #1520: a duty of somebody the line can no longer follow
+            // is published as not covered.
+            static fn(int $scoutYearId): array => array_column(
+                $sosSettingsService->getStaffOptions($scoutYearId),
+                'member_id'
+            )
         ));
     }
 }

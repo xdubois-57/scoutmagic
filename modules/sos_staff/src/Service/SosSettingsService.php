@@ -30,9 +30,12 @@ use Modules\SosStaff\Repository\SosSettingsRepository;
 class SosSettingsService
 {
     private const TRANSITION_HOUR_KEY = 'transition_hour';
+    public const DEFAULT_TRANSITION_HOUR = '10:00';
     private const EMAIL_NOTIFICATIONS_KEY = 'email_notifications_enabled';
     private const REDIRECT_LAST_FAILURE_KEY = 'redirect_last_failure_at';
     private const UNREACHABLE_MEMBER_KEY = 'redirect_unreachable_member_id';
+    private const UNCOVERED_DUTIES_KEY = 'oncall_uncovered_duties';
+    private const LAST_LINE_CHECK_KEY = 'redirect_last_check_at';
 
     /**
      * age_branches.sort_order values for Baladins/Louveteaux/Éclaireurs/
@@ -340,9 +343,47 @@ class SosSettingsService
         return $this->sectionService->hydrateMemberProfile($memberYear['id'])?->getDisplayNameFull();
     }
 
+    /**
+     * The changeover hour, HH:MM — always one (issue #1520). setTransitionHour()
+     * validates what this page writes, but the generic Paramètres page wrote
+     * any text into the same row, and a value like « 10h » made every
+     * transition, the expected destination and so the hourly check throw
+     * while building `{date} {hour}:00`. A stored value that is no hour is
+     * read as DEFAULT_TRANSITION_HOUR, and invalidStoredTransitionHour()
+     * raises the attention point until somebody saves a real one.
+     */
     public function getTransitionHour(): string
     {
-        return (string) $this->coreSettingService->get(self::TRANSITION_HOUR_KEY, 'sos_staff', '10:00');
+        return $this->invalidStoredTransitionHour() === null
+            ? $this->storedTransitionHour()
+            : self::DEFAULT_TRANSITION_HOUR;
+    }
+
+    /**
+     * The stored changeover hour when it is no HH:MM hour — what
+     * getTransitionHour() set aside for the default — else null.
+     */
+    public function invalidStoredTransitionHour(): ?string
+    {
+        $stored = $this->storedTransitionHour();
+
+        return self::isTransitionHour($stored) ? null : $stored;
+    }
+
+    private function storedTransitionHour(): string
+    {
+        return (string) $this->coreSettingService->get(
+            self::TRANSITION_HOUR_KEY,
+            'sos_staff',
+            self::DEFAULT_TRANSITION_HOUR
+        );
+    }
+
+    private static function isTransitionHour(string $hour): bool
+    {
+        // \z, not $: `$` also matches before a final newline, and « 10:00\n »
+        // would pass, then break every `{date} {hour}:00` built from it.
+        return preg_match('/^([01]\d|2[0-3]):[0-5]\d\z/', $hour) === 1;
     }
 
     /**
@@ -350,7 +391,7 @@ class SosSettingsService
      */
     public function setTransitionHour(string $hour): void
     {
-        if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $hour)) {
+        if (!self::isTransitionHour($hour)) {
             throw new SosException('Heure invalide — format HH:MM attendu (ex : 10:00).');
         }
         $this->coreSettingService->set(self::TRANSITION_HOUR_KEY, $hour, 'sos_staff');
@@ -406,6 +447,79 @@ class SosSettingsService
             }
         } catch (\Throwable) {
             // See above.
+        }
+    }
+
+    /**
+     * The duties of the coming days held by somebody no longer in the
+     * Staff d'U with a GSM (issue #1520), as the last check of the line
+     * found them: the urgent attention point reads it, and the chefs
+     * d'unité are alerted for a duty the first time it appears in it.
+     * Ids and dates only (SECURITY.md §11); an unreadable value is empty.
+     *
+     * @return array<int, array{date: string, member_id: int}>
+     */
+    public function uncoveredDuties(): array
+    {
+        $decoded = json_decode(
+            (string) $this->coreSettingService->get(self::UNCOVERED_DUTIES_KEY, 'sos_staff', ''),
+            true
+        );
+        if (!is_array($decoded)) {
+            return [];
+        }
+
+        $duties = [];
+        foreach ($decoded as $duty) {
+            $date = is_array($duty) && is_string($duty['date'] ?? null)
+                ? DateInput::isoStringOrNull($duty['date']) : null;
+            $memberId = is_array($duty) && is_int($duty['member_id'] ?? null) ? $duty['member_id'] : 0;
+            if ($date !== null && $memberId > 0) {
+                $duties[] = ['date' => $date, 'member_id' => $memberId];
+            }
+        }
+
+        return $duties;
+    }
+
+    /**
+     * Best-effort, like recordRedirectOutcome(). An empty list clears it.
+     *
+     * @param array<int, array{date: string, member_id: int}> $duties
+     */
+    public function recordUncoveredDuties(array $duties): void
+    {
+        try {
+            $value = $duties === [] ? '' : (string) json_encode(array_values($duties));
+            if ((string) $this->coreSettingService->get(self::UNCOVERED_DUTIES_KEY, 'sos_staff', '') !== $value) {
+                $this->coreSettingService->setInternal(self::UNCOVERED_DUTIES_KEY, $value, 'sos_staff');
+            }
+        } catch (\Throwable) {
+            // See recordRedirectOutcome().
+        }
+    }
+
+    /**
+     * When the scheduler last ran the hourly check of the line (issue
+     * #1520) — LineCheckWatch reads it to tell the chefs d'unité that the
+     * checks, and with them every change of duty, have stopped. Only the
+     * scheduled check writes it: a save on the page also checks the line,
+     * and must not pass for a running scheduler.
+     */
+    public function lastLineCheckAt(): ?\DateTimeImmutable
+    {
+        return DateInput::fromStorage(
+            (string) $this->coreSettingService->get(self::LAST_LINE_CHECK_KEY, 'sos_staff', '')
+        );
+    }
+
+    /** Best-effort, like recordRedirectOutcome(). */
+    public function recordLineCheck(\DateTimeImmutable $at): void
+    {
+        try {
+            $this->coreSettingService->setInternal(self::LAST_LINE_CHECK_KEY, $at->format('Y-m-d H:i:s'), 'sos_staff');
+        } catch (\Throwable) {
+            // See recordRedirectOutcome().
         }
     }
 

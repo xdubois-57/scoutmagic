@@ -2,7 +2,7 @@
   "id": "sos_staff",
   "name": "Téléphone d'urgence",
   "description": "Dévie le numéro d'urgence de l'unité vers le staff de garde.",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "privacy": {
     "declarations": "Modules\\SosStaff\\Privacy\\SosStaffProcessingDeclarations",
     "data_provider": "Modules\\SosStaff\\Privacy\\SosStaffPersonalDataProvider"
@@ -201,6 +201,7 @@
       "key": "transition_hour",
       "default_value": "10:00",
       "type": "text",
+      "validation_regex": "^([01]\\d|2[0-3]):[0-5]\\d(?![\\s\\S])",
       "label": "Heure de changement de garde",
       "description": "Heure à laquelle les transitions de redirection sont exécutées chaque jour (format HH:MM)."
     },
@@ -225,6 +226,22 @@
       "type": "text",
       "label": "Personne de garde injoignable",
       "description": "Identifiant interne : la personne prévue de garde a un GSM invalide dans Desk, et la redirection prévue est le numéro par défaut. Vide quand la personne de garde est joignable. Non modifiable.",
+      "editable": false
+    },
+    {
+      "key": "redirect_last_check_at",
+      "default_value": "",
+      "type": "text",
+      "label": "Dernier contrôle automatique de la redirection",
+      "description": "Horodatage interne : le planificateur a contrôlé la redirection du numéro SOS pour la dernière fois à ce moment. Sert à prévenir quand les tâches planifiées ne tournent plus. Non modifiable.",
+      "editable": false
+    },
+    {
+      "key": "oncall_uncovered_duties",
+      "default_value": "",
+      "type": "textarea",
+      "label": "Gardes non assurées",
+      "description": "Liste interne (identifiants et dates) des gardes des trente prochains jours confiées à une personne qui n'est plus au Staff d'U avec un GSM, relevée à chaque contrôle de la redirection. Non modifiable.",
       "editable": false
     }
   ],

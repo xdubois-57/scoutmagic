@@ -81,15 +81,22 @@ async function resetOnCallRoster(page) {
             return;
         }
 
+        // Each month is opened before it is emptied: a save carries the
+        // version of the month it replaces (issue #1520), which only that
+        // month's own page knows.
         for (const month of months) {
-            await page.evaluate(
-                (target) => window.ScoutMagicApi.postJson('/admin/sos/oncall', {
-                    year: target.year,
-                    month: target.month,
+            const param = `${month.year}-${String(month.month).padStart(2, '0')}`;
+            await page.goto(`/admin/sos/planning?month=${param}`, { waitUntil: 'domcontentloaded' });
+            await waitForSosJsReady(page);
+            await page.evaluate(() => {
+                const island = window.ScoutMagicApi.pageData('sos-admin-data');
+                return window.ScoutMagicApi.postJson('/admin/sos/oncall', {
+                    year: island.year,
+                    month: island.month,
+                    version: island.version,
                     cells: [],
-                }),
-                month,
-            );
+                });
+            });
         }
     } catch {
         // Deliberately swallowed — see above.

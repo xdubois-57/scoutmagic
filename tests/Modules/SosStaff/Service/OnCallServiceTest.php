@@ -137,6 +137,51 @@ class OnCallServiceTest extends TestCase
 
         $this->assertNull($targets['2026-07-05']['member_id']);
         $this->assertSame(1, $targets['2026-07-05']['oncall_count']);
+        // …and no longer silently (issue #1520): the day is not covered.
+        $this->assertSame([77], $targets['2026-07-05']['uncovered_member_ids']);
+    }
+
+    /**
+     * Issue #1520: a duty of somebody no longer in the list is uncovered
+     * only on a day nobody of the list holds — and an « indisponible » mark
+     * is no duty at all.
+     */
+    public function testUncoveredDutiesAreTheDaysOnlySomebodyOutsideTheListHolds(): void
+    {
+        $this->onCallRepository->replaceRange('2026-07-01', '2026-07-31', [
+            new OnCallAssignment(77, '2026-07-05', OnCallAssignment::STATE_ONCALL),
+            new OnCallAssignment(77, '2026-07-06', OnCallAssignment::STATE_ONCALL),
+            new OnCallAssignment(4, '2026-07-06', OnCallAssignment::STATE_ONCALL),
+            new OnCallAssignment(77, '2026-07-07', OnCallAssignment::STATE_UNAVAILABLE),
+            new OnCallAssignment(88, '2026-07-08', OnCallAssignment::STATE_ONCALL),
+            new OnCallAssignment(77, '2026-07-08', OnCallAssignment::STATE_ONCALL),
+            new OnCallAssignment(77, '2026-07-20', OnCallAssignment::STATE_ONCALL),
+        ]);
+
+        $this->assertSame(
+            [
+                ['date' => '2026-07-05', 'member_id' => 77],
+                ['date' => '2026-07-08', 'member_id' => 77],
+                ['date' => '2026-07-08', 'member_id' => 88],
+            ],
+            $this->service->uncoveredDuties('2026-07-01', '2026-07-10', [4])
+        );
+        $targets = $this->service->resolveTargetsForMonth(2026, 7, [4]);
+        $this->assertSame([], $targets['2026-07-06']['uncovered_member_ids'], 'the list holds that day');
+        $this->assertSame([], $targets['2026-07-07']['uncovered_member_ids'], 'unavailable is no duty');
+    }
+
+    /** The members the planning page shows apart: any row in the month, outside the list. */
+    public function testUnlistedMembersAreThoseWithARowInTheMonthOutsideTheList(): void
+    {
+        $this->onCallRepository->replaceRange('2026-07-01', '2026-08-31', [
+            new OnCallAssignment(77, '2026-07-07', OnCallAssignment::STATE_UNAVAILABLE),
+            new OnCallAssignment(4, '2026-07-06', OnCallAssignment::STATE_ONCALL),
+            new OnCallAssignment(55, '2026-07-31', OnCallAssignment::STATE_ONCALL),
+            new OnCallAssignment(66, '2026-08-01', OnCallAssignment::STATE_ONCALL),
+        ]);
+
+        $this->assertSame([55, 77], $this->service->unlistedMemberIdsForMonth(2026, 7, [4]));
     }
 
     public function testGetMonthGridMarksWeekends(): void

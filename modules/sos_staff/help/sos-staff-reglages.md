@@ -20,7 +20,8 @@ Trois réglages, qui s'enregistrent d'eux-mêmes sauf le premier :
   valeur. Si
   la journée en cours n'a pas de garde, un avertissement vous prévient que
   l'enregistrement redirige les appels immédiatement ;
-- l'**heure de changement de garde** ;
+- l'**heure de changement de garde**, au format HH:MM (10:00 par exemple) ;
+  une heure illisible est remplacée par 10:00 et signalée ;
 - les **notifications de garde** : à chaque changement de destinataire, la
   personne qui prend la garde et celle qui la termine sont prévenues ;
   chacune choisit ses canaux dans ses préférences de notifications. Ce

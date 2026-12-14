@@ -6,6 +6,7 @@ namespace Tests\Modules\SosStaff\Service;
 
 use Core\Attention\AttentionPoint;
 use Modules\SosStaff\Api\PhoneProviderInterface;
+use Modules\SosStaff\Service\LineCheckWatch;
 use Modules\SosStaff\Service\ProviderConfigService;
 use Modules\SosStaff\Service\SosAttentionProvider;
 use Modules\SosStaff\Service\SosSettingsService;
@@ -53,6 +54,81 @@ class SosAttentionProviderTest extends TestCase
         self::assertCount(1, $points);
         self::assertStringContainsString('Opérateur simulé', $points[0]->title);
         self::assertStringContainsString("la vraie ligne n'est pas pilotée", $points[0]->why);
+    }
+
+    /**
+     * Issue #1520: the duties nobody will hold, named with their dates —
+     * urgent, and pointing at the month of the first one.
+     */
+    public function testUncoveredDutiesAreAnUrgentPointNamingTheMemberAndTheDate(): void
+    {
+        $points = $this->points(
+            $this->createStub(PhoneProviderInterface::class),
+            null,
+            static function (SosSettingsService $settings): void {
+                /** @var \PHPUnit\Framework\MockObject\Stub&SosSettingsService $settings */
+                $settings->method('uncoveredDuties')->willReturn([
+                    ['date' => '2026-12-20', 'member_id' => 7],
+                    ['date' => '2026-12-21', 'member_id' => 8],
+                ]);
+                $settings->method('labelForMember')->willReturnCallback(
+                    static fn(int $memberId): ?string => $memberId === 7 ? 'Baloo Dupont' : null
+                );
+            }
+        );
+
+        self::assertCount(1, $points);
+        self::assertSame('2 gardes SOS ne sont pas assurées', $points[0]->title);
+        self::assertSame(AttentionPoint::SEVERITY_URGENT, $points[0]->severity);
+        self::assertStringContainsString('20/12/2026 : Baloo Dupont', $points[0]->why);
+        self::assertStringContainsString("21/12/2026 : un membre qui n'est plus inscrit cette année", $points[0]->why);
+        self::assertSame('/admin/sos/planning?month=2026-12', $points[0]->actionUrl);
+    }
+
+    /**
+     * Issue #1520: the scheduler stopped — no change of duty is applied any
+     * more. Urgent, with the date of the last check.
+     */
+    public function testStoppedChecksAreAnUrgentPointWithTheLastCheck(): void
+    {
+        $config = $this->createStub(ProviderConfigService::class);
+        $config->method('getActiveProvider')->willReturn($this->createStub(PhoneProviderInterface::class));
+        $settings = $this->createStub(SosSettingsService::class);
+        $settings->method('lastLineCheckAt')->willReturn(new \DateTimeImmutable('2026-12-14 06:00:00'));
+        $watch = new LineCheckWatch($settings, null, static fn() => new \DateTimeImmutable('2026-12-14 12:00:00'));
+
+        $points = (new SosAttentionProvider($config, $settings, $watch))->collect(1);
+
+        self::assertCount(1, $points);
+        self::assertSame("Le numéro SOS n'est plus contrôlé automatiquement", $points[0]->title);
+        self::assertSame(AttentionPoint::SEVERITY_URGENT, $points[0]->severity);
+        self::assertStringContainsString('14/12/2026 à 06:00', $points[0]->why);
+        self::assertStringContainsString('les changements de garde ne sont plus appliqués', $points[0]->why);
+        self::assertSame('/admin/sos', $points[0]->actionUrl);
+
+        $settingsFresh = $this->createStub(SosSettingsService::class);
+        $settingsFresh->method('lastLineCheckAt')->willReturn(new \DateTimeImmutable('2026-12-14 11:00:00'));
+        $fresh = new LineCheckWatch($settingsFresh, null, static fn() => new \DateTimeImmutable('2026-12-14 12:00:00'));
+        self::assertSame([], (new SosAttentionProvider($config, $settingsFresh, $fresh))->collect(1));
+    }
+
+    /** Issue #1520: the changeover hour stored is no hour, the default stands in. */
+    public function testAStoredHourThatIsNoHourIsAnAttentionPoint(): void
+    {
+        $points = $this->points(
+            $this->createStub(PhoneProviderInterface::class),
+            null,
+            static function (SosSettingsService $settings): void {
+                /** @var \PHPUnit\Framework\MockObject\Stub&SosSettingsService $settings */
+                $settings->method('invalidStoredTransitionHour')->willReturn('10h');
+            }
+        );
+
+        self::assertCount(1, $points);
+        self::assertSame("L'heure de changement de garde enregistrée n'est pas une heure", $points[0]->title);
+        self::assertSame(AttentionPoint::SEVERITY_ATTENTION, $points[0]->severity);
+        self::assertStringContainsString('changent à 10:00', $points[0]->why);
+        self::assertSame('/admin/sos/reglages', $points[0]->actionUrl);
     }
 
     public function testNoOperatorIsAnAttentionPoint(): void

@@ -111,6 +111,7 @@ final class UserFacingExceptionInventoryTest extends TestCase
         \Modules\SosStaff\Provider\Ovh\OvhApiException::class,
         \Modules\SosStaff\Api\ProviderException::class,
         \Modules\SosStaff\Service\SosException::class,
+        \Modules\SosStaff\Service\StalePlanningException::class,
     ];
 
     /**

@@ -43,6 +43,7 @@ use Modules\SosStaff\Repository\OnCallRepository;
 class SosVirtualEventProvider implements VirtualEventProviderInterface
 {
     private const EVENT_TITLE_PREFIX = "SOS Staff d'U : ";
+    private const UNCOVERED_TITLE_PREFIX = "SOS Staff d'U — garde non assurée : ";
 
     /**
      * How far beyond the requested window assignments are read, so a
@@ -55,10 +56,18 @@ class SosVirtualEventProvider implements VirtualEventProviderInterface
      */
     private const STREAK_MARGIN_DAYS = 62;
 
+    /**
+     * @param (\Closure(int): int[])|null $listedMemberIds the members the SOS
+     *        line can follow in a scout year — SosSettingsService::
+     *        getStaffOptions(). A duty of anybody else is published as not
+     *        covered (issue #1520), since the calls go to the default number.
+     *        Null: every duty is published as it is planned.
+     */
     public function __construct(
         private OnCallRepository $onCallRepository,
         private MemberService $memberService,
-        private CalendarDirectoryInterface $calendarDirectory
+        private CalendarDirectoryInterface $calendarDirectory,
+        private ?\Closure $listedMemberIds = null
     ) {
     }
 
@@ -95,14 +104,31 @@ class SosVirtualEventProvider implements VirtualEventProviderInterface
 
         $from = $windowStart->format('Y-m-d');
         $to = $windowEnd->format('Y-m-d');
+        $listed = $this->listedMemberIds !== null
+            ? array_flip(array_map('intval', ($this->listedMemberIds)($viewer->scoutYearId)))
+            : null;
+        // Days a listed member holds: there the line follows them, so a
+        // member no longer in the list who is also marked that day leaves
+        // nothing uncovered (OnCallService::uncoveredDuties(), same rule).
+        $coveredDates = [];
+        if ($listed !== null) {
+            foreach ($onCallDatesByMember as $memberId => $dates) {
+                if (isset($listed[$memberId])) {
+                    foreach ($dates as $date) {
+                        $coveredDates[$date] = true;
+                    }
+                }
+            }
+        }
         $events = [];
         foreach ($onCallDatesByMember as $memberId => $dates) {
             // findForRange() already returns dates ascending, but the
             // grouping below silently mis-merges on unsorted input, so it
             // never relies on that.
             sort($dates);
+            $unlisted = $listed !== null && !isset($listed[$memberId]);
             $label = null;
-            foreach ($this->groupConsecutiveDates($dates) as [$start, $end]) {
+            foreach ($this->groupConsecutiveDates($dates, $unlisted ? $coveredDates : []) as [$start, $end]) {
                 if ($start > $to || $end < $from) {
                     continue;
                 }
@@ -114,7 +140,11 @@ class SosVirtualEventProvider implements VirtualEventProviderInterface
                 $events[] = new VirtualEvent(
                     uid: self::streakUid($memberId, $start),
                     calendarId: $calendarId,
-                    title: self::EVENT_TITLE_PREFIX . $label,
+                    // Somebody no longer in the list (issue #1520): the
+                    // planning still names them, the line does not follow.
+                    title: ($unlisted && !isset($coveredDates[$start])
+                        ? self::UNCOVERED_TITLE_PREFIX
+                        : self::EVENT_TITLE_PREFIX) . $label,
                     startDate: $start,
                     endDate: $end
                 );
@@ -148,9 +178,12 @@ class SosVirtualEventProvider implements VirtualEventProviderInterface
 
     /**
      * @param string[] $sortedDates
+     * @param array<string, true> $splitWhereIn a streak is also cut where a
+     *        day enters or leaves this set — the days a listed member covers,
+     *        for a member no longer in the list (issue #1520)
      * @return array<int, array{0: string, 1: string}>
      */
-    private function groupConsecutiveDates(array $sortedDates): array
+    private function groupConsecutiveDates(array $sortedDates, array $splitWhereIn = []): array
     {
         $streaks = [];
         $start = $sortedDates[0];
@@ -160,7 +193,7 @@ class SosVirtualEventProvider implements VirtualEventProviderInterface
             $expectedNext = DateInput::requireFromStorage($prev, 'an on-call day')
                 ->modify('+1 day')
                 ->format('Y-m-d');
-            if ($date !== $expectedNext) {
+            if ($date !== $expectedNext || isset($splitWhereIn[$date]) !== isset($splitWhereIn[$prev])) {
                 $streaks[] = [$start, $prev];
                 $start = $date;
             }

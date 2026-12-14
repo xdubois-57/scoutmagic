@@ -29,34 +29,41 @@ use Core\Scheduler\TaskHandlerInterface;
  *
  * A fresh set of services is built from TaskContext on every run
  * (SosTaskServices). A failure arms the reconciler's quick retries
- * (ReconcileRedirectHandler, issue #1102) before it is re-thrown.
+ * (ReconcileRedirectHandler, issue #1102) before it is re-thrown — an
+ * unexpected one is also reported as a monitoring failure (issue #1520).
  */
 class ApplyRedirectHandler implements TaskHandlerInterface
 {
     public function handle(array $payload, TaskContext $context): void
     {
-        $services = SosTaskServices::build($context);
-
-        $scoutYearId = SosTaskServices::operationalYearId($context);
-        // The pair comes from one snapshot: a fresh member paired with the
-        // payload's frozen previous one could be the same person after a
-        // roster change, which silences both handover notices (review of
-        // #1375).
-        $expected = $services->reconciler->expectedDestination($scoutYearId);
-        $memberId = $expected['member_id'];
-        $previousMemberId = $expected['previous_member_id'];
-
         try {
+            $services = SosTaskServices::build($context);
+
+            $scoutYearId = SosTaskServices::operationalYearId($context);
+            // The pair comes from one snapshot: a fresh member paired with the
+            // payload's frozen previous one could be the same person after a
+            // roster change, which silences both handover notices (review of
+            // #1375).
+            $expected = $services->reconciler->expectedDestination($scoutYearId);
+            $memberId = $expected['member_id'];
+            $previousMemberId = $expected['previous_member_id'];
+
             $services->redirectService->apply($memberId, $previousMemberId, $scoutYearId);
         } catch (\Modules\SosStaff\Service\SosException $e) {
             // The transition stays `failed` in « Actions planifiées », as it
             // must; what changes (issue #1102) is that the line is no longer
             // left wherever it was until the next handover. The reconciler
             // tries again in 5, 15 and 60 minutes, then the hourly check
-            // takes over.
+            // takes over. Journaled, recorded and alerted inside apply().
             ReconcileRedirectHandler::scheduleRetry(
                 \Core\Scheduler\SchedulerService::forPdo($context->connection->getPdo())
             );
+            throw $e;
+        } catch (\Throwable $e) {
+            // Anything else (issue #1520) — a database error, a stored value
+            // no code expected — used to reach the scheduler's journal and
+            // nobody else, with no retry. Same treatment as a refusal now.
+            SosTaskServices::reportUnexpectedFailure($context, $e, 'apply_redirect');
             throw $e;
         }
     }

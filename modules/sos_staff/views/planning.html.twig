@@ -53,6 +53,21 @@
         </p>
     {% endif %}
 
+    {# Issue #1520: a duty given to somebody who has since left the list —
+       the Staff d'U of the year, or Desk no longer holds their GSM — is no
+       duty at all: the calls go to the default number. Shown, never
+       silently dropped by the next save, and removable here. #}
+    {% if uncovered_members|default([]) is not empty %}
+        <div class="alert alert-warning small" role="alert" id="sos-planning-unlisted">
+            <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+            {{ uncovered_members|map(member => member.label)|join(', ') }}
+            {{ uncovered_members|length > 1 ? 'ont' : 'a' }} encore des gardes ce mois-ci, mais
+            {{ uncovered_members|length > 1 ? 'ne font' : 'ne fait' }} plus partie du Staff d'U avec un GSM dans Desk :
+            ces gardes ne sont pas assurées, les appels vont au numéro par défaut.
+            Confiez-les à quelqu'un d'autre, puis retirez-les (colonnes « hors liste »).
+        </div>
+    {% endif %}
+
     {# ------------------------------------------------------------------
        Month navigation — shared by both layouts.
        ------------------------------------------------------------------ #}
@@ -114,6 +129,8 @@
                     {% for day in mobile_days %}
                         {% if day.target_label %}
                             {% set dot = 'text-success' %}
+                        {% elseif day.uncovered_label %}
+                            {% set dot = 'text-warning' %}
                         {% elseif default_number_label %}
                             {% set dot = 'text-body-secondary' %}
                         {% else %}
@@ -134,7 +151,7 @@
                                    already gives the date. #}
                                 <button type="button" class="btn btn-link p-0 text-start text-reset text-decoration-none w-100 d-flex align-items-center gap-2">
                                     <i class="bi bi-circle-fill small {{ dot }}" data-day-dot aria-hidden="true"></i>
-                                    <span class="flex-grow-1{{ day.target_label ? '' : ' text-body-secondary' }}" data-day-target>{{ day.target_label ?: default_target }}</span>
+                                    <span class="flex-grow-1{{ day.target_label ? '' : ' text-body-secondary' }}" data-day-target>{{ day.target_label ?: (day.uncovered_label ? 'Garde non assurée — ' ~ day.uncovered_label : default_target) }}</span>
                                     <i class="bi bi-people{{ day.oncall_count > 1 ? '' : ' d-none' }}"
                                        data-day-multiple
                                        title="Plusieurs personnes sont de garde ce jour — seule la première de la liste reçoit les appels."
@@ -195,6 +212,19 @@
                     </div>
                 {% endfor %}
             {% endif %}
+            {# Issue #1520: a duty of somebody no longer in the list can only
+               be removed — sos-admin.js shows the block on a day they hold
+               one, and hides it otherwise. #}
+            {% for member in unlisted_members|default([]) %}
+                <div class="mb-3 pb-3 border-top pt-3 d-none" data-sheet-member-id="{{ member.member_id }}" data-sheet-unlisted>
+                    <div class="fw-semibold mb-1" data-member-name>{{ member.label }}</div>
+                    <p class="small text-warning-emphasis mb-1">Ne fait plus partie du Staff d'U avec un GSM : cette garde n'est pas assurée.</p>
+                    <button type="button"
+                            class="btn btn-sm btn-outline-secondary tap-target w-100 sos-state-button"
+                            data-member-id="{{ member.member_id }}" data-date="" data-state=""
+                            aria-pressed="false">Retirer la garde de {{ member.label }}</button>
+                </div>
+            {% endfor %}
             <div id="sos-day-sheet-status" class="small text-body-secondary" aria-live="polite"></div>
         </div>
     </div>
@@ -213,6 +243,9 @@
                     {% for option in staff_options %}
                         <th class="sos-col-header{{ loop.first ? ' sos-section-divider' : '' }}"><span class="sos-col-header-label">{{ option.label }}</span></th>
                     {% endfor %}
+                    {% for member in unlisted_members|default([]) %}
+                        <th class="sos-col-header text-warning-emphasis{{ loop.first ? ' sos-section-divider' : '' }}"><span class="sos-col-header-label">{{ member.label }} (hors liste)</span></th>
+                    {% endfor %}
                 </tr>
             </thead>
             <tbody>
@@ -227,6 +260,14 @@
                             {% set state = states[day.date][option.member_id] ?? null %}
                             <td class="sos-oncall-cell{{ loop.first ? ' sos-section-divider' : '' }}{{ state == 'oncall' ? ' state-oncall' : '' }}{{ state == 'unavailable' ? ' state-unavailable' : '' }}"
                                 data-member-id="{{ option.member_id }}" data-date="{{ day.date }}">
+                                {{ state == 'oncall' ? '✓' : (state == 'unavailable' ? '✗' : '') }}
+                            </td>
+                        {% endfor %}
+                        {% for member in unlisted_members|default([]) %}
+                            {% set state = states[day.date][member.member_id] ?? null %}
+                            <td class="sos-oncall-cell{{ loop.first ? ' sos-section-divider' : '' }}{{ state == 'oncall' ? ' state-oncall' : '' }}{{ state == 'unavailable' ? ' state-unavailable' : '' }}"
+                                data-member-id="{{ member.member_id }}" data-date="{{ day.date }}" data-unlisted
+                                title="Hors liste : cette garde n'est pas assurée. Cliquez pour la retirer.">
                                 {{ state == 'oncall' ? '✓' : (state == 'unavailable' ? '✗' : '') }}
                             </td>
                         {% endfor %}
@@ -255,8 +296,10 @@
     year: year,
     month: month,
     monthParam: month_param,
+    version: month_version,
     states: states,
-    orderedMemberIds: ordered_staff_member_ids
+    orderedMemberIds: ordered_staff_member_ids,
+    unlistedMemberIds: unlisted_members|default([])|map(member => member.member_id)
 }|json_encode(json_flags)|raw }}
 </script>
 <script src="{{ asset('/assets/js/sos-admin.js') }}" defer></script>

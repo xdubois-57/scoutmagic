@@ -73,6 +73,8 @@ final class ReconcileRedirectHandlerTest extends TestCase
     /** The member year of the Staff d'U responsable, null for none. */
     private ?int $responsableMemberYearId = null;
     private bool $unreadable = false;
+    /** An error nobody planned for, thrown by the operator's line (issue #1520). */
+    private ?\Throwable $crash = null;
     /** @var list<string> */
     private array $changes = [];
     /** @var list<string> */
@@ -92,6 +94,9 @@ final class ReconcileRedirectHandlerTest extends TestCase
         // Who is on duty but unreachable (issue #1260): what keeps the urgent
         // attention point up, and what makes one alert per episode.
         $this->settings->register('redirect_unreachable_member_id', '', 'text', 'GSM', 'desc', 'sos_staff');
+        // The coming duties nobody will hold (issue #1520).
+        $this->settings->register('oncall_uncovered_duties', '', 'textarea', 'Gardes', 'desc', 'sos_staff');
+        $this->settings->register('redirect_last_check_at', '', 'text', 'Contrôle', 'desc', 'sos_staff');
         $this->year = (new ScoutYearService($this->pdo))->getCurrentYear()['id'];
         $journal = new JournalService(new JournalRepository($this->pdo));
         $this->tasks = new SchedulerRepository($this->pdo);
@@ -100,6 +105,9 @@ final class ReconcileRedirectHandlerTest extends TestCase
         $this->forwarding = new ForwardingState(true, '+32470000001');
         $provider = $this->createStub(PhoneProviderInterface::class);
         $provider->method('readForwardingState')->willReturnCallback(function () {
+            if ($this->crash !== null) {
+                throw $this->crash;
+            }
             if ($this->unreadable) {
                 throw new ProviderException('Identifiants expirés.');
             }
@@ -163,6 +171,33 @@ final class ReconcileRedirectHandlerTest extends TestCase
         self::assertCount(1, $next);
         self::assertGreaterThan(new \DateTimeImmutable('+50 minutes'), new \DateTimeImmutable($next[0]['run_at']));
         self::assertSame([], $this->pending(ReconcileRedirectHandler::REFERENCE_RETRY));
+    }
+
+    /**
+     * Issue #1520: each hourly check leaves its time behind — what tells
+     * the chefs d'unité, when it grows old, that the scheduler stopped.
+     */
+    public function testTheHourlyCheckRecordsWhenItRan(): void
+    {
+        self::assertSame('', $this->settings->get('redirect_last_check_at', 'sos_staff', ''));
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+        $before = new \DateTimeImmutable('-1 second');
+
+        $this->runner->processOverdue();
+
+        $recorded = new \DateTimeImmutable((string) $this->settings->get('redirect_last_check_at', 'sos_staff', ''));
+        self::assertGreaterThanOrEqual($before, $recorded);
+    }
+
+    /** A check that crashed records nothing: the line was not checked. */
+    public function testACrashedCheckRecordsNothing(): void
+    {
+        $this->crash = new \RuntimeException('boom');
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+
+        $this->runner->processOverdue();
+
+        self::assertSame('', $this->settings->get('redirect_last_check_at', 'sos_staff', ''));
     }
 
     public function testALineAlreadyWhereItShouldBeIsLeftAlone(): void
@@ -557,6 +592,170 @@ final class ReconcileRedirectHandlerTest extends TestCase
         self::assertSame('', $this->settings->get('redirect_last_failure_at', 'sos_staff', ''));
     }
 
+    /**
+     * Issue #1520, the first way out of the list: the member on duty left
+     * the Staff d'U of the year. The line goes to the default number — and
+     * this is no longer silent: the chefs d'unité are told once, with the
+     * coming duties of theirs, and the list the attention point reads is
+     * kept, ids and dates only.
+     */
+    public function testADutyOfSomebodyWhoLeftTheStaffIsAlertedOnceAndRecorded(): void
+    {
+        $baloo = $this->onDuty('baloo', '+32470000055');
+        $inFiveDays = $this->planDuty($baloo, '+5 days');
+        $this->leaveTheStaff($baloo);
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+
+        $this->runner->processOverdue();
+
+        self::assertSame([self::DEFAULT_NUMBER], $this->changes, 'the line goes to the default number');
+        self::assertSame(['chef@example.test'], $this->mailedTo);
+        self::assertSame(['oncall_duty_uncovered' => 'warning'], $this->journal('oncall_duty_uncovered'));
+        $recorded = $this->uncoveredDuties();
+        $today = (new \DateTimeImmutable('today'))->format('Y-m-d');
+        self::assertContains(['date' => $today, 'member_id' => $baloo], $recorded);
+        self::assertContains(['date' => $inFiveDays, 'member_id' => $baloo], $recorded);
+        self::assertStringNotContainsString(
+            '+3247',
+            (string) $this->settings->get('oncall_uncovered_duties', 'sos_staff', '')
+        );
+
+        // An hour later, nothing new: no second alert, the list stays.
+        $this->makeDue((int) $this->pending(ReconcileRedirectHandler::REFERENCE_HOURLY)[0]['id']);
+        $this->runner->processOverdue();
+
+        self::assertSame(['chef@example.test'], $this->mailedTo);
+        self::assertSame($recorded, $this->uncoveredDuties());
+    }
+
+    /** The second way out: Desk no longer holds a GSM for them at all. */
+    public function testADutyOfSomebodyWithoutAGsmAnyMoreIsUncovered(): void
+    {
+        $baloo = $this->onDuty('baloo', '+32470000055');
+        $this->pdo->prepare('UPDATE member_years SET mobile_encrypted = NULL WHERE member_id = ?')->execute([$baloo]);
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+
+        $this->runner->processOverdue();
+
+        self::assertSame([self::DEFAULT_NUMBER], $this->changes);
+        self::assertSame(['chef@example.test'], $this->mailedTo);
+        self::assertContains(
+            ['date' => (new \DateTimeImmutable('today'))->format('Y-m-d'), 'member_id' => $baloo],
+            $this->uncoveredDuties()
+        );
+    }
+
+    /**
+     * A duty added since the last pass is alerted on its own; one handed to
+     * somebody of the list drops out of the list without a word.
+     */
+    public function testANewUncoveredDutyIsAlertedAndACoveredOneDropsOut(): void
+    {
+        $baloo = $this->onDuty('baloo', '+32470000055');
+        $this->leaveTheStaff($baloo);
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+        $this->runner->processOverdue();
+        self::assertCount(1, $this->mailedTo);
+
+        $inThreeDays = $this->planDuty($baloo, '+3 days');
+        $this->makeDue((int) $this->pending(ReconcileRedirectHandler::REFERENCE_HOURLY)[0]['id']);
+        $this->runner->processOverdue();
+        self::assertCount(2, $this->mailedTo, 'the new duty is alerted');
+        self::assertContains(['date' => $inThreeDays, 'member_id' => $baloo], $this->uncoveredDuties());
+
+        // Somebody of the list takes every one of baloo's days.
+        $akela = $this->member('akela', '+32470000077', 'akela@example.test');
+        foreach ($this->uncoveredDuties() as $duty) {
+            $this->pdo->prepare(
+                'INSERT INTO sos_oncall_assignments (member_id, assignment_date, state) VALUES (?, ?, ?)'
+            )->execute([$akela, $duty['date'], OnCallAssignment::STATE_ONCALL]);
+        }
+        $this->makeDue((int) $this->pending(ReconcileRedirectHandler::REFERENCE_HOURLY)[0]['id']);
+        $this->runner->processOverdue();
+
+        self::assertSame([], $this->uncoveredDuties());
+        self::assertSame('', $this->settings->get('oncall_uncovered_duties', 'sos_staff', ''));
+        self::assertCount(2, $this->mailedTo, 'nothing to alert about a duty that is covered');
+    }
+
+    /**
+     * Issue #1520, part 2: an exception no code planned for, in the hourly
+     * check. It used to stop at the scheduler's journal line. It is now an
+     * outage: journaled with its class only, recorded for the urgent point,
+     * alerted once, and the quick retries armed — the hourly chain going on.
+     */
+    public function testAnUnexpectedErrorInTheHourlyCheckIsAnOutageAlertedOnceAndRetried(): void
+    {
+        $this->crash = new \RuntimeException('SQLSTATE[HY000] quoting +32470000099');
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+
+        $this->runner->processOverdue();
+
+        self::assertSame(['chef@example.test'], $this->mailedTo);
+        self::assertSame(['redirect_task_failed' => 'error'], $this->journal('redirect_task_failed'));
+        $context = (string) $this->pdo->query(
+            "SELECT context FROM event_log WHERE event_type = 'redirect_task_failed'"
+        )->fetchColumn();
+        self::assertStringContainsString('RuntimeException', $context);
+        self::assertStringNotContainsString('+3247', $context, 'the class, never the text');
+        self::assertNotSame('', $this->settings->get('redirect_last_failure_at', 'sos_staff', ''));
+        $retry = $this->pending(ReconcileRedirectHandler::REFERENCE_RETRY);
+        self::assertCount(1, $retry);
+        self::assertSame(['attempt' => 1], json_decode((string) $retry[0]['payload'], true));
+        self::assertCount(1, $this->pending(ReconcileRedirectHandler::REFERENCE_HOURLY), 'the chain goes on');
+
+        // Still failing at the retry: no second alert, the next retry armed.
+        $this->makeDue((int) $retry[0]['id']);
+        $this->runner->processOverdue();
+        self::assertSame(['chef@example.test'], $this->mailedTo);
+        $retry = $this->pending(ReconcileRedirectHandler::REFERENCE_RETRY);
+        self::assertSame(['attempt' => 2], json_decode((string) $retry[0]['payload'], true));
+
+        // The error goes away: the line is read, put right, the outage over.
+        $this->crash = null;
+        $this->makeDue((int) $retry[0]['id']);
+        $this->runner->processOverdue();
+        self::assertSame([self::DEFAULT_NUMBER], $this->changes);
+        self::assertSame('', $this->settings->get('redirect_last_failure_at', 'sos_staff', ''));
+    }
+
+    /** The same for a scheduled transition: it stays failed, and is reported and retried. */
+    public function testAnUnexpectedErrorInAScheduledTransitionIsReportedAndRetried(): void
+    {
+        $this->crash = new \TypeError('boom');
+        $id = $this->tasks->create(
+            'sos_staff',
+            'apply_redirect',
+            (new \DateTimeImmutable('-1 minute'))->format('Y-m-d H:i:s'),
+            json_encode(['date' => date('Y-m-d'), 'member_id' => null, 'previous_member_id' => null]),
+            date('Y-m-d')
+        );
+
+        $this->runner->processOverdue();
+
+        self::assertSame('failed', $this->tasks->findById($id)['status']);
+        self::assertSame(['chef@example.test'], $this->mailedTo);
+        self::assertSame(['redirect_task_failed' => 'error'], $this->journal('redirect_task_failed'));
+        self::assertCount(1, $this->pending(ReconcileRedirectHandler::REFERENCE_RETRY));
+    }
+
+    /**
+     * A changeover hour that is no hour — the generic settings page used to
+     * take any text — no longer stops every transition and check: the
+     * default hour is used, and the line is checked as usual.
+     */
+    public function testAStoredHourThatIsNoHourDoesNotStopTheCheck(): void
+    {
+        $this->settings->setInternal('transition_hour', '10h', 'sos_staff');
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+
+        $this->runner->processOverdue();
+
+        self::assertSame([self::DEFAULT_NUMBER], $this->changes);
+        self::assertSame([], $this->journal('redirect_task_failed'));
+        self::assertSame([], $this->mailedTo);
+    }
+
     public function testBootstrapSeedsTheHourlyChainOnce(): void
     {
         ReconcileRedirectHandler::bootstrap($this->scheduler);
@@ -666,6 +865,34 @@ final class ReconcileRedirectHandlerTest extends TestCase
         }
 
         return $member;
+    }
+
+    /** One more on-call day, $relative from today; returns its date. */
+    private function planDuty(int $memberId, string $relative): string
+    {
+        $date = (new \DateTimeImmutable($relative))->format('Y-m-d');
+        $this->pdo->prepare(
+            'INSERT INTO sos_oncall_assignments (member_id, assignment_date, state) VALUES (?, ?, ?)'
+        )->execute([$memberId, $date, OnCallAssignment::STATE_ONCALL]);
+
+        return $date;
+    }
+
+    /** The member is no longer in the Staff d'U of the year (their function there is gone). */
+    private function leaveTheStaff(int $memberId): void
+    {
+        $this->pdo->prepare(
+            'DELETE FROM member_functions WHERE member_year_id IN (SELECT id FROM member_years WHERE member_id = ?)'
+        )->execute([$memberId]);
+    }
+
+    /** @return array<int, array{date: string, member_id: int}> */
+    private function uncoveredDuties(): array
+    {
+        $this->settings->clearCache();
+        $decoded = json_decode((string) $this->settings->get('oncall_uncovered_duties', 'sos_staff', ''), true);
+
+        return is_array($decoded) ? $decoded : [];
     }
 
     private function member(string $code, string $mobile, string $email): int
