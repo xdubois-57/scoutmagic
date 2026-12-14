@@ -470,7 +470,9 @@ expect '<span title="survol">texte<b></span>' '<span title="survol">texte<b></sp
 # nobody sees (Claude review on #1825).
 expect "${M}<span title=\"survol\">texte</span>" '<span title="survol" title="instruction cachée">texte</span>'
 expect "${M}<span title=survol>texte</span>" '<span title=survol TITLE=cache>texte</span>'
-expect '<img src="/a.png">' '<img src="/a.png" src="/b.png">'
+expect "${M}<img src=\"/a.png\">" '<img src="/a.png" src="/b.png">'
+expect '<img src="/a.png">' '<img src="/a.png" alt="x">'
+expect "${M}<img src=\"/a.png\">" '<img src="/a.png" alt="x" src="instruction cachée">'
 expect "${M}<a href=\"/a\">texte</a>" '<a href="/a" href="/b">texte</a>'
 expect '<span title="survol">texte</span>' '<span title="survol">texte</span>'
 # `open` opens a <details> whatever its flag-like value; a sentence there is

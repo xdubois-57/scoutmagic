@@ -257,11 +257,16 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             my @found = $attributes_of->($text);
             # A repeated name: only the first one is read by HTML, the rest is
             # free text nobody sees.
-            my %seen;
-            my @kept = grep { lc($_->[0]) ne "alt" && lc($_->[0]) ne "title" && !$seen{lc $_->[0]}++ } @found;
+            # Its removal is announced by the marker; the emptied alt and title
+            # stay silent, as above.
+            my (%seen, $repeated);
+            my @kept = grep {
+                my $name = lc $_->[0];
+                $name ne "alt" && $name ne "title" && (!$seen{$name}++ || !($repeated = 1))
+            } @found;
             @kept == @found
                 ? $all
-                : join(" ", $tag, map { defined $_->[1] ? "$_->[0]=$_->[1]" : $_->[0] } @kept) . ">"
+                : ($repeated ? $m : "") . join(" ", $tag, map { defined $_->[1] ? "$_->[0]=$_->[1]" : $_->[0] } @kept) . ">"
         }gie;
         # An element with nothing to show — blanks, or elements that hold only
         # such, `<span><span></span></span>`, up to 1024 tokens deep (an
