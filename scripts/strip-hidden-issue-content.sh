@@ -301,7 +301,10 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             pos($_) = 0;
             while (/<($known)(?=[\s\/>])($attrs)>/gi) {
                 my ($tag, $text, $start, $after) = ($1, $2, $-[0], $+[0]);
-                next if $tag =~ /\A(?:br|hr|wbr|img|input|source|video)\z/i;
+                next if $tag =~ /\A(?:br|hr|wbr|img|input|source)\z/i;
+                # A video paints something only with a source or a poster: one
+                # with neither is an empty box, whose title nobody can hover.
+                next if lc($tag) eq "video" && ($has->($text, "src") || $has->($text, "poster"));
                 next unless lc($tag) eq "a" || $has->($text, "title");
                 my ($q, $end, @stack) = ($after);
                 # Unread unless the walk ends on something it can judge: out of
@@ -317,7 +320,9 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                     if (/\G\Q$m\E/gc) { $q = pos($_); next; }
                     # A line break, a word break or a <source> shows nothing.
                     if (/\G<(?:br|wbr|source)(?=[\s\/>])$attrs>/gci) { $q = pos($_); next; }
-                    if (/\G<(?!(?:br|hr|wbr|img|input|source|video)[\s\/>])($known)(?=[\s\/>])$attrs>/gci) {
+                    # A video that has a source or a poster shows: not empty.
+                    my $video_shows = /\G<video(?=[\s\/>])($attrs)>/i && ($has->($1, "src") || $has->($1, "poster"));
+                    if (!$video_shows && /\G<(?!(?:br|hr|wbr|img|input|source)[\s\/>])($known)(?=[\s\/>])$attrs>/gci) {
                         push @stack, lc $1;
                         $q = pos($_);
                         next;
@@ -370,8 +375,16 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # holding nothing — `[<wbr>](…)`, `[<span></span>](…)` — shows no text
         # either, whatever its destination. Every alternative starts with its
         # own character, so the run is read one way only.
-        my $nothing = qr/(?>(?:$blank|\Q$m\E|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<(?:\/|(?!(?i:hr|img|input|video)[\s\/>]))[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>)*)/;
-        s{(?<!!)\[$nothing\]\($anydest\)}{$m}g;
+        my $nothing = qr/(?>(?:$blank|\Q$m\E|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<(?:\/|(?!(?i:hr|img|input)[\s\/>]))[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>)*)/;
+        # A video with a source or a poster in the text shows: the link is kept.
+        s{(?<!!)\[($nothing)\]\($anydest\)}{
+            my ($all, $text, $keep) = ($&, $1, 0);
+            while ($text =~ /<video(?=[\s\/>])($attrs)>/gi) {
+                my $text_attrs = $1;
+                $keep = 1 if $has->($text_attrs, "src") || $has->($text_attrs, "poster");
+            }
+            $keep ? $all : $m
+        }ge;
         # Issue #1583: any attribute GitHub removes or never shows carries free
         # text nobody sees — `data-*`, `align="…"`, `name`, `id`, `class`,
         # `headers`, `srcset`. A list of the hidden forms never converged

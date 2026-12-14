@@ -230,6 +230,14 @@ out="$(cat "${tmp}/out")"
 [[ "$(title_case 33 intrus xdubois-57)" == 0 ]]
 [[ "$(cat "${tmp}/out")" != *"${title_warn}"* ]] || fail "a maintainer's rename after a third party's is a reviewed title"
 
+# A lookup that fails says so for the title too, never a clean title.
+reset
+fixture "${repo}/issues/34" '{"title":"Titre du ticket","state":"open","user":{"login":"chef","type":"User"},"created_at":"","body":"Le texte."}'
+fixture "${repo}/issues/34/comments" '[]'
+[[ "$(GH_FAIL_PATH=graphql run 34)" == 0 ]] || fail "an unverifiable title must not fail the read: $(cat "${tmp}/err")"
+[[ "$(cat "${tmp}/out")" == *"${title_warn}"* && "$(cat "${tmp}/out")" == *"title could not be checked"* \
+  && "$(cat "${tmp}/err")" == *"${title_warn}: unverifiable"* ]] || fail "the unverifiable title must be said: $(cat "${tmp}/out") $(cat "${tmp}/err")"
+
 # The editor describes the body that is printed (CodeRabbit, issue #1583): the
 # body is read, then the editors, then the body again, and the three must
 # agree. A body that changes in between is read again.

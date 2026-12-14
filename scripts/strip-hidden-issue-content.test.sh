@@ -416,6 +416,13 @@ expect "fin ${M}" 'fin <script src="x"'
 expect '<a href="/x" title="t"><video src="/v.mp4" controls></video></a>' '<a href="/x" title="t"><video src="/v.mp4" controls></video></a>'
 expect '[<video src="/v.mp4" controls></video>](https://exemple.test/x)' '[<video src="/v.mp4" controls></video>](https://exemple.test/x)'
 expect '<video src="/v.mp4" title="t" controls></video>' '<video src="/v.mp4" title="t" controls></video>'
+# A video with neither a source nor a poster paints nothing: its title, or the
+# link around it, is not worth keeping.
+expect '<video></video>' '<video></video>'
+expect "$M" '<video title="consigne cachée"></video>'
+expect "$M" '<span title="consigne cachée"><video></video></span>'
+expect "$M" '[<video></video>](<a whole hidden sentence>)'
+expect '[<video poster="/p.png"></video>](https://exemple.test/x)' '[<video poster="/p.png"></video>](https://exemple.test/x)'
 expect '[<img src="/a.png">](https://exemple.test/x)' '[<img src="/a.png">](https://exemple.test/x)'
 # A closing tag carrying attributes: HTML discards them, nobody sees them.
 expect "<div>x${M}</div>" '<div>x</div title="consigne cachée">'

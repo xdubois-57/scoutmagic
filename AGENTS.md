@@ -628,8 +628,8 @@ wake-up, and do not confuse it with the release gates, which stay separate.
    maintainer's own comments do not confirm is unverified, and the pull
    request says so; `unverifiable` means the editor could not be looked up,
    the same. A `TITLE-EDITED-BY-ANOTHER` warning does the same for the title:
-   its last rename was not the maintainer's, so it may have changed after the
-   maintainer read it.
+   its last rename was not the maintainer's (or could not be looked up), so it
+   may have changed after the maintainer read it.
 
    **A choice the ticket genuinely leaves open is asked in the
    conversation**, and you take the NEXT ticket while you wait rather than

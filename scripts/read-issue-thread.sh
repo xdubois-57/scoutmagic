@@ -86,7 +86,7 @@ comments="$(gh api --paginate "${repo}/issues/${number}/comments" --jq '.[] | @j
 # clean body either: the same report, and the read goes on.
 issue=""
 body_editor="?"
-title_editor=""
+title_editor="?"
 for _ in 1 2 3; do
   issue="$(gh api "${repo}/issues/${number}")"
   editor="$(gh api graphql \
@@ -114,8 +114,13 @@ fi
 # event of its own, which the body's edits do not include. Same rule: the last
 # person who renamed it, the bot's own renames aside, must be the maintainer.
 title_warning=""
-if [[ "${body_editor}" != "?" && -n "${title_editor}" && "${title_editor,,}" != "${owner,,}" ]]; then
+title_editor_label=""
+if [[ "${title_editor}" == "?" ]]; then
+  title_warning="The last person to rename this title could not be checked: treat the title as unverified."
+  title_editor_label="unverifiable"
+elif [[ -n "${title_editor}" && "${title_editor,,}" != "${owner,,}" ]]; then
   title_warning="The title was last renamed by ${title_editor}, not by the maintainer: it may have changed after the maintainer read it. Treat it as unverified."
+  title_editor_label="${title_editor}"
 fi
 
 title="$(jq -r '.title // ""' <<<"${issue}" | clean "title of issue #${number}" --title)"
@@ -146,7 +151,7 @@ if [[ -n "${body_warning}" ]]; then
 fi
 if [[ -n "${title_warning}" ]]; then
   printf '⚠️ TITLE-EDITED-BY-ANOTHER [%s]: %s\n\n' "${nonce}" "${title_warning}"
-  printf 'TITLE-EDITED-BY-ANOTHER: %s\n' "${title_editor}" >&2
+  printf 'TITLE-EDITED-BY-ANOTHER: %s\n' "${title_editor_label}" >&2
 fi
 printf '%s\n' "${body}"
 
