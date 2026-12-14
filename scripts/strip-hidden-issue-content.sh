@@ -335,9 +335,10 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
                     }
                     # A tag the sanitizer of GitHub removes (an unlisted name,
                     # `<sometag>`) shows nothing either, closing ones too; an
-                    # image, a rule and a checkbox show. Letters, digits and
-                    # hyphens only: `<https://…>` is an autolink, text.
-                    if (/\G<\/?(?!(?:hr|img|input)[\s\/>])[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>/gci) { $q = pos($_); next; }
+                    # image, a rule and a checkbox show, but their closing tags
+                    # (`</img>`, which HTML drops) show nothing. Letters, digits
+                    # and hyphens only: `<https://…>` is an autolink, text.
+                    if (/\G<(?:\/|(?!(?:hr|img|input)[\s\/>]))[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>/gci) { $q = pos($_); next; }
                     # The text ends inside the element: nothing shown so far, and
                     # HTML closes it there. Never trusted.
                     last if $q >= length($_);
@@ -365,7 +366,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
         # holding nothing — `[<wbr>](…)`, `[<span></span>](…)` — shows no text
         # either, whatever its destination. Every alternative starts with its
         # own character, so the run is read one way only.
-        my $nothing = qr/(?>(?:$blank|\Q$m\E|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<\/?(?!(?i:hr|img|input)[\s\/>])[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>)*)/;
+        my $nothing = qr/(?>(?:$blank|\Q$m\E|<(?:br|wbr|source)(?=[\s\/>])$attrs>|<(?:\/|(?!(?i:hr|img|input)[\s\/>]))[A-Za-z][A-Za-z0-9-]*(?=[\s\/>])$attrs>)*)/;
         s{(?<!!)\[$nothing\]\($anydest\)}{$m}g;
         # Issue #1583: any attribute GitHub removes or never shows carries free
         # text nobody sees — `data-*`, `align="…"`, `name`, `id`, `class`,

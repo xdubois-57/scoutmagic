@@ -400,6 +400,10 @@ expect "${M}<img src=\"/a.png\">" '<img src="/a.png" width="texte libre">'
 expect "<span title=\"secret\">${M}<img src=\"/a.png\"></span>" '<span title="secret"><img src="/a.png" width="0" height="0"></span>'
 expect "${M}<img src=\"/a.png\" height=10>" '<img src="/a.png" width="00%" height=10>'
 expect "${M}<img src=\"/a.png\">" '<img src="/a.png" width="0px">'
+# A stray closing tag of a void element (`</img>`) is dropped by HTML and shows nothing.
+expect "$M" '[</img>](<a whole hidden sentence>)'
+expect "$M" '[</hr></input>](<a whole hidden sentence>)'
+expect '[<img src="/a.png">](https://exemple.test/x)' '[<img src="/a.png">](https://exemple.test/x)'
 # A tag with several hidden attributes shows one marker, and one pass is enough.
 expect "${M}<span title=\"survol\">x</span>" '<span data-a="1" title="survol" class="c" data-b="2">x</span>'
 # What is shown stays: link, image, size, alignment, a picture's sources.
