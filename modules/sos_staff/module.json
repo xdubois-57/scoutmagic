@@ -226,6 +226,14 @@
       "label": "Personne de garde injoignable",
       "description": "Identifiant interne : la personne prévue de garde a un GSM invalide dans Desk, et la redirection prévue est le numéro par défaut. Vide quand la personne de garde est joignable. Non modifiable.",
       "editable": false
+    },
+    {
+      "key": "oncall_uncovered_duties",
+      "default_value": "",
+      "type": "textarea",
+      "label": "Gardes non assurées",
+      "description": "Liste interne (identifiants et dates) des gardes des trente prochains jours confiées à une personne qui n'est plus au Staff d'U avec un GSM, relevée à chaque contrôle de la redirection. Non modifiable.",
+      "editable": false
     }
   ],
   "notifications": [

@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\SosStaff\Service;
 
 use Core\Journal\JournalService;
+use Core\Service\DateInput;
 use Modules\SosStaff\Api\ProviderException;
 
 /**
@@ -44,6 +45,8 @@ class RedirectReconciler
     public const NO_DESTINATION = 'no_destination';
     public const UNUSABLE_NUMBER = 'unusable_number';
     public const SIMULATED = 'simulated';
+    /** How far ahead an uncovered duty is looked for and announced (issue #1520). */
+    public const UNCOVERED_LOOKAHEAD_DAYS = 30;
 
     /**
      * @param (\Closure(): \DateTimeImmutable)|null $clock
@@ -70,7 +73,11 @@ class RedirectReconciler
      * needs the PAIR to be consistent, since the handover notices are gated
      * on the two being different people (review of #1375).
      *
+     * `date` is the planning day that governs the line at this moment —
+     * yesterday's until the changeover hour.
+     *
      * @return array{
+     *   date: string,
      *   member_id: ?int,
      *   previous_member_id: ?int,
      *   number: ?string,
@@ -87,6 +94,7 @@ class RedirectReconciler
         $destination = $this->redirectService->resolveDestination($memberId, $scoutYearId);
 
         return [
+            'date' => $target['date'],
             'member_id' => $memberId,
             'previous_member_id' => $target['previous_member_id'],
             'number' => $destination['number'],
@@ -134,6 +142,13 @@ class RedirectReconciler
         // still have to be told once and the attention point raised. It
         // reads nothing from the operator, so an outage does not delay it.
         $this->redirectService->noteUnreachablePlannedMember($expected['unreachable_member_id'], $scoutYearId);
+        // The duties of the coming days the planning gives somebody no
+        // longer in the list (issue #1520) — told before the day comes, not
+        // discovered on it. Read from the planning and the roster alone.
+        $this->redirectService->noteUncoveredDuties(
+            $this->uncoveredDutiesFrom($expected['date'], $scoutYearId),
+            $scoutYearId
+        );
 
         if ($expected['number'] === null) {
             // Nobody on duty and no usable default number: a configuration
@@ -252,6 +267,23 @@ class RedirectReconciler
         }
 
         return $outcome(self::CORRECTED);
+    }
+
+    /**
+     * The uncovered duties from the planning day that governs the line now,
+     * over UNCOVERED_LOOKAHEAD_DAYS more days.
+     *
+     * @return array<int, array{date: string, member_id: int}>
+     */
+    private function uncoveredDutiesFrom(string $fromDate, int $scoutYearId): array
+    {
+        $from = DateInput::requireFromStorage($fromDate, 'sos_staff planning day');
+
+        return $this->onCallService->uncoveredDuties(
+            $fromDate,
+            $from->modify('+' . self::UNCOVERED_LOOKAHEAD_DAYS . ' days')->format('Y-m-d'),
+            array_column($this->settingsService->getStaffOptions($scoutYearId), 'member_id')
+        );
     }
 
     private function now(): \DateTimeImmutable

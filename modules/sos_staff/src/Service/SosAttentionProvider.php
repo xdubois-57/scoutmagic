@@ -10,6 +10,7 @@ namespace Modules\SosStaff\Service;
 
 use Core\Attention\AttentionPoint;
 use Core\Attention\AttentionPointProvider;
+use Core\Service\DateInput;
 
 /**
  * The telephony provider behind the SOS number, not configured or failing
@@ -27,6 +28,10 @@ use Core\Attention\AttentionPointProvider;
  *   (SosSettingsService::unreachablePlannedMemberId()). Urgent, for as long
  *   as it is true — the line may be right, and nobody has the duty phone the
  *   planning promised. Names the member, never the number.
+ *
+ * - **A duty nobody will hold** (issue #1520): the planning gives a day of
+ *   the coming month to somebody no longer in the Staff d'U with a GSM.
+ *   Urgent, named with the date, from what the last check of the line found.
  *
  * - **A default number that no longer holds**, or **Staff d'U GSMs that
  *   are no phone number** (issue #1125): read from the roster of the year,
@@ -91,6 +96,11 @@ class SosAttentionProvider implements AttentionPointProvider
             $points[] = $unreachable;
         }
 
+        $uncovered = $this->uncoveredDutiesPoint($scoutYearId);
+        if ($uncovered !== null) {
+            $points[] = $uncovered;
+        }
+
         $stale = $this->staleDefaultNumberPoint($scoutYearId);
         if ($stale !== null) {
             $points[] = $stale;
@@ -140,6 +150,43 @@ class SosAttentionProvider implements AttentionPointProvider
                 . 'son précédent destinataire à défaut). Corrigez le GSM dans Desk, puis réimportez.',
             actionLabel: "Voir le téléphone d'urgence",
             actionUrl: '/admin/sos',
+            severity: AttentionPoint::SEVERITY_URGENT
+        );
+    }
+
+    /**
+     * Duties of the coming days given to somebody who is no longer in the
+     * Staff d'U of the year with a GSM (issue #1520): the planning still
+     * shows them, the line will go to the default number. Read from what
+     * the last check of the line found (SosSettingsService::
+     * uncoveredDuties()), and urgent: nobody has the duty phone the
+     * planning promised.
+     */
+    private function uncoveredDutiesPoint(int $scoutYearId): ?AttentionPoint
+    {
+        $duties = $this->settings->uncoveredDuties();
+        if ($duties === []) {
+            return null;
+        }
+
+        $labels = [];
+        $lines = [];
+        foreach ($duties as $duty) {
+            $labels[$duty['member_id']] ??= $this->settings->labelForMember($duty['member_id'], $scoutYearId)
+                ?? "un membre qui n'est plus inscrit cette année";
+            $lines[] = (DateInput::iso($duty['date'])?->format('d/m/Y') ?? $duty['date'])
+                . ' : ' . $labels[$duty['member_id']];
+        }
+
+        return new AttentionPoint(
+            title: count($duties) === 1
+                ? "Une garde SOS n'est pas assurée"
+                : count($duties) . ' gardes SOS ne sont pas assurées',
+            why: 'Le planning confie ces gardes à une personne qui ne fait plus partie du Staff d\'U avec un GSM '
+                . 'dans Desk (' . implode(' ; ', $lines) . ') : ces jours-là, le numéro SOS est redirigé vers le '
+                . "numéro par défaut. Confiez la garde à quelqu'un d'autre, ou corrigez Desk puis réimportez.",
+            actionLabel: 'Voir le planning',
+            actionUrl: '/admin/sos/planning?month=' . substr($duties[0]['date'], 0, 7),
             severity: AttentionPoint::SEVERITY_URGENT
         );
     }

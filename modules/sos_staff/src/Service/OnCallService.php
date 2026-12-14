@@ -188,8 +188,12 @@ class OnCallService
      * are marked and only the first is used — the honest way to show that
      * the extra marks change nothing.
      *
+     * `uncovered_member_ids` (issue #1520) are the members marked on call
+     * that day who are no longer in the list, on a day nobody of the list
+     * holds — the day the page shows as « garde non assurée ».
+     *
      * @param int[] $orderedStaffMemberIds roster order, as saveMonth() takes it
-     * @return array<string, array{member_id: ?int, oncall_count: int}> keyed by ISO date
+     * @return array<string, array{member_id: ?int, oncall_count: int, uncovered_member_ids: int[]}> keyed by ISO date
      */
     public function resolveTargetsForMonth(int $year, int $month, array $orderedStaffMemberIds): array
     {
@@ -218,14 +222,107 @@ class OnCallService
                 }
             }
 
+            $target = $this->resolveTarget($dayAssignments, $orderedStaffMemberIds);
+            $uncovered = $target === null
+                ? self::unlistedOnCallMemberIds($dayAssignments, $orderedStaffMemberIds)
+                : [];
+            sort($uncovered);
             $targets[$dateStr] = [
-                'member_id' => $this->resolveTarget($dayAssignments, $orderedStaffMemberIds),
+                'member_id' => $target,
                 'oncall_count' => $onCallCount,
+                'uncovered_member_ids' => $uncovered,
             ];
             $cursor = $cursor->modify('+1 day');
         }
 
         return $targets;
+    }
+
+    /**
+     * The duties nobody will actually hold, from $fromDate to $toDate
+     * included (issue #1520): a member marked on call that day who is no
+     * longer one of $orderedStaffMemberIds — they left the Staff d'U of the
+     * year, or Desk no longer has a GSM for them — while nobody of the list
+     * is on call that day. resolveTarget() skips them without a word, so
+     * the calls go to the default number while the planning still names
+     * them; this is what says so.
+     *
+     * A day where somebody of the list is also on call is NOT uncovered:
+     * the first of the list holds it, as it would have anyway.
+     *
+     * Ids and dates only — never a name or a number.
+     *
+     * @param int[] $orderedStaffMemberIds
+     * @return array<int, array{date: string, member_id: int}> by date, then member id
+     */
+    public function uncoveredDuties(string $fromDate, string $toDate, array $orderedStaffMemberIds): array
+    {
+        $byDate = [];
+        foreach ($this->repository->findForRange($fromDate, $toDate) as $assignment) {
+            $byDate[$assignment->date][] = $assignment;
+        }
+
+        $uncovered = [];
+        foreach ($byDate as $date => $dayAssignments) {
+            if ($this->resolveTarget($dayAssignments, $orderedStaffMemberIds) !== null) {
+                continue;
+            }
+            $memberIds = self::unlistedOnCallMemberIds($dayAssignments, $orderedStaffMemberIds);
+            sort($memberIds);
+            foreach ($memberIds as $memberId) {
+                $uncovered[] = ['date' => (string) $date, 'member_id' => $memberId];
+            }
+        }
+
+        return $uncovered;
+    }
+
+    /**
+     * The members who have at least one row in the month but are not in
+     * $orderedStaffMemberIds (issue #1520): the planning page shows them
+     * apart, so that their duties are seen — and can be removed — rather
+     * than silently kept or silently lost.
+     *
+     * @param int[] $orderedStaffMemberIds
+     * @return int[] ascending
+     */
+    public function unlistedMemberIdsForMonth(int $year, int $month, array $orderedStaffMemberIds): array
+    {
+        $firstOfMonth = DateInput::firstOfMonth($year, $month);
+        $lastOfMonth = $firstOfMonth->modify('last day of this month');
+
+        $listed = array_flip(array_map('intval', $orderedStaffMemberIds));
+        $unlisted = [];
+        foreach (
+            $this->repository->findForRange($firstOfMonth->format('Y-m-d'), $lastOfMonth->format('Y-m-d'))
+            as $assignment
+        ) {
+            if (!isset($listed[$assignment->memberId])) {
+                $unlisted[$assignment->memberId] = true;
+            }
+        }
+        $ids = array_keys($unlisted);
+        sort($ids);
+
+        return $ids;
+    }
+
+    /**
+     * @param OnCallAssignment[] $dayAssignments
+     * @param int[] $orderedStaffMemberIds
+     * @return int[]
+     */
+    private static function unlistedOnCallMemberIds(array $dayAssignments, array $orderedStaffMemberIds): array
+    {
+        $listed = array_flip(array_map('intval', $orderedStaffMemberIds));
+        $unlisted = [];
+        foreach ($dayAssignments as $assignment) {
+            if ($assignment->state === OnCallAssignment::STATE_ONCALL && !isset($listed[$assignment->memberId])) {
+                $unlisted[$assignment->memberId] = true;
+            }
+        }
+
+        return array_keys($unlisted);
     }
 
     /**

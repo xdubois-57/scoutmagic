@@ -92,6 +92,8 @@ final class ReconcileRedirectHandlerTest extends TestCase
         // Who is on duty but unreachable (issue #1260): what keeps the urgent
         // attention point up, and what makes one alert per episode.
         $this->settings->register('redirect_unreachable_member_id', '', 'text', 'GSM', 'desc', 'sos_staff');
+        // The coming duties nobody will hold (issue #1520).
+        $this->settings->register('oncall_uncovered_duties', '', 'textarea', 'Gardes', 'desc', 'sos_staff');
         $this->year = (new ScoutYearService($this->pdo))->getCurrentYear()['id'];
         $journal = new JournalService(new JournalRepository($this->pdo));
         $this->tasks = new SchedulerRepository($this->pdo);
@@ -557,6 +559,92 @@ final class ReconcileRedirectHandlerTest extends TestCase
         self::assertSame('', $this->settings->get('redirect_last_failure_at', 'sos_staff', ''));
     }
 
+    /**
+     * Issue #1520, the first way out of the list: the member on duty left
+     * the Staff d'U of the year. The line goes to the default number — and
+     * this is no longer silent: the chefs d'unité are told once, with the
+     * coming duties of theirs, and the list the attention point reads is
+     * kept, ids and dates only.
+     */
+    public function testADutyOfSomebodyWhoLeftTheStaffIsAlertedOnceAndRecorded(): void
+    {
+        $baloo = $this->onDuty('baloo', '+32470000055');
+        $inFiveDays = $this->planDuty($baloo, '+5 days');
+        $this->leaveTheStaff($baloo);
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+
+        $this->runner->processOverdue();
+
+        self::assertSame([self::DEFAULT_NUMBER], $this->changes, 'the line goes to the default number');
+        self::assertSame(['chef@example.test'], $this->mailedTo);
+        self::assertSame(['oncall_duty_uncovered' => 'warning'], $this->journal('oncall_duty_uncovered'));
+        $recorded = $this->uncoveredDuties();
+        $today = (new \DateTimeImmutable('today'))->format('Y-m-d');
+        self::assertContains(['date' => $today, 'member_id' => $baloo], $recorded);
+        self::assertContains(['date' => $inFiveDays, 'member_id' => $baloo], $recorded);
+        self::assertStringNotContainsString(
+            '+3247',
+            (string) $this->settings->get('oncall_uncovered_duties', 'sos_staff', '')
+        );
+
+        // An hour later, nothing new: no second alert, the list stays.
+        $this->makeDue((int) $this->pending(ReconcileRedirectHandler::REFERENCE_HOURLY)[0]['id']);
+        $this->runner->processOverdue();
+
+        self::assertSame(['chef@example.test'], $this->mailedTo);
+        self::assertSame($recorded, $this->uncoveredDuties());
+    }
+
+    /** The second way out: Desk no longer holds a GSM for them at all. */
+    public function testADutyOfSomebodyWithoutAGsmAnyMoreIsUncovered(): void
+    {
+        $baloo = $this->onDuty('baloo', '+32470000055');
+        $this->pdo->prepare('UPDATE member_years SET mobile_encrypted = NULL WHERE member_id = ?')->execute([$baloo]);
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+
+        $this->runner->processOverdue();
+
+        self::assertSame([self::DEFAULT_NUMBER], $this->changes);
+        self::assertSame(['chef@example.test'], $this->mailedTo);
+        self::assertContains(
+            ['date' => (new \DateTimeImmutable('today'))->format('Y-m-d'), 'member_id' => $baloo],
+            $this->uncoveredDuties()
+        );
+    }
+
+    /**
+     * A duty added since the last pass is alerted on its own; one handed to
+     * somebody of the list drops out of the list without a word.
+     */
+    public function testANewUncoveredDutyIsAlertedAndACoveredOneDropsOut(): void
+    {
+        $baloo = $this->onDuty('baloo', '+32470000055');
+        $this->leaveTheStaff($baloo);
+        $this->queueNow(ReconcileRedirectHandler::REFERENCE_HOURLY, []);
+        $this->runner->processOverdue();
+        self::assertCount(1, $this->mailedTo);
+
+        $inThreeDays = $this->planDuty($baloo, '+3 days');
+        $this->makeDue((int) $this->pending(ReconcileRedirectHandler::REFERENCE_HOURLY)[0]['id']);
+        $this->runner->processOverdue();
+        self::assertCount(2, $this->mailedTo, 'the new duty is alerted');
+        self::assertContains(['date' => $inThreeDays, 'member_id' => $baloo], $this->uncoveredDuties());
+
+        // Somebody of the list takes every one of baloo's days.
+        $akela = $this->member('akela', '+32470000077', 'akela@example.test');
+        foreach ($this->uncoveredDuties() as $duty) {
+            $this->pdo->prepare(
+                'INSERT INTO sos_oncall_assignments (member_id, assignment_date, state) VALUES (?, ?, ?)'
+            )->execute([$akela, $duty['date'], OnCallAssignment::STATE_ONCALL]);
+        }
+        $this->makeDue((int) $this->pending(ReconcileRedirectHandler::REFERENCE_HOURLY)[0]['id']);
+        $this->runner->processOverdue();
+
+        self::assertSame([], $this->uncoveredDuties());
+        self::assertSame('', $this->settings->get('oncall_uncovered_duties', 'sos_staff', ''));
+        self::assertCount(2, $this->mailedTo, 'nothing to alert about a duty that is covered');
+    }
+
     public function testBootstrapSeedsTheHourlyChainOnce(): void
     {
         ReconcileRedirectHandler::bootstrap($this->scheduler);
@@ -666,6 +754,34 @@ final class ReconcileRedirectHandlerTest extends TestCase
         }
 
         return $member;
+    }
+
+    /** One more on-call day, $relative from today; returns its date. */
+    private function planDuty(int $memberId, string $relative): string
+    {
+        $date = (new \DateTimeImmutable($relative))->format('Y-m-d');
+        $this->pdo->prepare(
+            'INSERT INTO sos_oncall_assignments (member_id, assignment_date, state) VALUES (?, ?, ?)'
+        )->execute([$memberId, $date, OnCallAssignment::STATE_ONCALL]);
+
+        return $date;
+    }
+
+    /** The member is no longer in the Staff d'U of the year (their function there is gone). */
+    private function leaveTheStaff(int $memberId): void
+    {
+        $this->pdo->prepare(
+            'DELETE FROM member_functions WHERE member_year_id IN (SELECT id FROM member_years WHERE member_id = ?)'
+        )->execute([$memberId]);
+    }
+
+    /** @return array<int, array{date: string, member_id: int}> */
+    private function uncoveredDuties(): array
+    {
+        $this->settings->clearCache();
+        $decoded = json_decode((string) $this->settings->get('oncall_uncovered_duties', 'sos_staff', ''), true);
+
+        return is_array($decoded) ? $decoded : [];
     }
 
     private function member(string $code, string $mobile, string $email): int

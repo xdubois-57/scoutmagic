@@ -33,6 +33,7 @@ class SosSettingsService
     private const EMAIL_NOTIFICATIONS_KEY = 'email_notifications_enabled';
     private const REDIRECT_LAST_FAILURE_KEY = 'redirect_last_failure_at';
     private const UNREACHABLE_MEMBER_KEY = 'redirect_unreachable_member_id';
+    private const UNCOVERED_DUTIES_KEY = 'oncall_uncovered_duties';
 
     /**
      * age_branches.sort_order values for Baladins/Louveteaux/Éclaireurs/
@@ -406,6 +407,55 @@ class SosSettingsService
             }
         } catch (\Throwable) {
             // See above.
+        }
+    }
+
+    /**
+     * The duties of the coming days held by somebody no longer in the
+     * Staff d'U with a GSM (issue #1520), as the last check of the line
+     * found them: the urgent attention point reads it, and the chefs
+     * d'unité are alerted for a duty the first time it appears in it.
+     * Ids and dates only (SECURITY.md §11); an unreadable value is empty.
+     *
+     * @return array<int, array{date: string, member_id: int}>
+     */
+    public function uncoveredDuties(): array
+    {
+        $decoded = json_decode(
+            (string) $this->coreSettingService->get(self::UNCOVERED_DUTIES_KEY, 'sos_staff', ''),
+            true
+        );
+        if (!is_array($decoded)) {
+            return [];
+        }
+
+        $duties = [];
+        foreach ($decoded as $duty) {
+            $date = is_array($duty) && is_string($duty['date'] ?? null)
+                ? DateInput::isoStringOrNull($duty['date']) : null;
+            $memberId = is_array($duty) && is_int($duty['member_id'] ?? null) ? $duty['member_id'] : 0;
+            if ($date !== null && $memberId > 0) {
+                $duties[] = ['date' => $date, 'member_id' => $memberId];
+            }
+        }
+
+        return $duties;
+    }
+
+    /**
+     * Best-effort, like recordRedirectOutcome(). An empty list clears it.
+     *
+     * @param array<int, array{date: string, member_id: int}> $duties
+     */
+    public function recordUncoveredDuties(array $duties): void
+    {
+        try {
+            $value = $duties === [] ? '' : (string) json_encode(array_values($duties));
+            if ((string) $this->coreSettingService->get(self::UNCOVERED_DUTIES_KEY, 'sos_staff', '') !== $value) {
+                $this->coreSettingService->setInternal(self::UNCOVERED_DUTIES_KEY, $value, 'sos_staff');
+            }
+        } catch (\Throwable) {
+            // See recordRedirectOutcome().
         }
     }
 

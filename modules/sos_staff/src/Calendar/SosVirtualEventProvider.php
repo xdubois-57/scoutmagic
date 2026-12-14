@@ -43,6 +43,7 @@ use Modules\SosStaff\Repository\OnCallRepository;
 class SosVirtualEventProvider implements VirtualEventProviderInterface
 {
     private const EVENT_TITLE_PREFIX = "SOS Staff d'U : ";
+    private const UNCOVERED_TITLE_PREFIX = "SOS Staff d'U — garde non assurée : ";
 
     /**
      * How far beyond the requested window assignments are read, so a
@@ -55,10 +56,18 @@ class SosVirtualEventProvider implements VirtualEventProviderInterface
      */
     private const STREAK_MARGIN_DAYS = 62;
 
+    /**
+     * @param (\Closure(int): int[])|null $listedMemberIds the members the SOS
+     *        line can follow in a scout year — SosSettingsService::
+     *        getStaffOptions(). A duty of anybody else is published as not
+     *        covered (issue #1520), since the calls go to the default number.
+     *        Null: every duty is published as it is planned.
+     */
     public function __construct(
         private OnCallRepository $onCallRepository,
         private MemberService $memberService,
-        private CalendarDirectoryInterface $calendarDirectory
+        private CalendarDirectoryInterface $calendarDirectory,
+        private ?\Closure $listedMemberIds = null
     ) {
     }
 
@@ -95,6 +104,9 @@ class SosVirtualEventProvider implements VirtualEventProviderInterface
 
         $from = $windowStart->format('Y-m-d');
         $to = $windowEnd->format('Y-m-d');
+        $listed = $this->listedMemberIds !== null
+            ? array_flip(array_map('intval', ($this->listedMemberIds)($viewer->scoutYearId)))
+            : null;
         $events = [];
         foreach ($onCallDatesByMember as $memberId => $dates) {
             // findForRange() already returns dates ascending, but the
@@ -114,7 +126,11 @@ class SosVirtualEventProvider implements VirtualEventProviderInterface
                 $events[] = new VirtualEvent(
                     uid: self::streakUid($memberId, $start),
                     calendarId: $calendarId,
-                    title: self::EVENT_TITLE_PREFIX . $label,
+                    // Somebody no longer in the list (issue #1520): the
+                    // planning still names them, the line does not follow.
+                    title: ($listed === null || isset($listed[$memberId])
+                        ? self::EVENT_TITLE_PREFIX
+                        : self::UNCOVERED_TITLE_PREFIX) . $label,
                     startDate: $start,
                     endDate: $end
                 );

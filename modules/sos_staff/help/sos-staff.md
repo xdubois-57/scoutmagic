@@ -7,7 +7,7 @@ role_min: admin
 question: Téléphone d'urgence : qui est de garde ce week-end ?
 question: Comment remplir la grille de garde du mois ?
 paths: /admin/sos/planning
-related: sos-staff-redirection, sos-staff-reglages, config-sos
+related: sos-staff-redirection, sos-staff-reglages, sos-staff-garde-non-assuree, config-sos
 ---
 
 Le numéro SOS de l'unité sonne toujours chez quelqu'un : l'onglet
@@ -49,6 +49,12 @@ de la journée sont rappelées en tête.
 Vous planifiez ici les gardes de tout le monde, toujours dans l'année
 en cours : une année prévisualisée ne change rien ici, un bandeau le
 rappelle.
+
+## Une garde « non assurée »
+
+Une personne de garde qui quitte le Staff d'Unité, ou dont Desk n'a plus le
+GSM, ne reçoit plus les appels : le planning l'affiche, et le site
+prévient. Voir « Une garde SOS non assurée ».
 
 ## Les gardes sur le calendrier
 

@@ -52,6 +52,7 @@ class SosAdminController extends AbstractController
     private const PAGE_PLANNING = '/admin/sos/planning';
     private const PAGE_SETTINGS = '/admin/sos/reglages';
     private const SIMULATION_MESSAGE = "Opérateur simulé : la vraie ligne n'est pas pilotée.";
+    private const UNLISTED_MEMBER_FALLBACK_LABEL = "Membre qui n'est plus inscrit cette année";
 
     /** @param (\Closure(): \DateTimeImmutable)|null $clock */
     public function __construct(
@@ -145,6 +146,17 @@ class SosAdminController extends AbstractController
 
         $sectionActivity = $this->buildSectionActivity($year, $month, $role);
         $defaultMemberId = $this->settingsService->resolveDefaultNumberMemberId($effectiveYear->id);
+        // Issue #1520: members with a duty this month who are no longer in
+        // the list — shown apart, their duties marked « non assurée », and
+        // removable; never silently dropped by the next save.
+        $unlistedMembers = array_map(
+            fn(int $memberId): array => [
+                'member_id' => $memberId,
+                'label' => $this->settingsService->labelForMember($memberId, $effectiveYear->id)
+                    ?? self::UNLISTED_MEMBER_FALLBACK_LABEL,
+            ],
+            $this->onCallService->unlistedMemberIdsForMonth($year, $month, $orderedStaffMemberIds)
+        );
 
         $today = $now->format('Y-m-d');
 
@@ -175,9 +187,11 @@ class SosAdminController extends AbstractController
                 $sectionActivity,
                 $this->onCallService->resolveTargetsForMonth($year, $month, $orderedStaffMemberIds),
                 $staffOptions,
-                $today
+                $today,
+                $unlistedMembers
             ),
             'ordered_staff_member_ids' => array_map('intval', $orderedStaffMemberIds),
+            'unlisted_members' => $unlistedMembers,
         ]);
     }
 
@@ -509,12 +523,14 @@ class SosAdminController extends AbstractController
      * @param array<int, array{
      *   section_id: int, label: string, color: ?string, events_by_day: array<string, string[]>
      * }> $sectionActivity
-     * @param array<string, array{member_id: ?int, oncall_count: int}> $targets
+     * @param array<string, array{member_id: ?int, oncall_count: int, uncovered_member_ids: int[]}> $targets
      * @param array<int, array{member_id: int, label: string, mobile: string}> $staffOptions
+     * @param array<int, array{member_id: int, label: string}> $unlistedMembers
      * @return array<int, array{
      *   date: string, day_number: int, day_name: string, date_label: string,
      *   is_today: bool, is_weekend: bool, activity: string[],
-     *   target_member_id: ?int, target_label: ?string, oncall_count: int
+     *   target_member_id: ?int, target_label: ?string, oncall_count: int,
+     *   uncovered_label: ?string
      * }>
      */
     private function buildMobileDays(
@@ -522,7 +538,8 @@ class SosAdminController extends AbstractController
         array $sectionActivity,
         array $targets,
         array $staffOptions,
-        string $today
+        string $today,
+        array $unlistedMembers = []
     ): array {
         $rows = [];
         foreach ($grid['days'] as $day) {
@@ -535,7 +552,9 @@ class SosAdminController extends AbstractController
                 }
             }
 
-            $target = $targets[$day['date']] ?? ['member_id' => null, 'oncall_count' => 0];
+            $target = $targets[$day['date']]
+                ?? ['member_id' => null, 'oncall_count' => 0, 'uncovered_member_ids' => []];
+            $uncoveredIds = $target['uncovered_member_ids'];
 
             $rows[] = [
                 'date' => $day['date'],
@@ -548,6 +567,13 @@ class SosAdminController extends AbstractController
                 'target_member_id' => $target['member_id'],
                 'target_label' => $this->labelFromOptions($staffOptions, $target['member_id']),
                 'oncall_count' => $target['oncall_count'],
+                // « Garde non assurée — X » (issue #1520): the first member
+                // marked whom the line cannot follow, on a day nobody of the
+                // list holds.
+                'uncovered_label' => $uncoveredIds === []
+                    ? null
+                    : ($this->labelFromOptions($unlistedMembers, $uncoveredIds[0])
+                        ?? self::UNLISTED_MEMBER_FALLBACK_LABEL),
             ];
         }
 
@@ -563,7 +589,7 @@ class SosAdminController extends AbstractController
     }
 
     /**
-     * @param array<int, array{member_id: int, label: string, mobile: string}> $staffOptions
+     * @param array<int, array{member_id: int, label: string, mobile?: string}> $staffOptions
      */
     private function labelFromOptions(array $staffOptions, ?int $memberId): ?string
     {
@@ -758,6 +784,14 @@ class SosAdminController extends AbstractController
 
         $staffOptions = $this->settingsService->getStaffOptions($effectiveYear->id);
         $orderedStaffMemberIds = array_column($staffOptions, 'member_id');
+        $listedMemberIds = array_map('intval', $orderedStaffMemberIds);
+        // A member who left the list but still has a duty this month (issue
+        // #1520) is shown on the page apart, and the grid posts their cells
+        // back like any other: dropping them here is what used to delete
+        // their duties without a word at the next save. Only a day already
+        // recorded for them is kept — a duty can be taken from them, never
+        // given: the list stays the only way in.
+        $recordedStates = $this->onCallService->getMonthGrid($year, $month)['states'];
 
         // Every field of a cell is checked against something this request
         // already knows, not merely cast:
@@ -789,12 +823,16 @@ class SosAdminController extends AbstractController
             }
 
             $memberId = IntegerInput::unsigned($cell['member_id']);
-            if ($memberId === null || !in_array($memberId, array_map('intval', $orderedStaffMemberIds), true)) {
+            if ($memberId === null) {
                 continue;
             }
 
             $date = DateInput::isoStringOrNull(is_string($cell['date']) ? $cell['date'] : null);
             if ($date === null || $date < $firstOfMonth->format('Y-m-d') || $date > $lastOfMonth) {
+                continue;
+            }
+
+            if (!in_array($memberId, $listedMemberIds, true) && !isset($recordedStates[$date][$memberId])) {
                 continue;
             }
 

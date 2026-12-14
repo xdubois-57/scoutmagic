@@ -102,6 +102,14 @@
     /** Roster order — decides who "wins" a day several people are marked on. */
     /** @type {number[]} */
     var orderedMemberIds = data.orderedMemberIds || [];
+    /**
+     * Members with a duty this month who are no longer in the list (issue
+     * #1520): their marks are kept and posted back, never followed by the
+     * line, and can only be removed.
+     *
+     * @type {number[]}
+     */
+    var unlistedMemberIds = data.unlistedMemberIds || [];
 
     /**
      * The business verdict of one envelope. HTTP `ok` is deliberately not
@@ -464,6 +472,26 @@
     }
 
     /**
+     * The first member no longer in the list who is marked on call on a
+     * day nobody of the list holds (issue #1520) — the day is « non
+     * assurée ». Null otherwise.
+     *
+     * @param {string} date
+     * @returns {number|null}
+     */
+    function uncoveredMemberForDate(date) {
+        if (targetForDate(date) !== null) {
+            return null;
+        }
+        for (const memberId of unlistedMemberIds) {
+            if (stateOf(date, String(memberId)) === 'oncall') {
+                return memberId;
+            }
+        }
+        return null;
+    }
+
+    /**
      * How many people are marked on call on $date — one is the normal case,
      * more than one is what the row flags, since the extra marks change
      * nothing.
@@ -511,20 +539,31 @@
 
         var target = targetForDate(date);
         var name = target === null ? null : memberNameFor(target);
+        var uncovered = uncoveredMemberForDate(date);
+        var uncoveredName = uncovered === null ? null : memberNameFor(uncovered);
         var label = /** @type {HTMLElement|null} */ (row.querySelector('[data-day-target]'));
         if (label) {
-            label.textContent = name === null ? (dayList.dataset.defaultTarget || '') : name;
+            if (name !== null) {
+                label.textContent = name;
+            } else if (uncoveredName !== null) {
+                label.textContent = 'Garde non assurée — ' + uncoveredName;
+            } else {
+                label.textContent = dayList.dataset.defaultTarget || '';
+            }
             label.classList.toggle('text-body-secondary', name === null);
         }
 
         // The dot says the same as the words (issue #750): green, someone
-        // is on call; grey, the default number; red, nobody at all.
+        // is on call; amber, a duty nobody will hold (issue #1520); grey,
+        // the default number; red, nobody at all.
         var dot = /** @type {HTMLElement|null} */ (row.querySelector('[data-day-dot]'));
         if (dot) {
             var hasDefault = dayList.dataset.defaultHasMember === '1';
+            var isUncovered = name === null && uncoveredName !== null;
             dot.classList.toggle('text-success', name !== null);
-            dot.classList.toggle('text-body-secondary', name === null && hasDefault);
-            dot.classList.toggle('text-danger', name === null && !hasDefault);
+            dot.classList.toggle('text-warning', isUncovered);
+            dot.classList.toggle('text-body-secondary', name === null && !isUncovered && hasDefault);
+            dot.classList.toggle('text-danger', name === null && !isUncovered && !hasDefault);
         }
 
         var flag = /** @type {HTMLElement|null} */ (row.querySelector('[data-day-multiple]'));
@@ -582,6 +621,14 @@
             var date = cell.dataset.date || '';
             var memberId = cell.dataset.memberId || '';
             if (!date || !memberId) {
+                return;
+            }
+            // A member no longer in the list (issue #1520): a duty of theirs
+            // can be removed, never given.
+            if (cell.dataset.unlisted !== undefined) {
+                if (stateOf(date, memberId) !== null) {
+                    applyState(date, memberId, null);
+                }
                 return;
             }
             applyState(date, memberId, cycle(stateOf(date, memberId)));
@@ -653,8 +700,14 @@
             /** @type {HTMLElement} */ (node).dataset.date = date;
         });
         sheet.querySelectorAll('[data-sheet-member-id]').forEach(function (node) {
-            var memberId = /** @type {HTMLElement} */ (node).dataset.sheetMemberId || '';
+            var block = /** @type {HTMLElement} */ (node);
+            var memberId = block.dataset.sheetMemberId || '';
             repaintCells(date, memberId, stateOf(date, memberId));
+            // Somebody no longer in the list appears only on a day they
+            // still hold something (issue #1520).
+            if (block.dataset.sheetUnlisted !== undefined) {
+                block.classList.toggle('d-none', stateOf(date, memberId) === null);
+            }
         });
 
         // Guarded because Bootstrap's bundle is a separate <script>: with it

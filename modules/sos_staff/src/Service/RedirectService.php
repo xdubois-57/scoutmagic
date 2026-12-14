@@ -9,6 +9,7 @@ declare(strict_types=1);
 namespace Modules\SosStaff\Service;
 
 use Core\Config\AppClock;
+use Core\Service\DateInput;
 use Core\Journal\JournalService;
 use Core\Mail\MailService;
 use Core\Mail\Template\EmailTemplateRenderer;
@@ -291,6 +292,67 @@ class RedirectService
     }
 
     /**
+     * Keeps the duties of the coming days that nobody will hold (issue
+     * #1520) — a member still planned on call who left the Staff d'U of the
+     * year, or whose GSM Desk no longer has — and tells the chefs d'unité
+     * about each the first time it is found, so a duty the planning still
+     * shows is not silently handed to the default number. A duty that was
+     * already known is not alerted again on the next hourly pass; one that
+     * left the list (given to somebody else, removed, past) simply drops out.
+     *
+     * The journal and the stored list carry ids and dates only; the names
+     * go to the chefs d'unité's alert, nowhere else (SECURITY.md §11).
+     *
+     * @param array<int, array{date: string, member_id: int}> $duties
+     */
+    public function noteUncoveredDuties(array $duties, int $scoutYearId): void
+    {
+        $known = [];
+        foreach ($this->settingsService->uncoveredDuties() as $duty) {
+            $known[$duty['date'] . '#' . $duty['member_id']] = true;
+        }
+        $new = array_values(array_filter(
+            $duties,
+            static fn(array $duty): bool => !isset($known[$duty['date'] . '#' . $duty['member_id']])
+        ));
+
+        $this->settingsService->recordUncoveredDuties($duties);
+        if ($new === []) {
+            return;
+        }
+
+        $this->journalService->log(
+            'sos_staff',
+            'oncall_duty_uncovered',
+            'warning',
+            "Garde SOS non assurée : la personne prévue ne fait plus partie du Staff d'U avec un GSM, "
+                . 'les appels iront au numéro par défaut.',
+            ['duties' => $new]
+        );
+
+        $lines = [];
+        foreach ($new as $duty) {
+            $lines[] = self::frenchDate($duty['date']) . ' : '
+                . ($this->settingsService->labelForMember($duty['member_id'], $scoutYearId)
+                    ?? "un membre qui n'est plus inscrit cette année");
+        }
+        $this->sendAdminAlert(
+            (count($new) === 1 ? "Une garde SOS n'est pas assurée" : count($new) . ' gardes SOS ne sont pas assurées')
+                . ' (' . implode(' ; ', $lines) . "). La personne prévue ne fait plus partie du Staff d'U avec un "
+                . "GSM dans Desk : ces jours-là, le numéro SOS est redirigé vers le numéro par défaut. Confiez la "
+                . 'garde à quelqu\'un d\'autre dans le planning, ou corrigez Desk puis réimportez.',
+            $scoutYearId,
+            "Garde SOS non assurée",
+            "Une garde du planning SOS est confiée à quelqu'un qui ne peut plus la recevoir. Vérifiez le planning."
+        );
+    }
+
+    private static function frenchDate(string $isoDate): string
+    {
+        return DateInput::iso($isoDate)?->format('d/m/Y') ?? $isoDate;
+    }
+
+    /**
      * The sentence a refused GSM is alerted with: who, never the number. It
      * goes to the e-mail every chef d'unité receives, and nowhere else —
      * never the journal nor an exception (review of #1194).
@@ -450,8 +512,13 @@ class RedirectService
      * journal line, or « the chefs were warned » is a belief nobody can
      * check (issue #1102).
      */
-    private function sendAdminAlert(string $message, int $scoutYearId): void
-    {
+    private function sendAdminAlert(
+        string $message,
+        int $scoutYearId,
+        string $notificationTitle = 'Redirection du numéro SOS en échec',
+        string $notificationBody = "Le numéro SOS n'a pas pu être redirigé vers la personne de garde. "
+            . 'Vérifiez la redirection.'
+    ): void {
         try {
             $accountIds = $this->userAccountRepository->findStaffAndSuperAdminIds([$scoutYearId], ['admin']);
         } catch (\Throwable $e) {
@@ -506,12 +573,7 @@ class RedirectService
             $this->notificationService->dispatch(
                 self::TYPE_REDIRECT_FAILED,
                 array_map(static fn(int $id): array => ['userAccountId' => $id, 'memberId' => null], $accountIds),
-                [
-                    'title' => 'Redirection du numéro SOS en échec',
-                    'body' => "Le numéro SOS n'a pas pu être redirigé vers la personne de garde. "
-                        . 'Vérifiez la redirection.',
-                    'url' => '/admin/sos',
-                ]
+                ['title' => $notificationTitle, 'body' => $notificationBody, 'url' => '/admin/sos']
             );
         } catch (\Throwable $e) {
             $this->logAlertFailure('notification', $e);

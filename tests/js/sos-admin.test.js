@@ -895,6 +895,83 @@ describe('sos-admin.js', () => {
         });
     });
 
+    describe('a member no longer in the list (issue #1520)', () => {
+        /** Baloo (9) left the Staff d'U but still holds the 1st, beside Alice. */
+        function installUnlisted() {
+            installIsland('sos-admin-data', {
+                year: 2026,
+                month: 3,
+                monthParam: '2026-03',
+                states: { '2026-03-01': { 4: 'oncall', 9: 'oncall' }, '2026-03-02': { 7: 'unavailable' } },
+                orderedMemberIds: [4, 7],
+                unlistedMemberIds: [9],
+            });
+            document.getElementById('sos-day-sheet-status').insertAdjacentHTML('beforebegin', `
+                <div class="d-none" data-sheet-member-id="9" data-sheet-unlisted>
+                    <div data-member-name>Baloo M.</div>
+                    <button type="button" class="btn btn-sm sos-state-button btn-outline-secondary"
+                            data-member-id="9" data-date="" data-state="" aria-pressed="false">Retirer la garde</button>
+                </div>`);
+            document.querySelector('.sos-grid tr').insertAdjacentHTML(
+                'beforeend',
+                '<td class="sos-oncall-cell state-oncall" data-member-id="9" data-date="2026-03-01" data-unlisted>✓</td>'
+                    + '<td class="sos-oncall-cell" data-member-id="9" data-date="2026-03-02" data-unlisted></td>',
+            );
+        }
+
+        it('keeps posting their recorded duty with the rest of the month', async () => {
+            installUnlisted();
+            await boot();
+
+            clickCell('td.sos-oncall-cell[data-member-id="7"]');
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+
+            expect(lastRequest().body.cells).toContainEqual({ member_id: 9, date: '2026-03-01', state: 'oncall' });
+        });
+
+        it('says the day is not covered once nobody of the list holds it', async () => {
+            installUnlisted();
+            await boot();
+            openDay('2026-03-01');
+
+            pressStateButton('4', '');
+
+            const row = dayRow('2026-03-01');
+            expect(row.querySelector('[data-day-target]').textContent).toBe('Garde non assurée — Baloo M.');
+            const dot = row.querySelector('[data-day-dot]');
+            expect(dot.classList.contains('text-warning')).toBe(true);
+            expect(dot.classList.contains('text-body-secondary')).toBe(false);
+            expect(dot.classList.contains('text-success')).toBe(false);
+        });
+
+        it('removes their duty on a click of the desktop cell, and never gives one', async () => {
+            installUnlisted();
+            await boot();
+
+            clickCell('td.sos-oncall-cell[data-member-id="9"][data-date="2026-03-02"]');
+            expect(fetch).not.toHaveBeenCalled();
+
+            clickCell('td.sos-oncall-cell[data-member-id="9"][data-date="2026-03-01"]');
+            await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+
+            const cells = lastRequest().body.cells;
+            expect(cells.some((cell) => cell.member_id === 9)).toBe(false);
+            expect(document.querySelector('td[data-member-id="9"][data-date="2026-03-01"]').textContent).toBe('');
+        });
+
+        it('shows them in the day sheet only on a day they hold something', async () => {
+            installUnlisted();
+            await boot();
+            const block = document.querySelector('[data-sheet-unlisted]');
+
+            openDay('2026-03-01');
+            expect(block.classList.contains('d-none')).toBe(false);
+
+            openDay('2026-03-02');
+            expect(block.classList.contains('d-none')).toBe(true);
+        });
+    });
+
     describe('« Réactiver / Resynchroniser la redirection » — the dashboard (issue #1026)', () => {
         const BLOCK_BEFORE = `
             <section id="sos-status-banner">

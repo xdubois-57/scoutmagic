@@ -775,6 +775,94 @@ class SosAdminControllerTest extends TestCase
         $this->assertSame($baloo, $kept[0]->memberId);
     }
 
+    /**
+     * Issue #1520: a member who left the list — here, Desk has no GSM for
+     * them any more — keeps the duty already recorded when the month is
+     * saved again; it used to be dropped from the posted cells and deleted
+     * without a word. A day never recorded for them is not given them.
+     */
+    public function testSavingTheMonthKeepsTheRecordedDutyOfAMemberWhoLeftTheList(): void
+    {
+        $this->now = new \DateTimeImmutable('2026-06-15 08:00:00');
+        $akela = $this->createStaffduMember('Akela', '+32470000001');
+        $baloo = $this->createStaffduMember('Baloo', '');
+        $this->onCallRepository->replaceRange('2026-07-01', '2026-07-31', [
+            new OnCallAssignment($baloo, '2026-07-06', OnCallAssignment::STATE_ONCALL),
+        ]);
+
+        $response = $this->saveJuly([
+            ['member_id' => $akela, 'date' => '2026-07-05', 'state' => OnCallAssignment::STATE_ONCALL],
+            ['member_id' => $baloo, 'date' => '2026-07-06', 'state' => OnCallAssignment::STATE_ONCALL],
+            ['member_id' => $baloo, 'date' => '2026-07-07', 'state' => OnCallAssignment::STATE_ONCALL],
+        ]);
+
+        $this->assertTrue(json_decode($response->getBody(), true)['success']);
+        $kept = $this->onCallRepository->findForDate('2026-07-06');
+        $this->assertCount(1, $kept);
+        $this->assertSame($baloo, $kept[0]->memberId);
+        $this->assertSame([], $this->onCallRepository->findForDate('2026-07-07'), 'never given a new duty');
+    }
+
+    /** …and the duty is removed when the page no longer posts it — the chief's explicit choice. */
+    public function testTheDutyOfAMemberWhoLeftTheListCanBeRemoved(): void
+    {
+        $this->now = new \DateTimeImmutable('2026-06-15 08:00:00');
+        $akela = $this->createStaffduMember('Akela', '+32470000001');
+        $baloo = $this->createStaffduMember('Baloo', '');
+        $this->onCallRepository->replaceRange('2026-07-01', '2026-07-31', [
+            new OnCallAssignment($baloo, '2026-07-06', OnCallAssignment::STATE_ONCALL),
+        ]);
+
+        $this->saveJuly([
+            ['member_id' => $akela, 'date' => '2026-07-05', 'state' => OnCallAssignment::STATE_ONCALL],
+        ]);
+
+        $this->assertSame([], $this->onCallRepository->findForDate('2026-07-06'));
+    }
+
+    /**
+     * The planning shows the duty as not covered: a warning naming the
+     * member, a « hors liste » column whose cells can only be emptied, the
+     * day row says « Garde non assurée », and the island lists them — by id.
+     */
+    public function testThePlanningShowsTheDutyOfAMemberWhoLeftTheListAsNotCovered(): void
+    {
+        $this->now = new \DateTimeImmutable('2026-07-01 08:00:00');
+        $this->createStaffduMember('Akela', '+32470000001');
+        $baloo = $this->createStaffduMember('Baloo', '', 'Paul', 'Martin');
+        $this->onCallRepository->replaceRange('2026-07-01', '2026-07-31', [
+            new OnCallAssignment($baloo, '2026-07-06', OnCallAssignment::STATE_ONCALL),
+        ]);
+
+        $body = $this->planning(['month' => '2026-07']);
+
+        $this->assertMatchesRegularExpression('/id="sos-planning-unlisted"[^>]*>.*Baloo \(Paul Martin\)/s', $body);
+        $this->assertStringContainsString('Baloo (Paul Martin) (hors liste)', $body);
+        $this->assertMatchesRegularExpression(
+            '/data-member-id="' . $baloo . '" data-date="2026-07-06" data-unlisted/',
+            $body
+        );
+        $this->assertMatchesRegularExpression(
+            '/id="sos-day-2026-07-06".*?Garde non assurée — Baloo \(Paul Martin\)/s',
+            $body
+        );
+        $this->assertStringContainsString('"unlistedMemberIds":[' . $baloo . ']', $body);
+    }
+
+    /** @param list<array{member_id: int, date: string, state: string}> $cells */
+    private function saveJuly(array $cells): \Core\Http\Response
+    {
+        return $this->controller->saveOnCall(
+            $this->jsonRequest([
+                'year' => 2026,
+                'month' => 7,
+                'cells' => $cells,
+                '_csrf_token' => $this->csrfToken(),
+            ]),
+            []
+        );
+    }
+
     public function testThePlanningNamesAMemberWhoseGsmIsNoNumber(): void
     {
         $this->createStaffduMember('Akela', '+32470000001');

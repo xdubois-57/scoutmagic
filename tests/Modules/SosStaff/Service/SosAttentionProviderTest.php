@@ -55,6 +55,35 @@ class SosAttentionProviderTest extends TestCase
         self::assertStringContainsString("la vraie ligne n'est pas pilotée", $points[0]->why);
     }
 
+    /**
+     * Issue #1520: the duties nobody will hold, named with their dates —
+     * urgent, and pointing at the month of the first one.
+     */
+    public function testUncoveredDutiesAreAnUrgentPointNamingTheMemberAndTheDate(): void
+    {
+        $points = $this->points(
+            $this->createStub(PhoneProviderInterface::class),
+            null,
+            static function (SosSettingsService $settings): void {
+                /** @var \PHPUnit\Framework\MockObject\Stub&SosSettingsService $settings */
+                $settings->method('uncoveredDuties')->willReturn([
+                    ['date' => '2026-12-20', 'member_id' => 7],
+                    ['date' => '2026-12-21', 'member_id' => 8],
+                ]);
+                $settings->method('labelForMember')->willReturnCallback(
+                    static fn(int $memberId): ?string => $memberId === 7 ? 'Baloo Dupont' : null
+                );
+            }
+        );
+
+        self::assertCount(1, $points);
+        self::assertSame('2 gardes SOS ne sont pas assurées', $points[0]->title);
+        self::assertSame(AttentionPoint::SEVERITY_URGENT, $points[0]->severity);
+        self::assertStringContainsString('20/12/2026 : Baloo Dupont', $points[0]->why);
+        self::assertStringContainsString("21/12/2026 : un membre qui n'est plus inscrit cette année", $points[0]->why);
+        self::assertSame('/admin/sos/planning?month=2026-12', $points[0]->actionUrl);
+    }
+
     public function testNoOperatorIsAnAttentionPoint(): void
     {
         $points = $this->points(null, null);
