@@ -414,7 +414,7 @@ MARKER="${MARKER}" FOLD="${FOLD}" TITLE="${TITLE}" BOT="${BOT}" OWN_IDS="${OWN_I
             # Issue #1583: a macro swallows its argument (`\def\x#1{}\x{…}`),
             # a negative space pushes the text out of the formula.
             s{\\(?:[gex]?def|let|futurelet|newcommand|renewcommand|providecommand|DeclareMathOperator|newenvironment|renewenvironment)\*?(?![A-Za-z])}{}g;
-            s{\\(?:hspace\*?[ \t]*\{[ \t]*-[^{}]*\}|(?:kern|mkern|hskip|mskip)[ \t]*-[ \t]*[0-9.]+[ \t]*[A-Za-z]*)}{}g;
+            s{\\(?:(?:hspace\*?|kern|mkern|hskip|mskip|mspace)[ \t]*\{[ \t]*-[^{}]*\}|(?:kern|mkern|hskip|mskip)[ \t]*-[ \t]*[0-9.]+[ \t]*[A-Za-z]*|(?:negthinspace|negmedspace|negthickspace)(?![A-Za-z])|!)}{}g;
         } while ($_ ne $was);
         # Text nested in <sub>, <sup> or <small> shrinks at every level until
         # nobody can read it: only the outermost level is kept.
