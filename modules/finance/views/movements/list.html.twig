@@ -259,6 +259,7 @@
         scrollable: true,
         categories: categories,
         fiscal_years: fiscal_years,
+        fiscal_year_floor: fiscal_year_floor|default(''),
         attach_base_url: '/finance/reconciliation?account_id=' ~ selected_account.id ~ '&tab=orphans&transaction_id=',
     } only %}
         {% block body %}
@@ -305,11 +306,15 @@
             {% include 'partials/form_field.html.twig' with {
                 field_id: 'md-comment', label: 'Commentaire', size: 'sm', wrapper_class: 'mb-2',
             } only %}
+            {# A year before the previous one stays listed, disabled, so a
+               movement already in it shows its year; update() refuses it as
+               a new target (#1533). #}
             {% include 'partials/form_field.html.twig' with {
                 field_id: 'md-fiscal-year', label: 'Exercice', type: 'select',
                 size: 'sm', wrapper_class: 'mb-2',
                 options: fiscal_years|default([])|map(fiscalYear => {
                     value: fiscalYear.id, label: fiscalYear.label,
+                    disabled: fiscalYear.startDate < fiscal_year_floor,
                 }),
             } only %}
         {% endblock %}

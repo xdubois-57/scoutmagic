@@ -153,6 +153,10 @@ class MovementController extends AbstractController
             'accounts' => $visibleAccounts,
             'selected_account' => $account,
             'fiscal_years' => $this->fiscalYearRepository->findAllOrdered(),
+            // The edit dialog greys out a year update() would refuse (#1533):
+            // shown, so a movement already there keeps its value, but not
+            // offered as a target.
+            'fiscal_year_floor' => ScoutYearService::previousYearStart(new \DateTimeImmutable()),
             'categories' => $this->categoryRepository->findAllOrdered(),
             'categories_by_id' => $categoriesById,
             'rows' => $rows,

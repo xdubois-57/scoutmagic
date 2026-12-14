@@ -11,6 +11,7 @@ use Core\File\FileRepository;
 use Core\Journal\JournalRepository;
 use Core\Journal\JournalService;
 use Core\Member\SectionService;
+use Core\Config\ScoutYearService;
 use Core\Http\Request;
 use Tests\RequestWithInput;
 use Core\Security\AuthSession;
@@ -542,6 +543,32 @@ class MovementControllerTest extends TestCase
 
         $this->assertSame(400, $response->getStatusCode());
         $this->assertSame($this->fiscalYearId, $this->transactionRepository->findById($id)?->fiscalYearId);
+    }
+
+    public function testTheEditDialogOffersNoFiscalYearUpdateWouldRefuse(): void
+    {
+        $this->createTransaction('2026-10-01', -20.0, 'Achat');
+        $previous = ScoutYearService::previousLabel(ScoutYearService::labelForDate(new \DateTimeImmutable()));
+        $beforeThat = ScoutYearService::previousLabel($previous);
+        $yearIds = [];
+        foreach ([$beforeThat, $previous] as $label) {
+            $start = substr($label, 0, 4) . '-09-01';
+            $end = substr($label, 5, 4) . '-08-31';
+            $yearIds[$label] = $this->pdo->query("SELECT id FROM scout_years WHERE label = '{$label}'")->fetchColumn()
+                ?: FinanceTestHelper::createScoutYear($this->pdo, $label, $start, $end);
+        }
+
+        $body = $this->controller->list(new Request('GET', '/finance/movements', [], [], [], []), [])->getBody();
+
+        $this->assertMatchesRegularExpression(
+            '/<option value="' . $yearIds[$beforeThat] . '"[^>]* disabled[^>]*>' . $beforeThat . '</',
+            $body,
+            'Listed, so a movement already there shows its year, but not selectable.'
+        );
+        $this->assertMatchesRegularExpression(
+            '/<option value="' . $yearIds[$previous] . '">' . $previous . '</',
+            $body
+        );
     }
 
     public function testUpdateMovesAMovementToThePreviousFiscalYearAndJournalsIt(): void
