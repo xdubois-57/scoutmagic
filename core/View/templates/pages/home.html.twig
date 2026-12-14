@@ -129,19 +129,21 @@
             {% endif %}
             </div>
 
+            <div class="mb-4">
+                {{ editable_image('home.hero', 'Photo d\'accueil', 'img-fluid rounded w-100') }}
+            </div>
+
             {#
               « Bien démarrer dans votre unité » (#1812) — outside the band
-              above and outside its priority rule: a card of its own, under
-              whatever the band says, for a signed-in account that still has
-              a step to take. Null for everyone else (GettingStartedService).
+              above and outside its priority rule: a card of its own, for a
+              signed-in account that still has a step to take. Under the
+              unit's photo and above its welcome text (#1829): the photo
+              stays the first thing that presents the unit. Null for
+              everyone else (GettingStartedService).
             #}
             {% if getting_started|default(null) is not null %}
                 {% include 'partials/getting_started_card.html.twig' with { card: getting_started } only %}
             {% endif %}
-
-            <div class="mb-4">
-                {{ editable_image('home.hero', 'Photo d\'accueil', 'img-fluid rounded w-100') }}
-            </div>
             {{ editable('home.intro', '<h1>Bienvenue</h1><p>Bienvenue sur le site de notre unité scoute.</p>') }}
         </div>
 

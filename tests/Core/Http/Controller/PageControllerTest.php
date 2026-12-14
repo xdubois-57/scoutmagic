@@ -337,6 +337,13 @@ class PageControllerTest extends TestCase
         $this->assertNotFalse($welcome);
         $this->assertLessThan($card, $band, 'the band stays first');
         $this->assertLessThan($welcome, $card, 'the card comes before the welcome text');
+        // Under the unit's photo, not above it (#1829): the photo's own
+        // block — empty here, no image chosen — comes right before the card.
+        $this->assertMatchesRegularExpression(
+            '#<div class="mb-4">\s*</div>\s*<section id="getting-started"#',
+            $body,
+            'the photo stays the first thing presenting the unit'
+        );
         $this->assertSame(1, substr_count($body, 'alert alert-info'), 'the card is not a second band');
         $this->assertStringContainsString('/assets/js/getting-started.js', $body);
     }
